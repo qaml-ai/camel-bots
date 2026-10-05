@@ -1,0 +1,706 @@
+import React, { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import type { Bot } from "../server/domain";
+import "./style.css";
+type Session = {
+  csrf: string;
+  builder: string;
+  hosting: string;
+  authMode: string;
+};
+function App() {
+  const [session, setSession] = useState<Session | null>(null),
+    [bots, setBots] = useState<Bot[]>([]),
+    [bot, setBot] = useState<Bot | null>(null),
+    [tab, setTab] = useState("playground"),
+    [text, setText] = useState(""),
+    [busy, setBusy] = useState(""),
+    [error, setError] = useState(""),
+    [password, setPassword] = useState(""),
+    [preview, setPreview] = useState<any>(null),
+    [sample, setSample] = useState("@Mochi hey there!"),
+    [file, setFile] = useState("bot.js"),
+    [code, setCode] = useState(""),
+    [logs, setLogs] = useState<any[]>([]),
+    [setup, setSetup] = useState(false),
+    [name, setName] = useState("Mochi"),
+    [rollback, setRollback] = useState<string | null>(null);
+  async function api(path: string, body?: unknown, key?: string) {
+    const r = await fetch("/api/" + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers:
+        body === undefined
+          ? {}
+          : {
+              "Content-Type": "application/json",
+              "X-CSRF-Token": session?.csrf || "",
+              "Idempotency-Key": key || crypto.randomUUID(),
+            },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Request failed");
+    return data;
+  }
+  async function run(label: string, fn: () => Promise<void>) {
+    if (busy) return;
+    setBusy(label);
+    setError("");
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+  async function refresh() {
+    const list = await api("bots");
+    setBots(list);
+    if (bot) setBot(list.find((b: Bot) => b.id === bot.id) || null);
+  }
+  useEffect(() => {
+    api("session")
+      .then(async (s) => {
+        setSession(s);
+        setBots(await api("bots"));
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    setCode(bot?.files[file] || "");
+    setPreview(null);
+  }, [bot?.id, bot?.updatedAt, file]);
+  async function action(action: string, body: unknown = {}) {
+    if (!bot) return;
+    const data = await api("bots/" + bot.id + "/" + action, body);
+    if (data.id) {
+      setBot(data);
+      setBots(await api("bots"));
+    }
+    return data;
+  }
+  async function send(value = text) {
+    if (!value.trim()) return;
+    await run("Building", async () => {
+      await action("chat", { text: value });
+      setText("");
+    });
+  }
+  if (!session)
+    return (
+      <div className="login">
+        <div className="brand">
+          <span>c</span> camel bots
+        </div>
+        <p className="eyebrow">A LITTLE CHARACTER FOR YOUR SERVER</p>
+        <h1>
+          Your idea.
+          <br />
+          Your Discord bot.
+        </h1>
+        <p>Describe what it does. Try it out. Give it a home.</p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run("Signing in", async () => {
+              await api("login", { password });
+              setSession(await api("session"));
+              setBots(await api("bots"));
+            });
+          }}
+        >
+          <label>
+            Owner password <small>Leave blank for this local preview</small>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+            />
+          </label>
+          <button disabled={!!busy}>Open workspace →</button>
+        </form>
+        {error && (
+          <div role="alert" className="error">
+            {error}
+          </div>
+        )}
+        <small>Private local preview · no paid resources provisioned</small>
+      </div>
+    );
+  return (
+    <div className="shell">
+      <aside>
+        <div className="brand">
+          <span>c</span> camel bots
+        </div>
+        <button
+          className="new"
+          onClick={() => {
+            setBot(null);
+            setSetup(false);
+          }}
+        >
+          ＋ New bot
+        </button>
+        <p className="nav-label">YOUR LITTLE CREW</p>
+        <nav>
+          {bots.map((b) => (
+            <button
+              className={bot?.id === b.id ? "selected" : ""}
+              key={b.id}
+              onClick={() => {
+                setBot(b);
+                setSetup(false);
+                setTab("playground");
+              }}
+            >
+              <span className="bot-icon">✳</span>
+              <span>
+                {b.name}
+                <small>
+                  {b.deployment?.state === "started"
+                    ? "Running"
+                    : b.deployment?.state === "stopped"
+                      ? "Stopped"
+                      : "Draft"}
+                </small>
+              </span>
+            </button>
+          ))}
+        </nav>
+        <div className="aside-bottom">
+          <div className="avatar">M</div>
+          <span>
+            Owner workspace
+            <small>
+              {session.authMode === "local"
+                ? "Local development"
+                : "Private account"}
+            </small>
+          </span>
+          <button
+            aria-label="Sign out"
+            onClick={() =>
+              void run("Signing out", async () => {
+                await api("logout", {});
+                setSession(null);
+                setBot(null);
+              })
+            }
+          >
+            ↗
+          </button>
+        </div>
+      </aside>
+      <main>
+        <div className="mobile-crew">
+          {bots.map((b) => (
+            <button
+              className="secondary"
+              key={b.id}
+              onClick={() => {
+                setBot(b);
+                setSetup(false);
+              }}
+            >
+              {b.name}
+            </button>
+          ))}
+        </div>
+        <header>
+          <div>
+            Workspace <span>/</span> {bot?.name || "Create a bot"}
+          </div>
+          <div className="mode">
+            <i />{" "}
+            {session.builder === "fixture"
+              ? "Fixture builder"
+              : "camelRun connected"}{" "}
+            · {session.hosting === "mock" ? "simulated Fly" : "Fly Machines"}
+          </div>
+        </header>
+        {error && (
+          <div role="alert" className="error">
+            {error}
+            <button onClick={() => setError("")} aria-label="Dismiss error">
+              ×
+            </button>
+          </div>
+        )}
+        {!bot ? (
+          <section className="welcome">
+            <div className="label">
+              <i /> SMALL BOTS. BIG PERSONALITY.
+            </div>
+            <h1>
+              Make your server
+              <br />a little more <em>you.</em>
+            </h1>
+            <p>
+              A welcome committee. A game night co-host. That one bot
+              <br className="desktop" /> that keeps everyone coming back. Start
+              with an idea.
+            </p>
+            <form
+              className="create"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void run("Creating", async () => {
+                  const b = await api("bots", { name });
+                  setBot(b);
+                  setBots(await api("bots"));
+                });
+              }}
+            >
+              <label>
+                Give your bot a name
+                <input
+                  aria-label="Bot name"
+                  value={name}
+                  maxLength={60}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Mochi"
+                  required
+                />
+              </label>
+              <button disabled={!!busy}>{busy || "Meet your bot"} →</button>
+            </form>
+            <div className="idea-grid">
+              {[
+                [
+                  "✳",
+                  "The friendly regular",
+                  "Replies to mentions and remembers a running count.",
+                ],
+                [
+                  "◇",
+                  "Your own voice",
+                  "Ask for a custom reply and shape its personality.",
+                ],
+                [
+                  "↗",
+                  "A home on Fly",
+                  "Test a release, publish, and keep its data.",
+                ],
+              ].map(([icon, title, desc]) => (
+                <div key={title}>
+                  <b>{icon}</b>
+                  <h3>{title}</h3>
+                  <p>{desc}</p>
+                </div>
+              ))}
+            </div>
+            <p className="footnote">
+              Local preview: open-ended generation needs a camelRun key. Hosting
+              is simulated until approved.
+            </p>
+          </section>
+        ) : (
+          <>
+            <div className="bot-heading">
+              <div>
+                <span className="eyebrow">YOUR BOT, TAKING SHAPE</span>
+                <h2>
+                  <span className="large-icon">✳</span>
+                  {bot.name}
+                  <span className="badge">
+                    {bot.deployment?.state || "Draft"}
+                  </span>
+                </h2>
+              </div>
+              <button className="secondary" onClick={() => setSetup(!setup)}>
+                ◎ Discord setup
+              </button>
+            </div>
+            {setup && (
+              <section className="setup">
+                <h3>Give {bot.name} a Discord identity</h3>
+                <p>
+                  The connector choice is pending: a bot you own or a managed
+                  Camel identity. No token is collected in chat or browser
+                  storage.
+                </p>
+                <ol>
+                  <li>
+                    Create or select an application in the Discord developer
+                    portal.
+                  </li>
+                  <li>
+                    Authorize one server with only View Channel and Send
+                    Messages permissions.
+                  </li>
+                  <li>
+                    An operator adds the token privately as a Fly app secret
+                    after approval.
+                  </li>
+                </ol>
+                <p className="footnote">
+                  Mentions work with Guilds + GuildMessages intents. General
+                  message content and arbitrary dependencies are outside this
+                  first slice.
+                </p>
+                <button className="secondary" onClick={() => setSetup(false)}>
+                  Back to building
+                </button>
+              </section>
+            )}
+            <div className="builder-grid">
+              <section className="chat">
+                <div className="panel-heading">
+                  Build together <span>✦</span>
+                </div>
+                <div className="messages">
+                  <div className="message assistant">
+                    <div className="speaker">✳ {bot.name}’s builder</div>
+                    <p>
+                      Let’s give {bot.name} a first trick. I’ve started a
+                      mention reply with a counter that remembers every hello.
+                    </p>
+                    <p>Describe a change, then try it in the playground.</p>
+                  </div>
+                  {bot.messages.map((m, i) => (
+                    <div key={i} className={"message " + m.role}>
+                      <div className="speaker">
+                        {m.role === "user"
+                          ? "You"
+                          : m.role === "tool"
+                            ? "✓ Project updated"
+                            : "✳ Builder"}
+                      </div>
+                      <p>{m.text}</p>
+                    </div>
+                  ))}
+                  {!bot.messages.length && (
+                    <button
+                      className="suggestion"
+                      disabled={!!busy}
+                      onClick={() =>
+                        void send(
+                          'Make a friendly mention counter with the reply "Hi {author}! Hello number {count}."',
+                        )
+                      }
+                    >
+                      Make it a friendly mention counter ↗
+                    </button>
+                  )}
+                  {busy && (
+                    <p className="working" role="status">
+                      <i />
+                      {busy}…
+                    </p>
+                  )}
+                </div>
+                <form
+                  className="composer"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void send();
+                  }}
+                >
+                  <textarea
+                    aria-label="Describe your bot"
+                    placeholder="What should your bot do?"
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    maxLength={4000}
+                    rows={3}
+                  />
+                  <div>
+                    <small>Keep tokens out of chat</small>
+                    <button
+                      disabled={!!busy || !text.trim()}
+                      aria-label="Send message"
+                    >
+                      ↑
+                    </button>
+                  </div>
+                </form>
+              </section>
+              <section className="workbench">
+                <div className="tabs">
+                  {["playground", "source", "releases"].map((t) => (
+                    <button
+                      className={tab === t ? "active" : ""}
+                      onClick={() => setTab(t)}
+                      key={t}
+                    >
+                      {t[0].toUpperCase() + t.slice(1)}
+                    </button>
+                  ))}
+                </div>
+                {tab === "playground" ? (
+                  <div className="tab-content">
+                    <div className="eyebrow">TRY BEFORE IT FLIES</div>
+                    <h3>A tiny Discord rehearsal.</h3>
+                    <p>
+                      Send a simulated mention. Nothing is posted to Discord.
+                    </p>
+                    <div className="discord-preview">
+                      <div className="channel">
+                        # general <span>SIMULATED</span>
+                      </div>
+                      <div className="discord-msg">
+                        <div className="avatar purple">M</div>
+                        <div>
+                          <strong>
+                            Miguel <small>just now</small>
+                          </strong>
+                          <input
+                            aria-label="Simulated message"
+                            value={sample}
+                            maxLength={4000}
+                            onChange={(e) => setSample(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      {preview && (
+                        <div className="discord-msg">
+                          <div className="avatar green">✳</div>
+                          <div>
+                            <strong>
+                              {bot.name} <span className="bot-tag">APP</span>
+                            </strong>
+                            <p>
+                              {preview.actions[0]?.text ||
+                                "No reply for this event."}
+                            </p>
+                            <small>
+                              State: {JSON.stringify(preview.state)}
+                            </small>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      className="secondary full"
+                      disabled={!!busy}
+                      onClick={() =>
+                        void run("Simulating", async () =>
+                          setPreview(
+                            await action("simulate", {
+                              id: crypto.randomUUID(),
+                              channelId: "general",
+                              author: "Miguel",
+                              text: sample,
+                              mentioned: sample.includes("@"),
+                            }),
+                          ),
+                        )
+                      }
+                    >
+                      ▷ Send test message
+                    </button>
+                    <div className="test-box">
+                      <div>
+                        <h4>Release checks</h4>
+                        <p>Test your current source before publishing.</p>
+                      </div>
+                      <button
+                        className="secondary"
+                        disabled={!!busy}
+                        onClick={() =>
+                          void run("Testing", async () => {
+                            await action("test");
+                          })
+                        }
+                      >
+                        Run checks
+                      </button>
+                    </div>
+                    {bot.test && (
+                      <div className="checks">
+                        {bot.test.cases.map((c) => (
+                          <div key={c.name}>
+                            <span className={c.passed ? "pass" : "fail"}>
+                              {c.passed ? "✓" : "×"}
+                            </span>
+                            <div>
+                              {c.name}
+                              <small>{c.detail}</small>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="limits">
+                      150 ms / event · 16 MB sandbox · 8 KB state · 2 replies /
+                      event
+                    </div>
+                  </div>
+                ) : tab === "source" ? (
+                  <div className="tab-content source">
+                    <p>Persistent source. Each release freezes a copy.</p>
+                    <div className="file-tabs">
+                      {Object.keys(bot.files).map((f) => (
+                        <button
+                          className={f === file ? "active" : ""}
+                          key={f}
+                          onClick={() => setFile(f)}
+                        >
+                          {f}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      aria-label="Source code"
+                      spellCheck={false}
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                    />
+                    <button
+                      disabled={!!busy || code === bot.files[file]}
+                      onClick={() =>
+                        void run("Saving", async () => {
+                          await action("files", {
+                            files: { ...bot.files, [file]: code },
+                          });
+                        })
+                      }
+                    >
+                      Save source
+                    </button>
+                    <p className="footnote">
+                      Plain JavaScript in QuickJS. No imports, Node APIs,
+                      network, or dependency installation.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="tab-content">
+                    <div className="eyebrow">SHIP WITH A SAFETY NET</div>
+                    <h3>A home for every version.</h3>
+                    <p>
+                      One Fly Machine and a private SQLite volume per bot. Code
+                      rollback keeps the current database.
+                    </p>
+                    <div className="hosting-card">
+                      <span>✳</span>
+                      <div>
+                        <strong>
+                          {bot.deployment?.state === "started"
+                            ? "Running"
+                            : bot.deployment?.state === "stopped"
+                              ? "Stopped"
+                              : "Ready when you are"}
+                        </strong>
+                        <small>
+                          {session.hosting === "mock"
+                            ? "Local simulation · no Fly resources"
+                            : "Fly Machines · 256 MB"}
+                        </small>
+                      </div>
+                    </div>
+                    <button
+                      className="full"
+                      disabled={!!busy || !bot.test?.passed}
+                      onClick={() =>
+                        void run("Publishing", async () => {
+                          await action("publish");
+                        })
+                      }
+                    >
+                      {session.hosting === "mock"
+                        ? "Publish simulated release"
+                        : "Publish to Fly"}{" "}
+                      ↗
+                    </button>
+                    {bot.deployment && (
+                      <div className="runtime-actions">
+                        <button
+                          className="secondary"
+                          disabled={!!busy}
+                          onClick={() =>
+                            void run("Stopping", async () => {
+                              await action("stop");
+                            })
+                          }
+                        >
+                          Stop bot
+                        </button>
+                        <button
+                          className="secondary"
+                          disabled={!!busy}
+                          onClick={() =>
+                            void run("Refreshing", async () => {
+                              const r = await api(
+                                "bots/" + bot.id + "/runtime",
+                              );
+                              setLogs(r.logs);
+                              await refresh();
+                            })
+                          }
+                        >
+                          Refresh status & logs
+                        </button>
+                      </div>
+                    )}
+                    <div className="versions">
+                      {[...bot.versions].reverse().map((v, i) => (
+                        <div key={v.id}>
+                          <div>
+                            <strong>Version {bot.versions.length - i}</strong>
+                            <small>
+                              {v.hash.slice(0, 10)} ·{" "}
+                              {new Date(v.createdAt).toLocaleTimeString()}
+                            </small>
+                          </div>
+                          <button
+                            className="secondary"
+                            disabled={!!busy}
+                            onClick={() => setRollback(v.id)}
+                          >
+                            Redeploy
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    {rollback && (
+                      <div className="rollback">
+                        <strong>Redeploy this code?</strong>
+                        <p>
+                          The current counter and data stay. Code expecting an
+                          older data shape can fail. Only schema 1 is supported.
+                        </p>
+                        <button
+                          disabled={!!busy}
+                          onClick={() =>
+                            void run("Redeploying", async () => {
+                              await action("publish", {
+                                version: rollback,
+                                acknowledgeData: true,
+                              });
+                              setRollback(null);
+                            })
+                          }
+                        >
+                          Keep data & redeploy
+                        </button>
+                        <button
+                          className="secondary"
+                          onClick={() => setRollback(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                    {logs.length > 0 && (
+                      <pre className="logs">
+                        {logs.map((l) => l.at + " " + l.text).join("\n")}
+                      </pre>
+                    )}
+                    <p className="footnote">
+                      Persistent hosting needs an owner-approved deployment
+                      allowance. Billing integration is pending.
+                    </p>
+                  </div>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

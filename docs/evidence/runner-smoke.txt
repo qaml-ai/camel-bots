@@ -1,0 +1,15 @@
+Docker Engine 29.3.1, official Node 22.21.1 bookworm-slim base.
+Base digest: sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c
+Initial trusted local build image: sha256:73589aa7769b7d6d7d32a6bb1b960b02fbe0ff273c94a1091ad357bf849f506e
+Build: npm ci --omit=dev --ignore-scripts; no generated source in build context execution.
+Smoke: --network=none --memory=256m --cpus=0.5 --pids-limit=64 --read-only --tmpfs /data:rw,size=16m,uid=1000,gid=1000
+Ran BotState + real QuickJS + SQLite under native Node strip-types in Linux.
+Two event IDs plus repeated first ID produced persistent count 2.
+Exit 0: Linux runner sandbox + SQLite counter passed
+No token, network, live Discord gateway, Fly account or paid resource involved.
+Note: this verifies the trusted state/sandbox modules, not a live Discord login or Fly deployment.
+
+Final rebuilt image: sha256:feaac88bd51f4d3fa4d5ed4c13bb2ba81f908d0b99673eb833f63f67d349ae99
+Repeated the same isolated smoke after final code changes, with an initially root-owned tmpfs.
+Trusted chown + su pattern dropped to uid 1000; SQLite opened/wrote that bot mount.
+Exit 0: Final Linux runner: uid1000 + root-owned volume initialization + QuickJS + SQLite counter passed

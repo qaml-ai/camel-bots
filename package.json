@@ -1,0 +1,35 @@
+{
+  "name": "camel-bots",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --import tsx server/index.ts",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "start": "node --import tsx server/index.ts",
+    "check": "npm test && npm run lint && npm run build",
+    "lint": "prettier --check server runner tests web docs README.md package.json tsconfig.json vite.config.ts"
+  },
+  "dependencies": {
+    "@camelai/run": "0.15.0",
+    "@fastify/static": "10.1.5",
+    "discord.js": "14.27.0",
+    "fastify": "5.12.5",
+    "quickjs-emscripten": "0.32.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "26.6.4",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "prettier": "3.9.9",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vite": "8.3.2"
+  }
+}

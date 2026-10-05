@@ -1,0 +1,124 @@
+
+> camel-bots@0.1.0 check
+> npm test && npm run lint && npm run build
+
+
+> camel-bots@0.1.0 test
+> node --import tsx --test tests/*.test.ts
+
+TAP version 13
+# (node:74442) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: counter persists, duplicates do not increment, conflicting receipt rejects, restart recovers
+ok 1 - counter persists, duplicates do not increment, conflicting receipt rejects, restart recovers
+  ---
+  duration_ms: 20.790333
+  type: 'test'
+  ...
+# Subtest: sandbox rejects loops, process access, oversized state, forged cross-channel actions and too many replies
+ok 2 - sandbox rejects loops, process access, oversized state, forged cross-channel actions and too many replies
+  ---
+  duration_ms: 154.916708
+  type: 'test'
+  ...
+# Subtest: source validation denies traversal, dependency files, invalid manifest and embedded secrets
+ok 3 - source validation denies traversal, dependency files, invalid manifest and embedded secrets
+  ---
+  duration_ms: 0.800958
+  type: 'test'
+  ...
+# Subtest: contract tests are hash-linked to exact source
+ok 4 - contract tests are hash-linked to exact source
+  ---
+  duration_ms: 2.694167
+  type: 'test'
+  ...
+# Subtest: HTTP auth, ownership, CSRF, repeat publish, stop, rollback, stale tests and retries
+ok 5 - HTTP auth, ownership, CSRF, repeat publish, stop, rollback, stale tests and retries
+  ---
+  duration_ms: 65.843042
+  type: 'test'
+  ...
+# Subtest: per-bot operation concurrency rejects repeat clicks in flight and allows retry after failure
+ok 6 - per-bot operation concurrency rejects repeat clicks in flight and allows retry after failure
+  ---
+  duration_ms: 4.653834
+  type: 'test'
+  ...
+# Subtest: Fly config is bounded, immutable, bot-scoped and never includes credential source
+ok 7 - Fly config is bounded, immutable, bot-scoped and never includes credential source
+  ---
+  duration_ms: 0.221667
+  type: 'test'
+  ...
+# Subtest: live Fly fails closed before network without approval and mock never calls fetch
+ok 8 - live Fly fails closed before network without approval and mock never calls fetch
+  ---
+  duration_ms: 0.134209
+  type: 'test'
+  ...
+# Subtest: Fly mocked HTTP lifecycle verifies network, encrypted volume and immutable release before create/update
+ok 9 - Fly mocked HTTP lifecycle verifies network, encrypted volume and immutable release before create/update
+  ---
+  duration_ms: 8.9515
+  type: 'test'
+  ...
+# Subtest: daily builder budget and bot quotas are enforced
+ok 10 - daily builder budget and bot quotas are enforced
+  ---
+  duration_ms: 9.006084
+  type: 'test'
+  ...
+# Subtest: uncertain live deployment is persisted and cannot blindly create again after restart
+ok 11 - uncertain live deployment is persisted and cannot blindly create again after restart
+  ---
+  duration_ms: 7.572792
+  type: 'test'
+  ...
+# Subtest: QuickJS memory exhaustion and global mutations stay inside an event context
+ok 12 - QuickJS memory exhaustion and global mutations stay inside an event context
+  ---
+  duration_ms: 257.026042
+  type: 'test'
+  ...
+# Subtest: Fly log reader uses the official fixed cmd contract and validates bounded output
+ok 13 - Fly log reader uses the official fixed cmd contract and validates bounded output
+  ---
+  duration_ms: 1.942167
+  type: 'test'
+  ...
+# Subtest: production start refuses missing password auth and insecure cookies
+ok 14 - production start refuses missing password auth and insecure cookies
+  ---
+  duration_ms: 0.103625
+  type: 'test'
+  ...
+1..14
+# tests 14
+# suites 0
+# pass 14
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 858.451541
+
+> camel-bots@0.1.0 lint
+> prettier --check server runner tests web docs README.md package.json tsconfig.json vite.config.ts
+
+Checking formatting...
+All matched files use Prettier code style!
+
+> camel-bots@0.1.0 build
+> tsc --noEmit && vite build
+
+vite v8.3.2 building client environment for production...
+transforming...
+✓ 15 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.48 kB │ gzip:  0.31 kB
+dist/assets/index-B8PSuv6P.css   11.73 kB │ gzip:  3.43 kB
+dist/assets/index-B50juqas.js   234.20 kB │ gzip: 73.20 kB
+
+✓ built in 66ms

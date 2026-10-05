@@ -1,0 +1,9 @@
+# Trusted runtime only. Operator pins base and final image digests before live rollout.
+FROM node:22.21.1-bookworm-slim@sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+COPY server/domain.ts server/sandbox.ts ./server/
+COPY runner ./runner/
+RUN mkdir -p /app/source /data && chmod 755 /app/runner/entrypoint.sh && chown -R node:node /app /data
+CMD ["/app/runner/entrypoint.sh"]
