@@ -12,6 +12,7 @@ In-app browser, local http://127.0.0.1:4310, desktop 1280px and mobile 390x844:
 - Mobile source showed persistent source; release redeploy showed code/data caveat; cancelled cleanly.
 - Changed source to infinite loop; checks returned three timeout failures and publish control was disabled.
 - Restored source; checks passed again and simulation replied.
-- Desktop/Mobile screenshot evidence saved. Temporary viewport reset afterward.
+- Final backend restart preserved the bot/project/test reports. Publishing unchanged source reused version 1, and status/log refresh showed the simulated running release.
+- Desktop/Mobile/release screenshot evidence saved. Temporary viewport reset afterward.
 
 HTTP integration tests separately cover authentication/ownership/CSRF, stale test invalidation, repeat deploy UUIDs, in-flight duplicate clicks, retries after errors, and failed-live-gate behavior. Browser UI never used Discord/Fly credentials.
