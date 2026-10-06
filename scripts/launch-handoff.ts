@@ -38,7 +38,7 @@ export function stageLaunchCredential(
   try {
     const a = currentLaunchApproval(raw),
       parameter = launchParameter(a, name);
-    verifyLaunchInfrastructure(a, invoke);
+    verifyLaunchInfrastructure(a, invoke, "staged");
     const value = privateFile(path).trim();
     if (!value || value.length > 4096 || /[\r\n\0]/.test(value)) throw Error();
     invoke(

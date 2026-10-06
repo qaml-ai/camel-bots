@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
   mkdtempSync,
+  chmodSync,
   mkdirSync,
   rmSync,
   readFileSync,
@@ -168,6 +169,7 @@ test("service credentials accept only private named regular files and reject sym
     );
     rmSync(path);
     writeFileSync(path, "x", { mode: 0o644 });
+    chmodSync(path, 0o644); // Fixture must stay permissive even under umask 077.
     assert.throws(() => serviceCredential("oidc.secret", dir), /private/);
     rmSync(path);
     writeFileSync(path, "x\ny", { mode: 0o600 });
