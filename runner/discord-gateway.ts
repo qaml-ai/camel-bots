@@ -13,7 +13,7 @@ import {
   CommandEvent,
   type Command,
   type ProjectScope,
-  type RoutingIdentity,
+  RoutingIdentity,
   type ResponsePayload,
 } from "../server/discord-capabilities.ts";
 import { DiscordRouting } from "./discord-routing.ts";
@@ -61,13 +61,28 @@ export function guildCommandData(
 }
 // Only called by an explicitly authorized installation/publish operation.
 // Fetch before each mutation and refuse any command we cannot prove we own.
-export function registerGuildCommands(
+export async function registerGuildCommands(
   client: Client,
   routing: DiscordRouting,
   scope: ProjectScope,
   bindingId: string,
   digest: string,
+  runtimeIdentity: RoutingIdentity,
 ) {
+  const lease = Object.freeze(RoutingIdentity.parse(runtimeIdentity));
+  const checkLease = (releaseHash?: string) => {
+    const b = routing.guard(scope, bindingId, releaseHash);
+    if (
+      lease.status !== "ready" ||
+      b.identityId !== lease.identityId ||
+      b.applicationId !== lease.applicationId ||
+      b.credentialGeneration !== lease.credentialGeneration ||
+      client.application?.id !== lease.applicationId ||
+      client.user?.id !== lease.botUserId
+    )
+      throw Error("Command transport lease differs");
+  };
+  checkLease();
   return routing.registerCommands(scope, bindingId, digest, async (plan) => {
     if (client.application?.id !== plan.applicationId)
       throw Error("Command application differs");
@@ -85,7 +100,7 @@ export function registerGuildCommands(
     )
       throw Error("Owned command reconciliation required");
     const record = routing.commandRecord(bindingId)!;
-    routing.guard(scope, bindingId, record.sourceHash);
+    checkLease(record.sourceHash);
     if (record.digest !== digest) throw Error("Command plan changed");
     const data = guildCommandData(plan.root, plan.commands);
     const result = existing
@@ -119,7 +134,8 @@ export function attachCapabilityGateway(
   capability: CapabilityGateway,
   available: () => boolean,
 ) {
-  const { routing, actions, identity } = capability;
+  const { routing, actions } = capability;
+  const identity = Object.freeze(RoutingIdentity.parse(capability.identity));
   let stopped = false;
   const live = () =>
     !stopped &&
