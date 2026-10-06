@@ -1,0 +1,37 @@
+[Unit]
+Description=Camel Bots private immutable S3 source publisher
+After=network-online.target
+[Service]
+Type=simple
+User=camel-source
+Group=camel-source
+WorkingDirectory=/opt/camel-bots
+Environment=PRODUCT_MODE=launch
+Environment=APP_LAUNCH_APPROVAL=/run/credentials/camel-bots-source.service/launch.json
+Environment=MAINTENANCE_DIRECTORY=/var/lib/camel-bots-maintenance
+LoadCredential=launch.json:/etc/camel-bots/launch-approval.json
+ExecStart=/usr/bin/node --import tsx server/source-service.ts
+StateDirectory=camel-bots-source
+StateDirectoryMode=0700
+RuntimeDirectory=camel-bots-source
+RuntimeDirectoryMode=0750
+UMask=0077
+Restart=no
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/camel-bots-source /run/camel-bots-source
+InaccessiblePaths=/var/run/docker.sock /etc/camel-bots/web.env /etc/camel-bots/runner.env /var/lib/camel-bots-web /var/lib/camel-bots-runner -/etc/camel-bots/discord-oauth.secret -/etc/camel-bots/camelrun.key -/etc/camel-bots/discord.token
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+ProcSubset=pid
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=64
+# Only this trusted publisher accesses instance metadata. Web/runner remain denied.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+[Install]
+WantedBy=multi-user.target

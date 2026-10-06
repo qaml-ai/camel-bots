@@ -108,6 +108,7 @@ export type Bot = {
     kind: "pending" | "byob" | "managed";
     applicationId?: string;
     guildId?: string;
+    channelId?: string;
     secretReady: boolean;
   };
   updatedAt: string;

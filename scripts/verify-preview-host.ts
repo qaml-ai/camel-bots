@@ -48,6 +48,9 @@ export async function metadata() {
   const subnetId = (
     await get("meta-data/network/interfaces/macs/" + mac + "subnet-id")
   ).trim();
+  const vpcId = (
+    await get("meta-data/network/interfaces/macs/" + mac + "vpc-id")
+  ).trim();
   const groups = (
     await get("meta-data/network/interfaces/macs/" + mac + "security-group-ids")
   )
@@ -60,6 +63,7 @@ export async function metadata() {
     region: document.region,
     instanceId: document.instanceId,
     subnetId,
+    vpcId,
     groups,
     profileArn: info.InstanceProfileArn,
   };

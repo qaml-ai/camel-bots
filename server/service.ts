@@ -6,6 +6,7 @@ import { type Store } from "./store.ts";
 import { type Builder } from "./builder.ts";
 import { type Hosting } from "./hosting.ts";
 import type { SourceWorkspace } from "./source-workspace.ts";
+import type { LaunchApproval } from "../scripts/launch-config.ts";
 export class BotService {
   private busy = new Set<string>();
   constructor(
@@ -13,6 +14,7 @@ export class BotService {
     public builder: Builder,
     public hosting: Hosting,
     public source?: SourceWorkspace,
+    private launch?: LaunchApproval,
   ) {}
   async operation(
     owner: string,
@@ -56,6 +58,16 @@ export class BotService {
     }
   }
   async chat(bot: Bot, text: string, key: string) {
+    if (this.launch) {
+      this.store.reserveModelBuild(this.launch, bot.owner, bot.id, key);
+      if (!this.source)
+        throw Error(
+          "Launch source publisher unavailable; no model run started",
+        );
+      if (!bot.workspace) await this.source.migrate(bot);
+      await this.builder.chat(bot, text, key);
+      return bot;
+    }
     const day = new Date().toISOString().slice(0, 10);
     const row = this.store.db
       .prepare("SELECT builds FROM budgets WHERE owner=? AND day=?")

@@ -1,4 +1,5 @@
 import { request } from "node:http";
+import type { EnrollmentProof, Allowance } from "../runner/broker.ts";
 import {
   type Bot,
   type Version,
@@ -9,6 +10,8 @@ import {
 export interface Hosting {
   readonly mode: "mock" | "live";
   readonly image?: string;
+  enroll?(bot: Bot, proof: EnrollmentProof): Promise<Allowance>;
+  enrollment?(bot: Bot): Promise<Allowance | null>;
   deploy(bot: Bot, version: Version): Promise<NonNullable<Bot["deployment"]>>;
   stop(bot: Bot): Promise<NonNullable<Bot["deployment"]>>;
   status(bot: Bot): Promise<Bot["deployment"] | null>;
@@ -26,7 +29,11 @@ export class HostingProvider implements Hosting {
     bot: Bot,
     action: string,
     version?: Version,
-    rehearsal?: { files: Bot["files"]; event?: BotEvent },
+    rehearsal?: {
+      files?: Bot["files"];
+      event?: BotEvent;
+      proof?: EnrollmentProof;
+    },
   ): Promise<any> {
     if (process.env.ALLOW_LOCAL_RUNNER !== "true")
       return Promise.reject(Error("Linux runner requires operator approval"));
@@ -97,6 +104,15 @@ export class HostingProvider implements Hosting {
       );
       req.end(body);
     });
+  }
+  async enroll(bot: Bot, proof: EnrollmentProof): Promise<Allowance> {
+    if (this.mode !== "live")
+      throw Error("Discord enrollment requires the hosted Gateway");
+    return this.call(bot, "enroll", undefined, { proof });
+  }
+  async enrollment(bot: Bot): Promise<Allowance | null> {
+    if (this.mode !== "live") return null;
+    return this.call(bot, "enrollment");
   }
   async test(bot: Bot): Promise<TestReport> {
     if (this.mode === "live")

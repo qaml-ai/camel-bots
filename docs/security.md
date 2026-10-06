@@ -1,5 +1,7 @@
 # Security boundaries
 
+Approved public launch additionally verifies user/server OAuth ownership and independent Gateway channel permissions, persists fixed exclusive routes in bounded storage slots, enforces durable model/source quotas, and keeps S3 identity in a third isolated service. See [current public launch](public-launch.md) for limits and actual Linux validation gates.
+
 The authenticated control server, operator registry, trusted runner and shared Discord gateway are trusted. Builder tool closures remain owner-bound and cannot deploy, read credentials or install dependencies. HTTP ownership, origin/CSRF, quotas and uncertain-deployment guards remain in place. Production rehearsal/simulation goes through the restricted 0660 Unix control socket; it cannot dispatch or deliver Discord messages. The web identity has no Docker group/socket, runner keys or tenant data access.
 
 Generated JavaScript/TypeScript bundles are Worker ES modules in pinned workerd, compatibility date 2026-10-01 with empty compatibility flags. There is no Node compatibility. Compilation rejects SDK/Node/socket/dependency imports. The fixed workerd config explicitly routes outbound fetch to a deny-all network service, including IPv4/IPv6. The trusted platform alone owns Gateway sockets, heartbeat/reconnect/resume, routing, scoped REST sends and Discord rate limits. Replies are strictly validated by the broker and can target only the accepted event channel; guild identity must match the trusted gateway route. Tokens and configurable endpoints never enter generated code.

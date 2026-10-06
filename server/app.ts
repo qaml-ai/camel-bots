@@ -19,6 +19,20 @@ import { configureSource } from "./source-config.ts";
 import type { SourceRuntime } from "./source-workspace.ts";
 import { configuredDiscordProvider } from "./auth-discord.ts";
 import {
+  channelSelection,
+  ChannelSelection,
+  configuredEnrollmentProvider,
+  type DiscordEnrollmentProvider,
+} from "./discord-enrollment.ts";
+import { Allowance } from "../runner/broker.ts";
+import {
+  currentLaunchApproval,
+  readLaunchApproval,
+  assertLaunchWebConfig,
+  type LaunchApproval,
+} from "../scripts/launch-config.ts";
+import type { ObjectStore } from "./file-pipeline/store.mjs";
+import {
   discoverIdentityProvider,
   newChallenge,
   type IdentityProvider,
@@ -35,6 +49,9 @@ export async function createApp(
     publicOrigin?: string;
     identityProvider?: IdentityProvider;
     publicAccess?: boolean;
+    launchApproval?: LaunchApproval;
+    sourceObjects?: ObjectStore;
+    enrollmentProvider?: DiscordEnrollmentProvider;
   } = {},
 ) {
   const passwordAuth = process.env.AUTH_MODE === "password";
@@ -46,6 +63,17 @@ export async function createApp(
     options.publicOrigin ||
     process.env.PUBLIC_ORIGIN ||
     "http://127.0.0.1:4310";
+  const launch = options.launchApproval
+    ? currentLaunchApproval(options.launchApproval)
+    : process.env.PRODUCT_MODE === "launch"
+      ? readLaunchApproval(process.env.APP_LAUNCH_APPROVAL || "")
+      : undefined;
+  if (launch) {
+    if (!publicAccess || launch.host.publicOrigin !== origin)
+      throw Error("Launch requires approved public origin");
+    if (!options.launchApproval) assertLaunchWebConfig(launch);
+    if (options.fixture) throw Error("Launch cannot use fixture builder");
+  }
   if (
     process.env.NODE_ENV === "production" &&
     ((!publicAccess &&
@@ -70,6 +98,27 @@ export async function createApp(
         : await discoverIdentityProvider(origin))
     : undefined;
   const authKind = identityProvider?.kind || "oidc";
+  if (launch && authKind !== "discord")
+    throw Error("Launch enrollment requires Discord identity ownership");
+  const enrollmentProvider = launch
+    ? options.enrollmentProvider || configuredEnrollmentProvider(origin)
+    : undefined;
+  const EnrollmentChallenge = z
+    .object({
+      purpose: z.literal("enrollment"),
+      challenge: z
+        .object({
+          state: z.string().min(1).max(200),
+          nonce: z.string().min(1).max(200),
+          verifier: z.string().min(1).max(200),
+        })
+        .strict(),
+      owner: z.string().regex(/^discord-[a-f0-9]{64}$/),
+      bot: idSchema,
+      selection: ChannelSelection,
+      sessionId: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .strict();
   const ownerPattern =
     authKind === "discord" ? /^discord-[a-f0-9]{64}$/ : /^oidc-[a-f0-9]{64}$/;
   const sessionCookie = publicAccess ? "__Host-session" : "session";
@@ -94,24 +143,40 @@ export async function createApp(
     options.dataPath || process.env.CONTROL_DB_PATH || ".data/control.sqlite";
   const store = new Store(dataPath);
   const fixture = Boolean(
-    publicAccess || options.fixture || process.env.BUILDER_MODE === "fixture",
+    (!launch && publicAccess) ||
+    options.fixture ||
+    process.env.BUILDER_MODE === "fixture",
   );
-  const sourceConfig = publicAccess
-    ? { workspace: undefined, close: async () => {} }
-    : configureSource(store, dataPath, fixture, options.sourceRuntime);
+  const sourceConfig =
+    publicAccess && !launch
+      ? { workspace: undefined, close: async () => {} }
+      : configureSource(
+          store,
+          dataPath,
+          fixture,
+          options.sourceRuntime,
+          options.sourceObjects,
+          launch?.source.maxExports,
+        );
   const source = sourceConfig.workspace;
+  if (launch && (fixture || source?.runtime.kind !== "camelrun"))
+    throw Error(
+      "Launch requires real source provider and builder configuration",
+    );
   const hosting =
     options.hosting ||
     new HostingProvider(
       process.env.HOSTING_MODE === "gvisor" ? "live" : "mock",
     );
+  if (launch && hosting.mode !== "live")
+    throw Error("Launch requires hosted gVisor runner");
   const builder = new Builder(
     store,
     fixture ? "fixture" : "camelrun",
     hosting.test ? (bot) => hosting.test!(bot) : undefined,
     source,
   );
-  const service = new BotService(store, builder, hosting, source);
+  const service = new BotService(store, builder, hosting, source, launch);
   const rates = new Map<string, { n: number; at: number }>();
   app.addHook("onRequest", async (req, reply) => {
     reply
@@ -194,6 +259,7 @@ export async function createApp(
     mode: publicAccess ? authKind : passwordAuth ? "password" : "local",
     publicAccess,
     builder: builder.mode,
+    enrollment: Boolean(enrollmentProvider),
   }));
   app.post("/api/auth/start", async (req, reply) => {
     if (!identityProvider)
@@ -271,9 +337,64 @@ export async function createApp(
         req.url.length > 4096
       )
         throw Error();
+      const saved = JSON.parse(challenge.json);
+      if (saved.purpose === "enrollment") {
+        if (!launch || !enrollmentProvider || !hosting.enroll) throw Error();
+        currentLaunchApproval(launch);
+        const flow = EnrollmentChallenge.parse(saved);
+        const original = store.db
+          .prepare("SELECT owner,expires FROM sessions WHERE id=?")
+          .get(flow.sessionId) as
+          { owner: string; expires: number } | undefined;
+        if (
+          !original ||
+          original.owner !== flow.owner ||
+          original.expires <= Date.now()
+        )
+          throw Error();
+        const bot = store.get(flow.bot, flow.owner);
+        await enrollmentProvider.finish(
+          new URL(req.url, origin),
+          flow.challenge,
+          flow.selection,
+          flow.owner,
+        );
+        // Recheck logout/expiry after the asynchronous OAuth exchange.
+        const live = store.db
+          .prepare("SELECT owner,expires FROM sessions WHERE id=?")
+          .get(flow.sessionId) as
+          { owner: string; expires: number } | undefined;
+        if (!live || live.owner !== flow.owner || live.expires <= Date.now())
+          throw Error();
+        const allowance = Allowance.parse(
+          await hosting.enroll(bot, {
+            id: randomUUID(),
+            owner: flow.owner,
+            ...flow.selection,
+            expiresAt: new Date(Date.now() + 55000).toISOString(),
+          }),
+        );
+        if (
+          allowance.owner !== bot.owner ||
+          allowance.bot !== bot.id ||
+          allowance.guildId !== flow.selection.guildId ||
+          allowance.channelIds.length !== 1 ||
+          allowance.channelIds[0] !== flow.selection.channelId
+        )
+          throw Error();
+        bot.connector = {
+          kind: "managed",
+          applicationId: launch.gatewayApplicationId,
+          guildId: allowance.guildId,
+          channelId: allowance.channelIds[0],
+          secretReady: true,
+        };
+        store.save(bot);
+        return reply.redirect("/?connected=" + bot.id);
+      }
       const owner = await identityProvider.finish(
         new URL(req.url, origin),
-        JSON.parse(challenge.json) as LoginChallenge,
+        saved as LoginChallenge,
       );
       if (!ownerPattern.test(owner)) throw Error();
       store.admitAccount(owner);
@@ -318,7 +439,9 @@ export async function createApp(
       owner: s.owner,
       builder: builder.mode,
       hosting: hosting.mode === "mock" ? "mock" : "gvisor",
-      connectorChoice: "pending",
+      connectorChoice: launch ? "platform-managed" : "pending",
+      gatewayApplicationId: launch?.gatewayApplicationId,
+      enrollment: Boolean(enrollmentProvider),
       sourceWorkspace: source?.runtime.kind || "disabled",
       authMode: publicAccess ? authKind : passwordAuth ? "password" : "local",
     };
@@ -340,11 +463,106 @@ export async function createApp(
       .object({ name: z.string().trim().min(1).max(60) })
       .strict()
       .parse(req.body);
-    return store.create(s.owner, name);
+    return store.create(s.owner, name, launch);
   });
   app.get("/api/bots/:id", async (req) =>
     store.get(idSchema.parse((req.params as any).id), session(req).owner),
   );
+  app.post("/api/bots/:id/connect-discord", async (req, reply) => {
+    const s = session(req, true);
+    if (!launch || !enrollmentProvider || !hosting.enroll)
+      throw Error("Self-service Discord connection is unavailable");
+    currentLaunchApproval(launch);
+    const bot = store.get(idSchema.parse((req.params as any).id), s.owner);
+    const { channelUrl } = z
+        .object({ channelUrl: z.string().min(1).max(500) })
+        .strict()
+        .parse(req.body),
+      selection = channelSelection(channelUrl);
+    store.reservePublicOperation(s.owner);
+    store.db
+      .prepare("DELETE FROM auth_challenges WHERE expires<?")
+      .run(Date.now());
+    if (
+      (
+        store.db.prepare("SELECT count(*) n FROM auth_challenges").get() as {
+          n: number;
+        }
+      ).n >= 1000
+    )
+      throw Error("Connection capacity reached; retry shortly");
+    const challenge = newChallenge(),
+      cookie = randomBytes(32).toString("hex");
+    let url: string;
+    try {
+      url = await enrollmentProvider.begin(challenge, selection);
+    } catch {
+      throw Error("Discord connection is temporarily unavailable");
+    }
+    const target = new URL(url);
+    if (
+      target.origin !== "https://discord.com" ||
+      target.pathname !== "/oauth2/authorize" ||
+      target.username ||
+      target.password ||
+      target.hash
+    )
+      throw Error("Invalid Discord connection configuration");
+    if (
+      (
+        store.db.prepare("SELECT count(*) n FROM auth_challenges").get() as {
+          n: number;
+        }
+      ).n >= 1000
+    )
+      throw Error("Connection capacity reached; retry shortly");
+    store.db.prepare("INSERT INTO auth_challenges VALUES(?,?,?)").run(
+      createHash("sha256").update(cookie).digest("hex"),
+      JSON.stringify(
+        EnrollmentChallenge.parse({
+          purpose: "enrollment",
+          challenge,
+          owner: s.owner,
+          bot: bot.id,
+          selection,
+          sessionId: cookieValue(req, sessionCookie),
+        }),
+      ),
+      Date.now() + 300000,
+    );
+    reply.header(
+      "Set-Cookie",
+      `${challengeCookie}=${cookie}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=300`,
+    );
+    return { url };
+  });
+  app.get("/api/bots/:id/discord", async (req) => {
+    const s = session(req),
+      bot = store.get(idSchema.parse((req.params as any).id), s.owner);
+    if (!launch || !hosting.enrollment)
+      throw Error("Self-service Discord connection is unavailable");
+    currentLaunchApproval(launch);
+    const raw = await hosting.enrollment(bot);
+    if (raw) {
+      const a = Allowance.parse(raw);
+      if (
+        a.owner !== s.owner ||
+        a.bot !== bot.id ||
+        a.channelIds.length !== 1 ||
+        Date.parse(a.expiresAt) <= Date.now()
+      )
+        throw Error("Discord connection identity could not be verified");
+      bot.connector = {
+        kind: "managed",
+        applicationId: launch.gatewayApplicationId,
+        guildId: a.guildId,
+        channelId: a.channelIds[0],
+        secretReady: true,
+      };
+      store.save(bot);
+    }
+    return bot;
+  });
   app.post("/api/bots/:id/:action", async (req) => {
     const s = session(req, true),
       { id, action } = req.params as { id: string; action: string };

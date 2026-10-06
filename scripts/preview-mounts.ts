@@ -51,10 +51,11 @@ function privateDirectory(path: string, additionalUid = 0) {
 export function prepareMounts(
   a: PreviewApproval,
   command: MountCommand = invoke,
+  extra: ReturnType<typeof mountPlan> = [],
 ) {
   if (process.platform !== "linux" || process.getuid?.() !== 0)
     throw Error("Approved Linux root mount installer required");
-  for (const m of mountPlan(a)) {
+  for (const m of [...mountPlan(a), ...extra]) {
     const uid = Number(command("id", ["-u", m.user]).trim());
     if (!Number.isSafeInteger(uid) || uid <= 0)
       throw Error("Unprivileged mount owner required");

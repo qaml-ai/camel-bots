@@ -15,6 +15,8 @@ if (process.env.DISCORD_OAUTH_SYSTEMD_CREDENTIAL === "true")
   process.env.DISCORD_OAUTH_CLIENT_SECRET = serviceCredential(
     "discord-oauth.secret",
   );
+if (process.env.CAMELRUN_SYSTEMD_CREDENTIAL === "true")
+  process.env.CAMELAI_API_KEY = serviceCredential("camelrun.key");
 const { app } = await createApp();
 await app.listen({
   port: Number(process.env.PORT || 4310),

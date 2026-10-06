@@ -52,6 +52,7 @@ export class SourceWorkspace {
     private store: Store,
     private objects: ObjectStore,
     public runtime: SourceRuntime,
+    private maxExports = Number.POSITIVE_INFINITY,
   ) {
     this.importer = new ImportService(objects);
     store.db.exec(
@@ -167,6 +168,16 @@ export class SourceWorkspace {
         )
         .run(bot.id, operation, JSON.stringify(selection));
     if (!old) {
+      if (
+        (
+          this.store.db
+            .prepare("SELECT count(*) n FROM source_exports")
+            .get() as { n: number }
+        ).n >= this.maxExports
+      )
+        throw Error(
+          "Global source export allowance reached; no new snapshot requested",
+        );
       const count = this.store.db
         .prepare("SELECT count(*) n FROM source_exports WHERE bot=?")
         .get(bot.id) as { n: number };

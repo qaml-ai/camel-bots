@@ -3,6 +3,10 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
 import { starter, type Bot } from "./domain.ts";
+import {
+  currentLaunchApproval,
+  type LaunchApproval,
+} from "../scripts/launch-config.ts";
 import { assertNoMaintenance } from "../scripts/maintenance.ts";
 export class Store {
   db: DatabaseSync;
@@ -14,6 +18,60 @@ export class Store {
       `PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA max_page_count=32768; PRAGMA journal_size_limit=4194304; CREATE TABLE IF NOT EXISTS bots(id TEXT PRIMARY KEY,owner TEXT NOT NULL,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,owner TEXT NOT NULL,csrf TEXT NOT NULL,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS budgets(owner TEXT NOT NULL,day TEXT NOT NULL,builds INTEGER NOT NULL,PRIMARY KEY(owner,day)); CREATE TABLE IF NOT EXISTS operations(bot TEXT NOT NULL, id TEXT NOT NULL,result TEXT NOT NULL, PRIMARY KEY(bot,id)); CREATE TABLE IF NOT EXISTS auth_challenges(id TEXT PRIMARY KEY,json TEXT NOT NULL,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS accounts(owner TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS public_usage(owner TEXT NOT NULL,day TEXT NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(owner,day));`,
     );
     chmodSync(path, 0o600);
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS model_reservations(launch TEXT NOT NULL,owner TEXT NOT NULL,bot TEXT NOT NULL,operation TEXT NOT NULL,day TEXT NOT NULL,cents INTEGER NOT NULL,PRIMARY KEY(launch,bot,operation))",
+    );
+  }
+  reserveModelBuild(
+    a: LaunchApproval,
+    owner: string,
+    bot: string,
+    operation: string,
+    now = Date.now(),
+  ) {
+    currentLaunchApproval(a, now);
+    const day = new Date(now).toISOString().slice(0, 10),
+      launch = a.host.previewId;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (
+        this.db
+          .prepare(
+            "SELECT 1 FROM model_reservations WHERE launch=? AND bot=? AND operation=?",
+          )
+          .get(launch, bot, operation)
+      )
+        throw Error(
+          "This build was already reserved; reconcile an uncertain result before retrying",
+        );
+      const counts = this.db
+        .prepare(
+          "SELECT coalesce(sum(cents),0) cents,coalesce(sum(day=?),0) daily,coalesce(sum(day=? AND owner=?),0) account FROM model_reservations WHERE launch=?",
+        )
+        .get(day, day, owner, launch) as {
+        cents: number;
+        daily: number;
+        account: number;
+      };
+      if (
+        counts.account >= a.inference.accountRunsPerDay ||
+        counts.daily >= a.inference.globalRunsPerDay ||
+        counts.cents + a.inference.perRunCents > a.inference.totalCents
+      )
+        throw Object.assign(
+          Error(
+            "Approved model build allowance reached; paid build not started",
+          ),
+          { statusCode: 429 },
+        );
+      this.db
+        .prepare("INSERT INTO model_reservations VALUES(?,?,?,?,?,?)")
+        .run(launch, owner, bot, operation, day, a.inference.perRunCents);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
   admitAccount(owner: string) {
     if (this.db.prepare("SELECT owner FROM accounts WHERE owner=?").get(owner))
@@ -54,9 +112,22 @@ export class Store {
       throw error;
     }
   }
-  create(owner: string, name: string) {
-    if (this.list(owner).length >= 10)
-      throw new Error("Maximum 10 bots per account");
+  create(
+    owner: string,
+    name: string,
+    limits = { maxProjectsPerAccount: 10, maxProjects: 1000 },
+  ) {
+    if (this.list(owner).length >= limits.maxProjectsPerAccount)
+      throw new Error(
+        `Maximum ${limits.maxProjectsPerAccount} bots per account`,
+      );
+    if (
+      (this.db.prepare("SELECT count(*) n FROM bots").get() as { n: number })
+        .n >= limits.maxProjects
+    )
+      throw Object.assign(Error("Project capacity reached"), {
+        statusCode: 429,
+      });
     const bot: Bot = {
       id: randomUUID(),
       owner,

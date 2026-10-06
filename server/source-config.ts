@@ -5,11 +5,15 @@ import type { Store } from "./store.ts";
 import { SourceWorkspace, type SourceRuntime } from "./source-workspace.ts";
 import { LocalSourceRuntime } from "./source-local.ts";
 import { S3ObjectStore } from "./source-s3.ts";
+import { SourceObjectClient } from "./source-objects.ts";
+import type { ObjectStore } from "./file-pipeline/store.mjs";
 export function configureSource(
   store: Store,
   dataPath: string,
   fixture: boolean,
   runtime?: SourceRuntime,
+  objectStore?: ObjectStore,
+  maxExports?: number,
 ) {
   const mode =
     runtime?.kind ||
@@ -50,7 +54,7 @@ export function configureSource(
   let s3: S3ObjectStore | undefined;
   if (
     process.env.SOURCE_OBJECT_STORE &&
-    !["local", "s3"].includes(process.env.SOURCE_OBJECT_STORE)
+    !["local", "s3", "proxy"].includes(process.env.SOURCE_OBJECT_STORE)
   )
     throw Error("Unknown source object store");
   if (process.env.SOURCE_OBJECT_STORE === "s3" && !fixture) {
@@ -68,10 +72,19 @@ export function configureSource(
       process.env.SOURCE_S3_KMS_KEY_ID,
     );
   }
+  if (
+    process.env.PRODUCT_MODE === "launch" &&
+    !objectStore &&
+    process.env.SOURCE_OBJECT_STORE !== "proxy"
+  )
+    throw Error("Launch source publishing requires isolated object service");
   const objects =
-    s3 || new LocalObjectStore(join(dirname(dataPath), "source-objects"));
+    objectStore ||
+    (process.env.SOURCE_OBJECT_STORE === "proxy" && !fixture
+      ? new SourceObjectClient(process.env.SOURCE_OBJECT_SOCKET || "")
+      : s3 || new LocalObjectStore(join(dirname(dataPath), "source-objects")));
   return {
-    workspace: new SourceWorkspace(store, objects, runtime),
+    workspace: new SourceWorkspace(store, objects, runtime, maxExports),
     close: async () => {
       s3?.close();
       await agents?.close();

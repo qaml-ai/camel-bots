@@ -1,13 +1,23 @@
 import { createServer } from "node:http";
 import { chmodSync, existsSync } from "node:fs";
 import { z } from "zod";
-import { type Broker } from "./broker.ts";
+import { type Broker, EnrollmentProof } from "./broker.ts";
 import { type Version } from "../server/domain.ts";
 const Request = z
   .object({
     owner: z.string().min(1).max(100),
     bot: z.string().uuid(),
-    action: z.enum(["deploy", "stop", "status", "logs", "test", "simulate"]),
+    action: z.enum([
+      "deploy",
+      "stop",
+      "status",
+      "logs",
+      "test",
+      "simulate",
+      "enroll",
+      "enrollment",
+    ]),
+    proof: EnrollmentProof.optional(),
     version: z.unknown().optional(),
     files: z.unknown().optional(),
     event: z.unknown().optional(),
@@ -31,6 +41,12 @@ export async function listenControl(broker: Broker, socket: string) {
       const input = Request.parse(JSON.parse(raw.toString("utf8")));
       let result;
       switch (input.action) {
+        case "enroll":
+          result = await broker.enroll(input.owner, input.bot, input.proof);
+          break;
+        case "enrollment":
+          result = broker.enrollment(input.owner, input.bot);
+          break;
         case "test":
         case "simulate":
           result = await broker.rehearse(

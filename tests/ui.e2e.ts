@@ -6,6 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { createApp } from "../server/app.ts";
+import { approval } from "./helpers/launch.ts";
+import { Store } from "../server/store.ts";
+import { LocalSourceRuntime } from "../server/source-local.ts";
+import { LocalObjectStore } from "../server/file-pipeline/store.mjs";
+import { discordProvider } from "../server/auth-discord.ts";
+import { discordEnrollmentProvider } from "../server/discord-enrollment.ts";
 test(
   "real headless browser: opt-in source workspace, versioned save, native workerd rehearsal, immutable simulated publish/stop/redeploy/reload",
   {
@@ -101,6 +107,208 @@ test(
     } finally {
       await browser.close();
       await instance.app.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+test(
+  "real headless browser: public Discord sign-in/create/channel enrollment uses actual web APIs and synthetic provider/Gateway transports without external calls",
+  {
+    skip:
+      process.platform === "linux" && process.env.RUN_BROWSER_TESTS !== "true",
+  },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "enrollment-ui-")),
+      a = approval(),
+      scratch = new Store(join(root, "scratch.sqlite")),
+      local = new LocalSourceRuntime(scratch),
+      runtime = {
+        kind: "camelrun" as const,
+        me: () => local.me(),
+        createVolume: () => local.createVolume(),
+        volume: (id: string) => local.volume(id),
+      };
+    const user = "1550000000000000001",
+      guild = "1550000000000000100",
+      channel = "1550000000000000200";
+    const request: typeof fetch = async (input, options) => {
+      const url = String(input);
+      if (url === "https://discord.com/api/oauth2/token")
+        return Response.json({
+          access_token: "synthetic-ui-access",
+          token_type: "Bearer",
+          scope: String(
+            new URLSearchParams(String(options?.body)).get("code"),
+          ).includes("enrollment")
+            ? "identify guilds"
+            : "identify",
+          expires_in: 3600,
+        });
+      if (url === "https://discord.com/api/v10/users/@me")
+        return Response.json({ id: user });
+      assert.equal(
+        url,
+        "https://discord.com/api/v10/users/@me/guilds?limit=200",
+      );
+      return Response.json([{ id: guild, owner: true, permissions: "0" }]);
+    };
+    const config = {
+      origin: a.host.publicOrigin,
+      clientId: a.gatewayApplicationId,
+      clientSecret: "synthetic-ui-oauth-secret",
+    };
+    let allowance: any = null;
+    const instance = await createApp({
+      launchApproval: a,
+      publicAccess: true,
+      publicOrigin: a.host.publicOrigin,
+      dataPath: join(root, "control.sqlite"),
+      sourceRuntime: runtime,
+      sourceObjects: new LocalObjectStore(join(root, "objects")),
+      identityProvider: discordProvider(config, request),
+      enrollmentProvider: discordEnrollmentProvider(config, request),
+      hosting: {
+        mode: "live",
+        enroll: async (bot, proof) =>
+          (allowance = {
+            owner: bot.owner,
+            bot: bot.id,
+            guildId: proof.guildId,
+            channelIds: [proof.channelId],
+            expiresAt: a.host.expiresAt,
+          }),
+        enrollment: async () => allowance,
+        deploy: async () => {
+          throw Error("No deployment requested");
+        },
+        stop: async () => {
+          throw Error("No stop requested");
+        },
+        status: async () => null,
+        logs: async () => [],
+      },
+    });
+    const address = await instance.app.listen({ host: "127.0.0.1", port: 0 }),
+      browser = await chromium.launch({
+        headless: true,
+        args: ["--host-resolver-rules=MAP * ~NOTFOUND"],
+      }),
+      context = await browser.newContext({
+        viewport: { width: 1440, height: 1000 },
+        serviceWorkers: "block",
+      }),
+      page = await context.newPage(),
+      errors: string[] = [],
+      transportTrace: {
+        path: string;
+        status: number;
+        cookieNames: string[];
+      }[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === a.host.publicOrigin) {
+        const response = await route.fetch({
+          url: address + url.pathname + url.search,
+          headers: await route.request().allHeaders(),
+          maxRedirects: 0,
+        });
+        transportTrace.push({
+          path: url.pathname,
+          status: response.status(),
+          cookieNames: (await context.cookies()).map((c) => c.name),
+        });
+        if (response.status() === 302) {
+          const target = new URL(
+            response.headers().location,
+            a.host.publicOrigin,
+          );
+          assert.equal(target.origin, a.host.publicOrigin);
+          // Playwright routes do not intercept later hops in an HTTP redirect
+          // chain. Test-only navigation document starts a new intercepted
+          // request; preserve actual API Set-Cookie headers. External DNS is
+          // disabled so a harness regression cannot reach the real hostname.
+          await route.fulfill({
+            status: 200,
+            headers: {
+              "content-type": "text/html",
+              "set-cookie": response.headers()["set-cookie"] || "",
+              "content-security-policy":
+                "default-src 'none'; script-src 'unsafe-inline'",
+            },
+            body:
+              "<!doctype html><script>location.replace(" +
+              JSON.stringify(target.href) +
+              ")</script>",
+          });
+        } else await route.fulfill({ response });
+        return;
+      }
+      if (
+        url.origin === "https://discord.com" &&
+        url.pathname === "/oauth2/authorize"
+      ) {
+        const code = url.searchParams.get("scope")?.includes("guilds")
+          ? "synthetic-enrollment"
+          : "synthetic-login";
+        const target =
+          a.host.publicOrigin +
+          "/api/auth/callback?code=" +
+          code +
+          "&state=" +
+          url.searchParams.get("state");
+        await route.fulfill({
+          status: 200,
+          headers: {
+            "content-type": "text/html",
+            "content-security-policy":
+              "default-src 'none'; script-src 'unsafe-inline'",
+          },
+          body:
+            "<!doctype html><script>location.replace(" +
+            JSON.stringify(target) +
+            ")</script>",
+        });
+        return;
+      }
+      await route.abort();
+    });
+    try {
+      await page.goto(a.host.publicOrigin);
+      await page.getByRole("button", { name: "Continue with Discord" }).click();
+      await expect(page.getByLabel("Bot name"))
+        .toBeVisible({ timeout: 5000 })
+        .catch(async (error) => {
+          throw Error(
+            (error as Error).message +
+              "\n" +
+              JSON.stringify({
+                transportTrace,
+                body: (await page.locator("body").innerText()).slice(0, 500),
+              }),
+          );
+        });
+      await page.getByLabel("Bot name").fill("Public enrollment UI");
+      await page.getByRole("button", { name: "Meet your bot" }).click();
+      await page.getByRole("button", { name: "Discord setup" }).click();
+      await page
+        .getByLabel("Discord channel link")
+        .fill(`https://discord.com/channels/${guild}/${channel}`);
+      await page
+        .getByRole("button", { name: "Connect Discord server" })
+        .click();
+      await expect(page.getByRole("status")).toContainText(
+        "Connected to your Discord channel",
+      );
+      const bot = instance.store.list(allowance.owner)[0];
+      assert.equal(bot.connector.channelId, channel);
+      assert.equal(bot.connector.kind, "managed");
+      assert(!JSON.stringify(bot).includes("synthetic-ui-access"));
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+      await instance.app.close();
+      scratch.close();
       rmSync(root, { recursive: true, force: true });
     }
   },

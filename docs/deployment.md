@@ -1,5 +1,7 @@
 # Linux gVisor deployment
 
+For the current public self-service product, use [dedicated launch configuration and activation gates](public-launch.md). Earlier preview/shared-resource examples below remain historical or staging-only.
+
 The product is integrated locally. The directly approved disposable AWS retry passed the full native Linux verifier and real quota/OOM/CPU probes; its exact instance and root disk were removed before expiry. Production service activation remains unverified. See the [actual AWS evidence](aws-runtime-validation.md) and [reviewable operator handoff](user-run-linux-validation.md). Historical provider evidence is archived in [Fly deployment](deployment-fly-archive.md); it is not the active setup path.
 
 ## Existing approved Linux host

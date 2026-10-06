@@ -10,6 +10,8 @@ import {
   readdirSync,
   lstatSync,
   readFileSync,
+  writeFileSync,
+  realpathSync,
 } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -26,7 +28,7 @@ import {
   Proposal,
 } from "../server/domain.ts";
 import { compileFiles, verifyArtifact } from "../server/engine.ts";
-import { checkStorage } from "./storage.ts";
+import { checkStorage, requireBoundedFilesystem } from "./storage.ts";
 import { testFiles } from "../server/sandbox.ts";
 export const Allowance = z
   .object({
@@ -41,6 +43,24 @@ export const Allowance = z
   })
   .strict();
 export type Allowance = z.infer<typeof Allowance>;
+export const EnrollmentProof = z
+  .object({
+    id: z.string().uuid(),
+    owner: z.string().regex(/^discord-[a-f0-9]{64}$/),
+    guildId: z.string().regex(/^\d{17,20}$/),
+    channelId: z.string().regex(/^\d{17,20}$/),
+    expiresAt: z.string().datetime(),
+  })
+  .strict();
+export type EnrollmentProof = z.infer<typeof EnrollmentProof>;
+export const EnrollmentRecord = z
+  .object({
+    allowance: Allowance,
+    slot: z.number().int().min(0).max(9),
+    state: z.enum(["reserved", "ready"]),
+  })
+  .strict();
+export type EnrollmentRecord = z.infer<typeof EnrollmentRecord>;
 const scope = (owner: string, bot: string) =>
   createHash("sha256")
     .update(JSON.stringify([owner, bot]))
@@ -60,6 +80,10 @@ export class Broker {
     private directory: string,
     private executor: Executor,
     allowances: unknown,
+    private options: {
+      publicRehearsalUntil?: string;
+      publicHosting?: { slots: number; expiresAt: string };
+    } = {},
   ) {
     assertNoMaintenance(directory);
     this.allowances = z.array(Allowance).max(10).parse(allowances);
@@ -79,9 +103,286 @@ export class Broker {
     chmodSync(directory, 0o700);
     // Atomic local ownership; a stale lock after a crash needs operator review.
     mkdirSync(join(directory, ".owner"), { mode: 0o700 });
-    this.db = new DatabaseSync(join(directory, "registry.sqlite"));
-    this.db.exec(
-      "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA max_page_count=4096; CREATE TABLE IF NOT EXISTS releases(scope TEXT PRIMARY KEY,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS versions(scope TEXT, id TEXT, json TEXT NOT NULL, PRIMARY KEY(scope,id))",
+    let initialized: DatabaseSync | undefined;
+    try {
+      this.db = initialized = new DatabaseSync(
+        join(directory, "registry.sqlite"),
+      );
+      this.db.exec(
+        "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA max_page_count=4096; CREATE TABLE IF NOT EXISTS releases(scope TEXT PRIMARY KEY,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS versions(scope TEXT, id TEXT, json TEXT NOT NULL, PRIMARY KEY(scope,id))",
+      );
+      this.db.exec(
+        "CREATE TABLE IF NOT EXISTS enrollments(scope TEXT PRIMARY KEY,slot INTEGER UNIQUE NOT NULL,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS enrollment_proofs(id TEXT PRIMARY KEY)",
+      );
+      const enrolled = this.db
+        .prepare("SELECT scope,slot,json FROM enrollments ORDER BY slot")
+        .all() as { scope: string; slot: number; json: string }[];
+      if (enrolled.length && !options.publicHosting)
+        throw Error(
+          "Persisted public enrollments require approved hosting policy",
+        );
+      if (options.publicHosting) {
+        if (
+          options.publicHosting.slots !== 10 ||
+          !Number.isFinite(Date.parse(options.publicHosting.expiresAt)) ||
+          Date.parse(options.publicHosting.expiresAt) <= Date.now()
+        )
+          throw Error("Explicit bounded public hosting policy required");
+        for (let slot = 0; slot < 10; slot++) {
+          const root = this.slotRoot(slot);
+          if (!lstatSync(root).isDirectory() || realpathSync(root) !== root)
+            throw Error("Prepared real tenant slot required");
+          if (executor.kind === "gvisor") requireBoundedFilesystem(root);
+          checkStorage(root);
+        }
+        if (enrolled.length + this.allowances.length > 10)
+          throw Error("Hosted bot capacity reached");
+      }
+      for (const row of enrolled) {
+        const record = EnrollmentRecord.parse(JSON.parse(row.json)),
+          a = record.allowance;
+        if (
+          row.scope !== scope(a.owner, a.bot) ||
+          row.slot !== record.slot ||
+          a.channelIds.length !== 1 ||
+          !/^discord-[a-f0-9]{64}$/.test(a.owner) ||
+          Date.parse(a.expiresAt) > Date.parse(options.publicHosting!.expiresAt)
+        )
+          throw Error("Enrollment identity differs from policy");
+        if (scopes.has(row.scope))
+          throw Error("Persisted enrollment scope conflicts");
+        scopes.add(row.scope);
+        for (const channel of a.channelIds) {
+          const route = a.guildId + ":" + channel;
+          if (routes.has(route))
+            throw Error("Persisted enrollment route conflicts");
+          routes.add(route);
+        }
+        if (record.state === "ready") {
+          this.verifySlot(record, a.owner, a.bot);
+          if (
+            this.allowances.some(
+              (old) =>
+                (old.owner === a.owner && old.bot === a.bot) ||
+                (old.guildId === a.guildId &&
+                  old.channelIds.some((c) => a.channelIds.includes(c))),
+            )
+          )
+            throw Error("Persisted Discord route conflicts");
+          this.allowances.push(a);
+        }
+      }
+    } catch (error) {
+      initialized?.close();
+      rmSync(join(directory, ".owner"), { recursive: true });
+      throw error;
+    }
+  }
+
+  private enrollmentVerifier?: (
+    guild: string,
+    channel: string,
+  ) => Promise<void>;
+  setEnrollmentVerifier(
+    verifier?: (guild: string, channel: string) => Promise<void>,
+  ) {
+    this.enrollmentVerifier = verifier;
+  }
+  private slotRoot(slot: number) {
+    return join(this.directory, "slots", `slot-${slot}`);
+  }
+  private enrollmentRecord(owner: string, bot: string) {
+    const row = this.db
+      .prepare("SELECT json FROM enrollments WHERE scope=?")
+      .get(scope(owner, bot)) as { json: string } | undefined;
+    return row ? EnrollmentRecord.parse(JSON.parse(row.json)) : undefined;
+  }
+  private verifySlot(record: EnrollmentRecord, owner: string, bot: string) {
+    const root = this.slotRoot(record.slot),
+      key = scope(owner, bot),
+      marker = join(root, ".tenant-scope");
+    if (
+      realpathSync(root) !== root ||
+      !lstatSync(marker).isFile() ||
+      lstatSync(marker).nlink !== 1 ||
+      readFileSync(marker, "utf8") !== key
+    )
+      throw Error("Tenant slot identity differs; preserve data");
+    const data = join(root, "tenant");
+    if (realpathSync(data) !== data || !lstatSync(data).isDirectory())
+      throw Error("Private tenant slot directory required");
+    return data;
+  }
+  private tenantDirectory(owner: string, bot: string) {
+    const record = this.enrollmentRecord(owner, bot);
+    if (record) {
+      if (record.state !== "ready")
+        throw Error("Tenant enrollment needs reconciliation");
+      return this.verifySlot(record, owner, bot);
+    }
+    return join(this.directory, "tenants", scope(owner, bot));
+  }
+  enrollment(owner: string, bot: string) {
+    const record = this.enrollmentRecord(owner, bot);
+    return record?.state === "ready"
+      ? record.allowance
+      : this.allowances.find((a) => a.owner === owner && a.bot === bot) || null;
+  }
+  // Only trusted control socket calls this after Current User/guild OAuth proof.
+  // Generated Workers never receive this socket, proof or Gateway credential.
+  enroll(owner: string, bot: string, input: unknown) {
+    const proof = EnrollmentProof.parse(input),
+      policy = this.options.publicHosting;
+    if (
+      !policy ||
+      !this.enrollmentVerifier ||
+      owner !== proof.owner ||
+      !z.string().uuid().safeParse(bot).success ||
+      Date.parse(proof.expiresAt) <= Date.now() ||
+      Date.parse(proof.expiresAt) > Date.now() + 60000
+    )
+      throw Error("Verified public enrollment capability required");
+    return this.enqueue(
+      owner,
+      bot,
+      async () => {
+        await this.enrollmentVerifier!(proof.guildId, proof.channelId);
+        if (
+          Date.parse(proof.expiresAt) <= Date.now() ||
+          Date.parse(policy.expiresAt) <= Date.now() ||
+          this.closed
+        )
+          throw Error("Enrollment window expired");
+        if (
+          this.db
+            .prepare("SELECT id FROM enrollment_proofs WHERE id=?")
+            .get(proof.id)
+        )
+          throw Error("Enrollment proof already consumed");
+        const fixed = this.allowances.find(
+            (a) => a.owner === owner && a.bot === bot,
+          ),
+          old = this.enrollmentRecord(owner, bot);
+        if (
+          old &&
+          (old.allowance.guildId !== proof.guildId ||
+            old.allowance.channelIds.length !== 1 ||
+            old.allowance.channelIds[0] !== proof.channelId)
+        )
+          throw Error(
+            "An enrolled bot keeps its server and channel; existing data retained",
+          );
+        if (fixed && !old)
+          throw Error(
+            "Fixed operator route cannot be changed through public enrollment",
+          );
+        if (
+          this.allowances.some(
+            (a) =>
+              !(a.owner === owner && a.bot === bot) &&
+              a.guildId === proof.guildId &&
+              a.channelIds.includes(proof.channelId),
+          )
+        )
+          throw Error("Discord channel already assigned to another bot");
+        for (const row of this.db
+          .prepare("SELECT scope,json FROM enrollments")
+          .all() as { scope: string; json: string }[]) {
+          const reserved = EnrollmentRecord.parse(JSON.parse(row.json));
+          if (
+            row.scope !== scope(owner, bot) &&
+            reserved.allowance.guildId === proof.guildId &&
+            reserved.allowance.channelIds.includes(proof.channelId)
+          )
+            throw Error(
+              "Discord channel already reserved; reconcile existing enrollment",
+            );
+        }
+        if (
+          !old &&
+          this.allowances.length +
+            (
+              this.db
+                .prepare(
+                  "SELECT count(*) n FROM enrollments WHERE json_extract(json,'$.state')='reserved'",
+                )
+                .get() as { n: number }
+            ).n >=
+            policy.slots
+        )
+          throw Error("Hosted bot capacity reached; existing data retained");
+        if (
+          (
+            this.db
+              .prepare("SELECT count(*) n FROM enrollment_proofs")
+              .get() as { n: number }
+          ).n >= 10000
+        )
+          throw Error("Enrollment proof capacity reached");
+        const used = new Set(
+          (
+            this.db.prepare("SELECT slot FROM enrollments").all() as {
+              slot: number;
+            }[]
+          ).map((r) => r.slot),
+        );
+        const slot =
+          old?.slot ??
+          Array.from({ length: policy.slots }, (_, i) => i).find(
+            (i) => !used.has(i),
+          );
+        if (slot === undefined) throw Error("Hosted bot capacity reached");
+        const record: EnrollmentRecord = {
+          slot,
+          state: "reserved",
+          allowance: Allowance.parse({
+            owner,
+            bot,
+            guildId: proof.guildId,
+            channelIds: [proof.channelId],
+            expiresAt: policy.expiresAt,
+          }),
+        };
+        const root = this.slotRoot(slot),
+          key = scope(owner, bot),
+          marker = join(root, ".tenant-scope");
+        if (!old && readdirSync(root).length)
+          throw Error("Unused slot contains data; preserve and reconcile");
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          this.db
+            .prepare("INSERT INTO enrollment_proofs VALUES(?)")
+            .run(proof.id);
+          this.db
+            .prepare(
+              "INSERT INTO enrollments VALUES(?,?,?) ON CONFLICT(scope) DO UPDATE SET json=excluded.json",
+            )
+            .run(key, slot, JSON.stringify(record));
+          this.db.exec("COMMIT");
+        } catch (error) {
+          this.db.exec("ROLLBACK");
+          throw error;
+        }
+        // Reserve before creating filesystem state. A crash retains this mapping;
+        // a new verified proof can finish it, never reuse the slot for another user.
+        if (!existsSync(marker))
+          writeFileSync(marker, key, { mode: 0o600, flag: "wx" });
+        if (readFileSync(marker, "utf8") !== key)
+          throw Error("Tenant slot identity differs");
+        mkdirSync(join(root, "tenant"), { recursive: true, mode: 0o700 });
+        this.verifySlot(record, owner, bot);
+        record.state = "ready";
+        this.db
+          .prepare("UPDATE enrollments SET json=? WHERE scope=?")
+          .run(JSON.stringify(record), key);
+        const index = this.allowances.findIndex(
+          (a) => a.owner === owner && a.bot === bot,
+        );
+        if (index < 0) this.allowances.push(record.allowance);
+        else this.allowances[index] = record.allowance;
+        return record.allowance;
+      },
+      true,
     );
   }
   private allowance(owner: string, bot: string) {
@@ -117,8 +418,16 @@ export class Broker {
     owner: string,
     bot: string,
     action: () => Promise<T>,
+    rehearsal = false,
   ): Promise<T> {
-    this.allowance(owner, bot);
+    if (rehearsal && this.options.publicRehearsalUntil) {
+      if (
+        !/^discord-[a-f0-9]{64}$/.test(owner) ||
+        !z.string().uuid().safeParse(bot).success ||
+        Date.parse(this.options.publicRehearsalUntil) <= Date.now()
+      )
+        return Promise.reject(Error("Public rehearsal scope or expiry denied"));
+    } else this.allowance(owner, bot);
     if (this.closed) return Promise.reject(Error("Runner shutting down"));
     const key = scope(owner, bot),
       q = this.queues.get(key) || { tail: Promise.resolve(), count: 0 };
@@ -134,34 +443,42 @@ export class Broker {
     return completed;
   }
   rehearse(owner: string, bot: string, input: unknown, event?: unknown) {
-    return this.enqueue(owner, bot, async () => {
-      if (Date.parse(this.allowance(owner, bot).expiresAt) <= Date.now())
-        throw Error("Hosting allowance expired");
-      const files = validateFiles(input),
-        base = join(this.directory, "rehearsals");
-      mkdirSync(base, { recursive: true, mode: 0o700 });
-      const run = async (
-        artifact: import("../server/engine.ts").Artifact,
-        ev: BotEvent,
-        directory: string,
-        namespace: string,
-      ) =>
-        Proposal.parse(
-          await this.executor.execute(artifact, ev, directory, namespace),
+    return this.enqueue(
+      owner,
+      bot,
+      async () => {
+        const allowance = this.allowances.find(
+          (a) => a.owner === owner && a.bot === bot,
         );
-      if (event === undefined) return testFiles(files, run, base);
-      const directory = mkdtempSync(join(base, "simulate-"));
-      try {
-        return await run(
-          await compileFiles(files),
-          Event.parse(event),
-          directory,
-          scope(owner, bot),
-        );
-      } finally {
-        rmSync(directory, { recursive: true, force: true });
-      }
-    });
+        if (allowance && Date.parse(allowance.expiresAt) <= Date.now())
+          throw Error("Hosting allowance expired");
+        const files = validateFiles(input),
+          base = join(this.directory, "rehearsals");
+        mkdirSync(base, { recursive: true, mode: 0o700 });
+        const run = async (
+          artifact: import("../server/engine.ts").Artifact,
+          ev: BotEvent,
+          directory: string,
+          namespace: string,
+        ) =>
+          Proposal.parse(
+            await this.executor.execute(artifact, ev, directory, namespace),
+          );
+        if (event === undefined) return testFiles(files, run, base);
+        const directory = mkdtempSync(join(base, "simulate-"));
+        try {
+          return await run(
+            await compileFiles(files),
+            Event.parse(event),
+            directory,
+            scope(owner, bot),
+          );
+        } finally {
+          rmSync(directory, { recursive: true, force: true });
+        }
+      },
+      true,
+    );
   }
   deploy(owner: string, bot: string, version: Version) {
     return this.enqueue(owner, bot, async () => {
@@ -237,7 +554,7 @@ export class Broker {
       // has exited. Rehearse only migrations against a consistent closed-volume
       // copy, never a handler and never the original. Legacy broker DBs are not
       // copied/imported/converted here.
-      const source = join(this.directory, "tenants", key),
+      const source = this.tenantDirectory(owner, bot),
         base = join(this.directory, "rehearsals");
       mkdirSync(base, { recursive: true, mode: 0o700 });
       const copy = mkdtempSync(join(base, "migration-"));
@@ -379,7 +696,7 @@ export class Broker {
           event,
           async (artifact, ev) => {
             const key = scope(owner, bot),
-              directory = join(this.directory, "tenants", key);
+              directory = this.tenantDirectory(owner, bot);
             mkdirSync(directory, { recursive: true, mode: 0o700 });
             for (const m of artifact.migrations)
               this.db

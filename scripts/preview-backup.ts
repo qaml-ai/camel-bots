@@ -27,6 +27,7 @@ import {
   type PreviewApproval,
 } from "./preview-config.ts";
 import { checkStorage } from "../runner/storage.ts";
+import { EnrollmentRecord } from "../runner/broker.ts";
 
 const entry = z
   .object({
@@ -63,10 +64,19 @@ const Manifest = z
           .strict(),
       )
       .max(10),
+    source: z.boolean().optional(),
+    enrollments: z.array(EnrollmentRecord).max(10).optional(),
     files: z.array(entry).min(1).max(4096),
   })
   .strict();
-type Roots = { web: string; runner: string; maintenance: string };
+type Roots = {
+  web: string;
+  runner: string;
+  maintenance: string;
+  source?: string;
+  enrollmentSlots?: 10;
+  sourceBinding?: string;
+};
 function durable(path: string) {
   const fd = openSync(path, "r");
   try {
@@ -75,10 +85,10 @@ function durable(path: string) {
     closeSync(fd);
   }
 }
-export function assertServicesStopped() {
+export function assertServicesStopped(source = false) {
   if (process.platform !== "linux" || process.getuid?.() !== 0)
     throw Error("Approved Linux root backup operator required");
-  for (const name of ["web", "runner"]) {
+  for (const name of source ? ["web", "runner", "source"] : ["web", "runner"]) {
     const state = execFileSync(
       "systemctl",
       [
@@ -121,10 +131,86 @@ function relativeFile(path: string) {
     throw Error("Invalid archive path");
   if (
     !/^web\/control\.sqlite(?:-wal|-shm)?$/.test(path) &&
+    !/^source\/objects\.sqlite(?:-wal|-shm)?$/.test(path) &&
     !/^runner\/(?:registry|[a-f0-9]{64})\.sqlite(?:-wal|-shm)?$/.test(path) &&
-    !/^runner\/tenants\/[a-f0-9]{64}\//.test(path)
+    !/^runner\/tenants\/[a-f0-9]{64}\//.test(path) &&
+    !/^runner\/slots\/slot-[0-9]\/(?:\.tenant-scope|tenant\/.+)$/.test(path)
   )
     throw Error("Archive file outside approved data scope");
+}
+function enrollmentRecords(runner: string, a: PreviewApproval, slots?: 10) {
+  const db = new DatabaseSync(join(runner, "registry.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    const present = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='enrollments'",
+      )
+      .get();
+    const rows = present
+      ? (db
+          .prepare("SELECT scope,slot,json FROM enrollments ORDER BY slot")
+          .all() as { scope: string; slot: number; json: string }[])
+      : [];
+    if (rows.length && slots !== 10)
+      throw Error("Public enrollment data needs approved slot policy");
+    if (rows.length + a.tenants.length > 10)
+      throw Error("Invalid enrollment capacity");
+    const scopes = new Set(a.tenants.map((t) => tenantScope(t.owner, t.bot))),
+      used = new Set<number>(),
+      channels = new Set<string>();
+    return rows.map((row) => {
+      const r = EnrollmentRecord.parse(JSON.parse(row.json)),
+        key = tenantScope(r.allowance.owner, r.allowance.bot);
+      if (
+        row.scope !== key ||
+        row.slot !== r.slot ||
+        scopes.has(key) ||
+        used.has(r.slot) ||
+        !/^discord-[a-f0-9]{64}$/.test(r.allowance.owner) ||
+        Date.parse(r.allowance.expiresAt) > Date.parse(a.expiresAt) ||
+        r.allowance.channelIds.length !== 1
+      )
+        throw Error("Invalid enrollment archive identity");
+      scopes.add(key);
+      used.add(r.slot);
+      const channel = r.allowance.guildId + ":" + r.allowance.channelIds[0];
+      if (channels.has(channel))
+        throw Error("Conflicting enrollment archive route");
+      channels.add(channel);
+      return r;
+    });
+  } finally {
+    db.close();
+  }
+}
+function archiveScopes(
+  a: PreviewApproval,
+  records: z.infer<typeof EnrollmentRecord>[],
+) {
+  return [
+    ...a.tenants,
+    ...records.map((r) => ({ owner: r.allowance.owner, bot: r.allowance.bot })),
+  ].map((t) => ({
+    ...t,
+    namespace: tenantScope(t.owner, t.bot),
+    object: "primary-v1",
+  }));
+}
+function verifySourceBinding(source: string, expected?: string) {
+  if (!expected) return;
+  const db = new DatabaseSync(join(source, "objects.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    const row = db.prepare("SELECT binding FROM identity").get() as
+      { binding: string } | undefined;
+    if (row?.binding !== expected)
+      throw Error("Publisher restore namespace differs from launch");
+  } finally {
+    db.close();
+  }
 }
 function inspectFile(base: string, path: string) {
   relativeFile(path);
@@ -159,12 +245,15 @@ export function createBackup(
   destination: string,
   stopped: () => void = assertServicesStopped,
 ) {
+  if (roots.source && stopped === assertServicesStopped)
+    stopped = () => assertServicesStopped(true);
   stopped();
   for (const p of [
     roots.web,
     roots.runner,
     roots.maintenance,
     dirname(destination),
+    ...(roots.source ? [roots.source] : []),
   ])
     safeDirectory(p);
   if (
@@ -173,20 +262,87 @@ export function createBackup(
   )
     throw Error("Maintenance fence and clean single-owner shutdown required");
   if (existsSync(destination)) throw Error("Backup destination must be new");
+  if (roots.source && existsSync(join(roots.source, ".owner")))
+    throw Error("Source publisher must have clean single-owner shutdown");
   const all: string[] = [];
+  if (roots.source) {
+    for (const name of readdirSync(roots.source)) {
+      if (!/^objects\.sqlite(?:-wal|-shm)?$/.test(name))
+        throw Error("Unexpected publisher data; preserve and review");
+      all.push("source/" + name);
+    }
+    if (!all.includes("source/objects.sqlite"))
+      throw Error("Source quota ledger required");
+    verifySourceBinding(roots.source, roots.sourceBinding);
+  }
+  const sourceRoot = (path: string) =>
+    path.startsWith("web/")
+      ? roots.web
+      : path.startsWith("source/")
+        ? roots.source!
+        : roots.runner;
   for (const name of readdirSync(roots.web))
     if (/^control\.sqlite(?:-wal|-shm)?$/.test(name)) all.push("web/" + name);
   if (!all.includes("web/control.sqlite"))
     throw Error("Control database required");
-  const approved = new Set(a.tenants.map((t) => tenantScope(t.owner, t.bot)));
+  const enrollments = enrollmentRecords(roots.runner, a, roots.enrollmentSlots);
+  const approved = new Set(
+    archiveScopes(a, enrollments).map((t) => t.namespace),
+  );
   for (const name of readdirSync(roots.runner)) {
     if (/^(?:registry|[a-f0-9]{64})\.sqlite(?:-wal|-shm)?$/.test(name)) {
       const scope = name.match(/^([a-f0-9]{64})\./)?.[1];
       if (scope && !approved.has(scope))
         throw Error("Foreign broker data needs separate approval");
       all.push("runner/" + name);
-    } else if (!["tenants", "rehearsals"].includes(name))
+    } else if (
+      ![
+        "tenants",
+        "rehearsals",
+        ...(roots.enrollmentSlots ? ["slots"] : []),
+      ].includes(name)
+    )
       throw Error("Unexpected runner data; preserve and review");
+  }
+  if (roots.enrollmentSlots) {
+    const base = join(roots.runner, "slots");
+    safeDirectory(base);
+    if (readdirSync(base).some((n) => !/^slot-[0-9]$/.test(n)))
+      throw Error("Unexpected tenant slot data");
+    for (let slot = 0; slot < roots.enrollmentSlots; slot++) {
+      const root = join(base, `slot-${slot}`),
+        r = enrollments.find((r) => r.slot === slot);
+      safeDirectory(root);
+      checkStorage(root);
+      if (!r) {
+        if (readdirSync(root).length)
+          throw Error("Unassigned tenant slot contains data");
+        continue;
+      }
+      const marker = join(root, ".tenant-scope"),
+        key = tenantScope(r.allowance.owner, r.allowance.bot);
+      if (
+        existsSync(marker) &&
+        (!lstatSync(marker).isFile() || readFileSync(marker, "utf8") !== key)
+      )
+        throw Error("Tenant slot marker differs from enrollment");
+      if (
+        r.state === "ready" &&
+        (!existsSync(marker) || !existsSync(join(root, "tenant")))
+      )
+        throw Error("Ready tenant slot data missing");
+      for (const name of readdirSync(root, { recursive: true })) {
+        const path = join(root, String(name)),
+          s = lstatSync(path);
+        if (s.isFile()) all.push(`runner/slots/slot-${slot}/` + String(name));
+        else if (
+          s.isDirectory() &&
+          String(name) !== "tenant" &&
+          !String(name).startsWith("tenant/")
+        )
+          throw Error("Unexpected tenant slot directory");
+      }
+    }
   }
   const tenantRoot = join(roots.runner, "tenants");
   if (existsSync(tenantRoot)) {
@@ -212,7 +368,7 @@ export function createBackup(
   mkdirSync(scratch, { mode: 0o700 });
   try {
     const before = all.map((path) => {
-      const root = path.startsWith("web/") ? roots.web : roots.runner,
+      const root = sourceRoot(path),
         relative = path.slice(path.indexOf("/") + 1),
         s = lstatSync(join(root, relative));
       if (!s.isFile() || s.nlink !== 1 || s.size > 256 * 1024 * 1024)
@@ -229,7 +385,7 @@ export function createBackup(
       throw Error("Backup byte limit reached");
     for (const f of before) {
       const source = join(
-          f.path.startsWith("web/") ? roots.web : roots.runner,
+          sourceRoot(f.path),
           f.path.slice(f.path.indexOf("/") + 1),
         ),
         target = join(scratch, f.path);
@@ -241,12 +397,13 @@ export function createBackup(
     stopped();
     if (
       existsSync(join(roots.runner, ".owner")) ||
+      (roots.source && existsSync(join(roots.source, ".owner"))) ||
       !existsSync(join(roots.maintenance, ".maintenance"))
     )
       throw Error("Backup ownership changed");
     for (const f of before) {
       const source = join(
-        f.path.startsWith("web/") ? roots.web : roots.runner,
+        sourceRoot(f.path),
         f.path.slice(f.path.indexOf("/") + 1),
       );
       if (
@@ -263,11 +420,9 @@ export function createBackup(
       previewId: a.previewId,
       createdAt: new Date().toISOString(),
       engine,
-      scopes: a.tenants.map((t) => ({
-        ...t,
-        namespace: tenantScope(t.owner, t.bot),
-        object: "primary-v1",
-      })),
+      scopes: archiveScopes(a, enrollments),
+      ...(roots.enrollmentSlots ? { enrollments } : {}),
+      ...(roots.source ? { source: true } : {}),
       files,
     });
     writeFileSync(
@@ -292,6 +447,11 @@ export function restoreBackup(
   a: PreviewApproval,
   archive: string,
   destination: string,
+  options: {
+    enrollmentSlots?: 10;
+    requireSource?: boolean;
+    sourceBinding?: string;
+  } = {},
 ) {
   safeDirectory(archive);
   safeDirectory(dirname(destination));
@@ -308,13 +468,9 @@ export function restoreBackup(
   if (
     manifest.previewId !== a.previewId ||
     JSON.stringify(manifest.scopes) !==
-      JSON.stringify(
-        a.tenants.map((t) => ({
-          ...t,
-          namespace: tenantScope(t.owner, t.bot),
-          object: "primary-v1",
-        })),
-      )
+      JSON.stringify(archiveScopes(a, manifest.enrollments || [])) ||
+    (Boolean(manifest.enrollments) && options.enrollmentSlots !== 10) ||
+    (options.requireSource && !manifest.source)
   )
     throw Error("Restore identity binding mismatch");
   if (
@@ -322,12 +478,48 @@ export function restoreBackup(
     manifest.files.reduce((n, f) => n + f.bytes, 0) > 512 * 1024 * 1024
   )
     throw Error("Invalid backup limits");
+  if (
+    Boolean(manifest.source) !==
+      manifest.files.some((f) => f.path.startsWith("source/")) ||
+    (manifest.source &&
+      !manifest.files.some((f) => f.path === "source/objects.sqlite"))
+  )
+    throw Error("Source quota restore manifest mismatch");
   for (const f of manifest.files) {
+    const slot = f.path.match(/^runner\/slots\/slot-([0-9])\//)?.[1];
+    if (
+      slot !== undefined &&
+      !manifest.enrollments?.some((r) => r.slot === Number(slot))
+    )
+      throw Error("Archive slot outside enrollment identity");
+    const scope = f.path.match(
+      /^runner\/(?:tenants\/)?([a-f0-9]{64})(?:\/|\.sqlite)/,
+    )?.[1];
+    if (scope && !manifest.scopes.some((t) => t.namespace === scope))
+      throw Error("Archive file outside tenant identity");
     const actual = inspectFile(archive, f.path);
     // Ancestors as well as leaf files must be real directories, not symlinks.
     safeDirectory(dirname(join(archive, f.path)));
     if (actual.sha256 !== f.sha256 || actual.bytes !== f.bytes)
       throw Error("Backup hash mismatch");
+  }
+  if (
+    JSON.stringify(
+      enrollmentRecords(join(archive, "runner"), a, options.enrollmentSlots),
+    ) !== JSON.stringify(manifest.enrollments || [])
+  )
+    throw Error("Enrollment registry differs from archive");
+  if (manifest.source)
+    verifySourceBinding(join(archive, "source"), options.sourceBinding);
+  for (const r of manifest.enrollments || []) {
+    const marker = `runner/slots/slot-${r.slot}/.tenant-scope`;
+    if (
+      r.state === "ready" &&
+      (!manifest.files.some((f) => f.path === marker) ||
+        readFileSync(join(archive, marker), "utf8") !==
+          tenantScope(r.allowance.owner, r.allowance.bot))
+    )
+      throw Error("Restored enrollment marker missing or invalid");
   }
   const scratch = destination + ".partial-" + randomUUID();
   mkdirSync(scratch, { mode: 0o700 });
@@ -342,7 +534,21 @@ export function restoreBackup(
         throw Error("Restore changed during copy");
     }
     integrity(scratch, manifest.files);
-    for (const sub of ["web", "runner"])
+    if (options.enrollmentSlots)
+      for (let slot = 0; slot < options.enrollmentSlots; slot++)
+        mkdirSync(join(scratch, "runner", "slots", `slot-${slot}`), {
+          recursive: true,
+          mode: 0o700,
+        });
+    for (const r of manifest.enrollments || [])
+      if (r.state === "ready")
+        mkdirSync(
+          join(scratch, "runner", "slots", `slot-${r.slot}`, "tenant"),
+          { recursive: true, mode: 0o700 },
+        );
+    for (const sub of manifest.source
+      ? ["web", "runner", "source"]
+      : ["web", "runner"])
       writeFileSync(
         join(scratch, sub, ".restore-pending"),
         "Admission disabled: reconcile old owner, release, receipts and outbox before activation.\n",

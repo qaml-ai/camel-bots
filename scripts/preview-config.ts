@@ -15,10 +15,10 @@ export const PreviewApproval = z
     shutdownBehavior: z.literal("stop"),
     startsAt: z.string().datetime(),
     expiresAt: z.string().datetime(),
-    budgetUSD: z.number().positive().max(75),
+    budgetUSD: z.number().positive().max(175),
     publicOrigin: z.literal("https://bots.camelai.com"),
     audience: z.literal("public"),
-    exposure: z.enum(["existing-alb", "cloudflare-tunnel"]),
+    exposure: z.enum(["existing-alb", "cloudflare-tunnel", "dedicated-alb"]),
     gateway: z.literal("disabled"),
     paidInference: z.literal(false),
     sourcePublishing: z.literal(false),
@@ -48,6 +48,11 @@ export const PreviewApproval = z
   })
   .strict()
   .superRefine((a, ctx) => {
+    if (a.exposure !== "dedicated-alb" && a.budgetUSD > 75)
+      ctx.addIssue({
+        code: "custom",
+        message: "Legacy shared pilot budget remains limited to75",
+      });
     const start = Date.parse(a.startsAt),
       end = Date.parse(a.expiresAt);
     if (end <= start || end - start > 30 * 86400000)

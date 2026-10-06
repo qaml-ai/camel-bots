@@ -30,7 +30,7 @@ export function discordOwner(id: string) {
       .digest("hex")
   );
 }
-async function boundedJson(response: Response) {
+export async function boundedJson(response: Response, limit = 16384) {
   if (
     !response.ok ||
     !/^application\/json(?:;|$)/i.test(
@@ -47,7 +47,7 @@ async function boundedJson(response: Response) {
       const result = await reader.read();
       if (result.done) break;
       bytes += result.value.length;
-      if (bytes > 16384) throw Error("Provider response limit");
+      if (bytes > limit) throw Error("Provider response limit");
       chunks.push(result.value);
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));

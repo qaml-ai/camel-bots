@@ -1,6 +1,6 @@
 # Product path and actual verification — 2026-10-06
 
-Historical checkpoint. Later bounded live Discord verification and cleanup, current public-pilot implementation and remaining gates are recorded in [latest runtime checkpoint](latest-runtime-checkpoint.md).
+Historical checkpoint. The current self-service public product, real provider configuration, separate source publisher and dedicated infrastructure proposal are in [public launch](public-launch.md). Later bounded live Discord verification and cleanup, current public-pilot implementation and remaining gates are recorded in [latest runtime checkpoint](latest-runtime-checkpoint.md).
 
 The implemented path is owner-authenticated chat → coding agent/source volume → server-owned snapshot and private unmounted fork → immutable package/release → approved pinned Worker artifact → trusted broker → workerd inside gVisor → scoped platform Discord reply. Local tests exercise these boundaries with explicit source/provider and Discord transport fixtures, plus native macOS workerd and the full real Linux/gVisor verifier. There has been no live integrated camelRun authoring round, real AWS S3 object operation or live Discord inbound/delivery verification for this implementation.
 

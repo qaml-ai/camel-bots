@@ -8,12 +8,17 @@ type Session = {
   hosting: string;
   authMode: string;
   sourceWorkspace: string;
+  connectorChoice: string;
+  gatewayApplicationId?: string;
+  enrollment?: boolean;
 };
 function App() {
   const [session, setSession] = useState<Session | null>(null),
-    [auth, setAuth] = useState<{ mode: string; publicAccess: boolean } | null>(
-      null,
-    ),
+    [auth, setAuth] = useState<{
+      mode: string;
+      publicAccess: boolean;
+      builder: string;
+    } | null>(null),
     [bots, setBots] = useState<Bot[]>([]),
     [bot, setBot] = useState<Bot | null>(null),
     [tab, setTab] = useState("playground"),
@@ -27,6 +32,7 @@ function App() {
     [code, setCode] = useState(""),
     [logs, setLogs] = useState<any[]>([]),
     [setup, setSetup] = useState(false),
+    [channelUrl, setChannelUrl] = useState(""),
     [name, setName] = useState("Mochi"),
     [rollback, setRollback] = useState<string | null>(null);
   async function api(path: string, body?: unknown, key?: string) {
@@ -72,7 +78,19 @@ function App() {
     api("session")
       .then(async (s) => {
         setSession(s);
-        setBots(await api("bots"));
+        const list = await api("bots");
+        setBots(list);
+        const connected = new URLSearchParams(window.location.search).get(
+          "connected",
+        );
+        if (connected) {
+          const selected = list.find((b: Bot) => b.id === connected);
+          if (selected) {
+            setBot(selected);
+            setSetup(true);
+          }
+          history.replaceState(null, "", "/");
+        }
       })
       .catch(() => {});
   }, []);
@@ -156,7 +174,9 @@ function App() {
         )}
         <small>
           {auth?.publicAccess
-            ? "Public pilot · sign in to create your own bots · fixture builder"
+            ? auth.builder === "camelrun"
+              ? "Sign in to build your own Discord bot"
+              : "Public staging · sign in to create your own bots · fixture builder"
             : "Private local preview · no paid resources provisioned"}
         </small>
       </div>
@@ -351,24 +371,83 @@ function App() {
               <section className="setup">
                 <h3>Give {bot.name} a Discord identity</h3>
                 <p>
-                  The connector choice is pending: a bot you own or a managed
-                  Camel identity. No token is collected in chat or browser
-                  storage.
+                  {session.connectorChoice === "platform-managed"
+                    ? "The platform manages the Discord connection. Connect a channel in a server you administer, then publish your bot. Your bot never receives the connection token."
+                    : "The connector choice is pending: a bot you own or a managed Camel identity. No token is collected in chat or browser storage."}
                 </p>
-                <ol>
-                  <li>
-                    Create or select an application in the Discord developer
-                    portal.
-                  </li>
-                  <li>
-                    Authorize one server with only View Channel and Send
-                    Messages permissions.
-                  </li>
-                  <li>
-                    An operator adds the token privately in the trusted gateway
-                    after approval.
-                  </li>
-                </ol>
+                {session.enrollment ? (
+                  <>
+                    {bot.connector.secretReady ? (
+                      <p role="status">
+                        Connected to your Discord channel. This bot keeps its
+                        server, channel and saved data across releases.
+                      </p>
+                    ) : (
+                      <p>
+                        You need Manage Server or Administrator permission.
+                        Discord will ask you to let the platform bot view and
+                        send messages.
+                      </p>
+                    )}
+                    {!bot.connector.secretReady && (
+                      <label>
+                        Discord channel link
+                        <input
+                          value={channelUrl}
+                          placeholder="https://discord.com/channels/…/…"
+                          onChange={(e) => setChannelUrl(e.target.value)}
+                        />
+                      </label>
+                    )}
+                    {!bot.connector.secretReady && (
+                      <button
+                        disabled={!!busy || !channelUrl.trim()}
+                        onClick={() =>
+                          void run("Connecting Discord", async () => {
+                            const result = await action("connect-discord", {
+                              channelUrl,
+                            });
+                            window.location.assign(result.url);
+                          })
+                        }
+                      >
+                        Connect Discord server →
+                      </button>
+                    )}
+                    <button
+                      className="secondary"
+                      disabled={!!busy}
+                      onClick={() =>
+                        void run("Checking connection", async () => {
+                          const connected = await api(
+                            "bots/" + bot.id + "/discord",
+                          );
+                          setBot(connected);
+                          setBots(await api("bots"));
+                        })
+                      }
+                    >
+                      Check connection
+                    </button>
+                  </>
+                ) : (
+                  <ol>
+                    <li>
+                      {session.connectorChoice === "platform-managed"
+                        ? "Authorize the platform bot in a Discord server you administer."
+                        : "Create or select an application in the Discord developer portal."}
+                    </li>
+                    <li>
+                      Authorize one server with only View Channel and Send
+                      Messages permissions.
+                    </li>
+                    <li>
+                      {session.connectorChoice === "platform-managed"
+                        ? "Provide your bot project and target channel to the operator for verified enrollment. The platform already owns the connection token."
+                        : "An operator adds the token privately in the trusted gateway after approval."}
+                    </li>
+                  </ol>
+                )}
                 <p className="footnote">
                   Mentions work with Guilds + GuildMessages intents. General
                   message content and arbitrary dependencies are outside this
@@ -673,7 +752,12 @@ function App() {
                     </div>
                     <button
                       className="full"
-                      disabled={!!busy || !bot.test?.passed}
+                      disabled={
+                        !!busy ||
+                        !bot.test?.passed ||
+                        (Boolean(session.enrollment) &&
+                          !bot.connector.secretReady)
+                      }
                       onClick={() =>
                         void run("Publishing", async () => {
                           await action("publish");
@@ -685,6 +769,14 @@ function App() {
                         : "Publish to runner"}{" "}
                       ↗
                     </button>
+                    {session.enrollment && !bot.connector.secretReady && (
+                      <button
+                        className="secondary"
+                        onClick={() => setSetup(true)}
+                      >
+                        Connect Discord before publishing
+                      </button>
+                    )}
                     {bot.deploymentAttempt && (
                       <button
                         disabled={!!busy}

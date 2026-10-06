@@ -38,7 +38,9 @@ export function validateServiceConfig(
   if (
     ![
       "127.0.0.1",
-      ...(a.exposure === "existing-alb" ? ["0.0.0.0"] : []),
+      ...(["existing-alb", "dedicated-alb"].includes(a.exposure)
+        ? ["0.0.0.0"]
+        : []),
     ].includes(web.BIND_HOST || "")
   )
     throw Error("Web bind address differs from approved exposure");

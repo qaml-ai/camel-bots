@@ -1,5 +1,7 @@
 # Public bots.camelai.com pilot — prepared, not deployed
 
+Historical fixture-only staging scope. The real public product and dedicated infrastructure proposal are in [public launch](public-launch.md); its latest constraints supersede this staging plan.
+
 Miguel selected `https://bots.camelai.com` and public access. The landing page is public; creating and changing projects requires a normal account. No owner email allowlist or Cloudflare Access restriction is proposed. Local code is implemented. AWS/DNS/IAM/network changes, provider registration and credential transfer await an exact scoped deployment approval. Historical disposable-test approval does not authorize this deployment.
 
 ## Implemented local gates

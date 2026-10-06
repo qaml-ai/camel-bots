@@ -4,10 +4,18 @@ import { join, resolve } from "node:path";
 // Only the service's explicitly named systemd credentials; never enumerate or
 // import a general environment file. Callers supply trusted configuration.
 export function serviceCredential(
-  name: "oidc.secret" | "discord-oauth.secret",
+  name:
+    "oidc.secret" | "discord-oauth.secret" | "camelrun.key" | "discord.token",
   directory = process.env.CREDENTIALS_DIRECTORY,
 ) {
-  if (!["oidc.secret", "discord-oauth.secret"].includes(name))
+  if (
+    ![
+      "oidc.secret",
+      "discord-oauth.secret",
+      "camelrun.key",
+      "discord.token",
+    ].includes(name)
+  )
     throw Error("Unknown service credential");
   if (
     !directory ||

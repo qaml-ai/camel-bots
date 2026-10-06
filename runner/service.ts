@@ -7,6 +7,8 @@ import { GatewayRelay, listenGatewayRelay } from "./gateway-relay.ts";
 import { RelayPolicy } from "./relay-policy.ts";
 import { z } from "zod";
 import { assertNoMaintenance } from "../scripts/maintenance.ts";
+import { readLaunchApproval } from "../scripts/launch-config.ts";
+import { serviceCredential } from "../server/service-credentials.ts";
 assertNoMaintenance(process.env.MAINTENANCE_DIRECTORY);
 if (process.env.RUNNER_APPROVED !== "true")
   throw Error("Runner service needs explicit operator approval");
@@ -17,10 +19,44 @@ if (!metadata.isFile() || (metadata.mode & 0o077) !== 0)
   throw Error("Allowance file must be private");
 const executor = new GvisorExecutor(process.env.SANDBOX_IMAGE || "");
 executor.preflight();
+const launch =
+  process.env.PRODUCT_MODE === "launch"
+    ? readLaunchApproval(process.env.APP_LAUNCH_APPROVAL || "")
+    : undefined;
+const allowances = JSON.parse(readFileSync(allowancePath, "utf8"));
+if (launch) {
+  if (
+    JSON.stringify(allowances) !== JSON.stringify(launch.routes) ||
+    process.env.SANDBOX_IMAGE !== launch.sandboxImage
+  )
+    throw Error("Launch runner routes/image differ from approval");
+  if (
+    process.env.GATEWAY_MODE !== "discord" ||
+    process.env.DISCORD_TOKEN ||
+    process.env.DISCORD_SYSTEMD_CREDENTIAL !== "true" ||
+    process.env.CAMELAI_API_KEY ||
+    process.env.AWS_ACCESS_KEY_ID ||
+    process.env.AWS_SECRET_ACCESS_KEY ||
+    process.env.AWS_SESSION_TOKEN
+  )
+    throw Error(
+      "Launch runner configuration differs from approved private Gateway identity",
+    );
+  process.env.DISCORD_TOKEN = serviceCredential("discord.token");
+}
 const broker = new Broker(
   process.env.RUNNER_DATA || "/var/lib/camel-bots-runner",
   executor,
-  JSON.parse(readFileSync(allowancePath, "utf8")),
+  allowances,
+  launch
+    ? {
+        publicRehearsalUntil: launch.host.expiresAt,
+        publicHosting: {
+          slots: launch.enrollment.slots,
+          expiresAt: launch.host.expiresAt,
+        },
+      }
+    : {},
 );
 let disconnect = async () => {};
 let server: Awaited<ReturnType<typeof listenControl>> | undefined;
@@ -49,7 +85,12 @@ try {
   }
   if (process.env.GATEWAY_MODE === "discord") {
     if (!process.env.DISCORD_TOKEN) throw Error("Gateway credential required");
-    disconnect = await connectGateway(broker, process.env.DISCORD_TOKEN);
+    disconnect = await connectGateway(
+      broker,
+      process.env.DISCORD_TOKEN,
+      undefined,
+      launch?.gatewayApplicationId,
+    );
   } else if (process.env.GATEWAY_MODE !== "disabled")
     throw Error("Explicit gateway mode required");
   server = await listenControl(
