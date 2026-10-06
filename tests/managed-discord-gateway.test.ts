@@ -200,6 +200,9 @@ test("command registration refuses an existing foreign root and uses one guild-s
       );
     let creates = 0;
     const { Collection } = await import("discord.js");
+    Object.defineProperty(client, "user", {
+      value: { id: f.identity().botUserId },
+    });
     Object.defineProperty(client, "application", {
       value: {
         id: f.identity().applicationId,
@@ -228,6 +231,7 @@ test("command registration refuses an existing foreign root and uses one guild-s
         f.scope,
         b.bindingId,
         plan.digest,
+        f.identity(),
       ),
       /uncertain/,
     );
@@ -255,8 +259,54 @@ test("command registration refuses an existing foreign root and uses one guild-s
       f.scope,
       b.bindingId,
       record.digest,
+      f.identity(),
     );
     assert.equal(creates, 1);
+  } finally {
+    await client.destroy();
+    f.close();
+  }
+});
+test("stale command transport leases cannot use a new verified binding after credential rotation", async () => {
+  const f = fixture(),
+    client = new Client({ intents: [] });
+  try {
+    const stale = f.identity();
+    await f.bind();
+    f.rotate();
+    const binding = await f.bind(),
+      plan = f.routing.planCommands(
+        f.scope,
+        binding.bindingId,
+        manifest,
+        "a".repeat(64),
+      );
+    let reads = 0;
+    Object.defineProperty(client, "user", { value: { id: stale.botUserId } });
+    Object.defineProperty(client, "application", {
+      value: {
+        id: stale.applicationId,
+        commands: {
+          fetch: async () => {
+            reads++;
+            throw Error("Must not read with stale transport");
+          },
+        },
+      },
+    });
+    await assert.rejects(
+      registerGuildCommands(
+        client,
+        f.routing,
+        f.scope,
+        binding.bindingId,
+        plan.digest,
+        stale,
+      ),
+      /transport lease differs/,
+    );
+    assert.equal(reads, 0);
+    assert.equal(f.routing.commandRecord(binding.bindingId)!.phase, "planned");
   } finally {
     await client.destroy();
     f.close();
