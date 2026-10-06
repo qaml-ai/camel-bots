@@ -495,3 +495,26 @@ test("production start refuses missing password auth and insecure cookies", asyn
     else process.env.NODE_ENV = old;
   }
 });
+
+test("rehearsal persistence requires a retained SQL value, not two replies, and supports stateless bot handlers", async () => {
+  const fake = await testFiles(starter(), async (_a, event) => ({
+    actions: event.mentioned ? [{ type: "reply", text: "same reply" }] : [],
+  }));
+  assert.equal(fake.passed, false);
+  assert.equal(
+    fake.cases.find((c) => c.name === "Keeps state across process restarts")
+      ?.passed,
+    false,
+  );
+  const actual = await testFiles({
+    ...starter(),
+    "bot.js":
+      "export function handle(event){return {actions:event.mentioned?[{type:'reply',text:'constant'}]:[]}}",
+  });
+  assert.equal(actual.passed, true);
+  const persistence = actual.cases.find(
+    (c) => c.name === "Keeps state across process restarts",
+  )!;
+  assert.equal(persistence.passed, true);
+  assert.match(persistence.detail, /persisted 1.*2/);
+});
