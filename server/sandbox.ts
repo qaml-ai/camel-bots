@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type BotEvent,
+  type RuntimeBotEvent,
   type TestReport,
   type Files,
   digest,
@@ -10,9 +11,9 @@ import {
 } from "./domain.ts";
 import { compileFiles, type Artifact, hashText, engine } from "./engine.ts";
 import { executeLocal } from "../runner/engine-local.ts";
-export async function execute(
+export async function execute<E extends RuntimeBotEvent>(
   input: Files | Artifact,
-  event: BotEvent,
+  event: E,
   directory?: string,
   namespace = hashText("isolated-rehearsal-v1"),
   operation: "event" | "migrate" = "event",

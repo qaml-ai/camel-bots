@@ -8,6 +8,10 @@ import {
 } from "discord.js";
 import type { Allowance } from "./broker.ts";
 import type { BotEvent } from "../server/domain.ts";
+import {
+  attachCapabilityGateway,
+  type CapabilityGateway,
+} from "./discord-gateway.ts";
 export interface GatewayBroker {
   readonly allowances: readonly Allowance[];
   setGatewayConnected(connected?: boolean): void;
@@ -38,6 +42,7 @@ export async function connectGateway(
   createClient = (options: ConstructorParameters<typeof Client>[0]) =>
     new Client(options),
   expectedApplicationId?: string,
+  capability?: CapabilityGateway,
 ) {
   const client = createClient({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
@@ -46,6 +51,9 @@ export async function connectGateway(
   let ready = false,
     closing = false,
     draining = false;
+  const detachCapabilities = capability
+    ? attachCapabilityGateway(client, capability, () => ready && !closing)
+    : undefined;
   broker.setEnrollmentVerifier?.(async (guild, id) => {
     if (
       !ready ||
@@ -139,6 +147,7 @@ export async function connectGateway(
     void drain();
   });
   client.on(Events.MessageCreate, (message) => {
+    if (capability) return; // Exactly one dispatcher; never fan out to legacy.
     if (
       closing ||
       !ready ||
@@ -184,6 +193,7 @@ export async function connectGateway(
     if (expectedApplicationId && client.user?.id !== expectedApplicationId)
       throw Error("Gateway application identity differs from approval");
   } catch {
+    detachCapabilities?.();
     broker.setEnrollmentVerifier?.();
     broker.setGatewayConnected(false);
     await client.destroy().catch(() => {});
@@ -193,6 +203,7 @@ export async function connectGateway(
   timer.unref();
   return async () => {
     closing = true;
+    detachCapabilities?.();
     clearInterval(timer);
     ready = false;
     broker.setGatewayConnected(false);

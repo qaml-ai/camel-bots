@@ -51,7 +51,7 @@ export class BotRuntime {
         try {
           s.apply(s.promiseThen, proposal, [() => {}, () => {}]);
         } catch {}
-        return proposalText(proposal);
+        return proposalText(proposal, event.version);
       });
     } catch {
       text = '"rejected"';

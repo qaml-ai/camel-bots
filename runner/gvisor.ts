@@ -2,7 +2,11 @@ import { spawn, execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
-import { Event, Proposal, type BotEvent } from "../server/domain.ts";
+import {
+  RuntimeEvent,
+  parseRuntimeProposal,
+  type RuntimeBotEvent,
+} from "../server/domain.ts";
 
 import { frame } from "./engine-local.ts";
 import { engine, type Artifact } from "../server/engine.ts";
@@ -22,7 +26,7 @@ export interface Executor {
   cancel?(namespace: string): void;
   execute(
     artifact: Artifact,
-    event: BotEvent,
+    event: RuntimeBotEvent,
     directory: string,
     namespace: string,
     operation?: "event" | "migrate",
@@ -128,14 +132,14 @@ export class GvisorExecutor implements Executor {
     if (call(["ps", "-aq", "--filter", "label=camel-bots.sandbox=true"]).trim())
       throw Error("Orphan sandbox requires operator cleanup");
   }
-  async execute(
+  async execute<E extends RuntimeBotEvent>(
     artifact: Artifact,
-    event: BotEvent,
+    event: E,
     directory: string,
     namespace: string,
     operation: "event" | "migrate" = "event",
   ) {
-    Event.parse(event);
+    RuntimeEvent.parse(event);
     if (
       !/^\/[A-Za-z0-9_./-]+$/.test(directory) ||
       !/^[a-f0-9]{64}$/.test(namespace)
@@ -201,7 +205,7 @@ export class GvisorExecutor implements Executor {
         child.stdin.end(input);
       });
       checkStorage(directory);
-      const proposal = Proposal.parse(JSON.parse(raw));
+      const proposal = parseRuntimeProposal(event, JSON.parse(raw));
       return proposal;
     } finally {
       // Killing an attach client does not kill its container. Always remove by our

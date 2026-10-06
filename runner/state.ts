@@ -1,7 +1,18 @@
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { type Artifact } from "../server/engine.ts";
-import { Event, Proposal, type BotEvent } from "../server/domain.ts";
+import {
+  RuntimeEvent,
+  parseRuntimeProposal,
+  type Proposal,
+  type BotEvent,
+  type RuntimeBotEvent,
+} from "../server/domain.ts";
+import type { CapabilityProposal } from "../server/discord-capabilities.ts";
+type EventResult<E> = {
+  duplicate: boolean;
+  actions: (E extends BotEvent ? Proposal : CapabilityProposal)["actions"];
+};
 export class BotState {
   db: DatabaseSync;
   constructor(path: string) {
@@ -10,12 +21,12 @@ export class BotState {
       `PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA max_page_count=2048;CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL);INSERT OR IGNORE INTO state VALUES(1,'{}');CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,hash TEXT NOT NULL);CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,channel TEXT NOT NULL,text TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending');CREATE TABLE IF NOT EXISTS logs(at TEXT,text TEXT);`,
     );
   }
-  async event(
+  async event<E extends RuntimeBotEvent>(
     artifact: Artifact,
-    event: BotEvent,
-    executor: (artifact: Artifact, event: BotEvent) => Promise<unknown>,
-  ) {
-    Event.parse(event);
+    event: E,
+    executor: (artifact: Artifact, event: NoInfer<E>) => Promise<unknown>,
+  ): Promise<EventResult<E>> {
+    RuntimeEvent.parse(event);
     const hash = createHash("sha256")
       .update(JSON.stringify(event))
       .digest("hex");
@@ -52,21 +63,26 @@ export class BotState {
         "Invocation quota reached; operator retention review required",
       );
     this.db.prepare("INSERT INTO invocations VALUES(?)").run(event.id);
-    const proposal = Proposal.parse(await executor(artifact, event));
+    const proposal = parseRuntimeProposal(
+      event,
+      await executor(artifact, event),
+    );
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare("INSERT INTO receipts VALUES(?,?)").run(event.id, hash);
-      proposal.actions.forEach((a, i) =>
-        this.db
-          .prepare("INSERT INTO outbox(id,channel,text) VALUES(?,?,?)")
-          .run(event.id + "-" + i, event.channelId, a.text),
-      );
+      // v2 effects belong to the trusted response lifecycle, never legacy drain.
+      if (event.version === 1)
+        (proposal as Proposal).actions.forEach((a, i) =>
+          this.db
+            .prepare("INSERT INTO outbox(id,channel,text) VALUES(?,?,?)")
+            .run(event.id + "-" + i, event.channelId, a.text),
+        );
       this.db.exec("COMMIT");
     } catch (e) {
       this.db.exec("ROLLBACK");
       throw e;
     }
-    return { duplicate: false, actions: proposal.actions };
+    return { duplicate: false, actions: proposal.actions } as EventResult<E>;
   }
   log(text: string) {
     this.db

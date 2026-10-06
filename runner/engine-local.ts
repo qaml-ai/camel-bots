@@ -4,13 +4,17 @@ import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, realpathSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { Event, Proposal, type BotEvent } from "../server/domain.ts";
+import {
+  RuntimeEvent,
+  parseRuntimeProposal,
+  type RuntimeBotEvent,
+} from "../server/domain.ts";
 import { Artifact, verifyArtifact } from "../server/engine.ts";
 import { checkStorage } from "./storage.ts";
 const root = fileURLToPath(new URL("../", import.meta.url));
 export function frame(
   artifact: Artifact,
-  event: BotEvent,
+  event: RuntimeBotEvent,
   operation: "event" | "migrate" = "event",
 ) {
   verifyArtifact(artifact);
@@ -18,7 +22,7 @@ export function frame(
     body = Buffer.from(
       JSON.stringify({
         operation,
-        event: Event.parse(event),
+        event: RuntimeEvent.parse(event),
         migrations: artifact.migrations,
       }),
     );
@@ -43,9 +47,9 @@ export function workerdBinary() {
         : "unsupported";
   return join(root, "node_modules/@cloudflare/workerd-" + name, "bin/workerd");
 }
-export async function executeLocal(
+export async function executeLocal<E extends RuntimeBotEvent>(
   artifact: Artifact,
-  event: BotEvent,
+  event: E,
   directory: string,
   namespace: string,
   operation: "event" | "migrate" = "event",
@@ -120,7 +124,7 @@ export async function executeLocal(
       child.stdin.end(frame(artifact, event, operation));
     });
     checkStorage(directory);
-    return Proposal.parse(JSON.parse(raw));
+    return parseRuntimeProposal(event, JSON.parse(raw));
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

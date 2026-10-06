@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import {
+  CapabilityEvent,
+  CapabilityProposal,
+  CommandManifest,
+} from "./discord-capabilities.ts";
 export const Event = z
   .object({
     version: z.literal(1),
@@ -39,10 +44,24 @@ export const manifestSchema = z
     schemaVersion: z.literal(1),
     name: z.string().min(1).max(60),
     description: z.string().max(300),
+    commands: CommandManifest.optional(),
   })
   .strict();
 export type Proposal = z.infer<typeof Proposal>;
 export type BotEvent = z.infer<typeof Event>;
+// Explicit v1 compatibility: control/relay APIs keep their original schemas.
+export const RuntimeEvent = z.union([Event, CapabilityEvent]);
+export type RuntimeBotEvent = BotEvent | CapabilityEvent;
+export function parseRuntimeProposal<E extends RuntimeBotEvent>(
+  event: E,
+  input: unknown,
+): E extends BotEvent ? Proposal : CapabilityProposal {
+  return (
+    event.version === 2
+      ? CapabilityProposal.parse(input)
+      : Proposal.parse(input)
+  ) as E extends BotEvent ? Proposal : CapabilityProposal;
+}
 export type Files = Record<string, string>;
 export type SourceRelease = {
   release: string;

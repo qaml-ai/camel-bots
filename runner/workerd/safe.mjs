@@ -24,6 +24,11 @@ const lower = String.prototype.toLowerCase;
 const includes = String.prototype.includes;
 const reserved = (value) =>
   apply(includes, apply(lower, value, []), ["__camel_"]);
+const credentialPattern =
+  /(?:art_[A-Za-z0-9]{15,}|Bearer\s+[A-Za-z0-9._~-]{20,}|mfa\.[A-Za-z0-9_-]{20,}|[A-Za-z\d_-]{24,}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{25,})/;
+const regExpExec = RegExp.prototype.exec;
+const credentialLike = (value) =>
+  apply(regExpExec, credentialPattern, [value]) !== null;
 const promiseThen = Promise.prototype.then;
 const tick = Promise.resolve();
 const Encoder = TextEncoder;
@@ -59,6 +64,7 @@ export const safe = freeze({
   stringify,
   clone,
   reserved,
+  credentialLike,
   promiseThen,
   tick,
   encode,
