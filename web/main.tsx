@@ -218,7 +218,8 @@ function App() {
             {session.builder === "fixture"
               ? "Fixture builder"
               : "camelRun connected"}{" "}
-            · {session.hosting === "mock" ? "simulated Fly" : "Fly Machines"}
+            ·{" "}
+            {session.hosting === "mock" ? "simulated hosting" : "Linux gVisor"}
           </div>
         </header>
         {error && (
@@ -281,7 +282,7 @@ function App() {
                 ],
                 [
                   "↗",
-                  "A home on Fly",
+                  "A home for your bot",
                   "Test a release, publish, and keep its data.",
                 ],
               ].map(([icon, title, desc]) => (
@@ -332,7 +333,7 @@ function App() {
                     Messages permissions.
                   </li>
                   <li>
-                    An operator adds the token privately as a Fly app secret
+                    An operator adds the token privately in the trusted gateway
                     after approval.
                   </li>
                 </ol>
@@ -571,8 +572,8 @@ function App() {
                     <div className="eyebrow">SHIP WITH A SAFETY NET</div>
                     <h3>A home for every version.</h3>
                     <p>
-                      One Fly Machine and a private SQLite volume per bot. Code
-                      rollback keeps the current database.
+                      Each bot has private SQLite state and a bounded event
+                      sandbox. Code rollback keeps the current database.
                     </p>
                     <div className="hosting-card">
                       <span>✳</span>
@@ -586,8 +587,8 @@ function App() {
                         </strong>
                         <small>
                           {session.hosting === "mock"
-                            ? "Local simulation · no Fly resources"
-                            : "Fly Machines · 256 MB"}
+                            ? "Local simulation · no cloud resources"
+                            : "Linux gVisor · event driven"}
                         </small>
                       </div>
                     </div>
@@ -602,9 +603,21 @@ function App() {
                     >
                       {session.hosting === "mock"
                         ? "Publish simulated release"
-                        : "Publish to Fly"}{" "}
+                        : "Publish to runner"}{" "}
                       ↗
                     </button>
+                    {bot.deploymentAttempt && (
+                      <button
+                        disabled={!!busy}
+                        onClick={() =>
+                          void run("Reconciling", async () => {
+                            await action("reconcile");
+                          })
+                        }
+                      >
+                        Reconcile uncertain release
+                      </button>
+                    )}
                     {bot.deployment && (
                       <div className="runtime-actions">
                         <button

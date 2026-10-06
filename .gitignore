@@ -5,3 +5,5 @@ dist/
 !.env.example
 test-results/
 playwright-report/
+
+.runner-build/

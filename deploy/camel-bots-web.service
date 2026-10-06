@@ -1,0 +1,27 @@
+[Unit]
+Description=Camel Bots owner preview control and builder
+After=camel-bots-runner.service
+[Service]
+Type=simple
+User=camel-web
+Group=camel-control
+WorkingDirectory=/opt/camel-bots
+EnvironmentFile=/etc/camel-bots/web.env
+LoadCredential=web.key:/etc/camel-bots/web.key
+ExecStart=/usr/bin/node --import tsx server/index.ts
+StateDirectory=camel-bots-web
+StateDirectoryMode=0700
+UMask=0077
+Restart=no
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/camel-bots-web
+InaccessiblePaths=/var/run/docker.sock /etc/camel-bots/runner.env /etc/camel-bots/allowances.json /var/lib/camel-bots-runner
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+[Install]
+WantedBy=multi-user.target

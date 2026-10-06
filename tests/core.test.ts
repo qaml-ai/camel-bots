@@ -381,7 +381,11 @@ test("uncertain live deployment is persisted and cannot blindly create again aft
     count++;
     throw new Error("unknown upstream outcome");
   };
-  let instance = await createApp({ dataPath: path, fixture: true, fly: fake });
+  let instance = await createApp({
+    dataPath: path,
+    fixture: true,
+    hosting: fake,
+  });
   const bot = instance.store.create("a", "M");
   try {
     bot.versions = [];
@@ -394,7 +398,7 @@ test("uncertain live deployment is persisted and cannot blindly create again aft
   } finally {
     await instance.app.close();
   }
-  instance = await createApp({ dataPath: path, fixture: true, fly: fake });
+  instance = await createApp({ dataPath: path, fixture: true, hosting: fake });
   try {
     await assert.rejects(
       instance.service.publish(instance.store.get(bot.id, "a")),

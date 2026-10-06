@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { execute } from "../server/sandbox.ts";
-import { type BotEvent } from "../server/domain.ts";
+import { Event, Proposal, type BotEvent } from "../server/domain.ts";
 export class BotState {
   db: DatabaseSync;
   constructor(path: string) {
@@ -10,7 +10,16 @@ export class BotState {
       `PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA max_page_count=2048;CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL);INSERT OR IGNORE INTO state VALUES(1,'{}');CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,hash TEXT NOT NULL);CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,channel TEXT NOT NULL,text TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending');CREATE TABLE IF NOT EXISTS logs(at TEXT,text TEXT);`,
     );
   }
-  async event(source: string, event: BotEvent) {
+  async event(
+    source: string,
+    event: BotEvent,
+    executor: (
+      source: string,
+      event: BotEvent,
+      state: Record<string, unknown>,
+    ) => Promise<unknown> = execute,
+  ) {
+    Event.parse(event);
     const hash = createHash("sha256")
       .update(JSON.stringify(event))
       .digest("hex");
@@ -36,7 +45,9 @@ export class BotState {
         }
       ).json,
     );
-    const proposal = await execute(source, event, state);
+    const proposal = Proposal.parse(await executor(source, event, state));
+    if (Buffer.byteLength(JSON.stringify(proposal.state)) > 8000)
+      throw Error("State exceeds 8 KB");
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db
@@ -58,7 +69,15 @@ export class BotState {
   log(text: string) {
     this.db
       .prepare("INSERT INTO logs VALUES(?,?)")
-      .run(new Date().toISOString(), text.slice(0, 200));
+      .run(
+        new Date().toISOString(),
+        text
+          .replace(
+            /(?:Bearer\s+\S+|art_[A-Za-z0-9]+|[A-Za-z\d_-]{24,}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{25,})/g,
+            "[redacted]",
+          )
+          .slice(0, 200),
+      );
     this.db.exec(
       "DELETE FROM logs WHERE rowid NOT IN (SELECT rowid FROM logs ORDER BY rowid DESC LIMIT 200)",
     );

@@ -1,52 +1,39 @@
 # Camel Bots
 
-A separate Discord bot product on camelRun, with a chat-first builder, persistent projects, bounded simulated-event testing, immutable releases, and a Fly Machines runner. This is an owner-only local MVP, not an audited service or a replacement for camelRun.
+A Discord bot product with a camelRun chat builder, editable source, contract tests, immutable releases and per-bot SQLite state. The active deployment backend is a separate trusted Linux gVisor runner suitable for AWS. This remains a single-owner preview.
 
-## Run locally
+## Local preview
 
-Requires Node 22.21+ and npm. From this repo:
+Requires Node 22.21+ and the installed lockfile dependencies.
 
 ```sh
 npm ci --ignore-scripts
 npm run check
-npm run build
-BUILDER_MODE=fixture FLY_MODE=mock npm start
+BUILDER_MODE=fixture HOSTING_MODE=mock npm start
 ```
 
-Open http://127.0.0.1:4310. Leave the local owner password blank. Create Mochi, use the suggested mention counter, run checks, publish a simulated release, stop it, or redeploy an existing version. Fixture chat supports the mention-counter template and quoted reply changes. Everything persists in `.data/control.sqlite`. Stop the preview with Ctrl-C.
+Open http://127.0.0.1:4310 and leave the local password blank. Create a bot, chat, edit, simulate, test, publish a simulated release, stop, or redeploy an older version. The UI labels fixture generation and simulated hosting; no cloud resources or Discord delivery occur. Projects persist in `.data/control.sqlite`.
 
-**Modes are visible.** Local fixture generation is deterministic; simulated Fly creates no external resources. Neither mode claims a real AI run or live Discord delivery. API generation uses installed `@camelai/run` **0.15.0**, verified against its bundled docs and the current hosted reference, not unconfirmed signup changes on qaml-ai/run main.
+For authorized real camelRun building, load the existing private server env file with `node --env-file=.env.local --import tsx server/index.ts`. Credentials stay on the server. Installed SDK version is 0.15.0. A real bounded build succeeded in the earlier private test; see [historical evidence](docs/evidence/live-test-20261006.json).
 
-For real AI building, after credential approval, put `CAMELAI_API_KEY` privately in `.env.local`, set `BUILDER_MODE=camelrun`, and use:
+## Product runtime
 
-```sh
-node --env-file=.env.local --import tsx server/index.ts
-```
+The web app preserves chat, source editing, rehearsal, tests, source hash verification, immutable releases, stop, logs and rollback. `server/hosting.ts` communicates with the trusted runner through a restricted Unix socket. The web user has no Docker group, Docker socket, gateway token or runner data access. `server/service.ts` keeps ownership, operation idempotency, budgets and a persisted uncertain-release guard. The owner can reconcile a lost deployment response against the runner's authoritative registry before retrying.
 
-Do not put secrets in chat, browser code, generated bot source, command arguments, or Git. SDK use has not been verified with a real hosted run because no server API key is available. The connected documentation connector does not supply the application's key.
+`runner/service.ts` owns the Discord gateway and broker. Operator allowances pin owner, bot UUID, guild, channel routes and expiry. One shared Discord identity routes mentions by exclusive channel assignment. Bot IDs and message content never grant authority. Each event launches a fresh gVisor container; no tenant stays awake between events. Only the trusted gateway can turn accepted reply proposals into Discord sends.
 
-## What runs
+Generated `handle(event, state)` JavaScript runs in a fresh QuickJS context inside that container. The sandbox receives source, one event and its own state via bounded stdin. It receives no host mounts, persistence paths, credentials or network. Trusted SQLite commits state, duplicate receipt and outbox together. Replies can target only the accepted event channel. No Node APIs, imports, arbitrary packages, schedules or long-lived handler globals are supported.
 
-- React/Vite client: chat, onboarding, source editing, Discord rehearsal, test results, versions, status/logs/stop/redeploy. Desktop and 390px mobile were checked in the in-app browser.
-- `server/builder.ts`: durable keyed camelRun agent, server-side project read/write/test tools, bounded runs. Runtime history/file tools are enabled; authoritative persistent source is published through the project tool. Tool closures expire after the run. The browser does not hold camelRun credentials.
-- `server/service.ts`: reusable authenticated orchestration. A later Discord frontend must resolve its own owner/server authorization before calling it; a DM identity does not authorize arbitrary guilds.
-- `server/store.ts`: SQLite projects, sessions, operation receipts and daily allowance. One control-plane process; horizontal replicas are unsupported.
-- `server/sandbox.ts`: fresh QuickJS WASM context per event. Generated JavaScript defines `handle(event,state)` and returns validated state/replies. It has no host imports, filesystem, network, environment or dependency installation.
-- `runner/`: real Discord gateway + sandbox broker + SQLite on `/data/bot.sqlite`. One guild allowed by trusted configuration. Outbound replies only target the inbound event channel. Allowed mentions are disabled. Duplicate receipts, scoped transactional state/outbox, bounded queue, clean shutdown and release deadline.
-- `server/fly.ts`: mocked lifecycle and approval-gated real Machines API adapter. Live requires existing approved per-bot app/private network/encrypted volume/Discord secret, immutable runner image digest, expiry and server token. It verifies exact app/organization identity, network (provider metadata or explicit trusted operator attestation), volume and ownership, creates or updates one Machine, waits for start, stops, and reads sanitized runtime logs. It never auto-provisions paid apps/volumes or credentials.
+## Bounds and persistence
 
-## Limits and lifecycle
+10 bots/owner, 30 versions/bot, 4 builds/day, requested model cap $0.25/run and $1/day, 4 control operations, 32 KiB HTTP bodies, 24 KiB source bundles, 16 KiB bot source. Each event: QuickJS 16 MiB memory, 256 KiB stack, 150 ms interrupt deadline; outer gVisor 128 MiB container memory, no swap, 0.5 CPU, 64 processes and 5 seconds wall time including startup. Four admitted bot queues, 32 operations/queue. State 8 KiB, output 12 KiB, at most two 1,900-character replies. Per-bot SQLite: 8 MiB page cap, 10,000 receipts, 200 static/redacted logs.
 
-10 bots per owner, 30 immutable versions per bot, 200 conversation messages per bot, 4 builds per UTC day, max $0.25 requested model budget/run ($1 daily requested budget), 12 model responses/90 seconds, 4 active control operations, 100 HTTP requests/minute/IP, 32 KB API bodies, 24 KB source bundle, 16 KB `bot.js`, 150 ms/event, 16 MB QuickJS memory, 256 KB stack, 8 KB state, 12 KB output, 2 replies/event, 1,900 characters/reply. Runner: 32 queued events, 10,000 duplicate receipts, 8 MB SQLite page cap, 200 sanitized log entries. Fly guest: one shared CPU, 256 MB, no public service, no extra process/host capabilities granted.
+Source rollback keeps current state, schema 1 only. Duplicate events commit once; conflicting event IDs reject. Uncertain sends are retained and never automatically resent. There is no exactly-once external delivery claim. Runner restart restores active versions and state. Expired allowances reject events and delivery; expiry does not itself delete disks. Host teardown and retention require the separate [AWS approval bundle](docs/aws-preview-approval.md).
 
-State schema version 1 only. Rollback/redeploy changes source and retains current SQLite state. No automatic data downgrade/migrations. Test reports are tied to source hashes; changing files invalidates them. Repeat successful operations with the same UUID idempotency key return their stored result. Same source reuses its immutable version. Concurrent operations reject with 409; retry after completion. A failed deployment retains the immutable release. Failed live deployments also retain an uncertainty guard across restarts and require operator reconciliation before retrying; mock failures can be retried. Live versions pin their runner image as well as source.
+## Availability
 
-Delivery is not exactly-once: the outbox marks a send as in progress before Discord delivery, and uncertain sends are not automatically retried. Source stdout is never used as a delivery capability. Discord connection/login, guild authorization and API rate behavior remain unverified live. Discord.js supplies rate-limit handling; uncertain delivery requires operator review.
+Mac checks cover product logic, QuickJS bounds, real Unix socket integration, lifecycle and persistence. They do not establish gVisor kernel isolation. `deploy/linux-gvisor.sh` requires native Linux/cgroup v2 and verified runsc systrap, builds the fixed worker image and reruns product plus physical isolation/OOM checks. It has no runc or subprocess fallback. Fresh integrated Linux validation and new AWS hosting are pending approval.
 
-## Authentication and approvals
+The previous prototype passed 12 Linux tests, but those results are not evidence for this integration. Historical Fly code/tests and the completed teardown record are retained for review; FLY_* environment variables no longer select an active backend. Previous Fly image versions remain history; publishing on gVisor creates a version pinned to the new image, even when source is unchanged.
 
-Local mode listens only on loopback. Production refuses to start unless `AUTH_MODE=password`, a >=12-character owner password, and `COOKIE_SECURE=true` are present. Use `PUBLIC_ORIGIN` for the exact HTTPS origin. Session cookies are HttpOnly/SameSite=Strict, sessions expire after one day, mutations require same origin + CSRF, and every bot lookup is scoped to the session owner. This is a single-owner password preview, not public signup/OAuth/multitenant account management. Connector choice (BYOB or managed) is deliberately pending; setup collects no token.
-
-Billing is not integrated. Operator-owned deployment bindings are the hosting allowance; no unauthenticated user can provision Machines. Runner shutdown at the approved expiry does not delete data: stopped rootfs/volume storage continues to cost money until approved cleanup. Fly start-state is not application health; live verification must confirm Discord connection in sanitized logs.
-
-See [deployment handoff](docs/deployment.md), [verification evidence](docs/evidence/checks.txt), [desktop screenshot](docs/evidence/desktop.jpg), and [security boundaries](docs/security.md).
+See [Linux deployment](docs/deployment.md), [security boundaries](docs/security.md), and [local verification](docs/evidence/gvisor-integration.json). No new AWS resources, DNS, IAM, credentials or live Discord actions have been created during this integration.

@@ -2,7 +2,7 @@ import { createApp } from "./app.ts";
 const { app } = await createApp();
 await app.listen({
   port: Number(process.env.PORT || 4310),
-  host: process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1",
+  host: process.env.BIND_HOST || "127.0.0.1",
 });
 console.log(
   "Camel Bots ready at " +

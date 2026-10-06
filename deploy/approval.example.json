@@ -1,0 +1,9 @@
+{
+  "approved": false,
+  "account": "904534089871",
+  "region": "us-west-2",
+  "instanceId": "i-00000000000000000",
+  "previewId": "00000000-0000-4000-8000-000000000001",
+  "subnetId": "subnet-0d2ba022cbf0799a7",
+  "expiresAt": "2000-01-01T00:00:00.000Z"
+}

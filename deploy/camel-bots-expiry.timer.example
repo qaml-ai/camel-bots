@@ -1,0 +1,9 @@
+# Root must replace this expired date with the approved exact UTC deadline.
+[Unit]
+Description=Hard expiry for disposable Camel Bots preview
+[Timer]
+OnCalendar=2000-01-01 00:00:00 UTC
+Persistent=true
+Unit=camel-bots-expiry.service
+[Install]
+WantedBy=timers.target

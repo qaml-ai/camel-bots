@@ -6,10 +6,10 @@
   "scripts": {
     "dev": "node --import tsx server/index.ts",
     "build": "tsc --noEmit && vite build",
-    "test": "node --import tsx --test tests/*.test.ts",
+    "test": "bash deploy/build-worker.sh && node --import tsx --test tests/*.test.ts",
     "start": "node --import tsx server/index.ts",
     "check": "npm test && npm run lint && npm run build",
-    "lint": "prettier --check server runner tests web docs README.md package.json tsconfig.json vite.config.ts"
+    "lint": "prettier --check server runner tests web docs deploy scripts README.md package.json tsconfig.json vite.config.ts"
   },
   "dependencies": {
     "@camelai/run": "0.15.0",

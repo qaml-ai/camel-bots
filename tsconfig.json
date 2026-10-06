@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["server", "web", "runner", "tests", "vite.config.ts"]
+  "include": ["server", "web", "runner", "tests", "scripts", "vite.config.ts"]
 }

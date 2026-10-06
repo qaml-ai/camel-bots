@@ -3,14 +3,13 @@ import { type Bot, digest, validateFiles } from "./domain.ts";
 import { testFiles } from "./sandbox.ts";
 import { type Store } from "./store.ts";
 import { type Builder } from "./builder.ts";
-import { FlyProvider, type Binding } from "./fly.ts";
+import { type Hosting } from "./hosting.ts";
 export class BotService {
   private busy = new Set<string>();
   constructor(
     public store: Store,
     public builder: Builder,
-    public fly: FlyProvider,
-    private bindings: Record<string, Binding> = {},
+    public hosting: Hosting,
   ) {}
   async operation(
     owner: string,
@@ -78,8 +77,10 @@ export class BotService {
   async publish(bot: Bot, versionId?: string) {
     validateFiles(bot.files);
     if (
-      this.fly.mode === "live" &&
-      !/@sha256:[a-f0-9]{64}$/.test(process.env.RUNNER_IMAGE || "")
+      this.hosting.mode === "live" &&
+      !/(?:@|^)sha256:[a-f0-9]{64}$/.test(
+        this.hosting.image || process.env.RUNNER_IMAGE || "",
+      )
     )
       throw new Error(
         "Configure an approved immutable runner image before publishing",
@@ -95,17 +96,30 @@ export class BotService {
         );
       if (
         bot.versions.length >= 30 &&
-        !bot.versions.some((v) => v.hash === digest(bot.files))
+        !bot.versions.some(
+          (v) =>
+            v.hash === digest(bot.files) &&
+            (this.hosting.mode !== "live" ||
+              v.runnerImage ===
+                (this.hosting.image || process.env.RUNNER_IMAGE)),
+        )
       )
         throw new Error("Maximum 30 versions per bot");
-      version = bot.versions.find((v) => v.hash === digest(bot.files)) || {
+      version = bot.versions.find(
+        (v) =>
+          v.hash === digest(bot.files) &&
+          (this.hosting.mode !== "live" ||
+            v.runnerImage === (this.hosting.image || process.env.RUNNER_IMAGE)),
+      ) || {
         id: randomUUID(),
         createdAt: new Date().toISOString(),
         hash: digest(bot.files),
         files: structuredClone(bot.files),
         tests: structuredClone(bot.test),
         runnerImage:
-          this.fly.mode === "live" ? process.env.RUNNER_IMAGE : undefined,
+          this.hosting.mode === "live"
+            ? this.hosting.image || process.env.RUNNER_IMAGE
+            : undefined,
       };
       if (!bot.versions.some((v) => v.id === version!.id))
         bot.versions.push(version);
@@ -113,23 +127,19 @@ export class BotService {
     }
     if (!version.tests?.passed || version.tests.hash !== version.hash)
       throw new Error("Version has no passing test report");
-    if (this.fly.mode === "live") {
+    if (this.hosting.mode === "live") {
       if (bot.deploymentAttempt)
         throw new Error(
-          "A previous live deploy is uncertain. An operator must reconcile Fly before retrying.",
+          "A previous live deploy is uncertain. An operator must reconcile the runner before retrying.",
         );
       bot.deploymentAttempt = { version: version.id, state: "in-progress" };
       this.store.save(bot);
     }
     try {
-      bot.deployment = await this.fly.deploy(
-        bot,
-        version,
-        this.bindings[bot.id],
-      );
+      bot.deployment = await this.hosting.deploy(bot, version);
       delete bot.deploymentAttempt;
     } catch (error) {
-      if (this.fly.mode === "live") {
+      if (this.hosting.mode === "live") {
         bot.deploymentAttempt = { version: version.id, state: "uncertain" };
         this.store.save(bot);
       }
@@ -138,11 +148,22 @@ export class BotService {
     this.store.save(bot);
     return bot;
   }
+  async reconcile(bot: Bot) {
+    if (this.hosting.mode !== "live" || !bot.deploymentAttempt)
+      throw Error("No uncertain runner release");
+    const status = await this.hosting.status(bot);
+    if (status && status.version !== bot.deploymentAttempt.version)
+      throw Error("Runner has another version; operator review required");
+    if (status) bot.deployment = status;
+    delete bot.deploymentAttempt;
+    this.store.save(bot);
+    return bot;
+  }
   async stop(bot: Bot) {
-    bot.runtimeLogs = await this.fly
+    bot.runtimeLogs = await this.hosting
       .logs(bot)
       .catch(() => bot.runtimeLogs || []);
-    bot.deployment = await this.fly.stop(bot);
+    bot.deployment = await this.hosting.stop(bot);
     this.store.save(bot);
     return bot;
   }

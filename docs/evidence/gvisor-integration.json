@@ -1,0 +1,67 @@
+{
+  "dateUTC": "2026-10-06",
+  "status": "local integration validated; fresh Linux/AWS deployment pending approval",
+  "backend": "trusted Linux gVisor service",
+  "branch": "aws-gvisor-integration",
+  "checkpoint": "9d9787f",
+  "local": {
+    "command": "npm run check",
+    "genuineGvisor": false,
+    "realUnixSocketProtocol": true,
+    "awsMutation": false,
+    "browserOrScreenshot": false,
+    "testsPassed": 50,
+    "testsSkipped": 1,
+    "checkPassed": true,
+    "typescriptPassed": true,
+    "productionBuildPassed": true,
+    "compiledWorkerVerified": true,
+    "secureHandoffTests": "synthetic only"
+  },
+  "linux": {
+    "command": "bash deploy/linux-gvisor.sh",
+    "executed": false,
+    "noFallback": true,
+    "previousPrototypeResultsNotReused": true
+  },
+  "awsReadOnly": {
+    "account": "904534089871",
+    "region": "us-west-2",
+    "vpc": "vpc-0df695a36bbb5a37f",
+    "privateSubnet": "subnet-0d2ba022cbf0799a7",
+    "routeTable": "rtb-07f3f57dab226d9a2",
+    "nat": "nat-0e9b19d0711188caf",
+    "ssmEndpoints": [
+      "vpce-07b3ba867084fae55",
+      "vpce-0c1d2b7077fc420df",
+      "vpce-0566278c0db6e74ae"
+    ],
+    "ubuntuAMI": "ami-07a134137a631b892",
+    "ubuntuParameterVersion": 77
+  },
+  "priceList": {
+    "queriedUTC": "2026-10-06",
+    "effectiveUTC": "2026-09-01",
+    "c6aLargeUSDPerHour": "0.0765000000",
+    "ec2SKU": "Y8GPE6ZRZ5VNSZ27",
+    "gp3USDPerGiBMonth": "0.0800000000",
+    "ebsSKU": "BB8UJWJ4XPFJB95G"
+  },
+  "limits": {
+    "containerMemoryMiB": 128,
+    "cpu": 0.5,
+    "pids": 64,
+    "wallMs": 5000,
+    "maxConcurrent": 4
+  },
+  "remaining": [
+    "fresh native Linux/runsc product verification",
+    "approval of private AWS preview/IAM/security/auth/retention",
+    "secure existing-key handoff",
+    "separately approved live Discord verification",
+    "public domain/access decision",
+    "Linux installer/unit validation on actual systemd host",
+    "fresh complete host memory accounting",
+    "review and execute SSM-only IAM/network/TLS setup after approval"
+  ]
+}

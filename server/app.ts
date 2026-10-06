@@ -7,17 +7,21 @@ import {
   randomUUID,
 } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { Store } from "./store.ts";
 import { Builder } from "./builder.ts";
-import { FlyProvider } from "./fly.ts";
+import { HostingProvider, type Hosting } from "./hosting.ts";
 import { BotService } from "./service.ts";
 import { Event, validateFiles } from "./domain.ts";
 const idSchema = z.string().uuid(),
   keySchema = z.string().uuid();
 export async function createApp(
-  options: { dataPath?: string; fixture?: boolean; fly?: FlyProvider } = {},
+  options: {
+    dataPath?: string;
+    fixture?: boolean;
+    hosting?: Hosting;
+  } = {},
 ) {
   const production = process.env.AUTH_MODE === "password";
   if (
@@ -29,7 +33,14 @@ export async function createApp(
     throw new Error(
       "Production requires password auth, secure cookies and a configured password",
     );
+  const tlsCert = process.env.TLS_CERT,
+    tlsKey = process.env.TLS_KEY;
+  if (Boolean(tlsCert) !== Boolean(tlsKey))
+    throw Error("Both TLS certificate and private key paths are required");
   const app = Fastify({
+    ...(tlsCert && tlsKey
+      ? { https: { cert: readFileSync(tlsCert), key: readFileSync(tlsKey) } }
+      : {}),
     logger: false,
     bodyLimit: 32768,
     requestTimeout: 110000,
@@ -43,14 +54,12 @@ export async function createApp(
       ? "fixture"
       : "camelrun",
   );
-  const fly =
-    options.fly ||
-    new FlyProvider(process.env.FLY_MODE === "live" ? "live" : "mock");
-  const bindingPath = process.env.FLY_BINDINGS_FILE;
-  const bindings = bindingPath
-    ? JSON.parse(readFileSync(bindingPath, "utf8"))
-    : {};
-  const service = new BotService(store, builder, fly, bindings);
+  const hosting =
+    options.hosting ||
+    new HostingProvider(
+      process.env.HOSTING_MODE === "gvisor" ? "live" : "mock",
+    );
+  const service = new BotService(store, builder, hosting);
   const rates = new Map<string, { n: number; at: number }>();
   const origin = process.env.PUBLIC_ORIGIN || "http://127.0.0.1:4310";
   app.addHook("onRequest", async (req, reply) => {
@@ -140,7 +149,7 @@ export async function createApp(
       csrf: s.csrf,
       owner: s.owner,
       builder: builder.mode,
-      hosting: fly.mode,
+      hosting: hosting.mode === "mock" ? "mock" : "gvisor",
       connectorChoice: "pending",
       authMode: production ? "password" : "local",
     };
@@ -213,6 +222,9 @@ export async function createApp(
             );
           return service.publish(bot, version);
         }
+        case "reconcile":
+          z.object({}).strict().parse(req.body);
+          return service.reconcile(bot);
         case "stop":
           z.object({}).strict().parse(req.body);
           return service.stop(bot);
@@ -228,9 +240,9 @@ export async function createApp(
       idSchema.parse((req.params as any).id),
       session(req).owner,
     );
-    const deployment = await fly.status(bot);
+    const deployment = await hosting.status(bot);
     if (deployment) bot.deployment = deployment;
-    const logs = await fly.logs(bot);
+    const logs = await hosting.logs(bot);
     bot.runtimeLogs = logs;
     store.save(bot);
     return { deployment, logs };
