@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "approved": false,
+  "account": "904534089871",
+  "region": "us-west-2",
+  "previewId": "00000000-0000-4000-8000-000000000001",
+  "instanceId": "i-00000000000000000",
+  "subnetId": "subnet-0d3e5b6cf05ea96d7",
+  "securityGroupId": "sg-00000000000000000",
+  "instanceProfile": "camel-bots-preview-profile",
+  "shutdownBehavior": "stop",
+  "startsAt": "2000-01-01T00:00:00.000Z",
+  "expiresAt": "2000-01-02T00:00:00.000Z",
+  "budgetUSD": 75,
+  "publicOrigin": "https://bots.camelai.com",
+  "audience": "public",
+  "exposure": "existing-alb",
+  "gateway": "disabled",
+  "paidInference": false,
+  "sourcePublishing": false,
+  "oidc": {
+    "issuer": "https://REPLACE-WITH-APPROVED-ISSUER",
+    "clientId": "REPLACE-WITH-APPROVED-CLIENT",
+    "clientSecretRequired": false
+  },
+  "tenants": []
+}

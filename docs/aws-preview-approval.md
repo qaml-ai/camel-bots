@@ -1,5 +1,7 @@
 # AWS private preview approval bundle
 
+Historical disposable-test proposal. The current user-selected public persistent pilot is documented in [public pilot approval and local gates](public-pilot.md); this 24-hour owner-only bundle does not describe that deployment.
+
 Prepared only. No new hosting resources, security groups, IAM policies, credentials, DNS or public publication have been created. Existing production/staging instances are excluded. The earlier disposable prototype instance and volume were deleted; that temporary approval is not reused.
 
 ## Exact proposed scope

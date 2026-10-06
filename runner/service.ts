@@ -6,6 +6,8 @@ import { connectGateway } from "./gateway.ts";
 import { GatewayRelay, listenGatewayRelay } from "./gateway-relay.ts";
 import { RelayPolicy } from "./relay-policy.ts";
 import { z } from "zod";
+import { assertNoMaintenance } from "../scripts/maintenance.ts";
+assertNoMaintenance(process.env.MAINTENANCE_DIRECTORY);
 if (process.env.RUNNER_APPROVED !== "true")
   throw Error("Runner service needs explicit operator approval");
 const allowancePath =

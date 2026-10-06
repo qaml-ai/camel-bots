@@ -1,0 +1,68 @@
+{
+  "atUTC": "2026-10-06T17:57:11.938517+00:00",
+  "status": "local implementation verified; public pilot not deployed",
+  "engine": {
+    "runtime": "workerd@1.20261006.1",
+    "compatibilityDate": "2026-10-01",
+    "contract": "native-do-v2"
+  },
+  "publicAudience": true,
+  "origin": "https://bots.camelai.com",
+  "local": {
+    "command": "npm run check",
+    "unitTests": 115,
+    "passed": 114,
+    "failed": 0,
+    "skipped": 1,
+    "skipReason": "Native Linux gVisor physical isolation component unavailable on Mac",
+    "chromiumTestsPassed": 1,
+    "formatting": true,
+    "typescript": true,
+    "viteBuild": true,
+    "fullLogSHA256": "82a5c83d4eee8d211d8034c67bebf71ee6c5ef5857d6a1c8f60f20c11b60377e",
+    "oidcProviderTests": "Synthetic HTTPS issuer/JWKS and signed process-local fixture tokens; no real provider registration/login",
+    "nativeRestore": "Actual restricted native Mac workerd, isolated copy continues counter1to2, original unchanged, stable namespace/primary-v1; workerd metadata SQLite checked without counter assumption"
+  },
+  "priorActualAWS": {
+    "instance": "i-0b73fda3a08a0a978",
+    "rootVolume": "vol-0c25fbb4eecff411e",
+    "terminatedAndRootAbsentAtUTC": "2026-10-06T17:10:11Z",
+    "fullLinuxUnitPass": 105,
+    "failed": 0,
+    "macComponentSkip": 1,
+    "browserSkipped": true,
+    "fullLogSHA256": "816892009ad57892958efa726a0f474f33dc9ffac5ae3f1f148822789f3ffc63",
+    "liveHumanEvent": "1557077324514594877",
+    "brokerReplyNonce": "1557077324514594877-0",
+    "delivery": "Real discord.js send resolved and both durable ledgers sent; Miguel confirmed receipt",
+    "separateDiscordMessageIdRecorded": false,
+    "directDatabaseObserver": "Failed on metadata SQLite without counter table; no direct readback/snapshot/restore proof from that observer",
+    "tokenCopiedToAWS": false
+  },
+  "notYetValidatedOnLinux": [
+    "new separated production systemd services and IMDS deny",
+    "persistent ext4 installer/mount unit reboot",
+    "minimal dedicated SSM role activation",
+    "30day stop-compute/preserve-data expiry",
+    "cloud snapshot/restore and charged multi-tenant capacity",
+    "real selected public OIDC provider/TLS/DNS route"
+  ],
+  "notPerformedInPublicPilotWork": [
+    "cloud provisioning",
+    "DNS/ALB/Tunnel modifications",
+    "IAM/grant changes",
+    "provider registration",
+    "real secret handoff or credential/key creation",
+    "paid inference",
+    "ongoing Discord",
+    "source/S3 publishing"
+  ],
+  "pendingDecisions": [
+    "OIDC provider/issuer/client",
+    "Cloudflare existing bots record/origin/Access/Tunnel metadata",
+    "ALB or public Tunnel selection and exact resource/security/budget approval",
+    "Public terms/privacy/contact/abuse/account retention"
+  ],
+  "budgetProposalUSD": 75,
+  "computeAndRootEstimateUSDPerMonth": 57.125
+}

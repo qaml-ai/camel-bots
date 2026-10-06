@@ -5,6 +5,7 @@ import {
   timingSafeEqual,
   scryptSync,
   randomUUID,
+  createHash,
 } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
@@ -16,6 +17,12 @@ import { BotService } from "./service.ts";
 import { Event, validateFiles } from "./domain.ts";
 import { configureSource } from "./source-config.ts";
 import type { SourceRuntime } from "./source-workspace.ts";
+import {
+  discoverIdentityProvider,
+  newChallenge,
+  type IdentityProvider,
+  type LoginChallenge,
+} from "./auth-oidc.ts";
 const idSchema = z.string().uuid(),
   keySchema = z.string().uuid();
 export async function createApp(
@@ -25,18 +32,38 @@ export async function createApp(
     hosting?: Hosting;
     sourceRuntime?: SourceRuntime;
     publicOrigin?: string;
+    identityProvider?: IdentityProvider;
+    publicAccess?: boolean;
   } = {},
 ) {
-  const production = process.env.AUTH_MODE === "password";
+  const passwordAuth = process.env.AUTH_MODE === "password";
+  const publicAccess =
+    options.publicAccess ||
+    process.env.APP_AUDIENCE === "public" ||
+    process.env.AUTH_MODE === "oidc";
+  const origin =
+    options.publicOrigin ||
+    process.env.PUBLIC_ORIGIN ||
+    "http://127.0.0.1:4310";
   if (
     process.env.NODE_ENV === "production" &&
-    (!production ||
-      (process.env.AUTH_PASSWORD?.length || 0) < 12 ||
+    ((!publicAccess &&
+      (!passwordAuth || (process.env.AUTH_PASSWORD?.length || 0) < 12)) ||
+      (publicAccess &&
+        (process.env.AUTH_MODE !== "oidc" || !origin.startsWith("https://"))) ||
       process.env.COOKIE_SECURE !== "true")
   )
     throw new Error(
-      "Production requires password auth, secure cookies and a configured password",
+      "Production requires configured authentication and secure cookies; public access requires OIDC over HTTPS",
     );
+  if (
+    publicAccess &&
+    (new URL(origin).origin !== origin || !origin.startsWith("https://"))
+  )
+    throw Error("Public access requires an exact HTTPS origin");
+  const identityProvider = publicAccess
+    ? options.identityProvider || (await discoverIdentityProvider(origin))
+    : undefined;
   const tlsCert = process.env.TLS_CERT,
     tlsKey = process.env.TLS_KEY;
   if (Boolean(tlsCert) !== Boolean(tlsKey))
@@ -53,14 +80,11 @@ export async function createApp(
     options.dataPath || process.env.CONTROL_DB_PATH || ".data/control.sqlite";
   const store = new Store(dataPath);
   const fixture = Boolean(
-    options.fixture || process.env.BUILDER_MODE === "fixture",
+    publicAccess || options.fixture || process.env.BUILDER_MODE === "fixture",
   );
-  const sourceConfig = configureSource(
-    store,
-    dataPath,
-    fixture,
-    options.sourceRuntime,
-  );
+  const sourceConfig = publicAccess
+    ? { workspace: undefined, close: async () => {} }
+    : configureSource(store, dataPath, fixture, options.sourceRuntime);
   const source = sourceConfig.workspace;
   const hosting =
     options.hosting ||
@@ -69,22 +93,16 @@ export async function createApp(
     );
   const builder = new Builder(
     store,
-    options.fixture || process.env.BUILDER_MODE === "fixture"
-      ? "fixture"
-      : "camelrun",
+    fixture ? "fixture" : "camelrun",
     hosting.test ? (bot) => hosting.test!(bot) : undefined,
     source,
   );
   const service = new BotService(store, builder, hosting, source);
   const rates = new Map<string, { n: number; at: number }>();
-  const origin =
-    options.publicOrigin ||
-    process.env.PUBLIC_ORIGIN ||
-    "http://127.0.0.1:4310";
   app.addHook("onRequest", async (req, reply) => {
     reply
       .header("X-Content-Type-Options", "nosniff")
-      .header("Referrer-Policy", "same-origin")
+      .header("Referrer-Policy", "no-referrer")
       .header("Cache-Control", "no-store")
       .header(
         "Content-Security-Policy",
@@ -114,14 +132,20 @@ export async function createApp(
     }
   });
   const session = (req: any, mutation = false) => {
-    const id = req.headers.cookie?.match(/(?:^|; )session=([a-f0-9]{64})/)?.[1];
+    const id = req.headers.cookie?.match(
+      /(?:^|; )session=([a-f0-9]{64})(?:;|$)/,
+    )?.[1];
     const s = id
       ? (store.db
           .prepare("SELECT owner,csrf,expires FROM sessions WHERE id=?")
           .get(id) as
           { owner: string; csrf: string; expires: number } | undefined)
       : undefined;
-    if (!s || s.expires < Date.now())
+    if (
+      !s ||
+      s.expires < Date.now() ||
+      (publicAccess && !/^oidc-[a-f0-9]{64}$/.test(s.owner))
+    )
       throw Object.assign(new Error("Sign in to continue"), {
         statusCode: 401,
       });
@@ -131,12 +155,140 @@ export async function createApp(
       });
     return s;
   };
+  const issueSession = (req: any, reply: any, owner: string) => {
+    const id = randomBytes(32).toString("hex"),
+      csrf = randomBytes(24).toString("hex");
+    store.db.prepare("DELETE FROM sessions WHERE expires<?").run(Date.now());
+    const old = req.headers.cookie?.match(
+      /(?:^|; )session=([a-f0-9]{64})(?:;|$)/,
+    )?.[1];
+    if (old) store.db.prepare("DELETE FROM sessions WHERE id=?").run(old);
+    const count = store.db.prepare("SELECT count(*) n FROM sessions").get() as {
+      n: number;
+    };
+    if (count.n >= 1000)
+      throw Object.assign(Error("Session capacity reached"), {
+        statusCode: 429,
+      });
+    store.db
+      .prepare("INSERT INTO sessions VALUES(?,?,?,?)")
+      .run(id, owner, csrf, Date.now() + 86400000);
+    reply.removeHeader("Set-Cookie");
+    reply.header(
+      "Set-Cookie",
+      `session=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${publicAccess || process.env.COOKIE_SECURE === "true" ? "; Secure" : ""}`,
+    );
+    return { csrf, owner };
+  };
+  app.get("/api/auth/config", async () => ({
+    mode: publicAccess ? "oidc" : passwordAuth ? "password" : "local",
+    publicAccess,
+    builder: builder.mode,
+  }));
+  app.post("/api/auth/start", async (req, reply) => {
+    if (!identityProvider)
+      throw Object.assign(Error("Public sign-in is unavailable"), {
+        statusCode: 404,
+      });
+    z.object({}).strict().parse(req.body);
+    store.db
+      .prepare("DELETE FROM auth_challenges WHERE expires<?")
+      .run(Date.now());
+    const count = store.db
+      .prepare("SELECT count(*) n FROM auth_challenges")
+      .get() as { n: number };
+    if (count.n >= 1000)
+      throw Object.assign(Error("Sign-in capacity reached; retry shortly"), {
+        statusCode: 429,
+      });
+    const challenge = newChallenge(),
+      cookie = randomBytes(32).toString("hex");
+    let url: string;
+    try {
+      url = await identityProvider.begin(challenge);
+    } catch {
+      throw Error("Sign-in is temporarily unavailable");
+    }
+    if (new URL(url).protocol !== "https:")
+      throw Error("Invalid sign-in configuration");
+    // begin() awaits PKCE; recheck after it so concurrent starts cannot exceed
+    // the persisted bound. The check and insert below are synchronous.
+    if (
+      (
+        store.db.prepare("SELECT count(*) n FROM auth_challenges").get() as {
+          n: number;
+        }
+      ).n >= 1000
+    )
+      throw Object.assign(Error("Sign-in capacity reached; retry shortly"), {
+        statusCode: 429,
+      });
+    store.db
+      .prepare("INSERT INTO auth_challenges VALUES(?,?,?)")
+      .run(
+        createHash("sha256").update(cookie).digest("hex"),
+        JSON.stringify(challenge),
+        Date.now() + 300000,
+      );
+    reply.header(
+      "Set-Cookie",
+      `login_challenge=${cookie}; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/callback; Max-Age=300`,
+    );
+    return { url };
+  });
+  app.get("/api/auth/callback", async (req, reply) => {
+    if (!identityProvider)
+      throw Object.assign(Error("Public sign-in is unavailable"), {
+        statusCode: 404,
+      });
+    const clear =
+      "login_challenge=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/callback; Max-Age=0";
+    reply.header("Set-Cookie", clear);
+    const cookie = req.headers.cookie?.match(
+      /(?:^|; )login_challenge=([a-f0-9]{64})(?:;|$)/,
+    )?.[1];
+    // Consume before exchanging code. Failed, expired and uncertain callbacks
+    // cannot be replayed; the user starts a fresh authorization flow.
+    const challenge = cookie
+      ? (store.db
+          .prepare(
+            "DELETE FROM auth_challenges WHERE id=? RETURNING json,expires",
+          )
+          .get(createHash("sha256").update(cookie).digest("hex")) as
+          { json: string; expires: number } | undefined)
+      : undefined;
+    try {
+      if (
+        !challenge ||
+        challenge.expires <= Date.now() ||
+        req.url.length > 4096
+      )
+        throw Error();
+      const owner = await identityProvider.finish(
+        new URL(req.url, origin),
+        JSON.parse(challenge.json) as LoginChallenge,
+      );
+      if (!/^oidc-[a-f0-9]{64}$/.test(owner)) throw Error();
+      store.admitAccount(owner);
+      issueSession(req, reply, owner);
+      reply.header("Set-Cookie", clear);
+      return reply.redirect("/");
+    } catch {
+      throw Object.assign(Error("Sign-in failed or expired. Start again."), {
+        statusCode: 401,
+      });
+    }
+  });
   app.post("/api/login", async (req, reply) => {
+    if (publicAccess)
+      throw Object.assign(Error("Use the configured sign-in provider"), {
+        statusCode: 403,
+      });
     const body = z
       .object({ password: z.string().max(200).optional() })
       .strict()
       .parse(req.body);
-    if (production) {
+    if (passwordAuth) {
       const expected = process.env.AUTH_PASSWORD;
       if (
         !expected ||
@@ -150,17 +302,7 @@ export async function createApp(
           statusCode: 401,
         });
     }
-    const id = randomBytes(32).toString("hex"),
-      csrf = randomBytes(24).toString("hex");
-    store.db.prepare("DELETE FROM sessions WHERE expires<?").run(Date.now());
-    store.db
-      .prepare("INSERT INTO sessions VALUES(?,?,?,?)")
-      .run(id, "local-owner", csrf, Date.now() + 86400000);
-    reply.header(
-      "Set-Cookie",
-      `session=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${process.env.COOKIE_SECURE === "true" ? "; Secure" : ""}`,
-    );
-    return { csrf, owner: "local-owner" };
+    return issueSession(req, reply, "local-owner");
   });
   app.get("/api/session", async (req) => {
     const s = session(req);
@@ -171,7 +313,7 @@ export async function createApp(
       hosting: hosting.mode === "mock" ? "mock" : "gvisor",
       connectorChoice: "pending",
       sourceWorkspace: source?.runtime.kind || "disabled",
-      authMode: production ? "password" : "local",
+      authMode: publicAccess ? "oidc" : passwordAuth ? "password" : "local",
     };
   });
   app.post("/api/logout", async (req, reply) => {
@@ -202,6 +344,7 @@ export async function createApp(
     idSchema.parse(id);
     const key = keySchema.parse(req.headers["idempotency-key"]);
     return service.operation(s.owner, id, key, async (bot) => {
+      if (publicAccess) store.reservePublicOperation(s.owner);
       switch (action) {
         case "chat": {
           const { text } = z

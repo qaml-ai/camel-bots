@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { assertNoMaintenance } from "../scripts/maintenance.ts";
 import {
   mkdirSync,
   chmodSync,
@@ -60,6 +61,7 @@ export class Broker {
     private executor: Executor,
     allowances: unknown,
   ) {
+    assertNoMaintenance(directory);
     this.allowances = z.array(Allowance).max(10).parse(allowances);
     const routes = new Set<string>(),
       scopes = new Set<string>();

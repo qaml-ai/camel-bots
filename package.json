@@ -19,6 +19,7 @@
     "discord.js": "14.27.0",
     "esbuild": "0.28.2",
     "fastify": "5.12.5",
+    "openid-client": "6.8.8",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "workerd": "1.20261006.1",

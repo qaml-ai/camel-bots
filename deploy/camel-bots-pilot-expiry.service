@@ -1,0 +1,10 @@
+[Unit]
+Description=Stop approved Camel Bots pilot, preserve data for review
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/mkdir -p /var/lib/camel-bots-maintenance/.maintenance
+ExecStart=/usr/bin/systemctl stop camel-bots-web.service camel-bots-runner.service
+ExecStart=/usr/sbin/shutdown -h now
+# Persistent disk/backup retention is reviewed separately. This unit does not
+# terminate an instance or delete customer data. The verified EC2 setting must be
+# InstanceInitiatedShutdownBehavior=stop, unlike disposable test expiry.

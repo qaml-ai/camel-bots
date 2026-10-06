@@ -11,6 +11,9 @@ type Session = {
 };
 function App() {
   const [session, setSession] = useState<Session | null>(null),
+    [auth, setAuth] = useState<{ mode: string; publicAccess: boolean } | null>(
+      null,
+    ),
     [bots, setBots] = useState<Bot[]>([]),
     [bot, setBot] = useState<Bot | null>(null),
     [tab, setTab] = useState("playground"),
@@ -61,6 +64,11 @@ function App() {
     if (bot) setBot(list.find((b: Bot) => b.id === bot.id) || null);
   }
   useEffect(() => {
+    api("auth/config")
+      .then(setAuth)
+      .catch(() =>
+        setError("Sign-in configuration unavailable. Refresh to retry."),
+      );
     api("session")
       .then(async (s) => {
         setSession(s);
@@ -101,33 +109,54 @@ function App() {
           Your Discord bot.
         </h1>
         <p>Describe what it does. Try it out. Give it a home.</p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run("Signing in", async () => {
-              await api("login", { password });
-              setSession(await api("session"));
-              setBots(await api("bots"));
-            });
-          }}
-        >
-          <label>
-            Owner password <small>Leave blank for this local preview</small>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-            />
-          </label>
-          <button disabled={!!busy}>Open workspace →</button>
-        </form>
+        {auth?.mode === "oidc" ? (
+          <button
+            disabled={!!busy}
+            onClick={() =>
+              void run("Signing in", async () => {
+                const { url } = await api("auth/start", {});
+                window.location.assign(url);
+              })
+            }
+          >
+            Sign in or create an account →
+          </button>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run("Signing in", async () => {
+                await api("login", { password });
+                setSession(await api("session"));
+                setBots(await api("bots"));
+              });
+            }}
+          >
+            <label>
+              Owner password{" "}
+              {auth?.mode === "local" && (
+                <small>Leave blank for this local preview</small>
+              )}
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+              />
+            </label>
+            <button disabled={!!busy || !auth}>Open workspace →</button>
+          </form>
+        )}
         {error && (
           <div role="alert" className="error">
             {error}
           </div>
         )}
-        <small>Private local preview · no paid resources provisioned</small>
+        <small>
+          {auth?.publicAccess
+            ? "Public pilot · sign in to create your own bots · fixture builder"
+            : "Private local preview · no paid resources provisioned"}
+        </small>
       </div>
     );
   return (
@@ -174,7 +203,7 @@ function App() {
         <div className="aside-bottom">
           <div className="avatar">M</div>
           <span>
-            Owner workspace
+            Your workspace
             <small>
               {session.authMode === "local"
                 ? "Local development"

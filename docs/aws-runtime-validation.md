@@ -1,5 +1,7 @@
 # AWS validation completed — 2026-10-06
 
+Historical checkpoint. Later bounded live Discord verification and cleanup, current public-pilot implementation and remaining gates are recorded in [latest runtime checkpoint](latest-runtime-checkpoint.md).
+
 The final original-repository Mac check passed 90 tests, one Linux-only test skipped, one Chromium product test passed, formatting, TypeScript and Vite. The separately approved AWS retry passed the full native Linux verifier: 90 tests passed, zero failed, one Mac-only component skipped, and the Linux browser test explicitly skipped. Real workerd ran inside pinned runsc; these are actual container results. Full logs, source manifests, measurements and teardown are in [retry evidence](evidence/aws-validation-retry.json).
 
 ## Host, pins and cleanup

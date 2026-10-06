@@ -1,5 +1,7 @@
 # Camel Bots
 
+The current public `bots.camelai.com` pilot has implemented OIDC account ownership, bounded service/mount configuration and consistent fenced backup/restore tools. Deployment is prepared locally; cloud activation/provider registration is pending. See [public pilot scope, tests and remaining approval gates](docs/public-pilot.md).
+
 A Discord bot product with a camelRun chat builder, editable source, contract tests, immutable releases and per-bot SQLite state. The active deployment backend is a separate trusted Linux gVisor runner suitable for AWS. This remains a single-owner preview.
 
 ## Local preview
@@ -32,7 +34,7 @@ Native Durable Object SQLite is enabled with `enableSql` and experimental `durab
 
 Versioned `migrations.json` permits consecutive additive CREATE TABLE/INDEX and ADD COLUMN migrations. Applied/reserved migration hashes cannot be rewritten. Before activation, Broker.deploy holds the tenant queue, copies the closed current DO volume, executes only migrations on that copy, and verifies original hashes stayed unchanged. Failed constraints/data-dependent migrations retain the previous active release and clean up the copy. Successful activation atomically records the artifact/migration hashes and tested data snapshot. Native regression tests cover UNIQUE/NOT NULL failures that pass empty-database rehearsal. Native SQL transactions roll back failed synchronous handlers and invalid actions. Source rollback keeps current data and later schema; legacy source/state files are preserved, without automatic data conversion. Old QuickJS/Node releases require new Worker source and passing workerd rehearsal before activation.
 
-DO data and broker receipts/outbox use separate databases. A durable admission marker prevents automatic replay if the process crashes after tenant SQL commit but before broker commit; that event requires operator reconciliation. Uncertain Discord sends likewise remain pending review. This does not provide exactly-once external delivery. LocalDisk is experimental local persistence, with no Cloudflare-managed replication/failover. Disk quota failures may leave tenant writes requiring reconciliation; bounded persistent filesystems and bounded rehearsal scratch must be configured before Linux runtime entry. Mac fixtures do not establish kernel quota enforcement. Backup/restore and retention remain deployment gates.
+DO data and broker receipts/outbox use separate databases. A durable admission marker prevents automatic replay if the process crashes after tenant SQL commit but before broker commit; that event requires operator reconciliation. Uncertain Discord sends likewise remain pending review. This does not provide exactly-once external delivery. LocalDisk is experimental local persistence, with no Cloudflare-managed replication/failover. Disk quota failures may leave tenant writes requiring reconciliation; bounded persistent filesystems and bounded rehearsal scratch must be configured before Linux runtime entry. Mac fixtures do not establish kernel quota enforcement. Local consistent backup/restore is implemented and tested with native workerd on isolated copies; actual Linux service/mount activation, cloud snapshot recovery and retention remain deployment gates.
 
 ## Availability
 
@@ -40,7 +42,7 @@ Mac checks run the pinned native workerd binary under OS file/network restrictio
 
 The previous prototype passed 12 Linux tests, but those results are not evidence for this integration. Historical Fly code/tests and the completed teardown record are retained for review; FLY_* environment variables no longer select an active backend. Previous Fly image versions remain history; publishing on gVisor creates a version pinned to the new image, even when source is unchanged.
 
-See the fresh [workerd validation bundle](docs/workerd-validation.md), [Linux deployment](docs/deployment.md), [security boundaries](docs/security.md), and [local verification](docs/evidence/gvisor-integration.json). The earlier blocked attempt and successful replacement test instance/root disks are all gone; see the exact cleanup evidence. No DNS, new IAM/network permissions, customer credentials or live Discord actions were created.
+See the fresh [workerd validation bundle](docs/workerd-validation.md), [Linux deployment](docs/deployment.md), [security boundaries](docs/security.md), and [local verification](docs/evidence/gvisor-integration.json). The earlier blocked attempt and successful replacement test instance/root disks are all gone; see the exact cleanup evidence. Subsequent bounded live Discord verification succeeded and its temporary host was removed; see the [latest runtime checkpoint](docs/latest-runtime-checkpoint.md). Public pilot provisioning and DNS/IAM/network changes remain pending.
 
 ## Source workspaces
 

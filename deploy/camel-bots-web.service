@@ -1,5 +1,5 @@
 [Unit]
-Description=Camel Bots owner preview control and builder
+Description=Camel Bots authenticated control and builder
 After=camel-bots-runner.service
 [Service]
 Type=simple
@@ -22,6 +22,13 @@ PrivateTmp=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
+ProtectProc=invisible
+ProcSubset=pid
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=128
+IPAddressDeny=169.254.169.254/32
+IPAddressDeny=fd00:ec2::254/128
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 [Install]
 WantedBy=multi-user.target
