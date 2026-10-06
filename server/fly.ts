@@ -1,5 +1,19 @@
 import { z } from "zod";
 import { type Bot, type Version } from "./domain.ts";
+// Trusted operator record from an authenticated app-list observation, not a
+// claim from the bot/browser. Used only when exact app details omit network.
+const networkVerificationSchema = z
+  .object({
+    source: z.literal("operator-app-list"),
+    appId: z.string().min(1).max(100),
+    app: z.string().regex(/^[a-z0-9-]{3,60}$/),
+    org: z.string().min(1).max(100),
+    network: z.string().regex(/^bot-[a-z0-9-]+$/),
+    botId: z.string().uuid(),
+    owner: z.string().min(1).max(200),
+    verifiedAt: z.string().datetime(),
+  })
+  .strict();
 export const bindingSchema = z
   .object({
     app: z.string().regex(/^[a-z0-9-]{3,60}$/),
@@ -10,6 +24,7 @@ export const bindingSchema = z
       .regex(/^[a-f0-9]{14}$/)
       .optional(),
     expiresAt: z.string().datetime().optional(),
+    networkVerification: networkVerificationSchema.optional(),
   })
   .strict();
 export type Binding = z.infer<typeof bindingSchema>;
@@ -91,16 +106,46 @@ export class FlyProvider {
       throw new Error(
         "Approved app, volume, segmented network and Discord secret must be provisioned first",
       );
-    bindingSchema.parse(binding);
+    binding = bindingSchema.parse(binding);
     if (!binding.expiresAt || Date.parse(binding.expiresAt) < Date.now())
       throw new Error("Operator hosting allowance expired or is missing");
     if (!process.env.FLY_ORG) throw new Error("Fly organization is required");
-    const apps = await this.request(
-      "apps?org_slug=" + encodeURIComponent(process.env.FLY_ORG),
-    );
-    const app = apps.apps?.find((a: any) => a.name === binding.app);
-    if (app?.network !== binding.network)
-      throw new Error("Fly private network isolation could not be verified");
+    // App-scoped deploy tokens must not need an organization-wide app listing.
+    const app = await this.request(`apps/${binding.app}`);
+    if (
+      typeof app?.id !== "string" ||
+      !app.id ||
+      app.name !== binding.app ||
+      app.organization?.slug !== process.env.FLY_ORG
+    )
+      throw new Error("Fly app identity or organization could not be verified");
+    const verification = binding.networkVerification;
+    if (verification) {
+      const age = Date.now() - Date.parse(verification.verifiedAt);
+      if (
+        verification.appId !== app.id ||
+        verification.app !== binding.app ||
+        verification.org !== process.env.FLY_ORG ||
+        verification.network !== binding.network ||
+        verification.botId !== bot.id ||
+        verification.owner !== bot.owner ||
+        age < 0 ||
+        age > 24 * 60 * 60 * 1000
+      )
+        throw new Error(
+          "Operator Fly network verification is mismatched or stale",
+        );
+    }
+    if (app.network !== undefined) {
+      if (app.network !== binding.network)
+        throw new Error("Fly private network isolation could not be verified");
+    } else if (!verification) {
+      // Fly's network guide documents network names on app listing only. Never
+      // infer isolation from an app's name or silently widen token permissions.
+      throw new Error(
+        "Exact Fly app details omit network; a recent operator app-list network verification is required",
+      );
+    }
     const volumes = await this.request(`apps/${binding.app}/volumes`);
     const volume = volumes.find(
       (v: any) => v.id === binding.volumeId && v.encrypted === true,

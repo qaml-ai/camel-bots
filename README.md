@@ -33,7 +33,7 @@ Do not put secrets in chat, browser code, generated bot source, command argument
 - `server/store.ts`: SQLite projects, sessions, operation receipts and daily allowance. One control-plane process; horizontal replicas are unsupported.
 - `server/sandbox.ts`: fresh QuickJS WASM context per event. Generated JavaScript defines `handle(event,state)` and returns validated state/replies. It has no host imports, filesystem, network, environment or dependency installation.
 - `runner/`: real Discord gateway + sandbox broker + SQLite on `/data/bot.sqlite`. One guild allowed by trusted configuration. Outbound replies only target the inbound event channel. Allowed mentions are disabled. Duplicate receipts, scoped transactional state/outbox, bounded queue, clean shutdown and release deadline.
-- `server/fly.ts`: mocked lifecycle and approval-gated real Machines API adapter. Live requires existing approved per-bot app/private network/encrypted volume/Discord secret, immutable runner image digest, expiry and server token. It verifies network/volume/ownership, creates or updates one Machine, waits for start, stops, and reads sanitized runtime logs. It never auto-provisions paid apps/volumes or credentials.
+- `server/fly.ts`: mocked lifecycle and approval-gated real Machines API adapter. Live requires existing approved per-bot app/private network/encrypted volume/Discord secret, immutable runner image digest, expiry and server token. It verifies exact app/organization identity, network (provider metadata or explicit trusted operator attestation), volume and ownership, creates or updates one Machine, waits for start, stops, and reads sanitized runtime logs. It never auto-provisions paid apps/volumes or credentials.
 
 ## Limits and lifecycle
 

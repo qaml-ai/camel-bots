@@ -1,0 +1,107 @@
+{
+  "recordedAt": "2026-10-06T01:02:51.238Z",
+  "account": {
+    "camelTenant": "miguel",
+    "camelLogin": "Vercantez",
+    "flyCliOrg": "personal",
+    "flyApiOrg": "miguel-salinas-549"
+  },
+  "app": {
+    "id": "zgrlqnxpdxy71vd4",
+    "name": "camel-bots-test-20261006-c28b240c",
+    "network": "bot-camel-test-20261006-c28b240c"
+  },
+  "generated": {
+    "at": "2026-10-06T00:28:05.969Z",
+    "testPassed": true,
+    "sourceHash": "72b4622f6ee5b2db90bf6848239fb7a00c85a1826aece012ab23d021389e578b",
+    "tools": ["write_files"],
+    "tenant": "miguel",
+    "maxRequestedModelUsd": 0.25
+  },
+  "botId": "f9169ab3-a734-4c9f-8765-18e974191b13",
+  "version": "1b9092d3-e0bb-430c-9fb1-76c11bf3cbd5",
+  "runnerImage": "registry.fly.io/camel-bots-test-20261006-c28b240c@sha256:5ed5d033025ba0e51c23c3c4524aa386272dbeb249595a76963939b28ae8c322",
+  "runnerArchitecture": "amd64",
+  "resource": {
+    "machineId": "83d1d90fe39de8",
+    "volumeId": "vol_vp27jme1kxl5dpw4",
+    "region": "iad",
+    "memoryMb": 256,
+    "volumeGb": 1,
+    "encrypted": true,
+    "startedAt": "2026-10-06T00:37:10.527Z",
+    "deadline": "2026-10-06T00:57:10.527Z"
+  },
+  "exercise": {
+    "at": "2026-10-06T00:42:37.355Z",
+    "syntheticInputs": true,
+    "actualDiscordReplies": 2,
+    "persistenceAcrossRestarts": true,
+    "gatewayReadiness": true,
+    "gatewayInboundUserMentionVerified": false
+  },
+  "reply1": {
+    "count": 1,
+    "statuses": [
+      {
+        "status": "sent",
+        "n": 1
+      }
+    ],
+    "ready": 2,
+    "at": "2026-10-06T00:42:28.352Z"
+  },
+  "reply2": {
+    "count": 2,
+    "statuses": [
+      {
+        "status": "sent",
+        "n": 2
+      }
+    ],
+    "ready": 3,
+    "at": "2026-10-06T00:42:37.355Z"
+  },
+  "cleanup": {
+    "machineDeleted": true,
+    "volumeDeletionRequested": true,
+    "deletionRequestedAt": "2026-10-06T00:43:24.671Z",
+    "machines": [],
+    "volumes": [
+      {
+        "id": "vol_vp27jme1kxl5dpw4",
+        "state": "pending_destroy",
+        "billable": false
+      }
+    ],
+    "confirmedComplete": true,
+    "providerVerifiedAt": "2026-10-06T01:07:29.031Z",
+    "confirmationBasis": "Machine removed; volume deletion accepted in documented nonbillable pending_destroy state; no snapshots. Does not confirm physical erasure.",
+    "billableMachinesRemaining": 0,
+    "billableVolumesRemaining": 0,
+    "snapshotCount": 0,
+    "physicalErasureConfirmed": false,
+    "volumeAttachment": null,
+    "automaticBackups": false,
+    "documentation": [
+      "https://docs.fly.io/about/billing#volume-billing",
+      "https://docs.fly.io/volumes/volume-manage#restore-a-deleted-volume"
+    ]
+  },
+  "limits": {
+    "actualDiscordMessages": 2,
+    "approvedMessageMax": 5,
+    "modelBuilds": 1,
+    "requestedModelLimitUsd": 0.25,
+    "flyBudgetUsd": 1,
+    "modelBudgetUsd": 1,
+    "finalProviderInvoiceVerified": false
+  },
+  "remaining": {
+    "inboundHumanMentionNotVerified": true,
+    "handoffApiOrgConfigNeedsCorrection": false,
+    "volumePhysicalErasureNotVerified": true,
+    "activeComputeOrVolumeCleanupPending": false
+  }
+}

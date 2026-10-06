@@ -286,8 +286,13 @@ test("Fly mocked HTTP lifecycle verifies network, encrypted volume and immutable
       body = init.body ? JSON.parse(init.body) : null;
     requests.push({ path, method: init.method, body });
     let result: any = {};
-    if (path.startsWith("apps?"))
-      result = { apps: [{ name: "bot-test", network: "bot-test" }] };
+    if (path === "apps/bot-test")
+      result = {
+        id: "app-test-id",
+        name: "bot-test",
+        organization: { slug: "test-org" },
+        network: "bot-test",
+      };
     else if (path.endsWith("/volumes"))
       result = [{ id: "vol_test", encrypted: true, region: "iad" }];
     else if (path.endsWith("/machines") && init.method === "GET")
@@ -315,6 +320,7 @@ test("Fly mocked HTTP lifecycle verifies network, encrypted volume and immutable
     };
     bot.deployment = await fly.deploy(bot, v, binding);
     assert.equal(bot.deployment.state, "started");
+    assert.ok(requests.every((r) => r.path.startsWith("apps/bot-test")));
     assert.equal(requests.filter((r) => r.body?.config).length, 1);
     bot.deployment = await fly.deploy(bot, v, binding);
     assert.ok(
