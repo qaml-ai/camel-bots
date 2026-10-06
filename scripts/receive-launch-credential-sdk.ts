@@ -78,7 +78,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     if (
       process.argv.length !== 5 ||
-      process.argv[2] !== "/etc/camel-bots/approval.json" ||
+      process.argv[2] !== "/etc/camel-bots/launch-approval.json" ||
       !["preflight", "receive"].includes(process.argv[4])
     )
       throw Error();
