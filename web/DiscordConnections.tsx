@@ -104,6 +104,8 @@ export function DiscordConnections({
           : "Select a verified Discord identity for this project."}
       </p>
       {error && <p role="alert">{error}</p>}
+      {!features.byob && <p>Bring your own bot is pending setup.</p>}
+      {!features.commands && <p>Slash commands are pending approval.</p>}
       {features.managedIdentity && selection?.managedIdentity && (
         <button
           disabled={busy || selection.managedIdentity.status !== "ready"}
