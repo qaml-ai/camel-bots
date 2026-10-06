@@ -1,5 +1,10 @@
+import {
+  type HostApproval,
+  allowanceWithinHost,
+  allowanceExpired,
+} from "./host-config.ts";
 import { fileURLToPath } from "node:url";
-import { readApproval, type PreviewApproval } from "./preview-config.ts";
+import { readApproval } from "./preview-config.ts";
 type Host = {
   account: string;
   region: string;
@@ -8,7 +13,7 @@ type Host = {
   groups: string[];
   profileArn: string;
 };
-export function verifyHost(a: PreviewApproval, h: Host) {
+export function verifyHost(a: HostApproval, h: Host) {
   if (
     h.account !== a.account ||
     h.region !== a.region ||

@@ -105,7 +105,7 @@ export function tenantScope(owner: string, bot: string) {
     .update(JSON.stringify([owner, bot]))
     .digest("hex");
 }
-export function mountPlan(a: PreviewApproval) {
+export function mountPlan(a: Pick<PreviewApproval, "tenants">) {
   return [
     {
       name: "web",
@@ -141,7 +141,9 @@ export function expiryTimer(a: PreviewApproval) {
     .replace(/\.\d{3}Z$/, " UTC");
   return `[Unit]\nDescription=Approved public Camel Bots pilot expiry\n[Timer]\nOnCalendar=${date}\nPersistent=true\nUnit=camel-bots-pilot-expiry.service\n[Install]\nWantedBy=timers.target\n`;
 }
-export function minimumCredentials(a: PreviewApproval) {
+export function minimumCredentials(
+  a: Pick<PreviewApproval, "authProvider" | "oidc">,
+) {
   return a.authProvider === "discord"
     ? ["discord-oauth.secret"]
     : a.oidc?.clientSecretRequired

@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { lstatSync, readFileSync } from "node:fs";
-import { PreviewApproval, currentApproval } from "./preview-config.ts";
+import {
+  OngoingHostApproval,
+  currentOngoingHost,
+  allowanceExpired,
+  allowanceWithinHost,
+} from "./host-config.ts";
 import { Allowance } from "../runner/broker.ts";
 
 // Explicit production workload approval, separate from the fixture-only host
@@ -9,7 +14,7 @@ export const LaunchApproval = z
   .object({
     schemaVersion: z.literal(1),
     approved: z.literal(true),
-    host: PreviewApproval,
+    host: OngoingHostApproval,
     builder: z.literal("camelrun"),
     gateway: z.literal("discord"),
     gatewayApplicationId: z.literal("1556800379226951682"),
@@ -63,6 +68,7 @@ export const LaunchApproval = z
         accountRunsPerDay: z.literal(4),
         globalRunsPerDay: z.literal(8),
         totalCents: z.literal(1000),
+        period: z.literal("monthly"),
       })
       .strict(),
     maxProjects: z.literal(20),
@@ -136,20 +142,20 @@ export const LaunchApproval = z
       a.routes.some(
         (t) =>
           !/^discord-[a-f0-9]{64}$/.test(t.owner) ||
-          Date.parse(t.expiresAt) > Date.parse(a.host.expiresAt),
+          !allowanceWithinHost(t, a.host),
       )
     )
       ctx.addIssue({
         code: "custom",
         message:
-          "Exact Discord routing scopes must match approved tenant mounts and expiry",
+          "Exact Discord routing scopes must match approved tenant mounts and service policy",
       });
   });
 export type LaunchApproval = z.infer<typeof LaunchApproval>;
 export function currentLaunchApproval(raw: unknown, now = Date.now()) {
   const a = LaunchApproval.parse(raw);
-  currentApproval(a.host, now);
-  if (a.routes.some((t) => Date.parse(t.expiresAt) <= now))
+  currentOngoingHost(a.host, now);
+  if (a.routes.some((t) => allowanceExpired(t, now)))
     throw Error("Launch Discord allowance expired");
   return a;
 }

@@ -1,16 +1,17 @@
+import {
+  type HostApproval,
+  allowanceWithinHost,
+  allowanceExpired,
+} from "./host-config.ts";
 // Minimum-secret public pilot handoff. No .env discovery, Discord/model tokens,
 // role grants or provider registration. Only invoke after exact transfer approval.
 import { writeFileSync, lstatSync } from "node:fs";
-import {
-  currentApproval,
-  minimumCredentials,
-  type PreviewApproval,
-} from "./preview-config.ts";
+import { currentApproval, minimumCredentials } from "./preview-config.ts";
 import { cli, privateFile, type Cli } from "./secure-aws-handoff.ts";
 import { verifyHost, metadata } from "./verify-preview-host.ts";
-export const parameterName = (a: PreviewApproval) =>
+export const parameterName = (a: HostApproval) =>
   `/camel-bots-pilot/${a.previewId}/${minimumCredentials(a)[0] || "oidc.secret"}`;
-export function verifyPreviewAws(a: PreviewApproval, invoke: Cli = cli) {
+export function verifyPreviewAws(a: HostApproval, invoke: Cli = cli) {
   const identity = JSON.parse(
     invoke(["sts", "get-caller-identity", "--output", "json"]),
   );
@@ -45,9 +46,17 @@ export function verifyPreviewAws(a: PreviewApproval, invoke: Cli = cli) {
     h.BlockDeviceMappings?.length !== 1 ||
     h.BlockDeviceMappings[0].Ebs?.DeleteOnTermination !== false ||
     !h.Tags?.some(
-      (t: any) => t.Key === "CamelBotsPreview" && t.Value === a.previewId,
+      (t: any) =>
+        t.Key ===
+          (a.expiresAt === null ? "CamelBotsDeployment" : "CamelBotsPreview") &&
+        t.Value === a.previewId,
     ) ||
-    !h.Tags?.some((t: any) => t.Key === "ExpiresAt" && t.Value === a.expiresAt)
+    (a.expiresAt === null
+      ? !h.Tags?.some((t: any) => t.Key === "Mode" && t.Value === "ongoing") ||
+        h.Tags?.some((t: any) => t.Key === "ExpiresAt")
+      : !h.Tags?.some(
+          (t: any) => t.Key === "ExpiresAt" && t.Value === a.expiresAt,
+        ))
   )
     throw Error("Approved persistent host binding mismatch");
   const attributes = JSON.parse(
@@ -68,7 +77,7 @@ export function verifyPreviewAws(a: PreviewApproval, invoke: Cli = cli) {
     attributes.InstanceId !== a.instanceId ||
     attributes.InstanceInitiatedShutdownBehavior?.Value !== "stop"
   )
-    throw Error("Expiry must stop compute and preserve data");
+    throw Error("Shutdown must stop compute and preserve data");
   const volume = JSON.parse(
     invoke([
       "ec2",

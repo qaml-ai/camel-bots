@@ -42,6 +42,7 @@ import {
   listenSourceObjects,
 } from "../server/source-objects.ts";
 import { Broker } from "../runner/broker.ts";
+import { RelayPolicy } from "../runner/relay-policy.ts";
 import { execute } from "../server/sandbox.ts";
 import { starter } from "../server/domain.ts";
 import { discordOwner } from "../server/auth-discord.ts";
@@ -53,6 +54,44 @@ import {
 } from "../scripts/launch-service-config.ts";
 
 const owner = discordOwner("1550000000000000001");
+test("non-expiring routes require trusted ongoing policy; temporary relay grants never accept them", () => {
+  const directory = mkdtempSync(join(tmpdir(), "ongoing-route-denial-"));
+  const route = {
+    owner,
+    bot: randomUUID(),
+    guildId: "1550000000000000001",
+    channelIds: ["1550000000000000002"],
+    expiresAt: null,
+  };
+  try {
+    assert.throws(
+      () =>
+        new Broker(
+          directory,
+          {
+            kind: "test-only",
+            image: "synthetic",
+            execute: async () => ({ actions: [], logs: [] }),
+          },
+          [route],
+        ),
+      /trusted ongoing/,
+    );
+    assert.equal(existsSync(join(directory, ".owner")), false);
+    assert.equal(
+      RelayPolicy.safeParse({
+        ...route,
+        sessionId: randomUUID(),
+        armedAt: new Date().toISOString(),
+        marker: "aws-live-counter-12345678",
+        sourceHash: "a".repeat(64),
+      }).success,
+      false,
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 test("launch is a separate exact approval, requires real public config, narrowly scoped S3 objects and service-owned credentials", () => {
   const a = approval();
   for (const bad of [
@@ -90,7 +129,10 @@ test("launch is a separate exact approval, requires real public config, narrowly
     ...launchCredentials("runner"),
   ]) {
     const parameter = launchParameter(a, name);
-    assert.equal(parameter, `/camel-bots-pilot/${a.host.previewId}/${name}`);
+    assert.equal(
+      parameter,
+      `/camel-bots-production/${a.host.previewId}/${name}`,
+    );
     assert.deepEqual(launchReadPolicy(a, name).Statement[0].Action, [
       "ssm:GetParameter",
     ]);
@@ -104,9 +146,18 @@ test("launch is a separate exact approval, requires real public config, narrowly
     /Unapproved/,
   );
   assert.throws(() => assertLaunchWebConfig(a, {}), /differs/);
-  assert.throws(
-    () => currentLaunchApproval(a, Date.parse(a.host.expiresAt)),
-    /not current/,
+  assert.doesNotThrow(() =>
+    currentLaunchApproval(a, Date.now() + 400 * 86400000),
+  );
+  assert.equal(
+    LaunchApproval.safeParse({
+      ...a,
+      host: {
+        ...a.host,
+        expiresAt: new Date(Date.now() + 86400000).toISOString(),
+      },
+    }).success,
+    false,
   );
 });
 test("reviewable launch env templates enforce real builder/source/Gateway modes and ten physical storage plans without ambient secrets", () => {
@@ -148,13 +199,18 @@ test("reviewable launch env templates enforce real builder/source/Gateway modes 
     ),
   );
 });
-test("model reservations enforce persistent account/day/global/lifetime caps and never refund failed or uncertain provider attempts", () => {
+test("model reservations enforce persistent account/day/global/monthly caps and never refund failed or uncertain provider attempts", () => {
   const dir = mkdtempSync(join(tmpdir(), "launch-budget-")),
     a = approval(),
     bot = randomUUID();
   let store = new Store(join(dir, "control.sqlite"));
   try {
-    const now = Date.now();
+    const now = Date.UTC(
+      new Date().getUTCFullYear(),
+      new Date().getUTCMonth(),
+      6,
+    );
+    a.host.startsAt = new Date(now - 86400000).toISOString();
     for (let n = 0; n < 4; n++)
       store.reserveModelBuild(a, owner, bot, "a" + n, now);
     assert.throws(
@@ -184,7 +240,13 @@ test("model reservations enforce persistent account/day/global/lifetime caps and
         );
     assert.throws(
       () =>
-        store.reserveModelBuild(a, owner, bot, "lifetime", now + 5 * 86400000),
+        store.reserveModelBuild(
+          a,
+          owner,
+          bot,
+          "month-limit",
+          now + 5 * 86400000,
+        ),
       /allowance/,
     );
     assert.equal(
@@ -194,6 +256,23 @@ test("model reservations enforce persistent account/day/global/lifetime caps and
           .get() as { n: number }
       ).n,
       1000,
+    );
+    const nextMonth = new Date(now);
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    store.reserveModelBuild(a, owner, bot, "next-month", nextMonth.getTime());
+    assert.throws(
+      () => store.reserveModelBuild(a, owner, bot, "a0", nextMonth.getTime()),
+      /already reserved/,
+    );
+    store.close();
+    store = new Store(join(dir, "control.sqlite"));
+    assert.equal(
+      (
+        store.db
+          .prepare("SELECT sum(cents) n FROM model_reservations")
+          .get() as { n: number }
+      ).n,
+      1025,
     );
     store.create(owner, "one", a);
     store.create(owner, "two", a);
@@ -535,7 +614,7 @@ test("public launch exposes real provider modes while fixture public staging rem
     join(dir, "broker"),
     { kind: "test-only", image: "sha256:" + "a".repeat(64), execute },
     [],
-    { publicRehearsalUntil: a.host.expiresAt },
+    { serviceMode: "ongoing", publicRehearsalUntil: a.host.expiresAt },
   );
   try {
     assert.equal(

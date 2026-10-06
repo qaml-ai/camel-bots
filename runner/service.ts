@@ -50,6 +50,7 @@ const broker = new Broker(
   allowances,
   launch
     ? {
+        serviceMode: launch.host.serviceMode,
         publicRehearsalUntil: launch.host.expiresAt,
         publicHosting: {
           slots: launch.enrollment.slots,

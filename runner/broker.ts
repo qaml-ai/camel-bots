@@ -1,3 +1,4 @@
+import { allowanceExpired } from "../scripts/host-config.ts";
 import { DatabaseSync } from "node:sqlite";
 import { assertNoMaintenance } from "../scripts/maintenance.ts";
 import {
@@ -39,7 +40,7 @@ export const Allowance = z
       .array(z.string().regex(/^\d{17,20}$/))
       .min(1)
       .max(16),
-    expiresAt: z.string().datetime(),
+    expiresAt: z.string().datetime().nullable(),
   })
   .strict();
 export type Allowance = z.infer<typeof Allowance>;
@@ -81,8 +82,9 @@ export class Broker {
     private executor: Executor,
     allowances: unknown,
     private options: {
-      publicRehearsalUntil?: string;
-      publicHosting?: { slots: number; expiresAt: string };
+      serviceMode?: "ongoing";
+      publicRehearsalUntil?: string | null;
+      publicHosting?: { slots: number; expiresAt: string | null };
     } = {},
   ) {
     assertNoMaintenance(directory);
@@ -90,6 +92,10 @@ export class Broker {
     const routes = new Set<string>(),
       scopes = new Set<string>();
     for (const a of this.allowances) {
+      if (a.expiresAt === null && options.serviceMode !== "ongoing")
+        throw Error(
+          "Non-expiring allowance requires trusted ongoing service policy",
+        );
       const key = scope(a.owner, a.bot);
       if (scopes.has(key)) throw Error("Duplicate bot allowance");
       scopes.add(key);
@@ -124,8 +130,9 @@ export class Broker {
       if (options.publicHosting) {
         if (
           options.publicHosting.slots !== 10 ||
-          !Number.isFinite(Date.parse(options.publicHosting.expiresAt)) ||
-          Date.parse(options.publicHosting.expiresAt) <= Date.now()
+          (options.publicHosting.expiresAt === null &&
+            options.serviceMode !== "ongoing") ||
+          allowanceExpired(options.publicHosting)
         )
           throw Error("Explicit bounded public hosting policy required");
         for (let slot = 0; slot < 10; slot++) {
@@ -146,7 +153,11 @@ export class Broker {
           row.slot !== record.slot ||
           a.channelIds.length !== 1 ||
           !/^discord-[a-f0-9]{64}$/.test(a.owner) ||
-          Date.parse(a.expiresAt) > Date.parse(options.publicHosting!.expiresAt)
+          (a.expiresAt === null && options.serviceMode !== "ongoing") ||
+          (options.publicHosting!.expiresAt !== null &&
+            (a.expiresAt === null ||
+              Date.parse(a.expiresAt) >
+                Date.parse(options.publicHosting!.expiresAt)))
         )
           throw Error("Enrollment identity differs from policy");
         if (scopes.has(row.scope))
@@ -249,7 +260,7 @@ export class Broker {
         await this.enrollmentVerifier!(proof.guildId, proof.channelId);
         if (
           Date.parse(proof.expiresAt) <= Date.now() ||
-          Date.parse(policy.expiresAt) <= Date.now() ||
+          allowanceExpired(policy) ||
           this.closed
         )
           throw Error("Enrollment window expired");
@@ -420,11 +431,13 @@ export class Broker {
     action: () => Promise<T>,
     rehearsal = false,
   ): Promise<T> {
-    if (rehearsal && this.options.publicRehearsalUntil) {
+    if (rehearsal && this.options.publicRehearsalUntil !== undefined) {
       if (
         !/^discord-[a-f0-9]{64}$/.test(owner) ||
         !z.string().uuid().safeParse(bot).success ||
-        Date.parse(this.options.publicRehearsalUntil) <= Date.now()
+        (this.options.publicRehearsalUntil === null &&
+          this.options.serviceMode !== "ongoing") ||
+        allowanceExpired({ expiresAt: this.options.publicRehearsalUntil })
       )
         return Promise.reject(Error("Public rehearsal scope or expiry denied"));
     } else this.allowance(owner, bot);
@@ -450,7 +463,7 @@ export class Broker {
         const allowance = this.allowances.find(
           (a) => a.owner === owner && a.bot === bot,
         );
-        if (allowance && Date.parse(allowance.expiresAt) <= Date.now())
+        if (allowance && allowanceExpired(allowance))
           throw Error("Hosting allowance expired");
         const files = validateFiles(input),
           base = join(this.directory, "rehearsals");
@@ -483,8 +496,7 @@ export class Broker {
   deploy(owner: string, bot: string, version: Version) {
     return this.enqueue(owner, bot, async () => {
       const a = this.allowance(owner, bot);
-      if (Date.parse(a.expiresAt) <= Date.now())
-        throw Error("Hosting allowance expired");
+      if (allowanceExpired(a)) throw Error("Hosting allowance expired");
       validateFiles(version.files);
       if (
         !z.string().uuid().safeParse(version.id).success ||
@@ -664,7 +676,7 @@ export class Broker {
   status(owner: string, bot: string) {
     const r = this.release(owner, bot);
     if (!r) return null;
-    if (Date.parse(this.allowance(owner, bot).expiresAt) <= Date.now()) {
+    if (allowanceExpired(this.allowance(owner, bot))) {
       r.deployment.state = "expired";
       this.save(owner, bot, r);
     }

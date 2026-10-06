@@ -46,9 +46,9 @@ export class Store {
         );
       const counts = this.db
         .prepare(
-          "SELECT coalesce(sum(cents),0) cents,coalesce(sum(day=?),0) daily,coalesce(sum(day=? AND owner=?),0) account FROM model_reservations WHERE launch=?",
+          "SELECT coalesce(sum(CASE WHEN substr(day,1,7)=? THEN cents ELSE 0 END),0) cents,coalesce(sum(day=?),0) daily,coalesce(sum(day=? AND owner=?),0) account FROM model_reservations WHERE launch=?",
         )
-        .get(day, day, owner, launch) as {
+        .get(day.slice(0, 7), day, day, owner, launch) as {
         cents: number;
         daily: number;
         account: number;
@@ -80,7 +80,7 @@ export class Store {
       n: number;
     };
     if (count.n >= 100)
-      throw Object.assign(Error("Public pilot account capacity reached"), {
+      throw Object.assign(Error("Public account capacity reached"), {
         statusCode: 429,
       });
     this.db.prepare("INSERT INTO accounts VALUES(?)").run(owner);
@@ -97,10 +97,9 @@ export class Store {
         .prepare("SELECT coalesce(sum(n),0) n FROM public_usage WHERE day=?")
         .get(day) as { n: number };
       if ((row?.n || 0) >= 20 || total.n >= 100)
-        throw Object.assign(
-          Error("Daily public pilot operation allowance reached"),
-          { statusCode: 429 },
-        );
+        throw Object.assign(Error("Daily public operation allowance reached"), {
+          statusCode: 429,
+        });
       this.db
         .prepare(
           "INSERT INTO public_usage VALUES(?,?,1) ON CONFLICT(owner,day) DO UPDATE SET n=n+1",

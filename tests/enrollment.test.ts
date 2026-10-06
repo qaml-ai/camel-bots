@@ -186,6 +186,7 @@ test("bounded public enrollment denies forged proofs/routes, keeps native SQLite
     image = a.sandboxImage;
   slots(runner);
   let broker = new Broker(runner, { kind: "test-only", image, execute }, [], {
+    serviceMode: "ongoing" as const,
     publicRehearsalUntil: a.host.expiresAt,
     publicHosting: { slots: 10, expiresAt: a.host.expiresAt },
   });
@@ -248,6 +249,7 @@ test("bounded public enrollment denies forged proofs/routes, keeps native SQLite
     assert.equal(broker.enrollment(owner, bot)?.channelIds[0], channel);
     await broker.close();
     broker = new Broker(runner, { kind: "test-only", image, execute }, [], {
+      serviceMode: "ongoing" as const,
       publicRehearsalUntil: a.host.expiresAt,
       publicHosting: { slots: 10, expiresAt: a.host.expiresAt },
     });
@@ -335,6 +337,7 @@ test("public enrollment capacity is persistent and channel ownership is exclusiv
     { kind: "test-only", image: a.sandboxImage, execute },
     [],
     {
+      serviceMode: "ongoing" as const,
       publicRehearsalUntil: a.host.expiresAt,
       publicHosting: { slots: 10, expiresAt: a.host.expiresAt },
     },
@@ -380,6 +383,7 @@ test("public enrollment capacity is persistent and channel ownership is exclusiv
       { kind: "test-only", image: a.sandboxImage, execute },
       [],
       {
+        serviceMode: "ongoing" as const,
         publicRehearsalUntil: a.host.expiresAt,
         publicHosting: { slots: 10, expiresAt: a.host.expiresAt },
       },
@@ -406,6 +410,7 @@ test("an interrupted reserved enrollment retains its slot and exclusive route, a
     a = approval(),
     bot = randomUUID(),
     options = {
+      serviceMode: "ongoing" as const,
       publicRehearsalUntil: a.host.expiresAt,
       publicHosting: { slots: 10, expiresAt: a.host.expiresAt },
     };
@@ -550,6 +555,7 @@ test("authenticated enrollment binds the session, owner, bot, CSRF and channel; 
     { kind: "test-only", image: a.sandboxImage, execute },
     [],
     {
+      serviceMode: "ongoing" as const,
       publicRehearsalUntil: a.host.expiresAt,
       publicHosting: { slots: 10, expiresAt: a.host.expiresAt },
     },

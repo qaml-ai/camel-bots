@@ -15,7 +15,7 @@ export function launchParameter(a: LaunchApproval, name: string) {
     )
   )
     throw Error("Unapproved launch credential");
-  return `/camel-bots-pilot/${a.host.previewId}/${name}`;
+  return `/camel-bots-production/${a.host.previewId}/${name}`;
 }
 export function launchReadPolicy(a: LaunchApproval, name: string) {
   return {

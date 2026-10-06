@@ -1,6 +1,6 @@
 {
-  "atUTC": "2026-10-06T19:35:00.364534+00:00",
-  "status": "Complete local public product implementation; dedicated cloud activation pending",
+  "atUTC": "2026-10-06T20:19:57.782830+00:00",
+  "status": "Ongoing service implementation verified locally; new dedicated infrastructure staging, public activation pending",
   "engine": {
     "runtime": "workerd@1.20261006.1",
     "compatibilityDate": "2026-10-01",
@@ -8,8 +8,8 @@
   },
   "local": {
     "command": "NODE_ENV=test npm run check",
-    "unitTests": 133,
-    "passed": 132,
+    "unitTests": 134,
+    "passed": 133,
     "failed": 0,
     "skipped": 1,
     "skipReason": "Native Linux/gVisor physical test unavailable on Mac",
@@ -17,13 +17,14 @@
     "formatting": true,
     "typescript": true,
     "vite": true,
-    "fullLog": "persistent-preview-readonly/launch-final-verified-check.log",
-    "fullLogSHA256": "60112ac81c068a75a55b3e34b3b96ee267c380d8d4d8c0695ea3d835241622b3",
+    "fullLog": "persistent-service/ongoing-final-check.log",
+    "fullLogSHA256": "a5cbf42e174f0d8df4407ace02fad168aebca4d6a5d3de36b37c92cf44d1852c",
     "enrollment": "Fixed endpoint synthetic Discord OAuth + actual web/control Unix APIs; independent Gateway permission fixtures; ownership/CSRF/replay/logout/channel/capacity rejection",
     "nativePersistence": "Actual restricted Mac workerd; enrolled slot counter1to2 across stop/restart; stable mappings; closed-store hash/registry-checked restore fences; earlier native backup counter continuity retained",
     "sourceAndInference": "Actual private publisher Unix protocol + synthetic immutable object/provider backends; SDK cap/config tested; no paid run or AWS S3 call",
     "infrastructurePreflight": "Synthetic AWS metadata rejects substituted VPC/ALB/wildcard certificate/public or foreign source bucket",
-    "browserCaveat": "Initial fixture HTTP redirect bypassed interception and made a read-only request to the public edge error page; no token/model/post involved. Final fixture replaces redirect chain with intercepted navigation documents and blocks all external DNS. Final two browser tests passed."
+    "browserCaveat": "Initial fixture HTTP redirect bypassed interception and made a read-only request to the public edge error page; no token/model/post involved. Final fixture replaces redirect chain with intercepted navigation documents and blocks all external DNS. Final two browser tests passed.",
+    "installerSyntax": true
   },
   "priorActualAWS": {
     "instance": "i-0b73fda3a08a0a978",
@@ -96,10 +97,11 @@
     "IPv4HourUSD": 0.005,
     "minimumIPv4Addresses": 3,
     "LCUHourUSD": 0.008,
-    "operational30DayProposalUSD": 175,
     "localModelReservationUSD": 10,
     "hardInvoiceCap": false,
-    "source": "Current AWS regional catalog/Price List API; persistent-preview-readonly/dedicated-pricing.json"
+    "source": "Current AWS regional catalog/Price List API; persistent-preview-readonly/dedicated-pricing.json",
+    "approvedMonthlyBudgetUSD": 175,
+    "monthlyLocalModelReservationUSD": 10
   },
   "limits": {
     "projectsPerAccount": 2,
@@ -110,29 +112,37 @@
     "perRunCents": 25,
     "runsPerAccountPerUTCDay": 4,
     "runsGlobalPerUTCDay": 8,
-    "lifetimeReservedCents": 1000,
     "sourceMiB": 512,
     "sourceObjects": 10000,
     "sourceRequestOpportunitiesPerUTCDay": 10000,
-    "sourceExportAttempts": 200
+    "sourceExportAttempts": 200,
+    "monthlyReservedCents": 1000
   },
   "notPerformed": [
-    "AWS provisioning or changes",
-    "DNS or IAM changes",
     "Discord portal mutations",
     "real credential read/handoff/key creation",
-    "paid inference",
-    "live Discord posts",
-    "S3 publishing",
-    "push/PR"
+    "paid inference in this ongoing deployment",
+    "live Discord posts in this ongoing deployment",
+    "source package publishing to new bucket",
+    "public application forwarding/DNS cutover"
   ],
   "remainingActivationGates": [
-    "Direct dedicated-infrastructure/budget/workload/push approval",
-    "Exact fresh network/bucket/ALB/SG/cert IDs and source AMI verification",
-    "Public Bot/install approval and actual two-account OAuth/enrollment proof",
-    "Real Linux 3-service/IMDS/Docker/socket/storage/cgroup separation and reboot",
+    "Budget alert recipient/configuration",
+    "Exact DNS-only ACM validation and issued bots-only certificate; public cutover deferred",
+    "Public Bot setting separately scoped approval; actual two-account OAuth/enrollment proof",
+    "Real Linux 3-service IMDS/Docker/socket/storage/cgroup separation and reboot",
     "Native counter through stopped-store encrypted EBS restore; outbox/spend/provider reconciliation",
-    "Minimal SSM registration and expiry; dedicated NAT/ALB cleanup at day30 (host timer only stops EC2)",
-    "Exact bots DNS/cert route and one bounded approved real build/S3 readback/controlled mention"
-  ]
+    "Exact selected credential handoff with private receipt/temporary parameter policy cleanup",
+    "Bounded approved real build/exact-prefix S3 readback/controlled human mention"
+  ],
+  "ongoing": {
+    "mode": "ongoing",
+    "automaticExpiry": false,
+    "automaticTeardown": false,
+    "modelReservationPeriod": "UTC calendar month",
+    "dataDeletion": false,
+    "deploymentId": "d98597fd-90ac-4022-bc8c-419ddd49f187",
+    "stageBeforeCredentialHandoff": true,
+    "existingServiceActions": false
+  }
 }

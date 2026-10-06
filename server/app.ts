@@ -1,3 +1,4 @@
+import { allowanceExpired } from "../scripts/host-config.ts";
 import Fastify from "fastify";
 import statics from "@fastify/static";
 import {
@@ -549,7 +550,7 @@ export async function createApp(
         a.owner !== s.owner ||
         a.bot !== bot.id ||
         a.channelIds.length !== 1 ||
-        Date.parse(a.expiresAt) <= Date.now()
+        allowanceExpired(a)
       )
         throw Error("Discord connection identity could not be verified");
       bot.connector = {

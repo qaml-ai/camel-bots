@@ -1,3 +1,4 @@
+import { allowanceExpired } from "../scripts/host-config.ts";
 import {
   Client,
   Events,
@@ -89,7 +90,7 @@ export async function connectGateway(
               !("send" in channel)
             )
               throw Error("Discord route denied");
-            if (closing || !ready || Date.parse(a.expiresAt) <= Date.now())
+            if (closing || !ready || allowanceExpired(a))
               throw Error("Discord delivery window closed");
             await channel.send({
               content: text,

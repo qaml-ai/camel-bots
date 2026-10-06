@@ -1,3 +1,8 @@
+import {
+  type HostApproval,
+  allowanceWithinHost,
+  allowanceExpired,
+} from "./host-config.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
@@ -21,11 +26,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { engine } from "../server/engine.ts";
-import {
-  tenantScope,
-  readApproval,
-  type PreviewApproval,
-} from "./preview-config.ts";
+import { tenantScope, readApproval } from "./preview-config.ts";
 import { checkStorage } from "../runner/storage.ts";
 import { EnrollmentRecord } from "../runner/broker.ts";
 
@@ -138,7 +139,7 @@ function relativeFile(path: string) {
   )
     throw Error("Archive file outside approved data scope");
 }
-function enrollmentRecords(runner: string, a: PreviewApproval, slots?: 10) {
+function enrollmentRecords(runner: string, a: HostApproval, slots?: 10) {
   const db = new DatabaseSync(join(runner, "registry.sqlite"), {
     readOnly: true,
   });
@@ -169,7 +170,7 @@ function enrollmentRecords(runner: string, a: PreviewApproval, slots?: 10) {
         scopes.has(key) ||
         used.has(r.slot) ||
         !/^discord-[a-f0-9]{64}$/.test(r.allowance.owner) ||
-        Date.parse(r.allowance.expiresAt) > Date.parse(a.expiresAt) ||
+        !allowanceWithinHost(r.allowance, a) ||
         r.allowance.channelIds.length !== 1
       )
         throw Error("Invalid enrollment archive identity");
@@ -186,7 +187,7 @@ function enrollmentRecords(runner: string, a: PreviewApproval, slots?: 10) {
   }
 }
 function archiveScopes(
-  a: PreviewApproval,
+  a: HostApproval,
   records: z.infer<typeof EnrollmentRecord>[],
 ) {
   return [
@@ -240,7 +241,7 @@ function integrity(base: string, files: z.infer<typeof entry>[]) {
   }
 }
 export function createBackup(
-  a: PreviewApproval,
+  a: HostApproval,
   roots: Roots,
   destination: string,
   stopped: () => void = assertServicesStopped,
@@ -444,7 +445,7 @@ export function createBackup(
   }
 }
 export function restoreBackup(
-  a: PreviewApproval,
+  a: HostApproval,
   archive: string,
   destination: string,
   options: {

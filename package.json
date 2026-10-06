@@ -9,7 +9,7 @@
     "test": "bash deploy/build-worker.sh && node --import tsx --test --test-concurrency=1 tests/*.test.ts tests/*.test.mjs",
     "start": "node --import tsx server/index.ts",
     "check": "npm test && npm run lint && npm run build && node --import tsx --test tests/ui.e2e.ts",
-    "lint": "prettier --check server runner tests web docs deploy scripts README.md package.json tsconfig.json vite.config.ts",
+    "lint": "prettier --check server runner tests web docs deploy scripts README.md package.json tsconfig.json vite.config.ts && bash -n deploy/install-launch.sh",
     "test:ui": "npm run build && node --import tsx --test tests/ui.e2e.ts"
   },
   "dependencies": {

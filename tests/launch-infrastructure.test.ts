@@ -40,8 +40,8 @@ test("dedicated launch preflight rejects substituted network/ALB/wildcard certif
                     },
                   ],
                   Tags: [
-                    { Key: "CamelBotsPreview", Value: a.host.previewId },
-                    { Key: "ExpiresAt", Value: a.host.expiresAt },
+                    { Key: "CamelBotsDeployment", Value: a.host.previewId },
+                    { Key: "Mode", Value: "ongoing" },
                   ],
                 },
               ],
