@@ -12,6 +12,13 @@ import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { Store } from "./store.ts";
+import { createDiscordRemotePlatform } from "./discord-remote-platform.ts";
+import type { DiscordPlatformEndpoint } from "./discord-platform-rpc.ts";
+import {
+  GuildAuthorizationChallenge,
+  GuildSelection,
+  type DiscordGuildAuthorizationProvider,
+} from "./discord-guild-authorization.ts";
 import {
   createDiscordPlatform,
   type DiscordPlatformDependencies,
@@ -58,6 +65,11 @@ export async function createApp(
     sourceObjects?: ObjectStore;
     enrollmentProvider?: DiscordEnrollmentProvider;
     discordPlatform?: Partial<DiscordPlatformDependencies>;
+    discordRemote?: {
+      endpoint: DiscordPlatformEndpoint;
+      guildAuthorizationProvider?: DiscordGuildAuthorizationProvider;
+      approval?: { managed: boolean; byob: boolean; commands: boolean };
+    };
   } = {},
 ) {
   const passwordAuth = process.env.AUTH_MODE === "password";
@@ -183,11 +195,26 @@ export async function createApp(
     source,
   );
   const service = new BotService(store, builder, hosting, source, launch);
-  const discordPlatform = createDiscordPlatform(
-    store,
-    options.discordPlatform,
-    launch?.gatewayApplicationId,
-  );
+  if (options.discordPlatform && options.discordRemote)
+    throw Error("Choose one trusted Discord platform authority");
+  const discordRemote = options.discordRemote
+    ? await createDiscordRemotePlatform(store, {
+        endpoint: options.discordRemote.endpoint,
+        guildAuthorization: Boolean(
+          options.discordRemote.guildAuthorizationProvider,
+        ),
+        approval: options.discordRemote.approval,
+      })
+    : undefined;
+  const discordPlatform =
+    discordRemote ??
+    createDiscordPlatform(
+      store,
+      options.discordPlatform,
+      launch?.gatewayApplicationId,
+    );
+  const guildAuthorizationProvider =
+    options.discordRemote?.guildAuthorizationProvider;
   let deletionClosed = false;
   let reconcilingDeletion: Promise<void> | undefined;
   const reconcileDeleted = () => {
@@ -346,7 +373,7 @@ export async function createApp(
     return { url };
   });
   app.get("/api/auth/callback", async (req, reply) => {
-    if (!identityProvider)
+    if (!identityProvider && !guildAuthorizationProvider)
       throw Object.assign(Error("Public sign-in is unavailable"), {
         statusCode: 404,
       });
@@ -371,6 +398,48 @@ export async function createApp(
       )
         throw Error();
       const saved = JSON.parse(challenge.json);
+      if (saved.purpose === "discord-guild") {
+        if (
+          !discordRemote ||
+          !guildAuthorizationProvider ||
+          !discordRemote.features.guildAuthorization
+        )
+          throw Error();
+        const flow = GuildAuthorizationChallenge.parse(saved);
+        const assertFlow = () => {
+          if (cookieValue(req, sessionCookie) !== flow.sessionId) throw Error();
+          const live = store.db
+            .prepare("SELECT owner,expires FROM sessions WHERE id=?")
+            .get(flow.sessionId) as
+            { owner: string; expires: number } | undefined;
+          if (!live || live.owner !== flow.owner || live.expires <= Date.now())
+            throw Error();
+          store.assertActive({ owner: flow.owner, id: flow.projectId });
+        };
+        assertFlow();
+        const result = await guildAuthorizationProvider.finish(
+          new URL(req.url, origin),
+          flow.challenge,
+          flow.selection.guildId,
+          flow.owner,
+        );
+        assertFlow();
+        if (
+          !Number.isSafeInteger(result.expiresAt) ||
+          result.expiresAt <= Date.now() ||
+          result.expiresAt > Date.now() + 300000
+        )
+          throw Error();
+        // Root rechecks the exact captured selected identity/generation before
+        // accepting bounded human authority and actual bot channel permissions.
+        await discordRemote.authorizeGuildAndBind(
+          flow,
+          result.expiresAt,
+          assertFlow,
+        );
+        assertFlow();
+        return reply.redirect("/?connected=" + flow.projectId);
+      }
       if (saved.purpose === "enrollment") {
         if (!launch || !enrollmentProvider || !hosting.enroll) throw Error();
         currentLaunchApproval(launch);
@@ -425,6 +494,7 @@ export async function createApp(
         store.save(bot);
         return reply.redirect("/?connected=" + bot.id);
       }
+      if (!identityProvider) throw Error();
       const owner = await identityProvider.finish(
         new URL(req.url, origin),
         saved as LoginChallenge,
@@ -502,6 +572,82 @@ export async function createApp(
   app.get("/api/bots/:id", async (req) =>
     store.get(idSchema.parse((req.params as any).id), session(req).owner),
   );
+  if (
+    discordRemote?.features.guildAuthorization &&
+    guildAuthorizationProvider
+  ) {
+    app.post(
+      "/api/bots/:id/discord-guild-authorization",
+      async (req, reply) => {
+        const signedIn = session(req, true);
+        const projectId = idSchema.parse((req.params as { id: string }).id);
+        store.assertActive({ owner: signedIn.owner, id: projectId });
+        if (
+          req.headers["sec-fetch-site"] &&
+          !["same-origin", "none"].includes(
+            String(req.headers["sec-fetch-site"]),
+          )
+        )
+          throw Object.assign(Error("Invalid request origin"), {
+            statusCode: 403,
+          });
+        const selection = GuildSelection.parse(req.body);
+        const identity = (
+          await discordRemote.selection({ ownerId: signedIn.owner, projectId })
+        ).identity;
+        if (!identity || identity.status !== "ready")
+          throw Error("Select a verified Discord identity first");
+        const challenge = newChallenge(),
+          cookie = randomBytes(32).toString("hex");
+        const url = new URL(await guildAuthorizationProvider.begin(challenge));
+        if (
+          url.origin !== "https://discord.com" ||
+          url.pathname !== "/oauth2/authorize" ||
+          url.username ||
+          url.password ||
+          url.hash ||
+          url.searchParams.get("scope") !== "identify guilds" ||
+          url.searchParams.has("permissions") ||
+          url.searchParams.has("guild_id")
+        )
+          throw Error("Invalid Discord authorization configuration");
+        session(req, true);
+        store.assertActive({ owner: signedIn.owner, id: projectId });
+        store.db
+          .prepare("DELETE FROM auth_challenges WHERE expires<?")
+          .run(Date.now());
+        if (
+          (
+            store.db
+              .prepare("SELECT count(*) n FROM auth_challenges")
+              .get() as { n: number }
+          ).n >= 1000
+        )
+          throw Error("Authorization capacity reached; retry shortly");
+        const flow = GuildAuthorizationChallenge.parse({
+          purpose: "discord-guild",
+          challenge,
+          owner: signedIn.owner,
+          projectId,
+          sessionId: cookieValue(req, sessionCookie),
+          identity,
+          selection,
+        });
+        store.db
+          .prepare("INSERT INTO auth_challenges VALUES(?,?,?)")
+          .run(
+            createHash("sha256").update(cookie).digest("hex"),
+            JSON.stringify(flow),
+            Date.now() + 300000,
+          );
+        reply.header(
+          "Set-Cookie",
+          `${challengeCookie}=${cookie}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=300`,
+        );
+        return { url: url.href };
+      },
+    );
+  }
   app.post("/api/bots/:id/connect-discord", async (req, reply) => {
     const s = session(req, true);
     if (!launch || !enrollmentProvider || !hosting.enroll)

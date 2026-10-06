@@ -1,0 +1,878 @@
+import { z } from "zod";
+import type { Client } from "discord.js";
+import { Broker } from "./broker.ts";
+import { DiscordRouting } from "./discord-routing.ts";
+import { DiscordActions } from "./discord-actions.ts";
+import {
+  attachCapabilityGateway,
+  registerGuildCommands,
+  type CapabilityGateway,
+} from "./discord-gateway.ts";
+import {
+  DiscordIdentityRuntime,
+  readDiscordChannelPermissions,
+  type DiscordIdentityRuntimeOptions,
+  type RuntimeLease,
+} from "./discord-identity-runtime.ts";
+import { ByobIdentityStore } from "../server/byob-store.ts";
+import { ByobIdentityService } from "../server/byob-service.ts";
+import {
+  ByobCredentialVault,
+  type SecretBackend,
+  PrivateBotToken,
+} from "../server/byob-vault.ts";
+import type { ByobProvider } from "../server/byob-provider.ts";
+import {
+  ProjectScope,
+  RoutingIdentity,
+  Snowflake,
+  routingIdentity,
+} from "../server/discord-capabilities.ts";
+import type { DiscordPlatformRpcRequest } from "../server/discord-platform-rpc.ts";
+
+const Uuid = z.string().uuid();
+const Channels = z
+  .array(Snowflake)
+  .min(1)
+  .max(16)
+  .refine((ids) => new Set(ids).size === ids.length);
+const GuildAuthorization = z
+  .object({
+    identity: RoutingIdentity,
+    guildId: Snowflake,
+    channelIds: Channels,
+    expiresAt: z.number().int().positive(),
+  })
+  .strict();
+type GuildAuthorization = z.infer<typeof GuildAuthorization>;
+export type DiscordPlatformRuntimeOptions = {
+  // Explicit approved adapters only. No default key, backend or provider.
+  secretBackend?: SecretBackend & { close?(): void | Promise<void> };
+  provider?: ByobProvider;
+  reservedApplicationIds: readonly string[];
+  createClient?: DiscordIdentityRuntimeOptions["createClient"];
+  managed?: {
+    client: Client;
+    startupIdentity: RoutingIdentity;
+    currentIdentity: () => RoutingIdentity;
+    available: () => boolean;
+  };
+  attachManagedGateway?: boolean;
+  commandsAllowed?: boolean;
+  operationTimeoutMs?: number;
+  bindingLeaseMs?: number;
+  now?: () => number;
+};
+
+// Single broker owner of identity authority, vault ledger, project selection,
+// human installation attestations and routing. Only a restricted trusted web
+// socket may invoke call(); generated Workers have no access to this service.
+export class DiscordPlatformRuntime {
+  private identities: ByobIdentityStore;
+  private byob?: ByobIdentityService;
+  private vault?: ByobCredentialVault;
+  private runtime: DiscordIdentityRuntime;
+  private routing: DiscordRouting;
+  private managedLease?: Readonly<RoutingIdentity>;
+  private detachManaged = () => {};
+  private closed = false;
+  private expensiveOperations = 0;
+  private capability: Omit<CapabilityGateway, "identity">;
+  private managedCapabilityValue?: CapabilityGateway & {
+    legacyMessageAdmission(guildId: string, channelId: string): boolean;
+  };
+  private now: () => number;
+  constructor(
+    private broker: Broker,
+    private options: DiscordPlatformRuntimeOptions,
+  ) {
+    this.now = options.now ?? Date.now;
+    if (
+      options.bindingLeaseMs !== undefined &&
+      (!Number.isSafeInteger(options.bindingLeaseMs) ||
+        options.bindingLeaseMs < 1000 ||
+        options.bindingLeaseMs > 86400000)
+    )
+      throw Error("Bounded installation lease policy required");
+    this.identities = new ByobIdentityStore(broker.db);
+    broker.db.exec(
+      "CREATE TABLE IF NOT EXISTS discord_runtime_selections(owner TEXT,project TEXT,identity TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(owner,project)); CREATE TABLE IF NOT EXISTS discord_runtime_v2_admissions(owner TEXT,project TEXT,PRIMARY KEY(owner,project)); CREATE TABLE IF NOT EXISTS discord_runtime_guild_authorizations(owner TEXT,project TEXT,guild TEXT,json TEXT NOT NULL,PRIMARY KEY(owner,project,guild)); CREATE TABLE IF NOT EXISTS discord_runtime_project_fences(owner TEXT,project TEXT,PRIMARY KEY(owner,project)); CREATE TABLE IF NOT EXISTS discord_runtime_managed_identity(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL)",
+    );
+    if (options.managed) {
+      const lease = RoutingIdentity.parse(options.managed.startupIdentity);
+      if (lease.kind !== "managed" || lease.status !== "ready")
+        throw Error("Verified managed startup identity required");
+      const prior = broker.db
+        .prepare("SELECT json FROM discord_runtime_managed_identity WHERE id=1")
+        .get() as { json: string } | undefined;
+      if (prior) {
+        const stored = RoutingIdentity.parse(JSON.parse(prior.json));
+        if (
+          stored.identityId !== lease.identityId ||
+          stored.applicationId !== lease.applicationId ||
+          stored.botUserId !== lease.botUserId ||
+          stored.credentialGeneration > lease.credentialGeneration ||
+          (stored.status === "revoked" &&
+            lease.credentialGeneration <= stored.credentialGeneration)
+        )
+          throw Error("Managed identity authority differs");
+      }
+      this.managedLease = Object.freeze(lease);
+      broker.db
+        .prepare(
+          "INSERT INTO discord_runtime_managed_identity VALUES(1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json",
+        )
+        .run(JSON.stringify(lease));
+    }
+    this.routing = new DiscordRouting(
+      broker.db,
+      {
+        projectActive: (scope) => this.active(scope),
+        releaseHash: (scope) => broker.capabilityRelease(scope)?.hash ?? null,
+        releaseManifest: (scope) => broker.capabilityRelease(scope)?.manifest,
+        identity: (scope, id) => {
+          const selected = this.projectIdentity(scope);
+          if (selected.identityId !== id)
+            throw Error("Selected identity differs");
+          return selected;
+        },
+        verifyInstallation: async (scope, identity, guildId, channelIds) => {
+          const authorization = this.authorization(
+            scope,
+            identity,
+            guildId,
+            channelIds,
+          );
+          const deadline = Date.now() + (options.operationTimeoutMs ?? 5000);
+          const channels = [];
+          for (const channelId of channelIds) {
+            if (Date.now() >= deadline)
+              throw Error("Installation check expired");
+            channels.push({
+              channelId,
+              guildId,
+              type: "guild-text" as const,
+              permissions: await this.channelPermissions(
+                identity,
+                guildId,
+                channelId,
+              ),
+            });
+            if (Date.now() >= deadline)
+              throw Error("Installation check expired");
+            this.authorization(scope, identity, guildId, channelIds);
+          }
+          this.authorization(scope, identity, guildId, channelIds);
+          const allowance = broker.allowances.find(
+            (a) => a.owner === scope.ownerId && a.bot === scope.projectId,
+          );
+          if (!allowance) throw Error("Existing hosting admission required");
+          const policyExpiry =
+            options.bindingLeaseMs === undefined
+              ? authorization.expiresAt
+              : this.now() + options.bindingLeaseMs;
+          const expiresAt = Math.min(
+            policyExpiry,
+            allowance.expiresAt === null
+              ? Infinity
+              : Date.parse(allowance.expiresAt),
+          );
+          if (!Number.isSafeInteger(expiresAt) || expiresAt <= this.now())
+            throw Error("Installation lease expired");
+          return { expiresAt, channels };
+        },
+        channelPermissions: (identity, guildId, channelId) =>
+          this.channelPermissions(identity, guildId, channelId),
+      },
+      this.now,
+    );
+    broker.setDiscordRouting(this.routing);
+    const capability = {
+      routing: this.routing,
+      actions: new DiscordActions(this.routing),
+      execute: (
+        scope: ProjectScope,
+        event: Parameters<Broker["dispatchCapability"]>[1],
+      ) => broker.dispatchCapability(scope, event),
+    };
+    this.capability = capability;
+    if (this.managedLease)
+      this.managedCapabilityValue = Object.freeze({
+        ...capability,
+        identity: this.managedLease,
+        legacyMessageAdmission: (guildId: string, channelId: string) =>
+          this.legacyMessageAdmission(guildId, channelId),
+      });
+    this.runtime = new DiscordIdentityRuntime({
+      createClient: options.createClient,
+      operationTimeoutMs: options.operationTimeoutMs,
+      capability,
+      isCurrent: (lease) => this.identityCurrent(lease),
+      reportCredentialRevocation: async (lease) => {
+        const owner = this.identityOwner(lease.identityId);
+        if (owner && this.byob)
+          return this.byob.reportCredentialRevocation(owner, lease);
+      },
+    });
+    if (options.secretBackend && options.provider) {
+      this.vault = new ByobCredentialVault(broker.db, options.secretBackend);
+      this.byob = this.createByob();
+    }
+    if (
+      options.managed &&
+      options.attachManagedGateway !== false &&
+      this.managedLease
+    )
+      this.detachManaged = attachCapabilityGateway(
+        options.managed.client,
+        { ...capability, identity: this.managedLease },
+        () => this.managedReady(),
+      );
+  }
+  features() {
+    return {
+      byob: !!this.byob && !this.closed,
+      bindings: !this.closed && (!!this.byob || !!this.managedLease),
+      managedIdentity: !!this.managedLease && !this.closed,
+      commands:
+        this.options.commandsAllowed === true &&
+        !this.closed &&
+        (!!this.byob || !!this.managedLease),
+    };
+  }
+  private createByob(assertOperation = () => {}) {
+    if (!this.vault || !this.options.provider)
+      throw Error("BYOB adapters unavailable");
+    const reserved = new Set(this.options.reservedApplicationIds);
+    if (this.managedLease) reserved.add(this.managedLease.applicationId);
+    return new ByobIdentityService(
+      this.identities,
+      this.vault,
+      this.options.provider,
+      this.runtime,
+      {
+        assertProject: (ownerId, projectId) => {
+          assertOperation();
+          this.assertActive({ ownerId, projectId });
+        },
+        authorizeInstallation: async (scope, guildId, channelId) => {
+          assertOperation();
+          this.authorization(scope, this.projectIdentity(scope), guildId, [
+            channelId,
+          ]);
+        },
+        applicationAvailable: (id) => !reserved.has(id),
+      },
+    );
+  }
+  private async privateOperation<T>(
+    operation: (service: ByobIdentityService) => Promise<T>,
+  ) {
+    let cancelled = false;
+    const service = this.createByob(() => {
+      if (cancelled) throw Error("Discord operation cancelled");
+    });
+    try {
+      return await this.bounded(operation(service), () => {
+        cancelled = true;
+      });
+    } finally {
+      cancelled = true;
+    }
+  }
+  get managedCapability():
+    | (CapabilityGateway & {
+        legacyMessageAdmission(guildId: string, channelId: string): boolean;
+      })
+    | undefined {
+    return this.managedCapabilityValue;
+  }
+  legacyMessageAdmission(guildId: string, channelId: string) {
+    if (!this.managedReady()) return false;
+    const allowance = this.broker.allowances.find(
+      (a) => a.guildId === guildId && a.channelIds.includes(channelId),
+    );
+    if (
+      !allowance ||
+      !this.active({ ownerId: allowance.owner, projectId: allowance.bot })
+    )
+      return false;
+    return (
+      !this.broker.db
+        .prepare(
+          "SELECT 1 FROM discord_runtime_v2_admissions WHERE owner=? AND project=?",
+        )
+        .get(allowance.owner, allowance.bot) &&
+      !this.broker.db
+        .prepare(
+          "SELECT 1 FROM discord_bindings WHERE json_extract(json,'$.ownerId')=? AND json_extract(json,'$.projectId')=?",
+        )
+        .get(allowance.owner, allowance.bot)
+    );
+  }
+  revokeManagedCredential() {
+    if (this.closed || !this.managedLease) return { revoked: false };
+    const row = this.broker.db
+      .prepare("SELECT json FROM discord_runtime_managed_identity WHERE id=1")
+      .get() as { json: string } | undefined;
+    if (!row) return { revoked: false };
+    const identity = RoutingIdentity.parse(JSON.parse(row.json));
+    if (
+      identity.status !== "ready" ||
+      identity.identityId !== this.managedLease.identityId ||
+      identity.applicationId !== this.managedLease.applicationId ||
+      identity.credentialGeneration !== this.managedLease.credentialGeneration
+    )
+      return { revoked: false };
+    this.broker.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.broker.db
+        .prepare(
+          "UPDATE discord_runtime_managed_identity SET json=? WHERE id=1",
+        )
+        .run(JSON.stringify({ ...identity, status: "revoked" }));
+      this.broker.db
+        .prepare(
+          "UPDATE discord_bindings SET json=json_set(json,'$.state','revoked') WHERE json_extract(json,'$.identityId')=? AND json_extract(json,'$.credentialGeneration')=?",
+        )
+        .run(identity.identityId, identity.credentialGeneration);
+      this.broker.db
+        .prepare(
+          "DELETE FROM discord_runtime_guild_authorizations WHERE json_extract(json,'$.identity.identityId')=? AND json_extract(json,'$.identity.credentialGeneration')=?",
+        )
+        .run(identity.identityId, identity.credentialGeneration);
+      this.broker.db.exec("COMMIT");
+      return { revoked: true };
+    } catch {
+      this.broker.db.exec("ROLLBACK");
+      throw Error("Managed identity fence unavailable");
+    }
+  }
+  private active(scope: ProjectScope) {
+    return (
+      !this.closed &&
+      this.broker.capabilityProjectActive(scope) &&
+      !this.broker.db
+        .prepare(
+          "SELECT 1 FROM discord_runtime_project_fences WHERE owner=? AND project=?",
+        )
+        .get(scope.ownerId, scope.projectId)
+    );
+  }
+  private assertActive(scope: ProjectScope) {
+    ProjectScope.parse(scope);
+    if (!this.active(scope))
+      throw Error("Existing hosted project admission required");
+  }
+  private identityOwner(id: string) {
+    const row = this.broker.db
+      .prepare("SELECT owner FROM byob_identities WHERE id=?")
+      .get(id) as { owner: string } | undefined;
+    return row?.owner;
+  }
+  private managedCurrent() {
+    try {
+      if (this.closed || !this.managedLease || !this.options.managed)
+        return false;
+      const durable = this.broker.db
+        .prepare("SELECT json FROM discord_runtime_managed_identity WHERE id=1")
+        .get() as { json: string } | undefined;
+      const current = RoutingIdentity.parse(
+        this.options.managed.currentIdentity(),
+      );
+      return (
+        !!durable &&
+        JSON.stringify(RoutingIdentity.parse(JSON.parse(durable.json))) ===
+          JSON.stringify(this.managedLease) &&
+        JSON.stringify(current) === JSON.stringify(this.managedLease)
+      );
+    } catch {
+      return false;
+    }
+  }
+  private managedReady() {
+    try {
+      return (
+        this.managedCurrent() &&
+        this.options.managed!.available() &&
+        this.options.managed!.client.isReady() &&
+        this.options.managed!.client.application?.id ===
+          this.managedLease!.applicationId &&
+        this.options.managed!.client.user?.id === this.managedLease!.botUserId
+      );
+    } catch {
+      return false;
+    }
+  }
+  private identityCurrent(lease: RuntimeLease) {
+    if (this.closed) return false;
+    const ownerId = this.identityOwner(lease.identityId);
+    if (!ownerId) return false;
+    try {
+      const id = this.identities.get(ownerId, lease.identityId);
+      return (
+        id.kind === lease.kind &&
+        id.botUserId === lease.botUserId &&
+        this.identities.isCurrent({ ...lease, ownerId })
+      );
+    } catch {
+      return false;
+    }
+  }
+  private selected(scope: ProjectScope) {
+    return this.broker.db
+      .prepare(
+        "SELECT identity,kind FROM discord_runtime_selections WHERE owner=? AND project=?",
+      )
+      .get(scope.ownerId, scope.projectId) as
+      { identity: string; kind: "byob" | "managed" } | undefined;
+  }
+  private projectIdentity(scope: ProjectScope): RoutingIdentity {
+    this.assertActive(scope);
+    const selected = this.selected(scope);
+    if (!selected) throw Error("Select an identity first");
+    if (selected.kind === "managed") {
+      if (
+        !this.managedCurrent() ||
+        this.managedLease!.identityId !== selected.identity
+      )
+        throw Error("Managed identity unavailable");
+      return { ...this.managedLease! };
+    }
+    if (!this.byob) throw Error("BYOB adapters unavailable");
+    return routingIdentity(
+      this.byob.getAuthorizedIdentity(scope, selected.identity),
+    );
+  }
+  selectionGet(scope: ProjectScope) {
+    this.assertActive(scope);
+    const selected = this.selected(scope);
+    let identity: RoutingIdentity | null = null;
+    try {
+      identity = this.projectIdentity(scope);
+    } catch {}
+    return {
+      selectedIdentityId: selected?.identity ?? null,
+      identity,
+      managedIdentity: this.managedCurrent() ? { ...this.managedLease! } : null,
+    };
+  }
+  selectionSet(scope: ProjectScope, identityId: string) {
+    this.assertActive(scope);
+    Uuid.parse(identityId);
+    let kind: "managed" | "byob";
+    if (this.managedLease?.identityId === identityId && this.managedCurrent())
+      kind = "managed";
+    else {
+      if (!this.byob) throw Error("BYOB adapters unavailable");
+      this.byob.getAuthorizedIdentity(scope, identityId);
+      kind = "byob";
+    }
+    const old = this.selected(scope);
+    if (
+      !old &&
+      Number(
+        this.broker.db
+          .prepare("SELECT count(*) n FROM discord_runtime_selections")
+          .get()!.n,
+      ) >= 160
+    )
+      throw Error("Selection capacity reached");
+    this.broker.db
+      .prepare(
+        "INSERT INTO discord_runtime_selections VALUES(?,?,?,?) ON CONFLICT(owner,project) DO UPDATE SET identity=excluded.identity,kind=excluded.kind",
+      )
+      .run(scope.ownerId, scope.projectId, identityId, kind);
+    this.broker.db
+      .prepare(
+        "INSERT OR IGNORE INTO discord_runtime_v2_admissions VALUES(?,?)",
+      )
+      .run(scope.ownerId, scope.projectId);
+    this.broker.db
+      .prepare(
+        "DELETE FROM discord_runtime_guild_authorizations WHERE owner=? AND project=?",
+      )
+      .run(scope.ownerId, scope.projectId);
+    return this.selectionGet(scope);
+  }
+  guildAuthorize(scope: ProjectScope, input: unknown) {
+    this.assertActive(scope);
+    const authorization = GuildAuthorization.parse(input),
+      identity = this.projectIdentity(scope);
+    if (
+      JSON.stringify(identity) !== JSON.stringify(authorization.identity) ||
+      authorization.expiresAt <= this.now() ||
+      authorization.expiresAt > this.now() + 300000
+    )
+      throw Error("Guild authorization lease differs or expired");
+    const existing = this.broker.db
+      .prepare(
+        "SELECT 1 FROM discord_runtime_guild_authorizations WHERE owner=? AND project=? AND guild=?",
+      )
+      .get(scope.ownerId, scope.projectId, authorization.guildId);
+    if (
+      !existing &&
+      Number(
+        this.broker.db
+          .prepare(
+            "SELECT count(*) n FROM discord_runtime_guild_authorizations",
+          )
+          .get()!.n,
+      ) >= 10000
+    )
+      throw Error("Guild authorization capacity reached");
+    this.broker.db
+      .prepare(
+        "INSERT INTO discord_runtime_guild_authorizations VALUES(?,?,?,?) ON CONFLICT(owner,project,guild) DO UPDATE SET json=excluded.json",
+      )
+      .run(
+        scope.ownerId,
+        scope.projectId,
+        authorization.guildId,
+        JSON.stringify(authorization),
+      );
+    return { authorized: true, expiresAt: authorization.expiresAt };
+  }
+  private authorization(
+    scope: ProjectScope,
+    identity: RoutingIdentity,
+    guildId: string,
+    channelIds: string[],
+  ): GuildAuthorization {
+    const selected = this.projectIdentity(scope);
+    const row = this.broker.db
+      .prepare(
+        "SELECT json FROM discord_runtime_guild_authorizations WHERE owner=? AND project=? AND guild=?",
+      )
+      .get(scope.ownerId, scope.projectId, guildId) as
+      { json: string } | undefined;
+    if (!row) throw Error("Fresh human guild authorization required");
+    const authorization = GuildAuthorization.parse(JSON.parse(row.json));
+    if (
+      JSON.stringify(selected) !== JSON.stringify(identity) ||
+      JSON.stringify(identity) !== JSON.stringify(authorization.identity) ||
+      authorization.expiresAt <= this.now() ||
+      channelIds.some((id) => !authorization.channelIds.includes(id))
+    )
+      throw Error("Guild authorization expired or differs");
+    return authorization;
+  }
+  private async channelPermissions(
+    identity: RoutingIdentity,
+    guildId: string,
+    channelId: string,
+  ) {
+    if (identity.kind === "managed") {
+      if (
+        !this.managedLease ||
+        JSON.stringify(identity) !== JSON.stringify(this.managedLease) ||
+        !this.managedReady()
+      )
+        throw Error("Managed transport unavailable");
+      return this.bounded(
+        readDiscordChannelPermissions(
+          this.options.managed!.client,
+          this.managedLease,
+          guildId,
+          channelId,
+          () => this.managedReady(),
+        ),
+      );
+    }
+    return this.runtime.channelPermissions(
+      identity.identityId,
+      identity.credentialGeneration,
+      guildId,
+      channelId,
+    );
+  }
+  private async bounded<T>(operation: Promise<T>, onTimeout?: () => void) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        operation,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            onTimeout?.();
+            reject(Error("Discord operation unavailable"));
+          }, this.options.operationTimeoutMs ?? 5000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  projectFence(scope: ProjectScope) {
+    ProjectScope.parse(scope);
+    this.broker.db
+      .prepare(
+        "INSERT OR IGNORE INTO discord_runtime_project_fences VALUES(?,?)",
+      )
+      .run(scope.ownerId, scope.projectId);
+    this.routing.fenceProject(scope);
+    this.broker.db
+      .prepare(
+        "DELETE FROM discord_runtime_guild_authorizations WHERE owner=? AND project=?",
+      )
+      .run(scope.ownerId, scope.projectId);
+    this.broker.db
+      .prepare(
+        "DELETE FROM discord_runtime_selections WHERE owner=? AND project=?",
+      )
+      .run(scope.ownerId, scope.projectId);
+    return { fenced: true };
+  }
+  async reconcile() {
+    if (this.byob) await this.byob.reconcile();
+    const selections = this.broker.db
+      .prepare("SELECT owner,project FROM discord_runtime_selections")
+      .all() as { owner: string; project: string }[];
+    for (const selected of selections) {
+      const scope = { ownerId: selected.owner, projectId: selected.project };
+      if (!this.active(scope)) {
+        this.projectFence(scope);
+        continue;
+      }
+    }
+  }
+  async call(input: DiscordPlatformRpcRequest): Promise<unknown> {
+    let privateInput: { token?: string } | undefined;
+    let expensive = false;
+    try {
+      if (input.method === "features") return this.features();
+      const scope = ProjectScope.parse(input.scope),
+        payload = input.payload;
+      if (input.method === "project.fence") return this.projectFence(scope);
+      this.assertActive(scope);
+      if (
+        [
+          "identity.connect",
+          "identity.rotate",
+          "identity.readiness",
+          "binding.proof",
+          "commands.register",
+        ].includes(input.method)
+      ) {
+        if (this.expensiveOperations >= 4)
+          throw Error("Discord operation capacity reached");
+        this.expensiveOperations++;
+        expensive = true;
+      }
+      const identityId = () =>
+        z.object({ identityId: Uuid }).strict().parse(payload).identityId;
+      switch (input.method) {
+        case "identity.list":
+          return { identities: this.byob ? this.byob.list(scope) : [] };
+        case "identity.connect": {
+          if (!this.byob) throw Error("BYOB adapters unavailable");
+          const body = z
+            .object({
+              applicationId: Snowflake,
+              token: PrivateBotToken,
+              consent: z.literal(true),
+            })
+            .strict()
+            .parse(payload);
+          privateInput = body;
+          return await this.privateOperation((service) =>
+            service.connect(scope, body),
+          );
+        }
+        case "identity.rotate": {
+          if (!this.byob) throw Error("BYOB adapters unavailable");
+          const body = z
+            .object({
+              identityId: Uuid,
+              token: PrivateBotToken,
+              consent: z.literal(true),
+            })
+            .strict()
+            .parse(payload);
+          privateInput = body;
+          return await this.privateOperation((service) =>
+            service.rotate(scope, body.identityId, {
+              token: body.token,
+              consent: true,
+            }),
+          );
+        }
+        case "identity.disconnect": {
+          if (!this.byob) throw Error("BYOB adapters unavailable");
+          const body = z
+            .object({ identityId: Uuid, remove: z.boolean() })
+            .strict()
+            .parse(payload);
+          return await this.byob.disconnect(
+            scope,
+            body.identityId,
+            body.remove,
+          );
+        }
+        case "identity.readiness": {
+          if (!this.byob) throw Error("BYOB adapters unavailable");
+          const body = z
+            .object({
+              identityId: Uuid,
+              guildId: Snowflake,
+              channelId: Snowflake,
+            })
+            .strict()
+            .parse(payload);
+          return await this.privateOperation((service) =>
+            service.readiness(
+              scope,
+              body.identityId,
+              body.guildId,
+              body.channelId,
+            ),
+          );
+        }
+        case "selection.get":
+          return this.selectionGet(scope);
+        case "selection.set":
+          return this.selectionSet(scope, identityId());
+        case "guild.authorize":
+          return this.guildAuthorize(scope, payload);
+        case "binding.list":
+          return {
+            bindings: this.routing.bindings(scope).map((b) => ({
+              bindingId: b.bindingId,
+              guildId: b.guildId,
+              channelIds: b.channelIds,
+              selector: b.selector,
+              defaultMessages: b.defaultMessages,
+              expiresAt: b.expiresAt,
+              state: b.state,
+              usable: this.routing.bindingUsable(scope, b.bindingId),
+              commandRoot: this.routing.commandRecord(b.bindingId)?.root,
+            })),
+          };
+        case "binding.proof": {
+          const body = z
+            .object({
+              guildId: Snowflake,
+              channelIds: Channels,
+              defaultMessages: z.boolean(),
+            })
+            .strict()
+            .parse(payload);
+          const selected = this.projectIdentity(scope);
+          if (selected.kind === "byob")
+            await this.byob!.ensureRuntime(scope, selected.identityId);
+          return await this.bounded(
+            this.routing.issueBindingProof(scope, {
+              ...body,
+              identityId: selected.identityId,
+            }),
+          );
+        }
+        case "binding.bind": {
+          const proof = z
+            .object({ proofId: Uuid, expiresAt: z.number().int().positive() })
+            .strict()
+            .parse(payload);
+          const row = this.broker.db
+            .prepare("SELECT json FROM discord_binding_proofs WHERE id=?")
+            .get(proof.proofId) as { json: string } | undefined;
+          if (!row) throw Error("Binding proof unavailable");
+          const saved = JSON.parse(row.json),
+            savedScope = ProjectScope.parse(saved.scope);
+          if (
+            savedScope.ownerId !== scope.ownerId ||
+            savedScope.projectId !== scope.projectId
+          )
+            throw Error("Binding proof scope differs");
+          this.authorization(
+            scope,
+            RoutingIdentity.parse(saved.identity),
+            Snowflake.parse(saved.selection.guildId),
+            Channels.parse(saved.selection.channelIds),
+          );
+          return { bindingId: this.routing.bind(scope, proof).bindingId };
+        }
+        case "binding.disconnect": {
+          const body = z.object({ bindingId: Uuid }).strict().parse(payload);
+          this.routing.revokeBinding(scope, body.bindingId);
+          return { disconnected: true };
+        }
+        case "commands.plan": {
+          if (this.options.commandsAllowed !== true)
+            throw Error("Command registration disabled");
+          const body = z.object({ bindingId: Uuid }).strict().parse(payload),
+            release = this.broker.capabilityRelease(scope);
+          if (!release) throw Error("Active immutable release required");
+          return this.routing.planCommands(
+            scope,
+            body.bindingId,
+            release.manifest,
+            release.hash,
+          );
+        }
+        case "commands.register": {
+          if (this.options.commandsAllowed !== true)
+            throw Error("Command registration disabled");
+          const body = z
+            .object({
+              bindingId: Uuid,
+              digest: z.string().regex(/^[a-f0-9]{64}$/),
+              confirm: z.literal(true),
+            })
+            .strict()
+            .parse(payload);
+          const identity = this.projectIdentity(scope);
+          if (identity.kind === "byob")
+            return await this.runtime.registerCommands(
+              scope,
+              body.bindingId,
+              body.digest,
+              identity.identityId,
+              identity.credentialGeneration,
+            );
+          let cancelled = false;
+          return await this.bounded(
+            registerGuildCommands(
+              this.options.managed!.client,
+              this.routing,
+              scope,
+              body.bindingId,
+              body.digest,
+              this.managedLease!,
+              () => !cancelled && this.managedReady(),
+            ),
+            () => {
+              cancelled = true;
+            },
+          );
+        }
+        default:
+          throw Error("Unsupported Discord platform operation");
+      }
+    } catch {
+      throw Error("Discord platform operation unavailable");
+    } finally {
+      if (expensive) this.expensiveOperations--;
+      if (privateInput) privateInput.token = "";
+      if (
+        (input.method === "identity.connect" ||
+          input.method === "identity.rotate") &&
+        input.payload &&
+        typeof input.payload === "object"
+      )
+        Reflect.deleteProperty(input.payload, "token");
+    }
+  }
+  async close() {
+    this.closed = true;
+    this.detachManaged();
+    try {
+      await this.runtime.close();
+    } finally {
+      try {
+        if (this.byob) await this.byob.reconcile();
+      } finally {
+        await this.options.secretBackend?.close?.();
+      }
+    }
+    // The injected managed Client remains owned by its approved legacy host.
+  }
+}

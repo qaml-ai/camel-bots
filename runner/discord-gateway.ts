@@ -112,6 +112,8 @@ export async function registerGuildCommands(
   });
 }
 export type CapabilityGateway = {
+  // A trusted migration adapter may admit untouched legacy MVP routes only.
+  legacyMessageAdmission?(guildId: string, channelId: string): boolean;
   routing: DiscordRouting;
   actions: DiscordActions;
   identity: RoutingIdentity;

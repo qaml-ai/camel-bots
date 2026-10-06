@@ -453,7 +453,13 @@ test("pre-integration single-file native-do-v2 release compiles to the exact sam
       "utf8",
     ),
   );
-  assert.deepEqual(await compileFiles(starter()), legacy);
+  const legacySource = JSON.parse(
+    readFileSync(
+      new URL("./file-fixtures/legacy-v2-source.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(await compileFiles(legacySource), legacy);
 });
 
 test("main builder has one file authority: inline callbacks disable builtins; workspace tools mount only source, never export fork", async (t) => {

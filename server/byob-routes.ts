@@ -4,6 +4,16 @@ import { z } from "zod";
 import { DiscordSnowflake } from "./bot-identity.ts";
 import { PrivateBotToken } from "./byob-vault.ts";
 import type { ByobIdentityService } from "./byob-service.ts";
+type RouteMethod = "list" | "connect" | "rotate" | "disconnect" | "readiness";
+// Root-owned remote services expose the same narrow lifecycle without creating
+// a web-side vault/store or granting a generic credential transport.
+export type ByobRouteService = {
+  [Method in RouteMethod]: (
+    ...args: Parameters<ByobIdentityService[Method]>
+  ) =>
+    | ReturnType<ByobIdentityService[Method]>
+    | Promise<Awaited<ReturnType<ByobIdentityService[Method]>>>;
+};
 const Params = z.object({
   projectId: z.string().uuid(),
   identityId: z.string().uuid().optional(),
@@ -29,7 +39,7 @@ const safeHeaders = {
 export function registerByobRoutes(
   app: FastifyInstance,
   options: {
-    service: ByobIdentityService;
+    service: ByobRouteService;
     origin: string;
     fixture?: boolean;
     // Reuse the existing trusted session + CSRF helper. Never derive owner from
@@ -162,7 +172,7 @@ export function registerByobRoutes(
     });
     routes.get(root + "/private-entry", async (req, reply) => {
       const { context: ctx, csrf } = context(req);
-      options.service.list(ctx);
+      await options.service.list(ctx);
       if (!/^[a-f0-9]{48}$/.test(csrf)) throw Error("Invalid private session");
       // Separate document: parent React state, analytics, replay/session export
       // middleware and generic API helpers never receive the credential.

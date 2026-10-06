@@ -3,6 +3,11 @@ import { chmodSync, existsSync } from "node:fs";
 import { z } from "zod";
 import { type Broker, EnrollmentProof } from "./broker.ts";
 import { type Version } from "../server/domain.ts";
+import {
+  DiscordPlatformRpcRequest,
+  assertPublicDiscordResult,
+  type DiscordPlatformEndpoint,
+} from "../server/discord-platform-rpc.ts";
 const Request = z
   .object({
     owner: z.string().min(1).max(100),
@@ -24,7 +29,11 @@ const Request = z
     event: z.unknown().optional(),
   })
   .strict();
-export async function listenControl(broker: Broker, socket: string) {
+export async function listenControl(
+  broker: Broker,
+  socket: string,
+  discord?: DiscordPlatformEndpoint,
+) {
   if (existsSync(socket))
     throw Error(
       "Runner socket exists; reconcile previous process before start",
@@ -32,12 +41,39 @@ export async function listenControl(broker: Broker, socket: string) {
   const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     try {
-      if (req.method !== "POST" || req.url !== "/control")
+      if (
+        req.method !== "POST" ||
+        !["/control", "/discord-platform"].includes(req.url || "")
+      )
         throw Error("Route denied");
       let raw = Buffer.alloc(0);
       for await (const data of req) {
         raw = Buffer.concat([raw, data]);
         if (raw.length > 32768) throw Error("Request limit");
+      }
+      if (req.url === "/discord-platform") {
+        if (!discord || raw.length > 8192)
+          throw Error("Private Discord route denied");
+        const input = DiscordPlatformRpcRequest.parse(
+          JSON.parse(raw.toString("utf8")),
+        );
+        raw.fill(0);
+        try {
+          const result = await discord.call(input);
+          assertPublicDiscordResult(result);
+          const output = JSON.stringify(result ?? null);
+          if (Buffer.byteLength(output) > 32768)
+            throw Error("Private response limit");
+          res.end(output);
+        } finally {
+          if (
+            input.payload &&
+            typeof input.payload === "object" &&
+            "token" in input.payload
+          )
+            (input.payload as { token: unknown }).token = "";
+        }
+        return;
       }
       const input = Request.parse(JSON.parse(raw.toString("utf8")));
       let result;

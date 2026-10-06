@@ -1,4 +1,4 @@
-import { Client, Events, GatewayIntentBits } from "discord.js";
+import { Client, Events, GatewayIntentBits, ChannelType } from "discord.js";
 import type {
   IdentityRuntime,
   IdentityRuntimeIdentity,
@@ -37,6 +37,37 @@ type Connection = {
   detach(): void;
 };
 const StartupIdentity = RoutingIdentity.omit({ status: true });
+
+export async function readDiscordChannelPermissions(
+  client: Client,
+  lease: RuntimeLease,
+  guildId: string,
+  channelId: string,
+  available: () => boolean,
+) {
+  const live = () =>
+    available() &&
+    client.isReady() &&
+    client.application?.id === lease.applicationId &&
+    client.user?.id === lease.botUserId;
+  if (!live()) throw Error("Discord transport unavailable");
+  const channel = await client.channels.fetch(channelId, { force: true });
+  if (
+    !live() ||
+    !channel ||
+    channel.id !== channelId ||
+    channel.type !== ChannelType.GuildText ||
+    channel.guildId !== guildId ||
+    channel.guild.id !== guildId
+  )
+    throw Error("Discord channel identity differs");
+  const member = await channel.guild.members.fetchMe({ force: true });
+  if (!live() || member.id !== lease.botUserId)
+    throw Error("Discord member identity differs");
+  const permissions = channel.permissionsFor(member);
+  if (!permissions) throw Error("Discord permissions unavailable");
+  return permissions.bitfield.toString();
+}
 
 // Construct only in the trusted credential-consuming runner. An application
 // process may inject IdentityRuntime over an approved bridge, but must never
@@ -323,6 +354,30 @@ export class DiscordIdentityRuntime implements IdentityRuntime {
       connection.lease.credentialGeneration === credentialGeneration &&
       this.live(connection)
     );
+  }
+  async channelPermissions(
+    identityId: string,
+    credentialGeneration: number,
+    guildId: string,
+    channelId: string,
+  ) {
+    const connection = this.connections.get(identityId);
+    if (!connection || !this.ready(identityId, credentialGeneration))
+      throw Error("Discord transport unavailable");
+    try {
+      return await this.bounded(
+        readDiscordChannelPermissions(
+          connection.client,
+          connection.lease,
+          guildId,
+          channelId,
+          () => this.live(connection),
+        ),
+        connection.cancellation.signal,
+      );
+    } catch {
+      throw Error("Discord permissions unavailable");
+    }
   }
   async registerCommands(
     scope: ProjectScope,

@@ -9,6 +9,8 @@ export type DiscordFeatures = {
   byob: boolean;
   bindings: boolean;
   managedIdentity: boolean;
+  guildAuthorization?: boolean;
+  commands?: boolean;
 };
 type Selection = {
   selectedIdentityId: string | null;
@@ -28,7 +30,13 @@ export function DiscordConnections({
   const [selection, setSelection] = useState<Selection | null>(null),
     [bindings, setBindings] = useState<ManagedBindingView[]>([]),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [commandPlan, setCommandPlan] = useState<{
+      bindingId: string;
+      digest: string;
+      root: string;
+      manifest: { commands: { name: string; description: string }[] };
+    } | null>(null);
   async function request<T>(suffix: string, body?: unknown): Promise<T> {
     const response = await fetch(`/api/bots/${projectId}/${suffix}`, {
       method: body === undefined ? "GET" : "POST",
@@ -115,11 +123,25 @@ export function DiscordConnections({
           }}
         />
       )}
+      {features.guildAuthorization && (
+        <p>
+          Authorize your server access with Discord. Existing hosting enrollment
+          is required; this connection does not add a hosting slot.
+        </p>
+      )}
       {features.bindings && (
         <ManagedBindings
           bindings={bindings}
           disabled={busy || !selection?.identity}
           onAuthorize={async (channels) => {
+            if (features.guildAuthorization) {
+              const authorization = await request<{ url: string }>(
+                "discord-guild-authorization",
+                channels,
+              );
+              window.location.assign(authorization.url);
+              return;
+            }
             const proof = await request("discord-bindings/proof", channels);
             await request("discord-bindings", proof);
             await refresh();
@@ -129,6 +151,82 @@ export function DiscordConnections({
             await refresh();
           }}
         />
+      )}
+      {features.commands && (
+        <section aria-label="Slash command registration">
+          <h3>Slash commands</h3>
+          <p>
+            Review commands from the active tested release before registering
+            them in a connected server.
+          </p>
+          {bindings
+            .filter(
+              (binding) =>
+                binding.state === "active" &&
+                binding.usable &&
+                binding.expiresAt > Date.now(),
+            )
+            .map((binding) => (
+              <button
+                key={binding.bindingId}
+                disabled={busy}
+                onClick={() => {
+                  setBusy(true);
+                  setError("");
+                  void request<typeof commandPlan>("discord-commands/plan", {
+                    bindingId: binding.bindingId,
+                  })
+                    .then(setCommandPlan)
+                    .catch(() =>
+                      setError(
+                        "Commands could not be planned. Publish a tested release and authorize this connection first.",
+                      ),
+                    )
+                    .finally(() => setBusy(false));
+                }}
+              >
+                Review commands for server {binding.guildId}
+              </button>
+            ))}
+          {commandPlan && (
+            <div>
+              <p>
+                Register /{commandPlan.root} with{" "}
+                {commandPlan.manifest.commands
+                  .map((command) => command.name)
+                  .join(", ")}
+                .
+              </p>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  setBusy(true);
+                  setError("");
+                  void request("discord-commands/register", {
+                    bindingId: commandPlan.bindingId,
+                    digest: commandPlan.digest,
+                    confirm: true,
+                  })
+                    .then(async () => {
+                      setCommandPlan(null);
+                      await refresh();
+                    })
+                    .catch(() =>
+                      setError(
+                        "Registration could not be verified. Review the current release and connection before retrying.",
+                      ),
+                    )
+                    .finally(() => setBusy(false));
+                }}
+              >
+                Confirm command registration
+              </button>
+              <button disabled={busy} onClick={() => setCommandPlan(null)}>
+                Cancel
+              </button>
+            </div>
+          )}
+        </section>
       )}
     </section>
   );

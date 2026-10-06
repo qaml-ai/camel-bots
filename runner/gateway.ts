@@ -147,7 +147,15 @@ export async function connectGateway(
     void drain();
   });
   client.on(Events.MessageCreate, (message) => {
-    if (capability) return; // Exactly one dispatcher; never fan out to legacy.
+    if (
+      capability &&
+      (!message.guildId ||
+        !capability.legacyMessageAdmission?.(
+          message.guildId,
+          message.channelId,
+        ))
+    )
+      return;
     if (
       closing ||
       !ready ||

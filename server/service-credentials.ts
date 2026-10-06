@@ -5,7 +5,11 @@ import { join, resolve } from "node:path";
 // import a general environment file. Callers supply trusted configuration.
 export function serviceCredential(
   name:
-    "oidc.secret" | "discord-oauth.secret" | "camelrun.key" | "discord.token",
+    | "oidc.secret"
+    | "discord-oauth.secret"
+    | "camelrun.key"
+    | "discord.token"
+    | "discord-vault.key",
   directory = process.env.CREDENTIALS_DIRECTORY,
 ) {
   if (
@@ -14,6 +18,7 @@ export function serviceCredential(
       "discord-oauth.secret",
       "camelrun.key",
       "discord.token",
+      "discord-vault.key",
     ].includes(name)
   )
     throw Error("Unknown service credential");

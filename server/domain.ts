@@ -160,7 +160,7 @@ export function starter(
   greeting = "Hey {author}! You are mention #{count}.",
 ): Files {
   return {
-    "bot.js": `// The platform owns Discord credentials, Gateway and REST. This module gets one normalized event and revocable synchronous native DO SQL.\nexport function handle(event, storage) {\n  if (!event.mentioned) return {actions: []};\n  storage.sql.exec('INSERT OR IGNORE INTO counter(id,count) VALUES(1,0)');\n  storage.sql.exec('UPDATE counter SET count=count+1 WHERE id=1');\n  const count = storage.sql.exec('SELECT count FROM counter WHERE id=1').one().count;\n  const text = ${JSON.stringify(greeting)}.replaceAll('{author}', event.author).replaceAll('{count}', String(count));\n  return {actions: [{type: 'reply', text}]};\n}\n`,
+    "bot.js": `// The platform owns Discord credentials, Gateway and REST. This module gets one normalized event and revocable synchronous native DO SQL.\nexport function handle(event, storage) {\n  if (!event.mentioned) return {actions: []};\n  storage.sql.exec('INSERT OR IGNORE INTO counter(id,count) VALUES(1,0)');\n  storage.sql.exec('UPDATE counter SET count=count+1 WHERE id=1');\n  const count = storage.sql.exec('SELECT count FROM counter WHERE id=1').one().count;\n  const text = ${JSON.stringify(greeting)}.replaceAll('{author}', event.author).replaceAll('{count}', String(count));\n  return {actions: [event.version === 2 ? {type: 'reply', response: {text}} : {type: 'reply', text}]};\n}\n`,
     "migrations.json": JSON.stringify(
       [
         {
