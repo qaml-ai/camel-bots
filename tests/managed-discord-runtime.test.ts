@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { starter, digest, type Version } from "../server/domain.ts";
 import { compileFiles, hashText } from "../server/engine.ts";
@@ -49,6 +50,8 @@ test("v2 native Worker persists per stable user ID across isolated invocations a
       artifact = await compileFiles(files()),
       directory = join(f.root, "native"),
       namespace = hashText("managed-native");
+    // The trusted Linux executor validates this supplied volume before entry.
+    mkdirSync(directory, { recursive: true });
     const first = await execute(artifact, e, directory, namespace);
     assert.equal(first.actions[0].response.embeds![0].description, "1");
     const second = await execute(
