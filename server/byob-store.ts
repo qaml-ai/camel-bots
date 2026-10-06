@@ -14,7 +14,8 @@ export class ByobIdentityStore {
       "CREATE TABLE IF NOT EXISTS byob_identities(id TEXT PRIMARY KEY,owner TEXT NOT NULL,application TEXT UNIQUE NOT NULL,json TEXT NOT NULL,brand TEXT NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,needs_stop INTEGER NOT NULL DEFAULT 0)",
     );
   }
-  private row(ownerId: string, id: string, includeDeleted = false) {
+  private row(ownerId: string | null, id: string, includeDeleted = false) {
+    if (!ownerId) throw Error("Identity unavailable");
     const row = this.db
       .prepare(
         "SELECT json,brand,deleted,needs_stop FROM byob_identities WHERE id=? AND owner=?",

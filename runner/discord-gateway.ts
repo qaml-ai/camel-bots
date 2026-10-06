@@ -68,11 +68,13 @@ export async function registerGuildCommands(
   bindingId: string,
   digest: string,
   runtimeIdentity: RoutingIdentity,
+  available: () => boolean = () => true,
 ) {
   const lease = Object.freeze(RoutingIdentity.parse(runtimeIdentity));
   const checkLease = (releaseHash?: string) => {
     const b = routing.guard(scope, bindingId, releaseHash);
     if (
+      !available() ||
       lease.status !== "ready" ||
       b.identityId !== lease.identityId ||
       b.applicationId !== lease.applicationId ||

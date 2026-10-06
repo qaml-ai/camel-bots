@@ -27,12 +27,16 @@ export interface IdentityRuntime {
   ready(identityId: string, credentialGeneration: number): boolean;
 }
 const uuid = z.string().uuid();
-const scope = (identity: BotIdentity): IdentityScope => ({
-  ownerId: identity.ownerId,
-  identityId: identity.identityId,
-  applicationId: identity.applicationId,
-  credentialGeneration: identity.credentialGeneration,
-});
+const scope = (identity: BotIdentity): IdentityScope => {
+  if (identity.kind !== "byob" || !identity.ownerId)
+    throw Error("Private identity owner required");
+  return {
+    ownerId: identity.ownerId,
+    identityId: identity.identityId,
+    applicationId: identity.applicationId,
+    credentialGeneration: identity.credentialGeneration,
+  };
+};
 export class ByobIdentityService {
   constructor(
     readonly store: ByobIdentityStore,

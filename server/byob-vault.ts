@@ -14,13 +14,15 @@ export const PrivateBotToken = z
   .max(4096)
   .regex(/^[A-Za-z0-9._-]+$/);
 const Ref = z.string().regex(/^byob:[a-f0-9-]{36}$/);
-const scopeKey = (scope: IdentityScope) =>
-  JSON.stringify([
+const scopeKey = (scope: IdentityScope) => {
+  if (!scope.ownerId) throw Error("Private credential access denied");
+  return JSON.stringify([
     scope.ownerId,
     scope.identityId,
     scope.applicationId,
     scope.credentialGeneration,
   ]);
+};
 // Only trusted adapters see plaintext. Production wiring must explicitly inject
 // an approved private backend/key provider; this module creates no grants/keys.
 export interface SecretBackend {

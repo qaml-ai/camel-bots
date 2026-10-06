@@ -1,10 +1,33 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ProjectScope, type RoutingIdentity } from "./discord-capabilities.ts";
-import { DiscordRouting } from "../runner/discord-routing.ts";
+import type { DiscordRouting } from "../runner/discord-routing.ts";
+
+type MaybePromise<T> = T | Promise<T>;
+// Metadata/proof transport only. No credential or Gateway capability crosses
+// this boundary; the runner retains exclusive registry and Discord ownership.
+export interface DiscordBindingBridge {
+  bindings(
+    scope: ProjectScope,
+  ): MaybePromise<ReturnType<DiscordRouting["bindings"]>>;
+  bindingUsable(scope: ProjectScope, id: string): MaybePromise<boolean>;
+  commandRecord(
+    id: string,
+  ): MaybePromise<ReturnType<DiscordRouting["commandRecord"]>>;
+  issueBindingProof(
+    scope: ProjectScope,
+    input: unknown,
+  ): ReturnType<DiscordRouting["issueBindingProof"]>;
+  bind(
+    scope: ProjectScope,
+    input: unknown,
+  ): MaybePromise<ReturnType<DiscordRouting["bind"]>>;
+  revokeBinding(scope: ProjectScope, id: string): MaybePromise<void>;
+  fenceProject(scope: ProjectScope): MaybePromise<void>;
+}
 
 export interface BindingRouteDependencies {
-  routing: DiscordRouting;
+  routing: DiscordBindingBridge;
   // The integrator supplies its existing session/ownership check. Returning an
   // arbitrary client owner/project identity is never sufficient authorization.
   authorize(request: FastifyRequest, projectId: string): Promise<ProjectScope>;
@@ -38,17 +61,19 @@ export function registerDiscordBindingRoutes(
     try {
       const s = await scope(request);
       return {
-        bindings: deps.routing.bindings(s).map((b) => ({
-          bindingId: b.bindingId,
-          guildId: b.guildId,
-          channelIds: b.channelIds,
-          selector: b.selector,
-          defaultMessages: b.defaultMessages,
-          expiresAt: b.expiresAt,
-          state: b.state,
-          usable: deps.routing.bindingUsable(s, b.bindingId),
-          commandRoot: deps.routing.commandRecord(b.bindingId)?.root,
-        })),
+        bindings: await Promise.all(
+          (await deps.routing.bindings(s)).map(async (b) => ({
+            bindingId: b.bindingId,
+            guildId: b.guildId,
+            channelIds: b.channelIds,
+            selector: b.selector,
+            defaultMessages: b.defaultMessages,
+            expiresAt: b.expiresAt,
+            state: b.state,
+            usable: await deps.routing.bindingUsable(s, b.bindingId),
+            commandRoot: (await deps.routing.commandRecord(b.bindingId))?.root,
+          })),
+        ),
       };
     } catch {
       return reply.code(403).send({ error: "Discord connections unavailable" });
@@ -76,7 +101,7 @@ export function registerDiscordBindingRoutes(
     try {
       deps.assertMutation(request);
       const s = await scope(request),
-        b = deps.routing.bind(s, request.body);
+        b = await deps.routing.bind(s, request.body);
       return { bindingId: b.bindingId };
     } catch {
       return reply.code(403).send({ error: "Discord binding rejected" });
@@ -91,7 +116,7 @@ export function registerDiscordBindingRoutes(
           .object({ bindingId: z.string().uuid() })
           .strict()
           .parse(request.body);
-      deps.routing.revokeBinding(s, bindingId);
+      await deps.routing.revokeBinding(s, bindingId);
       return { disconnected: true };
     } catch {
       return reply.code(403).send({ error: "Discord disconnection rejected" });

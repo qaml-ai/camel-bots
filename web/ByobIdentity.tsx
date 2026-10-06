@@ -5,10 +5,12 @@ export function ByobIdentity({
   projectId,
   csrf,
   onSelected,
+  selectedIdentityId,
 }: {
   projectId: string;
   csrf: string;
-  onSelected?: (identity: PublicBotIdentity) => void;
+  onSelected?: (identity: PublicBotIdentity) => void | Promise<void>;
+  selectedIdentityId?: string;
 }) {
   const [identities, setIdentities] = useState<PublicBotIdentity[]>([]),
     [entry, setEntry] = useState<string | null>(null),
@@ -171,12 +173,18 @@ export function ByobIdentity({
               disabled={
                 busy ||
                 identity.status !== "ready" ||
-                readiness[identity.identityId]?.status !== "ready" ||
-                !readiness[identity.identityId]?.gatewayReady
+                selectedIdentityId === identity.identityId ||
+                !onSelected
               }
-              onClick={() => onSelected?.(identity)}
+              onClick={() =>
+                void run(async () => {
+                  await onSelected?.(identity);
+                })
+              }
             >
-              Use this verified identity
+              {selectedIdentityId === identity.identityId
+                ? "Selected for this project"
+                : "Use this verified identity"}
             </button>
             <button
               disabled={busy}

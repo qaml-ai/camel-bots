@@ -6,7 +6,7 @@ export const DiscordSnowflake = z.string().regex(/^\d{17,20}$/);
 export const DiscordIdentitySchema = z
   .object({
     identityId: z.string().uuid(),
-    ownerId: z.string().min(1).max(100),
+    ownerId: z.string().min(1).max(100).nullable(),
     kind: z.enum(["managed", "byob"]),
     applicationId: DiscordSnowflake,
     botUserId: DiscordSnowflake,
@@ -19,7 +19,15 @@ export const DiscordIdentitySchema = z
       .regex(/^[A-Za-z0-9:_-]+$/)
       .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((identity, ctx) => {
+    if (identity.kind === "byob" && identity.ownerId === null)
+      ctx.addIssue({
+        code: "custom",
+        path: ["ownerId"],
+        message: "Private identities require an owner",
+      });
+  });
 export type DiscordIdentity = z.infer<typeof DiscordIdentitySchema>;
 export type BotIdentity = DiscordIdentity;
 export const BotIdentitySchema = DiscordIdentitySchema;

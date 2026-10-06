@@ -14,7 +14,11 @@ import {
   type IdentityRuntime,
 } from "../server/byob-service.ts";
 import type { ByobProvider } from "../server/byob-provider.ts";
-import type { IdentityScope } from "../server/bot-identity.ts";
+import {
+  BotIdentitySchema,
+  publicBotIdentity,
+  type IdentityScope,
+} from "../server/bot-identity.ts";
 const alice = discordOwner("1550000000000000001"),
   bob = discordOwner("1550000000000000002"),
   applicationId = "1550000000000000003",
@@ -179,6 +183,15 @@ test("BYOB verifies identity, keeps ciphertext/ref out of DTO and scopes credent
       f.vault.withToken(
         identity.secretRef,
         { ...identity, ownerId: bob },
+        () => true,
+        async () => {},
+      ),
+      /denied/,
+    );
+    await assert.rejects(
+      f.vault.withToken(
+        identity.secretRef,
+        { ...identity, ownerId: null },
         () => true,
         async () => {},
       ),
@@ -564,4 +577,29 @@ test("multiple customer identities share a vault without cross-account credentia
   } finally {
     f.close();
   }
+});
+
+test("managed identities may omit account ownership while private identities require it", () => {
+  const identity = {
+    identityId: randomUUID(),
+    ownerId: null,
+    kind: "managed",
+    applicationId,
+    botUserId,
+    status: "ready",
+    credentialGeneration: 1,
+  };
+  const managed = BotIdentitySchema.parse(identity);
+  assert.equal(managed.ownerId, null);
+  assert.equal(
+    BotIdentitySchema.safeParse({ ...identity, kind: "byob" }).success,
+    false,
+  );
+  const view = publicBotIdentity(managed, {
+    displayName: "Managed",
+    applicationName: "Managed",
+    avatarUrl: null,
+  });
+  assert.equal("ownerId" in view, false);
+  assert.equal("secretRef" in view, false);
 });

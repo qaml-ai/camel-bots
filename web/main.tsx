@@ -2,6 +2,10 @@ import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type { Bot } from "../server/domain";
 import "./style.css";
+import {
+  DiscordConnections,
+  type DiscordFeatures,
+} from "./DiscordConnections.tsx";
 type Session = {
   csrf: string;
   builder: string;
@@ -11,6 +15,7 @@ type Session = {
   connectorChoice: string;
   gatewayApplicationId?: string;
   enrollment?: boolean;
+  discordFeatures?: DiscordFeatures;
 };
 function App() {
   const deletedIds = useRef(new Set<string>());
@@ -500,89 +505,102 @@ function App() {
             {setup && (
               <section className="setup">
                 <h3>Give {bot.name} a Discord identity</h3>
-                <p>
-                  {session.connectorChoice === "platform-managed"
-                    ? "The platform manages the Discord connection. Connect a channel in a server you administer, then publish your bot. Your bot never receives the connection token."
-                    : "The connector choice is pending: a bot you own or a managed Camel identity. No token is collected in chat or browser storage."}
-                </p>
-                {session.enrollment ? (
-                  <>
-                    {bot.connector.secretReady ? (
-                      <p role="status">
-                        Connected to your Discord channel. This bot keeps its
-                        server, channel and saved data across releases.
-                      </p>
-                    ) : (
-                      <p>
-                        You need Manage Server or Administrator permission.
-                        Discord will ask you to let the platform bot view and
-                        send messages.
-                      </p>
-                    )}
-                    {!bot.connector.secretReady && (
-                      <label>
-                        Discord channel link
-                        <input
-                          value={channelUrl}
-                          placeholder="https://discord.com/channels/…/…"
-                          onChange={(e) => setChannelUrl(e.target.value)}
-                        />
-                      </label>
-                    )}
-                    {!bot.connector.secretReady && (
-                      <button
-                        disabled={!!busy || !channelUrl.trim()}
-                        onClick={() =>
-                          void run("Connecting Discord", async () => {
-                            const result = await action("connect-discord", {
-                              channelUrl,
-                            });
-                            window.location.assign(result.url);
-                          })
-                        }
-                      >
-                        Connect Discord server →
-                      </button>
-                    )}
-                    <button
-                      className="secondary"
-                      disabled={!!busy}
-                      onClick={() =>
-                        void run("Checking connection", async () => {
-                          const connected = await api(
-                            "bots/" + bot.id + "/discord",
-                          );
-                          setBot(connected);
-                          setBots(await api("bots"));
-                        })
-                      }
-                    >
-                      Check connection
-                    </button>
-                  </>
-                ) : (
-                  <ol>
-                    <li>
-                      {session.connectorChoice === "platform-managed"
-                        ? "Authorize the platform bot in a Discord server you administer."
-                        : "Create or select an application in the Discord developer portal."}
-                    </li>
-                    <li>
-                      Authorize one server with only View Channel and Send
-                      Messages permissions.
-                    </li>
-                    <li>
-                      {session.connectorChoice === "platform-managed"
-                        ? "Provide your bot project and target channel to the operator for verified enrollment. The platform already owns the connection token."
-                        : "An operator adds the token privately in the trusted gateway after approval."}
-                    </li>
-                  </ol>
+                {(session.discordFeatures?.byob ||
+                  session.discordFeatures?.bindings) && (
+                  <DiscordConnections
+                    key={bot.id}
+                    projectId={bot.id}
+                    csrf={session.csrf}
+                    features={session.discordFeatures}
+                  />
                 )}
-                <p className="footnote">
-                  Mentions work with Guilds + GuildMessages intents. General
-                  message content and arbitrary dependencies are outside this
-                  first slice.
-                </p>
+                {(!session.discordFeatures?.bindings || session.enrollment) && (
+                  <>
+                    <p>
+                      {session.connectorChoice === "platform-managed"
+                        ? "The platform manages the Discord connection. Connect a channel in a server you administer, then publish your bot. Your bot never receives the connection token."
+                        : "The connector choice is pending: a bot you own or a managed Camel identity. No token is collected in chat or browser storage."}
+                    </p>
+                    {session.enrollment ? (
+                      <>
+                        {bot.connector.secretReady ? (
+                          <p role="status">
+                            Connected to your Discord channel. This bot keeps
+                            its server, channel and saved data across releases.
+                          </p>
+                        ) : (
+                          <p>
+                            You need Manage Server or Administrator permission.
+                            Discord will ask you to let the platform bot view
+                            and send messages.
+                          </p>
+                        )}
+                        {!bot.connector.secretReady && (
+                          <label>
+                            Discord channel link
+                            <input
+                              value={channelUrl}
+                              placeholder="https://discord.com/channels/…/…"
+                              onChange={(e) => setChannelUrl(e.target.value)}
+                            />
+                          </label>
+                        )}
+                        {!bot.connector.secretReady && (
+                          <button
+                            disabled={!!busy || !channelUrl.trim()}
+                            onClick={() =>
+                              void run("Connecting Discord", async () => {
+                                const result = await action("connect-discord", {
+                                  channelUrl,
+                                });
+                                window.location.assign(result.url);
+                              })
+                            }
+                          >
+                            Connect Discord server →
+                          </button>
+                        )}
+                        <button
+                          className="secondary"
+                          disabled={!!busy}
+                          onClick={() =>
+                            void run("Checking connection", async () => {
+                              const connected = await api(
+                                "bots/" + bot.id + "/discord",
+                              );
+                              setBot(connected);
+                              setBots(await api("bots"));
+                            })
+                          }
+                        >
+                          Check connection
+                        </button>
+                      </>
+                    ) : (
+                      <ol>
+                        <li>
+                          {session.connectorChoice === "platform-managed"
+                            ? "Authorize the platform bot in a Discord server you administer."
+                            : "Create or select an application in the Discord developer portal."}
+                        </li>
+                        <li>
+                          Authorize one server with only View Channel and Send
+                          Messages permissions.
+                        </li>
+                        <li>
+                          {session.connectorChoice === "platform-managed"
+                            ? "Provide your bot project and target channel to the operator for verified enrollment. The platform already owns the connection token."
+                            : "An operator adds the token privately in the trusted gateway after approval."}
+                        </li>
+                      </ol>
+                    )}
+                    <p className="footnote">
+                      Mentions work with Guilds + GuildMessages intents. General
+                      message content and arbitrary dependencies are outside
+                      this first slice.
+                    </p>
+                  </>
+                )}
                 <button className="secondary" onClick={() => setSetup(false)}>
                   Back to building
                 </button>

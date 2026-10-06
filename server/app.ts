@@ -12,6 +12,10 @@ import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { Store } from "./store.ts";
+import {
+  createDiscordPlatform,
+  type DiscordPlatformDependencies,
+} from "./discord-platform.ts";
 import { Builder } from "./builder.ts";
 import { HostingProvider, type Hosting } from "./hosting.ts";
 import { BotService } from "./service.ts";
@@ -53,6 +57,7 @@ export async function createApp(
     launchApproval?: LaunchApproval;
     sourceObjects?: ObjectStore;
     enrollmentProvider?: DiscordEnrollmentProvider;
+    discordPlatform?: Partial<DiscordPlatformDependencies>;
   } = {},
 ) {
   const passwordAuth = process.env.AUTH_MODE === "password";
@@ -178,23 +183,29 @@ export async function createApp(
     source,
   );
   const service = new BotService(store, builder, hosting, source, launch);
+  const discordPlatform = createDiscordPlatform(
+    store,
+    options.discordPlatform,
+    launch?.gatewayApplicationId,
+  );
   let deletionClosed = false;
   let reconcilingDeletion: Promise<void> | undefined;
   const reconcileDeleted = () => {
     if (deletionClosed) return Promise.resolve();
-    return (reconcilingDeletion ??= service.reconcileDeletions().finally(() => {
-      reconcilingDeletion = undefined;
-    }));
+    return (reconcilingDeletion ??= service
+      .reconcileDeletions()
+      .catch(() => {})
+      .then(async () => {
+        await discordPlatform.reconcile().catch(() => {});
+      })
+      .finally(() => {
+        reconcilingDeletion = undefined;
+      }));
   };
   const deletionRetry = setInterval(() => {
     void reconcileDeleted().catch(() => {});
   }, 30000);
   deletionRetry.unref();
-  app.addHook("onClose", async () => {
-    deletionClosed = true;
-    clearInterval(deletionRetry);
-    await reconcilingDeletion;
-  });
   const rates = new Map<string, { n: number; at: number }>();
   app.addHook("onRequest", async (req, reply) => {
     reply
@@ -203,7 +214,7 @@ export async function createApp(
       .header("Cache-Control", "no-store")
       .header(
         "Content-Security-Policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:${discordPlatform.features.byob ? " https://cdn.discordapp.com" : ""}; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
       );
     if (req.url.startsWith("/api/")) {
       const now = Date.now();
@@ -250,6 +261,10 @@ export async function createApp(
       });
     return s;
   };
+  discordPlatform.register(app, { origin, fixture, authorize: session });
+  app.addHook("onReady", async () => {
+    await reconcileDeleted();
+  });
   const issueSession = (req: any, reply: any, owner: string) => {
     const id = randomBytes(32).toString("hex"),
       csrf = randomBytes(24).toString("hex");
@@ -460,6 +475,7 @@ export async function createApp(
       connectorChoice: launch ? "platform-managed" : "pending",
       gatewayApplicationId: launch?.gatewayApplicationId,
       enrollment: Boolean(enrollmentProvider),
+      discordFeatures: discordPlatform.features,
       sourceWorkspace: source?.runtime.kind || "disabled",
       authMode: publicAccess ? authKind : passwordAuth ? "password" : "local",
     };
@@ -582,7 +598,13 @@ export async function createApp(
     return bot;
   });
   app.get("/api/deletions", async (req) =>
-    store.deletions(session(req).owner).map(({ owner, ...record }) => record),
+    store.deletions(session(req).owner).map(({ owner, ...record }) => ({
+      ...record,
+      discordCleanupPending: discordPlatform.cleanupPending({
+        ownerId: owner,
+        projectId: record.id,
+      }),
+    })),
   );
   app.post("/api/bots/:id/:action", async (req, reply) => {
     const s = session(req, true),
@@ -597,10 +619,25 @@ export async function createApp(
         })
         .strict()
         .parse(req.body);
+      const bot = store.archivedBot(id, s.owner);
+      if (confirmName !== bot.name)
+        throw Object.assign(Error("Type the bot name to confirm deletion"), {
+          statusCode: 400,
+        });
+      store.archive(id, s.owner);
+      builder.cancel(id);
+      // Primary broker archive is independent of optional Discord adapters.
       const record = await service.remove(s.owner, id, confirmName);
+      const cleanup = await discordPlatform
+        .revokeProject({ ownerId: s.owner, projectId: id })
+        .catch(() => ({ cleanupPending: true }));
       return reply
-        .code(record.status === "runtime-pending" ? 202 : 200)
-        .send(record);
+        .code(
+          record.status === "runtime-pending" || cleanup.cleanupPending
+            ? 202
+            : 200,
+        )
+        .send({ ...record, discordCleanupPending: cleanup.cleanupPending });
     }
     return service.operation(s.owner, id, key, async (bot) => {
       if (publicAccess) store.reservePublicOperation(s.owner);
@@ -725,9 +762,27 @@ export async function createApp(
         .send("Run npm run build before starting the app."),
     );
   app.addHook("onClose", async () => {
-    await builder.close();
-    await sourceConfig.close();
-    store.close();
+    deletionClosed = true;
+    clearInterval(deletionRetry);
+    await reconcilingDeletion?.catch(() => {});
+    try {
+      await discordPlatform.close();
+    } catch {}
+    try {
+      await builder.close();
+    } finally {
+      try {
+        await sourceConfig.close();
+      } finally {
+        store.close();
+      }
+    }
   });
-  return { app, store, service };
+  return {
+    app,
+    store,
+    service,
+    discordPlatform,
+    reconcileDeletions: reconcileDeleted,
+  };
 }
