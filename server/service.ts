@@ -49,6 +49,7 @@ export class BotService {
     this.busy.add(id);
     try {
       const result = await action(bot);
+      this.store.assertActive(bot);
       this.store.db
         .prepare("INSERT INTO operations VALUES(?,?,?)")
         .run(id, key, JSON.stringify(result ?? { ok: true }));
@@ -58,6 +59,7 @@ export class BotService {
     }
   }
   async chat(bot: Bot, text: string, key: string) {
+    this.store.assertActive(bot);
     if (this.launch) {
       this.store.reserveModelBuild(this.launch, bot.owner, bot.id, key);
       if (!this.source)
@@ -98,6 +100,7 @@ export class BotService {
     return bot;
   }
   async publish(bot: Bot, versionId?: string, key: string = randomUUID()) {
+    this.store.assertActive(bot);
     if (bot.workspace && !versionId) {
       if (!this.source) throw Error("Source workspace unavailable");
       await this.source.capture(bot, "publish-" + key);
@@ -189,7 +192,9 @@ export class BotService {
       this.store.save(bot);
     }
     try {
+      this.store.assertActive(bot);
       bot.deployment = await this.hosting.deploy(bot, version);
+      this.store.assertActive(bot);
       delete bot.deploymentAttempt;
     } catch (error) {
       if (this.hosting.mode === "live") {
@@ -205,6 +210,45 @@ export class BotService {
     }
     this.store.save(bot);
     return bot;
+  }
+  async remove(owner: string, id: string, confirmName: string) {
+    const bot = this.store.archivedBot(id, owner);
+    if (confirmName !== bot.name)
+      throw Object.assign(Error("Type the bot name to confirm deletion"), {
+        statusCode: 400,
+      });
+    const record = this.store.archive(id, owner);
+    this.builder.cancel(id);
+    if (record.status === "archived") return record;
+    try {
+      if (this.hosting.mode === "live" && !this.hosting.archive)
+        throw Error("Runtime deletion capability unavailable");
+      const receipt = (await this.hosting.archive?.(bot)) as
+        | {
+            owner?: string;
+            bot?: string;
+            archived?: boolean;
+            retained?: boolean;
+          }
+        | undefined;
+      if (
+        this.hosting.mode === "live" &&
+        (!receipt ||
+          receipt.owner !== owner ||
+          receipt.bot !== id ||
+          receipt.archived !== true ||
+          receipt.retained !== true)
+      )
+        throw Error("Runtime deletion receipt could not be verified");
+      return this.store.finishDeletion(id, owner);
+    } catch {
+      return this.store.deletion(id, owner)!;
+    }
+  }
+  async reconcileDeletions() {
+    for (const record of this.store.deletions())
+      if (record.status === "runtime-pending")
+        await this.remove(record.owner, record.id, record.name);
   }
   async reconcile(bot: Bot) {
     if (this.hosting.mode !== "live" || !bot.deploymentAttempt)

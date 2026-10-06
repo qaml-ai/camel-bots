@@ -12,6 +12,7 @@ export interface Hosting {
   readonly image?: string;
   enroll?(bot: Bot, proof: EnrollmentProof): Promise<Allowance>;
   enrollment?(bot: Bot): Promise<Allowance | null>;
+  archive?(bot: Bot): Promise<unknown>;
   deploy(bot: Bot, version: Version): Promise<NonNullable<Bot["deployment"]>>;
   stop(bot: Bot): Promise<NonNullable<Bot["deployment"]>>;
   status(bot: Bot): Promise<Bot["deployment"] | null>;
@@ -109,6 +110,11 @@ export class HostingProvider implements Hosting {
     if (this.mode !== "live")
       throw Error("Discord enrollment requires the hosted Gateway");
     return this.call(bot, "enroll", undefined, { proof });
+  }
+  async archive(bot: Bot) {
+    return this.mode === "live"
+      ? this.call(bot, "archive")
+      : { owner: bot.owner, bot: bot.id, archived: true, retained: true };
   }
   async enrollment(bot: Bot): Promise<Allowance | null> {
     if (this.mode !== "live") return null;

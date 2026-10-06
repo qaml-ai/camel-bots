@@ -13,6 +13,115 @@ import { LocalObjectStore } from "../server/file-pipeline/store.mjs";
 import { discordProvider } from "../server/auth-discord.ts";
 import { discordEnrollmentProvider } from "../server/discord-enrollment.ts";
 test(
+  "real browser: confirmed deletion removes an active bot, blocks an in-flight build, and cannot return on reload/back",
+  {
+    skip:
+      process.platform === "linux" && process.env.RUN_BROWSER_TESTS !== "true",
+  },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "delete-ui-"));
+    const instance = await createApp({
+      fixture: true,
+      dataPath: join(root, "control.sqlite"),
+    });
+    await instance.app.listen({ host: "127.0.0.1", port: 0 });
+    const address = instance.app.server.address() as { port: number };
+    const origin = `http://127.0.0.1:${address.port}`;
+    // Match the dynamic fixture port before any request; production origin checks
+    // remain unchanged. Recreate using the selected port.
+    await instance.app.close();
+    const app = await createApp({
+      fixture: true,
+      dataPath: join(root, "control.sqlite"),
+      publicOrigin: origin,
+    });
+    await app.app.listen({ host: "127.0.0.1", port: address.port });
+    const browser = await chromium.launch({
+        headless: true,
+        args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
+      }),
+      page = await browser.newPage();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let started!: () => void;
+    const entered = new Promise<void>((r) => (started = r));
+    try {
+      await page.goto(origin);
+      await page.getByRole("button", { name: "Open workspace" }).click();
+      await page.getByLabel("Bot name").fill("Keep my data");
+      await page.getByRole("button", { name: "Meet your bot" }).click();
+      const bot = app.store.list("local-owner")[0];
+      bot.deployment = {
+        version: bot.id,
+        machineId: "simulation",
+        volumeId: "simulation",
+        app: "fixture",
+        mode: "mock",
+        state: "started",
+      };
+      app.store.save(bot);
+      await page.reload();
+      await page.locator("nav button").filter({ hasText: bot.name }).click();
+      await page.route(`**/api/bots/${bot.id}/chat`, async (route) => {
+        started();
+        await gate;
+        const response = await route.fetch();
+        await route.fulfill({ response });
+      });
+      await page.getByLabel("Describe your bot").fill("mention counter");
+      await page
+        .getByRole("button", { name: "Send message", exact: true })
+        .click();
+      await entered;
+      await page
+        .getByRole("button", { name: "Delete bot", exact: true })
+        .click();
+      await expect(page.getByRole("dialog")).toContainText(
+        "backups are retained",
+      );
+      await expect(
+        page.getByRole("button", { name: "Confirm deletion" }),
+      ).toBeDisabled();
+      await page.getByRole("button", { name: "Cancel deletion" }).click();
+      assert.equal(app.store.list("local-owner").length, 1);
+      await page
+        .getByRole("button", { name: "Delete bot", exact: true })
+        .click();
+      await page.getByLabel("Bot name confirmation").fill(bot.name);
+      await page.getByRole("button", { name: "Confirm deletion" }).click();
+      await expect(
+        page.getByText("Bot removed and disconnected.", { exact: false }),
+      ).toBeVisible();
+      release();
+      await expect(
+        page.locator("nav button").filter({ hasText: bot.name }),
+      ).toHaveCount(0);
+      assert.equal(app.store.deletion(bot.id, bot.owner)?.status, "archived");
+      assert.deepEqual(
+        app.store.archivedBot(bot.id, bot.owner).files,
+        bot.files,
+      );
+      await page.reload();
+      await expect(
+        page.locator("nav button").filter({ hasText: bot.name }),
+      ).toHaveCount(0);
+      await page.evaluate((id) => {
+        history.pushState(null, "", "/?connected=" + id);
+        dispatchEvent(new PopStateEvent("popstate"));
+        history.back();
+      }, bot.id);
+      await expect(
+        page.locator("nav button").filter({ hasText: bot.name }),
+      ).toHaveCount(0);
+    } finally {
+      release?.();
+      await browser.close();
+      await app.app.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+test(
   "real headless browser: opt-in source workspace, versioned save, native workerd rehearsal, immutable simulated publish/stop/redeploy/reload",
   {
     skip:

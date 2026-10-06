@@ -21,6 +21,9 @@ export class Store {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS model_reservations(launch TEXT NOT NULL,owner TEXT NOT NULL,bot TEXT NOT NULL,operation TEXT NOT NULL,day TEXT NOT NULL,cents INTEGER NOT NULL,PRIMARY KEY(launch,bot,operation))",
     );
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS bot_deletions(bot TEXT PRIMARY KEY,owner TEXT NOT NULL,json TEXT NOT NULL)",
+    );
   }
   reserveModelBuild(
     a: LaunchApproval,
@@ -144,13 +147,16 @@ export class Store {
     bot.updatedAt = new Date().toISOString();
     this.db
       .prepare(
-        "INSERT INTO bots VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json",
+        "INSERT INTO bots SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM bot_deletions WHERE bot=?) ON CONFLICT(id) DO UPDATE SET json=excluded.json WHERE bots.owner=excluded.owner AND NOT EXISTS(SELECT 1 FROM bot_deletions WHERE bot=excluded.id) RETURNING id",
       )
-      .run(bot.id, bot.owner, JSON.stringify(bot));
+      .get(bot.id, bot.owner, JSON.stringify(bot), bot.id);
+    this.assertActive(bot);
   }
   get(id: string, owner: string): Bot {
     const row = this.db
-      .prepare("SELECT json FROM bots WHERE id=? AND owner=?")
+      .prepare(
+        "SELECT json FROM bots WHERE id=? AND owner=? AND NOT EXISTS(SELECT 1 FROM bot_deletions WHERE bot=bots.id)",
+      )
       .get(id, owner) as { json: string } | undefined;
     if (!row)
       throw Object.assign(new Error("Bot not found"), { statusCode: 404 });
@@ -159,9 +165,72 @@ export class Store {
   list(owner: string): Bot[] {
     return (
       this.db
-        .prepare("SELECT json FROM bots WHERE owner=? ORDER BY rowid DESC")
+        .prepare(
+          "SELECT json FROM bots WHERE owner=? AND NOT EXISTS(SELECT 1 FROM bot_deletions WHERE bot=bots.id) ORDER BY rowid DESC",
+        )
         .all(owner) as { json: string }[]
     ).map((x) => JSON.parse(x.json));
+  }
+  assertActive(bot: Pick<Bot, "id" | "owner">) {
+    this.get(bot.id, bot.owner);
+  }
+  archivedBot(id: string, owner: string): Bot {
+    const row = this.db
+      .prepare("SELECT json FROM bots WHERE id=? AND owner=?")
+      .get(id, owner) as { json: string } | undefined;
+    if (!row) throw Object.assign(Error("Bot not found"), { statusCode: 404 });
+    return JSON.parse(row.json);
+  }
+  deletion(id: string, owner: string) {
+    this.archivedBot(id, owner);
+    const row = this.db
+      .prepare("SELECT json FROM bot_deletions WHERE bot=? AND owner=?")
+      .get(id, owner) as { json: string } | undefined;
+    return row
+      ? (JSON.parse(row.json) as {
+          id: string;
+          name: string;
+          deletedAt: string;
+          status: "runtime-pending" | "archived";
+          dataRetention: string;
+        })
+      : undefined;
+  }
+  archive(id: string, owner: string) {
+    const bot = this.archivedBot(id, owner),
+      existing = this.deletion(id, owner);
+    if (existing) return existing;
+    const record = {
+      id,
+      name: bot.name,
+      deletedAt: new Date().toISOString(),
+      status: "runtime-pending" as const,
+      dataRetention:
+        "Bot data, private source versions and backups retained; no automatic purge. Recovery requires operator reconciliation.",
+    };
+    this.db
+      .prepare("INSERT OR IGNORE INTO bot_deletions VALUES(?,?,?)")
+      .run(id, owner, JSON.stringify(record));
+    return this.deletion(id, owner)!;
+  }
+  finishDeletion(id: string, owner: string) {
+    const record = this.deletion(id, owner);
+    if (!record) throw Error("Deletion fence required");
+    record.status = "archived";
+    this.db
+      .prepare("UPDATE bot_deletions SET json=? WHERE bot=? AND owner=?")
+      .run(JSON.stringify(record), id, owner);
+    return record;
+  }
+  deletions(owner?: string) {
+    const rows = (
+      owner === undefined
+        ? this.db.prepare("SELECT owner,json FROM bot_deletions").all()
+        : this.db
+            .prepare("SELECT owner,json FROM bot_deletions WHERE owner=?")
+            .all(owner)
+    ) as { owner: string; json: string }[];
+    return rows.map((row) => ({ ...JSON.parse(row.json), owner: row.owner }));
   }
   close() {
     this.db.close();

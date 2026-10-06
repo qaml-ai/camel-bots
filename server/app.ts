@@ -178,6 +178,23 @@ export async function createApp(
     source,
   );
   const service = new BotService(store, builder, hosting, source, launch);
+  let deletionClosed = false;
+  let reconcilingDeletion: Promise<void> | undefined;
+  const reconcileDeleted = () => {
+    if (deletionClosed) return Promise.resolve();
+    return (reconcilingDeletion ??= service.reconcileDeletions().finally(() => {
+      reconcilingDeletion = undefined;
+    }));
+  };
+  const deletionRetry = setInterval(() => {
+    void reconcileDeleted().catch(() => {});
+  }, 30000);
+  deletionRetry.unref();
+  app.addHook("onClose", async () => {
+    deletionClosed = true;
+    clearInterval(deletionRetry);
+    await reconcilingDeletion;
+  });
   const rates = new Map<string, { n: number; at: number }>();
   app.addHook("onRequest", async (req, reply) => {
     reply
@@ -564,11 +581,27 @@ export async function createApp(
     }
     return bot;
   });
-  app.post("/api/bots/:id/:action", async (req) => {
+  app.get("/api/deletions", async (req) =>
+    store.deletions(session(req).owner).map(({ owner, ...record }) => record),
+  );
+  app.post("/api/bots/:id/:action", async (req, reply) => {
     const s = session(req, true),
       { id, action } = req.params as { id: string; action: string };
     idSchema.parse(id);
     const key = keySchema.parse(req.headers["idempotency-key"]);
+    if (action === "delete") {
+      const { confirmName } = z
+        .object({
+          confirmName: z.string().max(60),
+          acknowledgeRetention: z.literal(true),
+        })
+        .strict()
+        .parse(req.body);
+      const record = await service.remove(s.owner, id, confirmName);
+      return reply
+        .code(record.status === "runtime-pending" ? 202 : 200)
+        .send(record);
+    }
     return service.operation(s.owner, id, key, async (bot) => {
       if (publicAccess) store.reservePublicOperation(s.owner);
       switch (action) {

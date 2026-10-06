@@ -161,6 +161,13 @@ function enrollmentRecords(runner: string, a: HostApproval, slots?: 10) {
     const scopes = new Set(a.tenants.map((t) => tenantScope(t.owner, t.bot))),
       used = new Set<number>(),
       channels = new Set<string>();
+    const hasTombstones = Boolean(
+      db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='bot_tombstones'",
+        )
+        .get(),
+    );
     return rows.map((row) => {
       const r = EnrollmentRecord.parse(JSON.parse(row.json)),
         key = tenantScope(r.allowance.owner, r.allowance.bot);
@@ -177,9 +184,14 @@ function enrollmentRecords(runner: string, a: HostApproval, slots?: 10) {
       scopes.add(key);
       used.add(r.slot);
       const channel = r.allowance.guildId + ":" + r.allowance.channelIds[0];
-      if (channels.has(channel))
+      const archived =
+        hasTombstones &&
+        Boolean(
+          db.prepare("SELECT 1 FROM bot_tombstones WHERE scope=?").get(key),
+        );
+      if (!archived && channels.has(channel))
         throw Error("Conflicting enrollment archive route");
-      channels.add(channel);
+      if (!archived) channels.add(channel);
       return r;
     });
   } finally {

@@ -15,6 +15,10 @@ async function provider<T>(
 }
 export class Builder {
   private agents?: Agents;
+  private cancellations = new Map<string, AbortController>();
+  cancel(id: string) {
+    this.cancellations.get(id)?.abort();
+  }
   constructor(
     private store: Store,
     public mode: "fixture" | "camelrun",
@@ -23,6 +27,7 @@ export class Builder {
     private agentFactory = () => new Agents(),
   ) {}
   async chat(bot: Bot, text: string, operationId: string) {
+    this.store.assertActive(bot);
     if (bot.workspace && bot.workspace.status !== "ready")
       throw Error("Source workspace needs reconciliation before building");
     if (bot.messages.length >= 200)
@@ -83,7 +88,11 @@ export class Builder {
       );
     this.agents ??= this.agentFactory();
     let open = true;
+    const cancellation = new AbortController();
+    this.cancellations.set(bot.id, cancellation);
     const assertOpen = () => {
+      this.store.assertActive(bot);
+      cancellation.signal.throwIfAborted();
       if (!open) throw new Error("This build session has expired");
     };
     let agent: Awaited<ReturnType<Agents["upsert"]>> | undefined;
@@ -250,17 +259,22 @@ export class Builder {
           ).tenant,
         );
       }
+      assertOpen();
       const run = await provider(
         () =>
           agent!.run(text, {
             user: bot.owner,
             idempotencyKey: operationId,
             spendLimit: { usd: 0.25 },
-            signal: AbortSignal.timeout(100000),
+            signal: AbortSignal.any([
+              AbortSignal.timeout(100000),
+              cancellation.signal,
+            ]),
             throwOnError: false,
           }),
         "Builder provider run failed",
       );
+      assertOpen();
       if (run.status !== "completed")
         throw new Error(
           "Builder stopped: " +
@@ -278,6 +292,8 @@ export class Builder {
       this.store.save(bot);
     } finally {
       open = false;
+      if (this.cancellations.get(bot.id) === cancellation)
+        this.cancellations.delete(bot.id);
       await agent?.abort().catch(() => {});
       if (agent)
         await provider(

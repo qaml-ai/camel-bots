@@ -120,6 +120,18 @@ export class Broker {
       this.db.exec(
         "CREATE TABLE IF NOT EXISTS enrollments(scope TEXT PRIMARY KEY,slot INTEGER UNIQUE NOT NULL,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS enrollment_proofs(id TEXT PRIMARY KEY)",
       );
+      this.db.exec(
+        "CREATE TABLE IF NOT EXISTS bot_tombstones(scope TEXT PRIMARY KEY,owner TEXT NOT NULL,bot TEXT NOT NULL,json TEXT NOT NULL)",
+      );
+      for (let n = this.allowances.length - 1; n >= 0; n--)
+        if (this.isArchived(this.allowances[n].owner, this.allowances[n].bot))
+          this.allowances.splice(n, 1);
+      routes.clear();
+      scopes.clear();
+      for (const a of this.allowances) {
+        scopes.add(scope(a.owner, a.bot));
+        for (const c of a.channelIds) routes.add(a.guildId + ":" + c);
+      }
       const enrolled = this.db
         .prepare("SELECT scope,slot,json FROM enrollments ORDER BY slot")
         .all() as { scope: string; slot: number; json: string }[];
@@ -160,6 +172,10 @@ export class Broker {
                 Date.parse(options.publicHosting!.expiresAt)))
         )
           throw Error("Enrollment identity differs from policy");
+        if (this.isArchived(a.owner, a.bot)) {
+          if (record.state === "ready") this.verifySlot(record, a.owner, a.bot);
+          continue;
+        }
         if (scopes.has(row.scope))
           throw Error("Persisted enrollment scope conflicts");
         scopes.add(row.scope);
@@ -234,6 +250,7 @@ export class Broker {
     return join(this.directory, "tenants", scope(owner, bot));
   }
   enrollment(owner: string, bot: string) {
+    if (this.isArchived(owner, bot)) return null;
     const record = this.enrollmentRecord(owner, bot);
     return record?.state === "ready"
       ? record.allowance
@@ -258,6 +275,7 @@ export class Broker {
       bot,
       async () => {
         await this.enrollmentVerifier!(proof.guildId, proof.channelId);
+        this.assertActive(owner, bot);
         if (
           Date.parse(proof.expiresAt) <= Date.now() ||
           allowanceExpired(policy) ||
@@ -300,6 +318,8 @@ export class Broker {
           .prepare("SELECT scope,json FROM enrollments")
           .all() as { scope: string; json: string }[]) {
           const reserved = EnrollmentRecord.parse(JSON.parse(row.json));
+          if (this.isArchived(reserved.allowance.owner, reserved.allowance.bot))
+            continue;
           if (
             row.scope !== scope(owner, bot) &&
             reserved.allowance.guildId === proof.guildId &&
@@ -397,6 +417,7 @@ export class Broker {
     );
   }
   private allowance(owner: string, bot: string) {
+    this.assertActive(owner, bot);
     const a = this.allowances.find((a) => a.owner === owner && a.bot === bot);
     if (!a) throw Error("Bot hosting scope denied");
     return a;
@@ -419,6 +440,7 @@ export class Broker {
     return row ? JSON.parse(row.json) : undefined;
   }
   private save(owner: string, bot: string, record: Release) {
+    this.assertActive(owner, bot);
     this.db
       .prepare(
         "INSERT INTO releases VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET json=excluded.json",
@@ -431,6 +453,8 @@ export class Broker {
     action: () => Promise<T>,
     rehearsal = false,
   ): Promise<T> {
+    if (this.isArchived(owner, bot))
+      return Promise.reject(Error("Bot deleted; runtime access revoked"));
     if (rehearsal && this.options.publicRehearsalUntil !== undefined) {
       if (
         !/^discord-[a-f0-9]{64}$/.test(owner) ||
@@ -448,7 +472,10 @@ export class Broker {
       return Promise.reject(Error("Runner queue capacity"));
     q.count++;
     this.queues.set(key, q);
-    const result = q.tail.then(action);
+    const result = q.tail.then(() => {
+      this.assertActive(owner, bot);
+      return action();
+    });
     const completed = result.finally(() => {
       if (--q.count === 0) this.queues.delete(key);
     });
@@ -526,6 +553,7 @@ export class Broker {
           throw Error("Source release verification failed");
       }
       const compiled = await compileFiles(version.files);
+      this.assertActive(owner, bot);
       const artifact = verifyArtifact(version.artifact);
       if (
         artifact.hash !== compiled.hash ||
@@ -674,6 +702,7 @@ export class Broker {
     });
   }
   status(owner: string, bot: string) {
+    if (this.isArchived(owner, bot)) return null;
     const r = this.release(owner, bot);
     if (!r) return null;
     if (allowanceExpired(this.allowance(owner, bot))) {
@@ -811,6 +840,7 @@ export class Broker {
         )
         .all() as { id: string; channel: string; text: string }[];
       for (const row of rows) {
+        if (this.isArchived(owner, bot)) return;
         if (this.status(owner, bot)?.state !== "started") return;
         if (!a.channelIds.includes(row.channel))
           throw Error("Outbox route denied");
@@ -830,6 +860,72 @@ export class Broker {
         }
       }
     });
+  }
+  private isArchived(owner: string, bot: string) {
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM bot_tombstones WHERE scope=?")
+        .get(scope(owner, bot)),
+    );
+  }
+  private assertActive(owner: string, bot: string) {
+    if (this.isArchived(owner, bot))
+      throw Error("Bot deleted; runtime access revoked");
+  }
+  canDeliver(owner: string, bot: string, channel: string) {
+    if (this.closed || this.isArchived(owner, bot)) return false;
+    const a = this.allowances.find((a) => a.owner === owner && a.bot === bot);
+    return Boolean(
+      a &&
+      !allowanceExpired(a) &&
+      a.channelIds.includes(channel) &&
+      this.status(owner, bot)?.state === "started",
+    );
+  }
+  async archive(owner: string, bot: string) {
+    z.string()
+      .regex(/^[a-zA-Z0-9_-]{1,100}$/)
+      .parse(owner);
+    z.string().uuid().parse(bot);
+    const key = scope(owner, bot);
+    // Fence before waiting on any current event, rehearsal, migration or reply.
+    this.db
+      .prepare("INSERT OR IGNORE INTO bot_tombstones VALUES(?,?,?,?)")
+      .run(
+        key,
+        owner,
+        bot,
+        JSON.stringify({ at: new Date().toISOString(), status: "pending" }),
+      );
+    for (let n = this.allowances.length - 1; n >= 0; n--)
+      if (this.allowances[n].owner === owner && this.allowances[n].bot === bot)
+        this.allowances.splice(n, 1);
+    this.executor.cancel?.(key);
+    await this.queues.get(key)?.tail;
+    const row = this.db
+      .prepare("SELECT json FROM releases WHERE scope=?")
+      .get(key) as { json: string } | undefined;
+    if (row) {
+      const release = JSON.parse(row.json) as Release;
+      release.deployment.state = "stopped";
+      this.db
+        .prepare("UPDATE releases SET json=? WHERE scope=?")
+        .run(JSON.stringify(release), key);
+    }
+    const state = this.states.get(key);
+    if (state) {
+      state.db
+        .prepare(
+          "UPDATE outbox SET status='uncertain' WHERE status IN ('pending','sending')",
+        )
+        .run();
+      state.close();
+      this.states.delete(key);
+    }
+    this.db
+      .prepare("UPDATE bot_tombstones SET json=? WHERE scope=?")
+      .run(JSON.stringify({ status: "archived", retained: true }), key);
+    return { owner, bot, archived: true, retained: true };
   }
   async close() {
     this.closed = true;

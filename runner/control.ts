@@ -16,6 +16,7 @@ const Request = z
       "simulate",
       "enroll",
       "enrollment",
+      "archive",
     ]),
     proof: EnrollmentProof.optional(),
     version: z.unknown().optional(),
@@ -41,6 +42,9 @@ export async function listenControl(broker: Broker, socket: string) {
       const input = Request.parse(JSON.parse(raw.toString("utf8")));
       let result;
       switch (input.action) {
+        case "archive":
+          result = await broker.archive(input.owner, input.bot);
+          break;
         case "enroll":
           result = await broker.enroll(input.owner, input.bot, input.proof);
           break;

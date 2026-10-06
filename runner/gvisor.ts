@@ -19,6 +19,7 @@ export const limits = Object.freeze({
 export interface Executor {
   readonly kind: "gvisor" | "test-only";
   image: string;
+  cancel?(namespace: string): void;
   execute(
     artifact: Artifact,
     event: BotEvent,
@@ -74,6 +75,10 @@ export class GvisorExecutor implements Executor {
   readonly kind = "gvisor";
   private active = 0;
   private blocked = false;
+  private cancellations = new Map<string, Set<() => void>>();
+  cancel(namespace: string) {
+    for (const cancel of this.cancellations.get(namespace) || []) cancel();
+  }
   constructor(public image: string) {
     sandboxArgs(image, "validation");
   }
@@ -146,6 +151,7 @@ export class GvisorExecutor implements Executor {
     // Transient bridge/config/socket files share the bounded tenant filesystem.
     // The private subtree is removed only after verified container termination.
     let temporary: string | undefined;
+    let cancellation: (() => void) | undefined;
     try {
       temporary = mkdtempSync(join(directory, ".runtime-tmp-"));
       requireBoundedFilesystem(temporary);
@@ -169,6 +175,11 @@ export class GvisorExecutor implements Executor {
           reject(Error("Sandbox failed or exceeded limits"));
         };
         const timer = setTimeout(fail, limits.wallMs);
+        cancellation = fail;
+        const registered =
+          this.cancellations.get(namespace) || new Set<() => void>();
+        registered.add(fail);
+        this.cancellations.set(namespace, registered);
         child.on("error", fail);
         child.stdin.on("error", fail);
         child.stdout.on("data", (data: Buffer) => {
@@ -214,6 +225,11 @@ export class GvisorExecutor implements Executor {
           "Sandbox cleanup uncertain; operator reconciliation required",
         );
       } finally {
+        if (cancellation) {
+          const registered = this.cancellations.get(namespace);
+          registered?.delete(cancellation);
+          if (!registered?.size) this.cancellations.delete(namespace);
+        }
         this.active--;
       }
     }

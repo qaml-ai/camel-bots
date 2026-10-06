@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type { Bot } from "../server/domain";
 import "./style.css";
@@ -13,6 +13,7 @@ type Session = {
   enrollment?: boolean;
 };
 function App() {
+  const deletedIds = useRef(new Set<string>());
   const [session, setSession] = useState<Session | null>(null),
     [auth, setAuth] = useState<{
       mode: string;
@@ -34,7 +35,17 @@ function App() {
     [setup, setSetup] = useState(false),
     [channelUrl, setChannelUrl] = useState(""),
     [name, setName] = useState("Mochi"),
-    [rollback, setRollback] = useState<string | null>(null);
+    [rollback, setRollback] = useState<string | null>(null),
+    [deleteTarget, setDeleteTarget] = useState<{
+      id: string;
+      name: string;
+    } | null>(null),
+    [deleteName, setDeleteName] = useState(""),
+    [deleting, setDeleting] = useState(false),
+    [deletions, setDeletions] = useState<
+      { id: string; name: string; status: string }[]
+    >([]),
+    [notice, setNotice] = useState("");
   async function api(path: string, body?: unknown, key?: string) {
     const r = await fetch("/api/" + path, {
       method: body === undefined ? "GET" : "POST",
@@ -50,7 +61,9 @@ function App() {
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || "Request failed");
-    return data;
+    return path === "bots" && Array.isArray(data)
+      ? data.filter((b: Bot) => !deletedIds.current.has(b.id))
+      : data;
   }
   async function run(label: string, fn: () => Promise<void>) {
     if (busy) return;
@@ -68,6 +81,39 @@ function App() {
     const list = await api("bots");
     setBots(list);
     if (bot) setBot(list.find((b: Bot) => b.id === bot.id) || null);
+    setDeletions(await api("deletions"));
+  }
+  async function removeBot(target: { id: string; name: string }) {
+    if (deleting) return;
+    setDeleting(true);
+    setError("");
+    try {
+      const result = await api("bots/" + target.id + "/delete", {
+        confirmName: target.name,
+        acknowledgeRetention: true,
+      });
+      deletedIds.current.add(target.id);
+      const list = await api("bots");
+      setBots(list);
+      setBot((current) => (current?.id === target.id ? null : current));
+      setSetup(false);
+      setDeleteTarget(null);
+      setDeleteName("");
+      setPreview(null);
+      setLogs([]);
+      setRollback(null);
+      setDeletions(await api("deletions"));
+      setNotice(
+        result.status === "archived"
+          ? "Bot removed and disconnected. Data and private source versions are retained; recovery needs operator help."
+          : "Bot removed. Runtime disconnection is pending; retry below. Data is retained.",
+      );
+      history.replaceState(null, "", "/");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDeleting(false);
+    }
   }
   useEffect(() => {
     api("auth/config")
@@ -80,6 +126,7 @@ function App() {
         setSession(s);
         const list = await api("bots");
         setBots(list);
+        setDeletions(await api("deletions"));
         const connected = new URLSearchParams(window.location.search).get(
           "connected",
         );
@@ -95,13 +142,31 @@ function App() {
       .catch(() => {});
   }, []);
   useEffect(() => {
+    const reload = () => {
+      void api("bots")
+        .then((list) => {
+          setBots(list);
+          setBot((current) =>
+            current ? list.find((b: Bot) => b.id === current.id) || null : null,
+          );
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("pageshow", reload);
+    window.addEventListener("popstate", reload);
+    return () => {
+      window.removeEventListener("pageshow", reload);
+      window.removeEventListener("popstate", reload);
+    };
+  }, [session?.csrf]);
+  useEffect(() => {
     setCode(bot?.files[file] || "");
     setPreview(null);
   }, [bot?.id, bot?.updatedAt, file]);
   async function action(action: string, body: unknown = {}) {
     if (!bot) return;
     const data = await api("bots/" + bot.id + "/" + action, body);
-    if (data.id) {
+    if (data.id && !deletedIds.current.has(data.id)) {
       setBot(data);
       setBots(await api("bots"));
     }
@@ -273,7 +338,72 @@ function App() {
             ·{" "}
             {session.hosting === "mock" ? "simulated hosting" : "Linux gVisor"}
           </div>
+          {bot && (
+            <button
+              className="secondary"
+              disabled={deleting}
+              onClick={() => {
+                setDeleteTarget({ id: bot.id, name: bot.name });
+                setDeleteName("");
+              }}
+            >
+              Delete bot
+            </button>
+          )}
         </header>
+        {notice && <p role="status">{notice}</p>}
+        {deletions
+          .filter((d) => d.status === "runtime-pending")
+          .map((d) => (
+            <div key={d.id} role="status">
+              {d.name}: removed; runtime disconnection pending.{" "}
+              <button disabled={deleting} onClick={() => void removeBot(d)}>
+                Retry disconnection
+              </button>
+            </div>
+          ))}
+        {deleteTarget && (
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-title"
+            className="delete-confirmation"
+          >
+            <h2 id="delete-title">Delete {deleteTarget.name}?</h2>
+            <p>
+              This removes the bot from your dashboard and stops its Discord
+              connection. Bot data, private source versions and backups are
+              retained with no automatic purge. Recovery requires operator help.
+              Your Discord application is kept.
+            </p>
+            <p>
+              Work already sent to Discord may complete. Retained data still
+              counts toward storage capacity.
+            </p>
+            <label>
+              Type the bot name to confirm
+              <input
+                aria-label="Bot name confirmation"
+                value={deleteName}
+                onChange={(e) => setDeleteName(e.target.value)}
+                autoFocus
+              />
+            </label>
+            <button
+              disabled={deleting || deleteName !== deleteTarget.name}
+              onClick={() => void removeBot(deleteTarget)}
+            >
+              Confirm deletion
+            </button>
+            <button
+              className="secondary"
+              disabled={deleting}
+              onClick={() => setDeleteTarget(null)}
+            >
+              Cancel deletion
+            </button>
+          </section>
+        )}
         {error && (
           <div role="alert" className="error">
             {error}

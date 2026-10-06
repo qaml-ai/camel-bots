@@ -11,6 +11,7 @@ import type { BotEvent } from "../server/domain.ts";
 export interface GatewayBroker {
   readonly allowances: readonly Allowance[];
   setGatewayConnected(connected?: boolean): void;
+  canDeliver?(owner: string, bot: string, channel: string): boolean;
   setEnrollmentVerifier?(
     verify?: (guild: string, channel: string) => Promise<void>,
   ): void;
@@ -90,7 +91,12 @@ export async function connectGateway(
               !("send" in channel)
             )
               throw Error("Discord route denied");
-            if (closing || !ready || allowanceExpired(a))
+            if (
+              closing ||
+              !ready ||
+              allowanceExpired(a) ||
+              broker.canDeliver?.(a.owner, a.bot, id) === false
+            )
               throw Error("Discord delivery window closed");
             await channel.send({
               content: text,
