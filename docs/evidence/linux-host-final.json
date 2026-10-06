@@ -1,0 +1,23 @@
+{
+  "capturedAtUTC": "2026-10-06T14:19:45Z",
+  "noLabelledSandboxContainers": true,
+  "sandboxImage": "sha256:7f5a12ce15c501c33305a34c29269bc92e52cbd1f76a80cf4ed312e1a21f85e0",
+  "contract": "native-do-v2",
+  "versions": {
+    "node": "v22.21.1",
+    "runsc": "runsc version release-20260928.0\nspec: 1.2.1",
+    "workerd": "workerd 2026-10-06"
+  },
+  "scratch": {
+    "totalBytes": 3915776,
+    "totalInodes": 1024,
+    "mode": "0o700",
+    "uid": 1001
+  },
+  "expiryTimer": {
+    "rootOwned": true,
+    "mode": "0o600",
+    "textSHA256": "722d7608f6871b939a7229643c11f141f81d1fe73fcac6712bd71a3325add10a",
+    "state": "NextElapseUSecRealtime=Tue 2026-10-06 15:12:32 UTC\nActiveState=active\n"
+  }
+}

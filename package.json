@@ -6,19 +6,23 @@
   "scripts": {
     "dev": "node --import tsx server/index.ts",
     "build": "tsc --noEmit && vite build",
-    "test": "bash deploy/build-worker.sh && node --import tsx --test tests/*.test.ts",
+    "test": "bash deploy/build-worker.sh && node --import tsx --test --test-concurrency=1 tests/*.test.ts tests/*.test.mjs",
     "start": "node --import tsx server/index.ts",
-    "check": "npm test && npm run lint && npm run build",
-    "lint": "prettier --check server runner tests web docs deploy scripts README.md package.json tsconfig.json vite.config.ts"
+    "check": "npm test && npm run lint && npm run build && node --import tsx --test tests/ui.e2e.ts",
+    "lint": "prettier --check server runner tests web docs deploy scripts README.md package.json tsconfig.json vite.config.ts",
+    "test:ui": "npm run build && node --import tsx --test tests/ui.e2e.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1146.0",
     "@camelai/run": "0.15.0",
     "@fastify/static": "10.1.5",
     "discord.js": "14.27.0",
+    "esbuild": "0.28.2",
     "fastify": "5.12.5",
-    "quickjs-emscripten": "0.32.0",
+    "openid-client": "6.8.8",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "workerd": "1.20261006.1",
     "zod": "4.6.5"
   },
   "devDependencies": {

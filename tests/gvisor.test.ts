@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -15,6 +15,7 @@ import { listenControl } from "../runner/control.ts";
 import { execute, testFiles } from "../server/sandbox.ts";
 import { createApp } from "../server/app.ts";
 import { HostingProvider } from "../server/hosting.ts";
+import { hashText } from "../server/engine.ts";
 import { starter, digest, type Version } from "../server/domain.ts";
 
 const real = process.env.RUN_GVISOR_TESTS === "true";
@@ -25,10 +26,13 @@ function runtime(): Executor {
     executor.preflight();
     return executor;
   }
-  // QuickJS logic test, not a substitute for physical Linux/gVisor isolation.
+  // Native workerd under Mac OS sandbox; not Linux/gVisor verification.
   return { kind: "test-only", image, execute };
 }
 const event = {
+  version: 1 as const,
+  kind: "discord.message" as const,
+  guildId: "1556799757756661770",
   id: "event1",
   channelId: "1556799758314635327",
   author: "Miguel",
@@ -51,12 +55,14 @@ const allowance = (
 });
 async function version(greeting?: string): Promise<Version> {
   const files = starter("Counter", greeting);
+  const tests = await testFiles(files);
   return {
+    artifact: tests.artifact,
     id: randomUUID(),
     createdAt: new Date().toISOString(),
     hash: digest(files),
     files,
-    tests: await testFiles(files),
+    tests,
     runnerImage: image,
   };
 }
@@ -78,7 +84,7 @@ function fixture(executor = runtime()) {
   };
 }
 
-test("sandbox command pins runsc/image, resource limits, no network, no mounts or credentials", () => {
+test("sandbox command pins runsc/image, resource limits, no network, only private tenant storage mount and no credentials", () => {
   const args = sandboxArgs(image, "fixture");
   for (const flag of [
     "--runtime=runsc",
@@ -186,7 +192,8 @@ test("invalid raw proposals and handler limits fail without committing; failures
   const forged = fixture({
     kind: "test-only",
     image,
-    async execute() {
+    async execute(_artifact, _event, _directory, _namespace, operation) {
+      if (operation === "migrate") return { actions: [] };
       return {
         state: {},
         actions: [{ type: "reply", text: "bad", channelId: "other" }],
@@ -219,9 +226,21 @@ test("invalid raw proposals and handler limits fail without committing; failures
         files: { ...good.files, "bot.js": source },
       };
       v.hash = digest(v.files);
-      v.tests = { ...good.tests!, hash: v.hash };
+      const { compileFiles } = await import("../server/engine.ts");
+      v.artifact = await compileFiles({
+        ...v.files,
+        "bot.js": source.replace("function handle", "export function handle"),
+      });
+      v.files["bot.js"] = source.replace(
+        "function handle",
+        "export function handle",
+      );
+      v.hash = digest(v.files);
+      v.tests = { ...good.tests!, hash: v.hash, artifact: v.artifact };
       await f.broker.deploy("owner-a", bot, v);
-      await assert.rejects(f.broker.dispatch("owner-a", bot, guild, event));
+      await assert.rejects(
+        f.broker.dispatch("owner-a", bot, guild, { ...event, id: v.id }),
+      );
     }
     await f.broker.deploy("owner-a", bot, good);
     assert.match(
@@ -310,9 +329,9 @@ test("per-bot queue admission is bounded and stop waits for committed event", as
   const f = fixture({
     kind: "test-only",
     image,
-    async execute(source, event, state) {
-      await gate;
-      return execute(source, event, state);
+    async execute(source, event, directory, namespace, operation) {
+      if (operation !== "migrate") await gate;
+      return execute(source, event, directory, namespace, operation);
     },
   });
   try {
@@ -377,6 +396,33 @@ test("web release lifecycle integrates real Unix socket protocol, preserves UI m
       new HostingProvider("live", socket).status({ ...b, owner: "intruder" }),
       /rejected/,
     );
+    const oldVersion = release.deployment!.version;
+    const migrations = JSON.parse(release.files["migrations.json"]);
+    release.files = {
+      ...release.files,
+      "bot.js": release.files["bot.js"].replace(
+        "counter(id,count) VALUES(1,0)",
+        'counter(id,count,required) VALUES(1,0,"known")',
+      ),
+      "migrations.json": JSON.stringify([
+        ...migrations,
+        {
+          version: 2,
+          statements: ["ALTER TABLE counter ADD COLUMN required TEXT NOT NULL"],
+        },
+      ]),
+    };
+    await instance.service.test(release);
+    await assert.rejects(
+      instance.service.publish(release),
+      /Migration validation on current data failed/,
+    );
+    assert.equal(release.deploymentAttempt, undefined);
+    assert.equal(release.deployment?.version, oldVersion);
+    assert.equal(broker.status(b.owner, b.id)?.version, oldVersion);
+    // A definitively rejected migration can retry a safe old code release;
+    // unknown-outcome guards are still covered by the separate core regression.
+    await instance.service.publish(release, oldVersion);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await broker.close();
@@ -395,9 +441,10 @@ test(
   () => {
     const executor = new GvisorExecutor(image);
     executor.preflight();
-    function probe(source: string) {
+    function probe(source: string, directory?: string) {
       const name = "camel-bots-probe-" + randomUUID();
-      const args = sandboxArgs(image, name);
+      const temporary = mkdtempSync(join(tmpdir(), "physical-tmp-"));
+      const args = sandboxArgs(image, name, directory, undefined, temporary);
       const at = args.length - 1;
       args.splice(at, 0, "--entrypoint=node");
       args.push("--eval", source);
@@ -415,12 +462,30 @@ test(
           ["--host", "unix:///var/run/docker.sock", "rm", "-f", name],
           { stdio: "ignore", timeout: 5000 },
         );
+        rmSync(temporary, { recursive: true, force: true });
       }
     }
     const output = probe(
       "const fs=require('fs');for(const p of ['/var/run/docker.sock','/var/lib/camel-bots-runner','/etc/camel-bots/runner.env'])if(fs.existsSync(p))throw Error('host path exposed');if(process.env.DISCORD_TOKEN||process.env.CAMELAI_API_KEY)throw Error('secret exposed');try{fs.writeFileSync('/app/escape','bad');process.exit(2)}catch{};fetch('http://169.254.169.254/latest/meta-data/',{signal:AbortSignal.timeout(1000)}).then(()=>process.exit(3),()=>console.log('isolated'));",
     );
     assert.match(output, /isolated/);
+    const temporary = probe(
+      "const fs=require('fs');let stopped=false,created=0;try{for(let i=0;i<1025;i++){fs.writeFileSync('/tmp/inode'+i,'');created++}}catch(e){if(e.code!=='ENOSPC')throw e;stopped=true}if(!stopped)throw Error('tmp inode bound not enforced');console.log('tmp-inode-bounded:'+created)",
+    );
+    assert.match(temporary, /tmp-inode-bounded:/);
+    // Probe aggregate byte/inode exhaustion on the actual backing filesystem
+    // through runsc's mounted /data. Host setup is a prerequisite, not mocked.
+    const quotaDir = mkdtempSync(join(tmpdir(), "quota-probe-"));
+    try {
+      const capacity = probe(
+        "const fs=require('fs'),p='/data',s=fs.statfsSync(p);if(s.bsize*s.blocks>8388608||s.files<=0||s.files>1024)throw Error('unbounded');let stopped=false;try{for(let i=0;i<9;i++)fs.writeFileSync(p+'/b'+i,Buffer.alloc(1048576,1))}catch(e){if(e.code!=='ENOSPC')throw e;stopped=true}if(!stopped)throw Error('byte bound not enforced');for(const f of fs.readdirSync(p))fs.unlinkSync(p+'/'+f);stopped=false;try{for(let i=0;i<1025;i++)fs.writeFileSync(p+'/i'+i,'')}catch(e){if(e.code!=='ENOSPC')throw e;stopped=true}if(!stopped)throw Error('inode bound not enforced');console.log('byte-and-inode-bounded')",
+        quotaDir,
+      );
+      assert.match(capacity, /byte-and-inode-bounded/);
+    } finally {
+      rmSync(quotaDir, { recursive: true, force: true });
+    }
+
     assert.throws(() =>
       probe(
         "const buffers=[];while(true){const b=Buffer.alloc(16*1024*1024,1);buffers.push(b)}",
@@ -461,21 +526,204 @@ test(
   },
 );
 
-test("built fixed worker consumes one bounded stdin frame and evaluates only QuickJS data", () => {
-  const raw = execFileSync(
-    process.execPath,
-    [
-      "--max-old-space-size=48",
-      "--disable-proto=throw",
-      ".runner-build/worker.mjs",
-    ],
+test("production rehearsal and simulation go through the scoped runner socket without web Docker access", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cw-control-"));
+  const socket = join(dir, "runner.sock");
+  const previous = process.env.ALLOW_LOCAL_RUNNER,
+    previousMode = process.env.NODE_ENV;
+  process.env.ALLOW_LOCAL_RUNNER = "true";
+  const hosting = new HostingProvider("live", socket);
+  const instance = await createApp({
+    dataPath: join(dir, "control.sqlite"),
+    fixture: true,
+    hosting,
+  });
+  const b = instance.store.create("local-owner", "Counter");
+  let calls = 0;
+  const broker = new Broker(
+    join(dir, "runner"),
     {
-      input: JSON.stringify({ source: starter()["bot.js"], event, state: {} }),
-      env: { PATH: "/usr/bin:/bin" },
-      encoding: "utf8",
-      timeout: 5000,
-      maxBuffer: 12000,
+      kind: "test-only",
+      image,
+      async execute(_a, e) {
+        calls++;
+        return {
+          actions: e.mentioned ? [{ type: "reply", text: "fixture" }] : [],
+        };
+      },
     },
+    [allowance("local-owner", b.id)],
   );
-  assert.equal(JSON.parse(raw).state.count, 1);
+  const server = await listenControl(broker, socket);
+  try {
+    process.env.NODE_ENV = "production";
+    await instance.service.test(b);
+    assert.equal(b.test?.passed, true);
+    assert.equal(calls, 3);
+    assert.deepEqual(await hosting.simulate(b, event), {
+      actions: [{ type: "reply", text: "fixture" }],
+    });
+    await assert.rejects(execute(starter(), event), /trusted runner rehearsal/);
+    await assert.rejects(hosting.test({ ...b, owner: "intruder" }), /rejected/);
+    assert.equal(broker.status(b.owner, b.id), null);
+  } finally {
+    if (previousMode === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousMode;
+    if (previous === undefined) delete process.env.ALLOW_LOCAL_RUNNER;
+    else process.env.ALLOW_LOCAL_RUNNER = previous;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await broker.close();
+    await instance.app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("deploy validates migrations on closed current-data copies before activation and retains old release on failure", async () => {
+  const f = fixture();
+  const make = async (files: ReturnType<typeof starter>): Promise<Version> => {
+    const tests = await testFiles(files);
+    assert.equal(tests.passed, true);
+    return {
+      id: randomUUID(),
+      createdAt: new Date().toISOString(),
+      files,
+      hash: digest(files),
+      artifact: tests.artifact,
+      tests,
+      runnerImage: image,
+    };
+  };
+  const fingerprint = (path: string) =>
+    Object.fromEntries(
+      readdirSync(path, { recursive: true, withFileTypes: true })
+        .filter((x) => x.isFile())
+        .map((x) => {
+          const p = join(x.parentPath, x.name);
+          return [
+            p.slice(path.length),
+            hashText(readFileSync(p).toString("base64")),
+          ];
+        }),
+    );
+  try {
+    const files = starter();
+    files["bot.js"] = files["bot.js"].replace(
+      "  if (!event.mentioned)",
+      "  if(event.text === 'seed duplicate'){storage.sql.exec('INSERT OR IGNORE INTO counter(id,count) VALUES(2,1)');return {actions:[]};}\n  if (!event.mentioned)",
+    );
+    const good = await make(files);
+    await f.broker.deploy("owner-a", bot, good);
+    await f.broker.dispatch("owner-a", bot, guild, event);
+    await f.broker.dispatch("owner-a", bot, guild, {
+      ...event,
+      id: "seed",
+      text: "seed duplicate",
+    });
+    const namespace = hashText(JSON.stringify(["owner-a", bot])),
+      path = join(f.dir, "tenants", namespace);
+    const before = fingerprint(path),
+      migrations = JSON.parse(files["migrations.json"]);
+    for (const sql of [
+      "CREATE UNIQUE INDEX unique_count ON counter(count)",
+      "ALTER TABLE counter ADD COLUMN required TEXT NOT NULL",
+    ]) {
+      // Both migrations pass on an empty database, but fail with actual populated
+      // data. The broker must reject before release or migration reservation writes.
+      const candidate = await make({
+        ...files,
+        "bot.js": sql.startsWith("ALTER")
+          ? files["bot.js"].replace(
+              "counter(id,count) VALUES(1,0)",
+              'counter(id,count,required) VALUES(1,0,"known")',
+            )
+          : files["bot.js"],
+        "migrations.json": JSON.stringify([
+          ...migrations,
+          { version: 2, statements: [sql] },
+        ]),
+      });
+      await assert.rejects(
+        f.broker.deploy("owner-a", bot, candidate),
+        /Migration validation on current data failed/,
+      );
+      assert.equal(f.broker.status("owner-a", bot)?.version, good.id);
+      assert.deepEqual(fingerprint(path), before);
+      assert.deepEqual(readdirSync(join(f.dir, "rehearsals")), []);
+      assert.equal(
+        (
+          f.broker.db.prepare("SELECT count(*) n FROM versions").get() as {
+            n: number;
+          }
+        ).n,
+        1,
+      );
+      assert.equal(
+        (
+          f.broker.db.prepare("SELECT count(*) n FROM migrations").get() as {
+            n: number;
+          }
+        ).n,
+        1,
+      );
+    }
+    assert.match(
+      (
+        await f.broker.dispatch("owner-a", bot, guild, {
+          ...event,
+          id: "still-old",
+        })
+      ).actions[0].text,
+      /#2/,
+    );
+    const upgraded = await make({
+      ...files,
+      "migrations.json": JSON.stringify([
+        ...migrations,
+        {
+          version: 2,
+          statements: ["ALTER TABLE counter ADD COLUMN label TEXT"],
+        },
+      ]),
+    });
+    const beforeSuccess = fingerprint(path);
+    await f.broker.deploy("owner-a", bot, upgraded);
+    assert.deepEqual(fingerprint(path), beforeSuccess);
+    assert.deepEqual(readdirSync(join(f.dir, "rehearsals")), []);
+    const check = f.broker.db
+      .prepare(
+        "SELECT artifact,migrations,snapshot FROM migration_checks WHERE version=?",
+      )
+      .get(upgraded.id) as {
+      artifact: string;
+      migrations: string;
+      snapshot: string;
+    };
+    assert.equal(check.artifact, upgraded.artifact!.hash);
+    assert.deepEqual(
+      JSON.parse(check.migrations),
+      upgraded.artifact!.migrations,
+    );
+    assert.match(check.snapshot, /^[a-f0-9]{64}$/);
+    assert.match(
+      (
+        await f.broker.dispatch("owner-a", bot, guild, {
+          ...event,
+          id: "upgraded",
+        })
+      ).actions[0].text,
+      /#3/,
+    );
+    await f.broker.deploy("owner-a", bot, good);
+    assert.match(
+      (
+        await f.broker.dispatch("owner-a", bot, guild, {
+          ...event,
+          id: "rolled-back",
+        })
+      ).actions[0].text,
+      /#4/,
+    );
+  } finally {
+    await f.close();
+  }
 });

@@ -1,9 +1,14 @@
+FROM --platform=linux/amd64 node:22.21.1-bookworm-slim@sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c AS bridge
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+COPY runner/workerd/bridge.c ./
+RUN cc -O2 -Wall -Wextra -Werror bridge.c -o bridge
 FROM --platform=linux/amd64 node:22.21.1-bookworm-slim@sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --ignore-scripts --omit=dev && npm cache clean --force
-# tsx is a development dependency: build the fixed trusted worker into plain JS
-# outside this image using deploy/build-worker.sh. No generated source is copied.
-COPY .runner-build/ ./
+RUN npm ci --ignore-scripts --omit=dev && cp node_modules/@cloudflare/workerd-linux-64/bin/workerd /app/workerd && /app/workerd --version | grep -x 'workerd 2026-10-06' && rm -rf node_modules package.json package-lock.json
+COPY --from=bridge /build/bridge /app/bridge
+COPY runner/workerd/entry.mjs runner/workerd/safe.mjs runner/workerd/capability.mjs runner/workerd/worker.capnp /app/assets/
+LABEL camel-bots.runtime-contract="native-do-v2"
 USER 65534:65534
-ENTRYPOINT ["node", "--max-old-space-size=48", "--disable-proto=throw", "worker.mjs"]
+ENTRYPOINT ["/app/bridge"]

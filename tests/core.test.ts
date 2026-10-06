@@ -1,15 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { starter, validateFiles, digest } from "../server/domain.ts";
 import { execute, testFiles } from "../server/sandbox.ts";
+import { compileFiles, hashText } from "../server/engine.ts";
 import { BotState } from "../runner/state.ts";
 import { createApp } from "../server/app.ts";
 import { machineConfig, FlyProvider } from "../server/fly.ts";
 const event = {
+  version: 1 as const,
+  kind: "discord.message" as const,
+  guildId: "1556799757756661770",
   id: "event1",
   channelId: "general",
   author: "Miguel",
@@ -18,21 +22,21 @@ const event = {
 };
 test("counter persists, duplicates do not increment, conflicting receipt rejects, restart recovers", async () => {
   const dir = mkdtempSync(join(tmpdir(), "bots-"));
+  mkdirSync(join(dir, "native"), { mode: 0o700 });
+  const artifact = await compileFiles(starter());
+  const run = (a: typeof artifact, e: typeof event) =>
+    execute(a, e, join(dir, "native"), hashText("core"));
   let state = new BotState(join(dir, "bot.sqlite"));
-  await state.event(starter()["bot.js"], event);
-  assert.equal((await state.event(starter()["bot.js"], event)).duplicate, true);
+  await state.event(artifact, event, run);
+  assert.equal((await state.event(artifact, event, run)).duplicate, true);
   await assert.rejects(
-    state.event(starter()["bot.js"], { ...event, text: "conflict" }),
+    state.event(artifact, { ...event, text: "conflict" }, run),
     /conflict/,
   );
   state.close();
   state = new BotState(join(dir, "bot.sqlite"));
-  await state.event(starter()["bot.js"], { ...event, id: "event2" });
-  assert.equal(
-    JSON.parse((state.db.prepare("SELECT json FROM state").get() as any).json)
-      .count,
-    2,
-  );
+  const result = await state.event(artifact, { ...event, id: "event2" }, run);
+  assert.match(result.actions[0].text, /#2/);
   assert.equal(
     (state.db.prepare("SELECT count(*) n FROM outbox").get() as any).n,
     2,
@@ -48,9 +52,17 @@ test("sandbox rejects loops, process access, oversized state, forged cross-chann
     "function handle(){return {state:{},actions:[{type:'reply',text:'x',channelId:'other'}]}}",
     "function handle(){return {state:{},actions:Array(3).fill({type:'reply',text:'x'})}}",
   ]) {
-    await assert.rejects(execute(source, event));
+    await assert.rejects(
+      execute(
+        {
+          ...starter(),
+          "bot.js": source.replace("function handle", "export function handle"),
+        },
+        event,
+      ),
+    );
   }
-  assert.equal((await execute(starter()["bot.js"], event)).state.count, 1);
+  assert.match((await execute(starter(), event)).actions[0].text, /#1/);
 });
 test("source validation denies traversal, dependency files, invalid manifest and embedded secrets", () => {
   for (const files of [
@@ -412,22 +424,34 @@ test("uncertain live deployment is persisted and cannot blindly create again aft
     rmSync(dir, { recursive: true });
   }
 });
-test("QuickJS memory exhaustion and global mutations stay inside an event context", async () => {
+test("workerd deadlines and globals are isolated across invocations", async () => {
   await assert.rejects(
     execute(
-      'function handle(){ const a=[]; while(true) a.push(new Array(10000).fill("x")); }',
+      {
+        ...starter(),
+        "bot.js":
+          'export function handle(){ const a=[]; while(true) a.push(new Array(10000).fill("x")); }',
+      },
       event,
     ),
   );
   await execute(
-    "function handle(){ globalThis.privateState=42; return {state:{},actions:[]}; }",
+    {
+      ...starter(),
+      "bot.js":
+        "export function handle(){globalThis.privateState=42;return {actions:[]}}",
+    },
     event,
   );
   const result = await execute(
-    "function handle(){ return {state:{leaked:typeof privateState},actions:[]}; }",
+    {
+      ...starter(),
+      "bot.js":
+        "export function handle(){return {actions:[{type:'reply',text:typeof privateState}]}}",
+    },
     event,
   );
-  assert.equal(result.state.leaked, "undefined");
+  assert.equal(result.actions[0].text, "undefined");
 });
 test("Fly log reader uses the official fixed cmd contract and validates bounded output", async () => {
   const old = process.env.ALLOW_LIVE_FLY;

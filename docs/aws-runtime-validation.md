@@ -1,0 +1,33 @@
+# AWS validation completed — 2026-10-06
+
+Historical checkpoint. Later bounded live Discord verification and cleanup, current public-pilot implementation and remaining gates are recorded in [latest runtime checkpoint](latest-runtime-checkpoint.md).
+
+The final original-repository Mac check passed 90 tests, one Linux-only test skipped, one Chromium product test passed, formatting, TypeScript and Vite. The separately approved AWS retry passed the full native Linux verifier: 90 tests passed, zero failed, one Mac-only component skipped, and the Linux browser test explicitly skipped. Real workerd ran inside pinned runsc; these are actual container results. Full logs, source manifests, measurements and teardown are in [retry evidence](evidence/aws-validation-retry.json).
+
+## Host, pins and cleanup
+
+The direct user retry was accepted by ordinary automatic review in this execution thread. No manual override or alternate execution path was used. Exactly one replacement private c6a.large and encrypted 16 GiB gp3 root disk ran at a time, using the previously verified existing profile, zero-ingress group, private subnet and NAT. No public IP/keypair, new IAM/network/bucket resources or credentials were created. IMDSv2/hop limit 1, DeleteOnTermination and terminate-on-shutdown were verified. Guest absolute expiry and independent local cleanup were armed before installation.
+
+Instance i-0ceb8d559e3d6672f launched at 8:27 a.m. Central (13:27:32 UTC). Both cleanup targets stayed at 10:12 a.m. Central (15:12:32 UTC), before the 10:27 a.m. hard limit. Early cleanup confirmed termination and root volume vol-0e1bfe6e48d4b297c absent at 9:21 a.m. Central (14:21:48 UTC), after about 54 minutes. A separate read confirmed terminated state, exact task tag and InvalidVolume.NotFound at 14:22:46 UTC. Shared resources were preserved. The agreed ceiling was two hours and US$1; transfer quotas bounded downloads/egress and compute pricing was rechecked. This is not a billing receipt.
+
+Official Node v22.21.1, Docker 29.8.2/containerd v2.3.6, gVisor release-20260928.0 with matching sidecars, workerd 1.20261006.1 / binary 2026-10-06 and compatibility date 2026-10-01 were verified. Docker used signed official Ubuntu packages, Node its published SHA-256, and the exact official gVisor archive both its pinned and published SHA-512 over HTTPS. The latter is checksum verification, not an independent signature. The final native-do-v2 image was sha256:7f5a12ce15c501c33305a34c29269bc92e52cbd1f76a80cf4ed312e1a21f85e0. No runc or unrestricted-host fallback was used.
+
+## Failures found and repaired
+
+The first Linux suite passed 88 tests but two fixtures had not created their private native data directories. The fixtures now provision them explicitly; the pre-write filesystem gate was preserved. Retained first-run logs show these failures.
+
+The next suite passed 89 tests but the added physical /tmp inode probe failed. runsc reported roughly 485,000 inodes and created 1,025 files despite Docker's nr_inodes=1024 request. Requested flags therefore did not establish enforcement. The runtime now creates a private transient subtree on the verified kernel-bounded tenant filesystem and mounts it at /tmp. It shares the <=8 MiB / <=1,024-inode backing limit with data and is removed only after verified container termination. The corrected full suite physically exhausted /tmp inodes and /data aggregate bytes/inodes with ENOSPC. The disposable test filesystem was an 8 MiB ext4 loop image inside the root disk, reporting 3,915,776 usable-capacity bytes and 1,024 total inodes; no extra volume was created.
+
+The final suite also passed host/secret-path denial, read-only root, network/IMDS isolation, retained Docker OOMKilled evidence at 128 MiB/no swap, deadline/output checks, native DO container/process restart, source redeploy/code rollback, versioned migrations on current-data copies, rejection preserving prior release/data, tenant/action/authentication boundaries, source lifecycle and synthetic discord.js gateway-to-native-Worker routing. The Mac-only direct retained-reference component remains skipped on Linux; broader asynchronous revocation and tampering regressions passed real gVisor. Linux Chromium was not installed.
+
+## Measurements and remaining gates
+
+An independent three-second CPU probe retained exact 0.5-CPU configuration and observed 31 throttled cgroup periods. The corrected sampler identified Sentry by Docker State.Pid and included runsc/shim descendants, Gofer/helpers and guest contexts. It observed aggregate distinct-PID RSS of 420,008 KiB (about 410 MiB) for the combined trusted Node control/broker/synthetic gateway plus runtime tree. Docker/containerd baseline was reported separately. RSS counts shared pages repeatedly, can miss short peaks, and is neither PSS nor complete charged-memory accounting. Independent guest bridge/workerd attribution, separate production service memory and multi-tenant capacity remain unmeasured.
+
+Five sequential event invocations took 509–597 ms, median 562 ms, including Docker/runsc startup, workerd execution and verified cleanup. They do not isolate pure workerd boot time. All three application service units passed systemd-analyze verify; the actual guest expiry timer was active and root-owned. Production units were not activated and credential/UID/socket/TLS separation under systemd still needs verification.
+
+Native localDisk remains experimental, single-owner local persistence without Cloudflare-managed replication/failover. Host reboot, stopped-volume backup/restore, stale-lock/uncertain-operation procedures, source retention and multi-host ownership remain deployment gates. No customer secret file was read, live integrated camelRun authoring/inference or real S3 bucket call ran, or Discord message was posted. Live heartbeat/resume/REST verification needs a separately approved exact scope.
+
+The earlier overnight attempt stopped during installation and was cleaned up; [historical evidence](evidence/aws-validation.json) remains unchanged. Its automatic-review rejection does not describe this successful directly authorized retry. The [repeatable verifier](../deploy/linux-gvisor.sh) and [operator handoff](user-run-linux-validation.md) remain available for an independently approved future host; this report authorizes no new launch.
+
+References: [Docker installation](https://docs.docker.com/engine/install/ubuntu/), [gVisor installation](https://gvisor.dev/docs/user_guide/install/), [workerd configuration](https://github.com/cloudflare/workerd/blob/main/src/workerd/server/workerd.capnp), [workerd security warning](https://github.com/cloudflare/workerd/blob/main/README.md#warning-workerd-is-not-a-hardened-sandbox).

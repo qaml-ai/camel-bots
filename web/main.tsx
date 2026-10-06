@@ -7,9 +7,18 @@ type Session = {
   builder: string;
   hosting: string;
   authMode: string;
+  sourceWorkspace: string;
+  connectorChoice: string;
+  gatewayApplicationId?: string;
+  enrollment?: boolean;
 };
 function App() {
   const [session, setSession] = useState<Session | null>(null),
+    [auth, setAuth] = useState<{
+      mode: string;
+      publicAccess: boolean;
+      builder: string;
+    } | null>(null),
     [bots, setBots] = useState<Bot[]>([]),
     [bot, setBot] = useState<Bot | null>(null),
     [tab, setTab] = useState("playground"),
@@ -23,6 +32,7 @@ function App() {
     [code, setCode] = useState(""),
     [logs, setLogs] = useState<any[]>([]),
     [setup, setSetup] = useState(false),
+    [channelUrl, setChannelUrl] = useState(""),
     [name, setName] = useState("Mochi"),
     [rollback, setRollback] = useState<string | null>(null);
   async function api(path: string, body?: unknown, key?: string) {
@@ -60,10 +70,27 @@ function App() {
     if (bot) setBot(list.find((b: Bot) => b.id === bot.id) || null);
   }
   useEffect(() => {
+    api("auth/config")
+      .then(setAuth)
+      .catch(() =>
+        setError("Sign-in configuration unavailable. Refresh to retry."),
+      );
     api("session")
       .then(async (s) => {
         setSession(s);
-        setBots(await api("bots"));
+        const list = await api("bots");
+        setBots(list);
+        const connected = new URLSearchParams(window.location.search).get(
+          "connected",
+        );
+        if (connected) {
+          const selected = list.find((b: Bot) => b.id === connected);
+          if (selected) {
+            setBot(selected);
+            setSetup(true);
+          }
+          history.replaceState(null, "", "/");
+        }
       })
       .catch(() => {});
   }, []);
@@ -100,33 +127,58 @@ function App() {
           Your Discord bot.
         </h1>
         <p>Describe what it does. Try it out. Give it a home.</p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run("Signing in", async () => {
-              await api("login", { password });
-              setSession(await api("session"));
-              setBots(await api("bots"));
-            });
-          }}
-        >
-          <label>
-            Owner password <small>Leave blank for this local preview</small>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-            />
-          </label>
-          <button disabled={!!busy}>Open workspace →</button>
-        </form>
+        {["oidc", "discord"].includes(auth?.mode || "") ? (
+          <button
+            disabled={!!busy}
+            onClick={() =>
+              void run("Signing in", async () => {
+                const { url } = await api("auth/start", {});
+                window.location.assign(url);
+              })
+            }
+          >
+            {auth?.mode === "discord"
+              ? "Continue with Discord →"
+              : "Sign in or create an account →"}
+          </button>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run("Signing in", async () => {
+                await api("login", { password });
+                setSession(await api("session"));
+                setBots(await api("bots"));
+              });
+            }}
+          >
+            <label>
+              Owner password{" "}
+              {auth?.mode === "local" && (
+                <small>Leave blank for this local preview</small>
+              )}
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+              />
+            </label>
+            <button disabled={!!busy || !auth}>Open workspace →</button>
+          </form>
+        )}
         {error && (
           <div role="alert" className="error">
             {error}
           </div>
         )}
-        <small>Private local preview · no paid resources provisioned</small>
+        <small>
+          {auth?.publicAccess
+            ? auth.builder === "camelrun"
+              ? "Sign in to build your own Discord bot"
+              : "Public staging · sign in to create your own bots · fixture builder"
+            : "Private local preview · no paid resources provisioned"}
+        </small>
       </div>
     );
   return (
@@ -173,7 +225,7 @@ function App() {
         <div className="aside-bottom">
           <div className="avatar">M</div>
           <span>
-            Owner workspace
+            Your workspace
             <small>
               {session.authMode === "local"
                 ? "Local development"
@@ -319,24 +371,83 @@ function App() {
               <section className="setup">
                 <h3>Give {bot.name} a Discord identity</h3>
                 <p>
-                  The connector choice is pending: a bot you own or a managed
-                  Camel identity. No token is collected in chat or browser
-                  storage.
+                  {session.connectorChoice === "platform-managed"
+                    ? "The platform manages the Discord connection. Connect a channel in a server you administer, then publish your bot. Your bot never receives the connection token."
+                    : "The connector choice is pending: a bot you own or a managed Camel identity. No token is collected in chat or browser storage."}
                 </p>
-                <ol>
-                  <li>
-                    Create or select an application in the Discord developer
-                    portal.
-                  </li>
-                  <li>
-                    Authorize one server with only View Channel and Send
-                    Messages permissions.
-                  </li>
-                  <li>
-                    An operator adds the token privately in the trusted gateway
-                    after approval.
-                  </li>
-                </ol>
+                {session.enrollment ? (
+                  <>
+                    {bot.connector.secretReady ? (
+                      <p role="status">
+                        Connected to your Discord channel. This bot keeps its
+                        server, channel and saved data across releases.
+                      </p>
+                    ) : (
+                      <p>
+                        You need Manage Server or Administrator permission.
+                        Discord will ask you to let the platform bot view and
+                        send messages.
+                      </p>
+                    )}
+                    {!bot.connector.secretReady && (
+                      <label>
+                        Discord channel link
+                        <input
+                          value={channelUrl}
+                          placeholder="https://discord.com/channels/…/…"
+                          onChange={(e) => setChannelUrl(e.target.value)}
+                        />
+                      </label>
+                    )}
+                    {!bot.connector.secretReady && (
+                      <button
+                        disabled={!!busy || !channelUrl.trim()}
+                        onClick={() =>
+                          void run("Connecting Discord", async () => {
+                            const result = await action("connect-discord", {
+                              channelUrl,
+                            });
+                            window.location.assign(result.url);
+                          })
+                        }
+                      >
+                        Connect Discord server →
+                      </button>
+                    )}
+                    <button
+                      className="secondary"
+                      disabled={!!busy}
+                      onClick={() =>
+                        void run("Checking connection", async () => {
+                          const connected = await api(
+                            "bots/" + bot.id + "/discord",
+                          );
+                          setBot(connected);
+                          setBots(await api("bots"));
+                        })
+                      }
+                    >
+                      Check connection
+                    </button>
+                  </>
+                ) : (
+                  <ol>
+                    <li>
+                      {session.connectorChoice === "platform-managed"
+                        ? "Authorize the platform bot in a Discord server you administer."
+                        : "Create or select an application in the Discord developer portal."}
+                    </li>
+                    <li>
+                      Authorize one server with only View Channel and Send
+                      Messages permissions.
+                    </li>
+                    <li>
+                      {session.connectorChoice === "platform-managed"
+                        ? "Provide your bot project and target channel to the operator for verified enrollment. The platform already owns the connection token."
+                        : "An operator adds the token privately in the trusted gateway after approval."}
+                    </li>
+                  </ol>
+                )}
                 <p className="footnote">
                   Mentions work with Guilds + GuildMessages intents. General
                   message content and arbitrary dependencies are outside this
@@ -467,9 +578,7 @@ function App() {
                               {preview.actions[0]?.text ||
                                 "No reply for this event."}
                             </p>
-                            <small>
-                              State: {JSON.stringify(preview.state)}
-                            </small>
+                            <small>Disposable native SQLite rehearsal</small>
                           </div>
                         </div>
                       )}
@@ -481,6 +590,10 @@ function App() {
                         void run("Simulating", async () =>
                           setPreview(
                             await action("simulate", {
+                              version: 1,
+                              kind: "discord.message",
+                              guildId:
+                                bot.connector.guildId || "1556799757756661770",
                               id: crypto.randomUUID(),
                               channelId: "general",
                               author: "Miguel",
@@ -526,13 +639,49 @@ function App() {
                       </div>
                     )}
                     <div className="limits">
-                      150 ms / event · 16 MB sandbox · 8 KB state · 2 replies /
-                      event
+                      150 ms / event · 128 MB container · native SQLite · 2
+                      replies / event
                     </div>
                   </div>
                 ) : tab === "source" ? (
                   <div className="tab-content source">
-                    <p>Persistent source. Each release freezes a copy.</p>
+                    <p>
+                      {bot.workspace
+                        ? "Source workspace. Releases freeze a private package."
+                        : "Persistent source. Each release freezes a copy."}
+                    </p>
+                    {!bot.workspace &&
+                      session.sourceWorkspace !== "disabled" && (
+                        <>
+                          <button
+                            className="secondary"
+                            disabled={!!busy}
+                            onClick={() =>
+                              void run("Copying source", async () => {
+                                await action("source-workspace", {
+                                  acknowledgeSourceCopy: true,
+                                });
+                              })
+                            }
+                          >
+                            Use source workspace
+                          </button>
+                          <p className="footnote">
+                            Copy these files into a source workspace. Existing
+                            releases and bot data stay available.{" "}
+                            {session.sourceWorkspace === "local"
+                              ? "This preview uses a local synthetic volume."
+                              : "Creates a private camelRun source volume."}
+                          </p>
+                        </>
+                      )}
+                    {bot.workspace && (
+                      <p className="footnote">
+                        {bot.workspace.status === "ready"
+                          ? `${bot.sourceRelease?.fileCount || 0} files in the last immutable package`
+                          : "Source migration needs operator reconciliation."}
+                      </p>
+                    )}
                     <div className="file-tabs">
                       {Object.keys(bot.files).map((f) => (
                         <button
@@ -554,17 +703,25 @@ function App() {
                       disabled={!!busy || code === bot.files[file]}
                       onClick={() =>
                         void run("Saving", async () => {
-                          await action("files", {
-                            files: { ...bot.files, [file]: code },
-                          });
+                          if (bot.workspace)
+                            await action("source-file", {
+                              path: file,
+                              text: code,
+                              version: bot.sourceVersions?.[file] || 0,
+                            });
+                          else
+                            await action("files", {
+                              files: { ...bot.files, [file]: code },
+                            });
                         })
                       }
                     >
                       Save source
                     </button>
                     <p className="footnote">
-                      Plain JavaScript in QuickJS. No imports, Node APIs,
-                      network, or dependency installation.
+                      Worker JavaScript/TypeScript in pinned workerd inside
+                      gVisor. Static relative project imports are supported. No
+                      Node APIs, network, or dependency installation.
                     </p>
                   </div>
                 ) : (
@@ -572,8 +729,9 @@ function App() {
                     <div className="eyebrow">SHIP WITH A SAFETY NET</div>
                     <h3>A home for every version.</h3>
                     <p>
-                      Each bot has private SQLite state and a bounded event
-                      sandbox. Code rollback keeps the current database.
+                      Each bot has private native Durable Object SQLite and a
+                      bounded event sandbox. Code rollback keeps the current
+                      database.
                     </p>
                     <div className="hosting-card">
                       <span>✳</span>
@@ -594,7 +752,12 @@ function App() {
                     </div>
                     <button
                       className="full"
-                      disabled={!!busy || !bot.test?.passed}
+                      disabled={
+                        !!busy ||
+                        !bot.test?.passed ||
+                        (Boolean(session.enrollment) &&
+                          !bot.connector.secretReady)
+                      }
                       onClick={() =>
                         void run("Publishing", async () => {
                           await action("publish");
@@ -606,6 +769,14 @@ function App() {
                         : "Publish to runner"}{" "}
                       ↗
                     </button>
+                    {session.enrollment && !bot.connector.secretReady && (
+                      <button
+                        className="secondary"
+                        onClick={() => setSetup(true)}
+                      >
+                        Connect Discord before publishing
+                      </button>
+                    )}
                     {bot.deploymentAttempt && (
                       <button
                         disabled={!!busy}
