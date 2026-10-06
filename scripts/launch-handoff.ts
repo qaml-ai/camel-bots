@@ -8,6 +8,10 @@ import {
 import { verifyLaunchInfrastructure } from "./verify-launch-infrastructure.ts";
 import { verifyHost, metadata } from "./verify-preview-host.ts";
 import { cli, privateFile, type Cli } from "./secure-aws-handoff.ts";
+export type LaunchParameterReader = (
+  approval: LaunchApproval,
+  name: string,
+) => Promise<unknown>;
 export function launchParameter(a: LaunchApproval, name: string) {
   if (
     ![...launchCredentials("web"), ...launchCredentials("runner")].includes(
@@ -17,7 +21,19 @@ export function launchParameter(a: LaunchApproval, name: string) {
     throw Error("Unapproved launch credential");
   return `/camel-bots-production/${a.host.previewId}/${name}`;
 }
-export function launchReadPolicy(a: LaunchApproval, name: string) {
+export function launchReadPolicy(
+  a: LaunchApproval,
+  name: string,
+  expiresAt?: string,
+  now = Date.now(),
+) {
+  const deadline = expiresAt ?? new Date(now + 20 * 60 * 1000).toISOString();
+  if (
+    !Number.isFinite(Date.parse(deadline)) ||
+    Date.parse(deadline) <= now ||
+    Date.parse(deadline) - now > 20 * 60 * 1000
+  )
+    throw Error("Selected credential grant must expire within twenty minutes");
   return {
     Version: "2012-10-17",
     Statement: [
@@ -25,6 +41,7 @@ export function launchReadPolicy(a: LaunchApproval, name: string) {
         Effect: "Allow",
         Action: ["ssm:GetParameter"],
         Resource: `arn:aws:ssm:${a.host.region}:${a.host.account}:parameter${launchParameter(a, name)}`,
+        Condition: { DateLessThan: { "aws:CurrentTime": deadline } },
       },
     ],
   };
@@ -69,6 +86,7 @@ export async function receiveLaunchCredential(
   name: string,
   destination: string,
   invoke: Cli = cli,
+  readParameter?: LaunchParameterReader,
 ) {
   try {
     const a = currentLaunchApproval(raw),
@@ -78,19 +96,23 @@ export async function receiveLaunchCredential(
     const dir = lstatSync("/etc/camel-bots");
     if (!dir.isDirectory() || dir.uid !== 0 || (dir.mode & 0o022) !== 0)
       throw Error();
-    const result = JSON.parse(
-        invoke([
-          "ssm",
-          "get-parameter",
-          "--region",
-          a.host.region,
-          "--name",
-          parameter,
-          "--with-decryption",
-          "--output",
-          "json",
-        ]),
-      ),
+    const result = (
+        readParameter
+          ? await readParameter(a, name)
+          : JSON.parse(
+              invoke([
+                "ssm",
+                "get-parameter",
+                "--region",
+                a.host.region,
+                "--name",
+                parameter,
+                "--with-decryption",
+                "--output",
+                "json",
+              ]),
+            )
+      ) as { Parameter?: { Name?: string; Type?: string; Value?: unknown } },
       p = result.Parameter;
     if (
       p?.Name !== parameter ||
