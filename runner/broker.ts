@@ -31,6 +31,12 @@ import {
 import { compileFiles, verifyArtifact } from "../server/engine.ts";
 import { checkStorage, requireBoundedFilesystem } from "./storage.ts";
 import { testFiles } from "../server/sandbox.ts";
+import { DiscordRouting } from "./discord-routing.ts";
+import {
+  CapabilityEvent,
+  CommandManifest,
+  type ProjectScope,
+} from "../server/discord-capabilities.ts";
 export const Allowance = z
   .object({
     owner: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
@@ -68,6 +74,42 @@ const scope = (owner: string, bot: string) =>
     .digest("hex");
 type Release = { version: Version; deployment: NonNullable<Bot["deployment"]> };
 export class Broker {
+  private discordRouting?: DiscordRouting;
+  setDiscordRouting(routing: DiscordRouting) {
+    if (routing.db !== this.db)
+      throw Error("Capability registry must share trusted broker persistence");
+    if (this.discordRouting && this.discordRouting !== routing)
+      throw Error("Capability registry already attached");
+    this.discordRouting = routing;
+  }
+  capabilityProjectActive(scope: ProjectScope) {
+    const a = this.allowances.find(
+      (a) => a.owner === scope.ownerId && a.bot === scope.projectId,
+    );
+    return (
+      !!a &&
+      !this.closed &&
+      !this.isArchived(scope.ownerId, scope.projectId) &&
+      !allowanceExpired(a)
+    );
+  }
+  capabilityRelease(scope: ProjectScope) {
+    if (
+      !this.capabilityProjectActive(scope) ||
+      this.status(scope.ownerId, scope.projectId)?.state !== "started"
+    )
+      return null;
+    const version = this.release(scope.ownerId, scope.projectId)!.version;
+    return {
+      hash: version.hash,
+      manifest: CommandManifest.parse(
+        JSON.parse(version.files["bot.json"]).commands ?? {
+          version: 1,
+          commands: [],
+        },
+      ),
+    };
+  }
   readonly db: DatabaseSync;
   private states = new Map<string, BotState>();
   private queues = new Map<string, { tail: Promise<unknown>; count: number }>();
@@ -756,6 +798,53 @@ export class Broker {
       }
     });
   }
+  // Trusted Gateway only; no control-socket or web request dispatch endpoint.
+  // v2 receipts are durable; effects are owned exclusively by DiscordActions.
+  dispatchCapability(scopeInput: ProjectScope, input: unknown) {
+    const scopeInputCopy = {
+        ownerId: scopeInput.ownerId,
+        projectId: scopeInput.projectId,
+      },
+      event = CapabilityEvent.parse(input);
+    if (!this.discordRouting) throw Error("Capability routing not configured");
+    const routing = this.discordRouting;
+    return this.enqueue(
+      scopeInputCopy.ownerId,
+      scopeInputCopy.projectId,
+      async () => {
+        routing.assertEvent(scopeInputCopy, event);
+        const release = this.capabilityRelease(scopeInputCopy);
+        if (!release || release.hash !== event.releaseHash)
+          throw Error("Capability release denied");
+        const r = this.release(
+          scopeInputCopy.ownerId,
+          scopeInputCopy.projectId,
+        )!;
+        const result = await this.state(
+          scopeInputCopy.ownerId,
+          scopeInputCopy.projectId,
+        ).event(
+          verifyArtifact(r.version.artifact),
+          event,
+          async (artifact, ev) => {
+            const key = scope(scopeInputCopy.ownerId, scopeInputCopy.projectId),
+              directory = this.tenantDirectory(
+                scopeInputCopy.ownerId,
+                scopeInputCopy.projectId,
+              );
+            mkdirSync(directory, { recursive: true, mode: 0o700 });
+            for (const m of artifact.migrations)
+              this.db
+                .prepare("INSERT OR IGNORE INTO migrations VALUES(?,?,?)")
+                .run(key, m.version, m.hash);
+            return this.executor.execute(artifact, ev, directory, key);
+          },
+        );
+        routing.assertEvent(scopeInputCopy, event);
+        return { actions: result.actions };
+      },
+    );
+  }
   // Trusted gateway only: the web socket has no dispatch or delivery endpoint.
   assertGatewayRelease(owner: string, bot: string, sourceHash: string) {
     if (
@@ -888,6 +977,7 @@ export class Broker {
       .parse(owner);
     z.string().uuid().parse(bot);
     const key = scope(owner, bot);
+    this.discordRouting?.fenceProject({ ownerId: owner, projectId: bot });
     // Fence before waiting on any current event, rehearsal, migration or reply.
     this.db
       .prepare("INSERT OR IGNORE INTO bot_tombstones VALUES(?,?,?,?)")

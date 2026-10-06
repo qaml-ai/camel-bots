@@ -94,7 +94,7 @@ export function storageCapability(native) {
     },
   };
 }
-export function proposalText(value) {
+export function proposalText(value, version = 1) {
   function field(object, key) {
     const d = s.descriptor(object, key);
     if (!d || !s.hasOwn(d, "value"))
@@ -116,6 +116,102 @@ export function proposalText(value) {
       if (!s.hasOwn(object, expected[i]))
         throw new s.ErrorClass("Invalid proposal fields");
   }
+  function optionalShape(object, required, optional) {
+    if (
+      !object ||
+      typeof object !== "object" ||
+      (s.prototype(object) !== s.objectPrototype &&
+        s.prototype(object) !== null)
+    )
+      throw new s.ErrorClass("Plain record required");
+    const keys = s.ownKeys(object);
+    for (const key of keys) {
+      let allowed = false;
+      for (const item of required) if (key === item) allowed = true;
+      for (const item of optional) if (key === item) allowed = true;
+      if (!allowed) throw new s.ErrorClass("Invalid response field");
+      field(object, key);
+    }
+    for (const key of required) field(object, key);
+  }
+  function textField(object, key, max) {
+    const value = field(object, key);
+    if (typeof value !== "string" || !value.length || value.length > max)
+      throw new s.ErrorClass("Invalid response text");
+    return value;
+  }
+  function array(value, max) {
+    if (
+      !s.isArray(value) ||
+      s.prototype(value) !== s.arrayPrototype ||
+      !value.length ||
+      value.length > max ||
+      s.credentialLike(value)
+    )
+      throw new s.ErrorClass("Invalid response array");
+    const keys = s.ownKeys(value);
+    if (keys.length !== value.length + 1)
+      throw new s.ErrorClass("Invalid array fields");
+    for (let i = 0; i < value.length; i++) field(value, `${i}`);
+  }
+  function response(value) {
+    optionalShape(value, [], ["text", "embeds"]);
+    const clean = record();
+    if (s.hasOwn(value, "text")) clean.text = textField(value, "text", 1900);
+    if (s.hasOwn(value, "embeds")) {
+      const embeds = field(value, "embeds");
+      array(embeds, 2);
+      const output = [];
+      for (let i = 0; i < embeds.length; i++) {
+        const embed = field(embeds, `${i}`);
+        optionalShape(embed, [], ["title", "description", "color", "fields"]);
+        const item = record();
+        if (s.hasOwn(embed, "title"))
+          item.title = textField(embed, "title", 256);
+        if (s.hasOwn(embed, "description"))
+          item.description = textField(embed, "description", 2000);
+        if (s.hasOwn(embed, "color")) {
+          const color = field(embed, "color");
+          if (
+            typeof color !== "number" ||
+            color % 1 !== 0 ||
+            color < 0 ||
+            color > 16777215
+          )
+            throw new s.ErrorClass("Invalid embed color");
+          item.color = color;
+        }
+        if (s.hasOwn(embed, "fields")) {
+          const fields = field(embed, "fields");
+          array(fields, 5);
+          const list = [];
+          for (let j = 0; j < fields.length; j++) {
+            const f = field(fields, `${j}`);
+            optionalShape(f, ["name", "value"], ["inline"]);
+            const o = record();
+            o.name = textField(f, "name", 100);
+            o.value = textField(f, "value", 500);
+            if (s.hasOwn(f, "inline")) {
+              const v = field(f, "inline");
+              if (typeof v !== "boolean")
+                throw new s.ErrorClass("Invalid inline flag");
+              o.inline = v;
+            }
+            list[j] = s.freeze(o);
+          }
+          item.fields = s.freeze(list);
+        }
+        if (!item.title && !item.description && !item.fields)
+          throw new s.ErrorClass("Empty embed");
+        output[i] = s.freeze(item);
+      }
+      clean.embeds = s.freeze(output);
+    }
+    if (!clean.text && !clean.embeds) throw new s.ErrorClass("Empty response");
+    if (s.encode(s.stringify(clean)).length > 6000)
+      throw new s.ErrorClass("Response limit");
+    return s.freeze(clean);
+  }
   shape(value, ["actions"]);
   const actions = field(value, "actions");
   if (
@@ -127,6 +223,17 @@ export function proposalText(value) {
   const clean = [];
   for (let i = 0; i < actions.length; i++) {
     const action = field(actions, `${i}`);
+    if (version === 2) {
+      shape(action, ["type", "response"]);
+      const type = field(action, "type");
+      if (type !== "reply" && type !== "followup")
+        throw new s.ErrorClass("Invalid action");
+      clean[i] = frozen({
+        type,
+        response: response(field(action, "response")),
+      });
+      continue;
+    }
     shape(action, ["type", "text"]);
     const type = field(action, "type"),
       text = field(action, "text");
