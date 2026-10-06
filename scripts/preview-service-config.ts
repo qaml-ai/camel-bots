@@ -13,12 +13,19 @@ export function validateServiceConfig(
   const expected = {
     NODE_ENV: "production",
     APP_AUDIENCE: "public",
-    AUTH_MODE: "oidc",
+    AUTH_MODE: a.authProvider,
     COOKIE_SECURE: "true",
     PUBLIC_ORIGIN: a.publicOrigin,
-    OIDC_ISSUER: a.oidc.issuer,
-    OIDC_CLIENT_ID: a.oidc.clientId,
-    OIDC_SYSTEMD_CREDENTIAL: String(a.oidc.clientSecretRequired),
+    ...(a.authProvider === "discord"
+      ? {
+          DISCORD_OAUTH_CLIENT_ID: a.discord!.clientId,
+          DISCORD_OAUTH_SYSTEMD_CREDENTIAL: "true",
+        }
+      : {
+          OIDC_ISSUER: a.oidc!.issuer,
+          OIDC_CLIENT_ID: a.oidc!.clientId,
+          OIDC_SYSTEMD_CREDENTIAL: String(a.oidc!.clientSecretRequired),
+        }),
     BUILDER_MODE: "fixture",
     HOSTING_MODE: "gvisor",
     CONTROL_DB_PATH: "/var/lib/camel-bots-web/control.sqlite",
@@ -43,10 +50,18 @@ export function validateServiceConfig(
       "AWS_SECRET_ACCESS_KEY",
       "AUTH_PASSWORD",
       "OIDC_CLIENT_SECRET",
+      "DISCORD_OAUTH_CLIENT_SECRET",
       "TLS_KEY",
     ])
       if (values[key])
         throw Error("Pilot env files must contain configuration only");
+  if (
+    a.authProvider === "discord" &&
+    (web.OIDC_ISSUER ||
+      web.OIDC_CLIENT_ID ||
+      web.OIDC_SYSTEMD_CREDENTIAL === "true")
+  )
+    throw Error("Discord OAuth must not be configured as OIDC");
   if (
     runner.RUNNER_APPROVED !== "true" ||
     runner.GATEWAY_MODE !== "disabled" ||

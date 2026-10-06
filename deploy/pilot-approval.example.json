@@ -18,10 +18,7 @@
   "gateway": "disabled",
   "paidInference": false,
   "sourcePublishing": false,
-  "oidc": {
-    "issuer": "https://REPLACE-WITH-APPROVED-ISSUER",
-    "clientId": "REPLACE-WITH-APPROVED-CLIENT",
-    "clientSecretRequired": false
-  },
+  "authProvider": "discord",
+  "discord": { "clientId": "000000000000000000" },
   "tenants": []
 }

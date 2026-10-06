@@ -11,6 +11,10 @@ if (
   throw Error("Web service must not receive Discord or AWS credentials");
 if (process.env.OIDC_SYSTEMD_CREDENTIAL === "true")
   process.env.OIDC_CLIENT_SECRET = serviceCredential("oidc.secret");
+if (process.env.DISCORD_OAUTH_SYSTEMD_CREDENTIAL === "true")
+  process.env.DISCORD_OAUTH_CLIENT_SECRET = serviceCredential(
+    "discord-oauth.secret",
+  );
 const { app } = await createApp();
 await app.listen({
   port: Number(process.env.PORT || 4310),

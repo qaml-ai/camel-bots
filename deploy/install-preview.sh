@@ -39,7 +39,7 @@ for(const name of ['web','runner']) {
   const mounts=mountPlan(a).filter(m=>m.user==='camel-'+name).map(m=>m.target).join(' ');
   writeFileSync(d+'/pilot.conf',`[Unit]\nRequiresMountsFor=${mounts}\n[Service]\nEnvironment=MAINTENANCE_DIRECTORY=/var/lib/camel-bots-maintenance\n`,{mode:0o644});
   // The public pilot does not need the legacy owner-password TLS private key.
-  if(name==='web')writeFileSync(d+'/credentials.conf','[Service]\nLoadCredential=\n'+(a.oidc.clientSecretRequired?'LoadCredential=oidc.secret:/etc/camel-bots/oidc.secret\n':''),{mode:0o644});
+  if(name==='web')writeFileSync(d+'/credentials.conf','[Service]\nLoadCredential=\n'+minimumCredentials(a).map(f=>'LoadCredential='+f+':/etc/camel-bots/'+f+'\n').join(''),{mode:0o644});
 }
 JS
 systemctl daemon-reload

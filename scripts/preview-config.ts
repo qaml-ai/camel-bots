@@ -22,13 +22,19 @@ export const PreviewApproval = z
     gateway: z.literal("disabled"),
     paidInference: z.literal(false),
     sourcePublishing: z.literal(false),
+    authProvider: z.enum(["oidc", "discord"]).default("oidc"),
+    discord: z
+      .object({ clientId: z.string().regex(/^\d{17,20}$/) })
+      .strict()
+      .optional(),
     oidc: z
       .object({
         issuer: z.url().startsWith("https://"),
         clientId: z.string().min(1).max(200),
         clientSecretRequired: z.boolean(),
       })
-      .strict(),
+      .strict()
+      .optional(),
     tenants: z
       .array(
         z
@@ -57,8 +63,20 @@ export const PreviewApproval = z
         code: "custom",
         message: "Duplicate tenant storage scope",
       });
-    const issuer = new URL(a.oidc.issuer);
-    if (issuer.username || issuer.password || issuer.search || issuer.hash)
+    if (
+      (a.authProvider === "discord" && (!a.discord || a.oidc)) ||
+      (a.authProvider === "oidc" && (!a.oidc || a.discord))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Exactly the selected identity provider configuration is required",
+      });
+    const issuer = a.oidc ? new URL(a.oidc.issuer) : undefined;
+    if (
+      issuer &&
+      (issuer.username || issuer.password || issuer.search || issuer.hash)
+    )
       ctx.addIssue({
         code: "custom",
         message: "Exact trusted issuer required",
@@ -119,5 +137,9 @@ export function expiryTimer(a: PreviewApproval) {
   return `[Unit]\nDescription=Approved public Camel Bots pilot expiry\n[Timer]\nOnCalendar=${date}\nPersistent=true\nUnit=camel-bots-pilot-expiry.service\n[Install]\nWantedBy=timers.target\n`;
 }
 export function minimumCredentials(a: PreviewApproval) {
-  return a.oidc.clientSecretRequired ? ["oidc.secret"] : [];
+  return a.authProvider === "discord"
+    ? ["discord-oauth.secret"]
+    : a.oidc?.clientSecretRequired
+      ? ["oidc.secret"]
+      : [];
 }

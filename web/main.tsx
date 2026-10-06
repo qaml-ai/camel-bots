@@ -109,7 +109,7 @@ function App() {
           Your Discord bot.
         </h1>
         <p>Describe what it does. Try it out. Give it a home.</p>
-        {auth?.mode === "oidc" ? (
+        {["oidc", "discord"].includes(auth?.mode || "") ? (
           <button
             disabled={!!busy}
             onClick={() =>
@@ -119,7 +119,9 @@ function App() {
               })
             }
           >
-            Sign in or create an account →
+            {auth?.mode === "discord"
+              ? "Continue with Discord →"
+              : "Sign in or create an account →"}
           </button>
         ) : (
           <form

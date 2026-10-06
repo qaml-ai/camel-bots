@@ -1,8 +1,8 @@
 # Camel Bots
 
-The current public `bots.camelai.com` pilot has implemented OIDC account ownership, bounded service/mount configuration and consistent fenced backup/restore tools. Deployment is prepared locally; cloud activation/provider registration is pending. See [public pilot scope, tests and remaining approval gates](docs/public-pilot.md).
+The current public `bots.camelai.com` pilot has implemented Discord OAuth account ownership, bounded service/mount configuration and consistent fenced backup/restore tools. Deployment is prepared locally; cloud activation/provider registration is pending. See [public pilot scope, tests and remaining approval gates](docs/public-pilot.md).
 
-A Discord bot product with a camelRun chat builder, editable source, contract tests, immutable releases and per-bot SQLite state. The active deployment backend is a separate trusted Linux gVisor runner suitable for AWS. This remains a single-owner preview.
+A Discord bot product with a camelRun chat builder, editable source, contract tests, immutable releases and per-bot SQLite state. The active deployment backend is a separate trusted Linux gVisor runner suitable for AWS. Private local mode retains its single-owner preview; the prepared public pilot uses separate authenticated accounts.
 
 ## Local preview
 

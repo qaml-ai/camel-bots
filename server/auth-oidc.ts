@@ -7,6 +7,7 @@ export type LoginChallenge = {
   verifier: string;
 };
 export interface IdentityProvider {
+  kind?: "oidc" | "discord";
   begin(challenge: LoginChallenge): Promise<string>;
   finish(url: URL, challenge: LoginChallenge): Promise<string>;
 }
@@ -54,6 +55,7 @@ export function oidcProvider(
   // Explicitly verify JWT signatures as well as issuer, audience, nonce and time.
   oidc.enableNonRepudiationChecks(config);
   return {
+    kind: "oidc",
     async begin(challenge) {
       return oidc.buildAuthorizationUrl(config, {
         redirect_uri: redirect.href,

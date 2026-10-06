@@ -17,6 +17,7 @@ import { BotService } from "./service.ts";
 import { Event, validateFiles } from "./domain.ts";
 import { configureSource } from "./source-config.ts";
 import type { SourceRuntime } from "./source-workspace.ts";
+import { configuredDiscordProvider } from "./auth-discord.ts";
 import {
   discoverIdentityProvider,
   newChallenge,
@@ -40,7 +41,7 @@ export async function createApp(
   const publicAccess =
     options.publicAccess ||
     process.env.APP_AUDIENCE === "public" ||
-    process.env.AUTH_MODE === "oidc";
+    ["oidc", "discord"].includes(process.env.AUTH_MODE || "");
   const origin =
     options.publicOrigin ||
     process.env.PUBLIC_ORIGIN ||
@@ -50,11 +51,12 @@ export async function createApp(
     ((!publicAccess &&
       (!passwordAuth || (process.env.AUTH_PASSWORD?.length || 0) < 12)) ||
       (publicAccess &&
-        (process.env.AUTH_MODE !== "oidc" || !origin.startsWith("https://"))) ||
+        (!["oidc", "discord"].includes(process.env.AUTH_MODE || "") ||
+          !origin.startsWith("https://"))) ||
       process.env.COOKIE_SECURE !== "true")
   )
     throw new Error(
-      "Production requires configured authentication and secure cookies; public access requires OIDC over HTTPS",
+      "Production requires configured authentication and secure cookies; public access requires configured Discord OAuth or OIDC over HTTPS",
     );
   if (
     publicAccess &&
@@ -62,8 +64,20 @@ export async function createApp(
   )
     throw Error("Public access requires an exact HTTPS origin");
   const identityProvider = publicAccess
-    ? options.identityProvider || (await discoverIdentityProvider(origin))
+    ? options.identityProvider ||
+      (process.env.AUTH_MODE === "discord"
+        ? configuredDiscordProvider(origin)
+        : await discoverIdentityProvider(origin))
     : undefined;
+  const authKind = identityProvider?.kind || "oidc";
+  const ownerPattern =
+    authKind === "discord" ? /^discord-[a-f0-9]{64}$/ : /^oidc-[a-f0-9]{64}$/;
+  const sessionCookie = publicAccess ? "__Host-session" : "session";
+  const challengeCookie = "__Host-login_challenge";
+  const cookieValue = (req: any, name: string) =>
+    req.headers.cookie?.match(
+      new RegExp(`(?:^|; )${name}=([a-f0-9]{64})(?:;|$)`),
+    )?.[1];
   const tlsCert = process.env.TLS_CERT,
     tlsKey = process.env.TLS_KEY;
   if (Boolean(tlsCert) !== Boolean(tlsKey))
@@ -132,9 +146,7 @@ export async function createApp(
     }
   });
   const session = (req: any, mutation = false) => {
-    const id = req.headers.cookie?.match(
-      /(?:^|; )session=([a-f0-9]{64})(?:;|$)/,
-    )?.[1];
+    const id = cookieValue(req, sessionCookie);
     const s = id
       ? (store.db
           .prepare("SELECT owner,csrf,expires FROM sessions WHERE id=?")
@@ -144,7 +156,7 @@ export async function createApp(
     if (
       !s ||
       s.expires < Date.now() ||
-      (publicAccess && !/^oidc-[a-f0-9]{64}$/.test(s.owner))
+      (publicAccess && !ownerPattern.test(s.owner))
     )
       throw Object.assign(new Error("Sign in to continue"), {
         statusCode: 401,
@@ -159,9 +171,7 @@ export async function createApp(
     const id = randomBytes(32).toString("hex"),
       csrf = randomBytes(24).toString("hex");
     store.db.prepare("DELETE FROM sessions WHERE expires<?").run(Date.now());
-    const old = req.headers.cookie?.match(
-      /(?:^|; )session=([a-f0-9]{64})(?:;|$)/,
-    )?.[1];
+    const old = cookieValue(req, sessionCookie);
     if (old) store.db.prepare("DELETE FROM sessions WHERE id=?").run(old);
     const count = store.db.prepare("SELECT count(*) n FROM sessions").get() as {
       n: number;
@@ -176,12 +186,12 @@ export async function createApp(
     reply.removeHeader("Set-Cookie");
     reply.header(
       "Set-Cookie",
-      `session=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${publicAccess || process.env.COOKIE_SECURE === "true" ? "; Secure" : ""}`,
+      `${sessionCookie}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${publicAccess || process.env.COOKIE_SECURE === "true" ? "; Secure" : ""}`,
     );
     return { csrf, owner };
   };
   app.get("/api/auth/config", async () => ({
-    mode: publicAccess ? "oidc" : passwordAuth ? "password" : "local",
+    mode: publicAccess ? authKind : passwordAuth ? "password" : "local",
     publicAccess,
     builder: builder.mode,
   }));
@@ -232,7 +242,7 @@ export async function createApp(
       );
     reply.header(
       "Set-Cookie",
-      `login_challenge=${cookie}; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/callback; Max-Age=300`,
+      `${challengeCookie}=${cookie}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=300`,
     );
     return { url };
   });
@@ -241,12 +251,9 @@ export async function createApp(
       throw Object.assign(Error("Public sign-in is unavailable"), {
         statusCode: 404,
       });
-    const clear =
-      "login_challenge=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/callback; Max-Age=0";
+    const clear = `${challengeCookie}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
     reply.header("Set-Cookie", clear);
-    const cookie = req.headers.cookie?.match(
-      /(?:^|; )login_challenge=([a-f0-9]{64})(?:;|$)/,
-    )?.[1];
+    const cookie = cookieValue(req, challengeCookie);
     // Consume before exchanging code. Failed, expired and uncertain callbacks
     // cannot be replayed; the user starts a fresh authorization flow.
     const challenge = cookie
@@ -268,7 +275,7 @@ export async function createApp(
         new URL(req.url, origin),
         JSON.parse(challenge.json) as LoginChallenge,
       );
-      if (!/^oidc-[a-f0-9]{64}$/.test(owner)) throw Error();
+      if (!ownerPattern.test(owner)) throw Error();
       store.admitAccount(owner);
       issueSession(req, reply, owner);
       reply.header("Set-Cookie", clear);
@@ -313,16 +320,16 @@ export async function createApp(
       hosting: hosting.mode === "mock" ? "mock" : "gvisor",
       connectorChoice: "pending",
       sourceWorkspace: source?.runtime.kind || "disabled",
-      authMode: publicAccess ? "oidc" : passwordAuth ? "password" : "local",
+      authMode: publicAccess ? authKind : passwordAuth ? "password" : "local",
     };
   });
   app.post("/api/logout", async (req, reply) => {
     session(req, true);
-    const id = req.headers.cookie?.match(/session=([a-f0-9]{64})/)?.[1];
+    const id = cookieValue(req, sessionCookie);
     store.db.prepare("DELETE FROM sessions WHERE id=?").run(id!);
     reply.header(
       "Set-Cookie",
-      "session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+      `${sessionCookie}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${publicAccess || process.env.COOKIE_SECURE === "true" ? "; Secure" : ""}`,
     );
     return { ok: true };
   });

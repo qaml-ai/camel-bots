@@ -123,9 +123,28 @@ test("persistent approval binds subnet/profile/host, expiry, public audience and
   assert.deepEqual(
     minimumCredentials({
       ...a,
-      oidc: { ...a.oidc, clientSecretRequired: true },
+      oidc: { ...a.oidc!, clientSecretRequired: true },
     }),
     ["oidc.secret"],
+  );
+  const discord = PreviewApproval.parse({
+    ...a,
+    authProvider: "discord",
+    oidc: undefined,
+    discord: { clientId: "1556800379226951682" },
+  });
+  assert.deepEqual(minimumCredentials(discord), ["discord-oauth.secret"]);
+  assert.equal(
+    parameterName(discord),
+    `/camel-bots-pilot/${a.previewId}/discord-oauth.secret`,
+  );
+  assert.equal(
+    PreviewApproval.safeParse({
+      ...a,
+      authProvider: "discord",
+      discord: { clientId: "1556800379226951682" },
+    }).success,
+    false,
   );
   const mounts = mountPlan(a),
     native = mounts.find((m) => m.name === tenantScope(owner, bot))!;
@@ -169,8 +188,8 @@ test("public service configuration rejects ambient secrets, source publishing, w
     AUTH_MODE: "oidc",
     COOKIE_SECURE: "true",
     PUBLIC_ORIGIN: a.publicOrigin,
-    OIDC_ISSUER: a.oidc.issuer,
-    OIDC_CLIENT_ID: a.oidc.clientId,
+    OIDC_ISSUER: a.oidc!.issuer,
+    OIDC_CLIENT_ID: a.oidc!.clientId,
     OIDC_SYSTEMD_CREDENTIAL: "false",
     BUILDER_MODE: "fixture",
     HOSTING_MODE: "gvisor",
@@ -206,6 +225,48 @@ test("public service configuration rejects ambient secrets, source publishing, w
     },
   ];
   validateServiceConfig(a, text(web), text(runner), allowances);
+  const discord = PreviewApproval.parse({
+    ...a,
+    authProvider: "discord",
+    oidc: undefined,
+    discord: { clientId: "1556800379226951682" },
+  });
+  const {
+    OIDC_ISSUER,
+    OIDC_CLIENT_ID,
+    OIDC_SYSTEMD_CREDENTIAL,
+    ...publicSettings
+  } = web;
+  const discordWeb = {
+    ...publicSettings,
+    AUTH_MODE: "discord",
+    DISCORD_OAUTH_CLIENT_ID: discord.discord!.clientId,
+    DISCORD_OAUTH_SYSTEMD_CREDENTIAL: "true",
+  };
+  validateServiceConfig(discord, text(discordWeb), text(runner), allowances);
+  assert.throws(
+    () =>
+      validateServiceConfig(
+        discord,
+        text({ ...discordWeb, OIDC_ISSUER }),
+        text(runner),
+        allowances,
+      ),
+    /OIDC/,
+  );
+  assert.throws(
+    () =>
+      validateServiceConfig(
+        discord,
+        text({
+          ...discordWeb,
+          DISCORD_OAUTH_CLIENT_SECRET: "synthetic-secret",
+        }),
+        text(runner),
+        allowances,
+      ),
+    /configuration only/,
+  );
   for (const change of [
     { AUTH_MODE: "password" },
     { BIND_HOST: "0.0.0.0" },
@@ -323,7 +384,7 @@ test("minimum secret staging checks exact AWS host and retained encrypted disk f
     verifyPreviewAws(a, invoke);
     assert.deepEqual(handoffOidcSecret(a, undefined, invoke), { staged: 0 });
     assert.throws(() => handoffOidcSecret(a, path, invoke), /refused/);
-    const selected = { ...a, oidc: { ...a.oidc, clientSecretRequired: true } };
+    const selected = { ...a, oidc: { ...a.oidc!, clientSecretRequired: true } };
     assert.equal(handoffOidcSecret(selected, path, invoke).staged, 1);
     const uploads = calls.filter((c) => c.args[1] === "put-parameter");
     assert.equal(uploads.length, 1);

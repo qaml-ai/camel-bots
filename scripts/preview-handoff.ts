@@ -9,7 +9,7 @@ import {
 import { cli, privateFile, type Cli } from "./secure-aws-handoff.ts";
 import { verifyHost, metadata } from "./verify-preview-host.ts";
 export const parameterName = (a: PreviewApproval) =>
-  `/camel-bots-pilot/${a.previewId}/oidc.secret`;
+  `/camel-bots-pilot/${a.previewId}/${minimumCredentials(a)[0] || "oidc.secret"}`;
 export function verifyPreviewAws(a: PreviewApproval, invoke: Cli = cli) {
   const identity = JSON.parse(
     invoke(["sts", "get-caller-identity", "--output", "json"]),
@@ -144,7 +144,7 @@ export async function receiveOidcSecret(
     verifyHost(a, await metadata());
     if (
       !minimumCredentials(a).length ||
-      destination !== "/etc/camel-bots/oidc.secret"
+      destination !== "/etc/camel-bots/" + minimumCredentials(a)[0]
     )
       throw Error("Unapproved credential destination");
     const directory = lstatSync("/etc/camel-bots");
@@ -183,3 +183,7 @@ export async function receiveOidcSecret(
     throw Error("Private credential receipt refused");
   }
 }
+// Keep the previous operator helper exports as aliases; selected credentials,
+// not the historical name, determine the exact upload/receiver scope.
+export const handoffIdentitySecret = handoffOidcSecret;
+export const receiveIdentitySecret = receiveOidcSecret;

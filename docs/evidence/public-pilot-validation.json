@@ -1,6 +1,6 @@
 {
-  "atUTC": "2026-10-06T17:57:11.938517+00:00",
-  "status": "local implementation verified; public pilot not deployed",
+  "atUTC": "2026-10-06T18:27:35.348151+00:00",
+  "status": "Discord sign-in and runtime locally verified; public pilot not deployed",
   "engine": {
     "runtime": "workerd@1.20261006.1",
     "compatibilityDate": "2026-10-01",
@@ -9,9 +9,9 @@
   "publicAudience": true,
   "origin": "https://bots.camelai.com",
   "local": {
-    "command": "npm run check",
-    "unitTests": 115,
-    "passed": 114,
+    "command": "NODE_ENV=test npm run check",
+    "unitTests": 118,
+    "passed": 117,
     "failed": 0,
     "skipped": 1,
     "skipReason": "Native Linux gVisor physical isolation component unavailable on Mac",
@@ -19,9 +19,11 @@
     "formatting": true,
     "typescript": true,
     "viteBuild": true,
-    "fullLogSHA256": "82a5c83d4eee8d211d8034c67bebf71ee6c5ef5857d6a1c8f60f20c11b60377e",
+    "fullLogSHA256": "776050e17e581766d3eaeab432ccfad139ccb23b365538245c647857ca0b94f0",
     "oidcProviderTests": "Synthetic HTTPS issuer/JWKS and signed process-local fixture tokens; no real provider registration/login",
-    "nativeRestore": "Actual restricted native Mac workerd, isolated copy continues counter1to2, original unchanged, stable namespace/primary-v1; workerd metadata SQLite checked without counter assumption"
+    "nativeRestore": "Actual restricted native Mac workerd, isolated copy continues counter1to2, original unchanged, stable namespace/primary-v1; workerd metadata SQLite checked without counter assumption",
+    "discordProviderTests": "Synthetic fixed HTTPS transport + actual HTTP routes; identify-only code grant, state replay/expiry, session fixation/account isolation, CSRF, profile/scope/network/size rejection, no real portal callback",
+    "earlierRun": "One migration dispatch failed; targeted rerun and two subsequent full unit runs passed without weakening limits. One earlier browser execution transport disconnected; standalone and final uninterrupted browser runs passed."
   },
   "priorActualAWS": {
     "instance": "i-0b73fda3a08a0a978",
@@ -45,7 +47,7 @@
     "minimal dedicated SSM role activation",
     "30day stop-compute/preserve-data expiry",
     "cloud snapshot/restore and charged multi-tenant capacity",
-    "real selected public OIDC provider/TLS/DNS route"
+    "real Discord OAuth callback/TLS/DNS route"
   ],
   "notPerformedInPublicPilotWork": [
     "cloud provisioning",
@@ -58,11 +60,24 @@
     "source/S3 publishing"
   ],
   "pendingDecisions": [
-    "OIDC provider/issuer/client",
+    "Verify selected Discord application ownership/current callbacks; existing private OAuth client-secret handoff",
     "Cloudflare existing bots record/origin/Access/Tunnel metadata",
     "ALB or public Tunnel selection and exact resource/security/budget approval",
     "Public terms/privacy/contact/abuse/account retention"
   ],
   "budgetProposalUSD": 75,
-  "computeAndRootEstimateUSDPerMonth": 57.125
+  "computeAndRootEstimateUSDPerMonth": 57.125,
+  "discord": {
+    "selected": true,
+    "candidateApplication": "1556800379226951682",
+    "preservedOriginalApplication": "1555299692039118868",
+    "callback": "https://bots.camelai.com/api/auth/callback",
+    "scope": "identify",
+    "portalVerified": false,
+    "portalMutation": false,
+    "chromeAttempt": "Read-only native inspection timed out after eight seconds; no browser/computer tools exposed",
+    "credential": "discord-oauth.secret",
+    "pkceOrOIDCClaimed": false,
+    "realLoginTested": false
+  }
 }
