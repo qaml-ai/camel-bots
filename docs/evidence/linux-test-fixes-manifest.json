@@ -1,0 +1,5 @@
+{
+  "tests/core.test.ts": "3c0ea9d8f82cbfafe04762a696d92d9ba9b4224cb56991f4880481e9c727bef9",
+  "tests/source-workspace.test.ts": "541cbf709d12433cca9979ca7912c6c2403552e77b5ede9bb748f0b0424e6895",
+  "tests/gvisor.test.ts": "c9347d780feb5b4ac69972af68089c2b68ff8a9d9858bf886aa7bbfef98e37d0"
+}

@@ -1,0 +1,8 @@
+{
+  "archiveSHA256": "bf3367e22b33aaf7b04c6161942c4b4465f5ed893472d666f1b7532dc4f634dd",
+  "files": {
+    "runner/gvisor.ts": "82fc60fe3ede725e3d1015c7df647aea79ecce18b488f742fc7812a4b157def2",
+    "tests/gvisor.test.ts": "92135d009a902708cefe4053fd908a5bd9479762dffc572b80c1360ece426e79",
+    "tests/workerd.test.ts": "6fa04c86259154a92ffe64054223836f4aab68d74473bb8442dfb3833193d875"
+  }
+}

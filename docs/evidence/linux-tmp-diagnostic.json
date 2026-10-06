@@ -1,0 +1,10 @@
+{
+  "commandId": "eab0d900-8480-488e-9109-71258ffe29e7",
+  "status": "Success",
+  "responseCode": 0,
+  "stdout": "statfs StatFs {\n  type: 16914836,\n  bsize: 4096,\n  blocks: 4096,\n  bfree: 4096,\n  bavail: 4096,\n  files: 485154,\n  ffree: 485153\n}\ncreated 1025\n\n",
+  "runscVersion": "release-20260928.0",
+  "beforeEnforcementRepair": true,
+  "scriptSHA256": "b9cf7f8f55eb32765376c3cdbab23e69d6d2abaa3c39b8f5142fa6220cbf685c",
+  "interpretation": "Requested guest tmpfs nr_inodes=1024 was ignored; runtime replaced it with physically bounded host-backed transient storage"
+}

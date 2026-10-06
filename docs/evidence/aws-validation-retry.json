@@ -1,0 +1,189 @@
+{
+  "date": "2026-10-06",
+  "timezone": "America/Chicago",
+  "authorization": "Direct user retry in execution thread; ordinary automatic review accepted launch and SSM installation; no approval bypass",
+  "historicalAttempt": "aws-validation.json",
+  "lifecycle": {
+    "phase": "cleaned",
+    "task": "249aaf24-dd89-4375-b95d-65459a5a9cbd",
+    "region": "us-west-2",
+    "startedAt": "2026-10-06T13:27:32.694319+00:00",
+    "watchdogDeadline": "2026-10-06T15:12:32.694319+00:00",
+    "hardDeadline": "2026-10-06T15:27:32.694319+00:00",
+    "instance": "i-0ceb8d559e3d6672f",
+    "volume": "vol-0e1bfe6e48d4b297c",
+    "approvedType": "c6a.large",
+    "maxUSD": 1,
+    "watchdogPID": 65465,
+    "terminatedAt": "2026-10-06T14:21:48.073068+00:00",
+    "volumeDeleted": true
+  },
+  "cleanupVerification": {
+    "verifiedAtUTC": "2026-10-06T14:22:46.535542+00:00",
+    "region": "us-west-2",
+    "instance": "i-0ceb8d559e3d6672f",
+    "instanceState": "terminated",
+    "exactTaskTagMatched": true,
+    "volume": "vol-0e1bfe6e48d4b297c",
+    "volumeAbsent": true,
+    "volumeResponse": "InvalidVolume.NotFound",
+    "noSharedResourcesChangedByCleanup": true
+  },
+  "limits": {
+    "onePrivateInstanceAtATime": true,
+    "type": "c6a.large",
+    "encryptedRootGiB": 16,
+    "maximumUSD": 1,
+    "maximumHours": 2,
+    "noPublicIPOrKeypair": true,
+    "IMDSv2RequiredHopLimit": 1,
+    "rootDeleteOnTermination": true,
+    "shutdownBehavior": "terminate",
+    "guestAbsoluteAndLocalIndependentExpiryVerified": true,
+    "rootDiskOnly": true,
+    "noNewIAMNetworkBucketOrCredentials": true,
+    "transferQuotaIngressBytes": 1073741824,
+    "transferQuotaEgressBytes": 67108864,
+    "forwardedIngressBytes": 536870912,
+    "forwardedEgressBytes": 67108864
+  },
+  "runtime": {
+    "capturedAtUTC": "2026-10-06T14:19:45Z",
+    "noLabelledSandboxContainers": true,
+    "sandboxImage": "sha256:7f5a12ce15c501c33305a34c29269bc92e52cbd1f76a80cf4ed312e1a21f85e0",
+    "contract": "native-do-v2",
+    "versions": {
+      "node": "v22.21.1",
+      "runsc": "runsc version release-20260928.0\nspec: 1.2.1",
+      "workerd": "workerd 2026-10-06"
+    },
+    "scratch": {
+      "totalBytes": 3915776,
+      "totalInodes": 1024,
+      "mode": "0o700",
+      "uid": 1001
+    },
+    "expiryTimer": {
+      "rootOwned": true,
+      "mode": "0o600",
+      "textSHA256": "722d7608f6871b939a7229643c11f141f81d1fe73fcac6712bd71a3325add10a",
+      "state": "NextElapseUSecRealtime=Tue 2026-10-06 15:12:32 UTC\nActiveState=active\n"
+    }
+  },
+  "officialGvisorArchive": {
+    "release": "release-20260928.0",
+    "url": "https://storage.googleapis.com/gvisor/releases/release/20260928.0/x86_64/gvisor.tar.bz2",
+    "sha512": "c8d3a9fd4d4c4f5b8ff213caa4517356be128d18659ec4cde37828fe797f61a9725a602a846c81a8ed19c057a996515d31c081eba343ed4613a89951ba32ed59",
+    "verification": "Exact pin plus published SHA512 over HTTPS; not independent signature"
+  },
+  "linuxCheck": {
+    "command": "bash deploy/linux-gvisor.sh",
+    "SSMOperation": "e6ebf0b6-62ec-46dd-a509-f2f4b1ba7ada",
+    "passed": 90,
+    "failed": 0,
+    "skipped": 1,
+    "skippedComponent": "Native Mac-only direct retained-reference component test; broader revocation/tampering regressions passed real gVisor",
+    "browserPassed": 0,
+    "browserSkipped": 1,
+    "lint": "passed",
+    "typescript": "passed",
+    "vite": "passed",
+    "output": "linux-workerd-check.txt"
+  },
+  "earlierRuns": [
+    {
+      "passed": 88,
+      "failed": 2,
+      "skipped": 1,
+      "reason": "Two test fixtures did not provision private native directories on Linux; fixed without weakening filesystem gate",
+      "output": "linux-workerd-initial.txt"
+    },
+    {
+      "passed": 89,
+      "failed": 1,
+      "skipped": 1,
+      "reason": "Actual runsc tmpfs ignored nr_inodes and allowed 1025 files. Repaired runtime: private transient directory on kernel-bounded tenant filesystem, removed after verified container termination",
+      "output": "linux-workerd-tmp-ignored.txt"
+    }
+  ],
+  "physicalVerification": {
+    "dataAggregateBytesENOSPC": true,
+    "dataAggregateInodesENOSPC": true,
+    "tmpInodesENOSPC": true,
+    "hostAndSecretPathsInaccessible": true,
+    "readOnlyRootAndNetworkNone": true,
+    "cgroupOOMKilledRetainedInspect": true,
+    "memoryBytes": 134217728,
+    "memorySwapBytes": 134217728,
+    "CPUQuotaActualThrottling": {
+      "usage_usec": 1625276,
+      "user_usec": 1413710,
+      "system_usec": 211566,
+      "nice_usec": 1163975,
+      "core_sched.force_idle_usec": 0,
+      "nr_periods": 32,
+      "nr_throttled": 31,
+      "throttled_usec": 1963998,
+      "nr_bursts": 0,
+      "burst_usec": 0
+    },
+    "cpuProbe": "linux-physical-probes.json",
+    "pidsLimitConfigured": 64,
+    "orphanContainersAtCompletion": 0
+  },
+  "measurements": {
+    "observedAggregateRuntimeRSSKiB": 420008,
+    "samples": 67,
+    "eventInvocationMinimumMs": 508.93034400000033,
+    "eventInvocationMedianMs": 561.8105660000001,
+    "eventInvocationMaximumMs": 596.7751389999999,
+    "output": "linux-runtime-metrics.json",
+    "scope": "Five sequential events; one combined trusted Node control/broker/discord.js fixture; actual gVisor process tree",
+    "timing": "Startup + execution + verified cleanup, not isolated cold boot",
+    "memory": "Sum of distinct PID RSS; shared pages can be counted repeatedly. Sentry is identified by Docker PID; Gofer/helper/guest contexts included through runsc/shim descendants. Docker/containerd separate. No PSS/complete charged-memory/production capacity claim",
+    "guestBridgeWorkerd": "Guest contexts included in observed runtime tree; no independent per-guest attribution"
+  },
+  "systemd": {
+    "analyzeVerifyExitCode": 0,
+    "units": [
+      "camel-bots-runner.service",
+      "camel-bots-web.service",
+      "camel-bots-expiry.service"
+    ],
+    "guestExpiryActuallyActive": true,
+    "productionServicesActivated": false,
+    "output": "linux-systemd-verify.txt"
+  },
+  "sourceVerification": {
+    "initialArchiveSHA256": "b6f0f5aa080e940cc37abc7f3eacffc19b34811a9338e74ca41f71dad14f4191",
+    "baseline": "linux-source-manifest.json",
+    "testFixtures": "linux-test-fixes-manifest.json",
+    "enforcementRepair": "linux-tmp-enforcement-manifest.json",
+    "customerEnvDataGitDependenciesAndPrivatePhotosExcluded": true
+  },
+  "liveDiscordMessages": 0,
+  "paidInference": false,
+  "realS3BucketCalls": false,
+  "realCamelRunAuthoring": false,
+  "remaining": [
+    "Production separate-service activation and secret/UID/socket restrictions",
+    "PSS/charged cgroup memory and multi-tenant capacity",
+    "Host reboot and stopped-volume backup/restore",
+    "Stale owner-lock and uncertain-operation operator procedures",
+    "Live integrated camelRun/S3 authoring and source retention",
+    "Live Discord heartbeat/resume/REST verification with separately scoped approval"
+  ],
+  "capturedEvidenceSHA256": {
+    "linux-workerd-check.txt": "2da7b9e1f063a4027891defdf178a641b2e69c83a7cad314623b6771c5cb1186",
+    "linux-workerd-initial.txt": "86696c62d4b829def8f27420e653a019bf754e954f6aad3ab2667ca3139a0607",
+    "linux-workerd-tmp-ignored.txt": "8d63493491405c4c9dd35e523d3c77361577742e751afd474294424c77feebbb",
+    "linux-runtime-metrics.json": "95fcdfab877b6f45349a701f7074b3e85469221727a5307be9f2698707d7b9c5",
+    "linux-physical-probes.json": "52c78edb53de1de13fff513d91929426995c2a67bc98989943964e7bd5c38c0f",
+    "linux-systemd-verify.txt": "4307cdbc5c7e4c2a7bd9ac51c54fc38ebf9e2f4e5f69851c9727666d0324d5ee",
+    "linux-host-final.json": "9999445d562ac43d556f9435f1e7f5113a11a1da4b4047b8276b9028bc777312",
+    "linux-source-manifest.json": "24a90bc4a218c155c0985079f4d37de8028c9558a568ff99dbfbf8eddd2e632d",
+    "linux-test-fixes-manifest.json": "6d2067be2c0f6434ae6760ff7edc8df113c13e0d94b255ca123fe9e1affd059c",
+    "linux-tmp-enforcement-manifest.json": "94eda16e9b38d873b9ab62d0546b909da0531d397bd72f4fdf56f04cd0ceb9ea",
+    "aws-cleanup-retry.json": "ea286ad4242f372d687307d86b5b6fdbe2aa28f2164397c002f4cf0c87d044ae"
+  }
+}

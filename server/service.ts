@@ -1,15 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { type Bot, digest, validateFiles } from "./domain.ts";
+import { compileFiles, verifyArtifact } from "./engine.ts";
 import { testFiles } from "./sandbox.ts";
 import { type Store } from "./store.ts";
 import { type Builder } from "./builder.ts";
 import { type Hosting } from "./hosting.ts";
+import type { SourceWorkspace } from "./source-workspace.ts";
 export class BotService {
   private busy = new Set<string>();
   constructor(
     public store: Store,
     public builder: Builder,
     public hosting: Hosting,
+    public source?: SourceWorkspace,
   ) {}
   async operation(
     owner: string,
@@ -69,12 +72,31 @@ export class BotService {
     await this.builder.chat(bot, text, key);
     return bot;
   }
-  async test(bot: Bot) {
-    bot.test = await testFiles(bot.files);
+  async test(bot: Bot, key: string = randomUUID()) {
+    if (bot.workspace) {
+      if (!this.source) throw Error("Source workspace unavailable");
+      await this.source.capture(bot, "test-" + key);
+    }
+    bot.test = this.hosting.test
+      ? await this.hosting.test(bot)
+      : await testFiles(bot.files);
+    if (bot.sourceRelease)
+      bot.test.sourceRelease = structuredClone(bot.sourceRelease);
     this.store.save(bot);
     return bot;
   }
-  async publish(bot: Bot, versionId?: string) {
+  async publish(bot: Bot, versionId?: string, key: string = randomUUID()) {
+    if (bot.workspace && !versionId) {
+      if (!this.source) throw Error("Source workspace unavailable");
+      await this.source.capture(bot, "publish-" + key);
+      if (
+        !bot.sourceRelease ||
+        bot.test?.sourceRelease?.packageHash !== bot.sourceRelease.packageHash
+      )
+        throw Error(
+          "Run passing tests on the current source package before publishing",
+        );
+    }
     validateFiles(bot.files);
     if (
       this.hosting.mode === "live" &&
@@ -94,28 +116,23 @@ export class BotService {
         throw new Error(
           "Run passing tests on the current source before publishing",
         );
-      if (
-        bot.versions.length >= 30 &&
-        !bot.versions.some(
-          (v) =>
-            v.hash === digest(bot.files) &&
-            (this.hosting.mode !== "live" ||
-              v.runnerImage ===
-                (this.hosting.image || process.env.RUNNER_IMAGE)),
-        )
-      )
+      const matchesCurrent = (v: (typeof bot.versions)[number]) =>
+        v.hash === digest(bot.files) &&
+        v.sourceRelease?.packageHash === bot.sourceRelease?.packageHash &&
+        (this.hosting.mode !== "live" ||
+          v.runnerImage === (this.hosting.image || process.env.RUNNER_IMAGE));
+      if (bot.versions.length >= 30 && !bot.versions.some(matchesCurrent))
         throw new Error("Maximum 30 versions per bot");
-      version = bot.versions.find(
-        (v) =>
-          v.hash === digest(bot.files) &&
-          (this.hosting.mode !== "live" ||
-            v.runnerImage === (this.hosting.image || process.env.RUNNER_IMAGE)),
-      ) || {
+      version = bot.versions.find(matchesCurrent) || {
         id: randomUUID(),
         createdAt: new Date().toISOString(),
         hash: digest(bot.files),
         files: structuredClone(bot.files),
         tests: structuredClone(bot.test),
+        artifact: structuredClone(bot.test.artifact),
+        ...(bot.sourceRelease
+          ? { sourceRelease: structuredClone(bot.sourceRelease) }
+          : {}),
         runnerImage:
           this.hosting.mode === "live"
             ? this.hosting.image || process.env.RUNNER_IMAGE
@@ -127,6 +144,30 @@ export class BotService {
     }
     if (!version.tests?.passed || version.tests.hash !== version.hash)
       throw new Error("Version has no passing test report");
+    if (version.sourceRelease) {
+      if (
+        !this.source ||
+        version.sourceRelease.sourceHash !== version.hash ||
+        version.tests.sourceRelease?.packageHash !==
+          version.sourceRelease.packageHash
+      )
+        throw Error("Version source package requires reconciliation");
+      const { files } = await this.source.resolve(version.sourceRelease);
+      if (
+        digest(files) !== version.hash ||
+        digest(version.files) !== version.hash
+      )
+        throw Error("Immutable source package mismatch");
+    }
+    const artifact = verifyArtifact(version.artifact);
+    if (
+      artifact.hash !== (await compileFiles(version.files)).hash ||
+      version.tests.artifact?.hash !== artifact.hash ||
+      version.tests.engine !== artifact.runtime
+    )
+      throw Error(
+        "Version requires fresh workerd rehearsal; legacy Node/QuickJS versions cannot deploy",
+      );
     if (this.hosting.mode === "live") {
       if (bot.deploymentAttempt)
         throw new Error(
@@ -140,7 +181,12 @@ export class BotService {
       delete bot.deploymentAttempt;
     } catch (error) {
       if (this.hosting.mode === "live") {
-        bot.deploymentAttempt = { version: version.id, state: "uncertain" };
+        // Only the trusted runner's explicit pre-activation rejection is known
+        // safe to retry. Lost replies, cleanup/activation errors remain uncertain.
+        if ((error as { code?: string }).code === "MIGRATION_VALIDATION_FAILED")
+          delete bot.deploymentAttempt;
+        else
+          bot.deploymentAttempt = { version: version.id, state: "uncertain" };
         this.store.save(bot);
       }
       throw error;

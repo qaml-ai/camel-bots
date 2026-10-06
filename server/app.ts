@@ -14,6 +14,8 @@ import { Builder } from "./builder.ts";
 import { HostingProvider, type Hosting } from "./hosting.ts";
 import { BotService } from "./service.ts";
 import { Event, validateFiles } from "./domain.ts";
+import { configureSource } from "./source-config.ts";
+import type { SourceRuntime } from "./source-workspace.ts";
 const idSchema = z.string().uuid(),
   keySchema = z.string().uuid();
 export async function createApp(
@@ -21,6 +23,8 @@ export async function createApp(
     dataPath?: string;
     fixture?: boolean;
     hosting?: Hosting;
+    sourceRuntime?: SourceRuntime;
+    publicOrigin?: string;
   } = {},
 ) {
   const production = process.env.AUTH_MODE === "password";
@@ -45,23 +49,38 @@ export async function createApp(
     bodyLimit: 32768,
     requestTimeout: 110000,
   });
-  const store = new Store(
-    options.dataPath || process.env.CONTROL_DB_PATH || ".data/control.sqlite",
+  const dataPath =
+    options.dataPath || process.env.CONTROL_DB_PATH || ".data/control.sqlite";
+  const store = new Store(dataPath);
+  const fixture = Boolean(
+    options.fixture || process.env.BUILDER_MODE === "fixture",
   );
-  const builder = new Builder(
+  const sourceConfig = configureSource(
     store,
-    options.fixture || process.env.BUILDER_MODE === "fixture"
-      ? "fixture"
-      : "camelrun",
+    dataPath,
+    fixture,
+    options.sourceRuntime,
   );
+  const source = sourceConfig.workspace;
   const hosting =
     options.hosting ||
     new HostingProvider(
       process.env.HOSTING_MODE === "gvisor" ? "live" : "mock",
     );
-  const service = new BotService(store, builder, hosting);
+  const builder = new Builder(
+    store,
+    options.fixture || process.env.BUILDER_MODE === "fixture"
+      ? "fixture"
+      : "camelrun",
+    hosting.test ? (bot) => hosting.test!(bot) : undefined,
+    source,
+  );
+  const service = new BotService(store, builder, hosting, source);
   const rates = new Map<string, { n: number; at: number }>();
-  const origin = process.env.PUBLIC_ORIGIN || "http://127.0.0.1:4310";
+  const origin =
+    options.publicOrigin ||
+    process.env.PUBLIC_ORIGIN ||
+    "http://127.0.0.1:4310";
   app.addHook("onRequest", async (req, reply) => {
     reply
       .header("X-Content-Type-Options", "nosniff")
@@ -151,6 +170,7 @@ export async function createApp(
       builder: builder.mode,
       hosting: hosting.mode === "mock" ? "mock" : "gvisor",
       connectorChoice: "pending",
+      sourceWorkspace: source?.runtime.kind || "disabled",
       authMode: production ? "password" : "local",
     };
   });
@@ -190,11 +210,34 @@ export async function createApp(
             .parse(req.body);
           return service.chat(bot, text, key);
         }
+        case "source-workspace": {
+          z.object({ acknowledgeSourceCopy: z.literal(true) })
+            .strict()
+            .parse(req.body);
+          if (!source) throw Error("Source workspaces are not configured");
+          return source.migrate(bot);
+        }
+        case "source-file": {
+          const { path, text, version } = z
+            .object({
+              path: z.string().max(240),
+              text: z.string().max(16000),
+              version: z.number().int().min(0),
+            })
+            .strict()
+            .parse(req.body);
+          if (!source) throw Error("Source workspaces are not configured");
+          return source.saveFile(bot, path, text, version);
+        }
         case "files": {
           const { files } = z
             .object({ files: z.unknown() })
             .strict()
             .parse(req.body);
+          if (bot.workspace)
+            throw Error(
+              "Source workspace is authoritative; save a versioned source file",
+            );
           bot.files = validateFiles(files);
           delete bot.test;
           store.save(bot);
@@ -202,11 +245,13 @@ export async function createApp(
         }
         case "test":
           z.object({}).strict().parse(req.body);
-          return service.test(bot);
+          return service.test(bot, key);
         case "simulate": {
           const event = Event.parse(req.body);
           const { execute } = await import("./sandbox.ts");
-          return execute(bot.files["bot.js"], event, {});
+          return hosting.simulate
+            ? hosting.simulate(bot, event)
+            : execute(bot.files, event);
         }
         case "publish": {
           const { version, acknowledgeData } = z
@@ -220,7 +265,7 @@ export async function createApp(
             throw new Error(
               "Rollback changes code, not data. Acknowledge that current data is retained.",
             );
-          return service.publish(bot, version);
+          return service.publish(bot, version, key);
         }
         case "reconcile":
           z.object({}).strict().parse(req.body);
@@ -234,6 +279,18 @@ export async function createApp(
           });
       }
     });
+  });
+  app.get("/api/bots/:id/source", async (req) => {
+    const bot = store.get(
+      idSchema.parse((req.params as any).id),
+      session(req).owner,
+    );
+    if (!source || !bot.workspace) throw Error("Source workspace unavailable");
+    return {
+      versions: await source.fileVersions(bot),
+      release: bot.sourceRelease,
+      mode: source.runtime.kind,
+    };
   });
   app.get("/api/bots/:id/runtime", async (req) => {
     const bot = store.get(
@@ -267,6 +324,7 @@ export async function createApp(
     );
   app.addHook("onClose", async () => {
     await builder.close();
+    await sourceConfig.close();
     store.close();
   });
   return { app, store, service };

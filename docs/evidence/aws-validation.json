@@ -1,0 +1,31 @@
+{
+  "checkedAt": "2026-10-06T04:01:40.007703+00:00",
+  "region": "us-west-2",
+  "instance": "i-062654a8d3799592a",
+  "rootVolume": "vol-0644d31395381f763",
+  "launchTime": "2026-10-06T03:44:19.594682+00:00",
+  "cleanupConfirmedAt": "2026-10-06T04:01:01.193861+00:00",
+  "instanceState": "terminated",
+  "rootVolumeDeleted": true,
+  "cleanupTarget": "2026-10-06T05:29:19.594682+00:00",
+  "hardDeadline": "2026-10-06T05:44:19.594682+00:00",
+  "guestExpiryVerified": true,
+  "localWatchdogArmed": true,
+  "linuxRuntimeTestsExecuted": false,
+  "runtimeInstallationComplete": false,
+  "failure": "Official gVisor APT signature verification NO_PUBKEY 6FC6D554E32BD943; verified-archive recovery denied by automatic approval review; single requested retry also denied. No bypass.",
+  "reviewReason": "Later authorization transcript was not accepted as direct user authorization.",
+  "pricing": {
+    "c6aLargePerHourUSD": 0.0765,
+    "gp3GiBMonthUSD": 0.08,
+    "effectiveComputePrice": "2026-09-01",
+    "maximumApprovedUSD": 1,
+    "computeAndDiskEstimateUSD": 0.0218,
+    "finalBillVerified": false
+  },
+  "liveDiscordMessages": 0,
+  "paidInference": false,
+  "customerSecretFilesTransferred": false,
+  "newIAMOrNetworkPermissions": false,
+  "repeatRequiresAcceptedDirectAuthorization": true
+}

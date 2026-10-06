@@ -7,8 +7,10 @@ const Request = z
   .object({
     owner: z.string().min(1).max(100),
     bot: z.string().uuid(),
-    action: z.enum(["deploy", "stop", "status", "logs"]),
+    action: z.enum(["deploy", "stop", "status", "logs", "test", "simulate"]),
     version: z.unknown().optional(),
+    files: z.unknown().optional(),
+    event: z.unknown().optional(),
   })
   .strict();
 export async function listenControl(broker: Broker, socket: string) {
@@ -29,6 +31,15 @@ export async function listenControl(broker: Broker, socket: string) {
       const input = Request.parse(JSON.parse(raw.toString("utf8")));
       let result;
       switch (input.action) {
+        case "test":
+        case "simulate":
+          result = await broker.rehearse(
+            input.owner,
+            input.bot,
+            input.files,
+            input.action === "simulate" ? input.event : undefined,
+          );
+          break;
         case "deploy":
           result = await broker.deploy(
             input.owner,
@@ -47,9 +58,17 @@ export async function listenControl(broker: Broker, socket: string) {
           break;
       }
       res.end(JSON.stringify(result));
-    } catch {
+    } catch (error) {
       res.statusCode = 400;
-      res.end(JSON.stringify({ error: "Runner rejected operation" }));
+      res.end(
+        JSON.stringify({
+          error: "Runner rejected operation",
+          ...((error as { code?: string }).code ===
+          "MIGRATION_VALIDATION_FAILED"
+            ? { code: "MIGRATION_VALIDATION_FAILED" }
+            : {}),
+        }),
+      );
     }
   });
   server.requestTimeout = 10000;

@@ -2,6 +2,9 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 export const Event = z
   .object({
+    version: z.literal(1),
+    kind: z.literal("discord.message"),
+    guildId: z.string().regex(/^\d{17,20}$/),
     id: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
     channelId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
     author: z.string().max(80),
@@ -11,7 +14,6 @@ export const Event = z
   .strict();
 export const Proposal = z
   .object({
-    state: z.record(z.string().max(100), z.json()),
     actions: z
       .array(
         z
@@ -25,7 +27,11 @@ export const Proposal = z
   })
   .strict();
 export const filesSchema = z.record(
-  z.string().regex(/^(bot\.js|README\.md|bot\.json)$/),
+  z
+    .string()
+    .regex(
+      /^(?:bot\.(?:js|ts)|README\.md|bot\.json|migrations\.json|src\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.(?:js|ts|json))$/,
+    ),
   z.string().max(16000),
 );
 export const manifestSchema = z
@@ -35,17 +41,31 @@ export const manifestSchema = z
     description: z.string().max(300),
   })
   .strict();
+export type Proposal = z.infer<typeof Proposal>;
 export type BotEvent = z.infer<typeof Event>;
 export type Files = Record<string, string>;
+export type SourceRelease = {
+  release: string;
+  manifestHash: string;
+  packageHash: string;
+  fileCount: number;
+  totalBytes: number;
+  sourceHash: string;
+};
 export type Version = {
+  sourceRelease?: SourceRelease;
   id: string;
   createdAt: string;
   hash: string;
   files: Files;
   tests?: TestReport;
+  artifact?: import("./engine.ts").Artifact;
   runnerImage?: string;
 };
 export type TestReport = {
+  sourceRelease?: SourceRelease;
+  artifact?: import("./engine.ts").Artifact;
+  engine?: string;
   hash: string;
   passed: boolean;
   cases: { name: string; passed: boolean; detail: string }[];
@@ -57,6 +77,16 @@ export type ChatMessage = {
   at: string;
 };
 export type Bot = {
+  sourceVersions?: Record<string, number>;
+  workspace?: {
+    kind: "local" | "camelrun";
+    tenant: string;
+    volumeId: string;
+    prefix: string;
+    status: "ready" | "uncertain";
+    agentId?: string;
+  };
+  sourceRelease?: SourceRelease;
   id: string;
   owner: string;
   name: string;
@@ -88,8 +118,12 @@ export const digest = (files: Files) =>
     .digest("hex");
 export function validateFiles(input: unknown): Files {
   const files = filesSchema.parse(input);
-  if (!files["bot.js"] || !files["bot.json"])
-    throw new Error("bot.js and bot.json are required");
+  if (
+    (!files["bot.js"] && !files["bot.ts"]) ||
+    (files["bot.js"] && files["bot.ts"]) ||
+    !files["bot.json"]
+  )
+    throw new Error("Exactly one bot.js/bot.ts and bot.json are required");
   manifestSchema.parse(JSON.parse(files["bot.json"]));
   if (Buffer.byteLength(JSON.stringify(files)) > 24000)
     throw new Error("Source exceeds 24 KB");
@@ -106,7 +140,19 @@ export function starter(
   greeting = "Hey {author}! You are mention #{count}.",
 ): Files {
   return {
-    "bot.js": `// Persistent state is scoped to this bot. No tokens or network access here.\nfunction handle(event, state) {\n  if (!event.mentioned) return { state, actions: [] };\n  const count = Number(state.count || 0) + 1;\n  const text = ${JSON.stringify(greeting)}.replaceAll('{author}', event.author).replaceAll('{count}', String(count));\n  return { state: { ...state, count }, actions: [{ type: 'reply', text }] };\n}\n`,
+    "bot.js": `// The platform owns Discord credentials, Gateway and REST. This module gets one normalized event and revocable synchronous native DO SQL.\nexport function handle(event, storage) {\n  if (!event.mentioned) return {actions: []};\n  storage.sql.exec('INSERT OR IGNORE INTO counter(id,count) VALUES(1,0)');\n  storage.sql.exec('UPDATE counter SET count=count+1 WHERE id=1');\n  const count = storage.sql.exec('SELECT count FROM counter WHERE id=1').one().count;\n  const text = ${JSON.stringify(greeting)}.replaceAll('{author}', event.author).replaceAll('{count}', String(count));\n  return {actions: [{type: 'reply', text}]};\n}\n`,
+    "migrations.json": JSON.stringify(
+      [
+        {
+          version: 1,
+          statements: [
+            "CREATE TABLE counter(id INTEGER PRIMARY KEY, count INTEGER NOT NULL)",
+          ],
+        },
+      ],
+      null,
+      2,
+    ),
     "bot.json": JSON.stringify(
       {
         schemaVersion: 1,
@@ -119,6 +165,6 @@ export function starter(
     "README.md":
       "# " +
       name +
-      "\nReplies when mentioned. Counter survives restarts and code releases.\n\nhandle(event, state) returns { state, actions }. Reply actions can only target the incoming channel. State schema version: 1.\n",
+      "\nReplies when mentioned. Counter survives restarts and code releases.\n\nexport handle(event, storage) returns { actions }; storage.sql and transactionSync use native DO SQLite through an invocation-scoped capability; cursors and methods expire when handle returns. Async/KV methods are unsupported. The platform owns Discord connections and credentials. Reply actions can only target the incoming channel. State schema version: 1.\n",
   };
 }

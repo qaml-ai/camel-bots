@@ -7,6 +7,7 @@ type Session = {
   builder: string;
   hosting: string;
   authMode: string;
+  sourceWorkspace: string;
 };
 function App() {
   const [session, setSession] = useState<Session | null>(null),
@@ -467,9 +468,7 @@ function App() {
                               {preview.actions[0]?.text ||
                                 "No reply for this event."}
                             </p>
-                            <small>
-                              State: {JSON.stringify(preview.state)}
-                            </small>
+                            <small>Disposable native SQLite rehearsal</small>
                           </div>
                         </div>
                       )}
@@ -481,6 +480,10 @@ function App() {
                         void run("Simulating", async () =>
                           setPreview(
                             await action("simulate", {
+                              version: 1,
+                              kind: "discord.message",
+                              guildId:
+                                bot.connector.guildId || "1556799757756661770",
                               id: crypto.randomUUID(),
                               channelId: "general",
                               author: "Miguel",
@@ -526,13 +529,49 @@ function App() {
                       </div>
                     )}
                     <div className="limits">
-                      150 ms / event · 16 MB sandbox · 8 KB state · 2 replies /
-                      event
+                      150 ms / event · 128 MB container · native SQLite · 2
+                      replies / event
                     </div>
                   </div>
                 ) : tab === "source" ? (
                   <div className="tab-content source">
-                    <p>Persistent source. Each release freezes a copy.</p>
+                    <p>
+                      {bot.workspace
+                        ? "Source workspace. Releases freeze a private package."
+                        : "Persistent source. Each release freezes a copy."}
+                    </p>
+                    {!bot.workspace &&
+                      session.sourceWorkspace !== "disabled" && (
+                        <>
+                          <button
+                            className="secondary"
+                            disabled={!!busy}
+                            onClick={() =>
+                              void run("Copying source", async () => {
+                                await action("source-workspace", {
+                                  acknowledgeSourceCopy: true,
+                                });
+                              })
+                            }
+                          >
+                            Use source workspace
+                          </button>
+                          <p className="footnote">
+                            Copy these files into a source workspace. Existing
+                            releases and bot data stay available.{" "}
+                            {session.sourceWorkspace === "local"
+                              ? "This preview uses a local synthetic volume."
+                              : "Creates a private camelRun source volume."}
+                          </p>
+                        </>
+                      )}
+                    {bot.workspace && (
+                      <p className="footnote">
+                        {bot.workspace.status === "ready"
+                          ? `${bot.sourceRelease?.fileCount || 0} files in the last immutable package`
+                          : "Source migration needs operator reconciliation."}
+                      </p>
+                    )}
                     <div className="file-tabs">
                       {Object.keys(bot.files).map((f) => (
                         <button
@@ -554,17 +593,25 @@ function App() {
                       disabled={!!busy || code === bot.files[file]}
                       onClick={() =>
                         void run("Saving", async () => {
-                          await action("files", {
-                            files: { ...bot.files, [file]: code },
-                          });
+                          if (bot.workspace)
+                            await action("source-file", {
+                              path: file,
+                              text: code,
+                              version: bot.sourceVersions?.[file] || 0,
+                            });
+                          else
+                            await action("files", {
+                              files: { ...bot.files, [file]: code },
+                            });
                         })
                       }
                     >
                       Save source
                     </button>
                     <p className="footnote">
-                      Plain JavaScript in QuickJS. No imports, Node APIs,
-                      network, or dependency installation.
+                      Worker JavaScript/TypeScript in pinned workerd inside
+                      gVisor. Static relative project imports are supported. No
+                      Node APIs, network, or dependency installation.
                     </p>
                   </div>
                 ) : (
@@ -572,8 +619,9 @@ function App() {
                     <div className="eyebrow">SHIP WITH A SAFETY NET</div>
                     <h3>A home for every version.</h3>
                     <p>
-                      Each bot has private SQLite state and a bounded event
-                      sandbox. Code rollback keeps the current database.
+                      Each bot has private native Durable Object SQLite and a
+                      bounded event sandbox. Code rollback keeps the current
+                      database.
                     </p>
                     <div className="hosting-card">
                       <span>✳</span>

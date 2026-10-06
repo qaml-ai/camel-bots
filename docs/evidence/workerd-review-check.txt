@@ -1,0 +1,441 @@
+
+> camel-bots@0.1.0 check
+> npm test && npm run lint && npm run build
+
+
+> camel-bots@0.1.0 test
+> bash deploy/build-worker.sh && node --import tsx --test --test-concurrency=1 tests/*.test.ts
+
+TAP version 13
+# Subtest: AWS handoff binds account/private instance/expiry and transfers synthetic secrets only through stdin
+ok 1 - AWS handoff binds account/private instance/expiry and transfers synthetic secrets only through stdin
+  ---
+  duration_ms: 5.716
+  type: 'test'
+  ...
+# Subtest: root receiver binds instance principal, writes private env files without enabling gateway or printing keys
+ok 2 - root receiver binds instance principal, writes private env files without enabling gateway or printing keys
+  ---
+  duration_ms: 1.323875
+  type: 'test'
+  ...
+# (node:87819) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: counter persists, duplicates do not increment, conflicting receipt rejects, restart recovers
+ok 3 - counter persists, duplicates do not increment, conflicting receipt rejects, restart recovers
+  ---
+  duration_ms: 199.118708
+  type: 'test'
+  ...
+# Subtest: sandbox rejects loops, process access, oversized state, forged cross-channel actions and too many replies
+ok 4 - sandbox rejects loops, process access, oversized state, forged cross-channel actions and too many replies
+  ---
+  duration_ms: 406.299125
+  type: 'test'
+  ...
+# Subtest: source validation denies traversal, dependency files, invalid manifest and embedded secrets
+ok 5 - source validation denies traversal, dependency files, invalid manifest and embedded secrets
+  ---
+  duration_ms: 0.839416
+  type: 'test'
+  ...
+# Subtest: contract tests are hash-linked to exact source
+ok 6 - contract tests are hash-linked to exact source
+  ---
+  duration_ms: 122.308667
+  type: 'test'
+  ...
+# Subtest: HTTP auth, ownership, CSRF, repeat publish, stop, rollback, stale tests and retries
+ok 7 - HTTP auth, ownership, CSRF, repeat publish, stop, rollback, stale tests and retries
+  ---
+  duration_ms: 256.284458
+  type: 'test'
+  ...
+# Subtest: per-bot operation concurrency rejects repeat clicks in flight and allows retry after failure
+ok 8 - per-bot operation concurrency rejects repeat clicks in flight and allows retry after failure
+  ---
+  duration_ms: 5.489291
+  type: 'test'
+  ...
+# Subtest: Fly config is bounded, immutable, bot-scoped and never includes credential source
+ok 9 - Fly config is bounded, immutable, bot-scoped and never includes credential source
+  ---
+  duration_ms: 0.442959
+  type: 'test'
+  ...
+# Subtest: live Fly fails closed before network without approval and mock never calls fetch
+ok 10 - live Fly fails closed before network without approval and mock never calls fetch
+  ---
+  duration_ms: 0.2635
+  type: 'test'
+  ...
+# Subtest: Fly mocked HTTP lifecycle verifies network, encrypted volume and immutable release before create/update
+ok 11 - Fly mocked HTTP lifecycle verifies network, encrypted volume and immutable release before create/update
+  ---
+  duration_ms: 3.745542
+  type: 'test'
+  ...
+# Subtest: daily builder budget and bot quotas are enforced
+ok 12 - daily builder budget and bot quotas are enforced
+  ---
+  duration_ms: 7.183334
+  type: 'test'
+  ...
+# Subtest: uncertain live deployment is persisted and cannot blindly create again after restart
+ok 13 - uncertain live deployment is persisted and cannot blindly create again after restart
+  ---
+  duration_ms: 126.095458
+  type: 'test'
+  ...
+# Subtest: workerd deadlines and globals are isolated across invocations
+ok 14 - workerd deadlines and globals are isolated across invocations
+  ---
+  duration_ms: 231.118792
+  type: 'test'
+  ...
+# Subtest: Fly log reader uses the official fixed cmd contract and validates bounded output
+ok 15 - Fly log reader uses the official fixed cmd contract and validates bounded output
+  ---
+  duration_ms: 0.604292
+  type: 'test'
+  ...
+# Subtest: production start refuses missing password auth and insecure cookies
+ok 16 - production start refuses missing password auth and insecure cookies
+  ---
+  duration_ms: 0.084916
+  type: 'test'
+  ...
+# Subtest: app-scoped Fly deploys verify exact identity and fail closed on isolation or access denial
+    # Subtest: direct network metadata uses only target-app endpoints
+    ok 1 - direct network metadata uses only target-app endpoints
+      ---
+      duration_ms: 11.896708
+      type: 'test'
+      ...
+    # Subtest: missing network requires a recent operator record pinned to this app and tenant
+    ok 2 - missing network requires a recent operator record pinned to this app and tenant
+      ---
+      duration_ms: 2.600417
+      type: 'test'
+      ...
+    # Subtest: missing network and no operator verification
+    ok 3 - missing network and no operator verification
+      ---
+      duration_ms: 0.158958
+      type: 'test'
+      ...
+    # Subtest: other app returned
+    ok 4 - other app returned
+      ---
+      duration_ms: 0.101917
+      type: 'test'
+      ...
+    # Subtest: other organization returned
+    ok 5 - other organization returned
+      ---
+      duration_ms: 0.156125
+      type: 'test'
+      ...
+    # Subtest: missing organization
+    ok 6 - missing organization
+      ---
+      duration_ms: 0.162292
+      type: 'test'
+      ...
+    # Subtest: missing app identity
+    ok 7 - missing app identity
+      ---
+      duration_ms: 0.137333
+      type: 'test'
+      ...
+    # Subtest: default network
+    ok 8 - default network
+      ---
+      duration_ms: 0.227042
+      type: 'test'
+      ...
+    # Subtest: wrong network cannot be overridden by operator record
+    ok 9 - wrong network cannot be overridden by operator record
+      ---
+      duration_ms: 0.466375
+      type: 'test'
+      ...
+    # Subtest: app name reused with new id
+    ok 10 - app name reused with new id
+      ---
+      duration_ms: 0.151209
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other app
+    ok 11 - operator record belongs to other app
+      ---
+      duration_ms: 0.1095
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other organization
+    ok 12 - operator record belongs to other organization
+      ---
+      duration_ms: 0.099292
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other network
+    ok 13 - operator record belongs to other network
+      ---
+      duration_ms: 0.085042
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other bot
+    ok 14 - operator record belongs to other bot
+      ---
+      duration_ms: 0.116416
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other owner
+    ok 15 - operator record belongs to other owner
+      ---
+      duration_ms: 0.093083
+      type: 'test'
+      ...
+    # Subtest: operator record transplanted to other tenant
+    ok 16 - operator record transplanted to other tenant
+      ---
+      duration_ms: 0.287917
+      type: 'test'
+      ...
+    # Subtest: stale operator record
+    ok 17 - stale operator record
+      ---
+      duration_ms: 0.105958
+      type: 'test'
+      ...
+    # Subtest: future operator record
+    ok 18 - future operator record
+      ---
+      duration_ms: 0.097583
+      type: 'test'
+      ...
+    # Subtest: 401 authentication denied
+    ok 19 - 401 authentication denied
+      ---
+      duration_ms: 0.068833
+      type: 'test'
+      ...
+    # Subtest: 403 scoped access denied
+    ok 20 - 403 scoped access denied
+      ---
+      duration_ms: 0.051584
+      type: 'test'
+      ...
+    # Subtest: 404 target app missing
+    ok 21 - 404 target app missing
+      ---
+      duration_ms: 0.046416
+      type: 'test'
+      ...
+    # Subtest: token cannot reach another app and no broad fallback is attempted
+    ok 22 - token cannot reach another app and no broad fallback is attempted
+      ---
+      duration_ms: 0.218
+      type: 'test'
+      ...
+    # Subtest: encrypted volume and existing bot ownership remain required before any mutation
+    ok 23 - encrypted volume and existing bot ownership remain required before any mutation
+      ---
+      duration_ms: 0.431458
+      type: 'test'
+      ...
+    1..23
+ok 17 - app-scoped Fly deploys verify exact identity and fail closed on isolation or access denial
+  ---
+  duration_ms: 20.529417
+  type: 'test'
+  ...
+# (node:88263) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: sandbox command pins runsc/image, resource limits, no network, only private tenant storage mount and no credentials
+ok 18 - sandbox command pins runsc/image, resource limits, no network, only private tenant storage mount and no credentials
+  ---
+  duration_ms: 0.780458
+  type: 'test'
+  ...
+# Subtest: product broker isolates tenants, channels, bot state and action capabilities
+ok 19 - product broker isolates tenants, channels, bot state and action capabilities
+  ---
+  duration_ms: 339.920084
+  type: 'test'
+  ...
+# Subtest: concurrent duplicate events commit once; source redeploy and runner restart keep SQLite state
+ok 20 - concurrent duplicate events commit once; source redeploy and runner restart keep SQLite state
+  ---
+  duration_ms: 480.226084
+  type: 'test'
+  ...
+# Subtest: invalid raw proposals and handler limits fail without committing; failures recover
+ok 21 - invalid raw proposals and handler limits fail without committing; failures recover
+  ---
+  duration_ms: 815.21875
+  type: 'test'
+  ...
+# Subtest: expiry, immutable version/image/hash and duplicate route registration fail closed
+ok 22 - expiry, immutable version/image/hash and duplicate route registration fail closed
+  ---
+  duration_ms: 323.791208
+  type: 'test'
+  ...
+# Subtest: outbox uncertainty prevents automatic duplicate sends across restart
+ok 23 - outbox uncertainty prevents automatic duplicate sends across restart
+  ---
+  duration_ms: 207.084333
+  type: 'test'
+  ...
+# Subtest: per-bot queue admission is bounded and stop waits for committed event
+ok 24 - per-bot queue admission is bounded and stop waits for committed event
+  ---
+  duration_ms: 1386.086833
+  type: 'test'
+  ...
+# Subtest: web release lifecycle integrates real Unix socket protocol, preserves UI modes and idempotency
+ok 25 - web release lifecycle integrates real Unix socket protocol, preserves UI modes and idempotency
+  ---
+  duration_ms: 552.415583
+  type: 'test'
+  ...
+# Subtest: native Linux runsc filesystem/network and cgroup physical memory checks
+ok 26 - native Linux runsc filesystem/network and cgroup physical memory checks # SKIP
+  ---
+  duration_ms: 0.234333
+  type: 'test'
+  ...
+# Subtest: production rehearsal and simulation go through the scoped runner socket without web Docker access
+ok 27 - production rehearsal and simulation go through the scoped runner socket without web Docker access
+  ---
+  duration_ms: 10.297042
+  type: 'test'
+  ...
+# Subtest: deploy validates migrations on closed current-data copies before activation and retains old release on failure
+ok 28 - deploy validates migrations on closed current-data copies before activation and retains old release on failure
+  ---
+  duration_ms: 881.647041
+  type: 'test'
+  ...
+# Subtest: secure user handoff scopes tokens, hides secrets and stages without deploying
+ok 29 - secure user handoff scopes tokens, hides secrets and stages without deploying
+  ---
+  duration_ms: 5.044542
+  type: 'test'
+  ...
+# (node:88644) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Worker compiler accepts TypeScript, rejects imported clients, raw Node/filesystem/socket modules and dependencies
+ok 30 - Worker compiler accepts TypeScript, rejects imported clients, raw Node/filesystem/socket modules and dependencies
+  ---
+  duration_ms: 20.237542
+  type: 'test'
+  ...
+# Subtest: artifact boundary verifies code, runtime, compatibility date and migration hashes independently
+ok 31 - artifact boundary verifies code, runtime, compatibility date and migration hashes independently
+  ---
+  duration_ms: 1.838625
+  type: 'test'
+  ...
+# Subtest: workerd explicitly denies internet, Discord REST, metadata and loopback egress
+ok 32 - workerd explicitly denies internet, Discord REST, metadata and loopback egress
+  ---
+  duration_ms: 170.07525
+  type: 'test'
+  ...
+# Subtest: native DO SQLite preserves stable object files across restart and code rollback
+ok 33 - native DO SQLite preserves stable object files across restart and code rollback
+  ---
+  duration_ms: 118.432583
+  type: 'test'
+  ...
+# Subtest: additive migrations are tested on a copy, reject rewritten/destructive versions, preserve original data
+ok 34 - additive migrations are tested on a copy, reject rewritten/destructive versions, preserve original data
+  ---
+  duration_ms: 168.147208
+  type: 'test'
+  ...
+# Subtest: failed handlers and forged/oversized actions roll back native SQL writes
+ok 35 - failed handlers and forged/oversized actions roll back native SQL writes
+  ---
+  duration_ms: 434.417667
+  type: 'test'
+  ...
+# Subtest: trusted mount is exactly one private tenant directory; no broad Disk binding or Node compatibility
+ok 36 - trusted mount is exactly one private tenant directory; no broad Disk binding or Node compatibility
+  ---
+  duration_ms: 0.351292
+  type: 'test'
+  ...
+# Subtest: broker enforces a single owner across restart
+ok 37 - broker enforces a single owner across restart
+  ---
+  duration_ms: 2.862875
+  type: 'test'
+  ...
+# Subtest: storage quota and symlinks fail closed without touching other files
+ok 38 - storage quota and symlinks fail closed without touching other files
+  ---
+  duration_ms: 0.936917
+  type: 'test'
+  ...
+# Subtest: legacy broker data remains intact and uncertain native commits cannot be replayed
+ok 39 - legacy broker data remains intact and uncertain native commits cannot be replayed
+  ---
+  duration_ms: 5.194167
+  type: 'test'
+  ...
+# Subtest: native storage is revoked before async continuations and queued callbacks can write
+ok 40 - native storage is revoked before async continuations and queued callbacks can write
+  ---
+  duration_ms: 595.640333
+  type: 'test'
+  ...
+# Subtest: tenant global and prototype tampering cannot bypass validation or commit invalid native actions
+ok 41 - tenant global and prototype tampering cannot bypass validation or commit invalid native actions
+  ---
+  duration_ms: 724.706166
+  type: 'test'
+  ...
+# Subtest: Linux generated writes require kernel-bounded aggregate byte and inode capacity, not an env flag
+ok 42 - Linux generated writes require kernel-bounded aggregate byte and inode capacity, not an env flag
+  ---
+  duration_ms: 0.766792
+  type: 'test'
+  ...
+# Subtest: native retained cursor/iterator/SQL/transaction references all reject after revocation and an await
+ok 43 - native retained cursor/iterator/SQL/transaction references all reject after revocation and an await
+  ---
+  duration_ms: 41.39025
+  type: 'test'
+  ...
+1..43
+# tests 66
+# suites 0
+# pass 65
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 10089.928083
+
+> camel-bots@0.1.0 lint
+> prettier --check server runner tests web docs deploy scripts README.md package.json tsconfig.json vite.config.ts
+
+Checking formatting...
+All matched files use Prettier code style!
+
+> camel-bots@0.1.0 build
+> tsc --noEmit && vite build
+
+vite v8.3.2 building client environment for production...
+transforming...
+✓ 15 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.48 kB │ gzip:  0.31 kB
+dist/assets/index-B8PSuv6P.css   11.73 kB │ gzip:  3.43 kB
+dist/assets/index-B1FIcaIM.js   234.53 kB │ gzip: 73.31 kB
+
+✓ built in 85ms

@@ -1,84 +1,114 @@
-import { getQuickJS } from "quickjs-emscripten";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
-  Event,
-  Proposal,
   type BotEvent,
   type TestReport,
   type Files,
   digest,
 } from "./domain.ts";
+import { compileFiles, type Artifact, hashText, engine } from "./engine.ts";
+import { executeLocal } from "../runner/engine-local.ts";
 export async function execute(
-  source: string,
+  input: Files | Artifact,
   event: BotEvent,
-  state: Record<string, unknown> = {},
+  directory?: string,
+  namespace = hashText("isolated-rehearsal-v1"),
+  operation: "event" | "migrate" = "event",
 ) {
-  Event.parse(event);
-  if (source.length > 16000) throw new Error("Source too large");
-  const q = await getQuickJS(),
-    rt = q.newRuntime();
-  rt.setMemoryLimit(16 * 1024 * 1024);
-  rt.setMaxStackSize(256 * 1024);
-  const deadline = Date.now() + 150;
-  rt.setInterruptHandler(() => Date.now() > deadline);
-  const ctx = rt.newContext();
+  if (process.env.NODE_ENV === "production")
+    throw Error("Use the trusted runner rehearsal endpoint in production");
+  const artifact =
+    "runtime" in input
+      ? (input as Artifact)
+      : await compileFiles(input as Files);
+  const temporary = !directory;
+  directory ??= mkdtempSync(join(tmpdir(), "cw-test-"));
   try {
-    const result = ctx.evalCode(
-      `'use strict';${source}\nJSON.stringify(handle(${JSON.stringify(event)},${JSON.stringify(state)}))`,
-    );
-    if (result.error) {
-      const message = ctx.dump(result.error);
-      result.error.dispose();
-      throw new Error(
-        "Sandbox failed: " + String(message.message || message).slice(0, 300),
+    if (process.platform === "linux") {
+      const { GvisorExecutor } = await import("../runner/gvisor.ts");
+      const executor = new GvisorExecutor(process.env.SANDBOX_IMAGE || "");
+      executor.preflight();
+      return await executor.execute(
+        artifact,
+        event,
+        directory,
+        namespace,
+        operation,
       );
     }
-    const raw = ctx.dump(result.value);
-    result.value.dispose();
-    if (typeof raw !== "string" || raw.length > 12000)
-      throw new Error("Output exceeds 12 KB");
-    const proposal = Proposal.parse(JSON.parse(raw));
-    if (JSON.stringify(proposal.state).length > 8000)
-      throw new Error("State exceeds 8 KB");
-    return proposal;
+    return await executeLocal(artifact, event, directory, namespace, operation);
   } finally {
-    ctx.dispose();
-    rt.dispose();
+    if (temporary) rmSync(directory, { recursive: true, force: true });
   }
 }
-export async function testFiles(files: Files): Promise<TestReport> {
+export async function testFiles(
+  files: Files,
+  run: (
+    artifact: Artifact,
+    event: BotEvent,
+    directory: string,
+    namespace: string,
+  ) => Promise<import("./domain.ts").Proposal> = execute,
+  baseDirectory = tmpdir(),
+): Promise<TestReport> {
   const cases: TestReport["cases"] = [];
-  const event: BotEvent = {
-    id: "test-1",
-    channelId: "general",
-    author: "Miguel",
-    text: "@bot hello",
-    mentioned: true,
-  };
-  let state: Record<string, unknown> = {};
-  for (const [name, ev] of [
-    ["Replies to a mention", event],
-    ["Keeps state across events", { ...event, id: "test-2" }],
-    ["Ignores ordinary messages", { ...event, id: "test-3", mentioned: false }],
-  ] as const) {
-    try {
-      const result = await execute(files["bot.js"], ev, state);
-      const ok = ev.mentioned
-        ? result.actions.length > 0
-        : result.actions.length === 0;
-      state = result.state;
-      cases.push({
-        name,
-        passed: ok,
-        detail: ok
-          ? result.actions[0]?.text || "No reply sent"
-          : "Unexpected reply behavior",
-      });
-    } catch (e) {
-      cases.push({ name, passed: false, detail: (e as Error).message });
+  const directory = mkdtempSync(join(baseDirectory, "cw-rehearsal-"));
+  let artifact: Artifact | undefined;
+  try {
+    artifact = await compileFiles(files);
+    const event: BotEvent = {
+      version: 1,
+      kind: "discord.message",
+      guildId: "1556799757756661770",
+      id: "test-1",
+      channelId: "general",
+      author: "Miguel",
+      text: "@bot hello",
+      mentioned: true,
+    };
+    for (const [name, ev] of [
+      ["Replies to a mention", event],
+      ["Keeps state across process restarts", { ...event, id: "test-2" }],
+      [
+        "Ignores ordinary messages",
+        { ...event, id: "test-3", mentioned: false },
+      ],
+    ] as const) {
+      try {
+        const result = await run(
+          artifact,
+          ev,
+          directory,
+          hashText("isolated-rehearsal-v1"),
+        );
+        const ok = ev.mentioned
+          ? result.actions.length > 0
+          : result.actions.length === 0;
+        cases.push({
+          name,
+          passed: ok,
+          detail: ok
+            ? result.actions[0]?.text || "No reply sent"
+            : "Unexpected reply behavior",
+        });
+      } catch (e) {
+        cases.push({ name, passed: false, detail: (e as Error).message });
+      }
     }
+  } catch (e) {
+    cases.push({
+      name: "Compile Worker module",
+      passed: false,
+      detail: (e as Error).message,
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
   return {
     hash: digest(files),
+    artifact,
+    engine: engine.runtime,
     passed: cases.every((x) => x.passed),
     cases,
     at: new Date().toISOString(),

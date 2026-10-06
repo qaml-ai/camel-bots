@@ -1,0 +1,4 @@
+verifyExitCode=0
+Unit verifier output retained; production unit activation/credentials/users/TLS not exercised.
+NextElapseUSecRealtime=Tue 2026-10-06 15:12:32 UTC
+ActiveState=active

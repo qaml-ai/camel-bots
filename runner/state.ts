@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { execute } from "../server/sandbox.ts";
+import { type Artifact } from "../server/engine.ts";
 import { Event, Proposal, type BotEvent } from "../server/domain.ts";
 export class BotState {
   db: DatabaseSync;
@@ -11,13 +11,9 @@ export class BotState {
     );
   }
   async event(
-    source: string,
+    artifact: Artifact,
     event: BotEvent,
-    executor: (
-      source: string,
-      event: BotEvent,
-      state: Record<string, unknown>,
-    ) => Promise<unknown> = execute,
+    executor: (artifact: Artifact, event: BotEvent) => Promise<unknown>,
   ) {
     Event.parse(event);
     const hash = createHash("sha256")
@@ -38,21 +34,27 @@ export class BotState {
       throw new Error(
         "Receipt quota reached; operator retention review required",
       );
-    const state = JSON.parse(
-      (
-        this.db.prepare("SELECT json FROM state WHERE id=1").get() as {
-          json: string;
-        }
-      ).json,
-    );
-    const proposal = Proposal.parse(await executor(source, event, state));
-    if (Buffer.byteLength(JSON.stringify(proposal.state)) > 8000)
-      throw Error("State exceeds 8 KB");
+    // A crash between tenant commit and broker commit is uncertain. Persist an
+    // admission marker first and never automatically execute this event twice.
+    this.db.exec("CREATE TABLE IF NOT EXISTS invocations(id TEXT PRIMARY KEY)");
+    if (this.db.prepare("SELECT id FROM invocations WHERE id=?").get(event.id))
+      throw Error("Uncertain invocation requires operator reconciliation");
+    if (
+      Number(
+        (
+          this.db.prepare("SELECT count(*) n FROM invocations").get() as {
+            n: number;
+          }
+        ).n,
+      ) >= 10000
+    )
+      throw Error(
+        "Invocation quota reached; operator retention review required",
+      );
+    this.db.prepare("INSERT INTO invocations VALUES(?)").run(event.id);
+    const proposal = Proposal.parse(await executor(artifact, event));
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.db
-        .prepare("UPDATE state SET json=? WHERE id=1")
-        .run(JSON.stringify(proposal.state));
       this.db.prepare("INSERT INTO receipts VALUES(?,?)").run(event.id, hash);
       proposal.actions.forEach((a, i) =>
         this.db

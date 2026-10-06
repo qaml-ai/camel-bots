@@ -1,11 +1,19 @@
 import { request } from "node:http";
-import { type Bot, type Version } from "./domain.ts";
+import {
+  type Bot,
+  type Version,
+  type TestReport,
+  type BotEvent,
+  type Proposal,
+} from "./domain.ts";
 export interface Hosting {
   readonly mode: "mock" | "live";
   readonly image?: string;
   deploy(bot: Bot, version: Version): Promise<NonNullable<Bot["deployment"]>>;
   stop(bot: Bot): Promise<NonNullable<Bot["deployment"]>>;
   status(bot: Bot): Promise<Bot["deployment"] | null>;
+  test?(bot: Bot): Promise<TestReport>;
+  simulate?(bot: Bot, event: BotEvent): Promise<Proposal>;
   logs(bot: Bot): Promise<{ at: string; text: string }[]>;
 }
 export class HostingProvider implements Hosting {
@@ -14,7 +22,12 @@ export class HostingProvider implements Hosting {
     public readonly mode: "mock" | "live",
     private socket = process.env.RUNNER_SOCKET || "/run/camel-bots/runner.sock",
   ) {}
-  private call(bot: Bot, action: string, version?: Version): Promise<any> {
+  private call(
+    bot: Bot,
+    action: string,
+    version?: Version,
+    rehearsal?: { files: Bot["files"]; event?: BotEvent },
+  ): Promise<any> {
     if (process.env.ALLOW_LOCAL_RUNNER !== "true")
       return Promise.reject(Error("Linux runner requires operator approval"));
     const body = JSON.stringify({
@@ -22,6 +35,7 @@ export class HostingProvider implements Hosting {
       bot: bot.id,
       action,
       ...(version ? { version } : {}),
+      ...rehearsal,
     });
     return new Promise((resolve, reject) => {
       const req = request(
@@ -48,6 +62,19 @@ export class HostingProvider implements Hosting {
             if (Buffer.byteLength(output) > 32000) req.destroy();
           });
           res.on("end", () => {
+            if (res.statusCode === 400) {
+              try {
+                if (JSON.parse(output).code === "MIGRATION_VALIDATION_FAILED")
+                  return reject(
+                    Object.assign(
+                      Error(
+                        "Migration validation on current data failed; previous release retained",
+                      ),
+                      { code: "MIGRATION_VALIDATION_FAILED" },
+                    ),
+                  );
+              } catch {}
+            }
             if (res.statusCode !== 200)
               return reject(
                 Error(
@@ -70,6 +97,18 @@ export class HostingProvider implements Hosting {
       );
       req.end(body);
     });
+  }
+  async test(bot: Bot): Promise<TestReport> {
+    if (this.mode === "live")
+      return this.call(bot, "test", undefined, { files: bot.files });
+    const { testFiles } = await import("./sandbox.ts");
+    return testFiles(bot.files);
+  }
+  async simulate(bot: Bot, event: BotEvent): Promise<Proposal> {
+    if (this.mode === "live")
+      return this.call(bot, "simulate", undefined, { files: bot.files, event });
+    const { execute } = await import("./sandbox.ts");
+    return execute(bot.files, event);
   }
   async deploy(bot: Bot, version: Version) {
     if (this.mode === "live") return this.call(bot, "deploy", version);

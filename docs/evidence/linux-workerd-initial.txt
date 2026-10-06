@@ -1,0 +1,985 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.sandbox
+#1 transferring dockerfile: 1.06kB done
+#1 WARN: FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 1)
+#1 WARN: FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 6)
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/node:22.21.1-bookworm-slim@sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c
+#2 DONE 0.8s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 83B done
+#3 DONE 0.0s
+
+#4 [internal] load build context
+#4 transferring context: 140.39kB 0.0s done
+#4 DONE 0.0s
+
+#5 [bridge 1/5] FROM docker.io/library/node:22.21.1-bookworm-slim@sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c
+#5 resolve docker.io/library/node:22.21.1-bookworm-slim@sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c 0.0s done
+#5 DONE 0.1s
+
+#5 [bridge 1/5] FROM docker.io/library/node:22.21.1-bookworm-slim@sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c
+#5 sha256:f72aedeaeb505d5d37a36a72a1cd7226d2411316130211ab1d319730bf6931d2 447B / 447B 0.1s done
+#5 sha256:b0e670e4d938455d5f209d46248900acafbce8956cca163290a772418e4b376a 0B / 49.48MB 0.2s
+#5 sha256:7351856d1071511142cdaa7e193ddebe2bd1013c13d6a3a0ab1d7bb91b2943eb 1.71MB / 1.71MB 0.3s done
+#5 sha256:73c2b2f30c9169a9d1d500e414a7d0345ffd35ddd2448dbaa28057c627e722d0 3.31kB / 3.31kB 0.2s done
+#5 sha256:c02d17997ce3d2c82e082235ea0b5152d06ee659c4e2fabcf1e0079312f1bcde 0B / 28.23MB 0.2s
+#5 sha256:b0e670e4d938455d5f209d46248900acafbce8956cca163290a772418e4b376a 18.87MB / 49.48MB 0.3s
+#5 sha256:c02d17997ce3d2c82e082235ea0b5152d06ee659c4e2fabcf1e0079312f1bcde 28.23MB / 28.23MB 0.4s done
+#5 sha256:b0e670e4d938455d5f209d46248900acafbce8956cca163290a772418e4b376a 49.48MB / 49.48MB 0.5s done
+#5 extracting sha256:c02d17997ce3d2c82e082235ea0b5152d06ee659c4e2fabcf1e0079312f1bcde
+#5 extracting sha256:c02d17997ce3d2c82e082235ea0b5152d06ee659c4e2fabcf1e0079312f1bcde 0.9s done
+#5 DONE 1.5s
+
+#5 [bridge 1/5] FROM docker.io/library/node:22.21.1-bookworm-slim@sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c
+#5 extracting sha256:73c2b2f30c9169a9d1d500e414a7d0345ffd35ddd2448dbaa28057c627e722d0 0.0s done
+#5 extracting sha256:b0e670e4d938455d5f209d46248900acafbce8956cca163290a772418e4b376a
+#5 extracting sha256:b0e670e4d938455d5f209d46248900acafbce8956cca163290a772418e4b376a 1.3s done
+#5 DONE 2.8s
+
+#5 [bridge 1/5] FROM docker.io/library/node:22.21.1-bookworm-slim@sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c
+#5 extracting sha256:7351856d1071511142cdaa7e193ddebe2bd1013c13d6a3a0ab1d7bb91b2943eb 0.1s done
+#5 extracting sha256:f72aedeaeb505d5d37a36a72a1cd7226d2411316130211ab1d319730bf6931d2 0.0s done
+#5 DONE 2.9s
+
+#6 [stage-1 2/6] WORKDIR /app
+#6 DONE 1.6s
+
+#7 [bridge 2/5] RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+#7 0.254 Get:1 http://deb.debian.org/debian bookworm InRelease [151 kB]
+#7 0.285 Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
+#7 0.293 Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [34.8 kB]
+#7 0.349 Get:4 http://deb.debian.org/debian bookworm/main amd64 Packages [8790 kB]
+#7 0.534 Get:5 http://deb.debian.org/debian bookworm-updates/main amd64 Packages [6924 B]
+#7 0.559 Get:6 http://deb.debian.org/debian-security bookworm-security/main amd64 Packages [349 kB]
+#7 1.269 Fetched 9388 kB in 1s (9116 kB/s)
+#7 1.269 Reading package lists...
+#7 1.768 Reading package lists...
+#7 ...
+
+#8 [stage-1 3/6] COPY package.json package-lock.json ./
+#8 DONE 0.2s
+
+#9 [stage-1 4/6] RUN npm ci --ignore-scripts --omit=dev && cp node_modules/@cloudflare/workerd-linux-64/bin/workerd /app/workerd && /app/workerd --version | grep -x 'workerd 2026-10-06' && rm -rf node_modules package.json package-lock.json
+#9 ...
+
+#7 [bridge 2/5] RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+#7 1.768 Reading package lists...
+#7 2.488 Building dependency tree...
+#7 2.668 Reading state information...
+#7 2.841 The following additional packages will be installed:
+#7 2.841   binutils binutils-common binutils-x86-64-linux-gnu cpp cpp-12 gcc-12
+#7 2.842   libasan8 libatomic1 libbinutils libc-bin libc-dev-bin libc6 libcc1-0
+#7 2.842   libcrypt-dev libctf-nobfd0 libctf0 libgcc-12-dev libgomp1 libgprofng0
+#7 2.843   libgssapi-krb5-2 libisl23 libitm1 libjansson4 libk5crypto3 libkeyutils1
+#7 2.843   libkrb5-3 libkrb5support0 liblsan0 libmpc3 libmpfr6 libnsl-dev libnsl2
+#7 2.844   libquadmath0 libssl3 libtirpc-common libtirpc-dev libtirpc3 libtsan2
+#7 2.845   libubsan1 linux-libc-dev rpcsvc-proto
+#7 2.847 Suggested packages:
+#7 2.847   binutils-doc cpp-doc gcc-12-locales cpp-12-doc gcc-multilib make
+#7 2.848   manpages-dev autoconf automake libtool flex bison gdb gcc-doc
+#7 2.848   gcc-12-multilib gcc-12-doc glibc-doc libc-l10n locales libnss-nis
+#7 2.848   libnss-nisplus krb5-doc krb5-user
+#7 2.849 Recommended packages:
+#7 2.849   manpages manpages-dev libc-devtools krb5-locales
+#7 3.047 The following NEW packages will be installed:
+#7 3.048   binutils binutils-common binutils-x86-64-linux-gnu cpp cpp-12 gcc gcc-12
+#7 3.048   libasan8 libatomic1 libbinutils libc-dev-bin libc6-dev libcc1-0 libcrypt-dev
+#7 3.048   libctf-nobfd0 libctf0 libgcc-12-dev libgomp1 libgprofng0 libgssapi-krb5-2
+#7 3.049   libisl23 libitm1 libjansson4 libk5crypto3 libkeyutils1 libkrb5-3
+#7 3.050   libkrb5support0 liblsan0 libmpc3 libmpfr6 libnsl-dev libnsl2 libquadmath0
+#7 3.050   libssl3 libtirpc-common libtirpc-dev libtirpc3 libtsan2 libubsan1
+#7 3.051   linux-libc-dev rpcsvc-proto
+#7 3.052 The following packages will be upgraded:
+#7 3.053   libc-bin libc6
+#7 3.088 2 upgraded, 41 newly installed, 0 to remove and 13 not upgraded.
+#7 3.088 Need to get 56.9 MB of archives.
+#7 3.088 After this operation, 210 MB of additional disk space will be used.
+#7 3.088 Get:1 http://deb.debian.org/debian bookworm/main amd64 libc6 amd64 2.36-9+deb12u14 [2759 kB]
+#7 3.138 Get:2 http://deb.debian.org/debian bookworm/main amd64 libc-bin amd64 2.36-9+deb12u14 [609 kB]
+#7 3.152 Get:3 http://deb.debian.org/debian bookworm/main amd64 binutils-common amd64 2.40-2 [2487 kB]
+#7 3.167 Get:4 http://deb.debian.org/debian bookworm/main amd64 libbinutils amd64 2.40-2 [572 kB]
+#7 3.171 Get:5 http://deb.debian.org/debian bookworm/main amd64 libctf-nobfd0 amd64 2.40-2 [153 kB]
+#7 3.173 Get:6 http://deb.debian.org/debian bookworm/main amd64 libctf0 amd64 2.40-2 [89.8 kB]
+#7 3.174 Get:7 http://deb.debian.org/debian bookworm/main amd64 libgprofng0 amd64 2.40-2 [812 kB]
+#7 3.178 Get:8 http://deb.debian.org/debian bookworm/main amd64 libjansson4 amd64 2.14-2 [40.8 kB]
+#7 3.180 Get:9 http://deb.debian.org/debian bookworm/main amd64 binutils-x86-64-linux-gnu amd64 2.40-2 [2246 kB]
+#7 3.211 Get:10 http://deb.debian.org/debian bookworm/main amd64 binutils amd64 2.40-2 [65.0 kB]
+#7 3.212 Get:11 http://deb.debian.org/debian bookworm/main amd64 libisl23 amd64 0.25-1.1 [683 kB]
+#7 3.218 Get:12 http://deb.debian.org/debian bookworm/main amd64 libmpfr6 amd64 4.2.0-1 [701 kB]
+#7 3.225 Get:13 http://deb.debian.org/debian bookworm/main amd64 libmpc3 amd64 1.3.1-1 [51.5 kB]
+#7 3.226 Get:14 http://deb.debian.org/debian bookworm/main amd64 cpp-12 amd64 12.2.0-14+deb12u1 [9768 kB]
+#7 3.294 Get:15 http://deb.debian.org/debian bookworm/main amd64 cpp amd64 4:12.2.0-3 [6836 B]
+#7 3.295 Get:16 http://deb.debian.org/debian bookworm/main amd64 libcc1-0 amd64 12.2.0-14+deb12u1 [41.7 kB]
+#7 3.295 Get:17 http://deb.debian.org/debian bookworm/main amd64 libgomp1 amd64 12.2.0-14+deb12u1 [116 kB]
+#7 3.296 Get:18 http://deb.debian.org/debian bookworm/main amd64 libitm1 amd64 12.2.0-14+deb12u1 [26.1 kB]
+#7 3.298 Get:19 http://deb.debian.org/debian bookworm/main amd64 libatomic1 amd64 12.2.0-14+deb12u1 [9376 B]
+#7 3.298 Get:20 http://deb.debian.org/debian bookworm/main amd64 libasan8 amd64 12.2.0-14+deb12u1 [2193 kB]
+#7 3.312 Get:21 http://deb.debian.org/debian bookworm/main amd64 liblsan0 amd64 12.2.0-14+deb12u1 [969 kB]
+#7 3.319 Get:22 http://deb.debian.org/debian bookworm/main amd64 libtsan2 amd64 12.2.0-14+deb12u1 [2197 kB]
+#7 3.334 Get:23 http://deb.debian.org/debian bookworm/main amd64 libubsan1 amd64 12.2.0-14+deb12u1 [883 kB]
+#7 3.343 Get:24 http://deb.debian.org/debian bookworm/main amd64 libquadmath0 amd64 12.2.0-14+deb12u1 [145 kB]
+#7 3.344 Get:25 http://deb.debian.org/debian bookworm/main amd64 libgcc-12-dev amd64 12.2.0-14+deb12u1 [2437 kB]
+#7 3.364 Get:26 http://deb.debian.org/debian bookworm/main amd64 gcc-12 amd64 12.2.0-14+deb12u1 [19.3 MB]
+#7 3.460 Get:27 http://deb.debian.org/debian bookworm/main amd64 gcc amd64 4:12.2.0-3 [5216 B]
+#7 3.462 Get:28 http://deb.debian.org/debian bookworm/main amd64 libc-dev-bin amd64 2.36-9+deb12u14 [48.1 kB]
+#7 3.463 Get:29 http://deb.debian.org/debian-security bookworm-security/main amd64 linux-libc-dev amd64 6.1.187-1 [2357 kB]
+#7 3.471 Get:30 http://deb.debian.org/debian bookworm/main amd64 libcrypt-dev amd64 1:4.4.33-2 [118 kB]
+#7 3.474 Get:31 http://deb.debian.org/debian bookworm/main amd64 libkrb5support0 amd64 1.20.1-2+deb12u5 [33.2 kB]
+#7 3.475 Get:32 http://deb.debian.org/debian bookworm/main amd64 libk5crypto3 amd64 1.20.1-2+deb12u5 [79.7 kB]
+#7 3.476 Get:33 http://deb.debian.org/debian bookworm/main amd64 libkeyutils1 amd64 1.6.3-2 [8808 B]
+#7 3.477 Get:34 http://deb.debian.org/debian-security bookworm-security/main amd64 libssl3 amd64 3.0.22-1~deb12u1 [2039 kB]
+#7 3.482 Get:35 http://deb.debian.org/debian bookworm/main amd64 libkrb5-3 amd64 1.20.1-2+deb12u5 [332 kB]
+#7 3.484 Get:36 http://deb.debian.org/debian bookworm/main amd64 libgssapi-krb5-2 amd64 1.20.1-2+deb12u5 [135 kB]
+#7 3.485 Get:37 http://deb.debian.org/debian bookworm/main amd64 libtirpc-common all 1.3.3+ds-1 [14.0 kB]
+#7 3.486 Get:38 http://deb.debian.org/debian bookworm/main amd64 libtirpc3 amd64 1.3.3+ds-1 [85.2 kB]
+#7 3.488 Get:39 http://deb.debian.org/debian bookworm/main amd64 libnsl2 amd64 1.3.0-2 [39.5 kB]
+#7 3.488 Get:40 http://deb.debian.org/debian bookworm/main amd64 libtirpc-dev amd64 1.3.3+ds-1 [191 kB]
+#7 3.490 Get:41 http://deb.debian.org/debian bookworm/main amd64 libnsl-dev amd64 1.3.0-2 [66.4 kB]
+#7 3.491 Get:42 http://deb.debian.org/debian bookworm/main amd64 rpcsvc-proto amd64 1.4.3-1 [63.3 kB]
+#7 3.492 Get:43 http://deb.debian.org/debian bookworm/main amd64 libc6-dev amd64 2.36-9+deb12u14 [1904 kB]
+#7 3.712 debconf: delaying package configuration, since apt-utils is not installed
+#7 3.764 Fetched 56.9 MB in 0s (129 MB/s)
+#7 3.817 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 6096 files and directories currently installed.)
+#7 3.826 Preparing to unpack .../libc6_2.36-9+deb12u14_amd64.deb ...
+#7 3.963 debconf: unable to initialize frontend: Dialog
+#7 3.963 debconf: (TERM is not set, so the dialog frontend is not usable.)
+#7 3.963 debconf: falling back to frontend: Readline
+#7 3.964 debconf: unable to initialize frontend: Readline
+#7 3.964 debconf: (Can't locate Term/ReadLine.pm in @INC (you may need to install the Term::ReadLine module) (@INC contains: /etc/perl /usr/local/lib/x86_64-linux-gnu/perl/5.36.0 /usr/local/share/perl/5.36.0 /usr/lib/x86_64-linux-gnu/perl5/5.36 /usr/share/perl5 /usr/lib/x86_64-linux-gnu/perl-base /usr/lib/x86_64-linux-gnu/perl/5.36 /usr/share/perl/5.36 /usr/local/lib/site_perl) at /usr/share/perl5/Debconf/FrontEnd/Readline.pm line 7.)
+#7 3.964 debconf: falling back to frontend: Teletype
+#7 4.031 Unpacking libc6:amd64 (2.36-9+deb12u14) over (2.36-9+deb12u13) ...
+#7 5.462 Setting up libc6:amd64 (2.36-9+deb12u14) ...
+#7 5.598 debconf: unable to initialize frontend: Dialog
+#7 5.598 debconf: (TERM is not set, so the dialog frontend is not usable.)
+#7 5.598 debconf: falling back to frontend: Readline
+#7 5.598 debconf: unable to initialize frontend: Readline
+#7 5.598 debconf: (Can't locate Term/ReadLine.pm in @INC (you may need to install the Term::ReadLine module) (@INC contains: /etc/perl /usr/local/lib/x86_64-linux-gnu/perl/5.36.0 /usr/local/share/perl/5.36.0 /usr/lib/x86_64-linux-gnu/perl5/5.36 /usr/share/perl5 /usr/lib/x86_64-linux-gnu/perl-base /usr/lib/x86_64-linux-gnu/perl/5.36 /usr/share/perl/5.36 /usr/local/lib/site_perl) at /usr/share/perl5/Debconf/FrontEnd/Readline.pm line 7.)
+#7 5.598 debconf: falling back to frontend: Teletype
+#7 6.780 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 6096 files and directories currently installed.)
+#7 6.792 Preparing to unpack .../libc-bin_2.36-9+deb12u14_amd64.deb ...
+#7 6.816 Unpacking libc-bin (2.36-9+deb12u14) over (2.36-9+deb12u13) ...
+#7 7.063 Setting up libc-bin (2.36-9+deb12u14) ...
+#7 7.187 Selecting previously unselected package binutils-common:amd64.
+#7 7.187 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 6096 files and directories currently installed.)
+#7 7.197 Preparing to unpack .../00-binutils-common_2.40-2_amd64.deb ...
+#7 7.212 Unpacking binutils-common:amd64 (2.40-2) ...
+#7 7.562 Selecting previously unselected package libbinutils:amd64.
+#7 7.564 Preparing to unpack .../01-libbinutils_2.40-2_amd64.deb ...
+#7 7.571 Unpacking libbinutils:amd64 (2.40-2) ...
+#7 7.655 Selecting previously unselected package libctf-nobfd0:amd64.
+#7 7.658 Preparing to unpack .../02-libctf-nobfd0_2.40-2_amd64.deb ...
+#7 7.661 Unpacking libctf-nobfd0:amd64 (2.40-2) ...
+#7 7.713 Selecting previously unselected package libctf0:amd64.
+#7 7.713 Preparing to unpack .../03-libctf0_2.40-2_amd64.deb ...
+#7 7.716 Unpacking libctf0:amd64 (2.40-2) ...
+#7 7.756 Selecting previously unselected package libgprofng0:amd64.
+#7 7.759 Preparing to unpack .../04-libgprofng0_2.40-2_amd64.deb ...
+#7 7.762 Unpacking libgprofng0:amd64 (2.40-2) ...
+#7 7.904 Selecting previously unselected package libjansson4:amd64.
+#7 7.906 Preparing to unpack .../05-libjansson4_2.14-2_amd64.deb ...
+#7 7.909 Unpacking libjansson4:amd64 (2.14-2) ...
+#7 7.938 Selecting previously unselected package binutils-x86-64-linux-gnu.
+#7 7.940 Preparing to unpack .../06-binutils-x86-64-linux-gnu_2.40-2_amd64.deb ...
+#7 7.943 Unpacking binutils-x86-64-linux-gnu (2.40-2) ...
+#7 8.236 Selecting previously unselected package binutils.
+#7 8.239 Preparing to unpack .../07-binutils_2.40-2_amd64.deb ...
+#7 8.242 Unpacking binutils (2.40-2) ...
+#7 8.286 Selecting previously unselected package libisl23:amd64.
+#7 8.287 Preparing to unpack .../08-libisl23_0.25-1.1_amd64.deb ...
+#7 8.291 Unpacking libisl23:amd64 (0.25-1.1) ...
+#7 8.381 Selecting previously unselected package libmpfr6:amd64.
+#7 8.384 Preparing to unpack .../09-libmpfr6_4.2.0-1_amd64.deb ...
+#7 8.387 Unpacking libmpfr6:amd64 (4.2.0-1) ...
+#7 8.461 Selecting previously unselected package libmpc3:amd64.
+#7 8.462 Preparing to unpack .../10-libmpc3_1.3.1-1_amd64.deb ...
+#7 8.468 Unpacking libmpc3:amd64 (1.3.1-1) ...
+#7 8.510 Selecting previously unselected package cpp-12.
+#7 8.512 Preparing to unpack .../11-cpp-12_12.2.0-14+deb12u1_amd64.deb ...
+#7 8.517 Unpacking cpp-12 (12.2.0-14+deb12u1) ...
+#7 ...
+
+#9 [stage-1 4/6] RUN npm ci --ignore-scripts --omit=dev && cp node_modules/@cloudflare/workerd-linux-64/bin/workerd /app/workerd && /app/workerd --version | grep -x 'workerd 2026-10-06' && rm -rf node_modules package.json package-lock.json
+#9 6.827 
+#9 6.827 added 128 packages, and audited 129 packages in 7s
+#9 6.827 
+#9 6.827 36 packages are looking for funding
+#9 6.827   run `npm fund` for details
+#9 6.828 
+#9 6.828 found 0 vulnerabilities
+#9 6.831 npm notice
+#9 6.831 npm notice New major version of npm available! 10.9.4 -> 12.2.0
+#9 6.831 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.0
+#9 6.831 npm notice To update run: npm install -g npm@12.2.0
+#9 6.831 npm notice
+#9 7.108 workerd 2026-10-06
+#9 DONE 9.0s
+
+#7 [bridge 2/5] RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+#7 9.802 Selecting previously unselected package cpp.
+#7 9.803 Preparing to unpack .../12-cpp_4%3a12.2.0-3_amd64.deb ...
+#7 9.807 Unpacking cpp (4:12.2.0-3) ...
+#7 9.851 Selecting previously unselected package libcc1-0:amd64.
+#7 9.853 Preparing to unpack .../13-libcc1-0_12.2.0-14+deb12u1_amd64.deb ...
+#7 9.861 Unpacking libcc1-0:amd64 (12.2.0-14+deb12u1) ...
+#7 9.905 Selecting previously unselected package libgomp1:amd64.
+#7 9.906 Preparing to unpack .../14-libgomp1_12.2.0-14+deb12u1_amd64.deb ...
+#7 9.912 Unpacking libgomp1:amd64 (12.2.0-14+deb12u1) ...
+#7 9.960 Selecting previously unselected package libitm1:amd64.
+#7 9.962 Preparing to unpack .../15-libitm1_12.2.0-14+deb12u1_amd64.deb ...
+#7 9.967 Unpacking libitm1:amd64 (12.2.0-14+deb12u1) ...
+#7 10.01 Selecting previously unselected package libatomic1:amd64.
+#7 10.02 Preparing to unpack .../16-libatomic1_12.2.0-14+deb12u1_amd64.deb ...
+#7 10.03 Unpacking libatomic1:amd64 (12.2.0-14+deb12u1) ...
+#7 10.31 Selecting previously unselected package libasan8:amd64.
+#7 10.31 Preparing to unpack .../17-libasan8_12.2.0-14+deb12u1_amd64.deb ...
+#7 10.33 Unpacking libasan8:amd64 (12.2.0-14+deb12u1) ...
+#7 10.83 Selecting previously unselected package liblsan0:amd64.
+#7 10.84 Preparing to unpack .../18-liblsan0_12.2.0-14+deb12u1_amd64.deb ...
+#7 10.84 Unpacking liblsan0:amd64 (12.2.0-14+deb12u1) ...
+#7 10.92 Selecting previously unselected package libtsan2:amd64.
+#7 10.92 Preparing to unpack .../19-libtsan2_12.2.0-14+deb12u1_amd64.deb ...
+#7 10.92 Unpacking libtsan2:amd64 (12.2.0-14+deb12u1) ...
+#7 11.08 Selecting previously unselected package libubsan1:amd64.
+#7 11.08 Preparing to unpack .../20-libubsan1_12.2.0-14+deb12u1_amd64.deb ...
+#7 11.08 Unpacking libubsan1:amd64 (12.2.0-14+deb12u1) ...
+#7 11.16 Selecting previously unselected package libquadmath0:amd64.
+#7 11.16 Preparing to unpack .../21-libquadmath0_12.2.0-14+deb12u1_amd64.deb ...
+#7 11.17 Unpacking libquadmath0:amd64 (12.2.0-14+deb12u1) ...
+#7 11.20 Selecting previously unselected package libgcc-12-dev:amd64.
+#7 11.20 Preparing to unpack .../22-libgcc-12-dev_12.2.0-14+deb12u1_amd64.deb ...
+#7 11.20 Unpacking libgcc-12-dev:amd64 (12.2.0-14+deb12u1) ...
+#7 11.36 Selecting previously unselected package gcc-12.
+#7 11.37 Preparing to unpack .../23-gcc-12_12.2.0-14+deb12u1_amd64.deb ...
+#7 11.37 Unpacking gcc-12 (12.2.0-14+deb12u1) ...
+#7 12.20 Selecting previously unselected package gcc.
+#7 12.20 Preparing to unpack .../24-gcc_4%3a12.2.0-3_amd64.deb ...
+#7 12.20 Unpacking gcc (4:12.2.0-3) ...
+#7 12.22 Selecting previously unselected package libc-dev-bin.
+#7 12.22 Preparing to unpack .../25-libc-dev-bin_2.36-9+deb12u14_amd64.deb ...
+#7 12.22 Unpacking libc-dev-bin (2.36-9+deb12u14) ...
+#7 12.25 Selecting previously unselected package linux-libc-dev:amd64.
+#7 12.25 Preparing to unpack .../26-linux-libc-dev_6.1.187-1_amd64.deb ...
+#7 12.25 Unpacking linux-libc-dev:amd64 (6.1.187-1) ...
+#7 12.45 Selecting previously unselected package libcrypt-dev:amd64.
+#7 12.45 Preparing to unpack .../27-libcrypt-dev_1%3a4.4.33-2_amd64.deb ...
+#7 12.46 Unpacking libcrypt-dev:amd64 (1:4.4.33-2) ...
+#7 12.49 Selecting previously unselected package libkrb5support0:amd64.
+#7 12.49 Preparing to unpack .../28-libkrb5support0_1.20.1-2+deb12u5_amd64.deb ...
+#7 12.49 Unpacking libkrb5support0:amd64 (1.20.1-2+deb12u5) ...
+#7 12.52 Selecting previously unselected package libk5crypto3:amd64.
+#7 12.52 Preparing to unpack .../29-libk5crypto3_1.20.1-2+deb12u5_amd64.deb ...
+#7 12.52 Unpacking libk5crypto3:amd64 (1.20.1-2+deb12u5) ...
+#7 12.55 Selecting previously unselected package libkeyutils1:amd64.
+#7 12.55 Preparing to unpack .../30-libkeyutils1_1.6.3-2_amd64.deb ...
+#7 12.56 Unpacking libkeyutils1:amd64 (1.6.3-2) ...
+#7 12.58 Selecting previously unselected package libssl3:amd64.
+#7 12.58 Preparing to unpack .../31-libssl3_3.0.22-1~deb12u1_amd64.deb ...
+#7 12.59 Unpacking libssl3:amd64 (3.0.22-1~deb12u1) ...
+#7 12.71 Selecting previously unselected package libkrb5-3:amd64.
+#7 12.71 Preparing to unpack .../32-libkrb5-3_1.20.1-2+deb12u5_amd64.deb ...
+#7 12.72 Unpacking libkrb5-3:amd64 (1.20.1-2+deb12u5) ...
+#7 12.76 Selecting previously unselected package libgssapi-krb5-2:amd64.
+#7 12.77 Preparing to unpack .../33-libgssapi-krb5-2_1.20.1-2+deb12u5_amd64.deb ...
+#7 12.77 Unpacking libgssapi-krb5-2:amd64 (1.20.1-2+deb12u5) ...
+#7 12.80 Selecting previously unselected package libtirpc-common.
+#7 12.80 Preparing to unpack .../34-libtirpc-common_1.3.3+ds-1_all.deb ...
+#7 12.80 Unpacking libtirpc-common (1.3.3+ds-1) ...
+#7 12.83 Selecting previously unselected package libtirpc3:amd64.
+#7 12.83 Preparing to unpack .../35-libtirpc3_1.3.3+ds-1_amd64.deb ...
+#7 12.83 Unpacking libtirpc3:amd64 (1.3.3+ds-1) ...
+#7 12.86 Selecting previously unselected package libnsl2:amd64.
+#7 12.86 Preparing to unpack .../36-libnsl2_1.3.0-2_amd64.deb ...
+#7 12.86 Unpacking libnsl2:amd64 (1.3.0-2) ...
+#7 12.89 Selecting previously unselected package libtirpc-dev:amd64.
+#7 12.89 Preparing to unpack .../37-libtirpc-dev_1.3.3+ds-1_amd64.deb ...
+#7 12.89 Unpacking libtirpc-dev:amd64 (1.3.3+ds-1) ...
+#7 12.92 Selecting previously unselected package libnsl-dev:amd64.
+#7 12.92 Preparing to unpack .../38-libnsl-dev_1.3.0-2_amd64.deb ...
+#7 12.93 Unpacking libnsl-dev:amd64 (1.3.0-2) ...
+#7 12.95 Selecting previously unselected package rpcsvc-proto.
+#7 12.96 Preparing to unpack .../39-rpcsvc-proto_1.4.3-1_amd64.deb ...
+#7 12.96 Unpacking rpcsvc-proto (1.4.3-1) ...
+#7 12.99 Selecting previously unselected package libc6-dev:amd64.
+#7 12.99 Preparing to unpack .../40-libc6-dev_2.36-9+deb12u14_amd64.deb ...
+#7 12.99 Unpacking libc6-dev:amd64 (2.36-9+deb12u14) ...
+#7 13.18 Setting up libkeyutils1:amd64 (1.6.3-2) ...
+#7 13.19 Setting up libtirpc-common (1.3.3+ds-1) ...
+#7 13.21 Setting up binutils-common:amd64 (2.40-2) ...
+#7 13.23 Setting up libssl3:amd64 (3.0.22-1~deb12u1) ...
+#7 13.25 Setting up linux-libc-dev:amd64 (6.1.187-1) ...
+#7 13.26 Setting up libctf-nobfd0:amd64 (2.40-2) ...
+#7 13.28 Setting up libgomp1:amd64 (12.2.0-14+deb12u1) ...
+#7 13.29 Setting up libjansson4:amd64 (2.14-2) ...
+#7 13.31 Setting up libkrb5support0:amd64 (1.20.1-2+deb12u5) ...
+#7 13.33 Setting up rpcsvc-proto (1.4.3-1) ...
+#7 13.34 Setting up libmpfr6:amd64 (4.2.0-1) ...
+#7 13.36 Setting up libquadmath0:amd64 (12.2.0-14+deb12u1) ...
+#7 13.38 Setting up libmpc3:amd64 (1.3.1-1) ...
+#7 13.39 Setting up libatomic1:amd64 (12.2.0-14+deb12u1) ...
+#7 13.41 Setting up libk5crypto3:amd64 (1.20.1-2+deb12u5) ...
+#7 13.42 Setting up libubsan1:amd64 (12.2.0-14+deb12u1) ...
+#7 13.44 Setting up libcrypt-dev:amd64 (1:4.4.33-2) ...
+#7 13.46 Setting up libasan8:amd64 (12.2.0-14+deb12u1) ...
+#7 13.48 Setting up libkrb5-3:amd64 (1.20.1-2+deb12u5) ...
+#7 13.49 Setting up libtsan2:amd64 (12.2.0-14+deb12u1) ...
+#7 13.51 Setting up libbinutils:amd64 (2.40-2) ...
+#7 13.52 Setting up libisl23:amd64 (0.25-1.1) ...
+#7 13.54 Setting up libc-dev-bin (2.36-9+deb12u14) ...
+#7 13.56 Setting up libcc1-0:amd64 (12.2.0-14+deb12u1) ...
+#7 13.57 Setting up liblsan0:amd64 (12.2.0-14+deb12u1) ...
+#7 13.59 Setting up libitm1:amd64 (12.2.0-14+deb12u1) ...
+#7 13.60 Setting up libctf0:amd64 (2.40-2) ...
+#7 13.62 Setting up cpp-12 (12.2.0-14+deb12u1) ...
+#7 13.64 Setting up libgprofng0:amd64 (2.40-2) ...
+#7 13.65 Setting up libgcc-12-dev:amd64 (12.2.0-14+deb12u1) ...
+#7 13.67 Setting up libgssapi-krb5-2:amd64 (1.20.1-2+deb12u5) ...
+#7 13.69 Setting up cpp (4:12.2.0-3) ...
+#7 13.71 Setting up binutils-x86-64-linux-gnu (2.40-2) ...
+#7 13.73 Setting up libtirpc3:amd64 (1.3.3+ds-1) ...
+#7 13.74 Setting up binutils (2.40-2) ...
+#7 13.76 Setting up libtirpc-dev:amd64 (1.3.3+ds-1) ...
+#7 13.77 Setting up gcc-12 (12.2.0-14+deb12u1) ...
+#7 13.79 Setting up libnsl2:amd64 (1.3.0-2) ...
+#7 13.80 Setting up gcc (4:12.2.0-3) ...
+#7 13.83 Setting up libnsl-dev:amd64 (1.3.0-2) ...
+#7 13.85 Setting up libc6-dev:amd64 (2.36-9+deb12u14) ...
+#7 13.87 Processing triggers for libc-bin (2.36-9+deb12u14) ...
+#7 DONE 14.1s
+
+#10 [bridge 3/5] WORKDIR /build
+#10 DONE 0.1s
+
+#11 [bridge 4/5] COPY runner/workerd/bridge.c ./
+#11 DONE 0.0s
+
+#12 [bridge 5/5] RUN cc -O2 -Wall -Wextra -Werror bridge.c -o bridge
+#12 DONE 0.3s
+
+#13 [stage-1 5/6] COPY --from=bridge /build/bridge /app/bridge
+#13 DONE 0.1s
+
+#14 [stage-1 6/6] COPY runner/workerd/entry.mjs runner/workerd/safe.mjs runner/workerd/capability.mjs runner/workerd/worker.capnp /app/assets/
+#14 DONE 0.0s
+
+#15 exporting to image
+#15 exporting layers
+#15 exporting layers 5.1s done
+#15 exporting manifest sha256:096376dd28c08944856c395671347937ecee15d9df5fb9e54b1af203f5a14151 0.0s done
+#15 exporting config sha256:927273a65b9fd646fc5bf72034e54b598e904bb42e8a71f3b55398062779103e 0.0s done
+#15 exporting attestation manifest sha256:4d277e6e2a02b33497015dfeeed052d3e16bc0ceecf231f2de14b7692549cf6e 0.0s done
+#15 exporting manifest list sha256:29f0e5785c6b47f1f91a4568899514bc8396b1a7ddff4cfb2acee532239a318a 0.0s done
+#15 naming to docker.io/library/camel-bots-sandbox:verification
+#15 naming to docker.io/library/camel-bots-sandbox:verification done
+#15 unpacking to docker.io/library/camel-bots-sandbox:verification
+#15 unpacking to docker.io/library/camel-bots-sandbox:verification 3.5s done
+#15 DONE 8.7s
+
+ [33m2 warnings found (use docker --debug to expand):
+[0m - FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 1)
+ - FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 6)
+
+> camel-bots@0.1.0 check
+> npm test && npm run lint && npm run build && node --import tsx --test tests/ui.e2e.ts
+
+
+> camel-bots@0.1.0 test
+> bash deploy/build-worker.sh && node --import tsx --test --test-concurrency=1 tests/*.test.ts tests/*.test.mjs
+
+TAP version 13
+# Subtest: AWS handoff binds account/private instance/expiry and transfers synthetic secrets only through stdin
+ok 1 - AWS handoff binds account/private instance/expiry and transfers synthetic secrets only through stdin
+  ---
+  duration_ms: 6.466543
+  type: 'test'
+  ...
+# Subtest: root receiver binds instance principal, writes private env files without enabling gateway or printing keys
+ok 2 - root receiver binds instance principal, writes private env files without enabling gateway or printing keys
+  ---
+  duration_ms: 1.708496
+  type: 'test'
+  ...
+# (node:5006) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: counter persists, duplicates do not increment, conflicting receipt rejects, restart recovers
+not ok 3 - counter persists, duplicates do not increment, conflicting receipt rejects, restart recovers
+  ---
+  duration_ms: 238.466281
+  type: 'test'
+  location: '/opt/camel-validation/source/tests/core.test.ts:1:776'
+  failureType: 'testCodeFailure'
+  error: "ENOENT: no such file or directory, statfs '/var/lib/camel-validation/scratch/bots-69R49a/native'"
+  code: 'ENOENT'
+  stack: |-
+    statfsSync (node:fs:1752:25)
+    requireBoundedFilesystem (/opt/camel-validation/source/runner/storage.ts:50:27)
+    GvisorExecutor.execute (/opt/camel-validation/source/runner/gvisor.ts:135:5)
+    execute (/opt/camel-validation/source/server/sandbox.ts:32:29)
+    async BotState.event (/opt/camel-validation/source/runner/state.ts:55:37)
+    async TestContext.<anonymous> (/opt/camel-validation/source/tests/core.test.ts:29:3)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+# Subtest: sandbox rejects loops, process access, oversized state, forged cross-channel actions and too many replies
+ok 4 - sandbox rejects loops, process access, oversized state, forged cross-channel actions and too many replies
+  ---
+  duration_ms: 4949.614889
+  type: 'test'
+  ...
+# Subtest: source validation denies traversal, dependency files, invalid manifest and embedded secrets
+ok 5 - source validation denies traversal, dependency files, invalid manifest and embedded secrets
+  ---
+  duration_ms: 2.291972
+  type: 'test'
+  ...
+# Subtest: contract tests are hash-linked to exact source
+ok 6 - contract tests are hash-linked to exact source
+  ---
+  duration_ms: 1897.06272
+  type: 'test'
+  ...
+# Subtest: HTTP auth, ownership, CSRF, repeat publish, stop, rollback, stale tests and retries
+ok 7 - HTTP auth, ownership, CSRF, repeat publish, stop, rollback, stale tests and retries
+  ---
+  duration_ms: 2962.92684
+  type: 'test'
+  ...
+# Subtest: per-bot operation concurrency rejects repeat clicks in flight and allows retry after failure
+ok 8 - per-bot operation concurrency rejects repeat clicks in flight and allows retry after failure
+  ---
+  duration_ms: 101.351919
+  type: 'test'
+  ...
+# Subtest: Fly config is bounded, immutable, bot-scoped and never includes credential source
+ok 9 - Fly config is bounded, immutable, bot-scoped and never includes credential source
+  ---
+  duration_ms: 0.689808
+  type: 'test'
+  ...
+# Subtest: live Fly fails closed before network without approval and mock never calls fetch
+ok 10 - live Fly fails closed before network without approval and mock never calls fetch
+  ---
+  duration_ms: 0.612006
+  type: 'test'
+  ...
+# Subtest: Fly mocked HTTP lifecycle verifies network, encrypted volume and immutable release before create/update
+ok 11 - Fly mocked HTTP lifecycle verifies network, encrypted volume and immutable release before create/update
+  ---
+  duration_ms: 7.688305
+  type: 'test'
+  ...
+# Subtest: daily builder budget and bot quotas are enforced
+ok 12 - daily builder budget and bot quotas are enforced
+  ---
+  duration_ms: 228.24109
+  type: 'test'
+  ...
+# Subtest: uncertain live deployment is persisted and cannot blindly create again after restart
+ok 13 - uncertain live deployment is persisted and cannot blindly create again after restart
+  ---
+  duration_ms: 2123.804909
+  type: 'test'
+  ...
+# Subtest: workerd deadlines and globals are isolated across invocations
+ok 14 - workerd deadlines and globals are isolated across invocations
+  ---
+  duration_ms: 2181.640491
+  type: 'test'
+  ...
+# Subtest: Fly log reader uses the official fixed cmd contract and validates bounded output
+ok 15 - Fly log reader uses the official fixed cmd contract and validates bounded output
+  ---
+  duration_ms: 1.612743
+  type: 'test'
+  ...
+# Subtest: production start refuses missing password auth and insecure cookies
+ok 16 - production start refuses missing password auth and insecure cookies
+  ---
+  duration_ms: 0.279658
+  type: 'test'
+  ...
+# Subtest: snapshot isolation, deterministic package, full path/type/binary preservation and sibling exclusion
+ok 17 - snapshot isolation, deterministic package, full path/type/binary preservation and sibling exclusion
+  ---
+  duration_ms: 15.630636
+  type: 'test'
+  ...
+# Subtest: partial failure has no release; durable selection retries identical after service restart/source changes
+ok 18 - partial failure has no release; durable selection retries identical after service restart/source changes
+  ---
+  duration_ms: 238.579014
+  type: 'test'
+  ...
+# Subtest: unknown response after release commit is safe to retry
+ok 19 - unknown response after release commit is safe to retry
+  ---
+  duration_ms: 187.73134
+  type: 'test'
+  ...
+# Subtest: concurrent same-key retry is serialized; different expected hash conflicts
+ok 20 - concurrent same-key retry is serialized; different expected hash conflicts
+  ---
+  duration_ms: 186.116538
+  type: 'test'
+  ...
+# Subtest: reject wrong tenant/agent/subject/actor, stale snapshot/manifest and full source arguments
+ok 21 - reject wrong tenant/agent/subject/actor, stale snapshot/manifest and full source arguments
+  ---
+  duration_ms: 10.612933
+  type: 'test'
+  ...
+# Subtest: reject traversal, Windows paths, encoded separators, NFC aliases and duplicate normalized/case paths
+ok 22 - reject traversal, Windows paths, encoded separators, NFC aliases and duplicate normalized/case paths
+  ---
+  duration_ms: 0.673908
+  type: 'test'
+  ...
+# Subtest: reject unsafe archives, malformed base64, hash/size/type tampering, unknown fields and noncanonical JSON
+ok 23 - reject unsafe archives, malformed base64, hash/size/type tampering, unknown fields and noncanonical JSON
+  ---
+  duration_ms: 2.151858
+  type: 'test'
+  ...
+# Subtest: file count, individual/total/package size and depth limits
+ok 24 - file count, individual/total/package size and depth limits
+  ---
+  duration_ms: 6.664468
+  type: 'test'
+  ...
+# Subtest: pagination across 64 files; repeated cursors and out-of-prefix listings fail closed
+ok 25 - pagination across 64 files; repeated cursors and out-of-prefix listings fail closed
+  ---
+  duration_ms: 2.725683
+  type: 'test'
+  ...
+# Subtest: live API root slash is accepted only at the volume boundary; package paths stay relative
+ok 26 - live API root slash is accepted only at the volume boundary; package paths stay relative
+  ---
+  duration_ms: 2.637211
+  type: 'test'
+  ...
+# Subtest: version and listing changes mid-export are rejected, cancellation and stalled reads are bounded
+ok 27 - version and listing changes mid-export are rejected, cancellation and stalled reads are bounded
+  ---
+  duration_ms: 21.771289
+  type: 'test'
+  ...
+# Subtest: object store rejects arbitrary keys and conflicts, and partial blob bytes cannot become a release
+ok 28 - object store rejects arbitrary keys and conflicts, and partial blob bytes cannot become a release
+  ---
+  duration_ms: 75.976405
+  type: 'test'
+  ...
+# Subtest: object store rejects symlink files and namespace directories
+ok 29 - object store rejects symlink files and namespace directories
+  ---
+  duration_ms: 10.082319
+  type: 'test'
+  ...
+# Subtest: SDK served-tool boundary verifies signatures and tenant then imports by reference (local testRuntime)
+ok 30 - SDK served-tool boundary verifies signatures and tenant then imports by reference (local testRuntime)
+  ---
+  duration_ms: 892.994176
+  type: 'test'
+  ...
+# Subtest: app-scoped Fly deploys verify exact identity and fail closed on isolation or access denial
+    # Subtest: direct network metadata uses only target-app endpoints
+    ok 1 - direct network metadata uses only target-app endpoints
+      ---
+      duration_ms: 22.094258
+      type: 'test'
+      ...
+    # Subtest: missing network requires a recent operator record pinned to this app and tenant
+    ok 2 - missing network requires a recent operator record pinned to this app and tenant
+      ---
+      duration_ms: 3.38059
+      type: 'test'
+      ...
+    # Subtest: missing network and no operator verification
+    ok 3 - missing network and no operator verification
+      ---
+      duration_ms: 0.458122
+      type: 'test'
+      ...
+    # Subtest: other app returned
+    ok 4 - other app returned
+      ---
+      duration_ms: 0.36574
+      type: 'test'
+      ...
+    # Subtest: other organization returned
+    ok 5 - other organization returned
+      ---
+      duration_ms: 0.38909
+      type: 'test'
+      ...
+    # Subtest: missing organization
+    ok 6 - missing organization
+      ---
+      duration_ms: 0.443342
+      type: 'test'
+      ...
+    # Subtest: missing app identity
+    ok 7 - missing app identity
+      ---
+      duration_ms: 0.349329
+      type: 'test'
+      ...
+    # Subtest: default network
+    ok 8 - default network
+      ---
+      duration_ms: 0.490483
+      type: 'test'
+      ...
+    # Subtest: wrong network cannot be overridden by operator record
+    ok 9 - wrong network cannot be overridden by operator record
+      ---
+      duration_ms: 0.74548
+      type: 'test'
+      ...
+    # Subtest: app name reused with new id
+    ok 10 - app name reused with new id
+      ---
+      duration_ms: 0.441612
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other app
+    ok 11 - operator record belongs to other app
+      ---
+      duration_ms: 3.056922
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other organization
+    ok 12 - operator record belongs to other organization
+      ---
+      duration_ms: 0.440591
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other network
+    ok 13 - operator record belongs to other network
+      ---
+      duration_ms: 0.407981
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other bot
+    ok 14 - operator record belongs to other bot
+      ---
+      duration_ms: 0.450272
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other owner
+    ok 15 - operator record belongs to other owner
+      ---
+      duration_ms: 0.402261
+      type: 'test'
+      ...
+    # Subtest: operator record transplanted to other tenant
+    ok 16 - operator record transplanted to other tenant
+      ---
+      duration_ms: 0.652447
+      type: 'test'
+      ...
+    # Subtest: stale operator record
+    ok 17 - stale operator record
+      ---
+      duration_ms: 0.431682
+      type: 'test'
+      ...
+    # Subtest: future operator record
+    ok 18 - future operator record
+      ---
+      duration_ms: 0.39283
+      type: 'test'
+      ...
+    # Subtest: 401 authentication denied
+    ok 19 - 401 authentication denied
+      ---
+      duration_ms: 0.232356
+      type: 'test'
+      ...
+    # Subtest: 403 scoped access denied
+    ok 20 - 403 scoped access denied
+      ---
+      duration_ms: 0.162044
+      type: 'test'
+      ...
+    # Subtest: 404 target app missing
+    ok 21 - 404 target app missing
+      ---
+      duration_ms: 0.154224
+      type: 'test'
+      ...
+    # Subtest: token cannot reach another app and no broad fallback is attempted
+    ok 22 - token cannot reach another app and no broad fallback is attempted
+      ---
+      duration_ms: 0.474153
+      type: 'test'
+      ...
+    # Subtest: encrypted volume and existing bot ownership remain required before any mutation
+    ok 23 - encrypted volume and existing bot ownership remain required before any mutation
+      ---
+      duration_ms: 1.309515
+      type: 'test'
+      ...
+    1..23
+ok 31 - app-scoped Fly deploys verify exact identity and fail closed on isolation or access denial
+  ---
+  duration_ms: 41.959038
+  type: 'test'
+  ...
+# (node:8058) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: trusted gateway accepts direct mentions only; actual multi-file workerd/DO broker deduplicates, scopes and drains replies with pings disabled
+ok 32 - trusted gateway accepts direct mentions only; actual multi-file workerd/DO broker deduplicates, scopes and drains replies with pings disabled
+  ---
+  duration_ms: 4055.572454
+  type: 'test'
+  ...
+# (node:8940) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: sandbox command pins runsc/image, resource limits, no network, only private tenant storage mount and no credentials
+ok 33 - sandbox command pins runsc/image, resource limits, no network, only private tenant storage mount and no credentials
+  ---
+  duration_ms: 1.555241
+  type: 'test'
+  ...
+# Subtest: product broker isolates tenants, channels, bot state and action capabilities
+ok 34 - product broker isolates tenants, channels, bot state and action capabilities
+  ---
+  duration_ms: 5154.719462
+  type: 'test'
+  ...
+# Subtest: concurrent duplicate events commit once; source redeploy and runner restart keep SQLite state
+ok 35 - concurrent duplicate events commit once; source redeploy and runner restart keep SQLite state
+  ---
+  duration_ms: 7495.101433
+  type: 'test'
+  ...
+# Subtest: invalid raw proposals and handler limits fail without committing; failures recover
+ok 36 - invalid raw proposals and handler limits fail without committing; failures recover
+  ---
+  duration_ms: 9816.11938
+  type: 'test'
+  ...
+# Subtest: expiry, immutable version/image/hash and duplicate route registration fail closed
+ok 37 - expiry, immutable version/image/hash and duplicate route registration fail closed
+  ---
+  duration_ms: 5637.897605
+  type: 'test'
+  ...
+# Subtest: outbox uncertainty prevents automatic duplicate sends across restart
+ok 38 - outbox uncertainty prevents automatic duplicate sends across restart
+  ---
+  duration_ms: 3549.211781
+  type: 'test'
+  ...
+# Subtest: per-bot queue admission is bounded and stop waits for committed event
+ok 39 - per-bot queue admission is bounded and stop waits for committed event
+  ---
+  duration_ms: 23331.108517
+  type: 'test'
+  ...
+# Subtest: web release lifecycle integrates real Unix socket protocol, preserves UI modes and idempotency
+ok 40 - web release lifecycle integrates real Unix socket protocol, preserves UI modes and idempotency
+  ---
+  duration_ms: 6944.360944
+  type: 'test'
+  ...
+# Subtest: native Linux runsc filesystem/network and cgroup physical memory checks
+ok 41 - native Linux runsc filesystem/network and cgroup physical memory checks
+  ---
+  duration_ms: 2951.870125
+  type: 'test'
+  ...
+# Subtest: production rehearsal and simulation go through the scoped runner socket without web Docker access
+ok 42 - production rehearsal and simulation go through the scoped runner socket without web Docker access
+  ---
+  duration_ms: 145.600669
+  type: 'test'
+  ...
+# Subtest: deploy validates migrations on closed current-data copies before activation and retains old release on failure
+ok 43 - deploy validates migrations on closed current-data copies before activation and retains old release on failure
+  ---
+  duration_ms: 13140.976964
+  type: 'test'
+  ...
+# Subtest: secure user handoff scopes tokens, hides secrets and stages without deploying
+ok 44 - secure user handoff scopes tokens, hides secrets and stages without deploying
+  ---
+  duration_ms: 6.599696
+  type: 'test'
+  ...
+# (node:26449) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: actual SDK HTTP local S3-compatible adapter enforces conditional immutable writes, encryption request, bounded keys and source pipeline restart (no AWS)
+ok 45 - actual SDK HTTP local S3-compatible adapter enforces conditional immutable writes, encryption request, bounded keys and source pipeline restart (no AWS)
+  ---
+  duration_ms: 361.383055
+  type: 'test'
+  ...
+# (node:26471) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: opt-in source migration preserves legacy source/history and native DO data; reference survives source changes
+not ok 46 - opt-in source migration preserves legacy source/history and native DO data; reference survives source changes
+  ---
+  duration_ms: 269.073287
+  type: 'test'
+  location: '/opt/camel-validation/source/tests/source-workspace.test.ts:1:1380'
+  failureType: 'testCodeFailure'
+  error: "ENOENT: no such file or directory, statfs '/var/lib/camel-validation/scratch/source-integration-eSHIir/native'"
+  code: 'ENOENT'
+  stack: |-
+    statfsSync (node:fs:1752:25)
+    requireBoundedFilesystem (/opt/camel-validation/source/runner/storage.ts:50:27)
+    GvisorExecutor.execute (/opt/camel-validation/source/runner/gvisor.ts:135:5)
+    execute (/opt/camel-validation/source/server/sandbox.ts:32:29)
+    async TestContext.<anonymous> (/opt/camel-validation/source/tests/source-workspace.test.ts:55:6)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+# Subtest: nested TS/JSON imports bundle only authorized in-memory source; external/builtin/escaping imports never resolve
+ok 47 - nested TS/JSON imports bundle only authorized in-memory source; external/builtin/escaping imports never resolve
+  ---
+  duration_ms: 745.686262
+  type: 'test'
+  ...
+# Subtest: server selects snapshot, forks after source mutation, excludes sibling/binary data from executable projection, and authorizes small references
+ok 48 - server selects snapshot, forks after source mutation, excludes sibling/binary data from executable projection, and authorizes small references
+  ---
+  duration_ms: 446.908264
+  type: 'test'
+  ...
+# Subtest: unknown volume/snapshot/fork creation never retries creates after restart
+ok 49 - unknown volume/snapshot/fork creation never retries creates after restart
+  ---
+  duration_ms: 446.976715
+  type: 'test'
+  ...
+# Subtest: corrupt immutable package/blob and incompatible project files reject without activation; stale source revisions reject
+ok 50 - corrupt immutable package/blob and incompatible project files reject without activation; stale source revisions reject
+  ---
+  duration_ms: 398.984037
+  type: 'test'
+  ...
+# Subtest: owner/CSRF source endpoints, versioned edits, fresh-package publish, rollback and restart use immutable deployment interface
+ok 51 - owner/CSRF source endpoints, versioned edits, fresh-package publish, rollback and restart use immutable deployment interface
+  ---
+  duration_ms: 6349.7624
+  type: 'test'
+  ...
+# Subtest: pre-integration single-file native-do-v2 release compiles to the exact same artifact for existing rollback
+ok 52 - pre-integration single-file native-do-v2 release compiles to the exact same artifact for existing rollback
+  ---
+  duration_ms: 2.890506
+  type: 'test'
+  ...
+# Subtest: main builder has one file authority: inline callbacks disable builtins; workspace tools mount only source, never export fork
+ok 53 - main builder has one file authority: inline callbacks disable builtins; workspace tools mount only source, never export fork
+  ---
+  duration_ms: 564.38862
+  type: 'test'
+  ...
+# Subtest: camelRun provider errors and unsafe failure codes do not expose provider metadata to the product
+ok 54 - camelRun provider errors and unsafe failure codes do not expose provider metadata to the product
+  ---
+  duration_ms: 126.925457
+  type: 'test'
+  ...
+# (node:27781) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Worker compiler accepts TypeScript, rejects imported clients, raw Node/filesystem/socket modules and dependencies
+ok 55 - Worker compiler accepts TypeScript, rejects imported clients, raw Node/filesystem/socket modules and dependencies
+  ---
+  duration_ms: 50.668664
+  type: 'test'
+  ...
+# Subtest: artifact boundary verifies code, runtime, compatibility date and migration hashes independently
+ok 56 - artifact boundary verifies code, runtime, compatibility date and migration hashes independently
+  ---
+  duration_ms: 5.931058
+  type: 'test'
+  ...
+# Subtest: workerd explicitly denies internet, Discord REST, metadata and loopback egress
+ok 57 - workerd explicitly denies internet, Discord REST, metadata and loopback egress
+  ---
+  duration_ms: 2737.964592
+  type: 'test'
+  ...
+# Subtest: native DO SQLite preserves stable object files across restart and code rollback
+ok 58 - native DO SQLite preserves stable object files across restart and code rollback
+  ---
+  duration_ms: 2010.645329
+  type: 'test'
+  ...
+# Subtest: additive migrations are tested on a copy, reject rewritten/destructive versions, preserve original data
+ok 59 - additive migrations are tested on a copy, reject rewritten/destructive versions, preserve original data
+  ---
+  duration_ms: 2606.194649
+  type: 'test'
+  ...
+# Subtest: failed handlers and forged/oversized actions roll back native SQL writes
+ok 60 - failed handlers and forged/oversized actions roll back native SQL writes
+  ---
+  duration_ms: 4602.515653
+  type: 'test'
+  ...
+# Subtest: trusted mount is exactly one private tenant directory; no broad Disk binding or Node compatibility
+ok 61 - trusted mount is exactly one private tenant directory; no broad Disk binding or Node compatibility
+  ---
+  duration_ms: 1.011417
+  type: 'test'
+  ...
+# Subtest: broker enforces a single owner across restart
+ok 62 - broker enforces a single owner across restart
+  ---
+  duration_ms: 45.162803
+  type: 'test'
+  ...
+# Subtest: storage quota and symlinks fail closed without touching other files
+ok 63 - storage quota and symlinks fail closed without touching other files
+  ---
+  duration_ms: 0.838452
+  type: 'test'
+  ...
+# Subtest: legacy broker data remains intact and uncertain native commits cannot be replayed
+ok 64 - legacy broker data remains intact and uncertain native commits cannot be replayed
+  ---
+  duration_ms: 112.177669
+  type: 'test'
+  ...
+# Subtest: native storage is revoked before async continuations and queued callbacks can write
+ok 65 - native storage is revoked before async continuations and queued callbacks can write
+  ---
+  duration_ms: 9439.600125
+  type: 'test'
+  ...
+# Subtest: tenant global and prototype tampering cannot bypass validation or commit invalid native actions
+ok 66 - tenant global and prototype tampering cannot bypass validation or commit invalid native actions
+  ---
+  duration_ms: 11600.757958
+  type: 'test'
+  ...
+# Subtest: Linux generated writes require kernel-bounded aggregate byte and inode capacity, not an env flag
+ok 67 - Linux generated writes require kernel-bounded aggregate byte and inode capacity, not an env flag
+  ---
+  duration_ms: 0.712459
+  type: 'test'
+  ...
+# Subtest: native retained cursor/iterator/SQL/transaction references all reject after revocation and an await
+ok 68 - native retained cursor/iterator/SQL/transaction references all reject after revocation and an await # SKIP
+  ---
+  duration_ms: 0.068032
+  type: 'test'
+  ...
+1..68
+# tests 91
+# suites 0
+# pass 88
+# fail 2
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 148728.676381

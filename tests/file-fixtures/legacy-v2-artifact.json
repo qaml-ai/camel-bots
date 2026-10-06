@@ -1,0 +1,16 @@
+{
+  "runtime": "workerd@1.20261006.1",
+  "compatibilityDate": "2026-10-01",
+  "contract": "native-do-v2",
+  "code": "// bot.js\nfunction handle(event, storage) {\n  if (!event.mentioned) return { actions: [] };\n  storage.sql.exec(\"INSERT OR IGNORE INTO counter(id,count) VALUES(1,0)\");\n  storage.sql.exec(\"UPDATE counter SET count=count+1 WHERE id=1\");\n  const count = storage.sql.exec(\"SELECT count FROM counter WHERE id=1\").one().count;\n  const text = \"Hey {author}! You are mention #{count}.\".replaceAll(\"{author}\", event.author).replaceAll(\"{count}\", String(count));\n  return { actions: [{ type: \"reply\", text }] };\n}\nexport {\n  handle\n};\n",
+  "migrations": [
+    {
+      "version": 1,
+      "statements": [
+        "CREATE TABLE counter(id INTEGER PRIMARY KEY, count INTEGER NOT NULL)"
+      ],
+      "hash": "5b9c417188b74c03091c852b1a73ca9fdc735ccb0b38ba19e726266210075748"
+    }
+  ],
+  "hash": "374e4865858465ad4846951e03c618da72d0122df0ab6faca67caa5ddffbc558"
+}

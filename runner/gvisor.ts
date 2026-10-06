@@ -1,8 +1,13 @@
 import { spawn, execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { Event, Proposal, type BotEvent } from "../server/domain.ts";
 
+import { frame } from "./engine-local.ts";
+import { engine, type Artifact } from "../server/engine.ts";
+
+import { checkStorage, requireBoundedFilesystem } from "./storage.ts";
 export const limits = Object.freeze({
   memoryMiB: 128,
   cpu: 0.5,
@@ -15,14 +20,22 @@ export interface Executor {
   readonly kind: "gvisor" | "test-only";
   image: string;
   execute(
-    source: string,
+    artifact: Artifact,
     event: BotEvent,
-    state: Record<string, unknown>,
+    directory: string,
+    namespace: string,
+    operation?: "event" | "migrate",
   ): Promise<unknown>;
 }
 const docker = ["--host", "unix:///var/run/docker.sock"];
 const safeEnv = { PATH: "/usr/local/bin:/usr/bin:/bin" };
-export function sandboxArgs(image: string, name: string) {
+export function sandboxArgs(
+  image: string,
+  name: string,
+  directory?: string,
+  namespace?: string,
+  temporary?: string,
+) {
   if (!/^sha256:[a-f0-9]{64}$/.test(image))
     throw Error("Immutable local sandbox image required");
   return [
@@ -37,7 +50,7 @@ export function sandboxArgs(image: string, name: string) {
     "-i",
     "--network=none",
     "--read-only",
-    "--user=65534:65534",
+    `--user=${process.getuid?.() || 65534}:${process.getgid?.() || 65534}`,
     "--cap-drop=ALL",
     "--security-opt=no-new-privileges",
     "--memory=128m",
@@ -45,9 +58,16 @@ export function sandboxArgs(image: string, name: string) {
     "--cpus=0.5",
     "--pids-limit=64",
     "--ulimit=nofile=64:64",
+    "--ulimit=fsize=8388608:8388608",
     "--log-driver=none",
-    "--tmpfs=/tmp:rw,noexec,nosuid,size=8m",
+    // runsc ignores tmpfs nr_inodes. Runtime entry supplies a private host
+    // directory on a verified kernel-bounded filesystem instead.
+    ...(temporary ? ["--mount", `type=bind,src=${temporary},dst=/tmp`] : []),
+    ...(directory ? ["--mount", `type=bind,src=${directory},dst=/data`] : []),
     image,
+    ...(namespace
+      ? ["/app/workerd", "/app/assets", "/tmp", "/data", namespace]
+      : []),
   ];
 }
 export class GvisorExecutor implements Executor {
@@ -63,6 +83,10 @@ export class GvisorExecutor implements Executor {
       !existsSync("/sys/fs/cgroup/cgroup.controllers")
     )
       throw Error("Native Linux and cgroup v2 required; no fallback");
+    if (!process.getuid?.())
+      throw Error(
+        "Runner must use an unprivileged service UID for private storage mounts",
+      );
     const call = (args: string[]) =>
       execFileSync("docker", [...docker, ...args], {
         env: safeEnv,
@@ -87,34 +111,53 @@ export class GvisorExecutor implements Executor {
     });
     if (!version.includes("runsc version"))
       throw Error("runsc verification failed");
+    const inspected = JSON.parse(call(["image", "inspect", this.image]))[0];
     if (
-      JSON.parse(call(["image", "inspect", this.image]))[0]?.Id !== this.image
+      inspected?.Id !== this.image ||
+      inspected?.Config?.Labels?.["camel-bots.runtime-contract"] !==
+        engine.contract
     )
-      throw Error("Approved sandbox image is unavailable");
+      throw Error("Approved current-contract sandbox image is unavailable");
     // A crash may leave a container alive. Fail closed until operator reconciliation;
     // never adopt or remove containers from another runner process implicitly.
     if (call(["ps", "-aq", "--filter", "label=camel-bots.sandbox=true"]).trim())
       throw Error("Orphan sandbox requires operator cleanup");
   }
   async execute(
-    source: string,
+    artifact: Artifact,
     event: BotEvent,
-    state: Record<string, unknown>,
+    directory: string,
+    namespace: string,
+    operation: "event" | "migrate" = "event",
   ) {
     Event.parse(event);
-    const input = JSON.stringify({ source, event, state });
-    if (source.length > 16000 || Buffer.byteLength(input) > 32000)
-      throw Error("Sandbox input limit");
+    if (
+      !/^\/[A-Za-z0-9_./-]+$/.test(directory) ||
+      !/^[a-f0-9]{64}$/.test(namespace)
+    )
+      throw Error("Invalid trusted storage scope");
+    requireBoundedFilesystem(directory);
+    checkStorage(directory);
+    const input = frame(artifact, event, operation);
     if (this.blocked || this.active >= limits.concurrent)
       throw Error("Sandbox admission unavailable");
     this.active++;
     const name = "camel-bots-event-" + randomUUID();
+    // Transient bridge/config/socket files share the bounded tenant filesystem.
+    // The private subtree is removed only after verified container termination.
+    let temporary: string | undefined;
     try {
+      temporary = mkdtempSync(join(directory, ".runtime-tmp-"));
+      requireBoundedFilesystem(temporary);
       const raw = await new Promise<string>((resolve, reject) => {
-        const child = spawn("docker", sandboxArgs(this.image, name), {
-          env: safeEnv,
-          stdio: ["pipe", "pipe", "pipe"],
-        });
+        const child = spawn(
+          "docker",
+          sandboxArgs(this.image, name, directory, namespace, temporary),
+          {
+            env: safeEnv,
+            stdio: ["pipe", "pipe", "pipe"],
+          },
+        );
         let output = Buffer.alloc(0),
           stderr = 0,
           settled = false;
@@ -146,9 +189,8 @@ export class GvisorExecutor implements Executor {
         });
         child.stdin.end(input);
       });
+      checkStorage(directory);
       const proposal = Proposal.parse(JSON.parse(raw));
-      if (Buffer.byteLength(JSON.stringify(proposal.state)) > 8000)
-        throw Error("Sandbox state limit");
       return proposal;
     } finally {
       // Killing an attach client does not kill its container. Always remove by our
@@ -165,6 +207,7 @@ export class GvisorExecutor implements Executor {
           { env: safeEnv, timeout: 5000, encoding: "utf8" },
         ).trim();
         if (remaining) throw Error("Sandbox remains");
+        if (temporary) rmSync(temporary, { recursive: true, force: true });
       } catch {
         this.blocked = true;
         throw Error(
