@@ -2,7 +2,7 @@
 
 BYOB connects a Discord application owned by the signed-in Discord account or by a team where that account is an accepted developer/admin or the team owner. Application ID, bot ID, account ownership, name and avatar come from authenticated Discord responses. Possession of a token or a caller-supplied application/account ID does not establish ownership. An application cannot be claimed by another Camel account, even after disconnect/removal; the retained tombstone requires an explicit administrative reassignment policy.
 
-Camel project names are local labels. The Discord bot name and avatar belong to the customer's application and are managed in Discord's Developer Portal. These modules read that metadata; they do not edit an external profile, create applications, reset Discord tokens, register commands, request additional intents or change server permissions. Camel disconnect/removal revokes Camel access. Resetting the token in Discord revokes that credential everywhere.
+Camel project names are local labels. The Discord bot name and avatar belong to the customer's application. The optional [private profile editor](byob-profile.md) changes them through a confirmed, owner-scoped trusted runner operation, with an Edit in Discord fallback. The identity connection modules do not create applications, reset Discord tokens, request additional intents or change server permissions. Camel disconnect/removal revokes Camel access. Resetting the token in Discord revokes that credential everywhere.
 
 ## Shared contract and integration
 

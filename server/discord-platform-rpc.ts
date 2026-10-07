@@ -6,6 +6,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { ProjectScope, Snowflake } from "./discord-capabilities.ts";
+import { PROFILE_BODY_LIMIT } from "./byob-profile.ts";
 
 export const DiscordPlatformRpcRequest = z
   .object({
@@ -17,6 +18,7 @@ export const DiscordPlatformRpcRequest = z
       "identity.rotate",
       "identity.disconnect",
       "identity.readiness",
+      "identity.profile",
       "selection.get",
       "selection.set",
       "binding.list",
@@ -49,6 +51,9 @@ export type DiscordPlatformRpcRequest = z.infer<
 >;
 export interface DiscordPlatformEndpoint {
   call(input: DiscordPlatformRpcRequest): Promise<unknown>;
+}
+export function discordPlatformRequestLimit(input: DiscordPlatformRpcRequest) {
+  return input.method === "identity.profile" ? PROFILE_BODY_LIMIT : 8192;
 }
 export const DiscordPlatformApproval = z
   .object({
@@ -122,7 +127,8 @@ export class RestrictedDiscordPlatformClient implements DiscordPlatformEndpoint 
       if (!info.isSocket() || (info.mode & 0o007) !== 0)
         throw Error("Private runner socket required");
       const body = JSON.stringify(input);
-      if (Buffer.byteLength(body) > 8192) throw Error("Private request limit");
+      if (Buffer.byteLength(body) > discordPlatformRequestLimit(input))
+        throw Error("Private request limit");
       return new Promise((resolveResult, reject) => {
         let settled = false;
         const refuse = () => {

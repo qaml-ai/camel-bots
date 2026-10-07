@@ -5,6 +5,7 @@ import {
   type IdentityBrand,
 } from "./bot-identity.ts";
 import { PrivateBotToken } from "./byob-vault.ts";
+import type { ByobProfileUpdater } from "./byob-profile.ts";
 const Name = z
     .string()
     .min(1)
@@ -58,6 +59,7 @@ export type InstallationReadiness = {
   brand?: IdentityBrand;
 };
 export interface ByobProvider {
+  profile?: ByobProfileUpdater;
   verify(
     token: string,
     applicationId: string,

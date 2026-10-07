@@ -6,8 +6,10 @@ import { type Version } from "../server/domain.ts";
 import {
   DiscordPlatformRpcRequest,
   assertPublicDiscordResult,
+  discordPlatformRequestLimit,
   type DiscordPlatformEndpoint,
 } from "../server/discord-platform-rpc.ts";
+import { PROFILE_BODY_LIMIT } from "../server/byob-profile.ts";
 const Request = z
   .object({
     owner: z.string().min(1).max(100),
@@ -52,14 +54,19 @@ export async function listenControl(
       let raw = Buffer.alloc(0);
       for await (const data of req) {
         raw = Buffer.concat([raw, data]);
-        if (raw.length > 32768) throw Error("Request limit");
+        if (
+          raw.length >
+          (req.url === "/discord-platform" ? PROFILE_BODY_LIMIT : 32768)
+        )
+          throw Error("Request limit");
       }
       if (req.url === "/discord-platform") {
-        if (!discord || raw.length > 8192)
-          throw Error("Private Discord route denied");
+        if (!discord) throw Error("Private Discord route denied");
         const input = DiscordPlatformRpcRequest.parse(
           JSON.parse(raw.toString("utf8")),
         );
+        if (raw.length > discordPlatformRequestLimit(input))
+          throw Error("Private request limit");
         raw.fill(0);
         try {
           const result = await discord.call(input);

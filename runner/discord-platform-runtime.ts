@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { ByobProfileInput } from "../server/byob-profile.ts";
 import type { Client } from "discord.js";
 import { Broker } from "./broker.ts";
 import { DiscordRouting } from "./discord-routing.ts";
@@ -721,6 +722,7 @@ export class DiscordPlatformRuntime {
           "identity.connect",
           "identity.rotate",
           "identity.readiness",
+          "identity.profile",
           "binding.proof",
           "commands.register",
         ].includes(input.method)
@@ -799,6 +801,16 @@ export class DiscordPlatformRuntime {
               body.guildId,
               body.channelId,
             ),
+          );
+        }
+        case "identity.profile": {
+          if (!this.byob) throw Error("BYOB adapters unavailable");
+          const body = z
+            .object({ identityId: Uuid, input: ByobProfileInput })
+            .strict()
+            .parse(payload);
+          return await this.privateOperation((service) =>
+            service.profile(scope, body.identityId, body.input),
           );
         }
         case "selection.get":

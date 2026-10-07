@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import type { PublicBotIdentity } from "../server/bot-identity.ts";
 import { byobApi, type ByobReadiness } from "./byob-api.ts";
+import { ByobProfile } from "./ByobProfile.tsx";
 export function ByobIdentity({
   projectId,
   csrf,
@@ -71,9 +72,8 @@ export function ByobIdentity({
     <section aria-label="Your Discord identity">
       <h3>Use your own Discord bot</h3>
       <p>
-        Your Discord application controls the bot’s name and avatar. Set them in
-        the Discord Developer Portal; Camel verifies and displays them. Your
-        Camel project name remains a separate label.
+        Edit your verified bot’s name and avatar below, or use the Discord
+        Developer Portal. Your Camel project name remains a separate label.
       </p>
       <p>
         Connect a bot you own, or an application where you are a team owner,
@@ -133,6 +133,21 @@ export function ByobIdentity({
             )}{" "}
             <strong>{identity.displayName}</strong> — application{" "}
             {identity.applicationId}, {identity.status}
+            <ByobProfile
+              key={
+                identity.identityId +
+                ":" +
+                identity.credentialGeneration +
+                ":" +
+                identity.displayName +
+                ":" +
+                identity.avatarUrl
+              }
+              identity={identity}
+              disabled={busy}
+              update={(input) => api.profile(identity.identityId, input)}
+              refresh={refresh}
+            />
             <button
               disabled={busy || identity.status !== "ready"}
               onClick={() =>

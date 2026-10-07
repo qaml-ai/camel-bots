@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ByobProfileInput, ByobProfileResult } from "./byob-profile.ts";
 import {
   BotIdentitySchema,
   type BotIdentity,
@@ -122,6 +123,45 @@ export class ByobIdentityService {
   list(context: ByobContext) {
     this.assert(context);
     return this.store.list(context.ownerId);
+  }
+  async profile(
+    context: ByobContext,
+    id: string,
+    raw: ByobProfileInput,
+  ): Promise<ByobProfileResult> {
+    const input = ByobProfileInput.parse(raw);
+    const identity = this.getAuthorizedIdentity(context, id);
+    if (
+      identity.kind !== "byob" ||
+      identity.ownerId !== context.ownerId ||
+      !this.guards.applicationAvailable(identity.applicationId)
+    )
+      throw Error("Private profile access denied");
+    if (input.credentialGeneration !== identity.credentialGeneration)
+      return { status: "changed" };
+    if (!this.provider.profile) return { status: "unsupported" };
+    const current = () => this.isCurrent(context, identity);
+    let result: ByobProfileResult;
+    try {
+      result = ByobProfileResult.parse(
+        await this.withCredential(context, id, (token) =>
+          this.provider.profile!(
+            token,
+            Object.freeze({ ...identity }),
+            input,
+            current,
+          ),
+        ),
+      );
+    } catch {
+      return { status: current() ? "uncertain" : "changed" };
+    }
+    if (!current()) return { status: "changed" };
+    if (result.status === "revoked")
+      await this.reportCredentialRevocation(context.ownerId, identity);
+    if (result.status === "updated")
+      this.store.refreshBrand(identity, result.brand);
+    return result;
   }
   private async verify(token: string, applicationId: string, ownerId: string) {
     try {

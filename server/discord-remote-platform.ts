@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Store } from "./store.ts";
 import type { ByobContext } from "./byob-service.ts";
+import { ByobProfileResult } from "./byob-profile.ts";
 import { registerByobRoutes, type ByobRouteService } from "./byob-routes.ts";
 import {
   ProjectScope,
@@ -162,6 +163,11 @@ export async function createDiscordRemotePlatform(
     return Selection.parse(await call(scope, "selection.get"));
   }
   const service: ByobRouteService = {
+    async profile(scope, identityId, input) {
+      return ByobProfileResult.parse(
+        await call(scope, "identity.profile", { identityId, input }),
+      );
+    },
     async list(scope) {
       return z
         .object({ identities: z.array(PublicIdentity).max(10) })

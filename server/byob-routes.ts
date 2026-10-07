@@ -4,6 +4,7 @@ import { z } from "zod";
 import { DiscordSnowflake } from "./bot-identity.ts";
 import { PrivateBotToken } from "./byob-vault.ts";
 import type { ByobIdentityService } from "./byob-service.ts";
+import { ByobProfileInput, PROFILE_BODY_LIMIT } from "./byob-profile.ts";
 type RouteMethod = "list" | "connect" | "rotate" | "disconnect" | "readiness";
 // Root-owned remote services expose the same narrow lifecycle without creating
 // a web-side vault/store or granting a generic credential transport.
@@ -13,7 +14,7 @@ export type ByobRouteService = {
   ) =>
     | ReturnType<ByobIdentityService[Method]>
     | Promise<Awaited<ReturnType<ByobIdentityService[Method]>>>;
-};
+} & { profile?: ByobIdentityService["profile"] };
 const Params = z.object({
   projectId: z.string().uuid(),
   identityId: z.string().uuid().optional(),
@@ -102,6 +103,35 @@ export function registerByobRoutes(
       };
     };
     routes.get(root, async (req) => options.service.list(context(req).context));
+    routes.post(
+      root + "/:identityId/profile",
+      {
+        bodyLimit: PROFILE_BODY_LIMIT,
+        logLevel: "silent",
+        config: { telemetry: false, sessionExport: false },
+      },
+      async (req) => {
+        const { context: ctx, identityId } = context(req, true);
+        const body = req.body;
+        req.body = undefined;
+        const input = ByobProfileInput.parse(body);
+        if (!options.service.profile) {
+          // Still establish owner/project/identity authority for fallback requests.
+          const identities = await options.service.list(ctx);
+          if (
+            !identities.some(
+              (identity) =>
+                identity.identityId === identityId &&
+                identity.kind === "byob" &&
+                identity.status === "ready",
+            )
+          )
+            throw Error("Private identity unavailable");
+          return { status: "unsupported" };
+        }
+        return options.service.profile(ctx, identityId!, input);
+      },
+    );
     routes.post(
       root,
       {

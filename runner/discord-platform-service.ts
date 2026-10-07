@@ -6,6 +6,7 @@ import { discordByobProvider } from "../server/byob-provider.ts";
 import { DiscordPlatformApproval } from "../server/discord-platform-rpc.ts";
 import { RoutingIdentity } from "../server/discord-capabilities.ts";
 import { serviceCredential } from "../server/service-credentials.ts";
+import { createDiscordProfileUpdater } from "./discord-profile.ts";
 
 // Explicit production composition. Web has metadata RPC access only; the
 // runner owns the live Client, identity ledger and encrypted credential store.
@@ -86,7 +87,9 @@ export function createApprovedDiscordPlatform(
     platform = new DiscordPlatformRuntime(broker, {
       reservedApplicationIds: [approval.applicationId],
       secretBackend: backend,
-      provider: approval.byob ? discordByobProvider() : undefined,
+      provider: approval.byob
+        ? { ...discordByobProvider(), profile: createDiscordProfileUpdater() }
+        : undefined,
       commandsAllowed: approval.commands,
       bindingLeaseMs: approval.bindingLeaseSeconds * 1000,
       attachManagedGateway: false,

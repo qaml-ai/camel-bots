@@ -1,4 +1,8 @@
 import type { PublicBotIdentity } from "../server/bot-identity.ts";
+import type {
+  ByobProfileInput,
+  ByobProfileResult,
+} from "../server/byob-profile.ts";
 export type ByobReadiness = {
   status: string;
   gatewayReady: boolean;
@@ -30,6 +34,8 @@ export function byobApi(projectId: string, csrf: string) {
   };
   return {
     list: () => request<PublicBotIdentity[]>(""),
+    profile: (id: string, input: ByobProfileInput) =>
+      request<ByobProfileResult>(identityPath(id) + "/profile", input),
     disconnect: (id: string) =>
       request(identityPath(id) + "/disconnect", { confirm: true }),
     remove: (id: string) =>
