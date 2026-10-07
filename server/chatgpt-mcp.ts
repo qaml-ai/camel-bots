@@ -24,6 +24,12 @@ import {
 } from "./chatgpt-oauth.ts";
 import { registerChatGptConsent } from "./chatgpt-consent.ts";
 import type { Store } from "./store.ts";
+import type { ProjectScope } from "./discord-capabilities.ts";
+import {
+  byobProfileMetadataTool,
+  readDiscordProfiles,
+  type DiscordProfileMetadata,
+} from "./byob-profile-metadata.ts";
 
 // Deliberately closed: later builder tools cannot inherit plugin authority.
 const policies: Record<
@@ -129,24 +135,44 @@ const policies: Record<
     openWorldHint: true,
   },
 };
-export function chatgptToolCatalog() {
-  return toolCatalog(chatgptScopes)
-    .filter((tool) => Object.hasOwn(policies, tool.name))
-    .map((tool) => {
-      const { scope, ...annotations } = policies[tool.name];
-      return {
-        ...tool,
-        annotations,
-        securitySchemes: [{ type: "oauth2" as const, scopes: [scope] }],
-        _meta: { securitySchemes: [{ type: "oauth2", scopes: [scope] }] },
-      };
-    });
+const profileToolName = "camel_list_discord_profiles";
+const profilePolicy = {
+  scope: "read" as const,
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+export function chatgptToolCatalog(
+  listDiscordProfiles?: ChatGptPluginOptions["listDiscordProfiles"],
+) {
+  if (byobProfileMetadataTool.name !== profileToolName)
+    throw Error("Discord profile metadata tool policy changed");
+  return [
+    ...toolCatalog(chatgptScopes).filter((tool) =>
+      Object.hasOwn(policies, tool.name),
+    ),
+    ...(listDiscordProfiles ? [byobProfileMetadataTool] : []),
+  ].map((tool) => {
+    const { scope, ...annotations } =
+      tool.name === profileToolName ? profilePolicy : policies[tool.name];
+    return {
+      ...tool,
+      annotations,
+      securitySchemes: [{ type: "oauth2" as const, scopes: [scope] }],
+      _meta: { securitySchemes: [{ type: "oauth2", scopes: [scope] }] },
+    };
+  });
 }
 export type ChatGptPluginOptions = {
   provider: ChatGptOAuthProvider;
   // Exact predefined ChatGPT client IDs, configured by operator after portal setup.
   clientIds: readonly string[];
   publishedListingUrl?: string;
+  // Configured BYOB platform metadata only: no update/profile/credential authority.
+  listDiscordProfiles?: (
+    scope: ProjectScope,
+  ) => Promise<DiscordProfileMetadata[]>;
 };
 export function publishedChatGptListing(value?: string) {
   if (value === undefined) return undefined;
@@ -170,7 +196,15 @@ export function registerChatGptPlugin(
     authorize: (req: FastifyRequest, mutation?: boolean) => OwnerSession;
   },
 ) {
-  const { origin, provider, clientIds, actions, store, authorize } = options;
+  const {
+    origin,
+    provider,
+    clientIds,
+    actions,
+    store,
+    authorize,
+    listDiscordProfiles,
+  } = options;
   if (trustedHttps(origin).origin !== origin)
     throw Error("Exact ChatGPT public origin required");
   trustedHttps(provider.issuer);
@@ -318,11 +352,16 @@ export function registerChatGptPlugin(
       });
       server.setRequestHandler(ListToolsRequestSchema, async () => {
         check();
-        return { tools: chatgptToolCatalog() };
+        return { tools: chatgptToolCatalog(listDiscordProfiles) };
       });
       server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const name = request.params.name;
-        if (!Object.hasOwn(policies, name))
+        const policy = Object.hasOwn(policies, name)
+          ? policies[name]
+          : listDiscordProfiles && name === profileToolName
+            ? profilePolicy
+            : undefined;
+        if (!policy)
           return {
             isError: true,
             content: [
@@ -332,11 +371,33 @@ export function registerChatGptPlugin(
               },
             ],
           };
-        const required = policies[name].scope;
+        const required = policy.scope;
         try {
           check();
           if (!scopes.includes(required))
             throw new ChatGptAuthError(403, "insufficient_scope");
+          if (name === profileToolName && listDiscordProfiles) {
+            const input = request.params.arguments ?? {};
+            // Helper parses this strict input again. The project check closes the
+            // OAuth/account-to-project boundary before and after platform I/O.
+            const { projectId } = z
+              .object({ projectId: z.string().uuid() })
+              .strict()
+              .parse(input);
+            const checkProject = () => {
+              check();
+              store.assertActive(store.get(projectId, link.owner));
+            };
+            checkProject();
+            const result = await readDiscordProfiles({
+              listDiscordProfiles,
+              ownerId: link.owner,
+              input,
+              check: checkProject,
+            });
+            checkProject();
+            return toolResult(result);
+          }
           const definition = builderTools.find((t) => t.name === name);
           if (!definition || definition.scope !== required)
             throw Error("Tool policy changed");

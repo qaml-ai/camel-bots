@@ -134,7 +134,7 @@ export function registerChatGptConsent(
       .send(
         html(
           "Connect Camel Bots to ChatGPT",
-          `<p>First prove your authorization-provider identity, then consent to account-wide access to this signed-in Camel account. Source, tests and hosting remain subject to Camel quotas. No paid coding inference is included.</p>${listing}<form><label><input type="checkbox" name="scope" value="read" checked>Read bots and source</label><br><label><input type="checkbox" name="scope" value="write" checked>Write source and run bounded tests</label><br><label><input type="checkbox" name="scope" value="deploy">Publish, stop and reconcile existing authorized hosting</label><p><button>Choose provider account</button></p></form><h2>Connections</h2><ul id="connections"></ul>`,
+          `<p>First prove your authorization-provider identity, then consent to account-wide access to this signed-in Camel account. Source, tests and hosting remain subject to Camel quotas. No paid coding inference is included.</p>${listing}<form><label><input type="checkbox" name="scope" value="read" checked>Read bots, source and connected bot profile metadata</label><br><label><input type="checkbox" name="scope" value="write" checked>Write source and run bounded tests</label><br><label><input type="checkbox" name="scope" value="deploy">Publish, stop and reconcile existing authorized hosting</label><p><button>Choose provider account</button></p></form><h2>Connections</h2><ul id="connections"></ul>`,
         ),
       );
   });

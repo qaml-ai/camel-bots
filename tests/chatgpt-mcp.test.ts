@@ -11,14 +11,18 @@ import {
   registerChatGptPlugin,
   chatgptToolCatalog,
   publishedChatGptListing,
+  type ChatGptPluginOptions,
 } from "../server/chatgpt-mcp.ts";
+import type { DiscordProfileMetadata } from "../server/byob-profile-metadata.ts";
 import type { TokenClaims, ChatGptScope } from "../server/chatgpt-oauth.ts";
 import type { OwnerSession } from "../server/chatgpt-links.ts";
 
 const origin = "https://bots.example.test",
   issuer = "https://identity.example.test",
   resource = origin + "/chatgpt/mcp";
-async function fixture() {
+async function fixture(
+  listDiscordProfiles?: ChatGptPluginOptions["listDiscordProfiles"],
+) {
   const root = mkdtempSync(join(tmpdir(), "chatgpt-mcp-")),
     instance = await createApp({
       fixture: true,
@@ -47,6 +51,7 @@ async function fixture() {
     calls = 0;
   let finishHook: (() => void) | undefined;
   const links = registerChatGptPlugin(app, {
+    listDiscordProfiles,
     origin,
     store,
     actions,
@@ -722,6 +727,239 @@ test("real MCP SDK client initializes, lists OAuth metadata, and invokes owner t
     );
   } finally {
     await client.close();
+    await f.close();
+  }
+});
+
+const profileName = "camel_list_discord_profiles";
+const profile: DiscordProfileMetadata = {
+  identityId: "617f5698-b9eb-423c-96bc-1a67dced1448",
+  kind: "byob",
+  applicationId: "123456789012345678",
+  botUserId: "123456789012345679",
+  status: "ready",
+  credentialGeneration: 2,
+  displayName: "Connected bot",
+  applicationName: "Connected application",
+  avatarUrl: null,
+  editInDiscordUrl:
+    "https://discord.com/developers/applications/123456789012345678/bot",
+};
+test("optional profile reader adds exactly one read tool with strict public input; absent capability stays unavailable", async () => {
+  const f = await fixture(async () => [profile]);
+  const disabled = await fixture();
+  try {
+    const g = f.authorize("alice", ["read"]);
+    const catalog = result(await f.rpc(g.token)).tools;
+    assert.equal(catalog.length, 14);
+    const tool = catalog.find((t: { name: string }) => t.name === profileName);
+    assert.deepEqual(tool.securitySchemes, [
+      { type: "oauth2", scopes: ["read"] },
+    ]);
+    assert.deepEqual(tool._meta.securitySchemes, tool.securitySchemes);
+    assert.deepEqual(tool.annotations, {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    assert.equal(tool.inputSchema.additionalProperties, false);
+    assert.deepEqual(Object.keys(tool.inputSchema.properties), ["projectId"]);
+    assert.deepEqual(tool.inputSchema.required, ["projectId"]);
+    const d = disabled.authorize();
+    assert.equal(result(await disabled.rpc(d.token)).tools.length, 13);
+    assert.equal(
+      result(
+        await disabled.rpc(d.token, "tools/call", {
+          name: profileName,
+          arguments: { projectId: randomUUID() },
+        }),
+      ).isError,
+      true,
+    );
+    const page = await f.app.inject({
+      url: "/chatgpt/connect",
+      headers: f.headers(),
+    });
+    assert.match(page.body, /connected bot profile metadata/);
+    assert.deepEqual(
+      (
+        await f.app.inject("/.well-known/oauth-protected-resource/chatgpt/mcp")
+      ).json().scopes_supported,
+      ["read", "write"],
+    );
+  } finally {
+    await f.close();
+    await disabled.close();
+  }
+});
+test("profile read requires OAuth and consent read intersection and validated project owner; strict arguments never supply authority", async () => {
+  const seen: unknown[] = [];
+  const f = await fixture(async (scope) => {
+    seen.push(scope);
+    return [profile];
+  });
+  try {
+    const owned = f.store.create(f.sessions.alice.owner, "Owned"),
+      foreign = f.store.create(f.sessions.bob.owner, "Foreign source");
+    const read = f.authorize("reader", ["read"]);
+    const call = (token: string, args: unknown) =>
+      f.rpc(token, "tools/call", { name: profileName, arguments: args });
+    const ok = result(await call(read.token, { projectId: owned.id }));
+    assert.deepEqual(ok.structuredContent.result, { profiles: [profile] });
+    assert.deepEqual(seen, [
+      { projectId: owned.id, ownerId: f.sessions.alice.owner },
+    ]);
+    for (const args of [
+      { projectId: foreign.id },
+      { projectId: "invalid" },
+      {},
+      { projectId: owned.id, ownerId: f.sessions.bob.owner },
+      { projectId: owned.id, identityId: profile.identityId },
+      { projectId: owned.id, confirm: true },
+    ]) {
+      const denied = result(await call(read.token, args));
+      assert.equal(denied.isError, true);
+      assert.doesNotMatch(
+        JSON.stringify(denied),
+        /Foreign source|bob-owner|Connected bot/,
+      );
+    }
+    assert.equal(seen.length, 1);
+    for (const [consented, returned] of [
+      [["write"], "read write"],
+      [["read", "write"], "write"],
+    ] as [ChatGptScope[], string][]) {
+      const g = f.authorize("intersection-" + randomUUID(), consented);
+      f.tokens.get(g.token)!.scope = returned;
+      const denied = result(await call(g.token, { projectId: owned.id }));
+      assert.equal(denied.isError, true);
+      assert.match(
+        denied._meta["mcp/www_authenticate"][0],
+        /scope="read".*insufficient_scope/,
+      );
+    }
+    assert.equal(seen.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+test("revocation or project removal during profile I/O suppresses public metadata", async () => {
+  for (const during of ["revoke", "delete"] as const) {
+    let intervene = () => {};
+    const f = await fixture(async () => {
+      intervene();
+      return [profile];
+    });
+    try {
+      const owned = f.store.create(f.sessions.alice.owner, "Owned"),
+        g = f.authorize("reader", ["read"]);
+      intervene = () => {
+        if (during === "revoke") f.links.revokeOwner(f.sessions.alice.owner);
+        else f.store.archive(owned.id, f.sessions.alice.owner);
+      };
+      const denied = result(
+        await f.rpc(g.token, "tools/call", {
+          name: profileName,
+          arguments: { projectId: owned.id },
+        }),
+      );
+      assert.equal(denied.isError, true);
+      assert.doesNotMatch(
+        JSON.stringify(denied),
+        /Connected bot|discord.com|credentialGeneration/,
+      );
+      if (during === "revoke") assert.ok(denied._meta["mcp/www_authenticate"]);
+    } finally {
+      await f.close();
+    }
+  }
+});
+test("unsafe metadata and secret fields fail closed; profile mutations and paid inference remain unavailable in every scope", async () => {
+  let returned: unknown = [profile],
+    helperCalls = 0;
+  const f = await fixture(async () => {
+    helperCalls++;
+    return returned as DiscordProfileMetadata[];
+  });
+  try {
+    let actionCalls = 0;
+    f.actions.call = async () => {
+      actionCalls++;
+      throw Error("Mutation adapter must not run");
+    };
+    const owned = f.store.create(f.sessions.alice.owner, "Owned"),
+      g = f.authorize("reader", ["read", "write", "deploy"]);
+    for (const field of [
+      { editInDiscordUrl: "https://evil.test/credentials" },
+      { editInDiscordUrl: profile.editInDiscordUrl + "?token=private" },
+      {
+        editInDiscordUrl:
+          "https://discord.com/developers/applications/123456789012345680/bot",
+      },
+      { avatarUrl: "https://evil.test/token" },
+      { token: "private-marker" },
+      { secretRef: "private-marker" },
+      { ownerId: "private-marker" },
+      { browserEditorUrl: "https://evil.test" },
+      { kind: "managed" },
+    ]) {
+      returned = [{ ...profile, ...field }];
+      const denied = result(
+        await f.rpc(g.token, "tools/call", {
+          name: profileName,
+          arguments: { projectId: owned.id },
+        }),
+      );
+      assert.equal(denied.isError, true);
+      assert.doesNotMatch(
+        JSON.stringify(denied),
+        /private-marker|evil.test|Connected bot/,
+      );
+    }
+    const callsBefore = helperCalls;
+    for (const scopes of [
+      ["read"],
+      ["write"],
+      ["deploy"],
+      ["read", "write", "deploy"],
+    ] as ChatGptScope[][]) {
+      const grant = f.authorize("scope-" + randomUUID(), scopes);
+      const catalog = result(await f.rpc(grant.token)).tools;
+      for (const name of ["camel_update_discord_profile", "camel_build_bot"]) {
+        assert.equal(
+          catalog.some((tool: { name: string }) => tool.name === name),
+          false,
+        );
+        const denied = result(
+          await f.rpc(grant.token, "tools/call", {
+            name,
+            arguments: {
+              projectId: owned.id,
+              identityId: profile.identityId,
+              input: {
+                confirm: true,
+                credentialGeneration: 2,
+                username: "Changed",
+              },
+            },
+          }),
+        );
+        assert.equal(denied.isError, true);
+        assert.match(denied.content[0].text, /unavailable/);
+      }
+    }
+    assert.equal(helperCalls, callsBefore);
+    assert.equal(actionCalls, 0);
+    assert.equal(
+      (
+        f.store.db
+          .prepare("SELECT count(*) n FROM model_reservations")
+          .get() as { n: number }
+      ).n,
+      0,
+    );
+  } finally {
     await f.close();
   }
 });

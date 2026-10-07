@@ -12,11 +12,24 @@ or deployment was performed by this worker.
 `server/chatgpt-mcp.ts` registers `/chatgpt/mcp` independently of the existing
 manual `/mcp` endpoint. It uses the installed MCP SDK's stateless Streamable HTTP
 transport, a 32 KiB body limit, exact host/origin checks, bounded request rates,
-strict shared action schemas and an explicit 13-tool allowlist. The allowlist
+strict shared action schemas and an explicit 13-tool base allowlist. Injecting
+the configured BYOB platform's `listDiscordProfiles` helper adds exactly one
+read-only tool, `camel_list_discord_profiles`, for a total of 14. The allowlist
 cannot automatically inherit future builder or BYOB profile tools. It includes
 the existing read, source-save, test, rehearsal, publish, stop and reconcile
 actions. `camel_build_bot` is neither advertised nor executable, and any token
 containing `build` or an unknown scope is rejected before execution.
+
+The optional metadata tool accepts only `{projectId: UUID}` and requires the
+intersection of provider and existing human `read` consent. The dispatcher derives
+the owner from the validated OAuth link and checks both that link and project
+ownership before and after asynchronous platform I/O. Only validated public BYOB
+identity/profile metadata is returned, with a canonical Discord application Bot
+page URL. Credentials, internal records, foreign projects and unimplemented
+browser links fail closed. Names and avatars can be changed in the signed-in
+browser editor or Discord. `camel_update_discord_profile` remains unavailable
+under every scope: model-supplied `confirm: true` cannot prove human confirmation,
+and hosting deployment consent does not authorize profile changes.
 
 ChatGPT authors source in the conversation; the tools write, test and publish it
 through the existing owner-bound service. Existing quotas, immutable releases,
@@ -119,6 +132,18 @@ optional configuration, registration beside the existing MCP and returned
 `chatgptLinks` hook. It deliberately leaves login-owned source files untouched.
 Use `git apply --check` before applying; other workers' app hunks may require
 manual reconciliation.
+
+For the optional metadata capability, first integrate the separately reviewed
+`server/byob-profile-metadata.ts` helper and local/remote platform exports. Add
+`listDiscordProfiles: discordPlatform.listDiscordProfiles` to the registration options
+inside `createApp`, using the actual configured platform. The callback signature
+is `(scope: ProjectScope) => Promise<DiscordProfileMetadata[]>`; the MCP result is
+`{profiles: [...]}`. The platform exposes it only when BYOB is configured. Do not
+put it in environment/provider configuration, default grants, BuilderActions or
+generated-worker capabilities. Omitting the helper preserves the 13-tool catalog. The narrow
+[chatgpt-profile-integration.patch](chatgpt-profile-integration.patch) applies to
+integration base `20fdbc6e` after the platform/helper commits are integrated;
+reconcile manually if registration has changed.
 
 Configuration is disabled unless `CHATGPT_PLUGIN_ENABLED=true`. A later
 authorized operator must configure all of:

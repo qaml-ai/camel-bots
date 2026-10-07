@@ -6,7 +6,7 @@ checkouts and dirty login work were not edited. `app.ts`, `index.ts`,
 `auth-oidc.ts`, `auth-discord.ts` and `builder-actions.ts` remain byte-identical to
 this base in the implementation commit. App/index wiring is a separate patch.
 
-## Completed checks
+## Initial phase-1 checks
 
 | Check                                                                                                  | Result                                                                                                                                       |
 | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -28,6 +28,35 @@ Full log from this worker: `/tmp/camel-bots-chatgpt-check-final.log`.
 Targeted log: `/tmp/camel-bots-chatgpt-targeted.log`.
 Consent browser log: `/tmp/camel-bots-chatgpt-browser.log`.
 These contain synthetic test results, not production connection evidence.
+
+## Optional profile metadata follow-up
+
+The plugin follow-up was tested on `fbdebb52` with unchanged temporary copies of
+the profile owner's helper from commit `dbd14d9` and its existing profile/image
+schemas. Those dependencies are not included in the plugin commit; the integration
+owner must pick the profile feature/helper before this follow-up. No platform,
+app/index, login or BuilderActions files were edited by this worker.
+
+| Check                                    | Result                                                                                                              |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`                          | 279 unit tests passed, zero failed, one Linux-only skip; formatting, TypeScript/Vite and five browser checks passed |
+| Targeted ChatGPT/OAuth/package suite     | 17 passed, zero failed/skipped                                                                                      |
+| Real Chromium consent/disconnect flow    | One passed with intercepted synthetic provider requests                                                             |
+| Plugin formatting and `git diff --check` | Passed                                                                                                              |
+
+New regressions prove 14 configured/13 unconfigured tools, strict UUID-only input,
+read consent/token scope intersection in both directions, owner isolation before
+helper invocation and revocation/project deletion fencing after async reads.
+Unsafe URLs, secret fields, managed identities and arbitrary editor links fail
+closed. Profile updates and paid builds remain unavailable under read, write,
+deploy and combined scopes, with zero BuilderActions dispatches or model spend.
+Read consent now explicitly mentions connected bot profile metadata.
+
+Logs: `/tmp/camel-bots-chatgpt-profile-check.log`,
+`/tmp/camel-bots-chatgpt-profile-targeted.log`, and
+`/tmp/camel-bots-chatgpt-profile-browser.log`. Root app injection and the combined
+local/remote BYOB platform flow still require integration-owner validation.
+No real provider, Discord profile mutation or public review case was run.
 
 Reusable wiring regression: after composing the app/index integration patch, run
 `node --import tsx --test tests/chatgpt-wiring.test.ts`. It uses the real

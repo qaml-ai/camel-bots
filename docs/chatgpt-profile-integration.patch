@@ -1,0 +1,10 @@
+--- a/server/app.ts
++++ b/server/app.ts
+@@ -326,6 +326,7 @@
+   const chatgptLinks = options.chatgptPlugin
+     ? registerChatGptPlugin(app, {
+         ...options.chatgptPlugin,
++        listDiscordProfiles: discordPlatform.listDiscordProfiles,
+         store,
+         actions,
+         origin,
