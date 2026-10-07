@@ -42,7 +42,7 @@ test("REST persistence survives app restart; reset enforces ownership, CSRF, con
       other = instance.store.create("another-owner", "Other");
     const post = (
       action: string,
-      payload: unknown,
+      payload: Record<string, unknown>,
       id = bot.id,
       key = randomUUID(),
       overrides = {},
