@@ -1,7 +1,14 @@
 import { spawn, execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { randomUUID, createHash } from "node:crypto";
+import {
+  existsSync,
+  readFileSync,
+  mkdtempSync,
+  rmSync,
+  lstatSync,
+  type Stats,
+} from "node:fs";
 import {
   RuntimeEvent,
   parseRuntimeProposal,
@@ -12,6 +19,27 @@ import { frame } from "./engine-local.ts";
 import { engine, type Artifact } from "../server/engine.ts";
 
 import { checkStorage, requireBoundedFilesystem } from "./storage.ts";
+// Official20260928.0/x86_64 archive was verified by its pinned SHA512 at install.
+// A CLI version probe needs /proc/sys even for --version. Verify its immutable
+// binary instead, so the trusted service can retain ProcSubset=pid.
+export const runscPin = Object.freeze({
+  version: "20260928.0",
+  arch: "x64",
+  sha256: "88a87d5d6d06160d4c144f51f95ec6dd6fe0fc6b02697eb877876683c5b57a91",
+});
+export function pinnedRunscMetadata(
+  info: Pick<Stats, "mode" | "uid" | "gid">,
+  digest: string,
+) {
+  return (
+    (info.mode & 0o170000) === 0o100000 &&
+    info.uid === 0 &&
+    info.gid === 0 &&
+    (info.mode & 0o022) === 0 &&
+    (info.mode & 0o6000) === 0 &&
+    digest === runscPin.sha256
+  );
+}
 export const limits = Object.freeze({
   memoryMiB: 128,
   cpu: 0.5,
@@ -113,13 +141,18 @@ export class GvisorExecutor implements Executor {
         JSON.stringify(["--platform=systrap"])
     )
       throw Error("Verified runsc systrap required; no fallback");
-    const version = execFileSync("/usr/bin/runsc", ["--version"], {
-      env: safeEnv,
-      encoding: "utf8",
-      timeout: 5000,
-    });
-    if (!version.includes("runsc version"))
-      throw Error("runsc verification failed");
+    const binary = "/usr/bin/runsc",
+      metadata = lstatSync(binary);
+    if (
+      process.arch !== runscPin.arch ||
+      !pinnedRunscMetadata(
+        metadata,
+        createHash("sha256").update(readFileSync(binary)).digest("hex"),
+      )
+    )
+      throw Error(
+        "Pinned root-owned runsc binary verification failed; no fallback",
+      );
     const inspected = JSON.parse(call(["image", "inspect", this.image]))[0];
     if (
       inspected?.Id !== this.image ||
