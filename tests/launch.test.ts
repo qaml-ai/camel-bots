@@ -171,6 +171,23 @@ test("reviewable launch env templates enforce real builder/source/Gateway modes 
       "utf8",
     ).replace("REPLACE-WITH-TESTED-SHA256-DIGEST", a.sandboxImage);
   validateLaunchServiceConfig(a, web, runner, []);
+  assert.match(web, /^BIND_HOST=::ffff:0\.0\.0\.0$/m);
+  validateLaunchServiceConfig(
+    a,
+    web.replace("BIND_HOST=::ffff:0.0.0.0", "BIND_HOST=0.0.0.0"),
+    runner,
+    [],
+  );
+  assert.throws(
+    () =>
+      validateLaunchServiceConfig(
+        a,
+        web.replace("BIND_HOST=::ffff:0.0.0.0", "BIND_HOST=::"),
+        runner,
+        [],
+      ),
+    /bind address/,
+  );
   for (const bad of [
     web.replace("BUILDER_MODE=camelrun", "BUILDER_MODE=fixture"),
     web.replace("SOURCE_OBJECT_STORE=proxy", "SOURCE_OBJECT_STORE=s3"),

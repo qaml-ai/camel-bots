@@ -44,7 +44,7 @@ export function validateServiceConfig(
     ![
       "127.0.0.1",
       ...(["existing-alb", "dedicated-alb"].includes(a.exposure)
-        ? ["0.0.0.0"]
+        ? ["0.0.0.0", "::ffff:0.0.0.0"]
         : []),
     ].includes(web.BIND_HOST || "")
   )

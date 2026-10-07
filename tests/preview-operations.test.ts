@@ -272,6 +272,7 @@ test("public service configuration rejects ambient secrets, source publishing, w
   for (const change of [
     { AUTH_MODE: "password" },
     { BIND_HOST: "0.0.0.0" },
+    { BIND_HOST: "::ffff:0.0.0.0" },
     { DISCORD_TOKEN: "synthetic" },
     { OIDC_CLIENT_SECRET: "synthetic" },
     { BUILDER_MODE: "camelrun" },
