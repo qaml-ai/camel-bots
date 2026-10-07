@@ -5,6 +5,11 @@ import {
   type SSMClientConfig,
   type SSMClient,
 } from "@aws-sdk/client-ssm";
+import {
+  LaunchReceiptError,
+  receiptError,
+  receiptDiagnostic,
+} from "../scripts/launch-receipt-errors.ts";
 import { sdkLaunchReader } from "../scripts/receive-launch-credential-sdk.ts";
 import {
   launchParameter,
@@ -61,7 +66,8 @@ test("SDK receipt requests only the selected exact parameter with fixed HTTPS an
   );
   await assert.rejects(
     reader(a, "../foreign-secret"),
-    /^Error: Selected private SDK parameter receipt refused$/,
+    (error: unknown) =>
+      error instanceof LaunchReceiptError && error.code === "RECEIPT_REFUSED",
   );
   assert.equal(requests, 1);
 });
@@ -83,7 +89,8 @@ test("SDK receipt sanitizes provider errors and refuses metadata endpoint overri
   });
   await assert.rejects(
     reader(a, "discord.token"),
-    /^Error: Selected private SDK parameter receipt refused$/,
+    (error: unknown) =>
+      error instanceof LaunchReceiptError && error.code === "RECEIPT_REFUSED",
   );
   assert.equal(destroys, 1);
   const previous = process.env.AWS_EC2_METADATA_SERVICE_ENDPOINT;
@@ -92,7 +99,8 @@ test("SDK receipt sanitizes provider errors and refuses metadata endpoint overri
       "https://unapproved.invalid";
     await assert.rejects(
       reader(a, "discord.token"),
-      /^Error: Selected private SDK parameter receipt refused$/,
+      (error: unknown) =>
+        error instanceof LaunchReceiptError && error.code === "RECEIPT_REFUSED",
     );
     assert.equal(creates, 1);
   } finally {
@@ -133,4 +141,166 @@ test("selected handoff permission can expire within twenty minutes and never bro
       () => launchReadPolicy(a, "camelrun.key", invalid, now),
       /expire within twenty/,
     );
+});
+
+test("IAM propagation retries only exact selected denied reads and closes once", async () => {
+  const a = approval(),
+    waits: number[] = [],
+    names: string[] = [];
+  let calls = 0,
+    destroyed = 0;
+  const reader = sdkLaunchReader(
+    () =>
+      ({
+        send: async (command: GetParameterCommand) => {
+          names.push(command.input.Name!);
+          calls++;
+          if (calls < 4)
+            throw Object.assign(Error("synthetic-value-never-log"), {
+              name: "AccessDeniedException",
+            });
+          return {
+            Parameter: {
+              Name: command.input.Name,
+              Type: "SecureString",
+              Value: "synthetic-value-never-log",
+            },
+          };
+        },
+        destroy: () => {
+          destroyed++;
+        },
+      }) as unknown as Pick<SSMClient, "send" | "destroy">,
+    async (ms) => {
+      waits.push(ms);
+    },
+  );
+  await reader(a, "discord-oauth.secret");
+  assert.equal(calls, 4);
+  assert.equal(destroyed, 1);
+  assert.deepEqual(waits, [5000, 10000, 20000]);
+  assert(
+    names.every((name) => name === launchParameter(a, "discord-oauth.secret")),
+  );
+});
+test("persistent access denial stops after four requests with sanitized code", async () => {
+  let calls = 0,
+    destroyed = 0;
+  const waits: number[] = [];
+  const reader = sdkLaunchReader(
+    () =>
+      ({
+        send: async () => {
+          calls++;
+          throw Object.assign(Error("synthetic-secret"), {
+            name: "AccessDenied",
+          });
+        },
+        destroy: () => {
+          destroyed++;
+        },
+      }) as unknown as Pick<SSMClient, "send" | "destroy">,
+    async (ms) => {
+      waits.push(ms);
+    },
+  );
+  await assert.rejects(
+    reader(approval(), "discord.token"),
+    (error: unknown) =>
+      error instanceof LaunchReceiptError &&
+      error.stage === "parameter-read" &&
+      error.code === "AccessDenied" &&
+      !receiptDiagnostic(error).includes("synthetic-secret"),
+  );
+  assert.equal(calls, 4);
+  assert.equal(destroyed, 1);
+  assert.deepEqual(waits, [5000, 10000, 20000]);
+});
+test("timeouts, missing parameters, expired credentials and unknown failures are never retried", async () => {
+  for (const name of [
+    "AbortError",
+    "ParameterNotFound",
+    "ExpiredTokenException",
+    "CredentialsProviderError",
+    "synthetic-secret",
+  ]) {
+    let calls = 0,
+      destroyed = 0;
+    const reader = sdkLaunchReader(
+      () =>
+        ({
+          send: async () => {
+            calls++;
+            throw Object.assign(Error("synthetic-secret"), { name });
+          },
+          destroy: () => {
+            destroyed++;
+          },
+        }) as unknown as Pick<SSMClient, "send" | "destroy">,
+      async () => {
+        assert.fail("Unapproved retry");
+      },
+    );
+    await assert.rejects(
+      reader(approval(), "camelrun.key"),
+      (error: unknown) =>
+        error instanceof LaunchReceiptError &&
+        error.code === (name === "synthetic-secret" ? "RECEIPT_REFUSED" : name),
+    );
+    assert.equal(calls, 1);
+    assert.equal(destroyed, 1);
+  }
+});
+test("receipt propagation retries enforce the absolute deadline", async (t) => {
+  let now = 100000,
+    calls = 0,
+    destroyed = 0;
+  t.mock.method(Date, "now", () => now);
+  const reader = sdkLaunchReader(
+    () =>
+      ({
+        send: async () => {
+          calls++;
+          throw Object.assign(Error("synthetic-secret"), {
+            name: "AccessDenied",
+          });
+        },
+        destroy: () => {
+          destroyed++;
+        },
+      }) as unknown as Pick<SSMClient, "send" | "destroy">,
+    async () => {
+      now += 75001;
+    },
+  );
+  await assert.rejects(
+    reader(approval(), "discord.token"),
+    (error: unknown) =>
+      error instanceof LaunchReceiptError && error.code === "RECEIPT_DEADLINE",
+  );
+  assert.equal(calls, 1);
+  assert.equal(destroyed, 1);
+});
+test("receipt wrappers preserve only branded safe diagnostics", () => {
+  const safe = new LaunchReceiptError(
+    "parameter-read",
+    "AccessDeniedException",
+  );
+  assert.equal(receiptError("receipt-validation", safe), safe);
+  assert.equal(
+    receiptDiagnostic(safe),
+    "Selected private SDK receiver refused [parameter-read:AccessDeniedException]; no credential values displayed.",
+  );
+  for (const error of [
+    Object.assign(Error("synthetic-secret"), {
+      name: "synthetic-secret",
+      code: "synthetic-secret",
+    }),
+    { Value: "synthetic-secret", name: "synthetic-secret" },
+  ]) {
+    assert.equal(
+      receiptDiagnostic(error),
+      "Selected private SDK receiver refused [receiver-preflight:RECEIPT_REFUSED]; no credential values displayed.",
+    );
+  }
 });

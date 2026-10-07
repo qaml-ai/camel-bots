@@ -8,6 +8,7 @@ import {
 import { verifyLaunchInfrastructure } from "./verify-launch-infrastructure.ts";
 import { verifyHost, metadata } from "./verify-preview-host.ts";
 import { cli, privateFile, type Cli } from "./secure-aws-handoff.ts";
+import { receiptError } from "./launch-receipt-errors.ts";
 export type LaunchParameterReader = (
   approval: LaunchApproval,
   name: string,
@@ -125,8 +126,8 @@ export async function receiveLaunchCredential(
       throw Error();
     writeFileSync(destination, p.Value + "\n", { mode: 0o600, flag: "wx" });
     return { received: 1 };
-  } catch {
-    throw Error("Selected private launch credential receipt refused");
+  } catch (error) {
+    throw receiptError("receipt-validation", error);
   }
 }
 // Caller must supervise exact parameter/read-policy removal within twenty

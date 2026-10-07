@@ -11,6 +11,11 @@ import { lstatSync } from "node:fs";
 import { readLaunchApproval, type LaunchApproval } from "./launch-config.ts";
 import { metadata, verifyHost } from "./verify-preview-host.ts";
 import {
+  LaunchReceiptError,
+  receiptError,
+  receiptDiagnostic,
+} from "./launch-receipt-errors.ts";
+import {
   launchParameter,
   receiveLaunchCredential,
   type LaunchParameterReader,
@@ -20,6 +25,8 @@ type ParameterClient = Pick<SSMClient, "send" | "destroy">;
 export function sdkLaunchReader(
   create: (options: SSMClientConfig) => ParameterClient = (options) =>
     new SSMClient(options),
+  delay: (ms: number) => Promise<void> = (ms) =>
+    new Promise((resolve) => setTimeout(resolve, ms)),
 ): LaunchParameterReader {
   return async (approval, name) => {
     let client: ParameterClient | undefined;
@@ -42,12 +49,36 @@ export function sdkLaunchReader(
         }),
         requestHandler: { connectionTimeout: 2000, requestTimeout: 10000 },
       });
-      return await client.send(
-        new GetParameterCommand({ Name: parameter, WithDecryption: true }),
-        { abortSignal: AbortSignal.timeout(10000) },
-      );
-    } catch {
-      throw Error("Selected private SDK parameter receipt refused");
+      // IAM permission changes are eventually consistent. Retry only a denied
+      // read of this exact selected parameter, before any file write. No grant
+      // changes, alternate credentials, names or endpoints are attempted.
+      const deadline = Date.now() + 75000;
+      const waits = [5000, 10000, 20000];
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0)
+          throw new LaunchReceiptError("parameter-read", "RECEIPT_DEADLINE");
+        try {
+          return await client.send(
+            new GetParameterCommand({ Name: parameter, WithDecryption: true }),
+            { abortSignal: AbortSignal.timeout(Math.min(10000, remaining)) },
+          );
+        } catch (error) {
+          const safe = receiptError("parameter-read", error);
+          const wait = waits[attempt];
+          if (
+            !["AccessDenied", "AccessDeniedException"].includes(safe.code) ||
+            wait === undefined
+          )
+            throw safe;
+          if (Date.now() + wait >= deadline)
+            throw new LaunchReceiptError("parameter-read", "RECEIPT_DEADLINE");
+          await delay(wait);
+        }
+      }
+      throw new LaunchReceiptError("parameter-read", "RECEIPT_DEADLINE");
+    } catch (error) {
+      throw receiptError("parameter-read", error);
     } finally {
       client?.destroy();
     }
@@ -106,10 +137,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           ),
         ),
       );
-  } catch {
-    console.error(
-      "Selected private SDK receiver refused; no credential values displayed.",
-    );
+  } catch (error) {
+    console.error(receiptDiagnostic(error));
     process.exitCode = 1;
   }
 }
