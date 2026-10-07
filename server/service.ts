@@ -305,7 +305,11 @@ export class BotService {
       if (
         status?.state === "started" &&
         status.version === version.id &&
-        status.mode === this.hosting.mode
+        status.mode === this.hosting.mode &&
+        (!status.commands ||
+          ["ready", "not-required", "pending", "uncertain"].includes(
+            status.commands.state,
+          ))
       ) {
         bot.deployment = status;
         this.store.save(bot);

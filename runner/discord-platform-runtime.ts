@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { CommandSyncStatus } from "../server/domain.ts";
 import { ByobProfileInput } from "../server/byob-profile.ts";
 import { GatewayIntentBits, type Client } from "discord.js";
 import { Broker } from "./broker.ts";
@@ -94,6 +95,9 @@ export class DiscordPlatformRuntime {
   });
   private closed = false;
   private expensiveOperations = 0;
+  private commandAdmissionClosed = false;
+  private commandEffects = new Set<Promise<unknown>>();
+  private commandPublishes = new Map<string, Promise<void>>();
   private capability: Omit<CapabilityGateway, "identity">;
   private managedCapabilityValue?: CapabilityGateway & {
     legacyMessageAdmission(guildId: string, channelId: string): boolean;
@@ -113,7 +117,7 @@ export class DiscordPlatformRuntime {
       throw Error("Bounded installation lease policy required");
     this.identities = new ByobIdentityStore(broker.db);
     broker.db.exec(
-      "CREATE TABLE IF NOT EXISTS discord_runtime_selections(owner TEXT,project TEXT,identity TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(owner,project)); CREATE TABLE IF NOT EXISTS discord_runtime_v2_admissions(owner TEXT,project TEXT,PRIMARY KEY(owner,project)); CREATE TABLE IF NOT EXISTS discord_runtime_guild_authorizations(owner TEXT,project TEXT,guild TEXT,json TEXT NOT NULL,PRIMARY KEY(owner,project,guild)); CREATE TABLE IF NOT EXISTS discord_runtime_project_fences(owner TEXT,project TEXT,PRIMARY KEY(owner,project)); CREATE TABLE IF NOT EXISTS discord_runtime_managed_identity(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS discord_runtime_selections(owner TEXT,project TEXT,identity TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(owner,project)); CREATE TABLE IF NOT EXISTS discord_runtime_v2_admissions(owner TEXT,project TEXT,PRIMARY KEY(owner,project)); CREATE TABLE IF NOT EXISTS discord_runtime_guild_authorizations(owner TEXT,project TEXT,guild TEXT,json TEXT NOT NULL,PRIMARY KEY(owner,project,guild)); CREATE TABLE IF NOT EXISTS discord_runtime_project_fences(owner TEXT,project TEXT,PRIMARY KEY(owner,project)); CREATE TABLE IF NOT EXISTS discord_runtime_managed_identity(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS discord_runtime_command_publishes(owner TEXT,project TEXT,json TEXT NOT NULL,PRIMARY KEY(owner,project))",
     );
     if (options.managed) {
       const lease = RoutingIdentity.parse(options.managed.startupIdentity);
@@ -198,6 +202,20 @@ export class DiscordPlatformRuntime {
             throw Error("Installation lease expired");
           return { expiresAt, channels };
         },
+        assertCommandApproval: (scope, binding) => {
+          if (
+            this.closed ||
+            this.commandAdmissionClosed ||
+            this.options.commandsAllowed !== true
+          )
+            throw Error("Command approval unavailable");
+          this.authorization(
+            scope,
+            this.projectIdentity(scope),
+            binding.guildId,
+            binding.channelIds,
+          );
+        },
         eventSupport: (identity) => this.eventSupport(identity),
         channelPermissions: (identity, guildId, channelId) =>
           this.channelPermissions(identity, guildId, channelId),
@@ -279,6 +297,247 @@ export class DiscordPlatformRuntime {
         !this.closed &&
         (!!this.byob || !!this.managedLease),
     };
+  }
+  private saveCommandStatus(scope: ProjectScope, status: CommandSyncStatus) {
+    this.broker.db
+      .prepare(
+        "INSERT INTO discord_runtime_command_publishes VALUES(?,?,?) ON CONFLICT(owner,project) DO UPDATE SET json=excluded.json",
+      )
+      .run(scope.ownerId, scope.projectId, JSON.stringify(status));
+    return status;
+  }
+  commandStatus(scope: ProjectScope): CommandSyncStatus | undefined {
+    this.assertActive(ProjectScope.parse(scope));
+    const release = this.broker.capabilityRelease(scope);
+    if (!release) return undefined;
+    const row = this.broker.db
+      .prepare(
+        "SELECT json FROM discord_runtime_command_publishes WHERE owner=? AND project=?",
+      )
+      .get(scope.ownerId, scope.projectId) as { json: string } | undefined;
+    const saved = row ? (JSON.parse(row.json) as CommandSyncStatus) : undefined;
+    if (
+      this.options.commandsAllowed !== true &&
+      (release.manifest.commands.length || saved?.bindings)
+    )
+      return {
+        state: "disabled",
+        releaseHash: release.hash,
+        bindings: 0,
+        reason: "Command registration approval is disabled",
+      };
+    if (saved?.releaseHash === release.hash) {
+      if (
+        saved.state === "pending" &&
+        !this.commandPublishes.has(JSON.stringify(scope))
+      )
+        return {
+          ...saved,
+          state: "uncertain",
+          reason: "Publish interrupted; review owned command receipts",
+        };
+      if (
+        (saved.state === "ready" &&
+          this.routing
+            .bindings(scope)
+            .filter((b) => this.routing.bindingUsable(scope, b.bindingId))
+            .length !== saved.bindings) ||
+        (saved.state === "ready" &&
+          (saved.bindings === 0 ||
+            this.routing
+              .bindings(scope)
+              .filter((b) => this.routing.bindingUsable(scope, b.bindingId))
+              .some((b) => {
+                const record = this.routing.commandRecord(b.bindingId);
+                return (
+                  !record ||
+                  record.phase !== "ready" ||
+                  record.sourceHash !== release.hash
+                );
+              })))
+      )
+        return {
+          ...saved,
+          state: "blocked",
+          reason:
+            "Installation changed or expired; authorize and publish again",
+        };
+      return saved;
+    }
+    return {
+      state: this.options.commandsAllowed === true ? "blocked" : "disabled",
+      releaseHash: release.hash,
+      bindings: 0,
+      reason:
+        this.options.commandsAllowed === true
+          ? "Publish to reconcile this release's commands"
+          : "Command registration approval is disabled",
+    };
+  }
+  // Called only by the authenticated runner deploy path. HTTP returns pending
+  // while the durable task runs; status polling reports its actual settlement.
+  publishCommands(raw: ProjectScope, releaseHash: string): CommandSyncStatus {
+    const scope = ProjectScope.parse(raw);
+    this.broker.assertControlAdmission();
+    if (this.commandAdmissionClosed) throw Error("Command service draining");
+    this.assertActive(scope);
+    const release = this.broker.capabilityRelease(scope);
+    if (this.closed || !release || release.hash !== releaseHash)
+      throw Error("Published release changed");
+    const key = JSON.stringify(scope);
+    if (this.commandPublishes.has(key)) return this.commandStatus(scope)!;
+    const prior = this.commandStatus(scope);
+    if (prior?.releaseHash === releaseHash && prior.state === "uncertain")
+      return prior;
+    const bindings = this.routing
+      .bindings(scope)
+      .filter((b) => this.routing.bindingUsable(scope, b.bindingId));
+    const status = (
+      state: CommandSyncStatus["state"],
+      reason: string,
+    ): CommandSyncStatus => ({
+      state,
+      releaseHash,
+      bindings: bindings.length,
+      reason,
+    });
+    if (
+      !release.manifest.commands.length &&
+      !this.routing
+        .bindings(scope)
+        .some((b) => this.routing.commandRecord(b.bindingId))
+    )
+      return this.saveCommandStatus(
+        scope,
+        status("not-required", "This release has no slash commands"),
+      );
+    if (this.options.commandsAllowed !== true)
+      return this.saveCommandStatus(
+        scope,
+        status("disabled", "Command registration approval is disabled"),
+      );
+    if (!bindings.length)
+      return this.saveCommandStatus(
+        scope,
+        status(
+          "blocked",
+          "Authorize a current Discord installation and publish again",
+        ),
+      );
+    if (
+      bindings.some(
+        (b) => this.routing.commandRecord(b.bindingId)?.phase === "uncertain",
+      )
+    )
+      return this.saveCommandStatus(
+        scope,
+        status(
+          "uncertain",
+          "Review partially settled owned commands before publishing again",
+        ),
+      );
+    const pending = this.saveCommandStatus(
+      scope,
+      status("pending", "Code active; guild commands are reconciling"),
+    );
+    const task = Promise.resolve()
+      .then(async () => {
+        try {
+          const identity = this.projectIdentity(scope);
+          if (identity.kind === "byob")
+            await this.byob!.ensureRuntime(scope, identity.identityId);
+          // Complete all trusted preflight checks before the first Discord write.
+          for (const b of bindings)
+            await this.routing.assertCommandMutation(
+              scope,
+              b.bindingId,
+              releaseHash,
+            );
+          for (const b of bindings) {
+            if (
+              this.closed ||
+              this.broker.capabilityRelease(scope)?.hash !== releaseHash
+            )
+              throw Error("Published release changed");
+            const plan = this.routing.planCommands(
+              scope,
+              b.bindingId,
+              release.manifest,
+              releaseHash,
+            );
+            if (plan.phase === "ready") continue;
+            await this.registerBindingCommands(
+              scope,
+              b.bindingId,
+              plan.digest,
+              identity,
+            );
+          }
+          if (
+            this.closed ||
+            this.broker.capabilityRelease(scope)?.hash !== releaseHash
+          )
+            throw Error("Published release changed");
+          this.saveCommandStatus(
+            scope,
+            status("ready", "Code and owned guild commands match this release"),
+          );
+        } catch {
+          const uncertain = bindings.some(
+            (b) =>
+              this.routing.commandRecord(b.bindingId)?.phase === "uncertain",
+          );
+          this.saveCommandStatus(
+            scope,
+            status(
+              uncertain ? "uncertain" : "blocked",
+              uncertain
+                ? "Command effects may be partial; review owned receipts before retrying"
+                : "Approval, installation, permissions or release changed; authorize and publish again",
+            ),
+          );
+        }
+      })
+      .finally(() => this.commandPublishes.delete(key));
+    this.commandPublishes.set(key, task);
+    return pending;
+  }
+  private async registerBindingCommands(
+    scope: ProjectScope,
+    bindingId: string,
+    digest: string,
+    identity: RoutingIdentity,
+  ) {
+    if (identity.kind === "byob")
+      return this.runtime.registerCommands(
+        scope,
+        bindingId,
+        digest,
+        identity.identityId,
+        identity.credentialGeneration,
+      );
+    let cancelled = false;
+    const work = registerGuildCommands(
+      this.options.managed!.client,
+      this.routing,
+      scope,
+      bindingId,
+      digest,
+      this.managedLease!,
+      () =>
+        !cancelled &&
+        this.managedReady() &&
+        !this.closed &&
+        !this.commandAdmissionClosed,
+    );
+    this.commandEffects.add(work);
+    void work.then(
+      () => this.commandEffects.delete(work),
+      () => this.commandEffects.delete(work),
+    );
+    return this.bounded(work, () => {
+      cancelled = true;
+    });
   }
   private createByob(assertOperation = () => {}) {
     if (!this.vault || !this.options.provider)
@@ -936,6 +1195,8 @@ export class DiscordPlatformRuntime {
         case "commands.plan": {
           if (this.options.commandsAllowed !== true)
             throw Error("Command registration disabled");
+          if (this.commandPublishes.has(JSON.stringify(scope)))
+            throw Error("Publish command reconciliation in progress");
           const body = z.object({ bindingId: Uuid }).strict().parse(payload),
             release = this.broker.capabilityRelease(scope);
           if (!release) throw Error("Active immutable release required");
@@ -958,28 +1219,13 @@ export class DiscordPlatformRuntime {
             .strict()
             .parse(payload);
           const identity = this.projectIdentity(scope);
-          if (identity.kind === "byob")
-            return await this.runtime.registerCommands(
-              scope,
-              body.bindingId,
-              body.digest,
-              identity.identityId,
-              identity.credentialGeneration,
-            );
-          let cancelled = false;
-          return await this.bounded(
-            registerGuildCommands(
-              this.options.managed!.client,
-              this.routing,
-              scope,
-              body.bindingId,
-              body.digest,
-              this.managedLease!,
-              () => !cancelled && this.managedReady(),
-            ),
-            () => {
-              cancelled = true;
-            },
+          if (this.commandPublishes.has(JSON.stringify(scope)))
+            throw Error("Publish command reconciliation in progress");
+          return await this.registerBindingCommands(
+            scope,
+            body.bindingId,
+            body.digest,
+            identity,
           );
         }
         default:
@@ -999,10 +1245,20 @@ export class DiscordPlatformRuntime {
         Reflect.deleteProperty(input.payload, "token");
     }
   }
+  async drainCommands() {
+    this.commandAdmissionClosed = true;
+    await Promise.all([...this.commandPublishes.values()]);
+    await Promise.all(
+      [...this.commandEffects].map((work) => work.catch(() => {})),
+    );
+    await this.runtime.drainCommands();
+  }
   async close() {
+    await this.drainCommands();
     this.closed = true;
     this.detachManaged();
     await this.detachManaged.drain();
+    await Promise.all([...this.commandPublishes.values()]);
     try {
       await this.runtime.close();
     } finally {

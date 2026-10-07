@@ -613,8 +613,9 @@ test("timed-out command read cancels its transport and a late result cannot muta
     );
     assert.equal(runtime.ready(f.identityId, 1), false);
     assert(sdk.clients[0].signal.aborted);
-    await runtime.close();
+    const closing = runtime.close();
     wait.release();
+    await closing;
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(mutations, 0);
   } finally {

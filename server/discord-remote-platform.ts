@@ -82,6 +82,12 @@ const CommandPlan = z
     phase: z.enum(["planned", "ready", "uncertain"]),
     topLevel: z.boolean().optional(),
     commandIds: z.record(Name, Snowflake).optional(),
+    ownedRoots: z
+      .record(
+        z.string().regex(/^(?:[a-z][a-z0-9-]{1,23}|camel-[a-f0-9]{20})$/),
+        Snowflake,
+      )
+      .optional(),
     commandId: z
       .string()
       .regex(/^\d{17,20}$/)

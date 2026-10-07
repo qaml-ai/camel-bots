@@ -71,6 +71,7 @@ type CommandRecord = {
   commandId?: string;
   topLevel?: boolean;
   commandIds?: Record<string, string>;
+  ownedRoots?: Record<string, string>;
   phase: "planned" | "ready" | "uncertain";
 };
 export interface RoutingAuthority {
@@ -93,6 +94,7 @@ export interface RoutingAuthority {
       permissions: string;
     }[];
   }>;
+  assertCommandApproval?(scope: ProjectScope, binding: DiscordBinding): void;
   eventSupport?(identity: RoutingIdentity): DiscordEventSupport;
   channelPermissions(
     identity: RoutingIdentity,
@@ -408,7 +410,6 @@ export class DiscordRouting {
     const b = this.binding(scope, bindingId),
       parsed = CommandManifest.parse(manifest);
     if (
-      !parsed.commands.length ||
       this.release(scope) !== Hash.parse(sourceHash) ||
       hash(parsed) !==
         hash(
@@ -459,14 +460,15 @@ export class DiscordRouting {
         throw Error("Top-level command namespace conflict");
     }
     let old = this.commandRecord(bindingId);
-    const occupied = this.db
+    let occupied = this.db
       .prepare(
         "SELECT binding FROM discord_commands WHERE application=? AND guild=? AND root=?",
       )
       .get(b.applicationId, b.guildId, root) as { binding: string } | undefined;
     if (occupied && occupied.binding !== bindingId) {
+      const occupiedId = occupied.binding;
       const previous = this.allBindings().find(
-        (b) => b.bindingId === occupied.binding,
+        (b) => b.bindingId === occupiedId,
       );
       if (
         !previous ||
@@ -478,7 +480,30 @@ export class DiscordRouting {
       // exact project's existing command ID, for the same application and guild.
       old = this.commandRecord(previous.bindingId);
     }
-    record.commandId = old?.commandId;
+    if (!old && !occupied) {
+      const previous = this.allBindings().filter(
+        (other) =>
+          scopeKey(other) === scopeKey(scope) &&
+          other.applicationId === b.applicationId &&
+          other.guildId === b.guildId &&
+          !this.bindingUsable(other, other.bindingId) &&
+          this.commandRecord(other.bindingId),
+      );
+      if (previous.length > 1) throw Error("Owned command renewal ambiguous");
+      if (previous[0]) {
+        old = this.commandRecord(previous[0].bindingId);
+        occupied = { binding: previous[0].bindingId };
+      }
+    }
+    // Manual planning is also fenced: uncertainty cannot be erased by replan,
+    // renewal, a newer release or a process restart.
+    if (old?.phase === "uncertain")
+      throw Error("Owned command reconciliation required");
+    record.ownedRoots = {
+      ...old?.ownedRoots,
+      ...(old?.commandId ? { [old.root]: old.commandId } : {}),
+    };
+    record.commandId = record.ownedRoots[root];
     record.commandIds = old?.commandIds;
     if (
       old?.bindingId === bindingId &&
@@ -491,9 +516,9 @@ export class DiscordRouting {
       if (occupied && occupied.binding !== bindingId) {
         this.db
           .prepare(
-            "UPDATE discord_commands SET binding=?,json=? WHERE binding=?",
+            "UPDATE discord_commands SET binding=?,root=?,json=? WHERE binding=?",
           )
-          .run(bindingId, JSON.stringify(record), occupied.binding);
+          .run(bindingId, root, JSON.stringify(record), occupied.binding);
         return record;
       }
       this.db
@@ -531,6 +556,12 @@ export class DiscordRouting {
         commandId: Snowflake.optional(),
         topLevel: z.boolean().optional(),
         commandIds: z.record(Name, Snowflake).optional(),
+        ownedRoots: z
+          .record(
+            z.string().regex(/^(?:[a-z][a-z0-9-]{1,23}|camel-[a-f0-9]{20})$/),
+            Snowflake,
+          )
+          .optional(),
         phase: z.enum(["planned", "ready", "uncertain"]),
       })
       .strict()
@@ -569,6 +600,7 @@ export class DiscordRouting {
       previousCommandId?: string;
       topLevel?: boolean;
       previousCommandIds?: Record<string, string>;
+      ownedRoots?: Record<string, string>;
     }) => Promise<{ commandId?: string; commandIds?: Record<string, string> }>,
   ) {
     const b = this.binding(scope, bindingId),
@@ -592,6 +624,8 @@ export class DiscordRouting {
         previousCommandId: r.commandId,
         topLevel: r.topLevel,
         previousCommandIds: r.commandIds,
+        ownedRoots:
+          r.ownedRoots ?? (r.commandId ? { [r.root]: r.commandId } : {}),
       });
       this.guard(scope, bindingId);
       const current = this.commandRecord(bindingId);
@@ -601,6 +635,8 @@ export class DiscordRouting {
         this.release(scope) !== r.sourceHash
       )
         throw Error("Command registration changed");
+      // Receipts/cleanup may have advanced the record after every external effect.
+      Object.assign(r, current);
       if (r.topLevel) {
         r.commandIds = {
           ...r.commandIds,
@@ -608,7 +644,9 @@ export class DiscordRouting {
         };
         if (r.manifest.commands.some((c) => !r.commandIds?.[c.name]))
           throw Error("Missing owned command ID");
-      } else r.commandId = Snowflake.parse(result.commandId);
+      } else if (r.manifest.commands.length)
+        r.commandId = Snowflake.parse(result.commandId);
+      else delete r.commandId;
       r.phase = "ready";
       this.saveCommand(r);
       return r;
@@ -623,19 +661,91 @@ export class DiscordRouting {
     name: string,
     id: string,
   ) {
-    const b = this.guard(scope, bindingId),
-      r = this.commandRecord(bindingId);
-    if (
-      !r ||
-      !r.topLevel ||
-      r.phase !== "uncertain" ||
-      r.digest !== digest ||
-      r.sourceHash !== this.release(b) ||
-      !r.manifest.commands.some((c) => c.name === name)
-    )
+    const r = this.receiptRecord(scope, bindingId, digest);
+    if (!r.topLevel || !r.manifest.commands.some((c) => c.name === name))
       throw Error("Owned command receipt denied");
     r.commandIds = { ...r.commandIds, [Name.parse(name)]: Snowflake.parse(id) };
     this.saveCommand(r);
+  }
+  // External settlement must survive revocation/release changes. Ownership,
+  // plan and uncertain phase remain mandatory; it never authorizes another effect.
+  private receiptRecord(
+    scope: ProjectScope,
+    bindingId: string,
+    digest: string,
+  ) {
+    const row = this.db
+      .prepare("SELECT scope FROM discord_bindings WHERE id=?")
+      .get(bindingId) as { scope: string } | undefined;
+    const r = this.commandRecord(bindingId);
+    if (
+      row?.scope !== scopeKey(ProjectScope.parse(scope)) ||
+      !r ||
+      r.phase !== "uncertain" ||
+      r.digest !== digest
+    )
+      throw Error("Owned command receipt denied");
+    return r;
+  }
+  recordRootCommandId(
+    scope: ProjectScope,
+    bindingId: string,
+    digest: string,
+    id: string,
+  ) {
+    const r = this.receiptRecord(scope, bindingId, digest);
+    if (r.topLevel || !r.manifest.commands.length)
+      throw Error("Owned root receipt denied");
+    r.commandId = Snowflake.parse(id);
+    r.ownedRoots = { ...r.ownedRoots, [r.root]: r.commandId };
+    this.saveCommand(r);
+  }
+  recordCommandDeletion(
+    scope: ProjectScope,
+    bindingId: string,
+    digest: string,
+    name: string,
+    id: string,
+    topLevel: boolean,
+  ) {
+    const r = this.receiptRecord(scope, bindingId, digest);
+    const ids = topLevel ? r.commandIds : r.ownedRoots;
+    if (
+      !ids ||
+      ids[name] !== id ||
+      (topLevel
+        ? r.manifest.commands.some((c) => c.name === name)
+        : r.manifest.commands.length && r.root === name)
+    )
+      throw Error("Owned deletion receipt denied");
+    delete ids[name];
+    if (!topLevel && r.commandId === id) delete r.commandId;
+    this.saveCommand(r);
+  }
+  async assertCommandMutation(
+    scope: ProjectScope,
+    bindingId: string,
+    releaseHash: string,
+  ) {
+    const b = this.guard(scope, bindingId, releaseHash);
+    this.authority.assertCommandApproval?.(projectScope(scope), b);
+    const identity = this.identity(scope, b.identityId);
+    for (const channelId of b.channelIds) {
+      const permissions = await this.authority.channelPermissions(
+        identity,
+        b.guildId,
+        channelId,
+      );
+      this.guard(scope, bindingId, releaseHash);
+      this.authority.assertCommandApproval?.(projectScope(scope), b);
+      if (
+        !hasPermissions(
+          permissions,
+          DiscordPermissions.view | DiscordPermissions.send,
+        )
+      )
+        throw Error("Command installation permissions denied");
+    }
   }
   private saveCommand(r: CommandRecord) {
     this.db

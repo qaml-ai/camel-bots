@@ -236,32 +236,12 @@ test("command registration refuses an existing foreign root and uses one guild-s
       /uncertain/,
     );
     assert.equal(creates, 0);
-    const record = f.routing.planCommands(
-      f.scope,
-      b.bindingId,
-      manifest,
-      "a".repeat(64),
+    assert.throws(
+      () =>
+        f.routing.planCommands(f.scope, b.bindingId, manifest, "a".repeat(64)),
+      /reconciliation required/,
     );
-    (client.application!.commands as any).fetch = async () => new Collection();
-    (client.application!.commands as any).create = async (
-      data: any,
-      g: string,
-    ) => {
-      creates++;
-      assert.equal(g, guild);
-      assert.equal(data.name, record.root);
-      assert.equal(data.options[0].name, "count");
-      return { id: commandId };
-    };
-    await registerGuildCommands(
-      client,
-      f.routing,
-      f.scope,
-      b.bindingId,
-      record.digest,
-      f.identity(),
-    );
-    assert.equal(creates, 1);
+    assert.equal(creates, 0, "uncertain ownership cannot be erased by replan");
   } finally {
     await client.destroy();
     f.close();

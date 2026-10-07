@@ -140,13 +140,17 @@ try {
       );
       await platform.reconcile();
     }
-    disconnect = await connectGateway(
+    const disconnectGateway = await connectGateway(
       broker,
       process.env.DISCORD_TOKEN,
       client ? () => client : undefined,
       platformApproval?.botUserId ?? launch?.gatewayApplicationId,
       platform?.managedCapability,
     );
+    disconnect = async () => {
+      await platform?.drainCommands();
+      await disconnectGateway();
+    };
   } else if (process.env.GATEWAY_MODE !== "disabled")
     throw Error("Explicit gateway mode required");
   server = await listenControl(

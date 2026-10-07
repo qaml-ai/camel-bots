@@ -95,6 +95,13 @@ export type ChatMessage = {
   text: string;
   at: string;
 };
+export type CommandSyncStatus = {
+  state:
+    "pending" | "ready" | "disabled" | "blocked" | "uncertain" | "not-required";
+  releaseHash: string;
+  bindings: number;
+  reason: string;
+};
 export type Bot = {
   sourceVersions?: Record<string, number>;
   workspace?: {
@@ -122,6 +129,7 @@ export type Bot = {
     app: string;
     volumeId: string;
     mode: "mock" | "live";
+    commands?: CommandSyncStatus;
   };
   connector: {
     kind: "pending" | "byob" | "managed";

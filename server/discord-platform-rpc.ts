@@ -51,6 +51,14 @@ export type DiscordPlatformRpcRequest = z.infer<
 >;
 export interface DiscordPlatformEndpoint {
   call(input: DiscordPlatformRpcRequest): Promise<unknown>;
+  // Runner composition only; not exposed through the public metadata RPC.
+  publishCommands?(
+    scope: import("./discord-capabilities.ts").ProjectScope,
+    releaseHash: string,
+  ): import("./domain.ts").CommandSyncStatus;
+  commandStatus?(
+    scope: import("./discord-capabilities.ts").ProjectScope,
+  ): import("./domain.ts").CommandSyncStatus | undefined;
 }
 export function discordPlatformRequestLimit(input: DiscordPlatformRpcRequest) {
   return input.method === "identity.profile" ? PROFILE_BODY_LIMIT : 8192;

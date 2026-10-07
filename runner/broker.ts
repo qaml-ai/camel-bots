@@ -1062,6 +1062,9 @@ export class Broker {
       .run(JSON.stringify({ status: "archived", retained: true }), key);
     return { owner, bot, archived: true, retained: true };
   }
+  assertControlAdmission() {
+    if (this.draining || this.closed) throw Error("Runner shutting down");
+  }
   beginDrain() {
     this.draining = true;
   }

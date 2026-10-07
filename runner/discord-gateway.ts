@@ -132,67 +132,105 @@ export async function registerGuildCommands(
   return routing.registerCommands(scope, bindingId, digest, async (plan) => {
     if (client.application?.id !== plan.applicationId)
       throw Error("Command application differs");
-    if (plan.topLevel) {
-      const ids: Record<string, string> = {};
-      for (const command of plan.commands) {
-        const commands = await client.application.commands.fetch({
-          guildId: plan.guildId,
-        });
-        const existing = commands.find(
-          (c) =>
-            c.name === command.name &&
-            c.type === ApplicationCommandType.ChatInput,
-        );
-        const previousId = plan.previousCommandIds?.[command.name];
-        if (
-          (existing && existing.id !== previousId) ||
-          (previousId && (!existing || existing.id !== previousId))
-        )
-          throw Error("Owned top-level command reconciliation required");
-        const record = routing.commandRecord(bindingId)!;
-        checkLease(record.sourceHash);
-        if (record.digest !== digest) throw Error("Command plan changed");
-        const data = topLevelCommandData(command);
-        const result = existing
-          ? await client.application.commands.edit(
-              existing.id,
-              data,
-              plan.guildId,
-            )
-          : await client.application.commands.create(data, plan.guildId);
-        checkLease(record.sourceHash);
+    const record = routing.commandRecord(bindingId)!;
+    const beforeEffect = async () => {
+      checkLease(record.sourceHash);
+      if (routing.commandRecord(bindingId)?.digest !== digest)
+        throw Error("Command plan changed");
+      await routing.assertCommandMutation(scope, bindingId, record.sourceHash);
+      checkLease(record.sourceHash);
+    };
+    const desired = plan.topLevel
+      ? plan.commands.map((command) => ({
+          name: command.name,
+          data: topLevelCommandData(command),
+          id: plan.previousCommandIds?.[command.name],
+        }))
+      : plan.commands.length
+        ? [
+            {
+              name: plan.root,
+              data: guildCommandData(plan.root, plan.commands),
+              id: plan.previousCommandId,
+            },
+          ]
+        : [];
+    const ids: Record<string, string> = {};
+    let rootId: string | undefined;
+    for (const item of desired) {
+      await beforeEffect();
+      const commands = await client.application.commands.fetch({
+        guildId: plan.guildId,
+      });
+      checkLease(record.sourceHash);
+      const existing = commands.find(
+        (c) =>
+          c.name === item.name && c.type === ApplicationCommandType.ChatInput,
+      );
+      if (
+        (existing && existing.id !== item.id) ||
+        (item.id && (!existing || existing.id !== item.id))
+      )
+        throw Error("Owned command reconciliation required");
+      await beforeEffect();
+      const result = existing
+        ? await client.application.commands.edit(
+            existing.id,
+            item.data,
+            plan.guildId,
+          )
+        : await client.application.commands.create(item.data, plan.guildId);
+      // First persist the SDK receipt even if the lease changed during the await.
+      if (plan.topLevel) {
         routing.recordTopLevelCommandId(
           scope,
           bindingId,
           digest,
-          command.name,
+          item.name,
           result.id,
         );
-        ids[command.name] = result.id;
+        ids[item.name] = result.id;
+      } else {
+        routing.recordRootCommandId(scope, bindingId, digest, result.id);
+        rootId = result.id;
       }
-      return { commandIds: ids };
+      checkLease(record.sourceHash);
     }
-    const commands = await client.application.commands.fetch({
-      guildId: plan.guildId,
-    });
-    const existing = commands.find(
-      (c) =>
-        c.name === plan.root && c.type === ApplicationCommandType.ChatInput,
-    );
-    if (
-      (existing && existing.id !== plan.previousCommandId) ||
-      (plan.previousCommandId &&
-        (!existing || existing.id !== plan.previousCommandId))
-    )
-      throw Error("Owned command reconciliation required");
-    const record = routing.commandRecord(bindingId)!;
-    checkLease(record.sourceHash);
-    if (record.digest !== digest) throw Error("Command plan changed");
-    const data = guildCommandData(plan.root, plan.commands);
-    const result = existing
-      ? await client.application.commands.edit(existing.id, data, plan.guildId)
-      : await client.application.commands.create(data, plan.guildId);
-    return { commandId: result.id };
+    // Delete only after all desired writes succeeded. The durable receipt map
+    // is the ownership proof; name equality alone never authorizes a deletion.
+    const owned = plan.topLevel
+      ? (plan.previousCommandIds ?? {})
+      : (plan.ownedRoots ?? {});
+    const names = new Set(desired.map((item) => item.name));
+    for (const [name, id] of Object.entries(owned)) {
+      if (names.has(name)) continue;
+      await beforeEffect();
+      const commands = await client.application.commands.fetch({
+        guildId: plan.guildId,
+      });
+      checkLease(record.sourceHash);
+      const existing = commands.get(id);
+      if (
+        existing &&
+        (existing.name !== name ||
+          existing.type !== ApplicationCommandType.ChatInput)
+      )
+        throw Error("Owned stale command differs");
+      if (existing) {
+        await beforeEffect();
+        await client.application.commands.delete(id, plan.guildId);
+      }
+      routing.recordCommandDeletion(
+        scope,
+        bindingId,
+        digest,
+        name,
+        id,
+        !!plan.topLevel,
+      );
+      checkLease(record.sourceHash);
+    }
+    return plan.topLevel ? { commandIds: ids } : { commandId: rootId };
   });
 }
 export type CapabilityGateway = {

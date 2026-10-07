@@ -122,12 +122,28 @@ export async function listenControl(
             input.bot,
             input.version as Version,
           );
+          if (discord?.publishCommands)
+            result = {
+              ...result,
+              commands: discord.publishCommands(
+                { ownerId: input.owner, projectId: input.bot },
+                (input.version as Version).hash,
+              ),
+            };
           break;
         case "stop":
           result = await broker.stop(input.owner, input.bot);
           break;
         case "status":
           result = broker.status(input.owner, input.bot);
+          if (result && discord?.commandStatus)
+            result = {
+              ...result,
+              commands: discord.commandStatus({
+                ownerId: input.owner,
+                projectId: input.bot,
+              }),
+            };
           break;
         case "logs":
           result = broker.logs(input.owner, input.bot);

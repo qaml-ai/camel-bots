@@ -42,6 +42,8 @@ type Connection = {
   retired: boolean;
   detach(): void;
   drainGateway(): Promise<void>;
+  commandEffects: Set<Promise<unknown>>;
+  destroying?: Promise<void>;
 };
 const StartupIdentity = RoutingIdentity.omit({ status: true });
 
@@ -244,9 +246,22 @@ export class DiscordIdentityRuntime implements IdentityRuntime {
       );
     });
   }
-  private async destroy(connection: Connection) {
+  private destroy(connection: Connection) {
+    if (!connection.destroying) {
+      const work = this.destroyConnection(connection);
+      connection.destroying = work;
+      void work.catch(() => {
+        if (connection.destroying === work) delete connection.destroying;
+      });
+    }
+    return connection.destroying;
+  }
+  private async destroyConnection(connection: Connection) {
     this.retire(connection);
     await connection.drainGateway();
+    await Promise.all(
+      [...connection.commandEffects].map((work) => work.catch(() => {})),
+    );
     await this.bounded(
       Promise.resolve().then(() => connection.client.destroy()),
     );
@@ -314,6 +329,7 @@ export class DiscordIdentityRuntime implements IdentityRuntime {
         cancellation.signal,
       );
       const connection: Connection = {
+        commandEffects: new Set(),
         lease,
         routingLease: Object.freeze(
           RoutingIdentity.parse({ ...lease, status: "ready" }),
@@ -477,27 +493,38 @@ export class DiscordIdentityRuntime implements IdentityRuntime {
       )
         throw Error("Discord command transport unavailable");
       try {
-        return await this.bounded(
-          registerGuildCommands(
-            connection.client,
-            this.options.capability.routing,
-            scope,
-            bindingId,
-            digest,
-            connection.routingLease,
-            () => this.live(connection),
-          ),
-          connection.cancellation.signal,
-          () => this.retire(connection),
+        const work = registerGuildCommands(
+          connection.client,
+          this.options.capability.routing,
+          scope,
+          bindingId,
+          digest,
+          connection.routingLease,
+          () => this.live(connection),
+        );
+        connection.commandEffects.add(work);
+        void work.then(
+          () => connection.commandEffects.delete(work),
+          () => connection.commandEffects.delete(work),
+        );
+        return await this.bounded(work, connection.cancellation.signal, () =>
+          this.retire(connection),
         );
       } catch {
         // Also fence a timed-out command read: it must not mutate later after
         // callers have already received an uncertain/failed registration.
         if (!this.current(connection))
-          await this.destroy(connection).catch(() => {});
+          void this.destroy(connection).catch(() => {});
         throw Error("Discord command transport unavailable");
       }
     });
+  }
+  async drainCommands() {
+    await Promise.all(
+      [...this.retained].flatMap((connection) =>
+        [...connection.commandEffects].map((work) => work.catch(() => {})),
+      ),
+    );
   }
   async close() {
     this.closed = true;

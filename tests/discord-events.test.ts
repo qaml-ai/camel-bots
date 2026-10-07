@@ -669,33 +669,22 @@ test("partial BYOB registration stores each completed owned ID, preserves uncert
     const receipt = f.routing.commandRecord(b.bindingId)!;
     assert.equal(receipt.phase, "uncertain");
     assert.equal(receipt.commandIds?.count, commandId);
-    const next = f.routing.planCommands(
-      f.scope,
-      b.bindingId,
-      expanded,
-      "a".repeat(64),
+    assert.throws(
+      () =>
+        f.routing.planCommands(f.scope, b.bindingId, expanded, "a".repeat(64)),
+      /reconciliation required/,
     );
-    (client.application!.commands as any).fetch = async () =>
-      new Collection([
-        [commandId, { id: commandId, name: "count", type: 1 }],
-        ["foreign", { id: "1556799758314635999", name: "later", type: 1 }],
-      ]);
-    (client.application!.commands as any).edit = async () => {
-      calls++;
-      return { id: commandId };
-    };
-    await assert.rejects(
-      registerGuildCommands(
-        client,
-        f.routing,
-        f.scope,
-        b.bindingId,
-        next.digest,
-        identity,
-      ),
-      /uncertain/,
+    f.setRelease("b".repeat(64));
+    assert.throws(
+      () =>
+        f.routing.planCommands(f.scope, b.bindingId, expanded, "b".repeat(64)),
+      /reconciliation required/,
     );
-    assert.equal(calls, 3); // Own command edited; foreign command never touched.
+    assert.equal(calls, 2);
+    assert.equal(
+      f.routing.commandRecord(b.bindingId)!.commandIds?.count,
+      commandId,
+    );
   } finally {
     await client.destroy();
     f.close();
