@@ -103,6 +103,49 @@ export class Store {
       )
       .run(migration.hash, current.id, current.owner);
   }
+  refundUnboundSourceBuilds(bot: Bot) {
+    const current = this.get(bot.id, bot.owner);
+    const w = current.workspace;
+    if (
+      w?.kind !== "camelrun" ||
+      w.status !== "ready" ||
+      w.agentId ||
+      current.versions.length ||
+      !current.sourceRelease
+    )
+      return;
+    const migration = this.db
+      .prepare("SELECT owner,hash FROM source_migrations WHERE bot=?")
+      .get(current.id) as { owner: string; hash: string } | undefined;
+    const exports = this.db
+      .prepare("SELECT operation,json FROM source_exports WHERE bot=?")
+      .all(current.id) as { operation: string; json: string }[];
+    if (
+      !migration ||
+      migration.owner !== current.owner ||
+      migration.hash !== digest(current.files) ||
+      migration.hash !== current.sourceRelease.sourceHash ||
+      exports.length !== 1 ||
+      exports[0].operation !== "migration-v1"
+    )
+      return;
+    const selection = JSON.parse(exports[0].json);
+    if (
+      selection.phase !== "export" ||
+      !selection.snapshotId ||
+      !selection.forkId ||
+      selection.expectedManifestHash !== current.sourceRelease.manifestHash
+    )
+      return;
+    // This source builder always persists agent binding before agent.run. Its
+    // absence proves legacy reservations stopped before inference, even when
+    // the user message was already saved. Retain the original replay keys.
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO model_reservation_refunds SELECT launch,bot,operation,'source-mount-preflight-before-agent-binding',? FROM model_reservations WHERE bot=? AND owner=?",
+      )
+      .run(migration.hash, current.id, current.owner);
+  }
   admitAccount(owner: string) {
     if (this.db.prepare("SELECT owner FROM accounts WHERE owner=?").get(owner))
       return;

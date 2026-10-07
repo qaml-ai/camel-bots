@@ -1,4 +1,5 @@
 import { Agents, schema, tool, type Mount } from "@camelai/run";
+import { verifyBuilderSourceMounts } from "./builder-source-mounts.ts";
 import { type Bot, type Files, validateFiles, starter } from "./domain.ts";
 import { testFiles } from "./sandbox.ts";
 import type { Store } from "./store.ts";
@@ -26,7 +27,12 @@ export class Builder {
     private source?: SourceWorkspace,
     private agentFactory = () => new Agents(),
   ) {}
-  async chat(bot: Bot, text: string, operationId: string) {
+  async chat(
+    bot: Bot,
+    text: string,
+    operationId: string,
+    beforeRun: () => void = () => {},
+  ) {
     this.store.assertActive(bot);
     if (bot.workspace && bot.workspace.status !== "ready")
       throw Error("Source workspace needs reconciliation before building");
@@ -226,21 +232,8 @@ export class Builder {
       );
       // Upsert mounts apply at creation; existing agents need the SDK's explicit
       // replacement API. Verify the actual full mount set before any model run.
-      const sameMounts = (actual: Mount[]) =>
-        actual.length === mounts.length &&
-        actual.every(
-          (m, i) =>
-            m.volumeId === mounts[i].volumeId &&
-            m.path === mounts[i].path &&
-            (m.subpath || "") === (mounts[i].subpath || "") &&
-            (m.mode || "rw") === mounts[i].mode,
-        );
       try {
-        if (!sameMounts(await this.agents.runtime.mounts(agent.id))) {
-          await this.agents.runtime.setMounts(agent.id, mounts);
-          if (!sameMounts(await this.agents.runtime.mounts(agent.id)))
-            throw Error("Builder source mounts do not match");
-        }
+        await verifyBuilderSourceMounts(this.agents.runtime, agent.id, mounts);
       } catch {
         throw Error(
           "Builder source mounts could not be verified; no build started",
@@ -260,6 +253,7 @@ export class Builder {
         );
       }
       assertOpen();
+      beforeRun(); // Reserve spend only after verified mounts and persisted ownership.
       const run = await provider(
         () =>
           agent!.run(text, {

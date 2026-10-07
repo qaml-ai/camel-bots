@@ -52,3 +52,9 @@ The isolated publisher uses its existing durable quota database as a write-inten
 Historical reservations blocked by the initial migration can be refunded only when the owned seed hash matches unchanged project source, there is no recorded agent, release or deployment version, and no user message was ever persisted. The builder persists its first user message before agent creation or inference, providing positive pre-run evidence. Refunds retain original reservation keys and audit proof; retries cannot reuse them. Reservations with any possible inference remain charged.
 
 A temporary trusted `SOURCE_RECOVERY_PROJECT` UUID can resume one recorded project during normal web startup using existing systemd service credentials. It never accepts HTTP authority or starts inference. Remove the operator setting after recovery; failure retains the uncertain fence and emits only a fixed diagnostic.
+
+## Builder mount preflight
+
+The provider returns rooted volume subpaths, so mount verification compares `project`, `/project` and `/project/` as the same directory. Volume ID, workspace destination, access mode and the entire mount set still match exactly; traversal, encoding, sibling paths and additional mounts fail. Existing correct mounts are not replaced merely because of the rooted spelling. Model spend is reserved immediately before the run, after mount verification and persisted agent ownership.
+
+Legacy mount-check reservations are refundable only for a ready camelRun workspace with its unchanged initial migration package, exactly its original migration export, no deployment versions and no persisted agent binding. Binding is saved before every source-backed model run, so its absence provides positive pre-run evidence. Reservations keep their keys and audited refunds; any bound or subsequently edited project remains charged conservatively.

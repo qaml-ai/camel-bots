@@ -106,8 +106,10 @@ export class BotService {
         throw Error(
           "Source workspace needs reconciliation before building; no model run reserved",
         );
-      this.store.reserveModelBuild(this.launch, bot.owner, bot.id, key);
-      await this.builder.chat(bot, text, key);
+      this.store.refundUnboundSourceBuilds(bot);
+      await this.builder.chat(bot, text, key, () =>
+        this.store.reserveModelBuild(this.launch!, bot.owner, bot.id, key),
+      );
       return bot;
     }
     const day = new Date().toISOString().slice(0, 10);
