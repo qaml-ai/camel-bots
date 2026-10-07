@@ -1,0 +1,38 @@
+{
+  "schemaVersion": "2.2",
+  "description": "PROPOSAL ONLY: fixed reviewed Camel Bots code updater, never an arbitrary shell command",
+  "parameters": {
+    "operation": {
+      "type": "String",
+      "allowedValues": ["status", "apply"],
+      "interpolationType": "ENV_VAR"
+    },
+    "sha": {
+      "type": "String",
+      "allowedPattern": "^[a-f0-9]{40}$",
+      "interpolationType": "ENV_VAR"
+    },
+    "checksum": {
+      "type": "String",
+      "allowedPattern": "^[a-f0-9]{64}$",
+      "interpolationType": "ENV_VAR"
+    },
+    "expectedCurrent": {
+      "type": "String",
+      "allowedPattern": "^[a-f0-9]{40}$",
+      "interpolationType": "ENV_VAR"
+    }
+  },
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "reviewedCodeUpdater",
+      "inputs": {
+        "timeoutSeconds": "900",
+        "runCommand": [
+          "exec /usr/bin/python3 /usr/local/libexec/camel-bots-code-deploy.py --operation \"$SSM_operation\" --sha \"$SSM_sha\" --checksum \"$SSM_checksum\" --expected-current \"$SSM_expectedCurrent\""
+        ]
+      }
+    }
+  ]
+}

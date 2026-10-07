@@ -1,0 +1,66 @@
+{
+  "status": "PROPOSAL ONLY; replace placeholders and obtain one-time approval before applying",
+  "trust": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "arn:aws:iam::904534089871:oidc-provider/token.actions.githubusercontent.com"
+        },
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:sub": "REPLACE_WITH_VERIFIED_EXACT_qaml-ai_camel-bots_IMMUTABLE_SUB_environment_camel-bots-production"
+          }
+        }
+      }
+    ]
+  },
+  "githubDeployRolePolicy": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::REPLACE_WITH_APPROVED_DEDICATED_ARTIFACT_BUCKET/releases/*",
+        "Condition": {
+          "StringEquals": { "s3:x-amz-server-side-encryption": "AES256" },
+          "Null": { "s3:if-none-match": "false" }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "ssm:SendCommand",
+        "Resource": [
+          "arn:aws:ec2:us-west-2:904534089871:instance/i-01bf07f861f4983e9",
+          "arn:aws:ssm:us-west-2:904534089871:document/CamelBotsCodeDeploy"
+        ],
+        "Condition": { "StringEquals": { "aws:RequestedRegion": "us-west-2" } }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "ssm:GetCommandInvocation",
+        "Resource": "*",
+        "Condition": { "StringEquals": { "aws:RequestedRegion": "us-west-2" } }
+      }
+    ]
+  },
+  "instanceProfileAdditivePolicy": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": "arn:aws:s3:::REPLACE_WITH_APPROVED_DEDICATED_ARTIFACT_BUCKET/releases/*"
+      }
+    ]
+  },
+  "hostApprovalExample": {
+    "approved": false,
+    "instanceId": "i-01bf07f861f4983e9",
+    "region": "us-west-2",
+    "artifactBucket": "camel-bots-cicd-904534089871-REPLACE"
+  }
+}

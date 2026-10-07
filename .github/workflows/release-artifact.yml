@@ -1,0 +1,42 @@
+name: Release artifact
+on:
+  workflow_run:
+    workflows: [Local runtime checks]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: artifact-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.21.1
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Full runtime/browser gate ran on macOS above. Linux here compiles trusted
+      # code and tests CI/CD logic; native gVisor certification is an activation gate.
+      - run: node --import tsx --test tests/cicd.test.ts && bash deploy/build-worker.sh && npm run build
+        env:
+          NODE_ENV: test
+      - run: node scripts/cicd/release.mjs release-artifact
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ github.event.workflow_run.head_sha }}
+          path: release-artifact/
+          if-no-files-found: error
+          retention-days: 30

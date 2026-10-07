@@ -1,0 +1,13 @@
+[
+  ".github/workflows/deploy-ec2.yml",
+  "server/index.ts",
+  "runner/workerd/entry.mjs",
+  "scripts/cicd/host.py",
+  "deploy/camel-bots-web.service",
+  "package.json",
+  "package-lock.json",
+  "dist/index.html",
+  "node_modules/pkg/index.js",
+  ".runner-build/bridge",
+  "release.json"
+]
