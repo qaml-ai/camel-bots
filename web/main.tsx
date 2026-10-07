@@ -1,3 +1,4 @@
+import { PlaygroundReset } from "./PlaygroundReset.tsx";
 import { McpAccess } from "./McpAccess.tsx";
 import { nativeModelContext, registerBuilderWebMcp } from "./builder-webmcp.ts";
 import {
@@ -850,7 +851,9 @@ function App() {
                     <div className="eyebrow">TRY BEFORE IT FLIES</div>
                     <h3>A tiny Discord rehearsal.</h3>
                     <p>
-                      Send a simulated mention. Nothing is posted to Discord.
+                      Send a simulated mention. Test data persists for this
+                      project across messages and restarts. Nothing is posted to
+                      Discord.
                     </p>
                     <div className="discord-preview">
                       <div className="channel">
@@ -881,7 +884,7 @@ function App() {
                               {preview.actions[0]?.text ||
                                 "No reply for this event."}
                             </p>
-                            <small>Disposable native SQLite rehearsal</small>
+                            <small>Persistent project test data</small>
                           </div>
                         </div>
                       )}
@@ -909,6 +912,26 @@ function App() {
                     >
                       ▷ Send test message
                     </button>
+                    <PlaygroundReset
+                      key={bot.id}
+                      name={bot.name}
+                      busy={!!busy}
+                      reset={async () => {
+                        let success = false;
+                        await run("Resetting test data", async () => {
+                          const result = await action("reset-playground", {
+                            confirmProjectId: bot.id,
+                          });
+                          setPreview(null);
+                          setNotice(
+                            "Test data reset. Previous data retained for recovery: " +
+                              result.recoveryId,
+                          );
+                          success = true;
+                        });
+                        return success;
+                      }}
+                    />
                     <div className="test-box">
                       <div>
                         <h4>Release checks</h4>

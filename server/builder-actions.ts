@@ -25,6 +25,9 @@ export const actionInputs = {
   files: z.object({ files: filesSchema }).strict(),
   test: z.object({}).strict(),
   simulate: Event,
+  "reset-playground": z
+    .object({ confirmProjectId: z.string().uuid() })
+    .strict(),
   publish: z
     .object({
       version: z.string().uuid().optional(),
@@ -337,6 +340,19 @@ export class BuilderActions {
             return service.hosting.simulate
               ? service.hosting.simulate(bot, input as z.infer<typeof Event>)
               : execute(bot.files, input as z.infer<typeof Event>);
+          }
+          case "reset-playground": {
+            if (
+              (input as { confirmProjectId: string }).confirmProjectId !==
+              bot.id
+            )
+              throw Error(
+                "Confirm the current project before resetting test data",
+              );
+            if (!service.hosting.resetPlayground)
+              throw Error("Playground reset unavailable");
+            service.store.assertActive(bot);
+            return service.hosting.resetPlayground(bot, key, true);
           }
           case "publish": {
             const { version, acknowledgeData } = input as z.infer<

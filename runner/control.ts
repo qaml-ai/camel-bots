@@ -19,6 +19,7 @@ const Request = z
       "logs",
       "test",
       "simulate",
+      "reset-playground",
       "enroll",
       "enrollment",
       "archive",
@@ -27,6 +28,8 @@ const Request = z
     version: z.unknown().optional(),
     files: z.unknown().optional(),
     event: z.unknown().optional(),
+    resetId: z.string().uuid().optional(),
+    confirmed: z.literal(true).optional(),
   })
   .strict();
 export async function listenControl(
@@ -94,6 +97,16 @@ export async function listenControl(
             input.bot,
             input.files,
             input.action === "simulate" ? input.event : undefined,
+          );
+          break;
+        case "reset-playground":
+          if (!input.resetId || input.confirmed !== true)
+            throw Error("Reset confirmation required");
+          result = await broker.resetPlayground(
+            input.owner,
+            input.bot,
+            input.resetId,
+            input.confirmed,
           );
           break;
         case "deploy":

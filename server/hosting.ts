@@ -1,3 +1,5 @@
+import { dirname, join } from "node:path";
+import { PlaygroundState } from "../runner/playground-state.ts";
 import { request } from "node:http";
 import type { EnrollmentProof, Allowance } from "../runner/broker.ts";
 import {
@@ -18,13 +20,25 @@ export interface Hosting {
   status(bot: Bot): Promise<Bot["deployment"] | null>;
   test?(bot: Bot): Promise<TestReport>;
   simulate?(bot: Bot, event: BotEvent): Promise<Proposal>;
+  resetPlayground?(
+    bot: Bot,
+    resetId: string,
+    confirmed: boolean,
+  ): Promise<{ reset: boolean; recoveryId: string; generation: number }>;
+  close?(): Promise<void>;
   logs(bot: Bot): Promise<{ at: string; text: string }[]>;
 }
 export class HostingProvider implements Hosting {
   readonly image = process.env.SANDBOX_IMAGE;
+  private playground?: PlaygroundState;
+  private closed = false;
   constructor(
     public readonly mode: "mock" | "live",
     private socket = process.env.RUNNER_SOCKET || "/run/camel-bots/runner.sock",
+    private playgroundDirectory = join(
+      dirname(process.env.CONTROL_DB_PATH || ".data/control.sqlite"),
+      "playground",
+    ),
   ) {}
   private call(
     bot: Bot,
@@ -34,6 +48,8 @@ export class HostingProvider implements Hosting {
       files?: Bot["files"];
       event?: BotEvent;
       proof?: EnrollmentProof;
+      resetId?: string;
+      confirmed?: boolean;
     },
   ): Promise<any> {
     if (process.env.ALLOW_LOCAL_RUNNER !== "true")
@@ -129,8 +145,37 @@ export class HostingProvider implements Hosting {
   async simulate(bot: Bot, event: BotEvent): Promise<Proposal> {
     if (this.mode === "live")
       return this.call(bot, "simulate", undefined, { files: bot.files, event });
+    return (await this.playgroundState()).simulate(
+      bot.owner,
+      bot.id,
+      bot.files,
+      event,
+    );
+  }
+  private async playgroundState() {
     const { execute } = await import("./sandbox.ts");
-    return execute(bot.files, event);
+    if (this.closed) throw Error("Playground shutting down");
+    return (this.playground ??= new PlaygroundState(
+      this.playgroundDirectory,
+      execute,
+    ));
+  }
+  async resetPlayground(bot: Bot, resetId: string, confirmed: boolean) {
+    if (this.mode === "live")
+      return this.call(bot, "reset-playground", undefined, {
+        resetId,
+        confirmed,
+      });
+    return (await this.playgroundState()).reset(
+      bot.owner,
+      bot.id,
+      resetId,
+      confirmed,
+    );
+  }
+  async close() {
+    this.closed = true;
+    await this.playground?.close();
   }
   async deploy(bot: Bot, version: Version) {
     if (this.mode === "live") return this.call(bot, "deploy", version);

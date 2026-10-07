@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { registerDiscordDirectory } from "./discord-directory.ts";
 import { allowanceExpired } from "../scripts/host-config.ts";
 import Fastify from "fastify";
@@ -202,6 +203,8 @@ export async function createApp(
     options.hosting ||
     new HostingProvider(
       process.env.HOSTING_MODE === "gvisor" ? "live" : "mock",
+      undefined,
+      join(dirname(dataPath), "playground"),
     );
   if (launch && hosting.mode !== "live")
     throw Error("Launch requires hosted gVisor runner");
@@ -908,7 +911,11 @@ export async function createApp(
       try {
         await sourceConfig.close();
       } finally {
-        store.close();
+        try {
+          await hosting.close?.();
+        } finally {
+          store.close();
+        }
       }
     }
   });
