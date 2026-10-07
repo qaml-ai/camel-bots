@@ -51,10 +51,26 @@ export function createApprovedDiscordPlatform(
   let available = client.isReady();
   let invalidCredential = false;
   let platform: DiscordPlatformRuntime | undefined;
+  let readinessGeneration = 0;
+  const readinessTasks = new Set<Promise<void>>();
   const ready = () => {
+    const generation = ++readinessGeneration;
     available = !invalidCredential && client.isReady();
+    if (!available || !platform?.hasManagedOngoingInstallations()) return;
+    const task = platform.revalidateManagedInstallations().then(
+      () => {
+        if (generation === readinessGeneration)
+          available = !invalidCredential && client.isReady();
+      },
+      () => {
+        if (generation === readinessGeneration) available = false;
+      },
+    );
+    readinessTasks.add(task);
+    void task.finally(() => readinessTasks.delete(task));
   };
   const unavailable = () => {
+    readinessGeneration++;
     available = false;
   };
   const revoked = () => {
@@ -76,6 +92,7 @@ export function createApprovedDiscordPlatform(
   client.on(Events.Error, failed);
   client.on(Events.Invalidated, unavailable);
   const detach = () => {
+    readinessGeneration++;
     available = false;
     client.off(Events.ClientReady, ready);
     client.off(Events.ShardReady, ready);
@@ -94,6 +111,7 @@ export function createApprovedDiscordPlatform(
       commandsAllowed: approval.commands,
       privilegedEventApproval: (identity) =>
         approvedPrivilegedIntents(approval.privilegedIntents, identity),
+      ongoingInstallations: approval.ongoingInstallations,
       bindingLeaseMs: approval.bindingLeaseSeconds * 1000,
       attachManagedGateway: false,
       managed: {
@@ -106,8 +124,10 @@ export function createApprovedDiscordPlatform(
     const close = platform.close.bind(platform);
     platform.close = async () => {
       detach();
+      await Promise.allSettled([...readinessTasks]);
       await close();
     };
+    if (client.isReady()) ready();
     return platform;
   } catch (error) {
     detach();

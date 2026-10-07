@@ -50,7 +50,8 @@ const Binding = z
     applicationId: Snowflake,
     credentialGeneration: z.number().int().positive(),
     selector: z.string(),
-    expiresAt: z.number().int(),
+    expiresAt: z.number().int().nullable(),
+    installationId: z.string().uuid().optional(),
     state: z.enum(["active", "revoked"]),
   })
   .strict();
@@ -95,6 +96,10 @@ export interface RoutingAuthority {
     }[];
   }>;
   assertCommandApproval?(scope: ProjectScope, binding: DiscordBinding): void;
+  installationCreated?(binding: DiscordBinding): string | undefined;
+  installationGranted?(binding: DiscordBinding): boolean;
+  installationRevoked?(binding: DiscordBinding): void;
+  installationFenced?(scope: ProjectScope): void;
   eventSupport?(identity: RoutingIdentity): DiscordEventSupport;
   channelPermissions(
     identity: RoutingIdentity,
@@ -260,7 +265,7 @@ export class DiscordRouting {
       for (const old of this.allBindings())
         if (
           old.state === "active" &&
-          old.expiresAt > this.now() &&
+          (old.expiresAt === null || old.expiresAt > this.now()) &&
           old.applicationId === identity.applicationId &&
           old.guildId === selection.guildId
         ) {
@@ -297,6 +302,11 @@ export class DiscordRouting {
         expiresAt: saved.installationExpiresAt,
         state: "active",
       });
+      const installationId = this.authority.installationCreated?.(binding);
+      if (installationId) {
+        binding.installationId = z.string().uuid().parse(installationId);
+        binding.expiresAt = null;
+      }
       this.db
         .prepare("UPDATE discord_binding_proofs SET consumed=1 WHERE id=?")
         .run(proof.proofId);
@@ -334,7 +344,9 @@ export class DiscordRouting {
       identity = this.identity(scope, b.identityId);
     if (
       b.state !== "active" ||
-      b.expiresAt <= this.now() ||
+      (b.expiresAt === null
+        ? !b.installationId || this.authority.installationGranted?.(b) !== true
+        : b.expiresAt <= this.now()) ||
       b.applicationId !== identity.applicationId ||
       b.credentialGeneration !== identity.credentialGeneration
     )
@@ -729,6 +741,15 @@ export class DiscordRouting {
   ) {
     const b = this.guard(scope, bindingId, releaseHash);
     this.authority.assertCommandApproval?.(projectScope(scope), b);
+    await this.assertInstallation(scope, bindingId, releaseHash);
+    this.authority.assertCommandApproval?.(projectScope(scope), b);
+  }
+  async assertInstallation(
+    scope: ProjectScope,
+    bindingId: string,
+    releaseHash?: string,
+  ) {
+    const b = this.guard(scope, bindingId, releaseHash);
     const identity = this.identity(scope, b.identityId);
     for (const channelId of b.channelIds) {
       const permissions = await this.authority.channelPermissions(
@@ -737,7 +758,6 @@ export class DiscordRouting {
         channelId,
       );
       this.guard(scope, bindingId, releaseHash);
-      this.authority.assertCommandApproval?.(projectScope(scope), b);
       if (
         !hasPermissions(
           permissions,
@@ -1059,6 +1079,7 @@ export class DiscordRouting {
         b.projectId === scope.projectId,
     );
     if (!b) throw Error("Binding scope denied");
+    this.authority.installationRevoked?.(b);
     b.state = "revoked";
     this.db
       .prepare("UPDATE discord_bindings SET json=? WHERE id=?")
@@ -1069,6 +1090,7 @@ export class DiscordRouting {
     this.db
       .prepare("INSERT OR IGNORE INTO discord_project_fences VALUES(?)")
       .run(scopeKey(scope));
+    this.authority.installationFenced?.(scope);
     // Preserve routing/command records for owned-command cleanup and audit.
   }
 }

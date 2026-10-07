@@ -1,3 +1,5 @@
+import { DiscordInstallations } from "./discord-installations.ts";
+import type { OngoingInstallationPolicy } from "../server/discord-installation-policy.ts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { CommandSyncStatus } from "../server/domain.ts";
@@ -33,6 +35,8 @@ import {
   EventSubscriptions,
   RoutingIdentity,
   Snowflake,
+  DiscordPermissions,
+  hasPermissions,
   routingIdentity,
 } from "../server/discord-capabilities.ts";
 import type { DiscordPlatformRpcRequest } from "../server/discord-platform-rpc.ts";
@@ -77,6 +81,7 @@ export type DiscordPlatformRuntimeOptions = {
   };
   operationTimeoutMs?: number;
   bindingLeaseMs?: number;
+  ongoingInstallations?: readonly OngoingInstallationPolicy[];
   now?: () => number;
 };
 
@@ -89,6 +94,10 @@ export class DiscordPlatformRuntime {
   private vault?: ByobCredentialVault;
   private runtime: DiscordIdentityRuntime;
   private routing: DiscordRouting;
+  private installations: DiscordInstallations;
+  private unavailableInstallations = new Set<string>();
+  private installationValidationGeneration = 0;
+  private installationChecks = new Set<Promise<string>>();
   private managedLease?: Readonly<RoutingIdentity>;
   private detachManaged: CapabilityGatewayDetach = Object.assign(() => {}, {
     drain: async () => {},
@@ -145,6 +154,11 @@ export class DiscordPlatformRuntime {
         )
         .run(JSON.stringify(lease));
     }
+    this.installations = new DiscordInstallations(
+      broker.db,
+      () => options.ongoingInstallations ?? [],
+      this.now,
+    );
     this.routing = new DiscordRouting(
       broker.db,
       {
@@ -202,6 +216,31 @@ export class DiscordPlatformRuntime {
             throw Error("Installation lease expired");
           return { expiresAt, channels };
         },
+        installationCreated: (binding) => {
+          const scope = {
+            ownerId: binding.ownerId,
+            projectId: binding.projectId,
+          };
+          const identity = this.projectIdentity(scope);
+          const initial = this.authorization(
+            scope,
+            identity,
+            binding.guildId,
+            binding.channelIds,
+          );
+          return this.installations.issue(binding, identity, initial.expiresAt);
+        },
+        installationGranted: (binding) =>
+          !this.unavailableInstallations.has(binding.bindingId) &&
+          this.installations.granted(
+            binding,
+            this.projectIdentity({
+              ownerId: binding.ownerId,
+              projectId: binding.projectId,
+            }),
+          ),
+        installationRevoked: (binding) => this.installations.revoke(binding),
+        installationFenced: (scope) => this.installations.fence(scope),
         assertCommandApproval: (scope, binding) => {
           if (
             this.closed ||
@@ -209,12 +248,13 @@ export class DiscordPlatformRuntime {
             this.options.commandsAllowed !== true
           )
             throw Error("Command approval unavailable");
-          this.authorization(
-            scope,
-            this.projectIdentity(scope),
-            binding.guildId,
-            binding.channelIds,
-          );
+          if (!this.installations.granted(binding, this.projectIdentity(scope)))
+            this.authorization(
+              scope,
+              this.projectIdentity(scope),
+              binding.guildId,
+              binding.channelIds,
+            );
         },
         eventSupport: (identity) => this.eventSupport(identity),
         channelPermissions: (identity, guildId, channelId) =>
@@ -944,13 +984,107 @@ export class DiscordPlatformRuntime {
           this.routing
             .bindings(scope)
             .some((b) => this.routing.bindingUsable(scope, b.bindingId))
-        )
+        ) {
           await this.byob!.ensureRuntime(scope, identity.identityId);
+          for (const binding of this.routing
+            .bindings(scope)
+            .filter((b) => this.routing.bindingUsable(scope, b.bindingId)))
+            await this.routing.assertInstallation(scope, binding.bindingId);
+        }
       } catch {
+        try {
+          const identity = this.projectIdentity(scope);
+          if (identity.kind === "byob")
+            await this.runtime.stop(
+              identity.identityId,
+              identity.credentialGeneration,
+            );
+        } catch {}
         // Metadata/readiness remains visible for human recovery. No revoked
         // identity, expired binding or failed transport is silently reactivated.
       }
     }
+  }
+  hasManagedOngoingInstallations() {
+    if (!this.managedLease || this.closed) return false;
+    return !!this.broker.db
+      .prepare(
+        "SELECT 1 FROM discord_bindings WHERE json_extract(json,'$.identityId')=? AND json_extract(json,'$.installationId') IS NOT NULL AND json_extract(json,'$.state')='active' LIMIT 1",
+      )
+      .get(this.managedLease.identityId);
+  }
+  async revalidateManagedInstallations() {
+    if (
+      !this.options.managed ||
+      !this.managedLease ||
+      this.closed ||
+      !this.managedCurrent()
+    )
+      throw Error("Managed installation unavailable");
+    const lease = this.managedLease;
+    const generation = ++this.installationValidationGeneration;
+    const selections = this.broker.db
+      .prepare(
+        "SELECT owner,project FROM discord_runtime_selections WHERE identity=?",
+      )
+      .all(lease.identityId) as { owner: string; project: string }[];
+    const installations = selections.flatMap((selected) => {
+      const scope = { ownerId: selected.owner, projectId: selected.project };
+      if (!this.active(scope)) return [];
+      return this.routing
+        .bindings(scope)
+        .filter((b) => b.installationId && b.state === "active")
+        .map((binding) => ({ scope, binding }));
+    });
+    for (const { binding } of installations)
+      this.unavailableInstallations.add(binding.bindingId);
+    for (const { scope, binding } of installations) {
+      // Shared transport authority is independent from each installation.
+      // A failed tenant can never disable the Client for unrelated projects.
+      try {
+        if (!this.installations.granted(binding, this.projectIdentity(scope)))
+          throw Error("Installation authority unavailable");
+        for (const channelId of binding.channelIds) {
+          if (this.closed) throw Error("Managed installation unavailable");
+          const check = readDiscordChannelPermissions(
+            this.options.managed.client,
+            lease,
+            binding.guildId,
+            channelId,
+            () =>
+              !this.closed &&
+              generation === this.installationValidationGeneration &&
+              this.managedCurrent() &&
+              this.options.managed!.client.isReady(),
+          );
+          this.installationChecks.add(check);
+          void check
+            .finally(() => this.installationChecks.delete(check))
+            .catch(() => {});
+          const permissions = await this.bounded(check);
+          if (
+            this.closed ||
+            generation !== this.installationValidationGeneration ||
+            !hasPermissions(
+              permissions,
+              DiscordPermissions.view | DiscordPermissions.send,
+            )
+          )
+            throw Error("Installation permissions unavailable");
+        }
+        this.unavailableInstallations.delete(binding.bindingId);
+        this.routing.guard(scope, binding.bindingId);
+      } catch {
+        if (generation === this.installationValidationGeneration)
+          this.unavailableInstallations.add(binding.bindingId);
+      }
+    }
+    if (
+      this.closed ||
+      !this.managedCurrent() ||
+      !this.options.managed.client.isReady()
+    )
+      throw Error("Managed transport unavailable");
   }
   private async directory(scope: ProjectScope, input: unknown) {
     const body = z
@@ -1275,6 +1409,7 @@ export class DiscordPlatformRuntime {
   }
   async close() {
     await this.drainCommands();
+    await Promise.allSettled([...this.installationChecks]);
     this.closed = true;
     this.detachManaged();
     await this.detachManaged.drain();

@@ -64,7 +64,7 @@ const BindingView = z
     events: EventSubscriptions.optional(),
     capabilities: EventCapabilityView.optional(),
     topLevelCommands: z.array(Name).max(8).optional(),
-    expiresAt: z.number().int().positive(),
+    expiresAt: z.number().int().positive().nullable(),
     state: z.enum(["active", "revoked"]),
     usable: z.boolean().optional(),
     commandRoot: z.string().max(32).optional(),

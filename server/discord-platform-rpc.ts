@@ -6,6 +6,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { ProjectScope, Snowflake } from "./discord-capabilities.ts";
+import { OngoingInstallationPolicies } from "./discord-installation-policy.ts";
 import { PrivilegedIntentApproval } from "./discord-intent-approval.ts";
 import { PROFILE_BODY_LIMIT } from "./byob-profile.ts";
 
@@ -78,6 +79,7 @@ export const DiscordPlatformApproval = z
     sandboxImage: z.string().regex(/^sha256:[a-f0-9]{64}$/),
     credentialGeneration: z.number().int().positive(),
     privilegedIntents: z.array(PrivilegedIntentApproval).max(16).default([]),
+    ongoingInstallations: OngoingInstallationPolicies,
     bindingLeaseSeconds: z.number().int().min(1).max(86400).default(300),
     runnerSocket: z.literal("/run/camel-bots/runner.sock"),
     vaultCredential: z.literal("discord-vault.key").optional(),
