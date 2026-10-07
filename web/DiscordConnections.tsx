@@ -201,7 +201,7 @@ export function DiscordConnections({
               (binding) =>
                 binding.state === "active" &&
                 binding.usable &&
-                binding.expiresAt > Date.now(),
+                (binding.expiresAt === null || binding.expiresAt > Date.now()),
             )
             .map((binding) => (
               <button

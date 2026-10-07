@@ -20,7 +20,7 @@ export type ManagedBindingView = {
   channelIds: string[];
   selector: string;
   defaultMessages: boolean;
-  expiresAt: number;
+  expiresAt: number | null;
   state: "active" | "revoked";
   usable?: boolean;
   commandRoot?: string;
@@ -148,7 +148,7 @@ export function ManagedBindings({
             (b) =>
               b.state === "active" &&
               b.usable !== false &&
-              b.expiresAt > Date.now(),
+              (b.expiresAt === null || b.expiresAt > Date.now()),
           ).length >= 4
         }
         onClick={() => void authorize()}
@@ -162,11 +162,13 @@ export function ManagedBindings({
             Server {b.guildId} · {b.channelIds.length} channels ·{" "}
             {b.state === "revoked"
               ? "Disconnected"
-              : b.expiresAt <= Date.now()
+              : b.expiresAt !== null && b.expiresAt <= Date.now()
                 ? "Authorization expired"
                 : b.usable === false
                   ? "Needs authorization"
-                  : "Connected"}
+                  : b.expiresAt === null
+                    ? "Authorized until disconnected"
+                    : "Connected"}
             <br />
             Mention selector: <code>{b.selector}</code>
             {b.topLevelCommands?.length ? (

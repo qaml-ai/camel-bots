@@ -63,6 +63,11 @@ test(
         await route.fulfill({ json: result });
       });
       await page.goto(`http://127.0.0.1:${address.port}/managed-fixture`);
+      await page.getByText(/Authorized until disconnected/).waitFor();
+      assert.doesNotMatch(
+        await page.locator("body").innerText(),
+        /Authorization expired/,
+      );
       const server = page.getByLabel("Discord server", { exact: true }),
         channels = page.getByLabel("Discord channels", { exact: true });
       await server.selectOption("1556799757756661770");
