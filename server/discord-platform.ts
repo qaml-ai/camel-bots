@@ -17,6 +17,8 @@ import {
 } from "./discord-binding-routes.ts";
 import {
   ProjectScope,
+  BotAlias,
+  EventSubscriptions,
   RoutingIdentity,
   routingIdentity,
 } from "./discord-capabilities.ts";
@@ -353,6 +355,9 @@ export function createDiscordPlatform(
       registerDiscordBindingRoutes(app, {
         routing: {
           bindings: (s) => deps.bindings.bindings(s),
+          eventCapabilities: deps.bindings.eventCapabilities?.bind(
+            deps.bindings,
+          ),
           bindingUsable: (s, id) => deps.bindings.bindingUsable(s, id),
           commandRecord: (id) => deps.bindings.commandRecord(id),
           revokeBinding: (s, id) => deps.bindings.revokeBinding(s, id),
@@ -367,6 +372,8 @@ export function createDiscordPlatform(
                   .min(1)
                   .max(16),
                 defaultMessages: z.boolean(),
+                alias: BotAlias.optional(),
+                events: EventSubscriptions.optional(),
               })
               .strict()
               .parse(input);

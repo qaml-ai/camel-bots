@@ -2,7 +2,12 @@ import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { boundedJson, discordOwner, discordProvider } from "./auth-discord.ts";
 import type { LoginChallenge } from "./auth-oidc.ts";
-import { RoutingIdentity, Snowflake } from "./discord-capabilities.ts";
+import {
+  RoutingIdentity,
+  Snowflake,
+  BotAlias,
+  EventSubscriptions,
+} from "./discord-capabilities.ts";
 
 export const GuildSelection = z
   .object({
@@ -13,6 +18,8 @@ export const GuildSelection = z
       .max(16)
       .refine((ids) => new Set(ids).size === ids.length),
     defaultMessages: z.boolean(),
+    alias: BotAlias.optional(),
+    events: EventSubscriptions.optional(),
   })
   .strict();
 export type GuildSelection = z.infer<typeof GuildSelection>;

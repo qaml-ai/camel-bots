@@ -1,6 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ProjectScope, type RoutingIdentity } from "./discord-capabilities.ts";
+import {
+  ProjectScope,
+  BotAlias,
+  EventSubscriptions,
+  type RoutingIdentity,
+} from "./discord-capabilities.ts";
 import type { DiscordRouting } from "../runner/discord-routing.ts";
 
 type MaybePromise<T> = T | Promise<T>;
@@ -10,6 +15,9 @@ export interface DiscordBindingBridge {
   bindings(
     scope: ProjectScope,
   ): MaybePromise<ReturnType<DiscordRouting["bindings"]>>;
+  eventCapabilities?(
+    scope: ProjectScope & { identityId: string },
+  ): MaybePromise<ReturnType<DiscordRouting["eventCapabilities"]>>;
   bindingUsable(scope: ProjectScope, id: string): MaybePromise<boolean>;
   commandRecord(
     id: string,
@@ -47,6 +55,8 @@ export function registerDiscordBindingRoutes(
           .min(1)
           .max(16),
         defaultMessages: z.boolean(),
+        alias: BotAlias.optional(),
+        events: EventSubscriptions.optional(),
       })
       .strict();
   async function scope(request: FastifyRequest) {
@@ -61,12 +71,19 @@ export function registerDiscordBindingRoutes(
     try {
       const s = await scope(request);
       return {
+        capabilities: await deps.routing.eventCapabilities?.({
+          ...s,
+          identityId: deps.projectIdentity(s).identityId,
+        }),
         bindings: await Promise.all(
           (await deps.routing.bindings(s)).map(async (b) => ({
             bindingId: b.bindingId,
             guildId: b.guildId,
             channelIds: b.channelIds,
             selector: b.selector,
+            alias: b.alias,
+            events: b.events,
+            capabilities: await deps.routing.eventCapabilities?.(b),
             defaultMessages: b.defaultMessages,
             expiresAt: b.expiresAt,
             state: b.state,

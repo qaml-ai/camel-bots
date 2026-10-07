@@ -6,6 +6,10 @@ import { ByobProfileResult } from "./byob-profile.ts";
 import { registerByobRoutes, type ByobRouteService } from "./byob-routes.ts";
 import {
   ProjectScope,
+  BotAlias,
+  EventSubscriptions,
+  Name,
+  Snowflake,
   RoutingIdentity,
   CommandManifest,
 } from "./discord-capabilities.ts";
@@ -17,6 +21,8 @@ import {
   GuildSelection,
   type GuildAuthorizationChallenge,
 } from "./discord-guild-authorization.ts";
+
+import { EventCapabilityView } from "./discord-event-support.ts";
 
 const PublicIdentity = RoutingIdentity.extend({
   displayName: z.string().min(1).max(100),
@@ -50,6 +56,10 @@ const BindingView = z
     channelIds: z.array(z.string().regex(/^\d{17,20}$/)).max(16),
     selector: z.string().max(60),
     defaultMessages: z.boolean(),
+    alias: BotAlias.optional(),
+    events: EventSubscriptions.optional(),
+    capabilities: EventCapabilityView.optional(),
+    topLevelCommands: z.array(Name).max(8).optional(),
     expiresAt: z.number().int().positive(),
     state: z.enum(["active", "revoked"]),
     usable: z.boolean().optional(),
@@ -65,11 +75,13 @@ const Proof = z
 const CommandPlan = z
   .object({
     bindingId: z.string().uuid(),
-    root: z.string().regex(/^camel-[a-f0-9]{20}$/),
+    root: z.union([BotAlias, z.string().regex(/^camel-[a-f0-9]{20}$/)]),
     manifest: CommandManifest,
     sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     phase: z.enum(["planned", "ready", "uncertain"]),
+    topLevel: z.boolean().optional(),
+    commandIds: z.record(Name, Snowflake).optional(),
     commandId: z
       .string()
       .regex(/^\d{17,20}$/)
@@ -383,7 +395,10 @@ export async function createDiscordRemotePlatform(
         const root = "/api/bots/:projectId/discord-bindings";
         app.get(root, async (req) =>
           z
-            .object({ bindings: z.array(BindingView).max(160) })
+            .object({
+              bindings: z.array(BindingView).max(160),
+              capabilities: EventCapabilityView.optional(),
+            })
             .strict()
             .parse(await call(scope(req), "binding.list")),
         );

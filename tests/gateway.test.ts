@@ -123,6 +123,7 @@ test("trusted gateway accepts direct mentions only; actual multi-file workerd/DO
       assert.deepEqual(options.intents, [
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.GuildMessageReactions,
       ]);
       client = new Client(options);
       Object.defineProperty(client, "user", {

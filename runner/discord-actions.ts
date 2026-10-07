@@ -7,11 +7,14 @@ import {
 } from "../server/discord-capabilities.ts";
 import { DiscordRouting } from "./discord-routing.ts";
 
+export type TransportResponse = ResponsePayload & {
+  components?: { customId: string; label: string }[];
+};
 export interface ResponseTransport {
   // Trusted closure over discord.js objects. No token/ref accepted or stored here.
   defer?(ephemeral: boolean): Promise<void>;
-  reply(response: ResponsePayload, nonce: string): Promise<void>;
-  followup?(response: ResponsePayload, ephemeral: boolean): Promise<void>;
+  reply(response: TransportResponse, nonce: string): Promise<void>;
+  followup?(response: TransportResponse, ephemeral: boolean): Promise<void>;
 }
 export class DiscordActions {
   constructor(readonly routing: DiscordRouting) {
@@ -33,7 +36,8 @@ export class DiscordActions {
     scope = ProjectScope.parse(scope);
     const event = this.routing.assertEvent(scope, input),
       now = this.routing.now,
-      command = event.kind === "discord.command";
+      command =
+        event.kind === "discord.command" || event.kind === "discord.button";
     const receivedAt = options.receivedAt,
       ephemeral = this.routing.commandEphemeral(scope, event);
     if (
@@ -42,7 +46,16 @@ export class DiscordActions {
       now() - receivedAt > (command ? 2500 : 60000)
     )
       throw Error("Event admission deadline expired");
-    const key = event.identityId + ":" + event.id,
+    const key =
+        event.kind === "discord.message" || event.kind === "discord.command"
+          ? event.identityId + ":" + event.id // Preserve existing persisted receipts.
+          : event.identityId +
+            ":" +
+            event.bindingId +
+            ":" +
+            event.kind +
+            ":" +
+            event.id,
       hash = createHash("sha256")
         .update(JSON.stringify([scope, event, ephemeral]))
         .digest("hex");
@@ -139,9 +152,28 @@ export class DiscordActions {
         phase("sending");
         live(); // Final synchronous generation/deletion/expiry fence before effect.
         try {
+          const { buttons, ...response } = action.response;
+          const delivery: TransportResponse = {
+            ...response,
+            ...(buttons
+              ? {
+                  components: this.routing.createButtons(scope, event, buttons),
+                }
+              : {}),
+          };
           if (action.type === "followup")
-            await transport.followup!(action.response, ephemeral);
-          else await transport.reply(action.response, event.id + "-" + i);
+            await transport.followup!(delivery, ephemeral);
+          else
+            await transport.reply(
+              delivery,
+              event.kind === "discord.message" ||
+                event.kind === "discord.command"
+                ? event.id + "-" + i
+                : createHash("sha256")
+                    .update(key + ":" + i)
+                    .digest("hex")
+                    .slice(0, 24),
+            );
           db.prepare("UPDATE discord_effects SET status='sent' WHERE id=?").run(
             effect,
           );

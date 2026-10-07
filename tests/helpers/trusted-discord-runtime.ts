@@ -258,7 +258,13 @@ export function trustedDiscordClients() {
       ]);
       Reflect.apply(client.emit, client, [Events.MessageCreate, msg]);
     },
-    command(index: number, root: string, now = Date.now(), authorId = user) {
+    command(
+      index: number,
+      root: string,
+      now = Date.now(),
+      authorId = user,
+      topLevel = false,
+    ) {
       const record = clients[index],
         { client, lease } = record;
       const interaction = Reflect.construct(ChatInputCommandInteraction, [
@@ -291,13 +297,15 @@ export function trustedDiscordClients() {
             name: root,
             type: 1,
             guild_id: guild,
-            options: [
-              {
-                name: "count",
-                type: 1,
-                options: [{ name: "amount", type: 4, value: 2 }],
-              },
-            ],
+            options: topLevel
+              ? [{ name: "amount", type: 4, value: 2 }]
+              : [
+                  {
+                    name: "count",
+                    type: 1,
+                    options: [{ name: "amount", type: 4, value: 2 }],
+                  },
+                ],
           },
         },
       ]);

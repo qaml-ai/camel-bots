@@ -1,4 +1,10 @@
-import { Client, Events, GatewayIntentBits, ChannelType } from "discord.js";
+import {
+  Client,
+  Events,
+  GatewayIntentBits,
+  ChannelType,
+  Partials,
+} from "discord.js";
 import type {
   IdentityRuntime,
   IdentityRuntimeIdentity,
@@ -35,6 +41,7 @@ type Connection = {
   connected: boolean;
   retired: boolean;
   detach(): void;
+  drainGateway(): Promise<void>;
 };
 const StartupIdentity = RoutingIdentity.omit({ status: true });
 
@@ -239,6 +246,7 @@ export class DiscordIdentityRuntime implements IdentityRuntime {
   }
   private async destroy(connection: Connection) {
     this.retire(connection);
+    await connection.drainGateway();
     await this.bounded(
       Promise.resolve().then(() => connection.client.destroy()),
     );
@@ -293,7 +301,13 @@ export class DiscordIdentityRuntime implements IdentityRuntime {
         this.options.createClient ?? ((options) => new Client(options))
       )(
         {
-          intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
+          intents: [
+            GatewayIntentBits.Guilds,
+            GatewayIntentBits.GuildMessages,
+            GatewayIntentBits.DirectMessages,
+            GatewayIntentBits.GuildMessageReactions,
+          ],
+          partials: [Partials.Channel],
           rest: { timeout: this.timeout, retries: 0 },
         },
         lease,
@@ -309,6 +323,7 @@ export class DiscordIdentityRuntime implements IdentityRuntime {
         connected: false,
         retired: false,
         detach: () => {},
+        drainGateway: async () => {},
       };
       this.connections.set(lease.identityId, connection);
       this.retained.add(connection);
@@ -336,7 +351,8 @@ export class DiscordIdentityRuntime implements IdentityRuntime {
             { ...this.options.capability, identity: connection.routingLease },
             () => this.live(connection),
           )
-        : () => {};
+        : Object.assign(() => {}, { drain: async () => {} });
+      connection.drainGateway = () => detachGateway.drain();
       connection.detach = () => {
         detachGateway();
         client.off(Events.ClientReady, ready);
@@ -399,6 +415,12 @@ export class DiscordIdentityRuntime implements IdentityRuntime {
       connection.lease.credentialGeneration === credentialGeneration &&
       this.live(connection)
     );
+  }
+  connectedIntents(identityId: string, credentialGeneration: number) {
+    const connection = this.connections.get(identityId);
+    return connection && this.ready(identityId, credentialGeneration)
+      ? connection.client.options.intents
+      : undefined;
   }
   async channelPermissions(
     identityId: string,

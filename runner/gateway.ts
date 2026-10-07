@@ -45,15 +45,21 @@ export async function connectGateway(
   capability?: CapabilityGateway,
 ) {
   const client = createClient({
-    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
+    intents: [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.GuildMessageReactions,
+    ],
     rest: { timeout: 5000, retries: 0 },
   });
   let ready = false,
     closing = false,
     draining = false;
   const detachCapabilities = capability
-    ? attachCapabilityGateway(client, capability, () => ready && !closing)
+    ? attachCapabilityGateway(client, capability, () => ready)
     : undefined;
+  const admitted = new Set<Promise<unknown>>();
+  let activeDrain: Promise<void> | undefined;
   broker.setEnrollmentVerifier?.(async (guild, id) => {
     if (
       !ready ||
@@ -83,7 +89,7 @@ export async function connectGateway(
         "Platform bot needs permission to view and send in this channel",
       );
   });
-  const drain = async () => {
+  const drainOnce = async () => {
     if (!ready || closing || draining) return;
     draining = true;
     try {
@@ -100,7 +106,6 @@ export async function connectGateway(
             )
               throw Error("Discord route denied");
             if (
-              closing ||
               !ready ||
               allowanceExpired(a) ||
               broker.canDeliver?.(a.owner, a.bot, id) === false
@@ -117,6 +122,13 @@ export async function connectGateway(
     } finally {
       draining = false;
     }
+  };
+  const drain = () => {
+    if (!activeDrain)
+      activeDrain = drainOnce().finally(() => {
+        activeDrain = undefined;
+      });
+    return activeDrain;
   };
   client.once(Events.ClientReady, () => {
     if (expectedApplicationId && client.user?.id !== expectedApplicationId) {
@@ -158,6 +170,7 @@ export async function connectGateway(
       return;
     if (
       closing ||
+      admitted.size >= 64 ||
       !ready ||
       !client.user ||
       message.author.bot ||
@@ -189,10 +202,12 @@ export async function connectGateway(
       ? broker.normalizeEvent(event, message.author.id, client.user.id)
       : event;
     if (!normalized) return;
-    void broker
+    const task = broker
       .dispatch(a.owner, a.bot, message.guildId, normalized)
       .then(drain)
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => admitted.delete(task));
+    admitted.add(task);
   });
   // Never pass Discord errors (which can contain request metadata) to logs.
   client.on(Events.Error, () => {});
@@ -213,6 +228,11 @@ export async function connectGateway(
     closing = true;
     detachCapabilities?.();
     clearInterval(timer);
+    await Promise.allSettled([
+      ...admitted,
+      ...(activeDrain ? [activeDrain] : []),
+    ]);
+    await detachCapabilities?.drain();
     ready = false;
     broker.setGatewayConnected(false);
     broker.setEnrollmentVerifier?.();

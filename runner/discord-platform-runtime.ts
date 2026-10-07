@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { ByobProfileInput } from "../server/byob-profile.ts";
-import type { Client } from "discord.js";
+import { GatewayIntentBits, type Client } from "discord.js";
 import { Broker } from "./broker.ts";
 import { DiscordRouting } from "./discord-routing.ts";
 import { DiscordActions } from "./discord-actions.ts";
@@ -9,6 +9,7 @@ import {
   attachCapabilityGateway,
   registerGuildCommands,
   type CapabilityGateway,
+  type CapabilityGatewayDetach,
 } from "./discord-gateway.ts";
 import {
   DiscordIdentityRuntime,
@@ -27,11 +28,18 @@ import {
 import type { ByobProvider } from "../server/byob-provider.ts";
 import {
   ProjectScope,
+  BotAlias,
+  EventSubscriptions,
   RoutingIdentity,
   Snowflake,
   routingIdentity,
 } from "../server/discord-capabilities.ts";
 import type { DiscordPlatformRpcRequest } from "../server/discord-platform-rpc.ts";
+
+import {
+  unavailableEventSupport,
+  type DiscordEventSupport,
+} from "../server/discord-event-support.ts";
 
 const Uuid = z.string().uuid();
 const Channels = z
@@ -62,6 +70,10 @@ export type DiscordPlatformRuntimeOptions = {
   };
   attachManagedGateway?: boolean;
   commandsAllowed?: boolean;
+  privilegedEventApproval?(identity: RoutingIdentity): {
+    guildMembers: boolean;
+    messageContent: boolean;
+  };
   operationTimeoutMs?: number;
   bindingLeaseMs?: number;
   now?: () => number;
@@ -77,7 +89,9 @@ export class DiscordPlatformRuntime {
   private runtime: DiscordIdentityRuntime;
   private routing: DiscordRouting;
   private managedLease?: Readonly<RoutingIdentity>;
-  private detachManaged = () => {};
+  private detachManaged: CapabilityGatewayDetach = Object.assign(() => {}, {
+    drain: async () => {},
+  });
   private closed = false;
   private expensiveOperations = 0;
   private capability: Omit<CapabilityGateway, "identity">;
@@ -184,6 +198,7 @@ export class DiscordPlatformRuntime {
             throw Error("Installation lease expired");
           return { expiresAt, channels };
         },
+        eventSupport: (identity) => this.eventSupport(identity),
         channelPermissions: (identity, guildId, channelId) =>
           this.channelPermissions(identity, guildId, channelId),
       },
@@ -231,6 +246,28 @@ export class DiscordPlatformRuntime {
         { ...capability, identity: this.managedLease },
         () => this.managedReady(),
       );
+  }
+  private eventSupport(identity: RoutingIdentity): DiscordEventSupport {
+    const intents =
+      identity.kind === "managed" && this.managedReady()
+        ? this.options.managed?.client.options.intents
+        : this.runtime.connectedIntents(
+            identity.identityId,
+            identity.credentialGeneration,
+          );
+    const approval = this.options.privilegedEventApproval?.(identity);
+    return {
+      ...unavailableEventSupport,
+      guildMembersApproved: approval?.guildMembers === true,
+      messageContentApproved: approval?.messageContent === true,
+      guildMembersIntent: intents?.has(GatewayIntentBits.GuildMembers) === true,
+      messageContentIntent:
+        intents?.has(GatewayIntentBits.MessageContent) === true,
+      directMessagesIntent:
+        intents?.has(GatewayIntentBits.DirectMessages) === true,
+      reactionsIntent:
+        intents?.has(GatewayIntentBits.GuildMessageReactions) === true,
+    };
   }
   features() {
     return {
@@ -821,11 +858,24 @@ export class DiscordPlatformRuntime {
           return this.guildAuthorize(scope, payload);
         case "binding.list":
           return {
+            capabilities: this.routing.eventCapabilities({
+              ...scope,
+              identityId: this.projectIdentity(scope).identityId,
+            }),
             bindings: this.routing.bindings(scope).map((b) => ({
               bindingId: b.bindingId,
               guildId: b.guildId,
               channelIds: b.channelIds,
               selector: b.selector,
+              alias: b.alias,
+              events: b.events,
+              capabilities: this.routing.eventCapabilities(b),
+              topLevelCommands: this.routing.commandRecord(b.bindingId)
+                ?.topLevel
+                ? this.routing
+                    .commandRecord(b.bindingId)
+                    ?.manifest.commands.map((c) => c.name)
+                : undefined,
               defaultMessages: b.defaultMessages,
               expiresAt: b.expiresAt,
               state: b.state,
@@ -839,6 +889,8 @@ export class DiscordPlatformRuntime {
               guildId: Snowflake,
               channelIds: Channels,
               defaultMessages: z.boolean(),
+              alias: BotAlias.optional(),
+              events: EventSubscriptions.optional(),
             })
             .strict()
             .parse(payload);
@@ -950,6 +1002,7 @@ export class DiscordPlatformRuntime {
   async close() {
     this.closed = true;
     this.detachManaged();
+    await this.detachManaged.drain();
     try {
       await this.runtime.close();
     } finally {

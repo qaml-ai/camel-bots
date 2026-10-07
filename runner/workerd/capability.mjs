@@ -155,7 +155,7 @@ export function proposalText(value, version = 1) {
     for (let i = 0; i < value.length; i++) field(value, `${i}`);
   }
   function response(value) {
-    optionalShape(value, [], ["text", "embeds"]);
+    optionalShape(value, [], ["text", "embeds", "buttons"]);
     const clean = record();
     if (s.hasOwn(value, "text")) clean.text = textField(value, "text", 1900);
     if (s.hasOwn(value, "embeds")) {
@@ -206,6 +206,23 @@ export function proposalText(value, version = 1) {
         output[i] = s.freeze(item);
       }
       clean.embeds = s.freeze(output);
+    }
+    if (s.hasOwn(value, "buttons")) {
+      const buttons = field(value, "buttons");
+      array(buttons, 5);
+      const output = [],
+        seen = record();
+      for (let i = 0; i < buttons.length; i++) {
+        const button = field(buttons, `${i}`);
+        shape(button, ["key", "label"]);
+        const key = textField(button, "key", 32),
+          label = textField(button, "label", 80);
+        if (!s.buttonKey(key) || s.hasOwn(seen, key))
+          throw new s.ErrorClass("Invalid button key");
+        seen[key] = true;
+        output[i] = frozen({ key, label });
+      }
+      clean.buttons = s.freeze(output);
     }
     if (!clean.text && !clean.embeds) throw new s.ErrorClass("Empty response");
     if (s.encode(s.stringify(clean)).length > 6000)

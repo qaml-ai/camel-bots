@@ -3,6 +3,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   CapabilityEvent,
+  BotAlias,
+  EventSubscriptions,
+  Name,
   CommandManifest,
   ProjectScope,
   RoutingIdentity,
@@ -13,12 +16,22 @@ import {
   type Command,
 } from "../server/discord-capabilities.ts";
 
+import {
+  assertSubscriptions,
+  eventCapabilityStatus,
+  unavailableEventSupport,
+  unavailableEventCapabilityView,
+  type DiscordEventSupport,
+} from "../server/discord-event-support.ts";
+
 const Selection = z
   .object({
     identityId: z.string().uuid(),
     guildId: Snowflake,
     channelIds: z.array(Snowflake).min(1).max(16),
     defaultMessages: z.boolean(),
+    alias: BotAlias.optional(),
+    events: EventSubscriptions.default(() => EventSubscriptions.parse({})),
   })
   .strict()
   .refine(
@@ -56,6 +69,8 @@ type CommandRecord = {
   sourceHash: string;
   digest: string;
   commandId?: string;
+  topLevel?: boolean;
+  commandIds?: Record<string, string>;
   phase: "planned" | "ready" | "uncertain";
 };
 export interface RoutingAuthority {
@@ -78,6 +93,7 @@ export interface RoutingAuthority {
       permissions: string;
     }[];
   }>;
+  eventSupport?(identity: RoutingIdentity): DiscordEventSupport;
   channelPermissions(
     identity: RoutingIdentity,
     guildId: string,
@@ -91,7 +107,7 @@ export class DiscordRouting {
     readonly now = Date.now,
   ) {
     db.exec(
-      "PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS discord_bindings(id TEXT PRIMARY KEY,scope TEXT NOT NULL,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS discord_binding_proofs(id TEXT PRIMARY KEY,scope TEXT NOT NULL,json TEXT NOT NULL,consumed INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS discord_commands(binding TEXT PRIMARY KEY,application TEXT NOT NULL,guild TEXT NOT NULL,root TEXT NOT NULL,json TEXT NOT NULL,UNIQUE(application,guild,root)); CREATE TABLE IF NOT EXISTS discord_project_fences(scope TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS discord_rate_limits(scope TEXT,window INTEGER,count INTEGER,PRIMARY KEY(scope,window))",
+      "PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS discord_bindings(id TEXT PRIMARY KEY,scope TEXT NOT NULL,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS discord_binding_proofs(id TEXT PRIMARY KEY,scope TEXT NOT NULL,json TEXT NOT NULL,consumed INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS discord_commands(binding TEXT PRIMARY KEY,application TEXT NOT NULL,guild TEXT NOT NULL,root TEXT NOT NULL,json TEXT NOT NULL,UNIQUE(application,guild,root)); CREATE TABLE IF NOT EXISTS discord_components(id TEXT PRIMARY KEY,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS discord_project_fences(scope TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS discord_rate_limits(scope TEXT,window INTEGER,count INTEGER,PRIMARY KEY(scope,window))",
     );
     for (const row of db
       .prepare("SELECT id,scope,json FROM discord_bindings")
@@ -139,6 +155,7 @@ export class DiscordRouting {
     scope = ProjectScope.parse(scope);
     const selection = Selection.parse(input),
       identity = this.identity(scope, selection.identityId);
+    assertSubscriptions(identity, selection.events, this.support(identity));
     this.bounded("discord_binding_proofs", 10000);
     const installation = z
       .object({
@@ -231,6 +248,7 @@ export class DiscordRouting {
         identity.credentialGeneration !== saved.identity.credentialGeneration
       )
         throw Error("Binding proof expired or identity changed");
+      assertSubscriptions(identity, selection.events, this.support(identity));
       this.bounded("discord_bindings", 160);
       if (
         this.bindings(scope).filter((b) => this.bindingUsable(b, b.bindingId))
@@ -252,6 +270,14 @@ export class DiscordRouting {
             throw Error(
               "Use one binding per project and server; authorize channels together",
             );
+          if (selection.alias && old.alias === selection.alias)
+            throw Error("Bot alias already used in this server");
+          if (
+            old.events.nonMentionMessages &&
+            selection.events.nonMentionMessages &&
+            selection.channelIds.some((c) => old.channelIds.includes(c))
+          )
+            throw Error("Nonmention message route conflict");
           if (
             old.defaultMessages &&
             selection.defaultMessages &&
@@ -265,7 +291,7 @@ export class DiscordRouting {
         bindingId: randomUUID(),
         applicationId: identity.applicationId,
         credentialGeneration: identity.credentialGeneration,
-        selector: "p-" + scopeKey(scope).slice(0, 20),
+        selector: selection.alias ?? "p-" + scopeKey(scope).slice(0, 20),
         expiresAt: saved.installationExpiresAt,
         state: "active",
       });
@@ -327,6 +353,23 @@ export class DiscordRouting {
       throw Error("Active release required");
     return release!;
   }
+  knownMessageSelector(
+    identityId: string,
+    generation: number,
+    guildId: string,
+    channelId: string,
+    selector: string,
+  ) {
+    return this.allBindings().some(
+      (b) =>
+        b.identityId === identityId &&
+        b.credentialGeneration === generation &&
+        b.guildId === guildId &&
+        b.channelIds.includes(channelId) &&
+        b.selector === selector &&
+        this.bindingUsable(b, b.bindingId),
+    );
+  }
   resolveMessage(
     identityId: string,
     generation: number,
@@ -375,15 +418,46 @@ export class DiscordRouting {
         )
     )
       throw Error("Manifest differs from active release");
-    const root = "camel-" + scopeKey(scope).slice(0, 20),
+    const root = b.alias ?? "camel-" + scopeKey(scope).slice(0, 20),
       record: CommandRecord = {
         bindingId,
+        topLevel: this.identity(scope, b.identityId).kind === "byob",
         root,
         manifest: parsed,
         sourceHash,
-        digest: hash([b.applicationId, b.guildId, root, parsed, sourceHash]),
+        digest: hash([
+          b.applicationId,
+          b.guildId,
+          root,
+          parsed,
+          sourceHash,
+          ...(this.identity(scope, b.identityId).kind === "byob"
+            ? ["top-level"]
+            : []),
+        ]),
         phase: "planned",
       };
+    const topLevel = record.topLevel;
+    for (const other of this.allBindings()) {
+      if (
+        !topLevel ||
+        other.bindingId === bindingId ||
+        other.applicationId !== b.applicationId ||
+        other.guildId !== b.guildId ||
+        !this.bindingUsable(other, other.bindingId)
+      )
+        continue;
+      const plan = this.commandRecord(other.bindingId);
+      if (
+        plan?.topLevel &&
+        parsed.commands.some(
+          (c) =>
+            plan.manifest.commands.some((o) => o.name === c.name) ||
+            Object.hasOwn(plan.commandIds ?? {}, c.name),
+        )
+      )
+        throw Error("Top-level command namespace conflict");
+    }
     let old = this.commandRecord(bindingId);
     const occupied = this.db
       .prepare(
@@ -405,6 +479,7 @@ export class DiscordRouting {
       old = this.commandRecord(previous.bindingId);
     }
     record.commandId = old?.commandId;
+    record.commandIds = old?.commandIds;
     if (
       old?.bindingId === bindingId &&
       old.digest === record.digest &&
@@ -449,11 +524,13 @@ export class DiscordRouting {
     const r = z
       .object({
         bindingId: z.string().uuid(),
-        root: z.string().regex(/^camel-[a-f0-9]{20}$/),
+        root: z.union([BotAlias, z.string().regex(/^camel-[a-f0-9]{20}$/)]),
         manifest: CommandManifest,
         sourceHash: Hash,
         digest: Hash,
         commandId: Snowflake.optional(),
+        topLevel: z.boolean().optional(),
+        commandIds: z.record(Name, Snowflake).optional(),
         phase: z.enum(["planned", "ready", "uncertain"]),
       })
       .strict()
@@ -465,9 +542,16 @@ export class DiscordRouting {
       row.application !== b.applicationId ||
       row.guild !== b.guildId ||
       row.root !== r.root ||
-      r.root !== "camel-" + scopeKey(b).slice(0, 20) ||
+      r.root !== (b.alias ?? "camel-" + scopeKey(b).slice(0, 20)) ||
       r.digest !==
-        hash([b.applicationId, b.guildId, r.root, r.manifest, r.sourceHash])
+        hash([
+          b.applicationId,
+          b.guildId,
+          r.root,
+          r.manifest,
+          r.sourceHash,
+          ...(r.topLevel ? ["top-level"] : []),
+        ])
     )
       throw Error("Persisted command identity conflict");
     return r;
@@ -483,7 +567,9 @@ export class DiscordRouting {
       root: string;
       commands: Command[];
       previousCommandId?: string;
-    }) => Promise<{ commandId: string }>,
+      topLevel?: boolean;
+      previousCommandIds?: Record<string, string>;
+    }) => Promise<{ commandId?: string; commandIds?: Record<string, string> }>,
   ) {
     const b = this.binding(scope, bindingId),
       r = this.commandRecord(bindingId);
@@ -504,6 +590,8 @@ export class DiscordRouting {
         root: r.root,
         commands: r.manifest.commands,
         previousCommandId: r.commandId,
+        topLevel: r.topLevel,
+        previousCommandIds: r.commandIds,
       });
       this.guard(scope, bindingId);
       const current = this.commandRecord(bindingId);
@@ -513,13 +601,41 @@ export class DiscordRouting {
         this.release(scope) !== r.sourceHash
       )
         throw Error("Command registration changed");
-      r.commandId = Snowflake.parse(result.commandId);
+      if (r.topLevel) {
+        r.commandIds = {
+          ...r.commandIds,
+          ...z.record(Name, Snowflake).parse(result.commandIds),
+        };
+        if (r.manifest.commands.some((c) => !r.commandIds?.[c.name]))
+          throw Error("Missing owned command ID");
+      } else r.commandId = Snowflake.parse(result.commandId);
       r.phase = "ready";
       this.saveCommand(r);
       return r;
     } catch {
       throw Error("Command registration uncertain; reconcile owned command");
     }
+  }
+  recordTopLevelCommandId(
+    scope: ProjectScope,
+    bindingId: string,
+    digest: string,
+    name: string,
+    id: string,
+  ) {
+    const b = this.guard(scope, bindingId),
+      r = this.commandRecord(bindingId);
+    if (
+      !r ||
+      !r.topLevel ||
+      r.phase !== "uncertain" ||
+      r.digest !== digest ||
+      r.sourceHash !== this.release(b) ||
+      !r.manifest.commands.some((c) => c.name === name)
+    )
+      throw Error("Owned command receipt denied");
+    r.commandIds = { ...r.commandIds, [Name.parse(name)]: Snowflake.parse(id) };
+    this.saveCommand(r);
   }
   private saveCommand(r: CommandRecord) {
     this.db
@@ -544,12 +660,31 @@ export class DiscordRouting {
       !hasPermissions(input.memberPermissions, DiscordPermissions.useCommands)
     )
       throw Error("Command installation/member permissions denied");
-    const row = this.db
+    let row = this.db
       .prepare(
         "SELECT binding,json FROM discord_commands WHERE application=? AND guild=? AND root=?",
       )
       .get(input.applicationId, input.guildId, input.root) as
       { binding: string; json: string } | undefined;
+    if (row && this.commandRecord(row.binding)?.topLevel) row = undefined;
+    if (!row) {
+      const matches = (
+        this.db
+          .prepare(
+            "SELECT binding,json FROM discord_commands WHERE application=? AND guild=?",
+          )
+          .all(input.applicationId, input.guildId) as {
+          binding: string;
+          json: string;
+        }[]
+      ).filter((candidate) => {
+        const plan = this.commandRecord(candidate.binding);
+        return (
+          plan?.topLevel && plan.commandIds?.[input.root] === input.commandId
+        );
+      });
+      if (matches.length === 1) row = matches[0];
+    }
     if (!row) throw Error("Command route unavailable");
     const r = this.commandRecord(row.binding)!,
       raw = this.allBindings().find((b) => b.bindingId === row.binding);
@@ -559,7 +694,10 @@ export class DiscordRouting {
     if (
       !command ||
       r.phase !== "ready" ||
-      r.commandId !== input.commandId ||
+      (r.topLevel
+        ? r.commandIds?.[input.command] !== input.commandId ||
+          input.root !== input.command
+        : r.commandId !== input.commandId) ||
       b.identityId !== input.identityId ||
       b.credentialGeneration !== input.credentialGeneration ||
       !b.channelIds.includes(input.channelId) ||
@@ -577,6 +715,114 @@ export class DiscordRouting {
       releaseHash: r.sourceHash,
     };
   }
+  private support(identity: RoutingIdentity) {
+    return this.authority.eventSupport?.(identity) ?? unavailableEventSupport;
+  }
+  eventCapabilities(scope: ProjectScope & { identityId: string }) {
+    try {
+      const identity = this.identity(scope, scope.identityId);
+      return eventCapabilityStatus(identity, this.support(identity));
+    } catch {
+      return unavailableEventCapabilityView;
+    }
+  }
+  resolveSubscribed(
+    identityId: string,
+    generation: number,
+    kind: keyof EventSubscriptions,
+    guildId?: string,
+    channelId?: string,
+  ) {
+    const candidates = this.allBindings()
+      .filter(
+        (b) =>
+          b.identityId === identityId &&
+          b.credentialGeneration === generation &&
+          b.events[kind] &&
+          (!guildId || b.guildId === guildId) &&
+          (!channelId || b.channelIds.includes(channelId)),
+      )
+      .filter(
+        (b) =>
+          this.bindingUsable(b, b.bindingId) &&
+          this.eventCapabilities(b)[kind].available,
+      );
+    // Only member joins fan out. Messages, DMs and reactions never guess a tenant.
+    if (kind !== "memberJoins" && candidates.length !== 1)
+      throw Error("Subscribed event route ambiguous or unavailable");
+    return candidates.map((binding) => ({
+      binding,
+      releaseHash: this.release(binding),
+    }));
+  }
+  createButtons(
+    scope: ProjectScope,
+    event: CapabilityEvent,
+    buttons: { key: string; label: string }[],
+  ) {
+    const b = this.assertEvent(scope, event);
+    const binding = this.binding(scope, b.bindingId);
+    if (!binding.events.buttons || event.kind === "discord.dm")
+      throw Error("Buttons unavailable");
+    this.db
+      .prepare(
+        "DELETE FROM discord_components WHERE json_extract(json,'$.expiresAt')<=?",
+      )
+      .run(this.now());
+    const count = Number(
+      this.db.prepare("SELECT count(*) n FROM discord_components").get()!.n,
+    );
+    if (count + buttons.length > 10000) throw Error("Button receipt quota");
+    return buttons.map((button) => {
+      const id = "camel:" + randomUUID();
+      this.db.prepare("INSERT INTO discord_components VALUES(?,?)").run(
+        id,
+        JSON.stringify({
+          ...scope,
+          bindingId: event.bindingId,
+          releaseHash: event.releaseHash,
+          authorId: event.authorId,
+          channelId: event.channelId,
+          guildId: event.guildId,
+          button: Name.parse(button.key),
+          expiresAt: this.now() + 15 * 60000,
+        }),
+      );
+      return { customId: id, label: button.label };
+    });
+  }
+  resolveButton(
+    identityId: string,
+    generation: number,
+    guildId: string,
+    channelId: string,
+    authorId: string,
+    componentId: string,
+  ) {
+    const row = this.db
+      .prepare("SELECT json FROM discord_components WHERE id=?")
+      .get(componentId) as { json: string } | undefined;
+    if (!row) throw Error("Button unavailable");
+    const c = JSON.parse(row.json),
+      b = this.guard(c, c.bindingId, c.releaseHash);
+    if (
+      c.expiresAt <= this.now() ||
+      c.authorId !== authorId ||
+      c.channelId !== channelId ||
+      c.guildId !== guildId ||
+      b.identityId !== identityId ||
+      b.credentialGeneration !== generation ||
+      b.guildId !== guildId ||
+      !b.channelIds.includes(channelId) ||
+      !b.events.buttons
+    )
+      throw Error("Button capability denied");
+    return {
+      binding: b,
+      releaseHash: c.releaseHash as string,
+      button: Name.parse(c.button),
+    };
+  }
   guard(scope: ProjectScope, bindingId: string, releaseHash?: string) {
     const b = this.binding(scope, bindingId);
     if (releaseHash !== undefined && this.release(scope) !== releaseHash)
@@ -591,9 +837,41 @@ export class DiscordRouting {
       event.applicationId !== b.applicationId ||
       event.credentialGeneration !== b.credentialGeneration ||
       event.guildId !== b.guildId ||
-      !b.channelIds.includes(event.channelId)
+      (event.kind !== "discord.dm" && !b.channelIds.includes(event.channelId))
     )
       throw Error("Event binding denied");
+    const subscriptions = b.events;
+    const kind =
+      event.kind === "discord.button"
+        ? "buttons"
+        : event.kind === "discord.member-join"
+          ? "memberJoins"
+          : event.kind === "discord.dm"
+            ? "directMessages"
+            : event.kind === "discord.reaction"
+              ? "reactions"
+              : event.kind === "discord.message" && !event.mentioned
+                ? "nonMentionMessages"
+                : undefined;
+    if (kind) {
+      if (!subscriptions[kind] || !this.eventCapabilities(b)[kind].available)
+        throw Error("Event subscription/capability denied");
+    }
+    if (event.kind === "discord.button") {
+      const component = this.resolveButton(
+        event.identityId,
+        event.credentialGeneration,
+        event.guildId,
+        event.channelId,
+        event.authorId,
+        event.componentId,
+      );
+      if (
+        component.binding.bindingId !== b.bindingId ||
+        component.button !== event.button
+      )
+        throw Error("Button binding denied");
+    }
     if (event.kind === "discord.command") {
       const r = this.commandRecord(b.bindingId),
         c = r?.manifest.commands.find((c) => c.name === event.command);
@@ -609,7 +887,7 @@ export class DiscordRouting {
       ? this.commandRecord(event.bindingId)!.manifest.commands.find(
           (c) => c.name === event.command,
         )!.ephemeral
-      : false;
+      : event.kind === "discord.button";
   }
   async checkDelivery(
     scope: ProjectScope,
@@ -617,6 +895,7 @@ export class DiscordRouting {
     embeds: boolean,
   ) {
     this.assertEvent(scope, event);
+    if (event.kind === "discord.dm") return;
     const identity = this.identity(scope, event.identityId),
       permissions = await this.authority.channelPermissions(
         identity,

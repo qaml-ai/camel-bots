@@ -37,7 +37,7 @@ export function routingIdentity(identity: DiscordIdentity): RoutingIdentity {
     credentialGeneration: identity.credentialGeneration,
   });
 }
-const Name = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/);
+export const Name = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/);
 const PermissionBits = z
   .string()
   .regex(/^\d{1,20}$/)
@@ -115,7 +115,7 @@ export function commandArguments(command: Command, input: unknown) {
 }
 const Envelope = {
   version: z.literal(2),
-  id: Snowflake,
+  id: z.union([Snowflake, z.string().regex(/^e-[a-f0-9]{64}$/)]),
   identityId: z.string().uuid(),
   applicationId: Snowflake,
   credentialGeneration: z.number().int().positive(),
@@ -134,7 +134,7 @@ export const MessageEvent = z
       .string()
       .max(4000)
       .refine((text) => !credentialLike(text), "Credential-like data rejected"),
-    mentioned: z.literal(true),
+    mentioned: z.boolean(),
   })
   .strict();
 export const CommandEvent = z
@@ -146,10 +146,70 @@ export const CommandEvent = z
     mentioned: z.literal(false).optional(),
   })
   .strict();
-// Components/modals and arbitrary Gateway events are intentionally not admitted.
+// New events are narrow projections; raw Gateway objects/tokens never cross here.
+export const EventSubscriptions = z
+  .object({
+    buttons: z.boolean().default(false),
+    memberJoins: z.boolean().default(false),
+    directMessages: z.boolean().default(false),
+    reactions: z.boolean().default(false),
+    nonMentionMessages: z.boolean().default(false),
+  })
+  .strict();
+export type EventSubscriptions = z.infer<typeof EventSubscriptions>;
+export const BotAlias = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{1,23}$/)
+  .refine(
+    (v) => !/^(?:camel|everyone|here|p-[a-f0-9]{20})$/.test(v),
+    "Reserved alias",
+  );
+export const ButtonEvent = z
+  .object({
+    ...Envelope,
+    kind: z.literal("discord.button"),
+    componentId: z.string().regex(/^camel:[a-f0-9-]{36}$/),
+    button: Name,
+    mentioned: z.literal(false).optional(),
+  })
+  .strict();
+export const MemberJoinEvent = z
+  .object({
+    ...Envelope,
+    kind: z.literal("discord.member-join"),
+    joinedAt: z.number().int().nonnegative(),
+    mentioned: z.literal(false).optional(),
+  })
+  .strict();
+export const DirectMessageEvent = z
+  .object({
+    ...Envelope,
+    kind: z.literal("discord.dm"),
+    text: MessageEvent.shape.text,
+    mentioned: z.literal(false).optional(),
+  })
+  .strict();
+export const ReactionEvent = z
+  .object({
+    ...Envelope,
+    kind: z.literal("discord.reaction"),
+    messageId: Snowflake,
+    emoji: z
+      .string()
+      .min(1)
+      .max(100)
+      .refine((v) => !credentialLike(v)),
+    operation: z.literal("add"),
+    mentioned: z.literal(false).optional(),
+  })
+  .strict();
 export const CapabilityEvent = z.discriminatedUnion("kind", [
   MessageEvent,
   CommandEvent,
+  ButtonEvent,
+  MemberJoinEvent,
+  DirectMessageEvent,
+  ReactionEvent,
 ]);
 export type CapabilityEvent = z.infer<typeof CapabilityEvent>;
 export const Embed = z
@@ -176,13 +236,23 @@ export const Embed = z
     (e) => !!(e.title || e.description || e.fields?.length),
     "Empty embed",
   );
+export const ResponseButton = z
+  .object({ key: Name, label: z.string().min(1).max(80) })
+  .strict();
 export const ResponsePayload = z
   .object({
     text: z.string().min(1).max(1900).optional(),
     embeds: z.array(Embed).min(1).max(2).optional(),
+    buttons: z.array(ResponseButton).min(1).max(5).optional(),
   })
   .strict()
   .refine((p) => !!(p.text || p.embeds?.length), "Empty response")
+  .refine(
+    (p) =>
+      !p.buttons ||
+      new Set(p.buttons.map((b) => b.key)).size === p.buttons.length,
+    "Duplicate button key",
+  )
   .refine(
     (p) => new TextEncoder().encode(JSON.stringify(p)).length <= 6000,
     "Response exceeds bound",

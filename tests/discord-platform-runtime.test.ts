@@ -640,7 +640,7 @@ test("actual SDK Gateway and restricted Unix RPC reach native Worker; restart re
       method: "commands.plan",
       scope: f.scope,
       payload: binding,
-    })) as { digest: string; root: string };
+    })) as { digest: string; root: string; topLevel?: boolean };
     await assert.rejects(
       f.endpoint.call({
         method: "commands.register",
@@ -680,7 +680,13 @@ test("actual SDK Gateway and restricted Unix RPC reach native Worker; restart re
       (f.sdk.clients[1].sends[0] as { content: string }).content,
       "2",
     );
-    f.sdk.command(1, plan.root);
+    f.sdk.command(
+      1,
+      plan.topLevel ? "count" : plan.root,
+      undefined,
+      undefined,
+      plan.topLevel,
+    );
     await until(() => f.sdk.clients[1].edits.length === 1);
     assert.equal(f.sdk.clients[1].defers.length, 1);
     assert.equal(

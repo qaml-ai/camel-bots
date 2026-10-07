@@ -29,6 +29,8 @@ const credentialPattern =
 const regExpExec = RegExp.prototype.exec;
 const credentialLike = (value) =>
   apply(regExpExec, credentialPattern, [value]) !== null;
+const buttonPattern = /^[a-z][a-z0-9_-]{0,31}$/;
+const buttonKey = (value) => apply(regExpExec, buttonPattern, [value]) !== null;
 const promiseThen = Promise.prototype.then;
 const tick = Promise.resolve();
 const Encoder = TextEncoder;
@@ -65,6 +67,7 @@ export const safe = freeze({
   clone,
   reserved,
   credentialLike,
+  buttonKey,
   promiseThen,
   tick,
   encode,
