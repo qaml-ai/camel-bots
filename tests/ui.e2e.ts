@@ -145,6 +145,10 @@ test(
     const browser = await chromium.launch({ headless: true }),
       page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }),
       errors: string[] = [];
+    let codingRequests = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.endsWith("/chat")) codingRequests++;
+    });
     page.on("pageerror", (e) => errors.push(e.message));
     try {
       await page.goto(origin);
@@ -167,6 +171,13 @@ test(
       await expect(
         page.getByRole("button", { name: "Save source" }),
       ).toBeDisabled();
+      await page.getByLabel("Describe your bot").fill("deploy");
+      await page.getByRole("button", { name: "Send message" }).click();
+      await expect(
+        page.getByText(/Run passing tests on the current source/),
+      ).toBeVisible();
+      assert.equal(instance.store.list("local-owner")[0].versions.length, 0);
+      assert.equal(codingRequests, 0);
       await page
         .getByRole("button", { name: "Playground", exact: true })
         .click();
@@ -181,12 +192,15 @@ test(
         page.getByText("Keeps state across process restarts"),
       ).toBeVisible();
       await expect(page.locator(".checks .fail")).toHaveCount(0);
-      await page.getByRole("button", { name: "Releases", exact: true }).click();
-      await page
-        .getByRole("button", { name: "Publish simulated release" })
-        .click();
+      await page.getByLabel("Describe your bot").fill("deploy please");
+      await page.getByRole("button", { name: "Send message" }).click();
       await expect(page.getByText("Version 1", { exact: true })).toBeVisible();
       await expect(page.locator(".hosting-card strong")).toHaveText("Running");
+      assert.equal(
+        codingRequests,
+        0,
+        "deploy uses Publish rather than a paid coding request",
+      );
       const bot = instance.store.list("local-owner")[0],
         release = bot.versions[0].sourceRelease!;
       assert(release?.packageHash);

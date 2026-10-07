@@ -5,6 +5,7 @@ import { testFiles } from "./sandbox.ts";
 import { type Store } from "./store.ts";
 import { type Builder } from "./builder.ts";
 import { type Hosting } from "./hosting.ts";
+import { isPublishRequest } from "./builder-intent.ts";
 import type { SourceWorkspace } from "./source-workspace.ts";
 import type { LaunchApproval } from "../scripts/launch-config.ts";
 export class BotService {
@@ -94,6 +95,13 @@ export class BotService {
   }
   async chat(bot: Bot, text: string, key: string) {
     this.store.assertActive(bot);
+    if (isPublishRequest(text))
+      throw Object.assign(
+        Error(
+          "Use Publish to activate the tested release. MCP clients must call camel_publish_bot with deployment confirmation; a coding request does not grant deployment authority.",
+        ),
+        { statusCode: 400 },
+      );
     if (this.launch) {
       if (!this.source)
         throw Error(

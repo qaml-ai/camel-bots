@@ -7,6 +7,7 @@ import {
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type { Bot } from "../server/domain";
+import { isPublishRequest } from "../server/builder-intent.ts";
 import "./style.css";
 import {
   DiscordConnections,
@@ -279,6 +280,15 @@ function App() {
   }
   async function send(value = text) {
     if (!value.trim()) return;
+    if (isPublishRequest(value)) {
+      await run("Publishing", async () => {
+        await action("publish");
+        setText("");
+        setTab("releases");
+        setNotice("Published the tested release through the platform.");
+      });
+      return;
+    }
     await run("Building", async () => {
       await action("chat", { text: value });
       setText("");

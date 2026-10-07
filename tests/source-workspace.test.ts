@@ -540,6 +540,14 @@ test("main builder has one file authority: inline callbacks disable builtins; wo
     ]);
     assert.match(config!.instructions!, /platform manages Discord tokens/);
     assert.match(config!.instructions!, /private unmounted export fork/);
+    assert.match(
+      config!.instructions!,
+      /Source import is packaging, not activation/,
+    );
+    assert.match(
+      config!.instructions!,
+      /Mention replies do not require slash-command registration/,
+    );
     const forks = store.db
       .prepare("SELECT json FROM source_exports WHERE bot=?")
       .all(bot.id) as { json: string }[];

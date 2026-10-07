@@ -75,6 +75,65 @@ async function fixture() {
 function textResult(response: { json: () => any }) {
   return response.json().result;
 }
+test("a coding-only MCP grant and chat deploy request cannot activate a release or spend model budget", async () => {
+  const f = await fixture();
+  try {
+    const bot = f.store.create("local-owner", "Existing synthetic bot");
+    const g = await f.grant(["read", "build"]);
+    let deploys = 0;
+    f.service.hosting.deploy = async () => {
+      deploys++;
+      throw Error("Unexpected activation");
+    };
+    const result = textResult(
+      await f.rpc(g.token, "tools/call", {
+        name: "camel_build_bot",
+        arguments: {
+          projectId: bot.id,
+          operationId: randomUUID(),
+          text: "deploy please",
+          acknowledgeModelCost: true,
+        },
+      }),
+    );
+    assert.equal(result.isError, true);
+    assert.match(JSON.stringify(result.content), /camel_publish_bot/);
+    const denied = await f.rpc(g.token, "tools/call", {
+      name: "camel_publish_bot",
+      arguments: {
+        projectId: bot.id,
+        operationId: randomUUID(),
+        confirmDeployment: true,
+      },
+    });
+    assert(
+      denied.json().error,
+      "a deploy tool is not exposed to a coding-only grant",
+    );
+    const rest = await f.post(
+      `/api/bots/${bot.id}/chat`,
+      { text: "deploy" },
+      { "idempotency-key": randomUUID() },
+    );
+    assert.equal(rest.statusCode, 400);
+    assert.equal(deploys, 0);
+    for (const table of ["budgets", "model_reservations"])
+      assert.equal(
+        (
+          f.store.db.prepare(`SELECT count(*) n FROM ${table}`).get() as {
+            n: number;
+          }
+        ).n,
+        0,
+      );
+    const current = f.store.get(bot.id, bot.owner);
+    assert.equal(current.messages.length, 0);
+    assert.equal(current.versions.length, 0);
+    assert.equal(current.deployment, undefined);
+  } finally {
+    await f.close();
+  }
+});
 test("official MCP client initializes, discovers scoped tools and executes against the actual HTTP transport", async () => {
   const f = await fixture(),
     g = await f.grant(["read", "write"]);

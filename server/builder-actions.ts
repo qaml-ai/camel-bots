@@ -98,7 +98,7 @@ export const builderTools = [
   ),
   definition(
     "camel_build_bot",
-    "Describe a bot change to the coding agent. This may spend model budget; requires acknowledgement. Platform owns Discord connections and credentials. Reuse operationId on retry.",
+    "Describe a bot change to the coding agent. This may spend model budget; requires acknowledgement. To deploy use camel_publish_bot with deployment confirmation. A coding request cannot deploy. Platform owns Discord connections and credentials. Reuse operationId on retry.",
     "build",
     actionInputs.chat
       .extend({ ...operation, acknowledgeModelCost: z.literal(true) })
