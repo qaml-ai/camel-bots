@@ -1,0 +1,63 @@
+--- a/server/app.ts
++++ b/server/app.ts
+@@ -29,6 +29,7 @@
+ import { BotService } from "./service.ts";
+ import { BuilderActions } from "./builder-actions.ts";
+ import { registerBuilderMcp } from "./builder-mcp.ts";
++import { registerChatGptPlugin, type ChatGptPluginOptions } from "./chatgpt-mcp.ts";
+ import { configureSource } from "./source-config.ts";
+ import type { SourceRuntime } from "./source-workspace.ts";
+ import { configuredDiscordProvider } from "./auth-discord.ts";
+@@ -61,6 +62,7 @@
+     hosting?: Hosting;
+     sourceRuntime?: SourceRuntime;
+     publicOrigin?: string;
++    chatgptPlugin?: ChatGptPluginOptions;
+     identityProvider?: IdentityProvider;
+     publicAccess?: boolean;
+     launchApproval?: LaunchApproval;
+@@ -300,6 +302,18 @@
+       sessionId: cookieValue(req, sessionCookie)!,
+     }),
+   });
++  const chatgptLinks = options.chatgptPlugin
++    ? registerChatGptPlugin(app, {
++        ...options.chatgptPlugin,
++        store,
++        actions,
++        origin,
++        authorize: (req, mutation) => ({
++          ...session(req, mutation),
++          sessionId: cookieValue(req, sessionCookie)!,
++        }),
++      })
++    : undefined;
+   discordPlatform.register(app, { origin, fixture, authorize: session });
+   const discordDirectory =
+     options.discordRemote?.endpoint && guildAuthorizationProvider
+@@ -878,6 +892,7 @@
+     store,
+     service,
+     actions,
++    chatgptLinks,
+     discordPlatform,
+     reconcileDeletions: reconcileDeleted,
+   };
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -1,4 +1,5 @@
+ import { createApp } from "./app.ts";
++import { configuredChatGptPlugin } from "./chatgpt-config.ts";
+ import {
+   readDiscordPlatformApproval,
+   RestrictedDiscordPlatformClient,
+@@ -47,7 +48,8 @@
+       ),
+     }
+   : undefined;
+-const { app, service, store } = await createApp({ discordRemote });
++const chatgptPlugin = await configuredChatGptPlugin(process.env.PUBLIC_ORIGIN || "");
++const { app, service, store } = await createApp({ discordRemote, chatgptPlugin });
+ // Trusted, temporary operator recovery setting; never accepted from HTTP input.
+ // Existing service credentials are used through their normal startup path.
+ if (process.env.SOURCE_RECOVERY_PROJECT) {
