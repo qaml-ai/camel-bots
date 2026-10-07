@@ -17,6 +17,7 @@
     "@aws-sdk/client-ssm": "3.1146.0",
     "@camelai/run": "0.15.0",
     "@fastify/static": "10.1.5",
+    "@modelcontextprotocol/sdk": "1.32.1",
     "@smithy/credential-provider-imds": "4.5.2",
     "discord.js": "14.27.0",
     "esbuild": "0.28.2",

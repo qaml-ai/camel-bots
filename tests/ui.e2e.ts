@@ -1,3 +1,5 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
@@ -433,6 +435,254 @@ test(
       await browser.close();
       await instance.app.close();
       scratch.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "browser WebMCP API fixture: shared server validation, visible UI updates, manual grant lifecycle and logout cleanup",
+  {
+    skip:
+      process.platform === "linux" && process.env.RUN_BROWSER_TESTS !== "true",
+  },
+  async () => {
+    const portProbe = createServer();
+    await new Promise<void>((resolve) =>
+      portProbe.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (portProbe.address() as { port: number }).port;
+    await new Promise<void>((resolve) => portProbe.close(() => resolve()));
+    const origin = `http://127.0.0.1:${port}`,
+      root = mkdtempSync(join(tmpdir(), "builder-tools-browser-"));
+    const instance = await createApp({
+      fixture: true,
+      dataPath: join(root, "control.sqlite"),
+      publicOrigin: origin,
+    });
+    await instance.app.listen({ host: "127.0.0.1", port });
+    const browser = await chromium.launch({
+        headless: true,
+        args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
+      }),
+      page = await browser.newPage();
+    // Exercise app registration and HTTP behavior, not claim native engine support.
+    await page.addInitScript(`
+      const tools=new Map(),saved=new Map();
+      const registerTool=async (tool,{signal})=>{tools.set(tool.name,tool);saved.set(tool.name,tool);signal.addEventListener("abort",()=>tools.delete(tool.name),{once:true});};
+      const nativeContext=document.modelContext;
+      if(nativeContext) Object.defineProperty(nativeContext,"registerTool",{value:registerTool,configurable:true});
+      else Object.defineProperty(document,"modelContext",{configurable:true,value:{registerTool}});
+      window.builderToolFixture={tools,saved};
+    `);
+    try {
+      await page.goto(origin);
+      assert.equal(
+        await page.evaluate(
+          () => (window as any).builderToolFixture.tools.size,
+        ),
+        0,
+      );
+      await page.getByRole("button", { name: "Open workspace" }).click();
+      await page.waitForFunction(
+        () => (window as any).builderToolFixture.tools.size === 14,
+      );
+      const created = await page.evaluate(async () => {
+        const tool = (window as any).builderToolFixture.tools.get(
+          "camel_create_bot",
+        );
+        return JSON.parse(
+          await tool.execute({
+            name: "Agent draft",
+            operationId: crypto.randomUUID(),
+          }),
+        );
+      });
+      const id = created.id;
+      assert(id);
+      await expect(page.locator("header")).toContainText("Agent draft");
+      const foreign = instance.store.create("other-owner", "Never exposed");
+      const denied = await page.evaluate(async (projectId) => {
+        try {
+          await (window as any).builderToolFixture.tools
+            .get("camel_get_bot")
+            .execute({ projectId });
+          return "unexpected";
+        } catch (error) {
+          return (error as Error).message;
+        }
+      }, foreign.id);
+      assert.match(denied, /not found/i);
+      assert.equal(
+        await page.evaluate(
+          () =>
+            (window as any).builderToolFixture.tools.get("camel_publish_bot")
+              .annotations.consequentialHint,
+        ),
+        true,
+      );
+      await page
+        .getByRole("button", { name: "Agent access", exact: true })
+        .click();
+      await expect(
+        page.getByRole("dialog", { name: "Agent access" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Create one-hour access" }),
+      ).toBeDisabled();
+      await page.getByLabel("I authorize this client").check();
+      await page
+        .getByRole("button", { name: "Create one-hour access" })
+        .click();
+      const grantRows = instance.store.db
+        .prepare("SELECT id,hash FROM builder_mcp_grants")
+        .all();
+      assert.equal(grantRows.length, 1);
+      await expect(
+        page.getByRole("button", { name: "Copy access token" }),
+      ).toBeVisible();
+      const syntheticToken = await page
+        .locator('[role="dialog"] input[type="password"]')
+        .inputValue();
+      const mcpClient = new Client({
+        name: "local-browser-fixture",
+        version: "1.0.0",
+      });
+      try {
+        await mcpClient.connect(
+          new StreamableHTTPClientTransport(new URL(origin + "/mcp"), {
+            requestInit: {
+              headers: { Authorization: "Bearer " + syntheticToken },
+            },
+          }),
+        );
+        assert.equal((await mcpClient.listTools()).tools.length, 4);
+        const result = await mcpClient.callTool({
+          name: "camel_list_bots",
+          arguments: {},
+        });
+        assert.equal(
+          (result.structuredContent as { result: { id: string }[] }).result[0]
+            .id,
+          id,
+        );
+      } finally {
+        await mcpClient.close();
+      }
+      await page.getByRole("button", { name: "Revoke My MCP client" }).click();
+      assert.equal(
+        instance.store.db
+          .prepare("SELECT count(*) n FROM builder_mcp_grants")
+          .get()!.n,
+        0,
+      );
+      await expect(
+        page.getByRole("button", { name: "Copy access token" }),
+      ).toHaveCount(0);
+      await page.getByRole("button", { name: "Close agent access" }).click();
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await page.waitForFunction(
+        () => (window as any).builderToolFixture.tools.size === 0,
+      );
+      const stale = await page.evaluate(async () => {
+        try {
+          await (window as any).builderToolFixture.saved
+            .get("camel_get_bot")
+            .execute({ projectId: crypto.randomUUID() });
+          return "unexpected";
+        } catch (error) {
+          return (error as Error).message;
+        }
+      });
+      assert.match(stale, /session changed/);
+      // Ordinary browsers receive no injected WebMCP API and remain fully usable.
+      const ordinary = await browser.newPage();
+      await ordinary.goto(origin);
+      await ordinary.getByRole("button", { name: "Open workspace" }).click();
+      await expect(
+        ordinary.getByRole("button", { name: "Agent access", exact: true }),
+      ).toBeVisible();
+      await ordinary.close();
+    } finally {
+      await browser.close();
+      await instance.app.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "native browser WebMCP discovery and unregister when the installed engine exposes the current document API",
+  {
+    skip:
+      process.platform === "linux" && process.env.RUN_BROWSER_TESTS !== "true",
+  },
+  async (t) => {
+    const portProbe = createServer();
+    await new Promise<void>((resolve) =>
+      portProbe.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (portProbe.address() as { port: number }).port;
+    await new Promise<void>((resolve) => portProbe.close(() => resolve()));
+    const origin = `http://127.0.0.1:${port}`,
+      root = mkdtempSync(join(tmpdir(), "builder-tools-native-"));
+    const instance = await createApp({
+      fixture: true,
+      dataPath: join(root, "control.sqlite"),
+      publicOrigin: origin,
+    });
+    await instance.app.listen({ host: "127.0.0.1", port });
+    const browser = await chromium.launch({
+        headless: true,
+        args: [
+          "--enable-features=WebMCP,WebMCPTesting",
+          "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+        ],
+      }),
+      page = await browser.newPage();
+    try {
+      await page.goto(origin);
+      const supported = await page.evaluate(
+        () => typeof (document as any).modelContext?.getTools === "function",
+      );
+      if (!supported) {
+        t.skip(
+          "Installed Chromium lacks the current native document.modelContext API; API-fixture browser test covers app wiring",
+        );
+        return;
+      }
+      await page.getByRole("button", { name: "Open workspace" }).click();
+      await page.waitForFunction(
+        async () =>
+          (await (document as any).modelContext.getTools()).filter(
+            (tool: any) => tool.name.startsWith("camel_"),
+          ).length === 14,
+      );
+      await expect
+        .poll(async () =>
+          page.evaluate(async () => {
+            const context = (document as any).modelContext,
+              tools = await context.getTools(),
+              target = tools.find(
+                (tool: any) => tool.name === "camel_list_bots",
+              );
+            if (!target) return null;
+            // Chrome 153 still requires stringified arguments; newer engines accept
+            // an object. Registration/execution callbacks use native APIs directly.
+            return context.executeTool(target, "{}");
+          }),
+        )
+        .toBe("[]");
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await page.waitForFunction(
+        async () =>
+          !(await (document as any).modelContext.getTools()).some((tool: any) =>
+            tool.name.startsWith("camel_"),
+          ),
+      );
+    } finally {
+      await browser.close();
+      await instance.app.close();
       rmSync(root, { recursive: true, force: true });
     }
   },

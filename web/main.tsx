@@ -1,3 +1,5 @@
+import { McpAccess } from "./McpAccess.tsx";
+import { nativeModelContext, registerBuilderWebMcp } from "./builder-webmcp.ts";
 import {
   DiscordChannelPicker,
   type DiscordChannelChoice,
@@ -23,6 +25,9 @@ type Session = {
 };
 function App() {
   const deletedIds = useRef(new Set<string>());
+  const [agentAccess, setAgentAccess] = useState(false);
+  const activeSession = useRef<string | null>(null);
+
   const [session, setSession] = useState<Session | null>(null),
     [auth, setAuth] = useState<{
       mode: string;
@@ -57,6 +62,95 @@ function App() {
       { id: string; name: string; status: string }[]
     >([]),
     [notice, setNotice] = useState("");
+  activeSession.current = session?.csrf || null;
+  useEffect(() => {
+    if (!session) return;
+    const context = nativeModelContext();
+    if (!context) return;
+    const csrf = session.csrf,
+      controller = new AbortController();
+    let registration: ReturnType<typeof registerBuilderWebMcp> | undefined;
+    let closed = false;
+    void fetch("/api/builder/tools", { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw Error("Sign in to use browser tools");
+        return response.json();
+      })
+      .then(({ tools }) => {
+        if (closed) return;
+        registration = registerBuilderWebMcp({
+          context,
+          tools,
+          call: async (tool, input, signal) => {
+            if (activeSession.current !== csrf)
+              throw Error("Builder session changed");
+            const response = await fetch(
+              "/api/builder/tools/" + encodeURIComponent(tool),
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "X-CSRF-Token": csrf,
+                },
+                body: JSON.stringify(input),
+                signal,
+              },
+            );
+            const result = await response.json();
+            if (!response.ok)
+              throw Error(result.error || "Builder tool failed");
+            return result;
+          },
+          onActivity: (name) =>
+            setNotice(
+              "Agent is using " +
+                name.replace(/^camel_/, "").replaceAll("_", " "),
+            ),
+          onError: setError,
+          onResult: async (result) => {
+            await fetch("/api/bots", { signal: controller.signal })
+              .then((response) => {
+                if (!response.ok) throw Error("Session changed");
+                return response.json();
+              })
+              .then((list) => {
+                if (closed || activeSession.current !== csrf) return;
+                setBots(
+                  list.filter((item: Bot) => !deletedIds.current.has(item.id)),
+                );
+                const target =
+                  result && typeof result === "object" && "id" in result
+                    ? String(result.id)
+                    : undefined;
+                setBot(
+                  (current) =>
+                    list.find(
+                      (item: Bot) => item.id === (target || current?.id),
+                    ) || null,
+                );
+                if (result && typeof result === "object" && "actions" in result)
+                  setPreview(result);
+                if (
+                  result &&
+                  typeof result === "object" &&
+                  "logs" in result &&
+                  Array.isArray(result.logs)
+                )
+                  setLogs(result.logs);
+
+                setNotice("Agent action completed. Your bots are up to date.");
+              })
+              .catch(() => {});
+          },
+        });
+      })
+      .catch(() => {});
+    return () => {
+      closed = true;
+      controller.abort();
+      registration?.dispose();
+    };
+  }, [session?.csrf]);
   async function api(path: string, body?: unknown, key?: string) {
     const r = await fetch("/api/" + path, {
       method: body === undefined ? "GET" : "POST",
@@ -259,6 +353,9 @@ function App() {
     );
   return (
     <div className="shell">
+      {agentAccess && (
+        <McpAccess api={api} onClose={() => setAgentAccess(false)} />
+      )}
       <aside>
         <div className="brand">
           <span>c</span> camel bots
@@ -313,6 +410,8 @@ function App() {
             onClick={() =>
               void run("Signing out", async () => {
                 await api("logout", {});
+                activeSession.current = null;
+                setAgentAccess(false);
                 setSession(null);
                 setBot(null);
               })
@@ -338,6 +437,9 @@ function App() {
           ))}
         </div>
         <header>
+          <button className="secondary" onClick={() => setAgentAccess(true)}>
+            Agent access
+          </button>
           <div>
             Workspace <span>/</span> {bot?.name || "Create a bot"}
           </div>

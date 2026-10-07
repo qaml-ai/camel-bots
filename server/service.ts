@@ -15,17 +15,35 @@ export class BotService {
     public hosting: Hosting,
     public source?: SourceWorkspace,
     private launch?: LaunchApproval,
-  ) {}
+  ) {
+    store.db.exec(
+      "CREATE TABLE IF NOT EXISTS operation_inputs(bot TEXT NOT NULL,id TEXT NOT NULL,fingerprint TEXT NOT NULL,PRIMARY KEY(bot,id))",
+    );
+  }
   async operation(
     owner: string,
     id: string,
     key: string,
     action: (bot: Bot) => Promise<unknown>,
+    fingerprint?: string,
   ) {
     const bot = this.store.get(id, owner);
     const cached = this.store.db
       .prepare("SELECT result FROM operations WHERE bot=? AND id=?")
       .get(id, key) as { result: string } | undefined;
+    const prior = this.store.db
+      .prepare("SELECT fingerprint FROM operation_inputs WHERE bot=? AND id=?")
+      .get(id, key) as { fingerprint: string } | undefined;
+    if (
+      fingerprint &&
+      ((prior && prior.fingerprint !== fingerprint) || (cached && !prior))
+    )
+      throw Object.assign(
+        Error(
+          "Operation ID already used for different or legacy input; use a new ID",
+        ),
+        { statusCode: 409 },
+      );
     if (cached) return JSON.parse(cached.result);
     if (this.busy.has(id))
       throw Object.assign(
@@ -46,6 +64,22 @@ export class BotService {
       ) >= 10000
     )
       throw new Error("Operation quota reached");
+    if (
+      fingerprint &&
+      !prior &&
+      Number(
+        (
+          this.store.db
+            .prepare("SELECT count(*) n FROM operation_inputs WHERE bot=?")
+            .get(id) as { n: number }
+        ).n,
+      ) >= 10000
+    )
+      throw Error("Operation input quota reached");
+    if (fingerprint && !prior)
+      this.store.db
+        .prepare("INSERT INTO operation_inputs VALUES(?,?,?)")
+        .run(id, key, fingerprint);
     this.busy.add(id);
     try {
       const result = await action(bot);

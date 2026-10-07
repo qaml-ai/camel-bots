@@ -27,7 +27,8 @@ import {
 import { Builder } from "./builder.ts";
 import { HostingProvider, type Hosting } from "./hosting.ts";
 import { BotService } from "./service.ts";
-import { Event, validateFiles } from "./domain.ts";
+import { BuilderActions } from "./builder-actions.ts";
+import { registerBuilderMcp } from "./builder-mcp.ts";
 import { configureSource } from "./source-config.ts";
 import type { SourceRuntime } from "./source-workspace.ts";
 import { configuredDiscordProvider } from "./auth-discord.ts";
@@ -196,6 +197,7 @@ export async function createApp(
     source,
   );
   const service = new BotService(store, builder, hosting, source, launch);
+  const actions = new BuilderActions(service, publicAccess, launch);
   if (options.discordPlatform && options.discordRemote)
     throw Error("Choose one trusted Discord platform authority");
   const discordRemote = options.discordRemote
@@ -289,6 +291,15 @@ export async function createApp(
       });
     return s;
   };
+  registerBuilderMcp(app, {
+    store,
+    actions,
+    origin,
+    authorize: (req, mutation) => ({
+      ...session(req, mutation),
+      sessionId: cookieValue(req, sessionCookie)!,
+    }),
+  });
   discordPlatform.register(app, { origin, fixture, authorize: session });
   const discordDirectory =
     options.discordRemote?.endpoint && guildAuthorizationProvider
@@ -587,11 +598,11 @@ export async function createApp(
   app.get("/api/bots", async (req) => store.list(session(req).owner));
   app.post("/api/bots", async (req) => {
     const s = session(req, true);
-    const { name } = z
-      .object({ name: z.string().trim().min(1).max(60) })
-      .strict()
-      .parse(req.body);
-    return store.create(s.owner, name, launch);
+    return actions.create(
+      s.owner,
+      req.body,
+      req.headers["idempotency-key"] as string | undefined,
+    );
   });
   app.get("/api/bots/:id", async (req) =>
     store.get(idSchema.parse((req.params as any).id), session(req).owner),
@@ -813,110 +824,16 @@ export async function createApp(
         )
         .send({ ...record, discordCleanupPending: cleanup.cleanupPending });
     }
-    return service.operation(s.owner, id, key, async (bot) => {
-      if (publicAccess) store.reservePublicOperation(s.owner);
-      switch (action) {
-        case "chat": {
-          const { text } = z
-            .object({ text: z.string().trim().min(1).max(4000) })
-            .strict()
-            .parse(req.body);
-          return service.chat(bot, text, key);
-        }
-        case "source-workspace": {
-          z.object({ acknowledgeSourceCopy: z.literal(true) })
-            .strict()
-            .parse(req.body);
-          if (!source) throw Error("Source workspaces are not configured");
-          return source.migrate(bot);
-        }
-        case "source-file": {
-          const { path, text, version } = z
-            .object({
-              path: z.string().max(240),
-              text: z.string().max(16000),
-              version: z.number().int().min(0),
-            })
-            .strict()
-            .parse(req.body);
-          if (!source) throw Error("Source workspaces are not configured");
-          return source.saveFile(bot, path, text, version);
-        }
-        case "files": {
-          const { files } = z
-            .object({ files: z.unknown() })
-            .strict()
-            .parse(req.body);
-          if (bot.workspace)
-            throw Error(
-              "Source workspace is authoritative; save a versioned source file",
-            );
-          bot.files = validateFiles(files);
-          delete bot.test;
-          store.save(bot);
-          return bot;
-        }
-        case "test":
-          z.object({}).strict().parse(req.body);
-          return service.test(bot, key);
-        case "simulate": {
-          const event = Event.parse(req.body);
-          const { execute } = await import("./sandbox.ts");
-          return hosting.simulate
-            ? hosting.simulate(bot, event)
-            : execute(bot.files, event);
-        }
-        case "publish": {
-          const { version, acknowledgeData } = z
-            .object({
-              version: z.string().uuid().optional(),
-              acknowledgeData: z.boolean().optional(),
-            })
-            .strict()
-            .parse(req.body);
-          if (version && !acknowledgeData)
-            throw new Error(
-              "Rollback changes code, not data. Acknowledge that current data is retained.",
-            );
-          return service.publish(bot, version, key);
-        }
-        case "reconcile":
-          z.object({}).strict().parse(req.body);
-          return service.reconcile(bot);
-        case "stop":
-          z.object({}).strict().parse(req.body);
-          return service.stop(bot);
-        default:
-          throw Object.assign(new Error("Unknown operation"), {
-            statusCode: 404,
-          });
-      }
+    return actions.execute(s.owner, id, action, key, req.body, () => {
+      session(req, true);
     });
   });
-  app.get("/api/bots/:id/source", async (req) => {
-    const bot = store.get(
-      idSchema.parse((req.params as any).id),
-      session(req).owner,
-    );
-    if (!source || !bot.workspace) throw Error("Source workspace unavailable");
-    return {
-      versions: await source.fileVersions(bot),
-      release: bot.sourceRelease,
-      mode: source.runtime.kind,
-    };
-  });
-  app.get("/api/bots/:id/runtime", async (req) => {
-    const bot = store.get(
-      idSchema.parse((req.params as any).id),
-      session(req).owner,
-    );
-    const deployment = await hosting.status(bot);
-    if (deployment) bot.deployment = deployment;
-    const logs = await hosting.logs(bot);
-    bot.runtimeLogs = logs;
-    store.save(bot);
-    return { deployment, logs };
-  });
+  app.get("/api/bots/:id/source", async (req) =>
+    actions.source(session(req).owner, (req.params as { id: string }).id),
+  );
+  app.get("/api/bots/:id/runtime", async (req) =>
+    actions.runtime(session(req).owner, (req.params as { id: string }).id),
+  );
   app.setErrorHandler((error, req, reply) => {
     const status =
       error instanceof z.ZodError ? 400 : (error as any).statusCode || 400;
@@ -956,6 +873,7 @@ export async function createApp(
     app,
     store,
     service,
+    actions,
     discordPlatform,
     reconcileDeletions: reconcileDeleted,
   };
