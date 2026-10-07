@@ -131,3 +131,42 @@ test("hosted broker simulation and reset reject ordinary storage before trusted 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("expired matching allowances deny reset under private and still-valid public rehearsal policy", async () => {
+  for (const publicRehearsalUntil of [undefined, null]) {
+    const root = mkdtempSync(join(tmpdir(), "playground-expired-"));
+    const expiredOwner = "discord-" + "a".repeat(64);
+    const broker = new Broker(
+      root,
+      {
+        kind: "test-only",
+        image,
+        execute: async () => assert.fail("Expired scope must not execute"),
+      },
+      [
+        {
+          owner: expiredOwner,
+          bot,
+          guildId: guild,
+          channelIds: [channel],
+          expiresAt: new Date(Date.now() - 1000).toISOString(),
+        },
+      ],
+      { serviceMode: "ongoing", publicRehearsalUntil },
+    );
+    try {
+      await assert.rejects(
+        broker.resetPlayground(expiredOwner, bot, randomUUID(), true),
+        /allowance expired/,
+      );
+      await assert.rejects(
+        broker.rehearse(expiredOwner, bot, starter(), event),
+        /allowance expired/,
+      );
+      assert.equal(existsSync(join(root, "rehearsals", "playground")), false);
+    } finally {
+      await broker.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});

@@ -577,7 +577,14 @@ export class Broker {
     return this.enqueue(
       owner,
       bot,
-      () => this.playgroundState().reset(owner, bot, resetId, confirmed),
+      () => {
+        const allowance = this.allowances.find(
+          (a) => a.owner === owner && a.bot === bot,
+        );
+        if (allowance && allowanceExpired(allowance))
+          throw Error("Hosting allowance expired");
+        return this.playgroundState().reset(owner, bot, resetId, confirmed);
+      },
       true,
     );
   }
