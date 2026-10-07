@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import shutil
 import sqlite3
 import subprocess
 import tarfile
@@ -18,6 +17,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from camel_bots_retention import assert_capacity
 
 SHA = re.compile(r"^[a-f0-9]{40}$")
 DIGEST = re.compile(r"^[a-f0-9]{64}$")
@@ -187,6 +187,12 @@ def start_services():
         run("systemctl", "start", unit)
 
 
+def require_no_recovery():
+    for path in [MAINTENANCE / name for name in (".maintenance", ".restore-pending")] + [STATE / name for name in ("pending.json", "retention-pending.json")]:
+        if path.exists() or path.is_symlink():
+            raise ValueError("Existing deployment/retention/restore recovery must be reconciled")
+
+
 def deploy(sha, checksum, expected):
     if os.geteuid() != 0 or not SHA.fullmatch(sha) or not SHA.fullmatch(expected) or not DIGEST.fullmatch(checksum):
         raise ValueError("Root execution with full reviewed identifiers required")
@@ -203,10 +209,7 @@ def deploy(sha, checksum, expected):
     STATE.mkdir(mode=0o700, exist_ok=True)
     with open(STATE / "deploy.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if any((MAINTENANCE / p).exists() for p in (".maintenance", ".restore-pending")):
-            raise ValueError("Existing maintenance/restore fence must be reconciled")
-        if (STATE / "pending.json").exists():
-            raise ValueError("Interrupted deployment receipt must be reconciled")
+        require_no_recovery()
         previous = ROOT.resolve()
         current = json.loads((previous / "release.json").read_text())
         if current["sha"] != expected or sha == expected:
@@ -214,8 +217,7 @@ def deploy(sha, checksum, expected):
         release = RELEASES / sha
         if release.exists():
             raise ValueError("Existing release requires reconciliation; never overwrite")
-        if shutil.disk_usage(RELEASES).free < 4 * 1024**3:
-            raise ValueError("At least 4 GiB free required for code and private snapshots")
+        assert_capacity(RELEASES, STATE)
         with tempfile.TemporaryDirectory(prefix="stage-", dir=RELEASES) as staging:
             stage = Path(staging)
             archive = stage / "release.tar.gz"
@@ -235,11 +237,14 @@ def deploy(sha, checksum, expected):
                 raise ValueError("Host Node differs from tested artifact")
             os.rename(extracted, release)
             sync_directory(RELEASES)
+        # Extraction consumes capacity; never start a switch below the hard guard.
+        assert_capacity(RELEASES, STATE)
         activate(previous, release, sha, checksum)
 
 
 def activate(previous, release, sha, checksum):
-    receipt = {"sha": sha, "previous": previous.name, "checksum": checksum, "phase": "prepared"}
+    receipt = {"sha": sha, "previous": previous.name, "checksum": checksum, "phase": "prepared",
+               "compatibility": json.loads((release / "release.json").read_text())["compatibility"]}
     atomic_json(STATE / "pending.json", receipt)
     marker = MAINTENANCE / ".maintenance"
     marker.mkdir(mode=0o755)
@@ -272,11 +277,13 @@ def activate(previous, release, sha, checksum):
             receipt["phase"] = "rollback-uncertain"
             atomic_json(STATE / "pending.json", receipt)
             raise RuntimeError("Rollback uncertain: fenced; operator reconciliation required") from None
+        receipt["completedAtUnixSeconds"] = time.time()
         atomic_json(STATE / (sha + "-receipt.json"), receipt)
         (STATE / "pending.json").unlink()
         sync_directory(STATE)
         raise RuntimeError("New release failed health; previous code restored and healthy") from None
     receipt["phase"] = "healthy"
+    receipt["completedAtUnixSeconds"] = time.time()
     atomic_json(STATE / (sha + "-receipt.json"), receipt)
     (STATE / "pending.json").unlink()
     sync_directory(STATE)

@@ -11,6 +11,22 @@ import host
 
 
 class HostTests(unittest.TestCase):
+    def test_retention_and_dangling_recovery_fences_also_block_deploy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state, maintenance = Path(tmp) / "state", Path(tmp) / "maintenance"
+            state.mkdir()
+            maintenance.mkdir()
+            with patch.object(host, "STATE", state), patch.object(host, "MAINTENANCE", maintenance):
+                host.require_no_recovery()
+                for parent, name in ((state, "pending.json"), (state, "retention-pending.json"),
+                                     (maintenance, ".maintenance"), (maintenance, ".restore-pending")):
+                    fence = parent / name
+                    fence.symlink_to(parent / "unresolved-missing-target")
+                    with self.assertRaisesRegex(ValueError, "reconciled"):
+                        host.require_no_recovery()
+                    self.assertTrue(fence.is_symlink())
+                    fence.unlink()
+
     def test_complete_artifact_shape_extracts_all_packaged_roots(self):
         files = json.loads((Path(__file__).parent / "artifact-shape.fixture.json").read_text())
         with tempfile.TemporaryDirectory() as tmp:
@@ -99,6 +115,8 @@ class HostTests(unittest.TestCase):
         previous, release = root / ("a" * 40), root / ("b" * 40)
         previous.mkdir()
         release.mkdir()
+        for directory in (previous, release):
+            (directory / "release.json").write_text(json.dumps({"compatibility": {"schema": "d" * 64, "security": "e" * 64}}))
         link = root / "current"
         link.symlink_to(previous)
         calls = []

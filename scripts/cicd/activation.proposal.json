@@ -103,7 +103,7 @@
     "updater": {
       "sourcePath": "scripts/cicd/host.py",
       "installedPath": "/usr/local/libexec/camel-bots-code-deploy.py",
-      "sha256": "5459b0f1094edfcabb423ef3288051c6693059d1de30c0e4435b0a6336843308",
+      "sha256": "c0acbd0e040a341eacc2893e54ada8989b091ebc89cdb64f785400a4c17f5a69",
       "ownership": "root:root",
       "mode": "0755",
       "automaticSelfUpdate": false
@@ -115,6 +115,14 @@
       "prospectiveVersion": "1",
       "sourceBytesSha256": "2ed2ef6283f69deb75204f2ad6fd148e74ddea546c49805a35d659389164e217",
       "executionTimeoutSeconds": 900
+    },
+    "retention": {
+      "sourcePath": "scripts/cicd/camel_bots_retention.py",
+      "installedPath": "/usr/local/libexec/camel_bots_retention.py",
+      "sha256": "01071f913e455a0415ea3b9e9f03eb23cb2f91411de8eaf9be0b4a4f9d6d9660",
+      "ownership": "root:root",
+      "mode": "0755",
+      "automaticSelfUpdate": false
     }
   },
   "githubEnvironmentVariablesAfterApproval": {
@@ -143,22 +151,35 @@
       "approved": true,
       "instanceId": "i-01bf07f861f4983e9",
       "region": "us-west-2",
-      "artifactBucket": "camel-bots-cicd-904534089871-production"
+      "artifactBucket": "camel-bots-cicd-904534089871-production",
+      "retentionApproved": true
     }
   },
   "retentionAndCostProposal": {
     "githubArtifactRetentionDays": 30,
     "s3CurrentArtifactRetentionDays": 30,
     "s3NoncurrentRetentionDays": 1,
-    "hostCodeRetention": "Keep current plus two most recent certified compatible code releases; never delete a pending or rollback target. Approve retention tooling separately; current updater performs no garbage collection.",
-    "privateSnapshotRetention": "Keep newest three successful rollout snapshots and every unresolved failure snapshot for at least seven days; private root-only snapshots are never uploaded to artifact bucket. Pending/failure snapshots require operator reconciliation before deletion.",
+    "hostCodeRetention": "Implemented local cleanup preserves current plus two most recent certified compatible code releases; retains pending/rollback/unknown/incompatible material and all receipts. Only terminal healthy certified candidates older than seven days can be deleted, with clean stopped writers and an explicit local cleanup operation.",
+    "privateSnapshotRetention": "Implemented local cleanup preserves current/newest three certified successful snapshots, every rollback/unknown/incompatible/unresolved snapshot, and all material younger than seven days. Only exact SHA-sqlite deployment snapshot directories are in scope; tenant state and credentials are excluded.",
     "artifactStorageOperationalCeilingBytes": 21474836480,
     "incrementalAwsBudgetUSDPerMonth": 5,
     "warningUSDPerMonth": 2,
     "newEc2AlbNatOrDnsResources": false,
     "newCustomerInferenceBudget": false,
-    "costStatus": "Proposed operating ceilings, not a measured estimate or hard billing cap. GitHub private Actions minutes/artifact billing is separate and unverified. No budget/alarms/retention automation has been created. Activation must approve a monitoring/disable response for exceeding ceilings.",
-    "existingProductBudgetEvidenceUSDPerMonth": 175
+    "costStatus": "Local retention/capacity tooling is implemented and offline tested; budgets, cloud alarms and automatic cleanup are not activated. Proposed operating ceilings are not a measured estimate or hard billing cap. GitHub private Actions costs remain unverified.",
+    "existingProductBudgetEvidenceUSDPerMonth": 175,
+    "localCapacityMonitoring": {
+      "tool": "/usr/local/libexec/camel_bots_retention.py",
+      "operations": ["status", "capacity-guard", "cleanup"],
+      "warningFreeBytes": 8589934592,
+      "hardAdmissionFreeBytes": 4294967296,
+      "metadataEntryLimit": 250000,
+      "metadataRecordLimit": 4096,
+      "metadataScanDeadlineSeconds": 20,
+      "cleanupDeadlineSeconds": 120,
+      "cloudAlarmsCreated": false,
+      "automaticCleanupActivated": false
+    }
   },
   "unresolvedActivationGates": [
     "Fresh read-only confirmation of host instance/profile/role attachment and provider existence/configuration; historical evidence is not current-state proof",

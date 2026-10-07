@@ -211,11 +211,35 @@ test("exact one-time approval proposal binds immutable trust and independently r
       activation.reviewedControlFiles.ssmDocument.sourcePath,
       activation.reviewedControlFiles.ssmDocument.sourceBytesSha256,
     ],
+    [
+      activation.reviewedControlFiles.retention.sourcePath,
+      activation.reviewedControlFiles.retention.sha256,
+    ],
   ])
     assert.equal(
       createHash("sha256").update(readFileSync(path)).digest("hex"),
       expected,
     );
+  assert.equal(permissions.hostApprovalExample.retentionApproved, false);
+  assert.equal(
+    activation.hostApprovalAfterApproval.content.retentionApproved,
+    true,
+  );
+  assert.equal(
+    activation.retentionAndCostProposal.localCapacityMonitoring
+      .hardAdmissionFreeBytes,
+    4 * 1024 ** 3,
+  );
+  assert.equal(
+    activation.retentionAndCostProposal.localCapacityMonitoring
+      .warningFreeBytes,
+    8 * 1024 ** 3,
+  );
+  assert.equal(
+    activation.retentionAndCostProposal.localCapacityMonitoring
+      .automaticCleanupActivated,
+    false,
+  );
   assert.deepEqual(
     permissions.instanceProfileAdditivePolicy.Statement.map(
       (s: { Action: string }) => s.Action,
@@ -230,10 +254,10 @@ test("exact one-time approval proposal binds immutable trust and independently r
   );
 });
 
-test("offline Python updater fault injection passes", () => {
+test("offline Python updater and retention fault injection passes", () => {
   execFileSync(
     "python3",
-    ["-m", "unittest", "discover", "-s", "scripts/cicd", "-p", "test_host.py"],
+    ["-m", "unittest", "discover", "-s", "scripts/cicd", "-p", "test_*.py"],
     {
       timeout: 30000,
       env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },

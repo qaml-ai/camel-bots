@@ -73,7 +73,8 @@
     "approved": false,
     "instanceId": "i-01bf07f861f4983e9",
     "region": "us-west-2",
-    "artifactBucket": "camel-bots-cicd-904534089871-production"
+    "artifactBucket": "camel-bots-cicd-904534089871-production",
+    "retentionApproved": false
   },
   "resources": {
     "account": "904534089871",
