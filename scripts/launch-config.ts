@@ -8,6 +8,7 @@ import {
   allowanceWithinHost,
 } from "./host-config.ts";
 import { Allowance } from "../runner/broker.ts";
+import { ProductQuotaPolicy } from "../server/product-quotas.ts";
 
 // Explicit production workload approval, separate from the fixture-only host
 // preparation approval. Neither configuration creates resources or credentials.
@@ -21,6 +22,8 @@ export const LaunchApproval = z
     gatewayApplicationId: z.literal("1556800379226951682"),
     paidInference: z.literal(true),
     sourcePublishing: z.literal(true),
+    // Absent keeps the historical pilot limits. Monetary approval is separate.
+    productQuotas: ProductQuotaPolicy.optional(),
     sandboxImage: z.string().regex(/^sha256:[a-f0-9]{64}$/),
     infrastructure: z
       .object({

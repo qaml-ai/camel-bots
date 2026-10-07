@@ -8,9 +8,11 @@ import {
   type LaunchApproval,
 } from "../scripts/launch-config.ts";
 import { assertNoMaintenance } from "../scripts/maintenance.ts";
+import { ProductQuotas, type ProductQuotaPolicy } from "./product-quotas.ts";
 export class Store {
   db: DatabaseSync;
-  constructor(path: string) {
+  quotas: ProductQuotas;
+  constructor(path: string, productPolicy?: ProductQuotaPolicy) {
     assertNoMaintenance(dirname(path));
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path);
@@ -27,6 +29,10 @@ export class Store {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS bot_deletions(bot TEXT PRIMARY KEY,owner TEXT NOT NULL,json TEXT NOT NULL)",
     );
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS model_reported_usage(launch TEXT NOT NULL,bot TEXT NOT NULL,operation TEXT NOT NULL,run TEXT,status TEXT NOT NULL,own_usd REAL,subagent_usd REAL,reported_cents INTEGER,PRIMARY KEY(launch,bot,operation))",
+    );
+    this.quotas = new ProductQuotas(this.db, productPolicy);
   }
   reserveModelBuild(
     a: LaunchApproval,
@@ -52,32 +58,155 @@ export class Store {
         );
       const counts = this.db
         .prepare(
-          "SELECT coalesce(sum(CASE WHEN substr(day,1,7)=? THEN cents ELSE 0 END),0) cents,coalesce(sum(day=?),0) daily,coalesce(sum(day=? AND owner=?),0) account FROM model_reservations AS r WHERE launch=? AND NOT EXISTS(SELECT 1 FROM model_reservation_refunds AS f WHERE f.launch=r.launch AND f.bot=r.bot AND f.operation=r.operation)",
+          "SELECT coalesce(sum(CASE WHEN substr(day,1,7)=? THEN max(cents,coalesce(u.reported_cents,0)) ELSE 0 END),0) cents,coalesce(sum(day=?),0) daily,coalesce(sum(day=? AND owner=?),0) account FROM model_reservations AS r LEFT JOIN model_reported_usage u ON u.launch=r.launch AND u.bot=r.bot AND u.operation=r.operation WHERE r.launch=? AND NOT EXISTS(SELECT 1 FROM model_reservation_refunds AS f WHERE f.launch=r.launch AND f.bot=r.bot AND f.operation=r.operation)",
         )
         .get(day.slice(0, 7), day, day, owner, launch) as {
         cents: number;
         daily: number;
         account: number;
       };
+      const profile = this.quotas.effective(owner, now);
+      if (counts.cents + a.inference.perRunCents > a.inference.totalCents)
+        throw Object.assign(
+          Error(
+            "Monthly model spending reservation allowance reached; paid build not started",
+          ),
+          { statusCode: 429 },
+        );
+      const limit = this.quotas.policy
+        ? profile.buildsPerDay
+        : a.inference.accountRunsPerDay;
       if (
-        counts.account >= a.inference.accountRunsPerDay ||
-        counts.daily >= a.inference.globalRunsPerDay ||
-        counts.cents + a.inference.perRunCents > a.inference.totalCents
+        (limit !== null && counts.account >= limit) ||
+        (!this.quotas.policy && counts.daily >= a.inference.globalRunsPerDay)
       )
         throw Object.assign(
           Error(
-            "Approved model build allowance reached; paid build not started",
+            this.quotas.policy
+              ? "Daily product build quota reached; paid build not started"
+              : "Approved model build allowance reached; paid build not started",
           ),
           { statusCode: 429 },
         );
       this.db
         .prepare("INSERT INTO model_reservations VALUES(?,?,?,?,?,?)")
         .run(launch, owner, bot, operation, day, a.inference.perRunCents);
+      this.quotas.record(owner, "builds", now);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+  recordModelUsage(
+    bot: Bot,
+    operation: string,
+    run: {
+      id?: string;
+      status?: string;
+      usage?: { costUsd: number; subagentCostUsd?: number } | null;
+    },
+  ) {
+    const row = this.db
+      .prepare(
+        "SELECT launch FROM model_reservations WHERE bot=? AND owner=? AND operation=?",
+      )
+      .get(bot.id, bot.owner, operation) as { launch: string } | undefined;
+    if (!row) return;
+    const cost = run.usage?.costUsd,
+      children = run.usage?.subagentCostUsd ?? 0;
+    const known =
+      typeof cost === "number" &&
+      Number.isFinite(cost) &&
+      cost >= 0 &&
+      Number.isFinite(children) &&
+      children >= 0 &&
+      cost + children <= 100000;
+    const reported = known ? Math.ceil((cost! + children) * 100) : null;
+    const id =
+      typeof run.id === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(run.id)
+        ? run.id
+        : null;
+    const status = ["completed", "failed", "input_required"].includes(
+      run.status || "",
+    )
+      ? run.status!
+      : "unknown";
+    const old = this.db
+      .prepare(
+        "SELECT run,reported_cents FROM model_reported_usage WHERE launch=? AND bot=? AND operation=?",
+      )
+      .get(row.launch, bot.id, operation) as
+      { run: string | null; reported_cents: number | null } | undefined;
+    if (old && old.run !== id)
+      throw Error("Model usage receipt belongs to a different run");
+    this.db
+      .prepare(
+        "INSERT INTO model_reported_usage VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(launch,bot,operation) DO UPDATE SET status=excluded.status,own_usd=CASE WHEN excluded.reported_cents IS NOT NULL AND (model_reported_usage.reported_cents IS NULL OR excluded.reported_cents>=model_reported_usage.reported_cents) THEN excluded.own_usd ELSE model_reported_usage.own_usd END,subagent_usd=CASE WHEN excluded.reported_cents IS NOT NULL AND (model_reported_usage.reported_cents IS NULL OR excluded.reported_cents>=model_reported_usage.reported_cents) THEN excluded.subagent_usd ELSE model_reported_usage.subagent_usd END,reported_cents=CASE WHEN model_reported_usage.reported_cents IS NULL THEN excluded.reported_cents WHEN excluded.reported_cents IS NULL THEN model_reported_usage.reported_cents ELSE max(model_reported_usage.reported_cents,excluded.reported_cents) END",
+      )
+      .run(
+        row.launch,
+        bot.id,
+        operation,
+        id,
+        status,
+        known ? cost! : null,
+        known ? children : null,
+        reported,
+      );
+  }
+  accountQuota(owner: string, launch?: LaunchApproval, now = Date.now()) {
+    const day = new Date(now).toISOString().slice(0, 10),
+      month = day.slice(0, 7);
+    const money = launch
+      ? this.db
+          .prepare(
+            "SELECT count(*) reservations,coalesce(sum(r.cents),0) reservedCents,count(u.reported_cents) reportedRuns,sum(u.own_usd+u.subagent_usd) providerReportedUSD FROM model_reservations r LEFT JOIN model_reported_usage u ON u.launch=r.launch AND u.bot=r.bot AND u.operation=r.operation WHERE r.launch=? AND substr(r.day,1,7)=? AND r.owner=? AND NOT EXISTS(SELECT 1 FROM model_reservation_refunds f WHERE f.launch=r.launch AND f.bot=r.bot AND f.operation=r.operation)",
+          )
+          .get(launch.host.previewId, month, owner)
+      : undefined;
+    const shared = launch
+      ? (this.db
+          .prepare(
+            "SELECT coalesce(sum(max(r.cents,coalesce(u.reported_cents,0))),0) cents FROM model_reservations r LEFT JOIN model_reported_usage u ON u.launch=r.launch AND u.bot=r.bot AND u.operation=r.operation WHERE r.launch=? AND substr(r.day,1,7)=? AND NOT EXISTS(SELECT 1 FROM model_reservation_refunds f WHERE f.launch=r.launch AND f.bot=r.bot AND f.operation=r.operation)",
+          )
+          .get(launch.host.previewId, month) as { cents: number })
+      : undefined;
+    const usage = this.quotas.usage(owner, now);
+    const historicalOperations = this.db
+      .prepare("SELECT n FROM public_usage WHERE owner=? AND day=?")
+      .get(owner, day) as { n: number } | undefined;
+    const historicalBuilds = launch
+      ? (this.db
+          .prepare(
+            "SELECT count(*) n FROM model_reservations r WHERE launch=? AND owner=? AND day=? AND NOT EXISTS(SELECT 1 FROM model_reservation_refunds f WHERE f.launch=r.launch AND f.bot=r.bot AND f.operation=r.operation)",
+          )
+          .get(launch.host.previewId, owner, day) as { n: number })
+      : undefined;
+    return {
+      product: this.quotas.effective(owner, now),
+      usageToday: {
+        ...usage,
+        operations: historicalOperations?.n ?? 0,
+        ...(historicalBuilds ? { builds: historicalBuilds.n } : {}),
+      },
+      period: "UTC calendar day",
+      spending: launch
+        ? {
+            period: "UTC calendar month",
+            perRunReservedCents: launch.inference.perRunCents,
+            sharedMonthlyLimitCents: launch.inference.totalCents,
+            sharedMonthlyGuardChargeCents: shared!.cents,
+            accountMonth: money,
+            actualInvoiceVerified: false,
+            accounting:
+              "Provider-reported cost is recorded where available; guard charges the greater of reservation and reported cents per run, with no automatic refunds",
+          }
+        : {
+            accounting:
+              "Local preview/legacy nonlaunch budgeting; no hosted invoice verified",
+          },
+    };
   }
   refundUnstartedSourceBuilds(bot: Bot) {
     const current = this.get(bot.id, bot.owner);
@@ -152,7 +281,7 @@ export class Store {
     const count = this.db.prepare("SELECT count(*) n FROM accounts").get() as {
       n: number;
     };
-    if (count.n >= 100)
+    if (count.n >= (this.quotas.policy ? 1000 : 100))
       throw Object.assign(Error("Public account capacity reached"), {
         statusCode: 429,
       });
@@ -162,14 +291,21 @@ export class Store {
     const day = new Date(now).toISOString().slice(0, 10);
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.db.prepare("DELETE FROM public_usage WHERE day<?").run(day);
+      // Keep legacy rollup retention unchanged; the new audit retains totals.
+      if (!this.quotas.policy)
+        this.db.prepare("DELETE FROM public_usage WHERE day<?").run(day);
       const row = this.db
         .prepare("SELECT n FROM public_usage WHERE owner=? AND day=?")
         .get(owner, day) as { n: number } | undefined;
       const total = this.db
         .prepare("SELECT coalesce(sum(n),0) n FROM public_usage WHERE day=?")
         .get(day) as { n: number };
-      if ((row?.n || 0) >= 20 || total.n >= 100)
+      const profile = this.quotas.effective(owner, now);
+      if (
+        (profile.operationsPerDay !== null &&
+          (row?.n || 0) >= profile.operationsPerDay) ||
+        (!this.quotas.policy && total.n >= 100)
+      )
         throw Object.assign(Error("Daily public operation allowance reached"), {
           statusCode: 429,
         });
@@ -178,6 +314,7 @@ export class Store {
           "INSERT INTO public_usage VALUES(?,?,1) ON CONFLICT(owner,day) DO UPDATE SET n=n+1",
         )
         .run(owner, day);
+      this.quotas.record(owner, "operations", now);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -189,13 +326,15 @@ export class Store {
     name: string,
     limits = { maxProjectsPerAccount: 10, maxProjects: 1000 },
   ) {
-    if (this.list(owner).length >= limits.maxProjectsPerAccount)
-      throw new Error(
-        `Maximum ${limits.maxProjectsPerAccount} bots per account`,
-      );
+    const profile = this.quotas.effective(owner);
+    const accountLimit = this.quotas.policy
+      ? profile.projects
+      : limits.maxProjectsPerAccount;
+    if (accountLimit !== null && this.list(owner).length >= accountLimit)
+      throw new Error(`Maximum ${accountLimit} bots per account`);
     if (
       (this.db.prepare("SELECT count(*) n FROM bots").get() as { n: number })
-        .n >= limits.maxProjects
+        .n >= (this.quotas.policy ? 1000 : limits.maxProjects)
     )
       throw Object.assign(Error("Project capacity reached"), {
         statusCode: 429,

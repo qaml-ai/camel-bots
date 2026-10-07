@@ -18,6 +18,12 @@ export class BotService {
     public source?: SourceWorkspace,
     private launch?: LaunchApproval,
   ) {
+    if (
+      launch &&
+      JSON.stringify(launch.productQuotas ?? null) !==
+        JSON.stringify(store.quotas.policy ?? null)
+    )
+      throw Error("Trusted product quota configuration differs from the store");
     store.db.exec(
       "CREATE TABLE IF NOT EXISTS operation_inputs(bot TEXT NOT NULL,id TEXT NOT NULL,fingerprint TEXT NOT NULL,PRIMARY KEY(bot,id))",
     );

@@ -322,6 +322,9 @@ export class Builder {
         "Builder provider run failed",
       );
       running = false;
+      // Trusted provider result only, including failed or later-cancelled runs.
+      // Missing cost is not a zero-cost receipt and does not release reservations.
+      this.store.recordModelUsage(bot, operationId, run);
       assertOpen();
       if (run.status !== "completed")
         throw new Error(

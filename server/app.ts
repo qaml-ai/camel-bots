@@ -161,7 +161,7 @@ export async function createApp(
   });
   const dataPath =
     options.dataPath || process.env.CONTROL_DB_PATH || ".data/control.sqlite";
-  const store = new Store(dataPath);
+  const store = new Store(dataPath, launch?.productQuotas);
   const fixture = Boolean(
     (!launch && publicAccess) ||
     options.fixture ||
@@ -347,6 +347,10 @@ export async function createApp(
     builder: builder.mode,
     enrollment: Boolean(enrollmentProvider),
   }));
+  app.get("/api/quota", async (req) => {
+    const s = session(req);
+    return store.accountQuota(s.owner, launch);
+  });
   app.post("/api/auth/start", async (req, reply) => {
     if (!identityProvider)
       throw Object.assign(Error("Public sign-in is unavailable"), {

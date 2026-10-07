@@ -412,8 +412,10 @@ test("approved public source build uses server-selected volume and private publi
               starter("test", "Built {count}")["bot.js"],
             );
           return {
+            id: "synthetic-accounted-run",
             status: "completed",
             text: "Synthetic real-mode transport; no inference call",
+            usage: { costUsd: 0.03 },
           };
         },
         abort: async () => {},
@@ -443,6 +445,16 @@ test("approved public source build uses server-selected volume and private publi
       service.chat(b, "Repeated", "first"),
     );
     assert.equal(runs, 1);
+    assert.equal(
+      (store.accountQuota(owner, a).spending as any).accountMonth
+        .providerReportedUSD,
+      0.03,
+    );
+    assert.equal(
+      (store.accountQuota(owner, a).spending as any)
+        .sharedMonthlyGuardChargeCents,
+      25,
+    );
     assert.equal(definition.fileTools, true);
     assert.equal(mounts.length, 1);
     assert.equal(

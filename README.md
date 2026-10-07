@@ -40,6 +40,8 @@ DO data and broker receipts/outbox use separate databases. A durable admission m
 
 ## Availability
 
+Product entitlements can opt into [standard quotas and operator-controlled internal tester access](docs/product-quotas.md). Tester access bypasses product build/operation/account-project quotas; authorization, financial approvals and sandbox/resource limits remain enforced. Existing launch approvals retain pilot quotas until the trusted policy and exact assignment are approved.
+
 Mac checks run the pinned native workerd binary under OS file/network restrictions, plus real Unix socket integration, lifecycle and persistence. They do not establish gVisor kernel isolation. `deploy/linux-gvisor.sh` requires native Linux/cgroup v2 and verified runsc systrap, builds the fixed worker image and reruns product plus physical isolation/OOM checks. It has no runc or subprocess fallback. The directly approved AWS retry passed the full Linux verifier: 90 tests passed, zero failed, one Mac-only component and the browser explicitly skipped. Genuine /tmp and /data ENOSPC, cgroup OOM and actual CPU throttling passed. Sampled runtime-tree RSS and invocation latency are retained with limits on interpretation. Exact instance termination and root-disk absence were independently verified before expiry. See [current AWS checkpoint](docs/aws-runtime-validation.md).
 
 The previous prototype passed 12 Linux tests, but those results are not evidence for this integration. Historical Fly code/tests and the completed teardown record are retained for review; FLY_* environment variables no longer select an active backend. Previous Fly image versions remain history; publishing on gVisor creates a version pinned to the new image, even when source is unchanged.

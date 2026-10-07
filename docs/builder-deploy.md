@@ -12,6 +12,8 @@ No Discord token or independent Discord client reaches generated code or the cod
 
 Local previews label the fixture builder and simulated hosting; their Build & deploy path simulates coding and uses native restricted workerd checks. Automated provider fixtures exercise the installed SDK's attached MCP protocol and authorization with real local workerd, without paid inference or production effects. They are not proof of a real hosted coding-agent call or Linux gVisor execution.
 
+Build/deploy scope is independent of the [product quota tier](product-quotas.md). An operator-assigned internal tester can bypass product build/operation quotas while retaining exact-package tests, deployment confirmation and the same shared monetary allowance. Returned provider usage is recorded separately from reserved maxima; no tester flag permits unlimited paid inference.
+
 ## Reuse and deployment speed
 
 Compilation caches at most 32 validated artifacts and 4 MiB, keyed by all source bytes and the pinned engine contract. The compiler snapshots validated input, returns copies and rejects forbidden imports or migrations on new input. Tests and package checks remain mandatory. Publishing an already active tested version probes authoritative runner status before reusing that receipt; stopped, changed and uncertain releases retain their normal guarded paths. This preserves counters and avoids needless migration-copy work and runner activation.
