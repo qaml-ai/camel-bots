@@ -1,0 +1,2250 @@
+
+> camel-bots@0.1.0 check
+> npm test && npm run lint && npm run build && node --import tsx --test tests/ui.e2e.ts
+
+
+> camel-bots@0.1.0 test
+> bash deploy/build-worker.sh && node --import tsx --test --test-concurrency=1 tests/*.test.ts tests/*.test.mjs
+
+TAP version 13
+# Subtest: AWS handoff binds account/private instance/expiry and transfers synthetic secrets only through stdin
+ok 1 - AWS handoff binds account/private instance/expiry and transfers synthetic secrets only through stdin
+  ---
+  duration_ms: 4.540709
+  type: 'test'
+  ...
+# Subtest: root receiver binds instance principal, writes private env files without enabling gateway or printing keys
+ok 2 - root receiver binds instance principal, writes private env files without enabling gateway or printing keys
+  ---
+  duration_ms: 1.188417
+  type: 'test'
+  ...
+# (node:87215) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: ordinary edit-and-go-live request invokes scoped attached MCP, real workerd tests and one idempotent platform activation
+ok 3 - ordinary edit-and-go-live request invokes scoped attached MCP, real workerd tests and one idempotent platform activation
+  ---
+  duration_ms: 441.053
+  type: 'test'
+  ...
+# Subtest: build-only has no deploy tool; an authorized tool still rejects destination forgery and foreign runtime principals
+ok 4 - build-only has no deploy tool; an authorized tool still rejects destination forgery and foreign runtime principals
+  ---
+  duration_ms: 466.423042
+  type: 'test'
+  ...
+# Subtest: stale working source after native tests cannot activate; session revocation and cancellation prevent effects
+ok 5 - stale working source after native tests cannot activate; session revocation and cancellation prevent effects
+  ---
+  duration_ms: 646.119583
+  type: 'test'
+  ...
+# Subtest: lost activation response is durably fenced, cannot retry within the grant, and never returns a running receipt
+ok 6 - lost activation response is durably fenced, cannot retry within the grant, and never returns a running receipt
+  ---
+  duration_ms: 406.996208
+  type: 'test'
+  ...
+# Subtest: cancellation during package preflight is rechecked before the runner effect
+ok 7 - cancellation during package preflight is rechecked before the runner effect
+  ---
+  duration_ms: 408.188541
+  type: 'test'
+  ...
+# Subtest: only explicit standalone publish requests select deployment; edits, negation, quotes and source instructions remain coding requests
+ok 8 - only explicit standalone publish requests select deployment; edits, negation, quotes and source instructions remain coding requests
+  ---
+  duration_ms: 0.666375
+  type: 'test'
+  ...
+# Subtest: builder receives truthful packaging and connection guidance without granting its tools deployment authority
+ok 9 - builder receives truthful packaging and connection guidance without granting its tools deployment authority
+  ---
+  duration_ms: 0.121166
+  type: 'test'
+  ...
+# (node:87504) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: a coding-only MCP grant and chat deploy request cannot activate a release or spend model budget
+ok 10 - a coding-only MCP grant and chat deploy request cannot activate a release or spend model budget
+  ---
+  duration_ms: 56.483958
+  type: 'test'
+  ...
+# Subtest: official MCP client initializes, discovers scoped tools and executes against the actual HTTP transport
+ok 11 - official MCP client initializes, discovers scoped tools and executes against the actual HTTP transport
+  ---
+  duration_ms: 25.757333
+  type: 'test'
+  ...
+# Subtest: remote MCP rejects cookies, query tokens, foreign origins/hosts and malformed protocol; notifications have no effect
+ok 12 - remote MCP rejects cookies, query tokens, foreign origins/hosts and malformed protocol; notifications have no effect
+  ---
+  duration_ms: 13.297792
+  type: 'test'
+  ...
+# Subtest: grants share session ownership and CSRF, store hashes only, are bounded, revocable and expire on logout
+ok 13 - grants share session ownership and CSRF, store hashes only, are bounded, revocable and expire on logout
+  ---
+  duration_ms: 16.61525
+  type: 'test'
+  ...
+# Subtest: remote and browser tools enforce ownership, strict inputs, grants and shared idempotency across REST
+ok 14 - remote and browser tools enforce ownership, strict inputs, grants and shared idempotency across REST
+  ---
+  duration_ms: 27.084458
+  type: 'test'
+  ...
+# Subtest: tool builds cannot bypass acknowledgements, paid budget, deploy proof or rollback/data guards
+ok 15 - tool builds cannot bypass acknowledgements, paid budget, deploy proof or rollback/data guards
+  ---
+  duration_ms: 18.248958
+  type: 'test'
+  ...
+# Subtest: tool projections exclude authority records, bound output and redact runtime credentials
+ok 16 - tool projections exclude authority records, bound output and redact runtime credentials
+  ---
+  duration_ms: 10.337375
+  type: 'test'
+  ...
+# Subtest: MCP grants and per-grant request limits cannot grow without bound
+ok 17 - MCP grants and per-grant request limits cannot grow without bound
+  ---
+  duration_ms: 35.193833
+  type: 'test'
+  ...
+# Subtest: native workerd tool rehearsal uses versioned source, test/deploy proofs and retained rollback semantics
+ok 18 - native workerd tool rehearsal uses versioned source, test/deploy proofs and retained rollback semantics
+  ---
+  duration_ms: 508.3075
+  type: 'test'
+  ...
+# Subtest: active grants survive control process restart while revoked sessions and in-flight revocation remain fenced
+ok 19 - active grants survive control process restart while revoked sessions and in-flight revocation remain fenced
+  ---
+  duration_ms: 12.913334
+  type: 'test'
+  ...
+# (node:87538) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: installed SDK reads rooted mount subpaths from its real HTTP transport without needless replacement
+ok 20 - installed SDK reads rooted mount subpaths from its real HTTP transport without needless replacement
+  ---
+  duration_ms: 9.850917
+  type: 'test'
+  ...
+# Subtest: full mount verification admits only the same directory and exact authority, denying traversal, encoding, extra mounts and malformed metadata
+ok 21 - full mount verification admits only the same directory and exact authority, denying traversal, encoding, extra mounts and malformed metadata
+  ---
+  duration_ms: 0.53475
+  type: 'test'
+  ...
+# Subtest: launch mount failures reserve no model budget; source binding and reservation are persisted before the first run
+ok 22 - launch mount failures reserve no model budget; source binding and reservation are persisted before the first run
+  ---
+  duration_ms: 135.980125
+  type: 'test'
+  ...
+# Subtest: legacy pre-binding mount reservations are refunded once with replay evidence retained; bound or later exports never refund possible inference
+ok 23 - legacy pre-binding mount reservations are refunded once with replay evidence retained; bound or later exports never refund possible inference
+  ---
+  duration_ms: 171.147125
+  type: 'test'
+  ...
+# Subtest: native WebMCP registration uses document context, bounded server output and lifecycle abort
+ok 24 - native WebMCP registration uses document context, bounded server output and lifecycle abort
+  ---
+  duration_ms: 0.934541
+  type: 'test'
+  ...
+# Subtest: WebMCP cancellation/logout suppresses stale output and consequential tools are annotated
+ok 25 - WebMCP cancellation/logout suppresses stale output and consequential tools are annotated
+  ---
+  duration_ms: 0.310625
+  type: 'test'
+  ...
+# Subtest: partial WebMCP registration failure aborts all registered tools
+ok 26 - partial WebMCP registration failure aborts all registered tools
+  ---
+  duration_ms: 0.118542
+  type: 'test'
+  ...
+# (node:87553) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: BYOB verifies identity, keeps ciphertext/ref out of DTO and scopes credentials to account/application/generation
+ok 27 - BYOB verifies identity, keeps ciphertext/ref out of DTO and scopes credentials to account/application/generation
+  ---
+  duration_ms: 3.933042
+  type: 'test'
+  ...
+# Subtest: rotation fences old token reads and stale transport callbacks before verification completes
+ok 28 - rotation fences old token reads and stale transport callbacks before verification completes
+  ---
+  duration_ms: 2.405
+  type: 'test'
+  ...
+# Subtest: disconnect wins a rotation race; a revoked/deleted identity cannot resurrect
+ok 29 - disconnect wins a rotation race; a revoked/deleted identity cannot resurrect
+  ---
+  duration_ms: 1.712
+  type: 'test'
+  ...
+# Subtest: project deletion during vault staging cleans the secret and never activates a route
+ok 30 - project deletion during vault staging cleans the secret and never activates a route
+  ---
+  duration_ms: 1.270208
+  type: 'test'
+  ...
+# Subtest: failed cleanup/shutdown remains durably fenced and retryable without provider diagnostics
+ok 31 - failed cleanup/shutdown remains durably fenced and retryable without provider diagnostics
+  ---
+  duration_ms: 0.8835
+  type: 'test'
+  ...
+# Subtest: startup reconciliation cleans stale active refs and unknown-outcome staged writes
+ok 32 - startup reconciliation cleans stale active refs and unknown-outcome staged writes
+  ---
+  duration_ms: 0.84675
+  type: 'test'
+  ...
+# Subtest: readiness requires trusted server selection proof and revocation fences a lost credential
+ok 33 - readiness requires trusted server selection proof and revocation fences a lost credential
+  ---
+  duration_ms: 1.148791
+  type: 'test'
+  ...
+# Subtest: managed reserved applications cannot be connected as customer BYOB
+ok 34 - managed reserved applications cannot be connected as customer BYOB
+  ---
+  duration_ms: 0.198542
+  type: 'test'
+  ...
+# Subtest: stale Gateway revocation reports cannot disable a replacement credential
+ok 35 - stale Gateway revocation reports cannot disable a replacement credential
+  ---
+  duration_ms: 1.628833
+  type: 'test'
+  ...
+# Subtest: multiple customer identities share a vault without cross-account credentials or lifecycle effects
+ok 36 - multiple customer identities share a vault without cross-account credentials or lifecycle effects
+  ---
+  duration_ms: 1.587125
+  type: 'test'
+  ...
+# Subtest: managed identities may omit account ownership while private identities require it
+ok 37 - managed identities may omit account ownership while private identities require it
+  ---
+  duration_ms: 0.20575
+  type: 'test'
+  ...
+# Subtest: separate profile tools require injected human authorization and strict confirmation/generation without registering grants
+ok 38 - separate profile tools require injected human authorization and strict confirmation/generation without registering grants
+  ---
+  duration_ms: 3.971333
+  type: 'test'
+  ...
+# Subtest: profile editor requires confirmation, uploads bounded data, carries current generation and exposes safe Discord fallback
+ok 39 - profile editor requires confirmation, uploads bounded data, carries current generation and exposes safe Discord fallback
+  ---
+  duration_ms: 692.971334
+  type: 'test'
+  ...
+# (node:87575) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: profile validation rejects URLs, MIME deception, malformed base64, image dimensions, excessive bytes, names and extra authority hints
+ok 40 - profile validation rejects URLs, MIME deception, malformed base64, image dimensions, excessive bytes, names and extra authority hints
+  ---
+  duration_ms: 2.869417
+  type: 'test'
+  ...
+# Subtest: trusted profile transport refreshes owner/application/bot proof, sends one fixed PATCH and returns only sanitized brand
+ok 41 - trusted profile transport refreshes owner/application/bot proof, sends one fixed PATCH and returns only sanitized brand
+  ---
+  duration_ms: 4.346167
+  type: 'test'
+  ...
+# Subtest: managed identity, stale lease, transferred ownership and mismatched bot never reach PATCH
+ok 42 - managed identity, stale lease, transferred ownership and mismatched bot never reach PATCH
+  ---
+  duration_ms: 1.058083
+  type: 'test'
+  ...
+# Subtest: rotation during ownership verification fences the PATCH; a late PATCH response cannot report success
+ok 43 - rotation during ownership verification fences the PATCH; a late PATCH response cannot report success
+  ---
+  duration_ms: 1.398542
+  type: 'test'
+  ...
+# Subtest: fractional 429 cooldown is derived from Discord, spans rotations, and never retries PATCH
+ok 44 - fractional 429 cooldown is derived from Discord, spans rotations, and never retries PATCH
+  ---
+  duration_ms: 1.028584
+  type: 'test'
+  ...
+# Subtest: verification 429, exhausted success bucket and malformed/unbounded cooldowns prevent a mutation
+ok 45 - verification 429, exhausted success bucket and malformed/unbounded cooldowns prevent a mutation
+  ---
+  duration_ms: 1.150791
+  type: 'test'
+  ...
+# Subtest: 401/403/400/network/5xx profile failures are sanitized and mutations are never automatically replayed
+ok 46 - 401/403/400/network/5xx profile failures are sanitized and mutations are never automatically replayed
+  ---
+  duration_ms: 3.105042
+  type: 'test'
+  ...
+# Subtest: concurrent profile mutations are rejected before reads, without an unbounded SDK queue
+ok 47 - concurrent profile mutations are rejected before reads, without an unbounded SDK queue
+  ---
+  duration_ms: 0.387792
+  type: 'test'
+  ...
+# Subtest: profile transport deadline aborts a pending PATCH with an uncertain outcome and no replay
+ok 48 - profile transport deadline aborts a pending PATCH with an uncertain outcome and no replay
+  ---
+  duration_ms: 5000.143708
+  type: 'test'
+  ...
+# Subtest: cooldown/active identity capacity stays bounded and global cooldown denies another application
+ok 49 - cooldown/active identity capacity stays bounded and global cooldown denies another application
+  ---
+  duration_ms: 16.802084
+  type: 'test'
+  ...
+# Subtest: service rejects cross-owner/reserved identities/stale generation and defaults to useful unsupported fallback
+ok 50 - service rejects cross-owner/reserved identities/stale generation and defaults to useful unsupported fallback
+  ---
+  duration_ms: 1.769458
+  type: 'test'
+  ...
+# Subtest: disconnect during in-flight profile preserves revocation and never refreshes old branding; current 401 revokes
+ok 51 - disconnect during in-flight profile preserves revocation and never refreshes old branding; current 401 revokes
+  ---
+  duration_ms: 4.214583
+  type: 'test'
+  ...
+# Subtest: a stale profile 401 after rotation cannot revoke the verified replacement
+ok 52 - a stale profile 401 after rotation cannot revoke the verified replacement
+  ---
+  duration_ms: 0.978916
+  type: 'test'
+  ...
+# Subtest: profile route enforces session/origin/CSRF, schema/body bounds and sanitized errors
+ok 53 - profile route enforces session/origin/CSRF, schema/body bounds and sanitized errors
+  ---
+  duration_ms: 48.502458
+  type: 'test'
+  ...
+# Subtest: profile-only Unix request allowance preserves normal-method limits and runner scope validation
+ok 54 - profile-only Unix request allowance preserves normal-method limits and runner scope validation
+  ---
+  duration_ms: 27.452792
+  type: 'test'
+  ...
+# Subtest: BYOB authenticates actual application/bot/account and derives bounded provider brand
+ok 55 - BYOB authenticates actual application/bot/account and derives bounded provider brand
+  ---
+  duration_ms: 14.59625
+  type: 'test'
+  ...
+# Subtest: BYOB accepts active team owner/admin/developer, rejects invites and read-only membership
+ok 56 - BYOB accepts active team owner/admin/developer, rejects invites and read-only membership
+  ---
+  duration_ms: 1.575459
+  type: 'test'
+  ...
+# Subtest: Discord channel overrides and bot installation are verified independently of client IDs
+ok 57 - Discord channel overrides and bot installation are verified independently of client IDs
+  ---
+  duration_ms: 4.151
+  type: 'test'
+  ...
+# Subtest: revocation and ownership transfer cannot retain readiness; provider errors never reflect raw tokens
+ok 58 - revocation and ownership transfer cannot retain readiness; provider errors never reflect raw tokens
+  ---
+  duration_ms: 0.455542
+  type: 'test'
+  ...
+# Subtest: install links use verified application and selected server with bounded permissions
+ok 59 - install links use verified application and selected server with bounded permissions
+  ---
+  duration_ms: 0.246542
+  type: 'test'
+  ...
+# (node:88087) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: private routes enforce session/Origin/CSRF, bound input, explicit consent and safe responses
+ok 60 - private routes enforce session/Origin/CSRF, bound input, explicit consent and safe responses
+  ---
+  duration_ms: 52.082584
+  type: 'test'
+  ...
+# Subtest: isolated credential document is noncached, blocks external scripts/network and emits no credential to parent
+ok 61 - isolated credential document is noncached, blocks external scripts/network and emits no credential to parent
+  ---
+  duration_ms: 3.69625
+  type: 'test'
+  ...
+# Subtest: real browser: private token clears after submit/navigation, never reaches responses, storage or parent messages
+ok 62 - real browser: private token clears after submit/navigation, never reaches responses, storage or parent messages
+  ---
+  duration_ms: 387.309125
+  type: 'test'
+  ...
+# (node:88459) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: separate catalog has exactly 13 accurately annotated OAuth tools and no paid model builder
+ok 63 - separate catalog has exactly 13 accurately annotated OAuth tools and no paid model builder
+  ---
+  duration_ms: 2.62125
+  type: 'test'
+  ...
+# Subtest: resource discovery, challenge and exact transport reject manual tokens, hostile origins/hosts, sessions, batches and oversized input
+ok 64 - resource discovery, challenge and exact transport reject manual tokens, hostile origins/hosts, sessions, batches and oversized input
+  ---
+  duration_ms: 43.662416
+  type: 'test'
+  ...
+# Subtest: owner binding, execution scope and explicit allowlist deny foreign source and paid inference without charging model spend
+ok 65 - owner binding, execution scope and explicit allowlist deny foreign source and paid inference without charging model spend
+  ---
+  duration_ms: 30.016292
+  type: 'test'
+  ...
+# Subtest: source edits retain idempotency and strict inputs; revoked authorization is rechecked even on cached operations
+ok 66 - source edits retain idempotency and strict inputs; revoked authorization is rechecked even on cached operations
+  ---
+  duration_ms: 17.238458
+  type: 'test'
+  ...
+# Subtest: revocation during asynchronous action suppresses results and rechecks local authorization
+ok 67 - revocation during asynchronous action suppresses results and rechecks local authorization
+  ---
+  duration_ms: 11.64025
+  type: 'test'
+  ...
+# Subtest: browser linking consumes callback once, requires flow cookie, same session/CSRF and separate deploy consent
+ok 68 - browser linking consumes callback once, requires flow cookie, same session/CSRF and separate deploy consent
+  ---
+  duration_ms: 20.094625
+  type: 'test'
+  ...
+# Subtest: disconnect is owner-bound and does not leak identities; link expiry, pending-session expiry and capacities are enforced
+ok 69 - disconnect is owner-bound and does not leak identities; link expiry, pending-session expiry and capacities are enforced
+  ---
+  duration_ms: 21.134708
+  type: 'test'
+  ...
+# Subtest: revocation during provider exchange cancels the processing flow without restoring consent
+ok 70 - revocation during provider exchange cancels the processing flow without restoring consent
+  ---
+  duration_ms: 8.381167
+  type: 'test'
+  ...
+# Subtest: real MCP SDK client initializes, lists OAuth metadata, and invokes owner tools through injected Streamable HTTP
+ok 71 - real MCP SDK client initializes, lists OAuth metadata, and invokes owner tools through injected Streamable HTTP
+  ---
+  duration_ms: 19.523583
+  type: 'test'
+  ...
+# Subtest: real OIDC SDK account linking verifies signature, issuer, audience, nonce, state, PKCE and verified UserInfo
+ok 72 - real OIDC SDK account linking verifies signature, issuer, audience, nonce, state, PKCE and verified UserInfo
+  ---
+  duration_ms: 79.681458
+  type: 'test'
+  ...
+# Subtest: provider configuration fails closed on missing PKCE, scopes, issuer identification, UserInfo and insecure endpoints
+ok 73 - provider configuration fails closed on missing PKCE, scopes, issuer identification, UserInfo and insecure endpoints
+  ---
+  duration_ms: 23.51475
+  type: 'test'
+  ...
+# Subtest: MCP introspection rejects wrong resource/client/issuer, inactive, expired, future, overlong and widened scopes
+ok 74 - MCP introspection rejects wrong resource/client/issuer, inactive, expired, future, overlong and widened scopes
+  ---
+  duration_ms: 0.359709
+  type: 'test'
+  ...
+# Subtest: offline package fixture preserves portable metadata and exactly five positive/three negative unrun cases without bindings or credentials
+ok 75 - offline package fixture preserves portable metadata and exactly five positive/three negative unrun cases without bindings or credentials
+  ---
+  duration_ms: 27.52425
+  type: 'test'
+  ...
+# Subtest: deployment rejects forks, PRs, stale or failed runs and wrong workflows
+ok 76 - deployment rejects forks, PRs, stale or failed runs and wrong workflows
+  ---
+  duration_ms: 0.602708
+  type: 'test'
+  ...
+# Subtest: bounded polling handles propagation, terminal failure and uncertainty
+ok 77 - bounded polling handles propagation, terminal failure and uncertainty
+  ---
+  duration_ms: 0.419834
+  type: 'test'
+  ...
+# Subtest: schema and security fingerprints change independently of ordinary code
+ok 78 - schema and security fingerprints change independently of ordinary code
+  ---
+  duration_ms: 1.063167
+  type: 'test'
+  ...
+# Subtest: authentication, authorization, orchestration and sandbox changes require review
+ok 79 - authentication, authorization, orchestration and sandbox changes require review
+  ---
+  duration_ms: 0.429958
+  type: 'test'
+  ...
+# Subtest: complete artifact fixture matches every committed source root selected by packager
+ok 80 - complete artifact fixture matches every committed source root selected by packager
+  ---
+  duration_ms: 0.180833
+  type: 'test'
+  ...
+# Subtest: main auto-deploy proposal remains literal-disabled before approval
+ok 81 - main auto-deploy proposal remains literal-disabled before approval
+  ---
+  duration_ms: 0.15375
+  type: 'test'
+  ...
+# Subtest: exact one-time approval proposal binds immutable trust and independently reviewed control bytes
+ok 82 - exact one-time approval proposal binds immutable trust and independently reviewed control bytes
+  ---
+  duration_ms: 0.445084
+  type: 'test'
+  ...
+# Subtest: offline Python updater fault injection passes
+ok 83 - offline Python updater fault injection passes
+  ---
+  duration_ms: 101.329792
+  type: 'test'
+  ...
+# (node:88712) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: counter persists, duplicates do not increment, conflicting receipt rejects, restart recovers
+ok 84 - counter persists, duplicates do not increment, conflicting receipt rejects, restart recovers
+  ---
+  duration_ms: 95.765292
+  type: 'test'
+  ...
+# Subtest: sandbox rejects loops, process access, oversized state, forged cross-channel actions and too many replies
+ok 85 - sandbox rejects loops, process access, oversized state, forged cross-channel actions and too many replies
+  ---
+  duration_ms: 386.150208
+  type: 'test'
+  ...
+# Subtest: source validation denies traversal, dependency files, invalid manifest and embedded secrets
+ok 86 - source validation denies traversal, dependency files, invalid manifest and embedded secrets
+  ---
+  duration_ms: 0.815458
+  type: 'test'
+  ...
+# Subtest: contract tests are hash-linked to exact source
+ok 87 - contract tests are hash-linked to exact source
+  ---
+  duration_ms: 189.470292
+  type: 'test'
+  ...
+# Subtest: HTTP auth, ownership, CSRF, repeat publish, stop, rollback, stale tests and retries
+ok 88 - HTTP auth, ownership, CSRF, repeat publish, stop, rollback, stale tests and retries
+  ---
+  duration_ms: 300.827583
+  type: 'test'
+  ...
+# Subtest: per-bot operation concurrency rejects repeat clicks in flight and allows retry after failure
+ok 89 - per-bot operation concurrency rejects repeat clicks in flight and allows retry after failure
+  ---
+  duration_ms: 8.384417
+  type: 'test'
+  ...
+# Subtest: Fly config is bounded, immutable, bot-scoped and never includes credential source
+ok 90 - Fly config is bounded, immutable, bot-scoped and never includes credential source
+  ---
+  duration_ms: 0.329542
+  type: 'test'
+  ...
+# Subtest: live Fly fails closed before network without approval and mock never calls fetch
+ok 91 - live Fly fails closed before network without approval and mock never calls fetch
+  ---
+  duration_ms: 0.232167
+  type: 'test'
+  ...
+# Subtest: Fly mocked HTTP lifecycle verifies network, encrypted volume and immutable release before create/update
+ok 92 - Fly mocked HTTP lifecycle verifies network, encrypted volume and immutable release before create/update
+  ---
+  duration_ms: 3.809
+  type: 'test'
+  ...
+# Subtest: daily builder budget and bot quotas are enforced
+ok 93 - daily builder budget and bot quotas are enforced
+  ---
+  duration_ms: 12.34375
+  type: 'test'
+  ...
+# Subtest: uncertain live deployment is persisted and cannot blindly create again after restart
+ok 94 - uncertain live deployment is persisted and cannot blindly create again after restart
+  ---
+  duration_ms: 205.362
+  type: 'test'
+  ...
+# Subtest: workerd deadlines and globals are isolated across invocations
+ok 95 - workerd deadlines and globals are isolated across invocations
+  ---
+  duration_ms: 217.457959
+  type: 'test'
+  ...
+# Subtest: Fly log reader uses the official fixed cmd contract and validates bounded output
+ok 96 - Fly log reader uses the official fixed cmd contract and validates bounded output
+  ---
+  duration_ms: 0.755042
+  type: 'test'
+  ...
+# Subtest: production start refuses missing password auth and insecure cookies
+ok 97 - production start refuses missing password auth and insecure cookies
+  ---
+  duration_ms: 0.086417
+  type: 'test'
+  ...
+# Subtest: rehearsal persistence requires a retained SQL value, not two replies, and supports stateless bot handlers
+ok 98 - rehearsal persistence requires a retained SQL value, not two replies, and supports stateless bot handlers
+  ---
+  duration_ms: 190.579666
+  type: 'test'
+  ...
+# (node:89023) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: deletion API requires owned identity, CSRF/origin, exact confirmation and retention acknowledgment; retries reconcile without data removal
+ok 99 - deletion API requires owned identity, CSRF/origin, exact confirmation and retention acknowledgment; retries reconcile without data removal
+  ---
+  duration_ms: 43.811166
+  type: 'test'
+  ...
+# Subtest: delete aborts only its own in-flight generation, revokes retained tool callbacks and cannot commit a stale result
+ok 100 - delete aborts only its own in-flight generation, revokes retained tool callbacks and cannot commit a stale result
+  ---
+  duration_ms: 5.6895
+  type: 'test'
+  ...
+# Subtest: delete during uncertain publish permanently fences stale saves and cached success across web restart while retaining immutable release references
+ok 101 - delete during uncertain publish permanently fences stale saves and cached success across web restart while retaining immutable release references
+  ---
+  duration_ms: 15.374792
+  type: 'test'
+  ...
+# Subtest: broker deletion revokes routes, cancels only the owned sandbox, drops queued publishes/events and survives restart with data retained
+ok 102 - broker deletion revokes routes, cancels only the owned sandbox, drops queued publishes/events and survives restart with data retained
+  ---
+  duration_ms: 14.007417
+  type: 'test'
+  ...
+# Subtest: deletion during a source snapshot keeps source and objects but fences the subsequent fork and stale capture
+ok 103 - deletion during a source snapshot keeps source and objects but fences the subsequent fork and stale capture
+  ---
+  duration_ms: 63.917083
+  type: 'test'
+  ...
+# Subtest: archived enrollment retains its slot and tombstone in backups, frees only the channel, and cannot finish an in-flight enrollment
+ok 104 - archived enrollment retains its slot and tombstone in backups, frees only the channel, and cannot finish an in-flight enrollment
+  ---
+  duration_ms: 118.125375
+  type: 'test'
+  ...
+# (node:89196) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: compiled artifact reuse copies results, invalidates changed source/migrations and still rejects forbidden imports
+ok 105 - compiled artifact reuse copies results, invalidates changed source/migrations and still rejects forbidden imports
+  ---
+  duration_ms: 15.381417
+  type: 'test'
+  ...
+# Subtest: publish reuses only the authoritative active tested version; stopped, changed and uncertain releases still take their guarded paths
+ok 106 - publish reuses only the authoritative active tested version; stopped, changed and uncertain releases still take their guarded paths
+  ---
+  duration_ms: 404.123959
+  type: 'test'
+  ...
+# (node:89233) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: signin diagnostics distinguish safe failure stages and persisted challenges survive web restart
+ok 107 - signin diagnostics distinguish safe failure stages and persisted challenges survive web restart
+  ---
+  duration_ms: 49.234125
+  type: 'test'
+  ...
+# Subtest: token schema diagnostics expose only fixed field/presence/type/issue categories while retaining exact validation
+ok 108 - token schema diagnostics expose only fixed field/presence/type/issue categories while retaining exact validation
+  ---
+  duration_ms: 3.182792
+  type: 'test'
+  ...
+# Subtest: login accepts identify in a bounded provider scope list while requesting only identify and retaining all credential checks
+ok 109 - login accepts identify in a bounded provider scope list while requesting only identify and retaining all credential checks
+  ---
+  duration_ms: 2.42225
+  type: 'test'
+  ...
+# Subtest: Discord uses confidential code grant and identify-only Current User, stable verified ID ownership and no OIDC/email/guild/bot scope
+ok 110 - Discord uses confidential code grant and identify-only Current User, stable verified ID ownership and no OIDC/email/guild/bot scope
+  ---
+  duration_ms: 0.419167
+  type: 'test'
+  ...
+# Subtest: Discord rejects forged/duplicate state, redirects, denial, wrong profiles/scopes, provider errors and oversized responses without leaking secrets
+ok 111 - Discord rejects forged/duplicate state, redirects, denial, wrong profiles/scopes, provider errors and oversized responses without leaking secrets
+  ---
+  duration_ms: 1.005084
+  type: 'test'
+  ...
+# {"event":"signin_failed","category":"challenge-missing","cookiePresent":true,"challengeFound":false}
+# {"event":"signin_failed","category":"challenge-expired","cookiePresent":true,"challengeFound":true}
+# Subtest: Discord HTTP callback rotates host-only sessions, consumes challenges once, keeps stable account isolation and CSRF, discards provider tokens/profile
+ok 112 - Discord HTTP callback rotates host-only sessions, consumes challenges once, keeps stable account isolation and CSRF, discards provider tokens/profile
+  ---
+  duration_ms: 21.369375
+  type: 'test'
+  ...
+# (node:89241) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: directory scopes names to session/project and rejects unauthorized guilds, expired proofs, CSRF and other owners
+ok 113 - directory scopes names to session/project and rejects unauthorized guilds, expired proofs, CSRF and other owners
+  ---
+  duration_ms: 52.911833
+  type: 'test'
+  ...
+# Subtest: directory discards late channel results after logout and project deletion
+ok 114 - directory discards late channel results after logout and project deletion
+  ---
+  duration_ms: 12.475375
+  type: 'test'
+  ...
+# Subtest: trusted bot directory excludes voice/hidden/unwritable channels and fences generation changes after fetch
+ok 115 - trusted bot directory excludes voice/hidden/unwritable channels and fences generation changes after fetch
+  ---
+  duration_ms: 0.55725
+  type: 'test'
+  ...
+# Subtest: OAuth discovery returns only administered servers and no grant or other profile fields
+ok 116 - OAuth discovery returns only administered servers and no grant or other profile fields
+  ---
+  duration_ms: 2.815458
+  type: 'test'
+  ...
+# Subtest: root directory works before enrollment without admitting a tenant and denies tombstones, stale generation and expired authority
+ok 117 - root directory works before enrollment without admitting a tenant and denies tombstones, stale generation and expired authority
+  ---
+  duration_ms: 38.861333
+  type: 'test'
+  ...
+# {"event":"signin_failed","category":"challenge-missing","cookiePresent":true,"challengeFound":false}
+# Subtest: app discovery callback binds original session, consumes challenge once and preserves existing connection
+ok 118 - app discovery callback binds original session, consumes challenge once and preserves existing connection
+  ---
+  duration_ms: 237.731834
+  type: 'test'
+  ...
+# Subtest: picker bot installation is bound to an authorized server, needs CSRF and never enrolls or deploys a project
+ok 119 - picker bot installation is bound to an authorized server, needs CSRF and never enrolls or deploys a project
+  ---
+  duration_ms: 10.5415
+  type: 'test'
+  ...
+# Subtest: event settings UI exposes all five events, approval reasons, alias validation and opt-in controls
+ok 120 - event settings UI exposes all five events, approval reasons, alias validation and opt-in controls
+  ---
+  duration_ms: 600.840791
+  type: 'test'
+  ...
+# (node:89277) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: readable aliases are guild-scoped, proof-bound, persistent and tenant/generation fenced
+ok 121 - readable aliases are guild-scoped, proof-bound, persistent and tenant/generation fenced
+  ---
+  duration_ms: 12.285
+  type: 'test'
+  ...
+# Subtest: all five subscriptions default off; approval and connected-intent gates cannot come from selection
+ok 122 - all five subscriptions default off; approval and connected-intent gates cannot come from selection
+  ---
+  duration_ms: 4.136333
+  type: 'test'
+  ...
+# Subtest: join fanout is explicit; nonmention/reaction/DM ambiguity fails closed and stale subscription gates apply again
+ok 123 - join fanout is explicit; nonmention/reaction/DM ambiguity fails closed and stale subscription gates apply again
+  ---
+  duration_ms: 5.954708
+  type: 'test'
+  ...
+# Subtest: button capabilities reject cross-tenant/user/channel/release and expired or rotated use
+ok 124 - button capabilities reject cross-tenant/user/channel/release and expired or rotated use
+  ---
+  duration_ms: 7.123208
+  type: 'test'
+  ...
+# Subtest: new occurrence IDs separate native receipts by kind/binding; duplicate join/reaction dispatch survives restart
+ok 125 - new occurrence IDs separate native receipts by kind/binding; duplicate join/reaction dispatch survives restart
+  ---
+  duration_ms: 13.183958
+  type: 'test'
+  ...
+# Subtest: private DM events use their incoming channel under exactly one BYOB subscription and cannot carry arbitrary actions
+ok 126 - private DM events use their incoming channel under exactly one BYOB subscription and cannot carry arbitrary actions
+  ---
+  duration_ms: 4.384333
+  type: 'test'
+  ...
+# Subtest: BYOB plans register individual guild commands, retain IDs after partial failure and reject routing/name collisions
+ok 127 - BYOB plans register individual guild commands, retain IDs after partial failure and reject routing/name collisions
+  ---
+  duration_ms: 23.969291
+  type: 'test'
+  ...
+# Subtest: partial BYOB registration stores each completed owned ID, preserves uncertain phase and refuses foreign names before mutation
+ok 128 - partial BYOB registration stores each completed owned ID, preserves uncertain phase and refuses foreign names before mutation
+  ---
+  duration_ms: 8.56425
+  type: 'test'
+  ...
+# Subtest: real SDK message alias selection and nonmention admission obey subscriptions, unknown explicit alias cannot reach default
+ok 129 - real SDK message alias selection and nonmention admission obey subscriptions, unknown explicit alias cannot reach default
+  ---
+  duration_ms: 14.342791
+  type: 'test'
+  ...
+# Subtest: member join fanout and reaction SDK adapters are opt-in and deduplicate stable occurrences
+ok 130 - member join fanout and reaction SDK adapters are opt-in and deduplicate stable occurrences
+  ---
+  duration_ms: 16.383625
+  type: 'test'
+  ...
+# Subtest: platform button projection acknowledges privately, never carries interaction token, and rechecks the original user
+ok 131 - platform button projection acknowledges privately, never carries interaction token, and rechecks the original user
+  ---
+  duration_ms: 11.570208
+  type: 'test'
+  ...
+# Subtest: gateway drain waits for admitted effect settlement while synchronously stopping further events
+ok 132 - gateway drain waits for admitted effect settlement while synchronously stopping further events
+  ---
+  duration_ms: 18.419583
+  type: 'test'
+  ...
+# Subtest: native restricted Worker accepts button proposals and rejects forged IDs, unsafe labels and prototype tampering
+ok 133 - native restricted Worker accepts button proposals and rejects forged IDs, unsafe labels and prototype tampering
+  ---
+  duration_ms: 206.143875
+  type: 'test'
+  ...
+# Subtest: SDK private DM adapter preserves incoming channel and verifies its recipient before delivery
+ok 134 - SDK private DM adapter preserves incoming channel and verifies its recipient before delivery
+  ---
+  duration_ms: 15.170958
+  type: 'test'
+  ...
+# Subtest: a BYOB binding's display root cannot shadow another project's actual top-level command
+ok 135 - a BYOB binding's display root cannot shadow another project's actual top-level command
+  ---
+  duration_ms: 9.881042
+  type: 'test'
+  ...
+# Subtest: human guild OAuth requests only explicitly configured identify/guilds and returns bounded nonsecret authority
+ok 136 - human guild OAuth requests only explicitly configured identify/guilds and returns bounded nonsecret authority
+  ---
+  duration_ms: 14.37925
+  type: 'test'
+  ...
+# Subtest: human guild OAuth rejects changed account, missing ManageGuild, excess scope, callback replay hints and redirects without credential diagnostics
+ok 137 - human guild OAuth rejects changed account, missing ManageGuild, excess scope, callback replay hints and redirects without credential diagnostics
+  ---
+  duration_ms: 3.127583
+  type: 'test'
+  ...
+# (node:89310) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: trusted Client factory snapshots the lease and readiness requires real SDK readiness plus durable authority
+ok 138 - trusted Client factory snapshots the lease and readiness requires real SDK readiness plus durable authority
+  ---
+  duration_ms: 15.902417
+  type: 'test'
+  ...
+# Subtest: concurrent starts serialize, synchronous rotation cancels hanging login, and old stop cannot close replacement
+ok 139 - concurrent starts serialize, synchronous rotation cancels hanging login, and old stop cannot close replacement
+  ---
+  duration_ms: 10.490209
+  type: 'test'
+  ...
+# Subtest: bounded startup and retryable shutdown sanitize diagnostics and never revive delayed login
+ok 140 - bounded startup and retryable shutdown sanitize diagnostics and never revive delayed login
+  ---
+  duration_ms: 42.312083
+  type: 'test'
+  ...
+# Subtest: factory registration uses captured sixth lease; cache fence during command fetch prevents mutation
+ok 141 - factory registration uses captured sixth lease; cache fence during command fetch prevents mutation
+  ---
+  duration_ms: 11.309542
+  type: 'test'
+  ...
+# Subtest: factory registration uses captured sixth lease; durable rotation during command fetch prevents mutation
+ok 142 - factory registration uses captured sixth lease; durable rotation during command fetch prevents mutation
+  ---
+  duration_ms: 7.417875
+  type: 'test'
+  ...
+# Subtest: factory registration uses captured sixth lease; project deletion during command fetch prevents mutation
+ok 143 - factory registration uses captured sixth lease; project deletion during command fetch prevents mutation
+  ---
+  duration_ms: 6.613084
+  type: 'test'
+  ...
+# Subtest: project deletion fences its in-flight effect while the same identity continues serving another project
+ok 144 - project deletion fences its in-flight effect while the same identity continues serving another project
+  ---
+  duration_ms: 39.201
+  type: 'test'
+  ...
+# Subtest: replacement factory routes a fresh binding and registers its commands; stale Client cannot adopt the new generation
+ok 145 - replacement factory routes a fresh binding and registers its commands; stale Client cannot adopt the new generation
+  ---
+  duration_ms: 9.989292
+  type: 'test'
+  ...
+# Subtest: timed-out command read cancels its transport and a late result cannot mutate Discord
+ok 146 - timed-out command read cancels its transport and a late result cannot mutate Discord
+  ---
+  duration_ms: 59.940625
+  type: 'test'
+  ...
+# Subtest: concrete BYOB vault/service factory rotates credentials; network disconnect and stale 401 preserve replacement
+ok 147 - concrete BYOB vault/service factory rotates credentials; network disconnect and stale 401 preserve replacement
+  ---
+  duration_ms: 33.861833
+  type: 'test'
+  ...
+# (node:89581) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: restricted Unix composition owns one root identity/vault/routing database and requires an existing hosted scope
+ok 148 - restricted Unix composition owns one root identity/vault/routing database and requires an existing hosted scope
+  ---
+  duration_ms: 39.947333
+  type: 'test'
+  ...
+# Subtest: human attestation and actual Client permissions bind the exact selected generation; rotation fences pending permission proof
+ok 149 - human attestation and actual Client permissions bind the exact selected generation; rotation fences pending permission proof
+  ---
+  duration_ms: 31.242541
+  type: 'test'
+  ...
+# Subtest: bounded concurrent private operations cannot activate after timeout; project fences remain available during provider work
+ok 150 - bounded concurrent private operations cannot activate after timeout; project fences remain available during provider work
+  ---
+  duration_ms: 70.750875
+  type: 'test'
+  ...
+# Subtest: managed-only composition uses the injected Client and historical v2 admission permanently disables legacy fallback
+ok 151 - managed-only composition uses the injected Client and historical v2 admission permanently disables legacy fallback
+  ---
+  duration_ms: 12.558209
+  type: 'test'
+  ...
+# Subtest: explicit installation policy survives short OAuth attestation and is capped by existing hosted allowance expiry
+ok 152 - explicit installation policy survives short OAuth attestation and is capped by existing hosted allowance expiry
+  ---
+  duration_ms: 15.724959
+  type: 'test'
+  ...
+# Subtest: proven managed revocation durably fences its generation and requires a newly reviewed generation after restart
+ok 153 - proven managed revocation durably fences its generation and requires a newly reviewed generation after restart
+  ---
+  duration_ms: 15.608084
+  type: 'test'
+  ...
+# Subtest: human authorization must still be fresh at bind; absent installation policy preserves the short binding limit
+ok 154 - human authorization must still be fresh at bind; absent installation policy preserves the short binding limit
+  ---
+  duration_ms: 28.666708
+  type: 'test'
+  ...
+# Subtest: actual SDK Gateway and restricted Unix RPC reach native Worker; restart retains stable-user SQL and project deletion preserves reusable identity
+ok 155 - actual SDK Gateway and restricted Unix RPC reach native Worker; restart retains stable-user SQL and project deletion preserves reusable identity
+  ---
+  duration_ms: 544.6735
+  type: 'test'
+  ...
+# (node:89733) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: approved production factory uses one managed Client, fences disconnects and preserves only untouched legacy routes
+ok 156 - approved production factory uses one managed Client, fences disconnects and preserves only untouched legacy routes
+  ---
+  duration_ms: 21.02125
+  type: 'test'
+  ...
+# Subtest: proven managed token revocation remains fenced across reconnect and requires a reviewed newer startup generation
+ok 157 - proven managed token revocation remains fenced across reconnect and requires a reviewed newer startup generation
+  ---
+  duration_ms: 7.895041
+  type: 'test'
+  ...
+# Subtest: production composition rejects image, application, command approval and private vault key mismatches before feature activation
+ok 158 - production composition rejects image, application, command approval and private vault key mismatches before feature activation
+  ---
+  duration_ms: 4.539
+  type: 'test'
+  ...
+# Subtest: stopped deployment drop-ins provide private vault credential only to runner and bind exact approved image/application
+ok 159 - stopped deployment drop-ins provide private vault credential only to runner and bind exact approved image/application
+  ---
+  duration_ms: 6.134875
+  type: 'test'
+  ...
+# (node:89737) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: app advertises Discord features unavailable and mounts no private intake by default
+ok 160 - app advertises Discord features unavailable and mounts no private intake by default
+  ---
+  duration_ms: 40.075709
+  type: 'test'
+  ...
+# Subtest: managed bindings work independently with approved authority and bridge but no BYOB backend
+ok 161 - managed bindings work independently with approved authority and bridge but no BYOB backend
+  ---
+  duration_ms: 27.253541
+  type: 'test'
+  ...
+# Subtest: wired app persists selected reusable identity and fences only deleted project bindings
+ok 162 - wired app persists selected reusable identity and fences only deleted project bindings
+  ---
+  duration_ms: 39.763375
+  type: 'test'
+  ...
+# Subtest: optional vault/bridge failures retain sanitized retries while core archive, other fences and shutdown proceed
+ok 163 - optional vault/bridge failures retain sanitized retries while core archive, other fences and shutdown proceed
+  ---
+  duration_ms: 29.115625
+  type: 'test'
+  ...
+# Subtest: real mounted main UI uses server feature flags, isolated intake, saved selection and verified bindings
+ok 164 - real mounted main UI uses server feature flags, isolated intake, saved selection and verified bindings
+  ---
+  duration_ms: 960.02475
+  type: 'test'
+  ...
+# (node:90498) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: web approval cannot broaden BYOB or command features advertised by the root
+ok 165 - web approval cannot broaden BYOB or command features advertised by the root
+  ---
+  duration_ms: 52.716625
+  type: 'test'
+  ...
+# {"event":"signin_failed","category":"challenge-missing","cookiePresent":true,"challengeFound":false}
+# Subtest: actual restricted Unix root composition owns BYOB identities/selection and enforces web session, CSRF, hosting and guild OAuth
+ok 166 - actual restricted Unix root composition owns BYOB identities/selection and enforces web session, CSRF, hosting and guild OAuth
+  ---
+  duration_ms: 64.160292
+  type: 'test'
+  ...
+# {"event":"signin_failed","category":"authorization-flow","cookiePresent":true,"challengeFound":true}
+# {"event":"signin_failed","category":"authorization-flow","cookiePresent":true,"challengeFound":true}
+# {"event":"signin_failed","category":"authorization-flow","cookiePresent":true,"challengeFound":true}
+# Subtest: guild OAuth callback refuses session loss, selection generation changes and project deletion during exchange
+ok 167 - guild OAuth callback refuses session loss, selection generation changes and project deletion during exchange
+  ---
+  duration_ms: 72.911375
+  type: 'test'
+  ...
+# Subtest: remote app registers explicitly approved immutable commands and dispatches v2 through the actual native Worker
+ok 168 - remote app registers explicitly approved immutable commands and dispatches v2 through the actual native Worker
+  ---
+  duration_ms: 360.701917
+  type: 'test'
+  ...
+# (node:90532) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: enrollment OAuth uses the registered callback and independently proves Current User and Manage Server; callback hints grant nothing
+ok 169 - enrollment OAuth uses the registered callback and independently proves Current User and Manage Server; callback hints grant nothing
+  ---
+  duration_ms: 8.2105
+  type: 'test'
+  ...
+# Subtest: bounded public enrollment denies forged proofs/routes, keeps native SQLite through stop/restart, and restores fenced slot identities
+ok 170 - bounded public enrollment denies forged proofs/routes, keeps native SQLite through stop/restart, and restores fenced slot identities
+  ---
+  duration_ms: 554.558
+  type: 'test'
+  ...
+# Subtest: public enrollment capacity is persistent and channel ownership is exclusive across users; Gateway failure reserves no slot
+ok 171 - public enrollment capacity is persistent and channel ownership is exclusive across users; Gateway failure reserves no slot
+  ---
+  duration_ms: 17.77325
+  type: 'test'
+  ...
+# Subtest: an interrupted reserved enrollment retains its slot and exclusive route, and a fresh verified proof completes it without reusing data
+ok 172 - an interrupted reserved enrollment retains its slot and exclusive route, and a fresh verified proof completes it without reusing data
+  ---
+  duration_ms: 8.757667
+  type: 'test'
+  ...
+# Subtest: Gateway independently checks application, guild, channel type and effective permissions before enrollment without posting
+ok 173 - Gateway independently checks application, guild, channel type and effective permissions before enrollment without posting
+  ---
+  duration_ms: 9.544834
+  type: 'test'
+  ...
+# {"event":"signin_failed","category":"challenge-missing","cookiePresent":true,"challengeFound":false}
+# {"event":"signin_failed","category":"authorization-flow","cookiePresent":true,"challengeFound":true}
+# Subtest: authenticated enrollment binds the session, owner, bot, CSRF and channel; one-use callback grants private control capability only
+ok 174 - authenticated enrollment binds the session, owner, bot, CSRF and channel; one-use callback grants private control capability only
+  ---
+  duration_ms: 61.647625
+  type: 'test'
+  ...
+# Subtest: snapshot isolation, deterministic package, full path/type/binary preservation and sibling exclusion
+ok 175 - snapshot isolation, deterministic package, full path/type/binary preservation and sibling exclusion
+  ---
+  duration_ms: 6.774875
+  type: 'test'
+  ...
+# Subtest: partial failure has no release; durable selection retries identical after service restart/source changes
+ok 176 - partial failure has no release; durable selection retries identical after service restart/source changes
+  ---
+  duration_ms: 159.005791
+  type: 'test'
+  ...
+# Subtest: unknown response after release commit is safe to retry
+ok 177 - unknown response after release commit is safe to retry
+  ---
+  duration_ms: 125.651041
+  type: 'test'
+  ...
+# Subtest: concurrent same-key retry is serialized; different expected hash conflicts
+ok 178 - concurrent same-key retry is serialized; different expected hash conflicts
+  ---
+  duration_ms: 126.10825
+  type: 'test'
+  ...
+# Subtest: reject wrong tenant/agent/subject/actor, stale snapshot/manifest and full source arguments
+ok 179 - reject wrong tenant/agent/subject/actor, stale snapshot/manifest and full source arguments
+  ---
+  duration_ms: 6.6355
+  type: 'test'
+  ...
+# Subtest: reject traversal, Windows paths, encoded separators, NFC aliases and duplicate normalized/case paths
+ok 180 - reject traversal, Windows paths, encoded separators, NFC aliases and duplicate normalized/case paths
+  ---
+  duration_ms: 0.35875
+  type: 'test'
+  ...
+# Subtest: reject unsafe archives, malformed base64, hash/size/type tampering, unknown fields and noncanonical JSON
+ok 181 - reject unsafe archives, malformed base64, hash/size/type tampering, unknown fields and noncanonical JSON
+  ---
+  duration_ms: 0.662959
+  type: 'test'
+  ...
+# Subtest: file count, individual/total/package size and depth limits
+ok 182 - file count, individual/total/package size and depth limits
+  ---
+  duration_ms: 0.73575
+  type: 'test'
+  ...
+# Subtest: pagination across 64 files; repeated cursors and out-of-prefix listings fail closed
+ok 183 - pagination across 64 files; repeated cursors and out-of-prefix listings fail closed
+  ---
+  duration_ms: 1.227375
+  type: 'test'
+  ...
+# Subtest: live API root slash is accepted only at the volume boundary; package paths stay relative
+ok 184 - live API root slash is accepted only at the volume boundary; package paths stay relative
+  ---
+  duration_ms: 0.851792
+  type: 'test'
+  ...
+# Subtest: version and listing changes mid-export are rejected, cancellation and stalled reads are bounded
+ok 185 - version and listing changes mid-export are rejected, cancellation and stalled reads are bounded
+  ---
+  duration_ms: 22.367833
+  type: 'test'
+  ...
+# Subtest: object store rejects arbitrary keys and conflicts, and partial blob bytes cannot become a release
+ok 186 - object store rejects arbitrary keys and conflicts, and partial blob bytes cannot become a release
+  ---
+  duration_ms: 54.679542
+  type: 'test'
+  ...
+# Subtest: object store rejects symlink files and namespace directories
+ok 187 - object store rejects symlink files and namespace directories
+  ---
+  duration_ms: 6.413667
+  type: 'test'
+  ...
+# Subtest: SDK served-tool boundary verifies signatures and tenant then imports by reference (local testRuntime)
+ok 188 - SDK served-tool boundary verifies signatures and tenant then imports by reference (local testRuntime)
+  ---
+  duration_ms: 251.754167
+  type: 'test'
+  ...
+# Subtest: app-scoped Fly deploys verify exact identity and fail closed on isolation or access denial
+    # Subtest: direct network metadata uses only target-app endpoints
+    ok 1 - direct network metadata uses only target-app endpoints
+      ---
+      duration_ms: 10.442666
+      type: 'test'
+      ...
+    # Subtest: missing network requires a recent operator record pinned to this app and tenant
+    ok 2 - missing network requires a recent operator record pinned to this app and tenant
+      ---
+      duration_ms: 2.094125
+      type: 'test'
+      ...
+    # Subtest: missing network and no operator verification
+    ok 3 - missing network and no operator verification
+      ---
+      duration_ms: 0.159208
+      type: 'test'
+      ...
+    # Subtest: other app returned
+    ok 4 - other app returned
+      ---
+      duration_ms: 0.115167
+      type: 'test'
+      ...
+    # Subtest: other organization returned
+    ok 5 - other organization returned
+      ---
+      duration_ms: 0.13825
+      type: 'test'
+      ...
+    # Subtest: missing organization
+    ok 6 - missing organization
+      ---
+      duration_ms: 0.14275
+      type: 'test'
+      ...
+    # Subtest: missing app identity
+    ok 7 - missing app identity
+      ---
+      duration_ms: 0.10025
+      type: 'test'
+      ...
+    # Subtest: default network
+    ok 8 - default network
+      ---
+      duration_ms: 0.168458
+      type: 'test'
+      ...
+    # Subtest: wrong network cannot be overridden by operator record
+    ok 9 - wrong network cannot be overridden by operator record
+      ---
+      duration_ms: 1.484916
+      type: 'test'
+      ...
+    # Subtest: app name reused with new id
+    ok 10 - app name reused with new id
+      ---
+      duration_ms: 0.3565
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other app
+    ok 11 - operator record belongs to other app
+      ---
+      duration_ms: 0.140292
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other organization
+    ok 12 - operator record belongs to other organization
+      ---
+      duration_ms: 0.1245
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other network
+    ok 13 - operator record belongs to other network
+      ---
+      duration_ms: 0.189083
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other bot
+    ok 14 - operator record belongs to other bot
+      ---
+      duration_ms: 0.175667
+      type: 'test'
+      ...
+    # Subtest: operator record belongs to other owner
+    ok 15 - operator record belongs to other owner
+      ---
+      duration_ms: 0.105833
+      type: 'test'
+      ...
+    # Subtest: operator record transplanted to other tenant
+    ok 16 - operator record transplanted to other tenant
+      ---
+      duration_ms: 0.3025
+      type: 'test'
+      ...
+    # Subtest: stale operator record
+    ok 17 - stale operator record
+      ---
+      duration_ms: 0.124667
+      type: 'test'
+      ...
+    # Subtest: future operator record
+    ok 18 - future operator record
+      ---
+      duration_ms: 0.09675
+      type: 'test'
+      ...
+    # Subtest: 401 authentication denied
+    ok 19 - 401 authentication denied
+      ---
+      duration_ms: 0.077416
+      type: 'test'
+      ...
+    # Subtest: 403 scoped access denied
+    ok 20 - 403 scoped access denied
+      ---
+      duration_ms: 0.057458
+      type: 'test'
+      ...
+    # Subtest: 404 target app missing
+    ok 21 - 404 target app missing
+      ---
+      duration_ms: 0.053583
+      type: 'test'
+      ...
+    # Subtest: token cannot reach another app and no broad fallback is attempted
+    ok 22 - token cannot reach another app and no broad fallback is attempted
+      ---
+      duration_ms: 0.268875
+      type: 'test'
+      ...
+    # Subtest: encrypted volume and existing bot ownership remain required before any mutation
+    ok 23 - encrypted volume and existing bot ownership remain required before any mutation
+      ---
+      duration_ms: 0.454917
+      type: 'test'
+      ...
+    1..23
+ok 189 - app-scoped Fly deploys verify exact identity and fail closed on isolation or access denial
+  ---
+  duration_ms: 20.284417
+  type: 'test'
+  ...
+# (node:91315) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: relay actual HTTP and native Worker enforce one event/send; normalized payload contains no raw user text or token
+ok 190 - relay actual HTTP and native Worker enforce one event/send; normalized payload contains no raw user text or token
+  ---
+  duration_ms: 317.960792
+  type: 'test'
+  ...
+# Subtest: server authenticates, rejects browser origins and forged scope, bounds bodies and redacts errors
+ok 191 - server authenticates, rejects browser origins and forged scope, bounds bodies and redacts errors
+  ---
+  duration_ms: 19.957792
+  type: 'test'
+  ...
+# Subtest: remote dispatch duplicate never reexecutes and a conflicting event ID cannot use the allowance
+ok 192 - remote dispatch duplicate never reexecutes and a conflicting event ID cannot use the allowance
+  ---
+  duration_ms: 8.4425
+  type: 'test'
+  ...
+# Subtest: dispatch response loss is durable uncertainty locally, with no reconnect or automatic event replay
+ok 193 - dispatch response loss is durable uncertainty locally, with no reconnect or automatic event replay
+  ---
+  duration_ms: 12.60025
+  type: 'test'
+  ...
+# Subtest: lost claim response consumes remote and local send reservations; restart cannot issue another lease
+ok 194 - lost claim response consumes remote and local send reservations; restart cannot issue another lease
+  ---
+  duration_ms: 18.388458
+  type: 'test'
+  ...
+# Subtest: send failure and lost acknowledgement never resend on reconnect; acknowledgements are idempotent
+    # Subtest: false
+    ok 1 - false
+      ---
+      duration_ms: 16.854542
+      type: 'test'
+      ...
+    # Subtest: true
+    ok 2 - true
+      ---
+      duration_ms: 13.610542
+      type: 'test'
+      ...
+    1..2
+ok 195 - send failure and lost acknowledgement never resend on reconnect; acknowledgements are idempotent
+  ---
+  duration_ms: 30.842
+  type: 'test'
+  ...
+# Subtest: expiry before event, after dispatch, and during send closes allowance with no extension
+    # Subtest: before
+    ok 1 - before
+      ---
+      duration_ms: 8.420583
+      type: 'test'
+      ...
+    # Subtest: claim
+    ok 2 - claim
+      ---
+      duration_ms: 10.885542
+      type: 'test'
+      ...
+    # Subtest: send
+    ok 3 - send
+      ---
+      duration_ms: 11.208625
+      type: 'test'
+      ...
+    1..3
+ok 196 - expiry before event, after dispatch, and during send closes allowance with no extension
+  ---
+  duration_ms: 30.889625
+  type: 'test'
+  ...
+# Subtest: two generated actions cannot obtain a lease under the single-reply adapter
+ok 197 - two generated actions cannot obtain a lease under the single-reply adapter
+  ---
+  duration_ms: 11.429375
+  type: 'test'
+  ...
+# Subtest: real HTTP timeout is redacted and persists before the request, not retried after reconnect
+ok 198 - real HTTP timeout is redacted and persists before the request, not retried after reconnect
+  ---
+  duration_ms: 62.370375
+  type: 'test'
+  ...
+# Subtest: remote durable claim marker recovers after lost local state; private binding cannot change on restart
+ok 199 - remote durable claim marker recovers after lost local state; private binding cannot change on restart
+  ---
+  duration_ms: 9.620708
+  type: 'test'
+  ...
+# (node:91350) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: trusted gateway accepts direct mentions only; actual multi-file workerd/DO broker deduplicates, scopes and drains replies with pings disabled
+ok 200 - trusted gateway accepts direct mentions only; actual multi-file workerd/DO broker deduplicates, scopes and drains replies with pings disabled
+  ---
+  duration_ms: 351.580042
+  type: 'test'
+  ...
+# (node:91379) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: sandbox command pins runsc/image, resource limits, no network, only private tenant storage mount and no credentials
+ok 201 - sandbox command pins runsc/image, resource limits, no network, only private tenant storage mount and no credentials
+  ---
+  duration_ms: 0.758167
+  type: 'test'
+  ...
+# Subtest: product broker isolates tenants, channels, bot state and action capabilities
+ok 202 - product broker isolates tenants, channels, bot state and action capabilities
+  ---
+  duration_ms: 402.701375
+  type: 'test'
+  ...
+# Subtest: concurrent duplicate events commit once; source redeploy and runner restart keep SQLite state
+ok 203 - concurrent duplicate events commit once; source redeploy and runner restart keep SQLite state
+  ---
+  duration_ms: 606.8905
+  type: 'test'
+  ...
+# Subtest: invalid raw proposals and handler limits fail without committing; failures recover
+ok 204 - invalid raw proposals and handler limits fail without committing; failures recover
+  ---
+  duration_ms: 938.60575
+  type: 'test'
+  ...
+# Subtest: expiry, immutable version/image/hash and duplicate route registration fail closed
+ok 205 - expiry, immutable version/image/hash and duplicate route registration fail closed
+  ---
+  duration_ms: 464.517917
+  type: 'test'
+  ...
+# Subtest: outbox uncertainty prevents automatic duplicate sends across restart
+ok 206 - outbox uncertainty prevents automatic duplicate sends across restart
+  ---
+  duration_ms: 275.30375
+  type: 'test'
+  ...
+# Subtest: per-bot queue admission is bounded and stop waits for committed event
+ok 207 - per-bot queue admission is bounded and stop waits for committed event
+  ---
+  duration_ms: 1407.626208
+  type: 'test'
+  ...
+# Subtest: web release lifecycle integrates real Unix socket protocol, preserves UI modes and idempotency
+ok 208 - web release lifecycle integrates real Unix socket protocol, preserves UI modes and idempotency
+  ---
+  duration_ms: 613.160417
+  type: 'test'
+  ...
+# Subtest: native Linux runsc filesystem/network and cgroup physical memory checks
+ok 209 - native Linux runsc filesystem/network and cgroup physical memory checks # SKIP
+  ---
+  duration_ms: 0.239625
+  type: 'test'
+  ...
+# Subtest: production rehearsal and simulation go through the scoped runner socket without web Docker access
+ok 210 - production rehearsal and simulation go through the scoped runner socket without web Docker access
+  ---
+  duration_ms: 49.56
+  type: 'test'
+  ...
+# Subtest: deploy validates migrations on closed current-data copies before activation and retains old release on failure
+ok 211 - deploy validates migrations on closed current-data copies before activation and retains old release on failure
+  ---
+  duration_ms: 1146.881084
+  type: 'test'
+  ...
+# Subtest: secure user handoff scopes tokens, hides secrets and stages without deploying
+ok 212 - secure user handoff scopes tokens, hides secrets and stages without deploying
+  ---
+  duration_ms: 4.31925
+  type: 'test'
+  ...
+# (node:92419) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: dedicated launch preflight rejects substituted network/ALB/wildcard certificate and public/foreign source bucket before secret staging
+ok 213 - dedicated launch preflight rejects substituted network/ALB/wildcard certificate and public/foreign source bucket before secret staging
+  ---
+  duration_ms: 10.508917
+  type: 'test'
+  ...
+# (node:92544) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: SDK receipt requests only the selected exact parameter with fixed HTTPS and IMDSv2 credentials
+ok 214 - SDK receipt requests only the selected exact parameter with fixed HTTPS and IMDSv2 credentials
+  ---
+  duration_ms: 7.878
+  type: 'test'
+  ...
+# Subtest: SDK receipt sanitizes provider errors and refuses metadata endpoint overrides before creating a client
+ok 215 - SDK receipt sanitizes provider errors and refuses metadata endpoint overrides before creating a client
+  ---
+  duration_ms: 0.589583
+  type: 'test'
+  ...
+# Subtest: selected handoff permission can expire within twenty minutes and never broadens beyond one parameter
+ok 216 - selected handoff permission can expire within twenty minutes and never broadens beyond one parameter
+  ---
+  duration_ms: 0.430458
+  type: 'test'
+  ...
+# Subtest: IAM propagation retries only exact selected denied reads and closes once
+ok 217 - IAM propagation retries only exact selected denied reads and closes once
+  ---
+  duration_ms: 0.279792
+  type: 'test'
+  ...
+# Subtest: persistent access denial stops after four requests with sanitized code
+ok 218 - persistent access denial stops after four requests with sanitized code
+  ---
+  duration_ms: 0.986167
+  type: 'test'
+  ...
+# Subtest: timeouts, missing parameters, expired credentials and unknown failures are never retried
+ok 219 - timeouts, missing parameters, expired credentials and unknown failures are never retried
+  ---
+  duration_ms: 1.522958
+  type: 'test'
+  ...
+# Subtest: receipt propagation retries enforce the absolute deadline
+ok 220 - receipt propagation retries enforce the absolute deadline
+  ---
+  duration_ms: 0.601041
+  type: 'test'
+  ...
+# Subtest: receipt wrappers preserve only branded safe diagnostics
+ok 221 - receipt wrappers preserve only branded safe diagnostics
+  ---
+  duration_ms: 0.106958
+  type: 'test'
+  ...
+# (node:92613) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: non-expiring routes require trusted ongoing policy; temporary relay grants never accept them
+ok 222 - non-expiring routes require trusted ongoing policy; temporary relay grants never accept them
+  ---
+  duration_ms: 3.681708
+  type: 'test'
+  ...
+# Subtest: launch is a separate exact approval, requires real public config, narrowly scoped S3 objects and service-owned credentials
+ok 223 - launch is a separate exact approval, requires real public config, narrowly scoped S3 objects and service-owned credentials
+  ---
+  duration_ms: 5.571083
+  type: 'test'
+  ...
+# Subtest: reviewable launch env templates enforce real builder/source/Gateway modes and ten physical storage plans without ambient secrets
+ok 224 - reviewable launch env templates enforce real builder/source/Gateway modes and ten physical storage plans without ambient secrets
+  ---
+  duration_ms: 1.300541
+  type: 'test'
+  ...
+# Subtest: model reservations enforce persistent account/day/global/monthly caps and never refund failed or uncertain provider attempts
+ok 225 - model reservations enforce persistent account/day/global/monthly caps and never refund failed or uncertain provider attempts
+  ---
+  duration_ms: 17.308042
+  type: 'test'
+  ...
+# Subtest: real Unix publisher boundary enforces immutable content, quotas across restart, malformed route denial and fixed redacted errors (synthetic object backend)
+ok 226 - real Unix publisher boundary enforces immutable content, quotas across restart, malformed route denial and fixed redacted errors (synthetic object backend)
+  ---
+  duration_ms: 40.755792
+  type: 'test'
+  ...
+# Subtest: approved public source build uses server-selected volume and private publisher with SDK run cap; cached success never starts another run
+ok 227 - approved public source build uses server-selected volume and private publisher with SDK run cap; cached success never starts another run
+  ---
+  duration_ms: 155.619292
+  type: 'test'
+  ...
+# Subtest: launch closed-store backup preserves model reservations and publisher quota identity; restored clone denies admission
+ok 228 - launch closed-store backup preserves model reservations and publisher quota identity; restored clone denies admission
+  ---
+  duration_ms: 104.032458
+  type: 'test'
+  ...
+# Subtest: approved Gateway identity rejects a wrong existing token before any dispatch or send (synthetic Discord SDK login)
+ok 229 - approved Gateway identity rejects a wrong existing token before any dispatch or send (synthetic Discord SDK login)
+  ---
+  duration_ms: 12.220333
+  type: 'test'
+  ...
+# Subtest: public launch exposes real provider modes while fixture public staging remains separate; unregistered public rehearsal grants no deployment or Discord route
+ok 230 - public launch exposes real provider modes while fixture public staging remains separate; unregistered public rehearsal grants no deployment or Discord route
+  ---
+  duration_ms: 235.208
+  type: 'test'
+  ...
+# Subtest: blocked source migration consumes no model reservation; refunds exclude only positively proven unstarted runs while original keys remain fenced
+ok 231 - blocked source migration consumes no model reservation; refunds exclude only positively proven unstarted runs while original keys remain fenced
+  ---
+  duration_ms: 5.813209
+  type: 'test'
+  ...
+# (node:92645) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: actual discord.js parsing produces stable message/typed command events and trusted defer/edit/followup without passing tokens or mentions
+ok 232 - actual discord.js parsing produces stable message/typed command events and trusted defer/edit/followup without passing tokens or mentions
+  ---
+  duration_ms: 72.180792
+  type: 'test'
+  ...
+# Subtest: command registration refuses an existing foreign root and uses one guild-scoped owned command without bulk mutation
+ok 233 - command registration refuses an existing foreign root and uses one guild-scoped owned command without bulk mutation
+  ---
+  duration_ms: 9.464625
+  type: 'test'
+  ...
+# Subtest: stale command transport leases cannot use a new verified binding after credential rotation
+ok 234 - stale command transport leases cannot use a new verified binding after credential rotation
+  ---
+  duration_ms: 5.598625
+  type: 'test'
+  ...
+# (node:92647) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: modular binding routes enforce trusted project ownership, CSRF, strict fields and single-use proofs; public views contain no identity credentials
+ok 235 - modular binding routes enforce trusted project ownership, CSRF, strict fields and single-use proofs; public views contain no identity credentials
+  ---
+  duration_ms: 61.240959
+  type: 'test'
+  ...
+# (node:92649) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: v2 native Worker persists per stable user ID across isolated invocations and rejects getters, response forgery and over-limit embeds
+ok 236 - v2 native Worker persists per stable user ID across isolated invocations and rejects getters, response forgery and over-limit embeds
+  ---
+  duration_ms: 457.874916
+  type: 'test'
+  ...
+# Subtest: Broker admits independently authorized additional guilds, persists v2 receipts, and never queues interaction effects in legacy outbox
+ok 237 - Broker admits independently authorized additional guilds, persists v2 receipts, and never queues interaction effects in legacy outbox
+  ---
+  duration_ms: 345.883167
+  type: 'test'
+  ...
+# Subtest: managed connections UI uses scoped pickers and sends only selection data; disconnect affects one binding
+ok 238 - managed connections UI uses scoped pickers and sends only selection data; disconnect affects one binding
+  ---
+  duration_ms: 673.844917
+  type: 'test'
+  ...
+# (node:93102) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: routing projection excludes vault references; strict event/action/manifest schemas bound unsupported authority and options
+ok 239 - routing projection excludes vault references; strict event/action/manifest schemas bound unsupported authority and options
+  ---
+  duration_ms: 8.418958
+  type: 'test'
+  ...
+# Subtest: short-lived single-use proofs bind caller, installation, identity generation and exact expiry
+ok 240 - short-lived single-use proofs bind caller, installation, identity generation and exact expiry
+  ---
+  duration_ms: 8.000542
+  type: 'test'
+  ...
+# Subtest: installation authorization, permission changes and deletion while verification awaits cannot create a binding
+ok 241 - installation authorization, permission changes and deletion while verification awaits cannot create a binding
+  ---
+  duration_ms: 3.842416
+  type: 'test'
+  ...
+# Subtest: multi-guild/multi-channel routing persists and selects one default or an explicit project, never fans out
+ok 242 - multi-guild/multi-channel routing persists and selects one default or an explicit project, never fans out
+  ---
+  duration_ms: 8.011583
+  type: 'test'
+  ...
+# Subtest: command plans are release-bound, collide safely and persist Discord IDs without bulk overwrite
+ok 243 - command plans are release-bound, collide safely and persist Discord IDs without bulk overwrite
+  ---
+  duration_ms: 14.311417
+  type: 'test'
+  ...
+# Subtest: rotation invalidates old bindings; verified renewal preserves only the same project's owned command
+ok 244 - rotation invalidates old bindings; verified renewal preserves only the same project's owned command
+  ---
+  duration_ms: 10.181417
+  type: 'test'
+  ...
+# Subtest: registration cannot become ready after deletion, release changes or generation rotation
+ok 245 - registration cannot become ready after deletion, release changes or generation rotation
+  ---
+  duration_ms: 14.444959
+  type: 'test'
+  ...
+# Subtest: trusted defer, edit and followup occur once; durable completion deduplicates after restart and rejects tampering
+ok 246 - trusted defer, edit and followup occur once; durable completion deduplicates after restart and rejects tampering
+  ---
+  duration_ms: 16.015208
+  type: 'test'
+  ...
+# Subtest: ack deadline, response expiry, revoked identity and missing EmbedLinks prevent effects
+ok 247 - ack deadline, response expiry, revoked identity and missing EmbedLinks prevent effects
+  ---
+  duration_ms: 40.170958
+  type: 'test'
+  ...
+# Subtest: deletion during Worker or permission await fences delivery; uncertain sends never retry
+ok 248 - deletion during Worker or permission await fences delivery; uncertain sends never retry
+  ---
+  duration_ms: 29.225541
+  type: 'test'
+  ...
+# Subtest: rates and receipt admission are durable and reject simultaneous duplicate execution
+ok 249 - rates and receipt admission are durable and reject simultaneous duplicate execution
+  ---
+  duration_ms: 20.435
+  type: 'test'
+  ...
+# (node:93109) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: REST persistence survives app restart; reset enforces ownership, CSRF, confirmation and operation retry
+ok 250 - REST persistence survives app restart; reset enforces ownership, CSRF, confirmation and operation retry
+  ---
+  duration_ms: 812.721208
+  type: 'test'
+  ...
+# (node:93451) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: broker manual persistence/reset/restart and isolated release checks leave deployed native SQLite unchanged
+ok 251 - broker manual persistence/reset/restart and isolated release checks leave deployed native SQLite unchanged
+  ---
+  duration_ms: 799.340417
+  type: 'test'
+  ...
+# Subtest: private control carries explicit tenant-scoped reset confirmation and retry ID
+ok 252 - private control carries explicit tenant-scoped reset confirmation and retry ID
+  ---
+  duration_ms: 231.333208
+  type: 'test'
+  ...
+# (node:93966) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: archive cancels the live and playground namespaces, denies queued reset, and retains test data
+ok 253 - archive cancels the live and playground namespaces, denies queued reset, and retains test data
+  ---
+  duration_ms: 45.278958
+  type: 'test'
+  ...
+# Subtest: hosted broker simulation and reset reject ordinary storage before trusted execution
+ok 254 - hosted broker simulation and reset reject ordinary storage before trusted execution
+  ---
+  duration_ms: 3.876625
+  type: 'test'
+  ...
+# Subtest: expired matching allowances deny reset under private and still-valid public rehearsal policy
+ok 255 - expired matching allowances deny reset under private and still-valid public rehearsal policy
+  ---
+  duration_ms: 5.730458
+  type: 'test'
+  ...
+# (node:93969) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: manual counter persists across messages, source releases and playground restart; checks use disposable data
+ok 256 - manual counter persists across messages, source releases and playground restart; checks use disposable data
+  ---
+  duration_ms: 412.080959
+  type: 'test'
+  ...
+# Subtest: trivia start/answer spans separate invocations and process restarts
+ok 257 - trivia start/answer spans separate invocations and process restarts
+  ---
+  duration_ms: 108.681209
+  type: 'test'
+  ...
+# Subtest: owner/project isolation and reset cannot mutate live state
+ok 258 - owner/project isolation and reset cannot mutate live state
+  ---
+  duration_ms: 357.471416
+  type: 'test'
+  ...
+# Subtest: confirmed reset is idempotent and recovery is bounded and refuses to overwrite new messages
+ok 259 - confirmed reset is idempotent and recovery is bounded and refuses to overwrite new messages
+  ---
+  duration_ms: 199.262125
+  type: 'test'
+  ...
+# Subtest: messages/reset queue in order and another instance cannot overlap an active invocation
+ok 260 - messages/reset queue in order and another instance cannot overlap an active invocation
+  ---
+  duration_ms: 283.444
+  type: 'test'
+  ...
+# Subtest: failed invocation blocks recovery, malformed scopes and symlinked storage are rejected
+ok 261 - failed invocation blocks recovery, malformed scopes and symlinked storage are rejected
+  ---
+  duration_ms: 42.00025
+  type: 'test'
+  ...
+# Subtest: process crash releases cross-process admission but retains the attempted-use recovery fence
+ok 262 - process crash releases cross-process admission but retains the attempted-use recovery fence
+  ---
+  duration_ms: 224.774209
+  type: 'test'
+  ...
+# Subtest: hosted playground fails closed on an ordinary unbounded filesystem before reset or runtime entry
+ok 263 - hosted playground fails closed on an ordinary unbounded filesystem before reset or runtime entry
+  ---
+  duration_ms: 0.717
+  type: 'test'
+  ...
+# (node:94626) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: persistent approval binds subnet/profile/host, expiry, public audience and minimum secret set without weakening disposable approval
+ok 264 - persistent approval binds subnet/profile/host, expiry, public audience and minimum secret set without weakening disposable approval
+  ---
+  duration_ms: 5.6285
+  type: 'test'
+  ...
+# Subtest: service credentials accept only private named regular files and reject symlinks, permissive modes and multiline values
+ok 265 - service credentials accept only private named regular files and reject symlinks, permissive modes and multiline values
+  ---
+  duration_ms: 1.405125
+  type: 'test'
+  ...
+# Subtest: public service configuration rejects ambient secrets, source publishing, wrong auth/exposure and unapproved bot allowances
+ok 266 - public service configuration rejects ambient secrets, source publishing, wrong auth/exposure and unapproved bot allowances
+  ---
+  duration_ms: 1.9545
+  type: 'test'
+  ...
+# Subtest: minimum secret staging checks exact AWS host and retained encrypted disk first; no bundled Discord/model/password upload
+ok 267 - minimum secret staging checks exact AWS host and retained encrypted disk first; no bundled Discord/model/password upload
+  ---
+  duration_ms: 1.011625
+  type: 'test'
+  ...
+# Subtest: consistent private backups reject live owners and symlinks; restore verifies hashes, scopes, preserves source and cannot overwrite
+ok 268 - consistent private backups reject live owners and symlinks; restore verifies hashes, scopes, preserves source and cannot overwrite
+  ---
+  duration_ms: 91.943209
+  type: 'test'
+  ...
+# Subtest: native workerd backup restores the stable DO object and counter on an isolated copy; original and metadata SQLite are preserved
+ok 269 - native workerd backup restores the stable DO object and counter on an isolated copy; original and metadata SQLite are preserved
+  ---
+  duration_ms: 241.644583
+  type: 'test'
+  ...
+# (node:94944) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: standard product quotas do not inherit pilot shared operation/build caps and remain opt-in
+ok 270 - standard product quotas do not inherit pilot shared operation/build caps and remain opt-in
+  ---
+  duration_ms: 31.242292
+  type: 'test'
+  ...
+# Subtest: operator tester assignment is account/project bound, durable, audited, expires and revokes without client promotion
+ok 271 - operator tester assignment is account/project bound, durable, audited, expires and revokes without client promotion
+  ---
+  duration_ms: 13.275083
+  type: 'test'
+  ...
+# Subtest: tester bypass never grants unlimited paid spend; UTC monthly reservations and unknown/replayed outcomes stay fenced
+ok 272 - tester bypass never grants unlimited paid spend; UTC monthly reservations and unknown/replayed outcomes stay fenced
+  ---
+  duration_ms: 12.248375
+  type: 'test'
+  ...
+# Subtest: provider usage is separate from reserved maxima, never auto-refunds and overrun only increases spending guard
+ok 273 - provider usage is separate from reserved maxima, never auto-refunds and overrun only increases spending guard
+  ---
+  duration_ms: 4.587458
+  type: 'test'
+  ...
+# Subtest: quota introspection requires the app session, does not trust owner/tier hints, and exposes no operator assignment route
+ok 274 - quota introspection requires the app session, does not trust owner/tier hints, and exposes no operator assignment route
+  ---
+  duration_ms: 192.346875
+  type: 'test'
+  ...
+# (node:94982) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: OIDC SDK verifies signature, issuer, audience, nonce, expiration, state and PKCE with stable scoped subjects
+ok 275 - OIDC SDK verifies signature, issuer, audience, nonce, expiration, state and PKCE with stable scoped subjects
+  ---
+  duration_ms: 31.056167
+  type: 'test'
+  ...
+# {"event":"signin_failed","category":"challenge-missing","cookiePresent":true,"challengeFound":false}
+# {"event":"signin_failed","category":"challenge-cookie-missing","cookiePresent":false,"challengeFound":false}
+# Subtest: public HTTP login creates separate owners, consumes challenges once, keeps CSRF and ownership, disables shared login and inference
+ok 276 - public HTTP login creates separate owners, consumes challenges once, keeps CSRF and ownership, disables shared login and inference
+  ---
+  duration_ms: 91.980709
+  type: 'test'
+  ...
+# Subtest: public admission limits persist across restart and cap accounts and total operations atomically
+ok 277 - public admission limits persist across restart and cap accounts and total operations atomically
+  ---
+  duration_ms: 22.406584
+  type: 'test'
+  ...
+# (node:94986) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: known crashed owner recovers only after process exit; legacy marker stays fenced
+ok 278 - known crashed owner recovers only after process exit; legacy marker stays fenced
+  ---
+  duration_ms: 178.873041
+  type: 'test'
+  ...
+# Subtest: crash after admission never reexecutes an uncertain invocation
+ok 279 - crash after admission never reexecutes an uncertain invocation
+  ---
+  duration_ms: 160.365
+  type: 'test'
+  ...
+# Subtest: crash after tenant-commit never reexecutes an uncertain invocation
+ok 280 - crash after tenant-commit never reexecutes an uncertain invocation
+  ---
+  duration_ms: 159.401166
+  type: 'test'
+  ...
+# Subtest: receipt commit survives crash; duplicate input drains pending reply once
+ok 281 - receipt commit survives crash; duplicate input drains pending reply once
+  ---
+  duration_ms: 162.097959
+  type: 'test'
+  ...
+# Subtest: crash at send-claim retains uncertainty and never automatically resends
+ok 282 - crash at send-claim retains uncertainty and never automatically resends
+  ---
+  duration_ms: 161.835333
+  type: 'test'
+  ...
+# Subtest: crash at send-effect retains uncertainty and never automatically resends
+ok 283 - crash at send-effect retains uncertainty and never automatically resends
+  ---
+  duration_ms: 160.645834
+  type: 'test'
+  ...
+# Subtest: release activation at release-check recovers one authoritative committed version
+ok 284 - release activation at release-check recovers one authoritative committed version
+  ---
+  duration_ms: 161.807333
+  type: 'test'
+  ...
+# Subtest: release activation at release-commit recovers one authoritative committed version
+ok 285 - release activation at release-commit recovers one authoritative committed version
+  ---
+  duration_ms: 165.681708
+  type: 'test'
+  ...
+# Subtest: drain rejects new work, completes admitted queue and send, and releases ownership last
+ok 286 - drain rejects new work, completes admitted queue and send, and releases ownership last
+  ---
+  duration_ms: 18.484542
+  type: 'test'
+  ...
+# Subtest: a live relay claim is not changed by an unrelated drain
+ok 287 - a live relay claim is not changed by an unrelated drain
+  ---
+  duration_ms: 7.971791
+  type: 'test'
+  ...
+# Subtest: shutdown fences admission first and keeps broker alive through settlement even after failure
+ok 288 - shutdown fences admission first and keeps broker alive through settlement even after failure
+  ---
+  duration_ms: 0.587458
+  type: 'test'
+  ...
+# Subtest: runsc preflight requires the exact installed pin and a root-owned immutable regular binary
+ok 289 - runsc preflight requires the exact installed pin and a root-owned immutable regular binary
+  ---
+  duration_ms: 0.347125
+  type: 'test'
+  ...
+# (node:95361) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: actual SDK HTTP local S3-compatible adapter enforces conditional immutable writes, encryption request, bounded keys and source pipeline restart (no AWS)
+ok 290 - actual SDK HTTP local S3-compatible adapter enforces conditional immutable writes, encryption request, bounded keys and source pipeline restart (no AWS)
+  ---
+  duration_ms: 108.289042
+  type: 'test'
+  ...
+# (node:95423) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: opt-in source migration preserves legacy source/history and native DO data; reference survives source changes
+ok 291 - opt-in source migration preserves legacy source/history and native DO data; reference survives source changes
+  ---
+  duration_ms: 227.159458
+  type: 'test'
+  ...
+# Subtest: nested TS/JSON imports bundle only authorized in-memory source; external/builtin/escaping imports never resolve
+ok 292 - nested TS/JSON imports bundle only authorized in-memory source; external/builtin/escaping imports never resolve
+  ---
+  duration_ms: 48.538333
+  type: 'test'
+  ...
+# Subtest: server selects snapshot, forks after source mutation, excludes sibling/binary data from executable projection, and authorizes small references
+ok 293 - server selects snapshot, forks after source mutation, excludes sibling/binary data from executable projection, and authorizes small references
+  ---
+  duration_ms: 116.73925
+  type: 'test'
+  ...
+# Subtest: unknown volume/snapshot/fork creation never retries creates after restart
+ok 294 - unknown volume/snapshot/fork creation never retries creates after restart
+  ---
+  duration_ms: 18.671958
+  type: 'test'
+  ...
+# Subtest: corrupt immutable package/blob and incompatible project files reject without activation; stale source revisions reject
+ok 295 - corrupt immutable package/blob and incompatible project files reject without activation; stale source revisions reject
+  ---
+  duration_ms: 105.877084
+  type: 'test'
+  ...
+# Subtest: owner/CSRF source endpoints, versioned edits, fresh-package publish, rollback and restart use immutable deployment interface
+ok 296 - owner/CSRF source endpoints, versioned edits, fresh-package publish, rollback and restart use immutable deployment interface
+  ---
+  duration_ms: 1105.908458
+  type: 'test'
+  ...
+# Subtest: pre-integration single-file native-do-v2 release compiles to the exact same artifact for existing rollback
+ok 297 - pre-integration single-file native-do-v2 release compiles to the exact same artifact for existing rollback
+  ---
+  duration_ms: 1.143583
+  type: 'test'
+  ...
+# Subtest: main builder has one file authority: inline callbacks disable builtins; workspace tools mount only source, never export fork
+ok 298 - main builder has one file authority: inline callbacks disable builtins; workspace tools mount only source, never export fork
+  ---
+  duration_ms: 162.753792
+  type: 'test'
+  ...
+# Subtest: camelRun provider errors and unsafe failure codes do not expose provider metadata to the product
+ok 299 - camelRun provider errors and unsafe failure codes do not expose provider metadata to the product
+  ---
+  duration_ms: 9.123791
+  type: 'test'
+  ...
+# Subtest: recorded migration recovery commits the same fork after publisher failure without new resources or source writes; audited reservations retain replay fences
+ok 300 - recorded migration recovery commits the same fork after publisher failure without new resources or source writes; audited reservations retain replay fences
+  ---
+  duration_ms: 60.008625
+  type: 'test'
+  ...
+# Subtest: source migration recovery fails closed on missing creation IDs, foreign tenant, changed fork or archived project
+ok 301 - source migration recovery fails closed on missing creation IDs, foreign tenant, changed fork or archived project
+  ---
+  duration_ms: 8.249333
+  type: 'test'
+  ...
+# Subtest: systemd ACL-backed credentials require exact root-owned immutable service mount
+ok 302 - systemd ACL-backed credentials require exact root-owned immutable service mount
+  ---
+  duration_ms: 0.595417
+  type: 'test'
+  ...
+# Subtest: ordinary files still reject group/world access and symlinks
+ok 303 - ordinary files still reject group/world access and symlinks
+  ---
+  duration_ms: 1.100125
+  type: 'test'
+  ...
+# (node:95489) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Worker compiler accepts TypeScript, rejects imported clients, raw Node/filesystem/socket modules and dependencies
+ok 304 - Worker compiler accepts TypeScript, rejects imported clients, raw Node/filesystem/socket modules and dependencies
+  ---
+  duration_ms: 17.839833
+  type: 'test'
+  ...
+# Subtest: artifact boundary verifies code, runtime, compatibility date and migration hashes independently
+ok 305 - artifact boundary verifies code, runtime, compatibility date and migration hashes independently
+  ---
+  duration_ms: 1.830833
+  type: 'test'
+  ...
+# Subtest: workerd explicitly denies internet, Discord REST, metadata and loopback egress
+ok 306 - workerd explicitly denies internet, Discord REST, metadata and loopback egress
+  ---
+  duration_ms: 166.460375
+  type: 'test'
+  ...
+# Subtest: native DO SQLite preserves stable object files across restart and code rollback
+ok 307 - native DO SQLite preserves stable object files across restart and code rollback
+  ---
+  duration_ms: 120.093792
+  type: 'test'
+  ...
+# Subtest: additive migrations are tested on a copy, reject rewritten/destructive versions, preserve original data
+ok 308 - additive migrations are tested on a copy, reject rewritten/destructive versions, preserve original data
+  ---
+  duration_ms: 159.110375
+  type: 'test'
+  ...
+# Subtest: failed handlers and forged/oversized actions roll back native SQL writes
+ok 309 - failed handlers and forged/oversized actions roll back native SQL writes
+  ---
+  duration_ms: 419.324833
+  type: 'test'
+  ...
+# Subtest: trusted mounts expose only private tenant data and bounded transient storage; no broad Disk binding or Node compatibility
+ok 310 - trusted mounts expose only private tenant data and bounded transient storage; no broad Disk binding or Node compatibility
+  ---
+  duration_ms: 0.443792
+  type: 'test'
+  ...
+# Subtest: broker enforces a single owner across restart
+ok 311 - broker enforces a single owner across restart
+  ---
+  duration_ms: 4.577292
+  type: 'test'
+  ...
+# Subtest: storage quota and symlinks fail closed without touching other files
+ok 312 - storage quota and symlinks fail closed without touching other files
+  ---
+  duration_ms: 0.68775
+  type: 'test'
+  ...
+# Subtest: legacy broker data remains intact and uncertain native commits cannot be replayed
+ok 313 - legacy broker data remains intact and uncertain native commits cannot be replayed
+  ---
+  duration_ms: 3.99
+  type: 'test'
+  ...
+# Subtest: native storage is revoked before async continuations and queued callbacks can write
+ok 314 - native storage is revoked before async continuations and queued callbacks can write
+  ---
+  duration_ms: 580.934667
+  type: 'test'
+  ...
+# Subtest: tenant global and prototype tampering cannot bypass validation or commit invalid native actions
+ok 315 - tenant global and prototype tampering cannot bypass validation or commit invalid native actions
+  ---
+  duration_ms: 707.7215
+  type: 'test'
+  ...
+# Subtest: Linux generated writes require kernel-bounded aggregate byte and inode capacity, not an env flag
+ok 316 - Linux generated writes require kernel-bounded aggregate byte and inode capacity, not an env flag
+  ---
+  duration_ms: 0.433875
+  type: 'test'
+  ...
+# Subtest: native retained cursor/iterator/SQL/transaction references all reject after revocation and an await
+ok 317 - native retained cursor/iterator/SQL/transaction references all reject after revocation and an await
+  ---
+  duration_ms: 49.157417
+  type: 'test'
+  ...
+1..317
+# tests 345
+# suites 0
+# pass 344
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 53713.888208
+
+> camel-bots@0.1.0 lint
+> prettier --check server runner tests web docs deploy scripts README.md package.json tsconfig.json vite.config.ts && bash -n deploy/install-launch.sh
+
+Checking formatting...
+All matched files use Prettier code style!
+
+> camel-bots@0.1.0 build
+> tsc --noEmit && vite build
+
+vite v8.3.2 building client environment for production...
+transforming...
+✓ 26 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.48 kB │ gzip:  0.31 kB
+dist/assets/index-vhqzt9eW.css   13.07 kB │ gzip:  3.76 kB
+dist/assets/index-BQXeJ4ii.js   265.47 kB │ gzip: 82.83 kB
+
+✓ built in 71ms
+TAP version 13
+# (node:96220) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: browser playground persists messages/reload and requires typed reset confirmation
+ok 1 - browser playground persists messages/reload and requires typed reset confirmation
+  ---
+  duration_ms: 1332.574042
+  type: 'test'
+  ...
+# Subtest: real browser: confirmed deletion removes an active bot, blocks an in-flight build, and cannot return on reload/back
+ok 2 - real browser: confirmed deletion removes an active bot, blocks an in-flight build, and cannot return on reload/back
+  ---
+  duration_ms: 711.838708
+  type: 'test'
+  ...
+# Subtest: real headless browser: opt-in source workspace, versioned save, native workerd rehearsal, immutable simulated publish/stop/redeploy/reload
+ok 3 - real headless browser: opt-in source workspace, versioned save, native workerd rehearsal, immutable simulated publish/stop/redeploy/reload
+  ---
+  duration_ms: 2430.033875
+  type: 'test'
+  ...
+# Subtest: real headless browser: public Discord sign-in/create/channel enrollment uses actual web APIs and synthetic provider/Gateway transports without external calls
+ok 4 - real headless browser: public Discord sign-in/create/channel enrollment uses actual web APIs and synthetic provider/Gateway transports without external calls
+  ---
+  duration_ms: 624.551333
+  type: 'test'
+  ...
+# Subtest: browser WebMCP API fixture: shared server validation, visible UI updates, manual grant lifecycle and logout cleanup
+ok 5 - browser WebMCP API fixture: shared server validation, visible UI updates, manual grant lifecycle and logout cleanup
+  ---
+  duration_ms: 858.496084
+  type: 'test'
+  ...
+# Subtest: native browser WebMCP discovery and unregister when the installed engine exposes the current document API
+ok 6 - native browser WebMCP discovery and unregister when the installed engine exposes the current document API
+  ---
+  duration_ms: 437.020792
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 7043.811042

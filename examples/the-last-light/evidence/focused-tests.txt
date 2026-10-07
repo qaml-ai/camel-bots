@@ -1,0 +1,36 @@
+TAP version 13
+# (node:39811) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: native Worker: shared crew solves both paths, wrong guesses/hints cannot advance, stale/replayed cards cannot award twice
+ok 1 - native Worker: shared crew solves both paths, wrong guesses/hints cannot advance, stale/replayed cards cannot award twice
+  ---
+  duration_ms: 2189.289792
+  type: 'test'
+  ...
+# Subtest: v1 rehearsal and v2 slash commands work; irrelevant events and unmentioned text stay quiet
+ok 2 - v1 rehearsal and v2 slash commands work; irrelevant events and unmentioned text stay quiet
+  ---
+  duration_ms: 1525.14975
+  type: 'test'
+  ...
+# Subtest: standalone transport persists across server restarts; reset is confirmed/idempotent and fenced from old buttons; origin and actor claims fail closed
+ok 3 - standalone transport persists across server restarts; reset is confirmed/idempotent and fenced from old buttons; origin and actor claims fail closed
+  ---
+  duration_ms: 1055.89875
+  type: 'test'
+  ...
+# Subtest: preview process exit and restart preserve native progress and crew
+ok 4 - preview process exit and restart preserve native progress and crew
+  ---
+  duration_ms: 1365.894167
+  type: 'test'
+  ...
+1..4
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 6578.646583

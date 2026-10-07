@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#151921" />
+    <title>The Last Light · a little adventure for your server</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <a class="brand" href="/"
+          >camel<span>bots</span><span class="brand-dot">✳</span></a
+        ><span class="top-note">SMALL BOT. SHARED STORY.</span
+        ><span class="mode"><i></i> LOCAL REHEARSAL</span>
+      </header>
+      <section class="intro">
+        <div>
+          <p class="eyebrow">A GIFT FOR YOUR COMMUNITY</p>
+          <h1>The Last Light<span>Bring the harbor home.</span></h1>
+          <p class="lede">
+            Three little mysteries. One lighthouse. A story your whole server
+            keeps.
+          </p>
+        </div>
+        <div class="intro-note">
+          <span class="tiny-star">✦</span>
+          <p>Somewhere, a ship is<br />waiting for your light.</p>
+        </div>
+      </section>
+      <main class="workspace">
+        <aside class="harbor-panel">
+          <div class="harbor-label">
+            <span>THE HARBOR</span><span id="chapter-count">00 / 03</span>
+          </div>
+          <div
+            class="scene"
+            id="scene"
+            aria-label="An unlit lighthouse overlooking the harbor"
+            role="img"
+          >
+            <svg viewBox="0 0 320 345" aria-hidden="true">
+              <defs>
+                <linearGradient id="sky" x2="0" y2="1">
+                  <stop stop-color="#21273e" />
+                  <stop offset="1" stop-color="#42415c" />
+                </linearGradient>
+                <linearGradient id="sea" x2="0" y2="1">
+                  <stop stop-color="#45516b" />
+                  <stop offset="1" stop-color="#242d42" />
+                </linearGradient>
+                <radialGradient id="glow">
+                  <stop stop-color="#ffdda0" stop-opacity=".85" />
+                  <stop offset="1" stop-color="#ffdda0" stop-opacity="0" />
+                </radialGradient>
+              </defs>
+              <rect width="320" height="345" rx="16" fill="url(#sky)" />
+              <g class="stars" fill="#cbc8e4">
+                <circle cx="41" cy="60" r="1.5" />
+                <circle cx="251" cy="46" r="1.6" />
+                <circle cx="284" cy="110" r="1" />
+                <circle cx="211" cy="75" r="1" />
+                <circle cx="72" cy="118" r="1" />
+                <path d="M95 43v8m-4-4h8" stroke="#cbc8e4" />
+              </g>
+              <path
+                d="M240 91a19 19 0 0 1-17-31 20 20 0 1 0 17 31"
+                fill="#f4d49d"
+                opacity=".85"
+              />
+              <g class="beams">
+                <path
+                  d="M164 133L0 73v81zM164 133l156-60v81z"
+                  fill="#fbd48b"
+                  opacity=".16"
+                />
+                <ellipse cx="164" cy="132" rx="88" ry="80" fill="url(#glow)" />
+              </g>
+              <path
+                d="M0 229q43-11 76 0t78-3 76 4 90-3v118H0"
+                fill="url(#sea)"
+              />
+              <g fill="none" stroke="#a7b2d1" opacity=".22">
+                <path
+                  d="M15 255h45m171 1h62M47 285h55m56-12h70m-213 47h61m112-12h58M91 240h44"
+                />
+              </g>
+              <path d="M102 262l13-42 79-9 43 56z" fill="#222938" />
+              <path d="M108 243l26-29 47-5 23 24" fill="#555563" />
+              <path d="M141 148h43l12 86h-67z" fill="#e3d6c5" />
+              <path d="M149 148h13v86h-23z" fill="#c7b7a4" />
+              <path d="M135 169h51v13h-53zm-4 44h62v13h-64z" fill="#b87568" />
+              <rect
+                x="151"
+                y="201"
+                width="13"
+                height="30"
+                rx="6"
+                fill="#3d3c4e"
+              />
+              <path d="M134 145h58v8h-58zm3-24h52v6h-52z" fill="#373b4b" />
+              <path d="M143 128h40v17h-40z" fill="#827e88" />
+              <rect
+                class="lamp"
+                x="153"
+                y="128"
+                width="20"
+                height="17"
+                fill="#af9d8b"
+              />
+              <path d="M132 121l30-18 31 18z" fill="#5d5162" />
+              <path d="M162 104V94" stroke="#b1a7b4" stroke-width="2" />
+              <path d="M197 280l17 7 26-1-7 8h-23z" fill="#1a2030" />
+              <path d="M220 281v-16l13 16z" fill="#a2a5b9" />
+              <g class="window-lights" fill="#ffce80">
+                <rect x="44" y="229" width="4" height="5" />
+                <rect x="64" y="233" width="4" height="5" />
+                <rect x="254" y="226" width="4" height="5" />
+                <rect x="275" y="229" width="4" height="5" />
+              </g>
+              <path
+                class="reflection"
+                d="M153 250h22m-29 12h36m-28 15h18m-31 17h45m-33 18h22"
+                stroke="#f8d59a"
+                stroke-width="3"
+                opacity=".5"
+              />
+            </svg>
+            <span class="scene-caption" id="scene-caption"
+              >The harbor is waiting.</span
+            >
+          </div>
+          <div class="quest-progress">
+            <div>
+              <span>Beacon restored</span
+              ><strong id="progress-text">0 of 3 sparks</strong>
+            </div>
+            <div class="segments"><i></i><i></i><i></i></div>
+          </div>
+          <ol class="chapters">
+            <li data-stage="0">
+              <span>01</span>
+              <div>The keeper's map<small>Find your way</small></div>
+              <b>○</b>
+            </li>
+            <li data-stage="1">
+              <span>02</span>
+              <div>The glass garden<small>Gather the light</small></div>
+              <b>○</b>
+            </li>
+            <li data-stage="2">
+              <span>03</span>
+              <div>The quiet engine<small>Bring it home</small></div>
+              <b>○</b>
+            </li>
+          </ol>
+          <div class="path-card">
+            <span>YOUR CREW'S PATH</span>
+            <p id="path-text">A choice still to come</p>
+          </div>
+        </aside>
+        <section class="chat-panel" aria-label="Discord-style rehearsal">
+          <div class="channel-header">
+            <span class="hash">#</span><strong>the-last-light</strong
+            ><span class="channel-divider"></span
+            ><span class="channel-description">a small adventure, together</span
+            ><span class="simulation-label">SIMULATED DISCORD</span>
+          </div>
+          <div class="channel-welcome">
+            <div class="channel-icon">✦</div>
+            <div>
+              <h2>Welcome to the harbor.</h2>
+              <p>
+                Meet the keeper. Choose a path. Leave a little light behind.
+              </p>
+            </div>
+          </div>
+          <div
+            class="chat"
+            id="chat"
+            aria-live="polite"
+            aria-label="Rehearsal messages"
+          ></div>
+          <div class="composer-wrap">
+            <p class="privacy-note" id="privacy-note">
+              Buttons are private in live Discord. Shared progress belongs to
+              the whole channel.
+            </p>
+            <div class="composer">
+              <label for="message" class="sr-only">Message the keeper</label
+              ><input
+                id="message"
+                placeholder="Message #the-last-light"
+                maxlength="500"
+                autocomplete="off"
+              /><button id="send" aria-label="Send message">↗</button>
+            </div>
+            <div class="composer-hints">
+              <span
+                >Try
+                <button class="text-button" id="hint">@bot hint</button> for a
+                gentle nudge</span
+              ><span id="saved">Progress saved locally</span>
+            </div>
+          </div>
+        </section>
+        <aside class="crew-panel">
+          <p class="eyebrow">PLAY AS A CREW</p>
+          <h2>Every spark counts.</h2>
+          <p class="crew-intro">
+            Switch travelers to feel a whole community joining in.
+          </p>
+          <label class="select-label" for="actor">You are rehearsing as</label
+          ><select id="actor">
+            <option>Miguel</option>
+            <option>Nova</option>
+            <option>Sol</option>
+          </select>
+          <button id="rejoin" class="rejoin">✦ Rejoin the adventure</button>
+          <div class="crew-list" id="crew-list">
+            <p>The first spark could be yours.</p>
+          </div>
+          <div class="field-note">
+            <span>THE KEEPER'S NOTE</span>
+            <p id="keeper-note">
+              No timer. No penalty. Just a small reason to do something
+              together.
+            </p>
+          </div>
+          <div class="runtime-note">
+            <i></i>
+            <div>
+              <strong>Real progress. Local stage.</strong>
+              <p>
+                Native Worker SQLite survives restarts. This is a fixture
+                builder with simulated hosting. No Discord connection.
+              </p>
+            </div>
+          </div>
+          <button id="reset" class="reset">Reset rehearsal data</button>
+        </aside>
+      </main>
+      <footer>
+        <span>BUILT WITH CAMEL BOTS <b>✳</b></span
+        ><span>Original art & story · no external assets · no model calls</span
+        ><button id="details-toggle" class="text-button">
+          Runtime details
+        </button>
+      </footer>
+      <div id="details" hidden class="details"></div>
+    </div>
+    <dialog id="reset-dialog">
+      <form method="dialog">
+        <p class="eyebrow">A FRESH CHAPTER</p>
+        <h2>Reset this rehearsal?</h2>
+        <p>
+          Your current local adventure will be retained in a separate
+          generation. Live Discord data is never touched.
+        </p>
+        <label for="confirmation">Type THE LAST LIGHT to confirm</label
+        ><input id="confirmation" autocomplete="off" />
+        <div class="dialog-actions">
+          <button value="cancel">Keep our story</button
+          ><button type="button" id="confirm-reset">Start fresh</button>
+        </div>
+      </form>
+    </dialog>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </body>
+</html>

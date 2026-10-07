@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "name": "The Last Light",
+  "description": "Bring a lost lighthouse home together. Three small mysteries, one shared story, and a spark for everyone who helps.",
+  "commands": {
+    "version": 1,
+    "commands": [
+      {
+        "name": "quest",
+        "description": "Rejoin your channel's shared lighthouse adventure",
+        "options": [],
+        "ephemeral": false
+      },
+      {
+        "name": "hint",
+        "description": "Ask the keeper for a gentle clue",
+        "options": [],
+        "ephemeral": true
+      }
+    ]
+  }
+}

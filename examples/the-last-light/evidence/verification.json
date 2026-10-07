@@ -1,0 +1,57 @@
+{
+  "verifiedAt": "2026-10-07T21:27:45.153Z",
+  "baseCommit": "3fbeb197205636cd5cd71053e3a60df338009362",
+  "branch": "surprise-local-demo",
+  "integrationOwner": "01a11809-984e-72a5-921e-a6a8316750e1",
+  "ownedPaths": ["examples/the-last-light/"],
+  "botSourceDigest": "4e45164be1ffe0a4409341e1459f775ce501770560f05d67fa5be7fc8c33cc60",
+  "botArtifactHash": "482ebe35bd176757cfd5fa39179415244e69a534ae9c10b43e2208fdabafa0d4",
+  "previewUrl": "http://127.0.0.1:4328/",
+  "previewVerified": "Running page opened in Codex in-app browser; clean fresh adventure shown; tab retained as deliverable.",
+  "runtime": "workerd 2026-10-06; existing Mac OS restricted sandbox, synchronous native Durable Object SQLite",
+  "checks": {
+    "root": {
+      "command": "npm run check",
+      "exitCode": 0,
+      "unitPassed": 344,
+      "unitSkipped": 1,
+      "unitFailed": 0,
+      "browserPassed": 6,
+      "lint": "passed",
+      "typecheckAndBuild": "passed",
+      "skipped": "Native Linux runsc filesystem/network and cgroup physical memory checks on Mac"
+    },
+    "focused": {
+      "command": "node --import tsx --test examples/the-last-light/tests.test.ts",
+      "exitCode": 0,
+      "passed": 4,
+      "failed": 0,
+      "proof": "Both story paths; fresh native Worker processes; actual preview child process exit/restart; reset retains old generation and rejects stale claims"
+    },
+    "browser": {
+      "command": "LIGHT_CAPTURE=true node --import tsx --test examples/the-last-light/browser.test.ts",
+      "exitCode": 0,
+      "passed": 1,
+      "desktopViewport": [1440, 1100],
+      "mobileViewport": [390, 844],
+      "consoleErrors": 0,
+      "horizontalOverflow": false
+    },
+    "exampleTypes": "Standalone TypeScript check with strict flags passed",
+    "exampleFormatting": "Prettier check passed"
+  },
+  "screenshots": {
+    "desktop-chapter.png": "6b124fb2571dffad149c967b7fe7c8fdeb63b0ec499f0dca6b834cd8c4136e49",
+    "desktop-complete.png": "b46ea5663ebdfaf7e571ea04d536c2918351fcb00cc9e03c4c770257e3439eb4",
+    "desktop-welcome.png": "314f8e7d80d77312ba8a4ab2be3575b3f9c63ca10225000abe1c329133798aaf",
+    "live-local-preview.jpg": "172acbb199494b77953872fe8a1aaf42a176cdafb213f7fafe03db2ef2b73312",
+    "mobile-complete.png": "fec5ba9a421c87b273410b71518837e2c44b7f28159848e91008ea836158d2a9"
+  },
+  "limits": [
+    "No live Discord delivery or command registration",
+    "No Linux gVisor verification in this Mac run",
+    "No cloud resources, grants, credentials, public posts or model calls",
+    "Standalone component claims model actor/time/generation fencing; real platform additionally fences binding/release",
+    "Examples stay outside shared root check configuration and have explicit standalone checks"
+  ]
+}
