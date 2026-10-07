@@ -1,5 +1,7 @@
 FROM --platform=linux/amd64 node:22.21.1-bookworm-slim@sha256:25b3eb23a00590b7499f2a2ce939322727fcce1b15fdd69754fcd09536a3ae2c AS bridge
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+# The digest-pinned Node binary supplies its bundled Mozilla CA roots before
+# HTTPS apt bootstrap. TLS verification and Debian archive signatures stay on.
+RUN mkdir -p /etc/ssl/certs && node -e "require('node:fs').writeFileSync('/etc/ssl/certs/ca-certificates.crt',require('node:tls').rootCertificates.join('\\n')+'\\n')" && sed -i 's|http://|https://|g' /etc/apt/sources.list.d/debian.sources && apt-get update && apt-get install -y --no-install-recommends ca-certificates gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY runner/workerd/bridge.c ./
 RUN cc -O2 -Wall -Wextra -Werror bridge.c -o bridge

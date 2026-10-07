@@ -558,8 +558,16 @@ test("production rehearsal and simulation go through the scoped runner socket wi
   try {
     process.env.NODE_ENV = "production";
     await instance.service.test(b);
-    assert.equal(b.test?.passed, true);
-    assert.equal(calls, 3);
+    // This transport fixture returns a fixed reply and has no native SQLite.
+    // It must no longer earn a passing persistence result merely by replying.
+    assert.equal(b.test?.passed, false);
+    assert.equal(
+      b.test?.cases.find(
+        (c) => c.name === "Keeps state across process restarts",
+      )?.passed,
+      false,
+    );
+    assert.equal(calls, 5);
     assert.deepEqual(await hosting.simulate(b, event), {
       actions: [{ type: "reply", text: "fixture" }],
     });

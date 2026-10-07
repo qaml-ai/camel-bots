@@ -4,7 +4,8 @@ import { approval } from "./helpers/launch.ts";
 import { verifyLaunchInfrastructure } from "../scripts/verify-launch-infrastructure.ts";
 test("dedicated launch preflight rejects substituted network/ALB/wildcard certificate and public/foreign source bucket before secret staging", () => {
   const a = approval();
-  let fault = "";
+  let fault = "",
+    staged = false;
   const invoke = (args: string[], input?: string) => {
     assert.equal(input, undefined);
     const operation = args[1];
@@ -40,8 +41,8 @@ test("dedicated launch preflight rejects substituted network/ALB/wildcard certif
                     },
                   ],
                   Tags: [
-                    { Key: "CamelBotsPreview", Value: a.host.previewId },
-                    { Key: "ExpiresAt", Value: a.host.expiresAt },
+                    { Key: "CamelBotsDeployment", Value: a.host.previewId },
+                    { Key: "Mode", Value: "ongoing" },
                   ],
                 },
               ],
@@ -118,7 +119,40 @@ test("dedicated launch preflight rejects substituted network/ALB/wildcard certif
               VpcId: a.infrastructure.vpcId,
               Protocol: "HTTP",
               Port: 4310,
-              LoadBalancerArns: [a.infrastructure.albArn],
+              LoadBalancerArns: staged ? [] : [a.infrastructure.albArn],
+            },
+          ],
+        };
+        break;
+      case "describe-listeners":
+        result = {
+          Listeners: [80, 443].map((port) => ({
+            ListenerArn: `listener-${port}`,
+            Port: port,
+            Protocol: port === 443 ? "HTTPS" : "HTTP",
+            Certificates:
+              port === 443
+                ? [{ CertificateArn: a.infrastructure.certificateArn }]
+                : undefined,
+            DefaultActions: [
+              {
+                Type: fault === "listener" ? "forward" : "fixed-response",
+                FixedResponseConfig: { StatusCode: "503" },
+              },
+            ],
+          })),
+        };
+        break;
+      case "describe-rules":
+        result = {
+          Rules: [
+            {
+              Actions: [
+                {
+                  Type: fault === "rule" ? "forward" : "fixed-response",
+                  FixedResponseConfig: { StatusCode: "503" },
+                },
+              ],
             },
           ],
         };
@@ -171,6 +205,20 @@ test("dedicated launch preflight rejects substituted network/ALB/wildcard certif
     verified: true,
     readOnly: true,
   });
+  staged = true;
+  assert.throws(() => verifyLaunchInfrastructure(a, invoke), /backend differs/);
+  assert.deepEqual(verifyLaunchInfrastructure(a, invoke, "staged"), {
+    verified: true,
+    readOnly: true,
+  });
+  for (const bad of ["listener", "rule"]) {
+    fault = bad;
+    assert.throws(
+      () => verifyLaunchInfrastructure(a, invoke, "staged"),
+      /fenced|unfenced/,
+    );
+  }
+  staged = false;
   for (const bad of ["network", "alb", "certificate", "bucket", "public"]) {
     fault = bad;
     assert.throws(

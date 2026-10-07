@@ -1,13 +1,45 @@
 import { spawn, execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
-import { Event, Proposal, type BotEvent } from "../server/domain.ts";
+import { randomUUID, createHash } from "node:crypto";
+import {
+  existsSync,
+  readFileSync,
+  mkdtempSync,
+  rmSync,
+  lstatSync,
+  type Stats,
+} from "node:fs";
+import {
+  RuntimeEvent,
+  parseRuntimeProposal,
+  type RuntimeBotEvent,
+} from "../server/domain.ts";
 
 import { frame } from "./engine-local.ts";
 import { engine, type Artifact } from "../server/engine.ts";
 
 import { checkStorage, requireBoundedFilesystem } from "./storage.ts";
+// Official20260928.0/x86_64 archive was verified by its pinned SHA512 at install.
+// A CLI version probe needs /proc/sys even for --version. Verify its immutable
+// binary instead, so the trusted service can retain ProcSubset=pid.
+export const runscPin = Object.freeze({
+  version: "20260928.0",
+  arch: "x64",
+  sha256: "88a87d5d6d06160d4c144f51f95ec6dd6fe0fc6b02697eb877876683c5b57a91",
+});
+export function pinnedRunscMetadata(
+  info: Pick<Stats, "mode" | "uid" | "gid">,
+  digest: string,
+) {
+  return (
+    (info.mode & 0o170000) === 0o100000 &&
+    info.uid === 0 &&
+    info.gid === 0 &&
+    (info.mode & 0o022) === 0 &&
+    (info.mode & 0o6000) === 0 &&
+    digest === runscPin.sha256
+  );
+}
 export const limits = Object.freeze({
   memoryMiB: 128,
   cpu: 0.5,
@@ -19,9 +51,10 @@ export const limits = Object.freeze({
 export interface Executor {
   readonly kind: "gvisor" | "test-only";
   image: string;
+  cancel?(namespace: string): void;
   execute(
     artifact: Artifact,
-    event: BotEvent,
+    event: RuntimeBotEvent,
     directory: string,
     namespace: string,
     operation?: "event" | "migrate",
@@ -74,6 +107,10 @@ export class GvisorExecutor implements Executor {
   readonly kind = "gvisor";
   private active = 0;
   private blocked = false;
+  private cancellations = new Map<string, Set<() => void>>();
+  cancel(namespace: string) {
+    for (const cancel of this.cancellations.get(namespace) || []) cancel();
+  }
   constructor(public image: string) {
     sandboxArgs(image, "validation");
   }
@@ -104,13 +141,18 @@ export class GvisorExecutor implements Executor {
         JSON.stringify(["--platform=systrap"])
     )
       throw Error("Verified runsc systrap required; no fallback");
-    const version = execFileSync("/usr/bin/runsc", ["--version"], {
-      env: safeEnv,
-      encoding: "utf8",
-      timeout: 5000,
-    });
-    if (!version.includes("runsc version"))
-      throw Error("runsc verification failed");
+    const binary = "/usr/bin/runsc",
+      metadata = lstatSync(binary);
+    if (
+      process.arch !== runscPin.arch ||
+      !pinnedRunscMetadata(
+        metadata,
+        createHash("sha256").update(readFileSync(binary)).digest("hex"),
+      )
+    )
+      throw Error(
+        "Pinned root-owned runsc binary verification failed; no fallback",
+      );
     const inspected = JSON.parse(call(["image", "inspect", this.image]))[0];
     if (
       inspected?.Id !== this.image ||
@@ -123,14 +165,14 @@ export class GvisorExecutor implements Executor {
     if (call(["ps", "-aq", "--filter", "label=camel-bots.sandbox=true"]).trim())
       throw Error("Orphan sandbox requires operator cleanup");
   }
-  async execute(
+  async execute<E extends RuntimeBotEvent>(
     artifact: Artifact,
-    event: BotEvent,
+    event: E,
     directory: string,
     namespace: string,
     operation: "event" | "migrate" = "event",
   ) {
-    Event.parse(event);
+    RuntimeEvent.parse(event);
     if (
       !/^\/[A-Za-z0-9_./-]+$/.test(directory) ||
       !/^[a-f0-9]{64}$/.test(namespace)
@@ -146,6 +188,7 @@ export class GvisorExecutor implements Executor {
     // Transient bridge/config/socket files share the bounded tenant filesystem.
     // The private subtree is removed only after verified container termination.
     let temporary: string | undefined;
+    let cancellation: (() => void) | undefined;
     try {
       temporary = mkdtempSync(join(directory, ".runtime-tmp-"));
       requireBoundedFilesystem(temporary);
@@ -169,6 +212,11 @@ export class GvisorExecutor implements Executor {
           reject(Error("Sandbox failed or exceeded limits"));
         };
         const timer = setTimeout(fail, limits.wallMs);
+        cancellation = fail;
+        const registered =
+          this.cancellations.get(namespace) || new Set<() => void>();
+        registered.add(fail);
+        this.cancellations.set(namespace, registered);
         child.on("error", fail);
         child.stdin.on("error", fail);
         child.stdout.on("data", (data: Buffer) => {
@@ -190,7 +238,7 @@ export class GvisorExecutor implements Executor {
         child.stdin.end(input);
       });
       checkStorage(directory);
-      const proposal = Proposal.parse(JSON.parse(raw));
+      const proposal = parseRuntimeProposal(event, JSON.parse(raw));
       return proposal;
     } finally {
       // Killing an attach client does not kill its container. Always remove by our
@@ -214,6 +262,11 @@ export class GvisorExecutor implements Executor {
           "Sandbox cleanup uncertain; operator reconciliation required",
         );
       } finally {
+        if (cancellation) {
+          const registered = this.cancellations.get(namespace);
+          registered?.delete(cancellation);
+          if (!registered?.size) this.cancellations.delete(namespace);
+        }
         this.active--;
       }
     }

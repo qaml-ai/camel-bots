@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Allowance } from "./broker.ts";
 import { Event } from "../server/domain.ts";
 export const RelayPolicy = Allowance.extend({
+  expiresAt: z.string().datetime(),
   channelIds: z.array(z.string().regex(/^\d{17,20}$/)).length(1),
   sessionId: z.string().uuid(),
   armedAt: z.string().datetime(),
@@ -46,7 +47,7 @@ export function active(policy: RelayPolicy, now = Date.now()) {
     throw Error("Gateway session expired");
 }
 export function allowance(policy: RelayPolicy) {
-  return Allowance.parse({
+  return Allowance.extend({ expiresAt: z.string().datetime() }).parse({
     owner: policy.owner,
     bot: policy.bot,
     guildId: policy.guildId,

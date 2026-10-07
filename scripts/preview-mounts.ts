@@ -1,3 +1,8 @@
+import {
+  type HostApproval,
+  allowanceWithinHost,
+  allowanceExpired,
+} from "./host-config.ts";
 import { execFileSync } from "node:child_process";
 import {
   lstatSync,
@@ -12,11 +17,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  mountPlan,
-  readApproval,
-  type PreviewApproval,
-} from "./preview-config.ts";
+import { mountPlan, readApproval } from "./preview-config.ts";
 export type MountCommand = (program: string, args: string[]) => string;
 const invoke: MountCommand = (program, args) => {
   try {
@@ -49,7 +50,7 @@ function privateDirectory(path: string, additionalUid = 0) {
 // Root-operated local disk preparation only, after exact host/approval checks.
 // Existing images are never reformatted; a populated unmounted target is denied.
 export function prepareMounts(
-  a: PreviewApproval,
+  a: HostApproval,
   command: MountCommand = invoke,
   extra: ReturnType<typeof mountPlan> = [],
 ) {

@@ -2,7 +2,11 @@
 import { currentLaunchApproval } from "./launch-config.ts";
 import { verifyPreviewAws } from "./preview-handoff.ts";
 import { cli, type Cli } from "./secure-aws-handoff.ts";
-export function verifyLaunchInfrastructure(raw: unknown, invoke: Cli = cli) {
+export function verifyLaunchInfrastructure(
+  raw: unknown,
+  invoke: Cli = cli,
+  phase: "active" | "staged" = "active",
+) {
   const a = currentLaunchApproval(raw);
   verifyPreviewAws(a.host, invoke);
   const get = (args: string[]) =>
@@ -76,10 +80,54 @@ export function verifyLaunchInfrastructure(raw: unknown, invoke: Cli = cli) {
     groups[0].VpcId !== a.infrastructure.vpcId ||
     groups[0].Protocol !== "HTTP" ||
     groups[0].Port !== 4310 ||
-    JSON.stringify(groups[0].LoadBalancerArns) !==
-      JSON.stringify([a.infrastructure.albArn])
+    (JSON.stringify(groups[0].LoadBalancerArns) !==
+      JSON.stringify([a.infrastructure.albArn]) &&
+      !(phase === "staged" && groups[0].LoadBalancerArns?.length === 0))
   )
     throw Error("Dedicated backend differs from approval");
+  if (phase === "staged") {
+    // Secret preparation must work while the backend is deliberately fenced.
+    // Verify every listener and rule rather than attaching an active route.
+    const listeners = get([
+      "elbv2",
+      "describe-listeners",
+      "--load-balancer-arn",
+      a.infrastructure.albArn,
+    ]).Listeners;
+    const blocked = (actions: any[]) =>
+      Array.isArray(actions) &&
+      actions.length === 1 &&
+      actions[0].Type === "fixed-response" &&
+      actions[0].FixedResponseConfig?.StatusCode === "503";
+    if (
+      !Array.isArray(listeners) ||
+      listeners.length !== 2 ||
+      !listeners.some((l) => l.Protocol === "HTTP" && l.Port === 80) ||
+      !listeners.some(
+        (l) =>
+          l.Protocol === "HTTPS" &&
+          l.Port === 443 &&
+          l.Certificates?.length === 1 &&
+          l.Certificates[0].CertificateArn === a.infrastructure.certificateArn,
+      ) ||
+      listeners.some((l) => !blocked(l.DefaultActions))
+    )
+      throw Error("Staged launch must keep every public listener fenced");
+    for (const listener of listeners) {
+      const rules = get([
+        "elbv2",
+        "describe-rules",
+        "--listener-arn",
+        listener.ListenerArn,
+      ]).Rules;
+      if (
+        !Array.isArray(rules) ||
+        rules.length === 0 ||
+        rules.some((r) => !blocked(r.Actions))
+      )
+        throw Error("Staged launch contains an unfenced public rule");
+    }
+  }
   const cert = get([
     "acm",
     "describe-certificate",

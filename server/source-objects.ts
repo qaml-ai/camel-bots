@@ -197,6 +197,11 @@ export class SourceObjectQuota {
       throw error;
     }
   }
+  hasWriteIntent(key: string) {
+    Key.parse(key);
+    assertNoMaintenance(this.directory);
+    return !!this.db.prepare("SELECT 1 FROM objects WHERE key=?").get(key);
+  }
   close() {
     this.db.close();
     rmdirSync(join(this.directory, ".owner"));
@@ -254,4 +259,19 @@ export async function listenSourceObjects(
     });
   });
   return server;
+}
+
+// The dedicated prefix has one publisher, and every immutable write is journaled
+// BEFORE contacting S3. Unknown keys need no negative GET (S3 returns 403 without
+// ListBucket). A write intent survives failure/restart: its reads always contact
+// S3 and fail closed. Conditional PUT still checks any unexpected remote object;
+// this optimization never permits overwriting or infers absence from a 403.
+export function journaledSourceObjects(
+  store: ObjectStore,
+  quota: SourceObjectQuota,
+): ObjectStore {
+  return {
+    get: async (key) => (quota.hasWriteIntent(key) ? store.get(key) : null),
+    putIfAbsent: (key, bytes) => store.putIfAbsent(key, bytes),
+  };
 }

@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
-import { starter, type Bot } from "./domain.ts";
+import { starter, digest, type Bot } from "./domain.ts";
 import {
   currentLaunchApproval,
   type LaunchApproval,
@@ -20,6 +20,12 @@ export class Store {
     chmodSync(path, 0o600);
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS model_reservations(launch TEXT NOT NULL,owner TEXT NOT NULL,bot TEXT NOT NULL,operation TEXT NOT NULL,day TEXT NOT NULL,cents INTEGER NOT NULL,PRIMARY KEY(launch,bot,operation))",
+    );
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS model_reservation_refunds(launch TEXT NOT NULL,bot TEXT NOT NULL,operation TEXT NOT NULL,reason TEXT NOT NULL,proof TEXT NOT NULL,PRIMARY KEY(launch,bot,operation))",
+    );
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS bot_deletions(bot TEXT PRIMARY KEY,owner TEXT NOT NULL,json TEXT NOT NULL)",
     );
   }
   reserveModelBuild(
@@ -46,9 +52,9 @@ export class Store {
         );
       const counts = this.db
         .prepare(
-          "SELECT coalesce(sum(cents),0) cents,coalesce(sum(day=?),0) daily,coalesce(sum(day=? AND owner=?),0) account FROM model_reservations WHERE launch=?",
+          "SELECT coalesce(sum(CASE WHEN substr(day,1,7)=? THEN cents ELSE 0 END),0) cents,coalesce(sum(day=?),0) daily,coalesce(sum(day=? AND owner=?),0) account FROM model_reservations AS r WHERE launch=? AND NOT EXISTS(SELECT 1 FROM model_reservation_refunds AS f WHERE f.launch=r.launch AND f.bot=r.bot AND f.operation=r.operation)",
         )
-        .get(day, day, owner, launch) as {
+        .get(day.slice(0, 7), day, day, owner, launch) as {
         cents: number;
         daily: number;
         account: number;
@@ -73,6 +79,30 @@ export class Store {
       throw error;
     }
   }
+  refundUnstartedSourceBuilds(bot: Bot) {
+    const current = this.get(bot.id, bot.owner);
+    const migration = this.db
+      .prepare("SELECT owner,hash FROM source_migrations WHERE bot=?")
+      .get(bot.id) as { owner: string; hash: string } | undefined;
+    // Builder persists its first user message BEFORE agent creation or inference.
+    // Historical reservations are refundable only with this positive pre-run proof.
+    if (
+      current.workspace?.status !== "uncertain" ||
+      current.workspace.agentId ||
+      current.sourceRelease ||
+      current.messages.length ||
+      current.versions.length ||
+      !migration ||
+      migration.owner !== current.owner ||
+      migration.hash !== digest(current.files)
+    )
+      return;
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO model_reservation_refunds SELECT launch,bot,operation,'migration-blocked-before-builder',? FROM model_reservations WHERE bot=? AND owner=?",
+      )
+      .run(migration.hash, current.id, current.owner);
+  }
   admitAccount(owner: string) {
     if (this.db.prepare("SELECT owner FROM accounts WHERE owner=?").get(owner))
       return;
@@ -80,7 +110,7 @@ export class Store {
       n: number;
     };
     if (count.n >= 100)
-      throw Object.assign(Error("Public pilot account capacity reached"), {
+      throw Object.assign(Error("Public account capacity reached"), {
         statusCode: 429,
       });
     this.db.prepare("INSERT INTO accounts VALUES(?)").run(owner);
@@ -97,10 +127,9 @@ export class Store {
         .prepare("SELECT coalesce(sum(n),0) n FROM public_usage WHERE day=?")
         .get(day) as { n: number };
       if ((row?.n || 0) >= 20 || total.n >= 100)
-        throw Object.assign(
-          Error("Daily public pilot operation allowance reached"),
-          { statusCode: 429 },
-        );
+        throw Object.assign(Error("Daily public operation allowance reached"), {
+          statusCode: 429,
+        });
       this.db
         .prepare(
           "INSERT INTO public_usage VALUES(?,?,1) ON CONFLICT(owner,day) DO UPDATE SET n=n+1",
@@ -145,13 +174,16 @@ export class Store {
     bot.updatedAt = new Date().toISOString();
     this.db
       .prepare(
-        "INSERT INTO bots VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json",
+        "INSERT INTO bots SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM bot_deletions WHERE bot=?) ON CONFLICT(id) DO UPDATE SET json=excluded.json WHERE bots.owner=excluded.owner AND NOT EXISTS(SELECT 1 FROM bot_deletions WHERE bot=excluded.id) RETURNING id",
       )
-      .run(bot.id, bot.owner, JSON.stringify(bot));
+      .get(bot.id, bot.owner, JSON.stringify(bot), bot.id);
+    this.assertActive(bot);
   }
   get(id: string, owner: string): Bot {
     const row = this.db
-      .prepare("SELECT json FROM bots WHERE id=? AND owner=?")
+      .prepare(
+        "SELECT json FROM bots WHERE id=? AND owner=? AND NOT EXISTS(SELECT 1 FROM bot_deletions WHERE bot=bots.id)",
+      )
       .get(id, owner) as { json: string } | undefined;
     if (!row)
       throw Object.assign(new Error("Bot not found"), { statusCode: 404 });
@@ -160,9 +192,72 @@ export class Store {
   list(owner: string): Bot[] {
     return (
       this.db
-        .prepare("SELECT json FROM bots WHERE owner=? ORDER BY rowid DESC")
+        .prepare(
+          "SELECT json FROM bots WHERE owner=? AND NOT EXISTS(SELECT 1 FROM bot_deletions WHERE bot=bots.id) ORDER BY rowid DESC",
+        )
         .all(owner) as { json: string }[]
     ).map((x) => JSON.parse(x.json));
+  }
+  assertActive(bot: Pick<Bot, "id" | "owner">) {
+    this.get(bot.id, bot.owner);
+  }
+  archivedBot(id: string, owner: string): Bot {
+    const row = this.db
+      .prepare("SELECT json FROM bots WHERE id=? AND owner=?")
+      .get(id, owner) as { json: string } | undefined;
+    if (!row) throw Object.assign(Error("Bot not found"), { statusCode: 404 });
+    return JSON.parse(row.json);
+  }
+  deletion(id: string, owner: string) {
+    this.archivedBot(id, owner);
+    const row = this.db
+      .prepare("SELECT json FROM bot_deletions WHERE bot=? AND owner=?")
+      .get(id, owner) as { json: string } | undefined;
+    return row
+      ? (JSON.parse(row.json) as {
+          id: string;
+          name: string;
+          deletedAt: string;
+          status: "runtime-pending" | "archived";
+          dataRetention: string;
+        })
+      : undefined;
+  }
+  archive(id: string, owner: string) {
+    const bot = this.archivedBot(id, owner),
+      existing = this.deletion(id, owner);
+    if (existing) return existing;
+    const record = {
+      id,
+      name: bot.name,
+      deletedAt: new Date().toISOString(),
+      status: "runtime-pending" as const,
+      dataRetention:
+        "Bot data, private source versions and backups retained; no automatic purge. Recovery requires operator reconciliation.",
+    };
+    this.db
+      .prepare("INSERT OR IGNORE INTO bot_deletions VALUES(?,?,?)")
+      .run(id, owner, JSON.stringify(record));
+    return this.deletion(id, owner)!;
+  }
+  finishDeletion(id: string, owner: string) {
+    const record = this.deletion(id, owner);
+    if (!record) throw Error("Deletion fence required");
+    record.status = "archived";
+    this.db
+      .prepare("UPDATE bot_deletions SET json=? WHERE bot=? AND owner=?")
+      .run(JSON.stringify(record), id, owner);
+    return record;
+  }
+  deletions(owner?: string) {
+    const rows = (
+      owner === undefined
+        ? this.db.prepare("SELECT owner,json FROM bot_deletions").all()
+        : this.db
+            .prepare("SELECT owner,json FROM bot_deletions WHERE owner=?")
+            .all(owner)
+    ) as { owner: string; json: string }[];
+    return rows.map((row) => ({ ...JSON.parse(row.json), owner: row.owner }));
   }
   close() {
     this.db.close();

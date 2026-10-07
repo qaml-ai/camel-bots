@@ -1,9 +1,14 @@
+import {
+  type HostApproval,
+  allowanceWithinHost,
+  allowanceExpired,
+} from "./host-config.ts";
 import { parseEnv } from "node:util";
-import { type PreviewApproval, tenantScope } from "./preview-config.ts";
+import { tenantScope } from "./preview-config.ts";
 import { Allowance } from "../runner/broker.ts";
 import { z } from "zod";
 export function validateServiceConfig(
-  a: PreviewApproval,
+  a: HostApproval,
   webText: string,
   runnerText: string,
   allowances: unknown,
@@ -39,7 +44,7 @@ export function validateServiceConfig(
     ![
       "127.0.0.1",
       ...(["existing-alb", "dedicated-alb"].includes(a.exposure)
-        ? ["0.0.0.0"]
+        ? ["0.0.0.0", "::ffff:0.0.0.0"]
         : []),
     ].includes(web.BIND_HOST || "")
   )
@@ -98,8 +103,8 @@ export function validateServiceConfig(
     parsed.some(
       (t) =>
         !scopes.has(tenantScope(t.owner, t.bot)) ||
-        Date.parse(t.expiresAt) > Date.parse(a.expiresAt) ||
-        Date.parse(t.expiresAt) <= Date.now(),
+        !allowanceWithinHost(t, a) ||
+        allowanceExpired(t),
     )
   )
     throw Error("Allowances differ from approved tenant scopes or expiry");

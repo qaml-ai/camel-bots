@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import {
+  CapabilityEvent,
+  CapabilityProposal,
+  CommandManifest,
+} from "./discord-capabilities.ts";
 export const Event = z
   .object({
     version: z.literal(1),
@@ -39,10 +44,24 @@ export const manifestSchema = z
     schemaVersion: z.literal(1),
     name: z.string().min(1).max(60),
     description: z.string().max(300),
+    commands: CommandManifest.optional(),
   })
   .strict();
 export type Proposal = z.infer<typeof Proposal>;
 export type BotEvent = z.infer<typeof Event>;
+// Explicit v1 compatibility: control/relay APIs keep their original schemas.
+export const RuntimeEvent = z.union([Event, CapabilityEvent]);
+export type RuntimeBotEvent = BotEvent | CapabilityEvent;
+export function parseRuntimeProposal<E extends RuntimeBotEvent>(
+  event: E,
+  input: unknown,
+): E extends BotEvent ? Proposal : CapabilityProposal {
+  return (
+    event.version === 2
+      ? CapabilityProposal.parse(input)
+      : Proposal.parse(input)
+  ) as E extends BotEvent ? Proposal : CapabilityProposal;
+}
 export type Files = Record<string, string>;
 export type SourceRelease = {
   release: string;
@@ -141,7 +160,7 @@ export function starter(
   greeting = "Hey {author}! You are mention #{count}.",
 ): Files {
   return {
-    "bot.js": `// The platform owns Discord credentials, Gateway and REST. This module gets one normalized event and revocable synchronous native DO SQL.\nexport function handle(event, storage) {\n  if (!event.mentioned) return {actions: []};\n  storage.sql.exec('INSERT OR IGNORE INTO counter(id,count) VALUES(1,0)');\n  storage.sql.exec('UPDATE counter SET count=count+1 WHERE id=1');\n  const count = storage.sql.exec('SELECT count FROM counter WHERE id=1').one().count;\n  const text = ${JSON.stringify(greeting)}.replaceAll('{author}', event.author).replaceAll('{count}', String(count));\n  return {actions: [{type: 'reply', text}]};\n}\n`,
+    "bot.js": `// The platform owns Discord credentials, Gateway and REST. This module gets one normalized event and revocable synchronous native DO SQL.\nexport function handle(event, storage) {\n  if (!event.mentioned) return {actions: []};\n  storage.sql.exec('INSERT OR IGNORE INTO counter(id,count) VALUES(1,0)');\n  storage.sql.exec('UPDATE counter SET count=count+1 WHERE id=1');\n  const count = storage.sql.exec('SELECT count FROM counter WHERE id=1').one().count;\n  const text = ${JSON.stringify(greeting)}.replaceAll('{author}', event.author).replaceAll('{count}', String(count));\n  return {actions: [event.version === 2 ? {type: 'reply', response: {text}} : {type: 'reply', text}]};\n}\n`,
     "migrations.json": JSON.stringify(
       [
         {

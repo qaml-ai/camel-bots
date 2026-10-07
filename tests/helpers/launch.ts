@@ -42,10 +42,12 @@ export function approval() {
       instanceId: "i-00000000000000000",
       subnetId: "subnet-00000000000000001",
       securityGroupId: "sg-00000000000000000",
-      instanceProfile: "camel-bots-preview-profile",
+      instanceProfile: "camel-bots-production-profile",
       shutdownBehavior: "stop",
       startsAt: new Date(Date.now() - 1000).toISOString(),
-      expiresAt: new Date(Date.now() + 29 * 86400000).toISOString(),
+      expiresAt: null,
+      serviceMode: "ongoing",
+      budgetPeriod: "monthly",
       budgetUSD: 175,
       publicOrigin: "https://bots.camelai.com",
       audience: "public",
@@ -72,6 +74,7 @@ export function approval() {
       accountRunsPerDay: 4,
       globalRunsPerDay: 8,
       totalCents: 1000,
+      period: "monthly",
     },
   });
 }

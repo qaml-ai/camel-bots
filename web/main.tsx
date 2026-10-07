@@ -1,7 +1,17 @@
-import React, { useEffect, useState } from "react";
+import { McpAccess } from "./McpAccess.tsx";
+import { nativeModelContext, registerBuilderWebMcp } from "./builder-webmcp.ts";
+import {
+  DiscordChannelPicker,
+  type DiscordChannelChoice,
+} from "./DiscordChannelPicker.tsx";
+import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type { Bot } from "../server/domain";
 import "./style.css";
+import {
+  DiscordConnections,
+  type DiscordFeatures,
+} from "./DiscordConnections.tsx";
 type Session = {
   csrf: string;
   builder: string;
@@ -11,8 +21,13 @@ type Session = {
   connectorChoice: string;
   gatewayApplicationId?: string;
   enrollment?: boolean;
+  discordFeatures?: DiscordFeatures;
 };
 function App() {
+  const deletedIds = useRef(new Set<string>());
+  const [agentAccess, setAgentAccess] = useState(false);
+  const activeSession = useRef<string | null>(null);
+
   const [session, setSession] = useState<Session | null>(null),
     [auth, setAuth] = useState<{
       mode: string;
@@ -32,9 +47,110 @@ function App() {
     [code, setCode] = useState(""),
     [logs, setLogs] = useState<any[]>([]),
     [setup, setSetup] = useState(false),
-    [channelUrl, setChannelUrl] = useState(""),
+    [channelChoice, setChannelChoice] = useState<
+      (DiscordChannelChoice & { projectId: string }) | null
+    >(null),
     [name, setName] = useState("Mochi"),
-    [rollback, setRollback] = useState<string | null>(null);
+    [rollback, setRollback] = useState<string | null>(null),
+    [deleteTarget, setDeleteTarget] = useState<{
+      id: string;
+      name: string;
+    } | null>(null),
+    [deleteName, setDeleteName] = useState(""),
+    [deleting, setDeleting] = useState(false),
+    [deletions, setDeletions] = useState<
+      { id: string; name: string; status: string }[]
+    >([]),
+    [notice, setNotice] = useState("");
+  activeSession.current = session?.csrf || null;
+  useEffect(() => {
+    if (!session) return;
+    const context = nativeModelContext();
+    if (!context) return;
+    const csrf = session.csrf,
+      controller = new AbortController();
+    let registration: ReturnType<typeof registerBuilderWebMcp> | undefined;
+    let closed = false;
+    void fetch("/api/builder/tools", { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw Error("Sign in to use browser tools");
+        return response.json();
+      })
+      .then(({ tools }) => {
+        if (closed) return;
+        registration = registerBuilderWebMcp({
+          context,
+          tools,
+          call: async (tool, input, signal) => {
+            if (activeSession.current !== csrf)
+              throw Error("Builder session changed");
+            const response = await fetch(
+              "/api/builder/tools/" + encodeURIComponent(tool),
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "X-CSRF-Token": csrf,
+                },
+                body: JSON.stringify(input),
+                signal,
+              },
+            );
+            const result = await response.json();
+            if (!response.ok)
+              throw Error(result.error || "Builder tool failed");
+            return result;
+          },
+          onActivity: (name) =>
+            setNotice(
+              "Agent is using " +
+                name.replace(/^camel_/, "").replaceAll("_", " "),
+            ),
+          onError: setError,
+          onResult: async (result) => {
+            await fetch("/api/bots", { signal: controller.signal })
+              .then((response) => {
+                if (!response.ok) throw Error("Session changed");
+                return response.json();
+              })
+              .then((list) => {
+                if (closed || activeSession.current !== csrf) return;
+                setBots(
+                  list.filter((item: Bot) => !deletedIds.current.has(item.id)),
+                );
+                const target =
+                  result && typeof result === "object" && "id" in result
+                    ? String(result.id)
+                    : undefined;
+                setBot(
+                  (current) =>
+                    list.find(
+                      (item: Bot) => item.id === (target || current?.id),
+                    ) || null,
+                );
+                if (result && typeof result === "object" && "actions" in result)
+                  setPreview(result);
+                if (
+                  result &&
+                  typeof result === "object" &&
+                  "logs" in result &&
+                  Array.isArray(result.logs)
+                )
+                  setLogs(result.logs);
+
+                setNotice("Agent action completed. Your bots are up to date.");
+              })
+              .catch(() => {});
+          },
+        });
+      })
+      .catch(() => {});
+    return () => {
+      closed = true;
+      controller.abort();
+      registration?.dispose();
+    };
+  }, [session?.csrf]);
   async function api(path: string, body?: unknown, key?: string) {
     const r = await fetch("/api/" + path, {
       method: body === undefined ? "GET" : "POST",
@@ -50,7 +166,9 @@ function App() {
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || "Request failed");
-    return data;
+    return path === "bots" && Array.isArray(data)
+      ? data.filter((b: Bot) => !deletedIds.current.has(b.id))
+      : data;
   }
   async function run(label: string, fn: () => Promise<void>) {
     if (busy) return;
@@ -68,6 +186,39 @@ function App() {
     const list = await api("bots");
     setBots(list);
     if (bot) setBot(list.find((b: Bot) => b.id === bot.id) || null);
+    setDeletions(await api("deletions"));
+  }
+  async function removeBot(target: { id: string; name: string }) {
+    if (deleting) return;
+    setDeleting(true);
+    setError("");
+    try {
+      const result = await api("bots/" + target.id + "/delete", {
+        confirmName: target.name,
+        acknowledgeRetention: true,
+      });
+      deletedIds.current.add(target.id);
+      const list = await api("bots");
+      setBots(list);
+      setBot((current) => (current?.id === target.id ? null : current));
+      setSetup(false);
+      setDeleteTarget(null);
+      setDeleteName("");
+      setPreview(null);
+      setLogs([]);
+      setRollback(null);
+      setDeletions(await api("deletions"));
+      setNotice(
+        result.status === "archived"
+          ? "Bot removed and disconnected. Data and private source versions are retained; recovery needs operator help."
+          : "Bot removed. Runtime disconnection is pending; retry below. Data is retained.",
+      );
+      history.replaceState(null, "", "/");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDeleting(false);
+    }
   }
   useEffect(() => {
     api("auth/config")
@@ -80,6 +231,7 @@ function App() {
         setSession(s);
         const list = await api("bots");
         setBots(list);
+        setDeletions(await api("deletions"));
         const connected = new URLSearchParams(window.location.search).get(
           "connected",
         );
@@ -95,13 +247,31 @@ function App() {
       .catch(() => {});
   }, []);
   useEffect(() => {
+    const reload = () => {
+      void api("bots")
+        .then((list) => {
+          setBots(list);
+          setBot((current) =>
+            current ? list.find((b: Bot) => b.id === current.id) || null : null,
+          );
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("pageshow", reload);
+    window.addEventListener("popstate", reload);
+    return () => {
+      window.removeEventListener("pageshow", reload);
+      window.removeEventListener("popstate", reload);
+    };
+  }, [session?.csrf]);
+  useEffect(() => {
     setCode(bot?.files[file] || "");
     setPreview(null);
   }, [bot?.id, bot?.updatedAt, file]);
   async function action(action: string, body: unknown = {}) {
     if (!bot) return;
     const data = await api("bots/" + bot.id + "/" + action, body);
-    if (data.id) {
+    if (data.id && !deletedIds.current.has(data.id)) {
       setBot(data);
       setBots(await api("bots"));
     }
@@ -183,6 +353,9 @@ function App() {
     );
   return (
     <div className="shell">
+      {agentAccess && (
+        <McpAccess api={api} onClose={() => setAgentAccess(false)} />
+      )}
       <aside>
         <div className="brand">
           <span>c</span> camel bots
@@ -237,6 +410,8 @@ function App() {
             onClick={() =>
               void run("Signing out", async () => {
                 await api("logout", {});
+                activeSession.current = null;
+                setAgentAccess(false);
                 setSession(null);
                 setBot(null);
               })
@@ -262,6 +437,9 @@ function App() {
           ))}
         </div>
         <header>
+          <button className="secondary" onClick={() => setAgentAccess(true)}>
+            Agent access
+          </button>
           <div>
             Workspace <span>/</span> {bot?.name || "Create a bot"}
           </div>
@@ -273,7 +451,72 @@ function App() {
             ·{" "}
             {session.hosting === "mock" ? "simulated hosting" : "Linux gVisor"}
           </div>
+          {bot && (
+            <button
+              className="secondary"
+              disabled={deleting}
+              onClick={() => {
+                setDeleteTarget({ id: bot.id, name: bot.name });
+                setDeleteName("");
+              }}
+            >
+              Delete bot
+            </button>
+          )}
         </header>
+        {notice && <p role="status">{notice}</p>}
+        {deletions
+          .filter((d) => d.status === "runtime-pending")
+          .map((d) => (
+            <div key={d.id} role="status">
+              {d.name}: removed; runtime disconnection pending.{" "}
+              <button disabled={deleting} onClick={() => void removeBot(d)}>
+                Retry disconnection
+              </button>
+            </div>
+          ))}
+        {deleteTarget && (
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-title"
+            className="delete-confirmation"
+          >
+            <h2 id="delete-title">Delete {deleteTarget.name}?</h2>
+            <p>
+              This removes the bot from your dashboard and stops its Discord
+              connection. Bot data, private source versions and backups are
+              retained with no automatic purge. Recovery requires operator help.
+              Your Discord application is kept.
+            </p>
+            <p>
+              Work already sent to Discord may complete. Retained data still
+              counts toward storage capacity.
+            </p>
+            <label>
+              Type the bot name to confirm
+              <input
+                aria-label="Bot name confirmation"
+                value={deleteName}
+                onChange={(e) => setDeleteName(e.target.value)}
+                autoFocus
+              />
+            </label>
+            <button
+              disabled={deleting || deleteName !== deleteTarget.name}
+              onClick={() => void removeBot(deleteTarget)}
+            >
+              Confirm deletion
+            </button>
+            <button
+              className="secondary"
+              disabled={deleting}
+              onClick={() => setDeleteTarget(null)}
+            >
+              Cancel deletion
+            </button>
+          </section>
+        )}
         {error && (
           <div role="alert" className="error">
             {error}
@@ -370,89 +613,113 @@ function App() {
             {setup && (
               <section className="setup">
                 <h3>Give {bot.name} a Discord identity</h3>
-                <p>
-                  {session.connectorChoice === "platform-managed"
-                    ? "The platform manages the Discord connection. Connect a channel in a server you administer, then publish your bot. Your bot never receives the connection token."
-                    : "The connector choice is pending: a bot you own or a managed Camel identity. No token is collected in chat or browser storage."}
-                </p>
-                {session.enrollment ? (
-                  <>
-                    {bot.connector.secretReady ? (
-                      <p role="status">
-                        Connected to your Discord channel. This bot keeps its
-                        server, channel and saved data across releases.
-                      </p>
-                    ) : (
-                      <p>
-                        You need Manage Server or Administrator permission.
-                        Discord will ask you to let the platform bot view and
-                        send messages.
-                      </p>
-                    )}
-                    {!bot.connector.secretReady && (
-                      <label>
-                        Discord channel link
-                        <input
-                          value={channelUrl}
-                          placeholder="https://discord.com/channels/…/…"
-                          onChange={(e) => setChannelUrl(e.target.value)}
-                        />
-                      </label>
-                    )}
-                    {!bot.connector.secretReady && (
-                      <button
-                        disabled={!!busy || !channelUrl.trim()}
-                        onClick={() =>
-                          void run("Connecting Discord", async () => {
-                            const result = await action("connect-discord", {
-                              channelUrl,
-                            });
-                            window.location.assign(result.url);
-                          })
-                        }
-                      >
-                        Connect Discord server →
-                      </button>
-                    )}
-                    <button
-                      className="secondary"
-                      disabled={!!busy}
-                      onClick={() =>
-                        void run("Checking connection", async () => {
-                          const connected = await api(
-                            "bots/" + bot.id + "/discord",
-                          );
-                          setBot(connected);
-                          setBots(await api("bots"));
-                        })
-                      }
-                    >
-                      Check connection
-                    </button>
-                  </>
-                ) : (
-                  <ol>
-                    <li>
-                      {session.connectorChoice === "platform-managed"
-                        ? "Authorize the platform bot in a Discord server you administer."
-                        : "Create or select an application in the Discord developer portal."}
-                    </li>
-                    <li>
-                      Authorize one server with only View Channel and Send
-                      Messages permissions.
-                    </li>
-                    <li>
-                      {session.connectorChoice === "platform-managed"
-                        ? "Provide your bot project and target channel to the operator for verified enrollment. The platform already owns the connection token."
-                        : "An operator adds the token privately in the trusted gateway after approval."}
-                    </li>
-                  </ol>
+                {(session.discordFeatures?.byob ||
+                  session.discordFeatures?.bindings) && (
+                  <DiscordConnections
+                    key={bot.id}
+                    projectId={bot.id}
+                    csrf={session.csrf}
+                    features={session.discordFeatures}
+                  />
                 )}
-                <p className="footnote">
-                  Mentions work with Guilds + GuildMessages intents. General
-                  message content and arbitrary dependencies are outside this
-                  first slice.
-                </p>
+                {(!session.discordFeatures?.bindings || session.enrollment) && (
+                  <>
+                    <p>
+                      {session.connectorChoice === "platform-managed"
+                        ? "The platform manages the Discord connection. Connect a channel in a server you administer, then publish your bot. Your bot never receives the connection token."
+                        : "The connector choice is pending: a bot you own or a managed Camel identity. No token is collected in chat or browser storage."}
+                    </p>
+                    {session.enrollment ? (
+                      <>
+                        {bot.connector.secretReady ? (
+                          <p role="status">
+                            Connected to your Discord channel. This bot keeps
+                            its server, channel and saved data across releases.
+                          </p>
+                        ) : (
+                          <p>
+                            You need Manage Server or Administrator permission.
+                            Discord will ask you to let the platform bot view
+                            and send messages.
+                          </p>
+                        )}
+                        {!bot.connector.secretReady && (
+                          <DiscordChannelPicker
+                            key={bot.id}
+                            projectId={bot.id}
+                            csrf={session.csrf}
+                            managed
+                            disabled={!!busy}
+                            onChange={(choice) =>
+                              setChannelChoice(
+                                choice
+                                  ? { ...choice, projectId: bot.id }
+                                  : null,
+                              )
+                            }
+                          />
+                        )}
+                        {!bot.connector.secretReady && (
+                          <button
+                            disabled={
+                              !!busy ||
+                              !channelChoice ||
+                              channelChoice.projectId !== bot.id
+                            }
+                            onClick={() =>
+                              void run("Connecting Discord", async () => {
+                                const result = await action("connect-discord", {
+                                  guildId: channelChoice!.guildId,
+                                  channelId: channelChoice!.channelIds[0],
+                                });
+                                window.location.assign(result.url);
+                              })
+                            }
+                          >
+                            Connect Discord server →
+                          </button>
+                        )}
+                        <button
+                          className="secondary"
+                          disabled={!!busy}
+                          onClick={() =>
+                            void run("Checking connection", async () => {
+                              const connected = await api(
+                                "bots/" + bot.id + "/discord",
+                              );
+                              setBot(connected);
+                              setBots(await api("bots"));
+                            })
+                          }
+                        >
+                          Check connection
+                        </button>
+                      </>
+                    ) : (
+                      <ol>
+                        <li>
+                          {session.connectorChoice === "platform-managed"
+                            ? "Authorize the platform bot in a Discord server you administer."
+                            : "Create or select an application in the Discord developer portal."}
+                        </li>
+                        <li>
+                          Authorize one server with only View Channel and Send
+                          Messages permissions.
+                        </li>
+                        <li>
+                          {session.connectorChoice === "platform-managed"
+                            ? "Provide your bot project and target channel to the operator for verified enrollment. The platform already owns the connection token."
+                            : "An operator adds the token privately in the trusted gateway after approval."}
+                        </li>
+                      </ol>
+                    )}
+                    <p className="footnote">
+                      Mentions work with Guilds + GuildMessages intents. General
+                      message content and arbitrary dependencies are outside
+                      this first slice.
+                    </p>
+                  </>
+                )}
                 <button className="secondary" onClick={() => setSetup(false)}>
                   Back to building
                 </button>

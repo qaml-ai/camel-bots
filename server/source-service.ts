@@ -4,7 +4,11 @@ import {
 } from "../scripts/launch-config.ts";
 import { assertNoMaintenance } from "../scripts/maintenance.ts";
 import { S3ObjectStore } from "./source-s3.ts";
-import { SourceObjectQuota, listenSourceObjects } from "./source-objects.ts";
+import {
+  SourceObjectQuota,
+  listenSourceObjects,
+  journaledSourceObjects,
+} from "./source-objects.ts";
 assertNoMaintenance(process.env.MAINTENANCE_DIRECTORY);
 if (
   process.env.PRODUCT_MODE !== "launch" ||
@@ -30,11 +34,12 @@ const quota = new SourceObjectQuota(
   a.source,
   JSON.stringify([a.source.bucket, a.source.prefix]),
 );
+const journaled = journaledSourceObjects(objects, quota);
 const server = await listenSourceObjects(
   {
     get(key) {
       currentLaunchApproval(a);
-      return objects.get(key);
+      return journaled.get(key);
     },
     putIfAbsent(key, bytes) {
       currentLaunchApproval(a);

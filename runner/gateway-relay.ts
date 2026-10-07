@@ -41,6 +41,7 @@ export class GatewayRelay {
     );
     if (
       !route ||
+      route.expiresAt === null ||
       route.guildId !== this.policy.guildId ||
       !route.channelIds.includes(this.policy.channelIds[0]) ||
       Date.parse(route.expiresAt) < Date.parse(this.policy.expiresAt)

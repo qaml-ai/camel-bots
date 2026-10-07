@@ -453,7 +453,13 @@ test("pre-integration single-file native-do-v2 release compiles to the exact sam
       "utf8",
     ),
   );
-  assert.deepEqual(await compileFiles(starter()), legacy);
+  const legacySource = JSON.parse(
+    readFileSync(
+      new URL("./file-fixtures/legacy-v2-source.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(await compileFiles(legacySource), legacy);
 });
 
 test("main builder has one file authority: inline callbacks disable builtins; workspace tools mount only source, never export fork", async (t) => {
@@ -621,4 +627,145 @@ test("camelRun provider errors and unsafe failure codes do not expose provider m
     if (previousKey === undefined) delete process.env.CAMELAI_API_KEY;
     else process.env.CAMELAI_API_KEY = previousKey;
   }
+});
+
+test("recorded migration recovery commits the same fork after publisher failure without new resources or source writes; audited reservations retain replay fences", async (t) => {
+  const { store, objects, runtime, bot } = setup(t);
+  let failed = true;
+  const source = new SourceWorkspace(
+    store,
+    {
+      get: async (key) => {
+        if (failed) throw Error("publisher failed");
+        return objects.get(key);
+      },
+      putIfAbsent: (key, bytes) => objects.putIfAbsent(key, bytes),
+    },
+    runtime,
+  );
+  await assert.rejects(source.migrate(bot), /publisher failed/);
+  assert.equal(store.get(bot.id, bot.owner).workspace!.status, "uncertain");
+  const journal = store.db
+    .prepare("SELECT json FROM source_exports WHERE bot=?")
+    .get(bot.id) as { json: string };
+  const volumeId = bot.workspace!.volumeId;
+  const count = () => [
+    store.db.prepare("SELECT count(*) n FROM local_source_volumes").get(),
+    store.db.prepare("SELECT count(*) n FROM local_source_snapshots").get(),
+  ];
+  const before = count();
+  for (const key of ["blocked-a", "blocked-b", "blocked-c"])
+    store.db
+      .prepare(
+        "INSERT INTO model_reservations VALUES('synthetic-launch',?,?,?,?,25)",
+      )
+      .run(bot.owner, bot.id, key, "2026-10-07");
+  await runtime
+    .volume(volumeId)
+    .write("project/README.md", "Working source edit must survive");
+  failed = false;
+  await source.reconcileMigration(bot);
+  assert.equal(bot.workspace!.status, "ready");
+  assert.equal(bot.workspace!.volumeId, volumeId);
+  assert.deepEqual(count(), before);
+  assert.equal(
+    (
+      store.db
+        .prepare("SELECT json FROM source_exports WHERE bot=?")
+        .get(bot.id) as { json: string }
+    ).json,
+    journal.json,
+  );
+  assert.equal(
+    (await runtime.volume(volumeId).read("project/README.md")).data.toString(),
+    "Working source edit must survive",
+  );
+  assert.equal(
+    (
+      store.db.prepare("SELECT count(*) n FROM model_reservations").get() as {
+        n: number;
+      }
+    ).n,
+    3,
+  );
+  assert.equal(
+    (
+      store.db
+        .prepare("SELECT count(*) n FROM model_reservation_refunds")
+        .get() as { n: number }
+    ).n,
+    3,
+  );
+  assert.deepEqual((await source.resolve(bot.sourceRelease!)).files, bot.files);
+  await source.reconcileMigration(bot);
+  assert.deepEqual(count(), before);
+});
+test("source migration recovery fails closed on missing creation IDs, foreign tenant, changed fork or archived project", async (t) => {
+  const { store, objects, runtime, bot } = setup(t);
+  const broken = new SourceWorkspace(
+    store,
+    {
+      get: async () => {
+        throw Error("unavailable");
+      },
+      putIfAbsent: (k, b) => objects.putIfAbsent(k, b),
+    },
+    runtime,
+  );
+  await assert.rejects(broken.migrate(bot));
+  const source = new SourceWorkspace(store, objects, runtime);
+  const selected = JSON.parse(
+    (
+      store.db
+        .prepare("SELECT json FROM source_exports WHERE bot=?")
+        .get(bot.id) as { json: string }
+    ).json,
+  );
+  const foreign = new SourceWorkspace(store, objects, {
+    ...runtime,
+    kind: "local",
+    me: async () => ({ tenant: "foreign" }),
+    createVolume: () => runtime.createVolume(),
+    volume: (id) => runtime.volume(id),
+  });
+  await assert.rejects(foreign.reconcileMigration(bot), /tenant mismatch/);
+  store.db
+    .prepare("UPDATE source_exports SET json=? WHERE bot=?")
+    .run(JSON.stringify({ ...selected, forkId: undefined }), bot.id);
+  await assert.rejects(
+    source.reconcileMigration(bot),
+    /cannot be safely resumed/,
+  );
+  store.db
+    .prepare("UPDATE source_exports SET json=? WHERE bot=?")
+    .run(JSON.stringify(selected), bot.id);
+  await runtime
+    .volume(selected.forkId)
+    .write("project/README.md", "tampered fork");
+  await assert.rejects(source.reconcileMigration(bot), /manifest changed/);
+  assert.equal(store.get(bot.id, bot.owner).workspace!.status, "uncertain");
+  bot.messages.push({
+    role: "user",
+    text: "inference may have started",
+    at: new Date().toISOString(),
+  });
+  store.save(bot);
+  store.db
+    .prepare(
+      "INSERT INTO model_reservations VALUES('synthetic-launch',?,?,?,?,25)",
+    )
+    .run(bot.owner, bot.id, "possible-inference", "2026-10-07");
+  store.refundUnstartedSourceBuilds(bot);
+  assert.equal(
+    (
+      store.db
+        .prepare("SELECT count(*) n FROM model_reservation_refunds")
+        .get() as { n: number }
+    ).n,
+    0,
+  );
+  store.db
+    .prepare("INSERT INTO bot_deletions VALUES(?,?,?)")
+    .run(bot.id, bot.owner, "{}");
+  await assert.rejects(source.reconcileMigration(bot));
 });

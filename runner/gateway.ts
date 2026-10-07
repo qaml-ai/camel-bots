@@ -1,3 +1,4 @@
+import { allowanceExpired } from "../scripts/host-config.ts";
 import {
   Client,
   Events,
@@ -7,9 +8,14 @@ import {
 } from "discord.js";
 import type { Allowance } from "./broker.ts";
 import type { BotEvent } from "../server/domain.ts";
+import {
+  attachCapabilityGateway,
+  type CapabilityGateway,
+} from "./discord-gateway.ts";
 export interface GatewayBroker {
   readonly allowances: readonly Allowance[];
   setGatewayConnected(connected?: boolean): void;
+  canDeliver?(owner: string, bot: string, channel: string): boolean;
   setEnrollmentVerifier?(
     verify?: (guild: string, channel: string) => Promise<void>,
   ): void;
@@ -36,6 +42,7 @@ export async function connectGateway(
   createClient = (options: ConstructorParameters<typeof Client>[0]) =>
     new Client(options),
   expectedApplicationId?: string,
+  capability?: CapabilityGateway,
 ) {
   const client = createClient({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
@@ -44,6 +51,9 @@ export async function connectGateway(
   let ready = false,
     closing = false,
     draining = false;
+  const detachCapabilities = capability
+    ? attachCapabilityGateway(client, capability, () => ready && !closing)
+    : undefined;
   broker.setEnrollmentVerifier?.(async (guild, id) => {
     if (
       !ready ||
@@ -89,7 +99,12 @@ export async function connectGateway(
               !("send" in channel)
             )
               throw Error("Discord route denied");
-            if (closing || !ready || Date.parse(a.expiresAt) <= Date.now())
+            if (
+              closing ||
+              !ready ||
+              allowanceExpired(a) ||
+              broker.canDeliver?.(a.owner, a.bot, id) === false
+            )
               throw Error("Discord delivery window closed");
             await channel.send({
               content: text,
@@ -132,6 +147,15 @@ export async function connectGateway(
     void drain();
   });
   client.on(Events.MessageCreate, (message) => {
+    if (
+      capability &&
+      (!message.guildId ||
+        !capability.legacyMessageAdmission?.(
+          message.guildId,
+          message.channelId,
+        ))
+    )
+      return;
     if (
       closing ||
       !ready ||
@@ -177,6 +201,7 @@ export async function connectGateway(
     if (expectedApplicationId && client.user?.id !== expectedApplicationId)
       throw Error("Gateway application identity differs from approval");
   } catch {
+    detachCapabilities?.();
     broker.setEnrollmentVerifier?.();
     broker.setGatewayConnected(false);
     await client.destroy().catch(() => {});
@@ -186,6 +211,7 @@ export async function connectGateway(
   timer.unref();
   return async () => {
     closing = true;
+    detachCapabilities?.();
     clearInterval(timer);
     ready = false;
     broker.setGatewayConnected(false);

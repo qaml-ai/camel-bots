@@ -1,4 +1,5 @@
-import { readFileSync, statSync, lstatSync, statfsSync } from "node:fs";
+import { privateFilePermissions } from "../server/private-file.ts";
+import { readFileSync, lstatSync, statfsSync } from "node:fs";
 import { Broker } from "./broker.ts";
 import { GvisorExecutor } from "./gvisor.ts";
 import { listenControl } from "./control.ts";
@@ -9,13 +10,16 @@ import { z } from "zod";
 import { assertNoMaintenance } from "../scripts/maintenance.ts";
 import { readLaunchApproval } from "../scripts/launch-config.ts";
 import { serviceCredential } from "../server/service-credentials.ts";
+import { Client, GatewayIntentBits } from "discord.js";
+import { readDiscordPlatformApproval } from "../server/discord-platform-rpc.ts";
+import { createApprovedDiscordPlatform } from "./discord-platform-service.ts";
 assertNoMaintenance(process.env.MAINTENANCE_DIRECTORY);
 if (process.env.RUNNER_APPROVED !== "true")
   throw Error("Runner service needs explicit operator approval");
 const allowancePath =
   process.env.RUNNER_ALLOWANCES || "/etc/camel-bots/allowances.json";
-const metadata = statSync(allowancePath);
-if (!metadata.isFile() || (metadata.mode & 0o077) !== 0)
+const metadata = lstatSync(allowancePath);
+if (!privateFilePermissions(allowancePath, metadata))
   throw Error("Allowance file must be private");
 const executor = new GvisorExecutor(process.env.SANDBOX_IMAGE || "");
 executor.preflight();
@@ -50,6 +54,7 @@ const broker = new Broker(
   allowances,
   launch
     ? {
+        serviceMode: launch.host.serviceMode,
         publicRehearsalUntil: launch.host.expiresAt,
         publicHosting: {
           slots: launch.enrollment.slots,
@@ -62,7 +67,29 @@ let disconnect = async () => {};
 let server: Awaited<ReturnType<typeof listenControl>> | undefined;
 let relay: GatewayRelay | undefined;
 let relayServer: Awaited<ReturnType<typeof listenGatewayRelay>> | undefined;
+let platform: ReturnType<typeof createApprovedDiscordPlatform> | undefined;
+async function closeRuntime() {
+  try {
+    await disconnect();
+  } finally {
+    try {
+      relayServer?.close();
+      await relay?.close();
+    } finally {
+      try {
+        await platform?.close();
+      } finally {
+        await broker.close();
+      }
+    }
+  }
+}
 try {
+  const platformApproval = process.env.DISCORD_PLATFORM_CONFIG
+    ? readDiscordPlatformApproval(process.env.DISCORD_PLATFORM_CONFIG)
+    : undefined;
+  if (platformApproval && process.env.GATEWAY_MODE !== "discord")
+    throw Error("Approved Discord platform requires its managed Gateway");
   if (process.env.GATEWAY_RELAY_CONFIG) {
     if (process.env.GATEWAY_MODE !== "disabled" || process.env.DISCORD_TOKEN)
       throw Error("Remote relay must be token-free");
@@ -85,23 +112,42 @@ try {
   }
   if (process.env.GATEWAY_MODE === "discord") {
     if (!process.env.DISCORD_TOKEN) throw Error("Gateway credential required");
+    const client = platformApproval
+      ? new Client({
+          intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
+          rest: { timeout: 5000, retries: 0 },
+        })
+      : undefined;
+    if (platformApproval && client) {
+      platform = createApprovedDiscordPlatform(
+        broker,
+        platformApproval,
+        client,
+        {
+          sandboxImage: process.env.SANDBOX_IMAGE || "",
+          runnerSocket:
+            process.env.RUNNER_SOCKET || "/run/camel-bots/runner.sock",
+          applicationId: launch?.gatewayApplicationId,
+        },
+      );
+      await platform.reconcile();
+    }
     disconnect = await connectGateway(
       broker,
       process.env.DISCORD_TOKEN,
-      undefined,
-      launch?.gatewayApplicationId,
+      client ? () => client : undefined,
+      platformApproval?.botUserId ?? launch?.gatewayApplicationId,
+      platform?.managedCapability,
     );
   } else if (process.env.GATEWAY_MODE !== "disabled")
     throw Error("Explicit gateway mode required");
   server = await listenControl(
     broker,
     process.env.RUNNER_SOCKET || "/run/camel-bots/runner.sock",
+    platform,
   );
 } catch {
-  relayServer?.close();
-  await relay?.close();
-  await disconnect();
-  await broker.close();
+  await closeRuntime().catch(() => {});
   throw Error("Runner startup failed; inspect configuration securely");
 }
 console.log(
@@ -116,12 +162,9 @@ for (const signal of ["SIGINT", "SIGTERM"])
     if (closing) return;
     closing = true;
     server!.close(() => {
-      void disconnect()
-        .then(async () => {
-          relayServer?.close();
-          await relay?.close();
-        })
-        .then(() => broker.close())
-        .then(() => process.exit(0));
+      void closeRuntime().then(
+        () => process.exit(0),
+        () => process.exit(1),
+      );
     });
   });

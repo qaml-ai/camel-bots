@@ -61,7 +61,16 @@ export class SourceWorkspace {
   }
   private async serial<T>(id: string, action: () => Promise<T>): Promise<T> {
     const prior = this.locks.get(id) || Promise.resolve();
-    const task = prior.catch(() => {}).then(action);
+    const task = prior
+      .catch(() => {})
+      .then(() => {
+        const row = this.store.db
+          .prepare("SELECT owner FROM bots WHERE id=?")
+          .get(id) as { owner: string } | undefined;
+        if (!row) throw Error("Bot not found");
+        this.store.assertActive({ id, owner: row.owner });
+        return action();
+      });
     this.locks.set(id, task);
     try {
       return await task;
@@ -70,6 +79,7 @@ export class SourceWorkspace {
     }
   }
   private scope(bot: Bot) {
+    this.store.assertActive(bot);
     if (
       !bot.workspace ||
       bot.workspace.status !== "ready" ||
@@ -87,10 +97,13 @@ export class SourceWorkspace {
         );
       const check = guard(),
         until = performance.now() + LIMITS.maxMs;
-      const call = <T>(action: () => Promise<T>) =>
-        bounded(action, check, Math.max(1, until - performance.now()));
+      const call = <T>(action: () => Promise<T>) => {
+        this.store.assertActive(bot);
+        return bounded(action, check, Math.max(1, until - performance.now()));
+      };
       const files = validateFiles(bot.files),
         tenant = (await call(() => this.runtime.me())).tenant;
+      this.store.assertActive(bot);
       this.store.db
         .prepare("INSERT INTO source_migrations VALUES(?,?,?,?)")
         .run(bot.id, bot.owner, JSON.stringify(files), digest(files));
@@ -127,6 +140,74 @@ export class SourceWorkspace {
       return bot;
     });
   }
+  async reconcileMigration(bot: Bot) {
+    return this.serial(bot.id, async () => {
+      const current = this.store.get(bot.id, bot.owner);
+      const workspace = current.workspace;
+      if (workspace?.status === "ready") return Object.assign(bot, current);
+      const migration = this.store.db
+        .prepare("SELECT owner,hash FROM source_migrations WHERE bot=?")
+        .get(bot.id) as { owner: string; hash: string } | undefined;
+      const row = this.store.db
+        .prepare(
+          "SELECT json FROM source_exports WHERE bot=? AND operation='migration-v1'",
+        )
+        .get(bot.id) as { json: string } | undefined;
+      const selection = row ? (JSON.parse(row.json) as Selection) : undefined;
+      if (
+        !workspace ||
+        workspace.kind !== this.runtime.kind ||
+        !workspace.volumeId ||
+        workspace.agentId ||
+        current.sourceRelease ||
+        !migration ||
+        migration.owner !== current.owner ||
+        migration.hash !== digest(current.files) ||
+        !selection ||
+        selection.phase !== "export" ||
+        !selection.snapshotId ||
+        !selection.forkId ||
+        !selection.expectedManifestHash
+      )
+        throw Error(
+          "Source migration cannot be safely resumed; recorded volume, snapshot, fork and manifest are required",
+        );
+      const tenant = (await bounded(() => this.runtime.me(), guard())).tenant;
+      if (tenant !== workspace.tenant)
+        throw Error("Source recovery tenant mismatch");
+      const pkg = await exportVolume(
+        this.runtime.volume(selection.forkId),
+        workspace.prefix,
+      );
+      if (pkg.manifestHash !== selection.expectedManifestHash)
+        throw Error("Source recovery snapshot manifest changed");
+      // Never create resources or write the working source. Keep the persisted
+      // workspace uncertain until the same immutable import has fully committed.
+      await this.listVersions(
+        this.runtime.volume(workspace.volumeId),
+        workspace.prefix,
+      );
+      const recovered = structuredClone(current);
+      recovered.workspace!.status = "ready";
+      await this.importSelection(
+        recovered,
+        selection,
+        "migration-v1",
+        {
+          tenant,
+          agent: "trusted-controller",
+          subject: current.owner,
+          user: current.owner,
+        },
+        undefined,
+        false,
+      );
+      this.store.assertActive(current);
+      this.store.refundUnstartedSourceBuilds(current);
+      this.store.save(recovered);
+      return Object.assign(bot, recovered);
+    });
+  }
   async bindAgent(bot: Bot, agentId: string, tenant: string) {
     const scope = this.scope(bot);
     if (tenant !== scope.tenant) throw Error("Builder tenant mismatch");
@@ -152,8 +233,10 @@ export class SourceWorkspace {
       throw Error("Invalid source operation");
     const check = guard(LIMITS, signal),
       until = performance.now() + LIMITS.maxMs;
-    const call = <T>(action: () => Promise<T>) =>
-      bounded(action, check, Math.max(1, until - performance.now()));
+    const call = <T>(action: () => Promise<T>) => {
+      this.store.assertActive(bot);
+      return bounded(action, check, Math.max(1, until - performance.now()));
+    };
     const s = this.scope(bot);
     const old = this.store.db
       .prepare("SELECT json FROM source_exports WHERE bot=? AND operation=?")
@@ -304,6 +387,7 @@ export class SourceWorkspace {
     operation: string,
     identity: Identity,
     signal?: AbortSignal,
+    persist = true,
   ) {
     const s = this.scope(bot);
     this.importer.register(bot.id, {
@@ -341,7 +425,7 @@ export class SourceWorkspace {
     );
     bot.files = files;
     bot.sourceRelease = release;
-    this.store.save(bot);
+    if (persist) this.store.save(bot);
     return receipt;
   }
   async resolve(
@@ -437,13 +521,15 @@ export class SourceWorkspace {
       throw Error("Fixture write requires local source adapter");
     const versions = await this.fileVersions(bot),
       scope = this.scope(bot);
-    for (const [path, data] of Object.entries(validateFiles(files)))
+    for (const [path, data] of Object.entries(validateFiles(files))) {
+      this.store.assertActive(bot);
       await this.runtime
         .volume(scope.volumeId)
         .write(scope.prefix + "/" + path, data, {
           version: versions[path] || 0,
           contentType: mime(path),
         });
+    }
     await this.capture(bot, "fixture-" + key);
   }
   async fileVersions(bot: Bot) {

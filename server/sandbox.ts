@@ -1,17 +1,19 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type BotEvent,
+  type RuntimeBotEvent,
   type TestReport,
   type Files,
   digest,
+  starter,
 } from "./domain.ts";
 import { compileFiles, type Artifact, hashText, engine } from "./engine.ts";
 import { executeLocal } from "../runner/engine-local.ts";
-export async function execute(
+export async function execute<E extends RuntimeBotEvent>(
   input: Files | Artifact,
-  event: BotEvent,
+  event: E,
   directory?: string,
   namespace = hashText("isolated-rehearsal-v1"),
   operation: "event" | "migrate" = "event",
@@ -67,9 +69,46 @@ export async function testFiles(
       text: "@bot hello",
       mentioned: true,
     };
+    try {
+      // A second reply does not establish persistence. Use a fixed storage
+      // probe in its own namespace so stateless bots remain valid and the
+      // report explicitly measures the runtime's native SQLite behavior.
+      const probe = await compileFiles({
+          ...starter(),
+          "bot.js": `export function handle(event,storage){storage.sql.exec('INSERT OR IGNORE INTO counter(id,count) VALUES(1,0)');storage.sql.exec('UPDATE counter SET count=count+1 WHERE id=1');const count=storage.sql.exec('SELECT count FROM counter WHERE id=1').one().count;return {actions:[{type:'reply',text:String(count)}]};}`,
+        }),
+        probeDirectory = join(directory, "runtime-probe"),
+        namespace = hashText("isolated-rehearsal-storage-proof-v1");
+      mkdirSync(probeDirectory, { mode: 0o700 });
+      const first = await run(probe, event, probeDirectory, namespace),
+        second = await run(
+          probe,
+          { ...event, id: "storage-restart" },
+          probeDirectory,
+          namespace,
+        );
+      const passed =
+        first.actions.length === 1 &&
+        first.actions[0].text === "1" &&
+        second.actions.length === 1 &&
+        second.actions[0].text === "2";
+      cases.push({
+        name: "Keeps state across process restarts",
+        passed,
+        detail: passed
+          ? "Native runtime SQLite probe persisted 1 → 2 across separate invocations; bot-specific storage behavior is not asserted."
+          : "Native SQLite probe did not retain the incremented value across invocations",
+      });
+    } catch (e) {
+      cases.push({
+        name: "Keeps state across process restarts",
+        passed: false,
+        detail: (e as Error).message,
+      });
+    }
     for (const [name, ev] of [
       ["Replies to a mention", event],
-      ["Keeps state across process restarts", { ...event, id: "test-2" }],
+      ["Replies on the next invocation", { ...event, id: "test-2" }],
       [
         "Ignores ordinary messages",
         { ...event, id: "test-3", mentioned: false },

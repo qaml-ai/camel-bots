@@ -15,17 +15,35 @@ export class BotService {
     public hosting: Hosting,
     public source?: SourceWorkspace,
     private launch?: LaunchApproval,
-  ) {}
+  ) {
+    store.db.exec(
+      "CREATE TABLE IF NOT EXISTS operation_inputs(bot TEXT NOT NULL,id TEXT NOT NULL,fingerprint TEXT NOT NULL,PRIMARY KEY(bot,id))",
+    );
+  }
   async operation(
     owner: string,
     id: string,
     key: string,
     action: (bot: Bot) => Promise<unknown>,
+    fingerprint?: string,
   ) {
     const bot = this.store.get(id, owner);
     const cached = this.store.db
       .prepare("SELECT result FROM operations WHERE bot=? AND id=?")
       .get(id, key) as { result: string } | undefined;
+    const prior = this.store.db
+      .prepare("SELECT fingerprint FROM operation_inputs WHERE bot=? AND id=?")
+      .get(id, key) as { fingerprint: string } | undefined;
+    if (
+      fingerprint &&
+      ((prior && prior.fingerprint !== fingerprint) || (cached && !prior))
+    )
+      throw Object.assign(
+        Error(
+          "Operation ID already used for different or legacy input; use a new ID",
+        ),
+        { statusCode: 409 },
+      );
     if (cached) return JSON.parse(cached.result);
     if (this.busy.has(id))
       throw Object.assign(
@@ -46,9 +64,26 @@ export class BotService {
       ) >= 10000
     )
       throw new Error("Operation quota reached");
+    if (
+      fingerprint &&
+      !prior &&
+      Number(
+        (
+          this.store.db
+            .prepare("SELECT count(*) n FROM operation_inputs WHERE bot=?")
+            .get(id) as { n: number }
+        ).n,
+      ) >= 10000
+    )
+      throw Error("Operation input quota reached");
+    if (fingerprint && !prior)
+      this.store.db
+        .prepare("INSERT INTO operation_inputs VALUES(?,?,?)")
+        .run(id, key, fingerprint);
     this.busy.add(id);
     try {
       const result = await action(bot);
+      this.store.assertActive(bot);
       this.store.db
         .prepare("INSERT INTO operations VALUES(?,?,?)")
         .run(id, key, JSON.stringify(result ?? { ok: true }));
@@ -58,13 +93,20 @@ export class BotService {
     }
   }
   async chat(bot: Bot, text: string, key: string) {
+    this.store.assertActive(bot);
     if (this.launch) {
-      this.store.reserveModelBuild(this.launch, bot.owner, bot.id, key);
       if (!this.source)
         throw Error(
           "Launch source publisher unavailable; no model run started",
         );
+      if (bot.workspace?.status === "uncertain")
+        await this.source.reconcileMigration(bot);
       if (!bot.workspace) await this.source.migrate(bot);
+      if (bot.workspace?.status !== "ready")
+        throw Error(
+          "Source workspace needs reconciliation before building; no model run reserved",
+        );
+      this.store.reserveModelBuild(this.launch, bot.owner, bot.id, key);
       await this.builder.chat(bot, text, key);
       return bot;
     }
@@ -98,6 +140,7 @@ export class BotService {
     return bot;
   }
   async publish(bot: Bot, versionId?: string, key: string = randomUUID()) {
+    this.store.assertActive(bot);
     if (bot.workspace && !versionId) {
       if (!this.source) throw Error("Source workspace unavailable");
       await this.source.capture(bot, "publish-" + key);
@@ -189,7 +232,9 @@ export class BotService {
       this.store.save(bot);
     }
     try {
+      this.store.assertActive(bot);
       bot.deployment = await this.hosting.deploy(bot, version);
+      this.store.assertActive(bot);
       delete bot.deploymentAttempt;
     } catch (error) {
       if (this.hosting.mode === "live") {
@@ -205,6 +250,45 @@ export class BotService {
     }
     this.store.save(bot);
     return bot;
+  }
+  async remove(owner: string, id: string, confirmName: string) {
+    const bot = this.store.archivedBot(id, owner);
+    if (confirmName !== bot.name)
+      throw Object.assign(Error("Type the bot name to confirm deletion"), {
+        statusCode: 400,
+      });
+    const record = this.store.archive(id, owner);
+    this.builder.cancel(id);
+    if (record.status === "archived") return record;
+    try {
+      if (this.hosting.mode === "live" && !this.hosting.archive)
+        throw Error("Runtime deletion capability unavailable");
+      const receipt = (await this.hosting.archive?.(bot)) as
+        | {
+            owner?: string;
+            bot?: string;
+            archived?: boolean;
+            retained?: boolean;
+          }
+        | undefined;
+      if (
+        this.hosting.mode === "live" &&
+        (!receipt ||
+          receipt.owner !== owner ||
+          receipt.bot !== id ||
+          receipt.archived !== true ||
+          receipt.retained !== true)
+      )
+        throw Error("Runtime deletion receipt could not be verified");
+      return this.store.finishDeletion(id, owner);
+    } catch {
+      return this.store.deletion(id, owner)!;
+    }
+  }
+  async reconcileDeletions() {
+    for (const record of this.store.deletions())
+      if (record.status === "runtime-pending")
+        await this.remove(record.owner, record.id, record.name);
   }
   async reconcile(bot: Bot) {
     if (this.hosting.mode !== "live" || !bot.deploymentAttempt)
