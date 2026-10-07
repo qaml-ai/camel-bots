@@ -1,12 +1,13 @@
 import {
   cpSync,
+  lstatSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 
@@ -31,7 +32,20 @@ export function buildPackage({ endpoint, output, endpointVerified = false }) {
   const root = mkdtempSync(join(tmpdir(), "camel-bots-plugin-"));
   try {
     const dest = join(root, "camel-bots");
-    cpSync(join(source, "skills"), join(dest, "skills"), { recursive: true });
+    cpSync(join(source, "skills"), join(dest, "skills"), {
+      recursive: true,
+      filter(path) {
+        if (
+          lstatSync(path).isSymbolicLink() ||
+          basename(path).startsWith(".") ||
+          basename(path) === "node_modules"
+        )
+          throw Error(
+            "Skill package must not contain symlinks, hidden files or dependencies",
+          );
+        return true;
+      },
+    });
     const manifest = JSON.parse(
       readFileSync(join(source, "plugin.json"), "utf8"),
     );
