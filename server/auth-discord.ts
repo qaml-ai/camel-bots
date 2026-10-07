@@ -3,6 +3,10 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { IdentityProvider, LoginChallenge } from "./auth-oidc.ts";
+import {
+  SigninProviderFailure,
+  type SigninFailureCategory,
+} from "./auth-diagnostics.ts";
 
 const authorize = "https://discord.com/oauth2/authorize";
 const tokenEndpoint = "https://discord.com/api/oauth2/token";
@@ -89,6 +93,7 @@ export function discordProvider(
       return url.href;
     },
     async finish(url, challenge) {
+      let category: SigninFailureCategory = "callback-binding";
       try {
         const state = url.searchParams.get("state") || "",
           code = url.searchParams.get("code") || "";
@@ -105,44 +110,47 @@ export function discordProvider(
           !timingSafeEqual(Buffer.from(state), Buffer.from(challenge.state))
         )
           throw Error("Invalid callback binding");
-        const grant = Token.parse(
-          await boundedJson(
-            await request(tokenEndpoint, {
-              method: "POST",
-              redirect: "error",
-              signal: AbortSignal.timeout(10000),
-              headers: {
-                "Content-Type": "application/x-www-form-urlencoded",
-                Authorization:
-                  "Basic " +
-                  Buffer.from(
-                    options.clientId + ":" + options.clientSecret,
-                  ).toString("base64"),
-              },
-              body: new URLSearchParams({
-                grant_type: "authorization_code",
-                code,
-                redirect_uri: callback,
-              }),
-            }),
-          ),
-        );
-        const user = User.parse(
-          await boundedJson(
-            await request(userEndpoint, {
-              method: "GET",
-              redirect: "error",
-              signal: AbortSignal.timeout(10000),
-              headers: { Authorization: "Bearer " + grant.access_token },
-            }),
-          ),
-        );
+        category = "token-request";
+        const tokenResponse = await request(tokenEndpoint, {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(10000),
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            Authorization:
+              "Basic " +
+              Buffer.from(
+                options.clientId + ":" + options.clientSecret,
+              ).toString("base64"),
+          },
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: callback,
+          }),
+        });
+        category = "token-response";
+        const tokenJson = await boundedJson(tokenResponse);
+        category = "token-schema";
+        const grant = Token.parse(tokenJson);
+        category = "user-request";
+        const userResponse = await request(userEndpoint, {
+          method: "GET",
+          redirect: "error",
+          signal: AbortSignal.timeout(10000),
+          headers: { Authorization: "Bearer " + grant.access_token },
+        });
+        category = "user-response";
+        const userJson = await boundedJson(userResponse);
+        category = "user-schema";
+        const user = User.parse(userJson);
+        category = "human-account";
         if (user.bot) throw Error("Human account required");
         // Only verified user ID becomes account identity; other profile fields,
         // access/refresh tokens are discarded and never persisted or returned.
         return discordOwner(user.id);
       } catch {
-        throw Error("Discord sign-in could not be verified. Start again.");
+        throw new SigninProviderFailure(category);
       }
     },
   };

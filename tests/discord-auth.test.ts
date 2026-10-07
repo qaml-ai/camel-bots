@@ -7,6 +7,10 @@ import { randomUUID } from "node:crypto";
 import { discordProvider, discordOwner } from "../server/auth-discord.ts";
 import { newChallenge } from "../server/auth-oidc.ts";
 import { createApp } from "../server/app.ts";
+import {
+  SigninProviderFailure,
+  type SigninDiagnostic,
+} from "../server/auth-diagnostics.ts";
 const origin = "https://bots.camelai.com",
   clientId = "1556800379226951682",
   secret = "synthetic-application-oauth-secret",
@@ -78,6 +82,102 @@ function transport() {
     },
   };
 }
+test("signin diagnostics distinguish safe failure stages and persisted challenges survive web restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "discord-diagnostic-"));
+  const f = transport(),
+    events: SigninDiagnostic[] = [];
+  const options = {
+    dataPath: join(dir, "control.sqlite"),
+    publicAccess: true,
+    publicOrigin: origin,
+    identityProvider: f.provider,
+    signinDiagnostic: (event: SigninDiagnostic) => {
+      events.push(event);
+    },
+  };
+  let instance = await createApp(options);
+  const start = async () => {
+    const r = await instance.app.inject({
+      method: "POST",
+      url: "/api/auth/start",
+      headers: { origin },
+      payload: {},
+    });
+    return {
+      cookie: String(r.headers["set-cookie"]).split(";")[0],
+      url:
+        "/api/auth/callback?code=synthetic-code&state=" +
+        new URL(r.json().url).searchParams.get("state"),
+    };
+  };
+  const finish = (flow: { cookie: string; url: string }) =>
+    instance.app.inject({ url: flow.url, headers: { cookie: flow.cookie } });
+  try {
+    const saved = await start();
+    await instance.app.close();
+    instance = await createApp(options);
+    assert.equal((await finish(saved)).statusCode, 302);
+    assert.equal((await finish(saved)).statusCode, 401);
+    assert.equal(events.at(-1)?.category, "challenge-missing");
+    assert.equal(
+      (await instance.app.inject({ url: saved.url })).statusCode,
+      401,
+    );
+    assert.equal(events.at(-1)?.category, "challenge-cookie-missing");
+    const expired = await start();
+    instance.store.db.prepare("UPDATE auth_challenges SET expires=0").run();
+    assert.equal((await finish(expired)).statusCode, 401);
+    assert.equal(events.at(-1)?.category, "challenge-expired");
+    for (const [fault, category] of [
+      ["token", "token-response"],
+      ["profile", "user-response"],
+      ["network", "token-request"],
+    ] as const) {
+      f.setFault(fault);
+      const result = await finish(await start());
+      assert.equal(result.statusCode, 401);
+      assert.deepEqual(result.json(), {
+        error: "Sign-in failed or expired. Start again.",
+      });
+      assert.equal(events.at(-1)?.category, category);
+    }
+    f.setFault(undefined);
+    f.setGrant({
+      access_token: token,
+      token_type: "Bearer",
+      expires_in: 3600,
+      scope: "identify email",
+    });
+    await finish(await start());
+    assert.equal(events.at(-1)?.category, "token-schema");
+    const serialized = JSON.stringify(events);
+    for (const value of [
+      secret,
+      token,
+      "synthetic-code",
+      "never-retain",
+      saved.cookie,
+      new URL("https://bots.camelai.com" + saved.url).searchParams.get(
+        "state",
+      )!,
+    ])
+      assert(!serialized.includes(value));
+    const challenge = newChallenge();
+    await assert.rejects(
+      f.provider.finish(
+        new URL(origin + "/api/auth/callback?code=synthetic-code&state=forged"),
+        challenge,
+      ),
+      (error: unknown) =>
+        error instanceof SigninProviderFailure &&
+        error.category === "callback-binding" &&
+        !error.cause,
+    );
+  } finally {
+    await instance.app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 test("Discord uses confidential code grant and identify-only Current User, stable verified ID ownership and no OIDC/email/guild/bot scope", async () => {
   const f = transport(),
     challenge = newChallenge(),

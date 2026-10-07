@@ -33,6 +33,10 @@ import { configureSource } from "./source-config.ts";
 import type { SourceRuntime } from "./source-workspace.ts";
 import { configuredDiscordProvider } from "./auth-discord.ts";
 import {
+  SigninProviderFailure,
+  type SigninDiagnostic,
+} from "./auth-diagnostics.ts";
+import {
   channelSelection,
   ChannelSelection,
   configuredEnrollmentProvider,
@@ -63,6 +67,7 @@ export async function createApp(
     publicOrigin?: string;
     identityProvider?: IdentityProvider;
     publicAccess?: boolean;
+    signinDiagnostic?: (event: SigninDiagnostic) => void;
     launchApproval?: LaunchApproval;
     sourceObjects?: ObjectStore;
     enrollmentProvider?: DiscordEnrollmentProvider;
@@ -143,6 +148,16 @@ export async function createApp(
     authKind === "discord" ? /^discord-[a-f0-9]{64}$/ : /^oidc-[a-f0-9]{64}$/;
   const sessionCookie = publicAccess ? "__Host-session" : "session";
   const challengeCookie = "__Host-login_challenge";
+  // Bound production diagnostics; never log request/error objects or values.
+  const signinDiagnosticsAt = new Map<string, number>();
+  const signinDiagnostic =
+    options.signinDiagnostic ||
+    ((event: SigninDiagnostic) => {
+      const now = Date.now();
+      if (now - (signinDiagnosticsAt.get(event.category) || 0) < 60000) return;
+      signinDiagnosticsAt.set(event.category, now);
+      console.warn(JSON.stringify(event));
+    });
   const cookieValue = (req: any, name: string) =>
     req.headers.cookie?.match(
       new RegExp(`(?:^|; )${name}=([a-f0-9]{64})(?:;|$)`),
@@ -420,6 +435,13 @@ export async function createApp(
           .get(createHash("sha256").update(cookie).digest("hex")) as
           { json: string; expires: number } | undefined)
       : undefined;
+    let failureCategory = !cookie
+      ? "challenge-cookie-missing"
+      : !challenge
+        ? "challenge-missing"
+        : challenge.expires <= Date.now()
+          ? "challenge-expired"
+          : "callback-size";
     try {
       if (
         !challenge ||
@@ -427,7 +449,9 @@ export async function createApp(
         req.url.length > 4096
       )
         throw Error();
+      failureCategory = "challenge-invalid";
       const saved = JSON.parse(challenge.json);
+      failureCategory = "authorization-flow";
       if (
         saved.purpose === "discord-directory" ||
         saved.purpose === "discord-directory-install"
@@ -534,16 +558,31 @@ export async function createApp(
         return reply.redirect("/?connected=" + bot.id);
       }
       if (!identityProvider) throw Error();
+      failureCategory = "identity-provider";
       const owner = await identityProvider.finish(
         new URL(req.url, origin),
         saved as LoginChallenge,
       );
+      failureCategory = "account-admission";
       if (!ownerPattern.test(owner)) throw Error();
       store.admitAccount(owner);
       issueSession(req, reply, owner);
       reply.header("Set-Cookie", clear);
       return reply.redirect("/");
-    } catch {
+    } catch (error) {
+      try {
+        signinDiagnostic({
+          event: "signin_failed",
+          category:
+            error instanceof SigninProviderFailure
+              ? error.category
+              : failureCategory,
+          cookiePresent: Boolean(cookie),
+          challengeFound: Boolean(challenge),
+        });
+      } catch {
+        /* Diagnostic sinks must never change authentication behavior. */
+      }
       throw Object.assign(Error("Sign-in failed or expired. Start again."), {
         statusCode: 401,
       });
