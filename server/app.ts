@@ -326,6 +326,7 @@ export async function createApp(
   const chatgptLinks = options.chatgptPlugin
     ? registerChatGptPlugin(app, {
         ...options.chatgptPlugin,
+        listDiscordProfiles: discordPlatform.listDiscordProfiles,
         store,
         actions,
         origin,
