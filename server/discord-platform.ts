@@ -10,6 +10,10 @@ import {
   type IdentityRuntimeIdentity,
 } from "./byob-service.ts";
 import type { ByobProvider } from "./byob-provider.ts";
+import {
+  projectDiscordProfiles,
+  type ListDiscordProfiles,
+} from "./byob-profile-metadata.ts";
 import { registerByobRoutes } from "./byob-routes.ts";
 import {
   registerDiscordBindingRoutes,
@@ -69,6 +73,7 @@ export function createDiscordPlatform(
   if (!bindingsEnabled)
     return {
       features,
+      listDiscordProfiles: undefined,
       close: async () => {},
       reconcile: async () => {},
       revokeProject: async (_scope: ProjectScope) => ({
@@ -138,6 +143,15 @@ export function createDiscordPlatform(
     return identity;
   }
   const projectFences = new Map<string, Promise<{ cleanupPending: boolean }>>();
+  const listDiscordProfiles: ListDiscordProfiles | undefined = service
+    ? async (scope) => {
+        ProjectScope.parse(scope);
+        assertProject(scope.ownerId, scope.projectId);
+        const profiles = await service.list(scope);
+        assertProject(scope.ownerId, scope.projectId);
+        return projectDiscordProfiles(profiles);
+      }
+    : undefined;
   function cleanupPending(scope: ProjectScope) {
     const row = store.db
       .prepare(
@@ -222,6 +236,7 @@ export function createDiscordPlatform(
   return {
     features,
     byob: service,
+    listDiscordProfiles,
     projectIdentity,
     // Identity-level guard for a shared runtime: deleting a single project must
     // not invalidate another project's same account-owned credential lease.

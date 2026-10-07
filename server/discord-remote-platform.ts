@@ -3,6 +3,10 @@ import { z } from "zod";
 import type { Store } from "./store.ts";
 import type { ByobContext } from "./byob-service.ts";
 import { ByobProfileResult } from "./byob-profile.ts";
+import {
+  projectDiscordProfiles,
+  type ListDiscordProfiles,
+} from "./byob-profile-metadata.ts";
 import { registerByobRoutes, type ByobRouteService } from "./byob-routes.ts";
 import {
   ProjectScope,
@@ -288,9 +292,13 @@ export async function createDiscordRemotePlatform(
       await revokeProject({ ownerId: deleted.owner, projectId: deleted.id });
     }
   }
+  const listDiscordProfiles: ListDiscordProfiles | undefined = features.byob
+    ? async (scope) => projectDiscordProfiles(await service.list(scope))
+    : undefined;
   return {
     features,
     byob: undefined,
+    listDiscordProfiles,
     projectIdentity: undefined,
     identityCurrent: undefined,
     selection,
