@@ -1,4 +1,6 @@
-# Minimal existing-release slash activation
+# Historical existing-release slash proposal (superseded)
+
+This proposal is retained as incident history and must not be used as the production activation plan. Miguel rejected the hash-root command UX and the finite prototype installation lease. The finished release must use the reviewed friendly alias and durable, revocable installation authorization. Fresh initial human OAuth proof remains short-lived; it does not set the ongoing service lifetime. The friendly slash slice's current deployment bundle replaces the execution steps below.
 
 This is a reviewable proposal, not an executed change. Read-only production evidence at **2026-10-07 21:10:40 UTC** establishes that the bot is running and its immutable release defines `roll`, `stats`, and `top`; registration is disabled, no usable capability binding exists, and no command ownership record exists. This is a registration gap, not evidence of propagation delay.
 
