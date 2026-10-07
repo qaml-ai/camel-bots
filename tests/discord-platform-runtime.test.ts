@@ -664,8 +664,8 @@ test("actual SDK Gateway and restricted Unix RPC reach native Worker; restart re
     await f.restart();
     assert.equal(
       f.sdk.clients.length,
-      1,
-      "startup reconciliation never logs in persisted identities",
+      2,
+      "startup restores only the selected ready identity with a usable binding",
     );
     await f.endpoint.call({
       method: "identity.readiness",

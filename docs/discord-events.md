@@ -43,3 +43,55 @@ The trusted runtime detects the intents on the currently connected client. BYOB 
 Regression coverage includes alias collisions and persistence, cross-tenant access, expired proofs, stale generations/releases, privileged approval vs missing intent, shared-DM rejection, ambiguous private routes, join fanout, typed SDK projections, button expiry/user/channel claims, partial BYOB registration, persistent deduplication, native Worker proposal validation, hostile regex/getter mutations, and admission/drain ordering. Tests use synthetic Discord transports; native generated code runs only in the restricted local Worker sandbox. Linux gVisor and live Discord behavior still require separate approved validation.
 
 The integration owner should also update the scoped builder instructions in `server/builder.ts`: permit response `buttons:[{key,label}]`, describe the five event projections above, use reply/followup ordering for button interactions, and distinguish shared alias roots from BYOB top-level command names. Keep token, arbitrary destination, raw REST, async handler, modal and privileged-grant prohibitions. Existing instruction text still says buttons are unavailable; that shared builder hunk is left to the integration owner to compose with the parallel builder/plugin work.
+
+## Trusted intent composition and restart
+
+Approved managed clients request Guilds, GuildMessages, and the nonprivileged
+GuildMessageReactions intent. Approved private clients also request DirectMessages
+and Channel partials. The service's injected Client uses the same intent helper,
+so it cannot silently override the reaction adapter's defaults.
+
+Private runner approval may optionally contain `privilegedIntents` (default `[]`).
+Each reviewed entry must specify exact `identityId`, `applicationId`, and
+`credentialGeneration`, `discordApproved: true`, `operatorApproved: true`, an
+opaque `review:...` evidence reference, an ISO `expiresAt`, and the separately
+approved `guildMembers`/`messageContent` booleans. Invalid, duplicate, expired,
+wrong-application, wrong-identity, and stale-generation entries fail closed or
+confer no authority. Evidence references contain no credentials. Browser and
+BYOB connect bodies cannot provide this trusted field.
+
+Both managed service composition and BYOB Client construction request privileged
+bits only from this private reviewed authority. Capability status additionally
+requires the actual connected intent bits; config approval alone never enables
+an event. Expiry/revocation disables event admission even if a Client still has
+those bits. Old config remains valid with both privileged intents off. Changing
+an approval is an explicit operator migration/activation task; this local change
+does not set either Discord developer-portal toggle or grant an application any
+privileged permission. Already connected Clients need reviewed restart/rotation
+to request newly approved bits. Slash command registration requires neither bit.
+
+On trusted runner startup, only already-selected, durably ready BYOB identities
+with a current usable project binding regain a Gateway transport. Revoked,
+uncertain, deleted-project, stale-generation and expired-binding identities are
+not revived. SDK authentication still checks the captured application/user and
+current durable generation. Failed startup remains available for human readiness
+and reauthorization; it does not mark a transport ready.
+
+The current prototype binding lease defaults to 300 seconds. A hosting allowance
+with ongoing expiry admits hosting; it does not replace the separate human guild
+installation proof. OAuth provider access tokens are discarded. Under the
+current five-minute guild proof policy, expired bindings require fresh human
+Current User/Manage Server authorization and SDK channel permission checks.
+Operators may review a bounded binding lease up to 24 hours in private config;
+that is a separate explicit policy change. This implementation does not invent
+fresh human authorization from an old allowance. A future ongoing renewal policy
+must explicitly pin owner/project, identity/application/generation, guild,
+channels and revocation/expiry, reuse a proven initial human grant, and check SDK
+permissions at renewal and effects before extending a lease.
+
+The exact `8136e0d` native assets are independently exercised in
+`tests/discord-slash-native-compatibility.test.ts`: existing v2 slash inputs and
+plain replies are compatible, while the old validator rejects button proposals.
+This local fixture is not proof of the production image's embedded asset bytes.
+The approved deployment owner must verify the pinned image and asset provenance;
+buttons need the updated native validator and its own image verification.

@@ -10,7 +10,11 @@ import { z } from "zod";
 import { assertNoMaintenance } from "../scripts/maintenance.ts";
 import { readLaunchApproval } from "../scripts/launch-config.ts";
 import { serviceCredential } from "../server/service-credentials.ts";
-import { Client, GatewayIntentBits } from "discord.js";
+import { Client } from "discord.js";
+import {
+  approvedPrivilegedIntents,
+  discordGatewayIntents,
+} from "../server/discord-intent-approval.ts";
 import { readDiscordPlatformApproval } from "../server/discord-platform-rpc.ts";
 import { createApprovedDiscordPlatform } from "./discord-platform-service.ts";
 import { runtimeShutdown } from "./shutdown.ts";
@@ -122,7 +126,14 @@ try {
     if (!process.env.DISCORD_TOKEN) throw Error("Gateway credential required");
     const client = platformApproval
       ? new Client({
-          intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
+          intents: discordGatewayIntents(
+            false,
+            approvedPrivilegedIntents(platformApproval.privilegedIntents, {
+              identityId: platformApproval.managedIdentityId,
+              applicationId: platformApproval.applicationId,
+              credentialGeneration: platformApproval.credentialGeneration,
+            }),
+          ),
           rest: { timeout: 5000, retries: 0 },
         })
       : undefined;

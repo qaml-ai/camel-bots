@@ -1,0 +1,52 @@
+{
+  "proposalOnly": true,
+  "externalActionsPerformed": 0,
+  "basis": "Authorized read-only metadata at 2026-10-07T21:10:40Z and identity snapshot at 2026-10-07T21:27:25Z",
+  "projectId": "45f97fa6-d2e5-41b4-a4ea-b2d278e2ea3e",
+  "version": "6a88f2b6-ed82-4400-8a69-a4d5e8940a14",
+  "sourceHash": "702f91f9895584114bca8f801d47c0d79005395dc6498aa17949450e984d0d5c",
+  "identity": {
+    "kind": "managed",
+    "applicationId": "1556800379226951682",
+    "botUserId": "1556800379226951682",
+    "identityId": "4e38e114-e6af-4815-9a2d-246a8d95f969",
+    "credentialGeneration": 1
+  },
+  "guildId": "1556799757756661770",
+  "channelIds": ["1556799758314635327"],
+  "proposedAlias": "camel-live-smoke",
+  "commandPreview": [
+    "/camel-live-smoke roll",
+    "/camel-live-smoke stats",
+    "/camel-live-smoke top"
+  ],
+  "expectedTopology": "One managed guild root with three manifest-defined subcommands",
+  "plannedScope": "Guild only; no global or bulk registration",
+  "knownOwnedIds": [],
+  "expectedStaleDeletes": [],
+  "approvalChangeRequired": {
+    "commands": true,
+    "commandRegistrationApproved": true
+  },
+  "privilegedIntentChangesRequired": false,
+  "humanAuthorization": "Fresh Current User + Manage Server guild proof, exact identity/generation/guild/channels, current five-minute policy",
+  "activationChecks": [
+    "Confirm active immutable version/source hash still match both web and runner",
+    "Confirm installed runner contains reviewed publish-sync and friendly alias adapters",
+    "Verify exact approved sandbox image native contract and existing slash/reply validator assets",
+    "Use existing approved private config mechanism; no new credential or IAM grant",
+    "Select the frozen managed identity and obtain a fresh guild installation proof with the proposed alias",
+    "Derive exact command descriptions/options/permissions from active immutable manifest; do not infer from names",
+    "Fetch target guild commands and reject any unowned root collision before an effect",
+    "Observe durable commands readiness and owned root ID after the authorized publish",
+    "Keep partial/unknown effects uncertain; no automatic replay"
+  ],
+  "notAuthorizedByThisFile": [
+    "Live registration",
+    "Deployment or restart",
+    "Configuration activation",
+    "Permission grants",
+    "Privileged intent toggles",
+    "Live Discord posts"
+  ]
+}

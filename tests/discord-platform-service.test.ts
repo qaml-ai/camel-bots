@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client, Events } from "discord.js";
+import { Client, Events, GatewayIntentBits } from "discord.js";
 import { Broker } from "../runner/broker.ts";
 import { createApprovedDiscordPlatform } from "../runner/discord-platform-service.ts";
 import { DiscordPlatformApproval } from "../server/discord-platform-rpc.ts";
@@ -275,6 +275,63 @@ test("stopped deployment drop-ins provide private vault credential only to runne
       ),
     );
   } finally {
+    await f.close();
+  }
+});
+
+test("reviewed factory intent evidence is separate from actual connected bits and preserves legacy defaults", async () => {
+  const f = fixture();
+  const approval = DiscordPlatformApproval.parse({
+    ...f.approval,
+    privilegedIntents: [
+      {
+        applicationId: f.approval.applicationId,
+        identityId: f.approval.managedIdentityId,
+        credentialGeneration: 1,
+        discordApproved: true,
+        operatorApproved: true,
+        evidence: "review:synthetic-intents",
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+        guildMembers: true,
+        messageContent: true,
+      },
+    ],
+  });
+  const platform = createApprovedDiscordPlatform(
+    f.broker,
+    approval,
+    f.client,
+    f.host,
+    () => {
+      throw Error("No credential access in managed fixture");
+    },
+  );
+  try {
+    await platform.call({
+      method: "selection.set",
+      scope: f.scope,
+      payload: { identityId: approval.managedIdentityId },
+    });
+    const approvalOnly = (await platform.call({
+      method: "binding.list",
+      scope: f.scope,
+    })) as any;
+    assert.equal(approvalOnly.capabilities.memberJoins.available, false);
+    assert.equal(approvalOnly.capabilities.nonMentionMessages.available, false);
+    f.client.options.intents = f.client.options.intents.add(
+      GatewayIntentBits.GuildMembers,
+      GatewayIntentBits.MessageContent,
+      GatewayIntentBits.GuildMessageReactions,
+    );
+    const connected = (await platform.call({
+      method: "binding.list",
+      scope: f.scope,
+    })) as any;
+    assert.equal(connected.capabilities.memberJoins.available, true);
+    assert.equal(connected.capabilities.nonMentionMessages.available, true);
+    assert.equal(connected.capabilities.reactions.available, true);
+  } finally {
+    await platform.close();
     await f.close();
   }
 });

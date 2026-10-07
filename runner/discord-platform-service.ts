@@ -1,3 +1,4 @@
+import { approvedPrivilegedIntents } from "../server/discord-intent-approval.ts";
 import { Events, type Client } from "discord.js";
 import { DiscordPlatformRuntime } from "./discord-platform-runtime.ts";
 import type { Broker } from "./broker.ts";
@@ -91,6 +92,8 @@ export function createApprovedDiscordPlatform(
         ? { ...discordByobProvider(), profile: createDiscordProfileUpdater() }
         : undefined,
       commandsAllowed: approval.commands,
+      privilegedEventApproval: (identity) =>
+        approvedPrivilegedIntents(approval.privilegedIntents, identity),
       bindingLeaseMs: approval.bindingLeaseSeconds * 1000,
       attachManagedGateway: false,
       managed: {

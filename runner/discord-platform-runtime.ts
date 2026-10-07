@@ -242,6 +242,11 @@ export class DiscordPlatformRuntime {
     this.runtime = new DiscordIdentityRuntime({
       createClient: options.createClient,
       operationTimeoutMs: options.operationTimeoutMs,
+      privilegedEventApproval: (identity) =>
+        options.privilegedEventApproval?.({ ...identity, status: "ready" }) ?? {
+          guildMembers: false,
+          messageContent: false,
+        },
       capability,
       isCurrent: (lease) => this.identityCurrent(lease),
       reportCredentialRevocation: async (lease) => {
@@ -932,6 +937,19 @@ export class DiscordPlatformRuntime {
         this.projectFence(scope);
         continue;
       }
+      try {
+        const identity = this.projectIdentity(scope);
+        if (
+          identity.kind === "byob" &&
+          this.routing
+            .bindings(scope)
+            .some((b) => this.routing.bindingUsable(scope, b.bindingId))
+        )
+          await this.byob!.ensureRuntime(scope, identity.identityId);
+      } catch {
+        // Metadata/readiness remains visible for human recovery. No revoked
+        // identity, expired binding or failed transport is silently reactivated.
+      }
     }
   }
   private async directory(scope: ProjectScope, input: unknown) {
@@ -1193,6 +1211,7 @@ export class DiscordPlatformRuntime {
           return { disconnected: true };
         }
         case "commands.plan": {
+          this.broker.assertControlAdmission();
           if (this.options.commandsAllowed !== true)
             throw Error("Command registration disabled");
           if (this.commandPublishes.has(JSON.stringify(scope)))
@@ -1208,6 +1227,7 @@ export class DiscordPlatformRuntime {
           );
         }
         case "commands.register": {
+          this.broker.assertControlAdmission();
           if (this.options.commandsAllowed !== true)
             throw Error("Command registration disabled");
           const body = z

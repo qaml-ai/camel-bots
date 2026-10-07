@@ -1,10 +1,5 @@
-import {
-  Client,
-  Events,
-  GatewayIntentBits,
-  ChannelType,
-  Partials,
-} from "discord.js";
+import { Client, Events, ChannelType, Partials } from "discord.js";
+import { discordGatewayIntents } from "../server/discord-intent-approval.ts";
 import type {
   IdentityRuntime,
   IdentityRuntimeIdentity,
@@ -32,6 +27,10 @@ export type DiscordIdentityRuntimeOptions = {
     signal: AbortSignal,
   ): Client;
   operationTimeoutMs?: number;
+  privilegedEventApproval?(identity: RuntimeLease): {
+    guildMembers: boolean;
+    messageContent: boolean;
+  };
 };
 type Connection = {
   lease: RuntimeLease;
@@ -316,12 +315,10 @@ export class DiscordIdentityRuntime implements IdentityRuntime {
         this.options.createClient ?? ((options) => new Client(options))
       )(
         {
-          intents: [
-            GatewayIntentBits.Guilds,
-            GatewayIntentBits.GuildMessages,
-            GatewayIntentBits.DirectMessages,
-            GatewayIntentBits.GuildMessageReactions,
-          ],
+          intents: discordGatewayIntents(
+            true,
+            this.options.privilegedEventApproval?.(lease),
+          ),
           partials: [Partials.Channel],
           rest: { timeout: this.timeout, retries: 0 },
         },
