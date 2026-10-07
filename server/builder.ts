@@ -1,6 +1,7 @@
 import { Agents, schema, tool, type Mount } from "@camelai/run";
 import { verifyBuilderSourceMounts } from "./builder-source-mounts.ts";
 import { builderDeploymentGuidance } from "./builder-intent.ts";
+import type { BuilderPublishSession } from "./builder-deploy.ts";
 import { type Bot, type Files, validateFiles, starter } from "./domain.ts";
 import { testFiles } from "./sandbox.ts";
 import type { Store } from "./store.ts";
@@ -33,6 +34,7 @@ export class Builder {
     text: string,
     operationId: string,
     beforeRun: () => void = () => {},
+    publisher?: BuilderPublishSession,
   ) {
     this.store.assertActive(bot);
     if (bot.workspace && bot.workspace.status !== "ready")
@@ -95,6 +97,7 @@ export class Builder {
       );
     this.agents ??= this.agentFactory();
     let open = true;
+    let running = false;
     const cancellation = new AbortController();
     this.cancellations.set(bot.id, cancellation);
     const assertOpen = () => {
@@ -123,8 +126,56 @@ export class Builder {
             mounts,
             runLimits: { maxResponses: 12, maxSeconds: 90 },
             spendLimit: { usd: 0.25 },
-            instructions: `Build a Discord bot for the user. ${builderDeploymentGuidance(bot.connector.secretReady)} ${bot.workspace ? "Source files in /workspace/project are authoritative; use built-in file tools or js_exec fs. There are no read_files/write_files callbacks. Only this project's source volume is mounted. prepare_project creates a server-owned snapshot and private unmounted export fork; import_project accepts the returned small reference and returns an immutable private release. Never invent volume/snapshot IDs or URLs. test_bot exports and rehearses the current workspace. Export forks are server-private and must never be mounted or edited." : "Persistent project files are authoritative via read_files/write_files. Built-in file tools are disabled; do not keep a separate workspace copy."} Exactly one root bot.js or bot.ts, bot.json, migrations.json and README.md; static relative imports may name src/*.js, *.ts or *.json already in this private project. Dependency packages, node_modules and package.json are forbidden. Optional docs/ and assets/ bytes are preserved in packages but are not filesystem or network capabilities in the Worker. Export synchronous handle(event,storage). Preserve v1 mention rehearsal compatibility: version:1 returns {actions:[{type:'reply',text}]}, and unmentioned v1 events return no actions. For version:2 events return {actions:[{type:'reply',response:{text,embeds?}}]} for messages, or first reply then an optional followup for commands. Embeds admit only title, description, color and up to 5 {name,value,inline?} fields; no images, URLs, files, mentions, buttons or modals. v2 events include stable authorId plus trusted identityId, applicationId, credentialGeneration, bindingId, releaseHash, guildId/channelId; these describe authority and cannot be overridden by actions. discord.command includes command and typed arguments, without any interaction token. The trusted platform defers commands before executing the Worker, chooses public/ephemeral visibility from the manifest, and completes replies/followups. Never return tokens, acknowledgements, channel destinations or async handlers. The platform manages Discord tokens, Gateway sockets, heartbeat/reconnect/resume, routing and REST rate limits. Never create a Discord client or use raw Discord HTTP requests. Event has version:1,kind:discord.message,guildId,id,channelId,author,text,mentioned. Generated Worker modules run in pinned workerd inside gVisor; no Node compatibility, external imports, dependencies, host filesystem, sockets, outbound networking or secrets. Native Durable Object SQLite is exposed through revocable storage.sql and transactionSync capabilities. Cursors and methods expire immediately when handle returns or throws. No async/KV methods, returned promises, deferred storage callbacks or mutable-intrinsic assumptions are supported. Use synchronous SQL; asynchronous handlers are unsupported in this bounded prototype. Max 2 responses; text <=1900 characters, up to 2 embeds, response <=6000 UTF-8 bytes and full output <=12000 bytes; 150ms event deadline. Actions cannot specify a tenant, guild or channel. bot.json has schemaVersion:1,name,description and optional commands:{version:1,commands:[{name,description,options:[{name,description,type,required?}],memberPermissions?,ephemeral?}]}. At most 8 commands and 8 primitive options each; option types string, integer, number, boolean, user, channel, role; IDs remain strings. memberPermissions is a decimal bitmask string, ephemeral defaults true. The platform registers a collision-safe per-project guild command namespace after a verified installation; manifest support does not itself install/register anything. migrations.json contains consecutive numbered additive SQL migrations {version,statements}; never rewrite existing migrations or request destructive data changes. Code rollback is not data rollback. Persisted state survives code releases; local rehearsal uses isolated disposable databases. Always test changes with test_bot. Never deploy, ask for tokens, embed secrets, or invent successful test results. Explain bounded unsupported features. Do not delegate.`,
+            instructions: `Build a Discord bot for the user. ${builderDeploymentGuidance(bot.connector.secretReady, Boolean(publisher))} ${bot.workspace ? "Source files in /workspace/project are authoritative; use built-in file tools or js_exec fs. There are no read_files/write_files callbacks. Only this project's source volume is mounted. prepare_project creates a server-owned snapshot and private unmounted export fork; import_project accepts the returned small reference and returns an immutable private release. Never invent volume/snapshot IDs or URLs. test_bot exports and rehearses the current workspace. Export forks are server-private and must never be mounted or edited." : "Persistent project files are authoritative via read_files/write_files. Built-in file tools are disabled; do not keep a separate workspace copy."} Exactly one root bot.js or bot.ts, bot.json, migrations.json and README.md; static relative imports may name src/*.js, *.ts or *.json already in this private project. Dependency packages, node_modules and package.json are forbidden. Optional docs/ and assets/ bytes are preserved in packages but are not filesystem or network capabilities in the Worker. Export synchronous handle(event,storage). Preserve v1 mention rehearsal compatibility: version:1 returns {actions:[{type:'reply',text}]}, and unmentioned v1 events return no actions. For version:2 events return {actions:[{type:'reply',response:{text,embeds?}}]} for messages, or first reply then an optional followup for commands. Embeds admit only title, description, color and up to 5 {name,value,inline?} fields; no images, URLs, files, mentions, buttons or modals. v2 events include stable authorId plus trusted identityId, applicationId, credentialGeneration, bindingId, releaseHash, guildId/channelId; these describe authority and cannot be overridden by actions. discord.command includes command and typed arguments, without any interaction token. The trusted platform defers commands before executing the Worker, chooses public/ephemeral visibility from the manifest, and completes replies/followups. Never return tokens, acknowledgements, channel destinations or async handlers. The platform manages Discord tokens, Gateway sockets, heartbeat/reconnect/resume, routing and REST rate limits. Never create a Discord client or use raw Discord HTTP requests. Event has version:1,kind:discord.message,guildId,id,channelId,author,text,mentioned. Generated Worker modules run in pinned workerd inside gVisor; no Node compatibility, external imports, dependencies, host filesystem, sockets, outbound networking or secrets. Native Durable Object SQLite is exposed through revocable storage.sql and transactionSync capabilities. Cursors and methods expire immediately when handle returns or throws. No async/KV methods, returned promises, deferred storage callbacks or mutable-intrinsic assumptions are supported. Use synchronous SQL; asynchronous handlers are unsupported in this bounded prototype. Max 2 responses; text <=1900 characters, up to 2 embeds, response <=6000 UTF-8 bytes and full output <=12000 bytes; 150ms event deadline. Actions cannot specify a tenant, guild or channel. bot.json has schemaVersion:1,name,description and optional commands:{version:1,commands:[{name,description,options:[{name,description,type,required?}],memberPermissions?,ephemeral?}]}. At most 8 commands and 8 primitive options each; option types string, integer, number, boolean, user, channel, role; IDs remain strings. memberPermissions is a decimal bitmask string, ephemeral defaults true. The platform registers a collision-safe per-project guild command namespace after a verified installation; manifest support does not itself install/register anything. migrations.json contains consecutive numbered additive SQL migrations {version,statements}; never rewrite existing migrations or request destructive data changes. Code rollback is not data rollback. Persisted state survives code releases; local rehearsal uses isolated disposable databases. Always test changes with test_bot. ${publisher ? "Publish tested changes only through the scoped camel_publish_bot tool." : "Do not deploy from this unapproved build request."} Never ask for tokens, embed secrets, or invent successful test results. Explain bounded unsupported features. Do not delegate.`,
             tools: {
+              ...(publisher
+                ? {
+                    camel_publish_bot: tool({
+                      description:
+                        "Publish this project's passing immutable source package through the trusted platform. Use hash and sourceRelease.packageHash from test_bot. One successful activation per authorized build. Never specify another project or Discord destination.",
+                      input: schema.Object(
+                        {
+                          testedSourceHash: schema.String({
+                            pattern: "^[a-f0-9]{64}$",
+                          }),
+                          testedPackageHash: schema.String({
+                            pattern: "^[a-f0-9]{64}$",
+                          }),
+                        },
+                        { additionalProperties: false },
+                      ),
+                      timeoutMs: 60000,
+                      executionMode: "sequential",
+                      execute: async (input, context) => {
+                        assertOpen();
+                        if (!running)
+                          throw Error(
+                            "Builder publish is outside the authorized model run",
+                          );
+                        context.signal.throwIfAborted();
+                        if (!this.source || !bot.workspace)
+                          throw Error(
+                            "Source-backed builder required for agent publishing",
+                          );
+                        this.source.authorize(bot, context.identity);
+                        return publisher.call(
+                          input,
+                          context.idempotencyKey,
+                          AbortSignal.any([
+                            context.signal,
+                            cancellation.signal,
+                          ]),
+                          () => {
+                            assertOpen();
+                            if (!running)
+                              throw Error("Builder publish run has ended");
+                            this.source!.authorize(bot, context.identity);
+                          },
+                        );
+                      },
+                    }),
+                  }
+                : {}),
               ...(!bot.workspace
                 ? {
                     read_files: tool({
@@ -224,7 +275,7 @@ export class Builder {
                       : {}),
                   };
                   this.store.save(bot);
-                  return report;
+                  return bot.test;
                 },
               }),
             },
@@ -255,6 +306,7 @@ export class Builder {
       }
       assertOpen();
       beforeRun(); // Reserve spend only after verified mounts and persisted ownership.
+      running = true;
       const run = await provider(
         () =>
           agent!.run(text, {
@@ -269,6 +321,7 @@ export class Builder {
           }),
         "Builder provider run failed",
       );
+      running = false;
       assertOpen();
       if (run.status !== "completed")
         throw new Error(
@@ -286,6 +339,7 @@ export class Builder {
       });
       this.store.save(bot);
     } finally {
+      running = false;
       open = false;
       if (this.cancellations.get(bot.id) === cancellation)
         this.cancellations.delete(bot.id);

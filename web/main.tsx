@@ -278,9 +278,9 @@ function App() {
     }
     return data;
   }
-  async function send(value = text) {
+  async function send(value = text, allowDeployment = false) {
     if (!value.trim()) return;
-    if (isPublishRequest(value)) {
+    if (isPublishRequest(value) && !allowDeployment) {
       await run("Publishing", async () => {
         await action("publish");
         setText("");
@@ -289,10 +289,22 @@ function App() {
       });
       return;
     }
-    await run("Building", async () => {
-      await action("chat", { text: value });
-      setText("");
-    });
+    await run(
+      allowDeployment ? "Building and deploying" : "Building",
+      async () => {
+        const updated = await action("chat", {
+          text: value,
+          ...(allowDeployment ? { allowDeployment: true } : {}),
+        });
+        setText("");
+        if (allowDeployment && updated?.deployment?.state === "started") {
+          setTab("releases");
+          setNotice(
+            "The builder published a tested release through the platform.",
+          );
+        }
+      },
+    );
   }
   if (!session)
     return (
@@ -798,6 +810,20 @@ function App() {
                   />
                   <div>
                     <small>Keep tokens out of chat</small>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={
+                        !!busy ||
+                        !text.trim() ||
+                        (Boolean(session.enrollment) &&
+                          !bot.connector.secretReady)
+                      }
+                      onClick={() => void send(text, true)}
+                      title="Let the agent modify, test and publish this bot to its existing connected channel"
+                    >
+                      Build &amp; deploy
+                    </button>
                     <button
                       disabled={!!busy || !text.trim()}
                       aria-label="Send message"

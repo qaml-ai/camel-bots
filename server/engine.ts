@@ -2,7 +2,7 @@ import { build } from "esbuild";
 import { posix } from "node:path";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { type Files, validateFiles } from "./domain.ts";
+import { type Files, validateFiles, digest } from "./domain.ts";
 export const engine = Object.freeze({
   runtime: "workerd@1.20261006.1",
   compatibilityDate: "2026-10-01",
@@ -94,8 +94,22 @@ export function verifyArtifact(input: unknown): Artifact {
     throw Error("Artifact verification failed");
   return a;
 }
-export async function compileFiles(files: Files): Promise<Artifact> {
-  validateFiles(files);
+const compiled = new Map<string, { artifact: Artifact; bytes: number }>();
+let compiledBytes = 0;
+export async function compileFiles(
+  input: Files,
+  options: { reuse?: boolean } = {},
+): Promise<Artifact> {
+  // Snapshot validated source. The key includes every file and the pinned runtime
+  // contract; callers receive copies so they cannot mutate the trusted cache.
+  const files = validateFiles(input),
+    key = hashText(JSON.stringify([engine, digest(files)]));
+  const cached = options.reuse !== false ? compiled.get(key) : undefined;
+  if (cached) {
+    compiled.delete(key);
+    compiled.set(key, cached);
+    return structuredClone(cached.artifact);
+  }
   const migrations = Migrations.parse(
     JSON.parse(files["migrations.json"] || "[]"),
   ).map((m) => ({
@@ -187,5 +201,21 @@ export async function compileFiles(files: Files): Promise<Artifact> {
   if (Buffer.byteLength(code) > 32000)
     throw Error("Compiled module exceeds 32 KB");
   const value = { ...engine, code, migrations };
-  return { ...value, hash: artifactHash(value) };
+  const artifact = { ...value, hash: artifactHash(value) };
+  if (options.reuse !== false) {
+    const bytes = Buffer.byteLength(JSON.stringify(artifact));
+    if (bytes <= 4 * 1024 * 1024) {
+      while (compiled.size >= 32 || compiledBytes + bytes > 4 * 1024 * 1024) {
+        const oldest = compiled.keys().next().value;
+        if (oldest === undefined) break;
+        compiledBytes -= compiled.get(oldest)!.bytes;
+        compiled.delete(oldest);
+      }
+      const old = compiled.get(key);
+      if (old) compiledBytes -= old.bytes;
+      compiled.set(key, { artifact: structuredClone(artifact), bytes });
+      compiledBytes += bytes;
+    }
+  }
+  return artifact;
 }

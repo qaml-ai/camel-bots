@@ -6,7 +6,12 @@ import type { LaunchApproval } from "../scripts/launch-config.ts";
 
 // This is the single action/input boundary for REST, remote MCP and WebMCP.
 export const actionInputs = {
-  chat: z.object({ text: z.string().trim().min(1).max(4000) }).strict(),
+  chat: z
+    .object({
+      text: z.string().trim().min(1).max(4000),
+      allowDeployment: z.literal(true).optional(),
+    })
+    .strict(),
   "source-workspace": z
     .object({ acknowledgeSourceCopy: z.literal(true) })
     .strict(),
@@ -98,10 +103,14 @@ export const builderTools = [
   ),
   definition(
     "camel_build_bot",
-    "Describe a bot change to the coding agent. This may spend model budget; requires acknowledgement. To deploy use camel_publish_bot with deployment confirmation. A coding request cannot deploy. Platform owns Discord connections and credentials. Reuse operationId on retry.",
+    "Describe a change to the coding agent. Requires model cost acknowledgement. allowDeployment=true authorizes one tested activation of this project during the run, and requires deployment scope plus confirmDeployment=true. Without it the agent has no publish capability. Platform owns Discord connections and credentials. Reuse operationId on retry.",
     "build",
     actionInputs.chat
-      .extend({ ...operation, acknowledgeModelCost: z.literal(true) })
+      .extend({
+        ...operation,
+        acknowledgeModelCost: z.literal(true),
+        confirmDeployment: z.literal(true).optional(),
+      })
       .strict(),
     "chat",
   ),
@@ -152,7 +161,7 @@ export function toolCatalog(scopes: readonly BuilderScope[] = mcpScopes) {
       inputSchema: z.toJSONSchema(t.input, { target: "draft-7" }),
       annotations: {
         readOnlyHint: t.scope === "read",
-        destructiveHint: t.scope === "deploy",
+        destructiveHint: t.scope === "deploy" || t.name === "camel_build_bot",
         idempotentHint: true,
         openWorldHint: t.scope === "build" || t.scope === "deploy",
       },
@@ -292,7 +301,13 @@ export class BuilderActions {
           source = service.source;
         switch (action as BuilderAction) {
           case "chat":
-            return service.chat(bot, (input as any).text, key);
+            return service.chat(
+              bot,
+              (input as any).text,
+              key,
+              (input as any).allowDeployment === true,
+              authorize,
+            );
           case "source-workspace":
             if (!source) throw Error("Source workspaces are not configured");
             return source.migrate(bot);
@@ -375,6 +390,17 @@ export class BuilderActions {
       });
     const input = tool.input.parse(args) as Record<string, any>;
     authorize();
+    if (
+      name === "camel_build_bot" &&
+      input.allowDeployment === true &&
+      (!scopes.includes("deploy") || input.confirmDeployment !== true)
+    )
+      throw Object.assign(
+        Error(
+          "Build-and-deploy requires deployment scope and explicit deployment confirmation",
+        ),
+        { statusCode: 403 },
+      );
     if (name === "camel_list_bots")
       return this.service.store.list(owner).map(botSummary);
     if (name === "camel_create_bot")

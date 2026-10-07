@@ -117,6 +117,24 @@ test("a coding-only MCP grant and chat deploy request cannot activate a release 
     );
     assert.equal(rest.statusCode, 400);
     assert.equal(deploys, 0);
+    for (const scopes of [["build"], ["build", "deploy"]]) {
+      const grant = await f.grant(scopes);
+      const response = await f.rpc(grant.token, "tools/call", {
+        name: "camel_build_bot",
+        arguments: {
+          projectId: bot.id,
+          operationId: randomUUID(),
+          text: "Change it and put it live",
+          acknowledgeModelCost: true,
+          allowDeployment: true,
+          ...(scopes.length === 1 ? { confirmDeployment: true } : {}),
+        },
+      });
+      assert(
+        response.json().error || textResult(response)?.isError,
+        "both deploy scope and explicit confirmation are required",
+      );
+    }
     for (const table of ["budgets", "model_reservations"])
       assert.equal(
         (

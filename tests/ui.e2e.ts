@@ -201,6 +201,21 @@ test(
         0,
         "deploy uses Publish rather than a paid coding request",
       );
+      await page
+        .getByLabel("Describe your bot")
+        .fill(
+          'Make the reply "Agent built {author}! Hello #{count}." and put it live',
+        );
+      await page
+        .getByRole("button", { name: "Build & deploy", exact: true })
+        .click();
+      await expect(page.getByText("Version 2", { exact: true })).toBeVisible();
+      await expect(page.locator(".hosting-card strong")).toHaveText("Running");
+      assert.equal(
+        codingRequests,
+        1,
+        "ordinary request runs the builder with project-scoped publish consent",
+      );
       const bot = instance.store.list("local-owner")[0],
         release = bot.versions[0].sourceRelease!;
       assert(release?.packageHash);
@@ -210,7 +225,10 @@ test(
       );
       await page.getByRole("button", { name: "Stop bot" }).click();
       await expect(page.locator(".hosting-card strong")).toHaveText("Stopped");
-      await page.getByRole("button", { name: "Redeploy", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Redeploy", exact: true })
+        .first()
+        .click();
       await page.getByRole("button", { name: "Keep data & redeploy" }).click();
       await expect(page.locator(".hosting-card strong")).toHaveText("Running");
       await page.reload();
@@ -221,7 +239,7 @@ test(
       await page.getByRole("button", { name: "Source", exact: true }).click();
       assert.match(
         await page.getByLabel("Source code").inputValue(),
-        /Browser hi/,
+        /Agent built/,
       );
       assert.equal(
         instance.store.list("local-owner")[0].versions[0].sourceRelease!

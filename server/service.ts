@@ -6,6 +6,7 @@ import { type Store } from "./store.ts";
 import { type Builder } from "./builder.ts";
 import { type Hosting } from "./hosting.ts";
 import { isPublishRequest } from "./builder-intent.ts";
+import { BuilderPublishSession } from "./builder-deploy.ts";
 import type { SourceWorkspace } from "./source-workspace.ts";
 import type { LaunchApproval } from "../scripts/launch-config.ts";
 export class BotService {
@@ -93,15 +94,32 @@ export class BotService {
       this.busy.delete(id);
     }
   }
-  async chat(bot: Bot, text: string, key: string) {
+  async chat(
+    bot: Bot,
+    text: string,
+    key: string,
+    allowDeployment = false,
+    authorize: () => void = () => {},
+  ) {
     this.store.assertActive(bot);
-    if (isPublishRequest(text))
+    authorize();
+    if (isPublishRequest(text) && !allowDeployment)
       throw Object.assign(
         Error(
           "Use Publish to activate the tested release. MCP clients must call camel_publish_bot with deployment confirmation; a coding request does not grant deployment authority.",
         ),
         { statusCode: 400 },
       );
+    const publisher = allowDeployment
+      ? new BuilderPublishSession(
+          this.store,
+          bot,
+          key,
+          (publishKey, guard) =>
+            this.publish(bot, undefined, publishKey, guard),
+          authorize,
+        )
+      : undefined;
     if (this.launch) {
       if (!this.source)
         throw Error(
@@ -115,9 +133,15 @@ export class BotService {
           "Source workspace needs reconciliation before building; no model run reserved",
         );
       this.store.refundUnboundSourceBuilds(bot);
-      await this.builder.chat(bot, text, key, () =>
-        this.store.reserveModelBuild(this.launch!, bot.owner, bot.id, key),
+      await this.builder.chat(
+        bot,
+        text,
+        key,
+        () =>
+          this.store.reserveModelBuild(this.launch!, bot.owner, bot.id, key),
+        publisher,
       );
+      publisher?.confirmed();
       return bot;
     }
     const day = new Date().toISOString().slice(0, 10);
@@ -133,7 +157,24 @@ export class BotService {
         "INSERT INTO budgets VALUES(?,?,1) ON CONFLICT(owner,day) DO UPDATE SET builds=builds+1",
       )
       .run(bot.owner, day);
-    await this.builder.chat(bot, text, key);
+    if (allowDeployment && !bot.workspace) {
+      if (!this.source)
+        throw Error("Private source workspace required for agent publishing");
+      await this.source.migrate(bot);
+    }
+    await this.builder.chat(bot, text, key, undefined, publisher);
+    if (allowDeployment && this.builder.mode === "fixture") {
+      await this.test(bot, "fixture-agent-test-" + key);
+      await publisher!.call(
+        {
+          testedSourceHash: bot.test!.hash,
+          testedPackageHash: bot.test!.sourceRelease!.packageHash,
+        },
+        "fixture-agent-publish",
+        new AbortController().signal,
+      );
+    }
+    publisher?.confirmed();
     return bot;
   }
   async test(bot: Bot, key: string = randomUUID()) {
@@ -149,8 +190,14 @@ export class BotService {
     this.store.save(bot);
     return bot;
   }
-  async publish(bot: Bot, versionId?: string, key: string = randomUUID()) {
+  async publish(
+    bot: Bot,
+    versionId?: string,
+    key: string = randomUUID(),
+    authorize: () => void = () => {},
+  ) {
     this.store.assertActive(bot);
+    authorize();
     if (bot.workspace && !versionId) {
       if (!this.source) throw Error("Source workspace unavailable");
       await this.source.capture(bot, "publish-" + key);
@@ -238,11 +285,37 @@ export class BotService {
         throw new Error(
           "A previous live deploy is uncertain. An operator must reconcile the runner before retrying.",
         );
+    }
+    // Reuse only a verified current version with authoritative runner status.
+    // Keep fresh package, artifact and test checks above; never bypass an
+    // uncertain attempt or infer activation merely from a control-side record.
+    if (
+      bot.deployment?.state === "started" &&
+      bot.deployment.version === version.id
+    ) {
+      const status = await this.hosting.status(bot);
+      authorize();
+      this.store.assertActive(bot);
+      if (
+        status?.state === "started" &&
+        status.version === version.id &&
+        status.mode === this.hosting.mode
+      ) {
+        bot.deployment = status;
+        this.store.save(bot);
+        return bot;
+      }
+    }
+    if (this.hosting.mode === "live") {
+      authorize();
       bot.deploymentAttempt = { version: version.id, state: "in-progress" };
       this.store.save(bot);
     }
+    let activationRequested = false;
     try {
       this.store.assertActive(bot);
+      authorize();
+      activationRequested = true;
       bot.deployment = await this.hosting.deploy(bot, version);
       this.store.assertActive(bot);
       delete bot.deploymentAttempt;
@@ -250,7 +323,10 @@ export class BotService {
       if (this.hosting.mode === "live") {
         // Only the trusted runner's explicit pre-activation rejection is known
         // safe to retry. Lost replies, cleanup/activation errors remain uncertain.
-        if ((error as { code?: string }).code === "MIGRATION_VALIDATION_FAILED")
+        if (
+          !activationRequested ||
+          (error as { code?: string }).code === "MIGRATION_VALIDATION_FAILED"
+        )
           delete bot.deploymentAttempt;
         else
           bot.deploymentAttempt = { version: version.id, state: "uncertain" };
