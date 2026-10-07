@@ -29,6 +29,15 @@ Targeted log: `/tmp/camel-bots-chatgpt-targeted.log`.
 Consent browser log: `/tmp/camel-bots-chatgpt-browser.log`.
 These contain synthetic test results, not production connection evidence.
 
+Reusable wiring regression: after composing the app/index integration patch, run
+`node --import tsx --test tests/chatgpt-wiring.integration.ts`. It uses the real
+`createApp` login/session and CSRF path, synthetic provider responses and injected
+HTTP; it also rejects foreign-owner source, checks the 13-tool catalog and proves
+the returned `revokeOwner` hook fences a cached mutation retry. It passed against
+the disposable patched base. The `.integration.ts` suffix keeps it out of the
+unwired worker branch's default unit glob; it deliberately fails if wiring is
+absent. It activates no provider, creates no external grants and opens no sockets.
+
 ## Security coverage
 
 The real installed OIDC SDK verifies synthetic signed responses, issuer,
