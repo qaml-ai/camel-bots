@@ -44,7 +44,8 @@ export class PlaygroundState {
   ) {
     this.root = resolve(directory);
   }
-  private scope(owner: string, bot: string) {
+  // Trusted adapters use this to cancel an active rehearsal when archiving.
+  namespace(owner: string, bot: string) {
     z.string()
       .regex(/^[a-zA-Z0-9_-]{1,100}$/)
       .parse(owner);
@@ -80,7 +81,7 @@ export class PlaygroundState {
     action: (db: DatabaseSync, path: string, key: string) => Promise<T>,
   ): Promise<T> {
     if (this.closed) return Promise.reject(Error("Playground shutting down"));
-    const key = this.scope(owner, bot);
+    const key = this.namespace(owner, bot);
     if (!this.queues.has(key) && this.queues.size >= 4)
       return Promise.reject(conflict("Playground capacity reached"));
     const queue = this.queues.get(key) ?? { tail: Promise.resolve(), count: 0 };
