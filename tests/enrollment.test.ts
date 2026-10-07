@@ -132,6 +132,7 @@ test("enrollment OAuth uses the registered callback and independently proves Cur
       challenge.state +
       "&guild_id=1550000000000000999&permissions=8",
   );
+  f.set({ scope: " identify  guilds bot applications.commands email " });
   await f.provider.finish(callback, challenge, selection, owner);
   f.set({ permissions: "0" });
   await assert.rejects(
@@ -147,7 +148,7 @@ test("enrollment OAuth uses the registered callback and independently proves Cur
     f.provider.finish(callback, challenge, selection, owner),
     /could not be verified/,
   );
-  f.set({ identity: user, scope: "identify guilds email" });
+  f.set({ identity: user, scope: "identify bot" });
   await assert.rejects(
     f.provider.finish(callback, challenge, selection, owner),
     /could not be verified/,
@@ -648,6 +649,7 @@ test("authenticated enrollment binds the session, owner, bot, CSRF and channel; 
       ).statusCode,
       200,
     );
+    f.set({ scope: " identify  guilds bot applications.commands email " });
     const started = await start();
     assert.equal(started.statusCode, 200);
     const challengeCookie = String(started.headers["set-cookie"]).split(";")[0],

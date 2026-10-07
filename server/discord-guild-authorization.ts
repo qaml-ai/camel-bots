@@ -8,6 +8,7 @@ import {
   BotAlias,
   EventSubscriptions,
 } from "./discord-capabilities.ts";
+import { GuildOAuthScopes } from "./oauth-scopes.ts";
 
 export const GuildSelection = z
   .object({
@@ -100,7 +101,7 @@ export function discordGuildAuthorizationProvider(
             .max(4096)
             .regex(/^[A-Za-z0-9._~+/=-]+$/),
           token_type: z.literal("Bearer"),
-          scope: z.string().max(200),
+          scope: GuildOAuthScopes,
           expires_in: z.number().int().positive(),
         })
         .parse(
@@ -125,13 +126,6 @@ export function discordGuildAuthorizationProvider(
             }),
           ),
         );
-      const scopes = grant.scope.split(" ");
-      if (
-        scopes.length !== 2 ||
-        !scopes.includes("identify") ||
-        !scopes.includes("guilds")
-      )
-        throw Error();
       const get = (endpoint: string, limit = 16384) =>
         request(endpoint, {
           method: "GET",

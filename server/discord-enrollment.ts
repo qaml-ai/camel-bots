@@ -4,6 +4,7 @@ import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { boundedJson, discordOwner, discordProvider } from "./auth-discord.ts";
 import type { LoginChallenge } from "./auth-oidc.ts";
+import { GuildOAuthScopes } from "./oauth-scopes.ts";
 const Snowflake = z.string().regex(/^\d{17,20}$/);
 export const ChannelSelection = z
   .object({ guildId: Snowflake, channelId: Snowflake })
@@ -87,7 +88,7 @@ export function discordEnrollmentProvider(
               .max(4096)
               .regex(/^[A-Za-z0-9._~+/=-]+$/),
             token_type: z.literal("Bearer"),
-            scope: z.string().max(200),
+            scope: GuildOAuthScopes,
             expires_in: z.number().int().positive(),
           })
           .parse(
@@ -112,18 +113,6 @@ export function discordEnrollmentProvider(
               }),
             ),
           );
-        const scopes = grant.scope.split(" ");
-        if (
-          !scopes.includes("identify") ||
-          !scopes.includes("guilds") ||
-          scopes.some(
-            (s) =>
-              !["identify", "guilds", "bot", "applications.commands"].includes(
-                s,
-              ),
-          )
-        )
-          throw Error();
         const get = (endpoint: string, limit = 16384) =>
           request(endpoint, {
             method: "GET",

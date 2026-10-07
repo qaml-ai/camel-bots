@@ -83,7 +83,7 @@ test("human guild OAuth requests only explicitly configured identify/guilds and 
     assert(request.options.signal);
   }
 });
-test("human guild OAuth rejects changed account, missing ManageGuild, excess scope, callback replay hints and redirects without credential diagnostics", async () => {
+test("human guild OAuth rejects changed account, missing ManageGuild or required scope, callback replay hints and redirects without credential diagnostics", async () => {
   const challenge = newChallenge(),
     callback = new URL(
       origin +
@@ -95,10 +95,11 @@ test("human guild OAuth rejects changed account, missing ManageGuild, excess sco
   for (const modify of [
     (f: ReturnType<typeof fixture>) => f.setUser("1550000000000000004"),
     (f: ReturnType<typeof fixture>) => f.setPermissions("2048"),
-    (f: ReturnType<typeof fixture>) => f.setScopes("identify guilds bot"),
+    (f: ReturnType<typeof fixture>) => f.setScopes("identify bot"),
     (f: ReturnType<typeof fixture>) => f.redirect(),
   ]) {
     const f = fixture();
+    f.setScopes(" identify  guilds bot applications.commands ");
     modify(f);
     await assert.rejects(
       f.provider.finish(callback, challenge, guild, owner),
