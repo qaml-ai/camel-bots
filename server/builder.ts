@@ -84,7 +84,7 @@ export class Builder {
         },
         {
           role: "assistant",
-          text: "I wrote a mention reply with a persistent counter. Try it in the playground, then publish a tested version. Your data stays with the bot when the code changes.",
+          text: "I wrote a mention reply with a persistent counter. Your data stays with the bot when the code changes.",
           at: new Date().toISOString(),
         },
       );
