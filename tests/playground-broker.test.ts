@@ -99,7 +99,7 @@ test("broker manual persistence/reset/restart and isolated release checks leave 
   }
 });
 test("private control carries explicit tenant-scoped reset confirmation and retry ID", async () => {
-  const root = mkdtempSync(join(tmpdir(), "playground-control-")),
+  const root = mkdtempSync("/tmp/cw-pgctl-"),
     id = randomUUID(),
     files = starter();
   const broker = new Broker(root, { kind: "test-only", image, execute }, [
