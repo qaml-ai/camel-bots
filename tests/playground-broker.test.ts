@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { globalAgent } from "node:http";
 import { Broker } from "../runner/broker.ts";
 import { listenControl } from "../runner/control.ts";
 import { HostingProvider } from "../server/hosting.ts";
@@ -73,8 +74,8 @@ test("broker manual persistence/reset/restart and isolated release checks leave 
     await broker.close();
     broker = new Broker(root, executor, allowance);
     assert.equal(count(await manual()), 4);
-    await assert.rejects(
-      broker.rehearse("intruder", bot, files, message()),
+    assert.throws(
+      () => broker.rehearse("intruder", bot, files, message()),
       /scope denied/,
     );
     const id = randomUUID();
@@ -102,7 +103,7 @@ test("private control carries explicit tenant-scoped reset confirmation and retr
   const root = mkdtempSync("/tmp/cw-pgctl-"),
     id = randomUUID(),
     files = starter();
-  const broker = new Broker(root, { kind: "test-only", image, execute }, [
+  const allowances = [
     {
       owner: "a",
       bot: id,
@@ -110,16 +111,33 @@ test("private control carries explicit tenant-scoped reset confirmation and retr
       channelIds: [event.channelId],
       expiresAt: new Date(Date.now() + 3600000).toISOString(),
     },
-  ]);
-  const socket = join(root, "control.sock"),
-    server = await listenControl(broker, socket),
-    hosting = new HostingProvider("live", socket);
+  ];
+  let broker = new Broker(
+    root,
+    { kind: "test-only", image, execute },
+    allowances,
+  );
+  const socket = join(root, "control.sock");
+  let server = await listenControl(broker, socket);
+  const hosting = new HostingProvider("live", socket);
   const bot = { owner: "a", id, files } as Bot;
   const prior = process.env.ALLOW_LOCAL_RUNNER;
   process.env.ALLOW_LOCAL_RUNNER = "true";
   try {
     assert.equal(count(await hosting.simulate(bot, message())), 1);
     assert.equal(count(await hosting.simulate(bot, message())), 2);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await broker.close();
+    // Mirror a fresh web transport after restart; never automatically replay a
+    // production operation on a retired keep-alive socket with unknown outcome.
+    globalAgent.destroy();
+    broker = new Broker(
+      root,
+      { kind: "test-only", image, execute },
+      allowances,
+    );
+    server = await listenControl(broker, socket);
+    assert.equal(count(await hosting.simulate(bot, message())), 3);
     await assert.rejects(
       hosting.resetPlayground(bot, randomUUID(), false),
       /rejected/,
@@ -130,6 +148,12 @@ test("private control carries explicit tenant-scoped reset confirmation and retr
     assert.equal(count(await hosting.simulate(bot, message())), 1);
     await assert.rejects(
       hosting.resetPlayground({ ...bot, owner: "other" }, randomUUID(), true),
+      /rejected/,
+    );
+    await hosting.archive(bot);
+    await assert.rejects(hosting.simulate(bot, message()), /rejected/);
+    await assert.rejects(
+      hosting.resetPlayground(bot, randomUUID(), true),
       /rejected/,
     );
   } finally {

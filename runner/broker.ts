@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { BotState } from "./state.ts";
 import { RunnerOwnership } from "./ownership.ts";
+import { PlaygroundState } from "./playground-state.ts";
 import { type Executor } from "./gvisor.ts";
 import {
   digest,
@@ -119,6 +120,7 @@ export class Broker {
   private closing?: Promise<void>;
   private archives = new Set<Promise<unknown>>();
   private ownership: RunnerOwnership;
+  private playground?: PlaygroundState;
   private gateway = "disabled; no Discord delivery";
   setGatewayConnected(connected = true) {
     this.gateway = connected ? "Discord connected" : "Discord disconnected";
@@ -553,18 +555,29 @@ export class Broker {
             await this.executor.execute(artifact, ev, directory, namespace),
           );
         if (event === undefined) return testFiles(files, run, base);
-        const directory = mkdtempSync(join(base, "simulate-"));
-        try {
-          return await run(
-            await compileFiles(files),
-            Event.parse(event),
-            directory,
-            scope(owner, bot),
-          );
-        } finally {
-          rmSync(directory, { recursive: true, force: true });
-        }
+        return this.playgroundState().simulate(owner, bot, files, event);
       },
+      true,
+    );
+  }
+  private playgroundState() {
+    return (this.playground ??= new PlaygroundState(
+      join(this.directory, "rehearsals", "playground"),
+      (artifact, event, directory, namespace) =>
+        this.executor.execute(artifact, event, directory, namespace),
+      this.executor.kind === "gvisor",
+    ));
+  }
+  resetPlayground(
+    owner: string,
+    bot: string,
+    resetId: string,
+    confirmed: boolean,
+  ) {
+    return this.enqueue(
+      owner,
+      bot,
+      () => this.playgroundState().reset(owner, bot, resetId, confirmed),
       true,
     );
   }
@@ -1014,6 +1027,8 @@ export class Broker {
       if (this.allowances[n].owner === owner && this.allowances[n].bot === bot)
         this.allowances.splice(n, 1);
     this.executor.cancel?.(key);
+    if (this.playground)
+      this.executor.cancel?.(this.playground.namespace(owner, bot));
     await this.queues.get(key)?.tail;
     const row = this.db
       .prepare("SELECT json FROM releases WHERE scope=?")
@@ -1053,6 +1068,7 @@ export class Broker {
     return (this.closing = (async () => {
       await this.waitForIdle();
       this.closed = true;
+      await this.playground?.close();
       for (const state of this.states.values()) state.close();
       this.db.close();
       this.ownership.close();
