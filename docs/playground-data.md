@@ -1,0 +1,17 @@
+# Persistent playground data
+
+Manual **Send test message** rehearsals retain native Worker SQLite for one owner/project across messages, source changes and service restarts. Local preview stores it beside the configured control database in `playground/`; the trusted runner uses `rehearsals/playground/`. Each project uses a domain-separated hash and a private generation directory. The Worker receives only that generation and cannot access the trusted metadata database, another project or deployed tenant data. Bot deletion continues to revoke runtime access and retains data for operator recovery.
+
+**Run checks** / `test_bot` / `camel_test_bot` still use disposable isolated databases. They neither read nor change manual playground state or deployed state. Manual `camel_rehearse_bot` messages share the project's playground. Existing migration consistency rules still apply: a source edit that rewrites a previous migration may require an explicit playground reset, and never justifies modifying live data.
+
+## Reset and recovery
+
+**Reset test data** asks the user to type the current bot name. The authenticated API requires `confirmProjectId` matching the owned project and the existing origin, CSRF and operation-ID checks. The private control API also requires an explicit `confirmed: true` and a UUID reset ID. Reset and messages enter the same project queue. A metadata SQLite transaction also rejects overlapping invocations from another process/instance. A reset atomically selects an empty generation and retains every previous generation; it never deletes data. Repeating the same operation/reset ID returns the prior receipt without resetting subsequent messages.
+
+At most three reset generations are retained per project. Further resets fail closed for operator retention review. Aggregate admission checks retain the existing 8 MiB / 1,024-entry bound; production execution still requires the existing kernel-bounded filesystem. Provision persistent disk-backed rehearsal storage for hosted use; tmpfs does not retain data across a machine restart. No storage mounts are created by this feature.
+
+The result contains an opaque recovery ID, shown in the UI. The trusted `PlaygroundState.restore(owner, projectId, recoveryId, true)` adapter can restore the current reset only before any new manual invocation. The admission marker survives a failing handler or process crash, so recovery refuses to hide potentially committed new data. This adapter is intentionally unavailable to generated code and public MCP tools. Operators must verify project ownership and obtain confirmation before recovery. After new messages, stop the service, preserve all generations and metadata, and review both generations offline; never overwrite either automatically. Retention review must preserve needed generations before deleting anything. There is no automatic cleanup or data rollback during code rollback.
+
+## Verification
+
+`tests/playground-state.test.ts` exercises counter/trivia multi-message persistence and restarts, disposable automated checks, owner/project separation, unchanged live native SQLite, confirmed/idempotent reset, recovery refusal, bounded retained generations, concurrent message/reset ordering, cross-instance locks, failed handlers, symlink rejection, API ownership/CSRF and app restart. Native Mac tests use the pinned workerd and OS sandbox; they do not establish Linux gVisor or live Discord delivery.
