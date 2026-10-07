@@ -95,12 +95,18 @@ export class BotService {
   async chat(bot: Bot, text: string, key: string) {
     this.store.assertActive(bot);
     if (this.launch) {
-      this.store.reserveModelBuild(this.launch, bot.owner, bot.id, key);
       if (!this.source)
         throw Error(
           "Launch source publisher unavailable; no model run started",
         );
+      if (bot.workspace?.status === "uncertain")
+        await this.source.reconcileMigration(bot);
       if (!bot.workspace) await this.source.migrate(bot);
+      if (bot.workspace?.status !== "ready")
+        throw Error(
+          "Source workspace needs reconciliation before building; no model run reserved",
+        );
+      this.store.reserveModelBuild(this.launch, bot.owner, bot.id, key);
       await this.builder.chat(bot, text, key);
       return bot;
     }

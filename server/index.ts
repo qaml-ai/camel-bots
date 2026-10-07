@@ -47,7 +47,36 @@ const discordRemote = discordApproval
       ),
     }
   : undefined;
-const { app } = await createApp({ discordRemote });
+const { app, service, store } = await createApp({ discordRemote });
+// Trusted, temporary operator recovery setting; never accepted from HTTP input.
+// Existing service credentials are used through their normal startup path.
+if (process.env.SOURCE_RECOVERY_PROJECT) {
+  const id = process.env.SOURCE_RECOVERY_PROJECT;
+  if (
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
+    !service.source
+  )
+    throw Error("Invalid targeted source recovery configuration");
+  const row = store.db.prepare("SELECT owner FROM bots WHERE id=?").get(id) as
+    { owner: string } | undefined;
+  if (!row) throw Error("Source recovery project not found");
+  try {
+    await service.operation(
+      row.owner,
+      id,
+      "operator-source-recovery-v1",
+      (bot) =>
+        service.source!.reconcileMigration(bot).then(() => ({ ok: true })),
+    );
+    console.log(
+      "Targeted recorded source migration recovered; no model run requested",
+    );
+  } catch {
+    console.error(
+      "Targeted source recovery remains fenced; provider diagnostics suppressed",
+    );
+  }
+}
 await app.listen({
   port: Number(process.env.PORT || 4310),
   host: process.env.BIND_HOST || "127.0.0.1",

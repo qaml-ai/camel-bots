@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
-import { starter, type Bot } from "./domain.ts";
+import { starter, digest, type Bot } from "./domain.ts";
 import {
   currentLaunchApproval,
   type LaunchApproval,
@@ -20,6 +20,9 @@ export class Store {
     chmodSync(path, 0o600);
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS model_reservations(launch TEXT NOT NULL,owner TEXT NOT NULL,bot TEXT NOT NULL,operation TEXT NOT NULL,day TEXT NOT NULL,cents INTEGER NOT NULL,PRIMARY KEY(launch,bot,operation))",
+    );
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS model_reservation_refunds(launch TEXT NOT NULL,bot TEXT NOT NULL,operation TEXT NOT NULL,reason TEXT NOT NULL,proof TEXT NOT NULL,PRIMARY KEY(launch,bot,operation))",
     );
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS bot_deletions(bot TEXT PRIMARY KEY,owner TEXT NOT NULL,json TEXT NOT NULL)",
@@ -49,7 +52,7 @@ export class Store {
         );
       const counts = this.db
         .prepare(
-          "SELECT coalesce(sum(CASE WHEN substr(day,1,7)=? THEN cents ELSE 0 END),0) cents,coalesce(sum(day=?),0) daily,coalesce(sum(day=? AND owner=?),0) account FROM model_reservations WHERE launch=?",
+          "SELECT coalesce(sum(CASE WHEN substr(day,1,7)=? THEN cents ELSE 0 END),0) cents,coalesce(sum(day=?),0) daily,coalesce(sum(day=? AND owner=?),0) account FROM model_reservations AS r WHERE launch=? AND NOT EXISTS(SELECT 1 FROM model_reservation_refunds AS f WHERE f.launch=r.launch AND f.bot=r.bot AND f.operation=r.operation)",
         )
         .get(day.slice(0, 7), day, day, owner, launch) as {
         cents: number;
@@ -75,6 +78,30 @@ export class Store {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+  refundUnstartedSourceBuilds(bot: Bot) {
+    const current = this.get(bot.id, bot.owner);
+    const migration = this.db
+      .prepare("SELECT owner,hash FROM source_migrations WHERE bot=?")
+      .get(bot.id) as { owner: string; hash: string } | undefined;
+    // Builder persists its first user message BEFORE agent creation or inference.
+    // Historical reservations are refundable only with this positive pre-run proof.
+    if (
+      current.workspace?.status !== "uncertain" ||
+      current.workspace.agentId ||
+      current.sourceRelease ||
+      current.messages.length ||
+      current.versions.length ||
+      !migration ||
+      migration.owner !== current.owner ||
+      migration.hash !== digest(current.files)
+    )
+      return;
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO model_reservation_refunds SELECT launch,bot,operation,'migration-blocked-before-builder',? FROM model_reservations WHERE bot=? AND owner=?",
+      )
+      .run(migration.hash, current.id, current.owner);
   }
   admitAccount(owner: string) {
     if (this.db.prepare("SELECT owner FROM accounts WHERE owner=?").get(owner))

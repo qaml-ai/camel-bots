@@ -657,3 +657,61 @@ test("public launch exposes real provider modes while fixture public staging rem
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("blocked source migration consumes no model reservation; refunds exclude only positively proven unstarted runs while original keys remain fenced", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "source-budget-")),
+    store = new Store(join(dir, "control.sqlite")),
+    a = approval(),
+    bot = store.create(owner, "Blocked", a);
+  let runs = 0;
+  const source = {
+    migrate: async () => {
+      throw Error("publisher unavailable");
+    },
+  } as unknown as SourceWorkspace;
+  const service = new BotService(
+    store,
+    {
+      chat: async () => {
+        runs++;
+      },
+    } as unknown as Builder,
+    {} as any,
+    source,
+    a,
+  );
+  try {
+    await assert.rejects(
+      service.chat(bot, "Build", "blocked"),
+      /publisher unavailable/,
+    );
+    assert.equal(runs, 0);
+    assert.equal(
+      (
+        store.db.prepare("SELECT count(*) n FROM model_reservations").get() as {
+          n: number;
+        }
+      ).n,
+      0,
+    );
+    store.reserveModelBuild(a, owner, bot.id, "old");
+    store.db
+      .prepare(
+        "INSERT INTO model_reservation_refunds VALUES(?,?,?,'test-pre-run-proof','synthetic')",
+      )
+      .run(a.host.previewId, bot.id, "old");
+    await assert.rejects(
+      async () => store.reserveModelBuild(a, owner, bot.id, "old"),
+      /already reserved/,
+    );
+    for (let i = 0; i < a.inference.accountRunsPerDay; i++)
+      store.reserveModelBuild(a, owner, bot.id, "new" + i);
+    assert.throws(
+      () => store.reserveModelBuild(a, owner, bot.id, "beyond"),
+      /allowance/,
+    );
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
