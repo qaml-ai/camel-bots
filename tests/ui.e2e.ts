@@ -1,3 +1,4 @@
+import "./playground-ui.e2e.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { test } from "node:test";

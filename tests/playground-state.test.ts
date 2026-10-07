@@ -246,3 +246,85 @@ test("failed invocation blocks recovery, malformed scopes and symlinked storage 
     await f.close();
   }
 });
+
+test("process crash releases cross-process admission but retains the attempted-use recovery fence", async () => {
+  const { spawn } = await import("node:child_process"),
+    { once } = await import("node:events");
+  const f = fixture();
+  let child: ReturnType<typeof spawn> | undefined;
+  try {
+    const reset = await f.state.reset("a", f.bot, randomUUID(), true);
+    child = spawn(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "tests/helpers/playground-crash.ts",
+        join(f.root, "playground"),
+        f.bot,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(Error("Crash fixture admission timeout")),
+        5000,
+      );
+      child!.stdout!.once("data", (data) => {
+        clearTimeout(timeout);
+        assert.match(String(data), /ADMITTED/);
+        resolve();
+      });
+      child!.once("error", (error) => {
+        clearTimeout(timeout);
+        reject(error);
+      });
+      child!.once("exit", () => {
+        clearTimeout(timeout);
+        reject(Error("Crash fixture exited before admission"));
+      });
+    });
+    const exit = once(child, "exit");
+    child.kill("SIGKILL");
+    await exit;
+    await assert.rejects(
+      f.state.restore("a", f.bot, reset.recoveryId, true),
+      /no messages/,
+    );
+    assert.equal(
+      count(await f.state.simulate("a", f.bot, starter(), message())),
+      1,
+    );
+  } finally {
+    child?.kill("SIGKILL");
+    await f.close();
+  }
+});
+
+test("hosted playground fails closed on an ordinary unbounded filesystem before reset or runtime entry", async () => {
+  const root = mkdtempSync(join(tmpdir(), "playground-bound-"));
+  let entered = false;
+  const state = new PlaygroundState(
+    join(root, "playground"),
+    async () => {
+      entered = true;
+      return { actions: [] };
+    },
+    true,
+  );
+  try {
+    await assert.rejects(
+      state.reset("a", randomUUID(), randomUUID(), true),
+      /Pre-write storage isolation required/,
+    );
+    await assert.rejects(
+      state.simulate("a", randomUUID(), starter(), message()),
+      /Pre-write storage isolation required/,
+    );
+    assert.equal(entered, false);
+    assert.deepEqual(readdirSync(join(root, "playground")), []);
+  } finally {
+    await state.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

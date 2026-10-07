@@ -7,8 +7,11 @@ import {
   mkdirSync,
   realpathSync,
   writeFileSync,
+  openSync,
+  fsyncSync,
+  closeSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { compileFiles, type Artifact } from "../server/engine.ts";
 import {
@@ -17,7 +20,7 @@ import {
   validateFiles,
   type BotEvent,
 } from "../server/domain.ts";
-import { checkStorage } from "./storage.ts";
+import { checkStorage, requireBoundedFilesystem } from "./storage.ts";
 
 type Runner = (
   artifact: Artifact,
@@ -37,6 +40,7 @@ export class PlaygroundState {
   constructor(
     directory: string,
     private run: Runner,
+    private bounded = false,
   ) {
     this.root = resolve(directory);
   }
@@ -49,11 +53,25 @@ export class PlaygroundState {
       .update(JSON.stringify(["playground-v1", owner, bot]))
       .digest("hex");
   }
+  private sync(path: string) {
+    const fd = openSync(path, "r");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  }
   private directory(path: string) {
+    const created = !existsSync(path);
     mkdirSync(path, { recursive: true, mode: 0o700 });
     if (!lstatSync(path).isDirectory())
       throw Error("Playground storage must be a real private directory");
+    if (this.bounded) requireBoundedFilesystem(path);
     chmodSync(path, 0o700);
+    if (created) {
+      this.sync(path);
+      this.sync(dirname(path));
+    }
     return realpathSync(path);
   }
   private enqueue<T>(
@@ -120,11 +138,12 @@ export class PlaygroundState {
       // Persist an attempted-use marker even on execution failure, preventing an
       // undo from silently hiding state a failing handler might have committed.
       db.prepare("UPDATE head SET revision=revision+1 WHERE id=1").run();
-      writeFileSync(
-        join(path, "generation-" + head.generation + ".used"),
-        "attempted",
-        { mode: 0o600 },
-      );
+      const marker = join(path, "generation-" + head.generation + ".used");
+      if (!existsSync(marker)) {
+        writeFileSync(marker, "attempted", { mode: 0o600, flag: "wx" });
+        this.sync(marker);
+        this.sync(path);
+      }
       try {
         return Proposal.parse(await this.run(artifact, event, directory, key));
       } finally {
