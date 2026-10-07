@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { BotState } from "./state.ts";
+import { RunnerOwnership } from "./ownership.ts";
 import { type Executor } from "./gvisor.ts";
 import {
   digest,
@@ -114,6 +115,10 @@ export class Broker {
   private states = new Map<string, BotState>();
   private queues = new Map<string, { tail: Promise<unknown>; count: number }>();
   private closed = false;
+  private draining = false;
+  private closing?: Promise<void>;
+  private archives = new Set<Promise<unknown>>();
+  private ownership: RunnerOwnership;
   private gateway = "disabled; no Discord delivery";
   setGatewayConnected(connected = true) {
     this.gateway = connected ? "Discord connected" : "Discord disconnected";
@@ -149,8 +154,7 @@ export class Broker {
     }
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     chmodSync(directory, 0o700);
-    // Atomic local ownership; a stale lock after a crash needs operator review.
-    mkdirSync(join(directory, ".owner"), { mode: 0o700 });
+    this.ownership = new RunnerOwnership(directory);
     let initialized: DatabaseSync | undefined;
     try {
       this.db = initialized = new DatabaseSync(
@@ -243,7 +247,7 @@ export class Broker {
       }
     } catch (error) {
       initialized?.close();
-      rmSync(join(directory, ".owner"), { recursive: true });
+      this.ownership.close();
       throw error;
     }
   }
@@ -494,7 +498,10 @@ export class Broker {
     bot: string,
     action: () => Promise<T>,
     rehearsal = false,
+    settlement = false,
   ): Promise<T> {
+    if (this.closed || (this.draining && (!settlement || this.closing)))
+      return Promise.reject(Error("Runner shutting down"));
     if (this.isArchived(owner, bot))
       return Promise.reject(Error("Bot deleted; runtime access revoked"));
     if (rehearsal && this.options.publicRehearsalUntil !== undefined) {
@@ -507,7 +514,6 @@ export class Broker {
       )
         return Promise.reject(Error("Public rehearsal scope or expiry denied"));
     } else this.allowance(owner, bot);
-    if (this.closed) return Promise.reject(Error("Runner shutting down"));
     const key = scope(owner, bot),
       q = this.queues.get(key) || { tail: Promise.resolve(), count: 0 };
     if (q.count >= 32 || (!this.queues.has(key) && this.queues.size >= 4))
@@ -893,23 +899,32 @@ export class Broker {
     replyId: string,
     outcome: "sent" | "uncertain",
   ) {
-    return this.enqueue(owner, bot, async () => {
-      const db = this.state(owner, bot).db;
-      const row = db
-        .prepare("SELECT status FROM outbox WHERE id=?")
-        .get(replyId) as { status: string } | undefined;
-      if (!row) {
-        if (outcome === "uncertain") return;
-        throw Error("Reply unavailable");
-      }
-      if (row.status === outcome) return;
-      if (
-        row.status !== "sending" &&
-        !(row.status === "pending" && outcome === "uncertain")
-      )
-        throw Error("Reply outcome conflict");
-      db.prepare("UPDATE outbox SET status=? WHERE id=?").run(outcome, replyId);
-    });
+    return this.enqueue(
+      owner,
+      bot,
+      async () => {
+        const db = this.state(owner, bot).db;
+        const row = db
+          .prepare("SELECT status FROM outbox WHERE id=?")
+          .get(replyId) as { status: string } | undefined;
+        if (!row) {
+          if (outcome === "uncertain") return;
+          throw Error("Reply unavailable");
+        }
+        if (row.status === outcome) return;
+        if (
+          row.status !== "sending" &&
+          !(row.status === "pending" && outcome === "uncertain")
+        )
+          throw Error("Reply outcome conflict");
+        db.prepare("UPDATE outbox SET status=? WHERE id=?").run(
+          outcome,
+          replyId,
+        );
+      },
+      false,
+      true,
+    );
   }
   drain(
     owner: string,
@@ -920,9 +935,6 @@ export class Broker {
       if (this.status(owner, bot)?.state !== "started") return;
       const state = this.state(owner, bot),
         a = this.allowance(owner, bot);
-      state.db
-        .prepare("UPDATE outbox SET status='uncertain' WHERE status='sending'")
-        .run();
       const rows = state.db
         .prepare(
           "SELECT id,channel,text FROM outbox WHERE status='pending' LIMIT 2",
@@ -971,7 +983,18 @@ export class Broker {
       this.status(owner, bot)?.state === "started",
     );
   }
-  async archive(owner: string, bot: string) {
+  archive(owner: string, bot: string) {
+    if (this.draining || this.closed)
+      return Promise.reject(Error("Runner shutting down"));
+    const work = this.archiveActive(owner, bot);
+    this.archives.add(work);
+    void work.then(
+      () => this.archives.delete(work),
+      () => this.archives.delete(work),
+    );
+    return work;
+  }
+  private async archiveActive(owner: string, bot: string) {
     z.string()
       .regex(/^[a-zA-Z0-9_-]{1,100}$/)
       .parse(owner);
@@ -1017,11 +1040,22 @@ export class Broker {
       .run(JSON.stringify({ status: "archived", retained: true }), key);
     return { owner, bot, archived: true, retained: true };
   }
-  async close() {
-    this.closed = true;
+  beginDrain() {
+    this.draining = true;
+  }
+  async waitForIdle() {
     await Promise.all([...this.queues.values()].map((q) => q.tail));
-    for (const state of this.states.values()) state.close();
-    this.db.close();
-    rmSync(join(this.directory, ".owner"), { recursive: true });
+    await Promise.all([...this.archives].map((work) => work.catch(() => {})));
+  }
+  close(): Promise<void> {
+    if (this.closing) return this.closing;
+    this.beginDrain();
+    return (this.closing = (async () => {
+      await this.waitForIdle();
+      this.closed = true;
+      for (const state of this.states.values()) state.close();
+      this.db.close();
+      this.ownership.close();
+    })());
   }
 }

@@ -134,6 +134,7 @@ function relativeFile(path: string) {
     !/^web\/control\.sqlite(?:-wal|-shm)?$/.test(path) &&
     !/^source\/objects\.sqlite(?:-wal|-shm)?$/.test(path) &&
     !/^runner\/(?:registry|[a-f0-9]{64})\.sqlite(?:-wal|-shm)?$/.test(path) &&
+    path !== "runner/.runner-owner.sqlite" &&
     !/^runner\/tenants\/[a-f0-9]{64}\//.test(path) &&
     !/^runner\/slots\/slot-[0-9]\/(?:\.tenant-scope|tenant\/.+)$/.test(path)
   )
@@ -303,7 +304,10 @@ export function createBackup(
     archiveScopes(a, enrollments).map((t) => t.namespace),
   );
   for (const name of readdirSync(roots.runner)) {
-    if (/^(?:registry|[a-f0-9]{64})\.sqlite(?:-wal|-shm)?$/.test(name)) {
+    if (
+      /^(?:registry|[a-f0-9]{64})\.sqlite(?:-wal|-shm)?$/.test(name) ||
+      name === ".runner-owner.sqlite"
+    ) {
       const scope = name.match(/^([a-f0-9]{64})\./)?.[1];
       if (scope && !approved.has(scope))
         throw Error("Foreign broker data needs separate approval");

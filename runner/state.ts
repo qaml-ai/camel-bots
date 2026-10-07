@@ -20,6 +20,9 @@ export class BotState {
     this.db.exec(
       `PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA max_page_count=2048;CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL);INSERT OR IGNORE INTO state VALUES(1,'{}');CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,hash TEXT NOT NULL);CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,channel TEXT NOT NULL,text TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending');CREATE TABLE IF NOT EXISTS logs(at TEXT,text TEXT);`,
     );
+    // A durable send claim has an unknown external outcome after a crash.
+    // Recover only on open; a drain must never invalidate a live relay claim.
+    this.db.exec("UPDATE outbox SET status='uncertain' WHERE status='sending'");
   }
   async event<E extends RuntimeBotEvent>(
     artifact: Artifact,

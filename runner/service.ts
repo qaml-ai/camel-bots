@@ -13,6 +13,7 @@ import { serviceCredential } from "../server/service-credentials.ts";
 import { Client, GatewayIntentBits } from "discord.js";
 import { readDiscordPlatformApproval } from "../server/discord-platform-rpc.ts";
 import { createApprovedDiscordPlatform } from "./discord-platform-service.ts";
+import { runtimeShutdown } from "./shutdown.ts";
 assertNoMaintenance(process.env.MAINTENANCE_DIRECTORY);
 if (process.env.RUNNER_APPROVED !== "true")
   throw Error("Runner service needs explicit operator approval");
@@ -68,22 +69,29 @@ let server: Awaited<ReturnType<typeof listenControl>> | undefined;
 let relay: GatewayRelay | undefined;
 let relayServer: Awaited<ReturnType<typeof listenGatewayRelay>> | undefined;
 let platform: ReturnType<typeof createApprovedDiscordPlatform> | undefined;
-async function closeRuntime() {
-  try {
-    await disconnect();
-  } finally {
+const stopServer = (input: typeof server) =>
+  new Promise<void>((resolve, reject) => {
+    if (!input) return resolve();
+    input.close((error) => (error ? reject(error) : resolve()));
+    input.closeIdleConnections();
+  });
+const closeRuntime = runtimeShutdown({
+  beginDrain: () => broker.beginDrain(),
+  stopControl: () => stopServer(server),
+  disconnect: () => disconnect(),
+  closeRelay: async () => {
+    const stopped = stopServer(relayServer);
     try {
-      relayServer?.close();
       await relay?.close();
     } finally {
-      try {
-        await platform?.close();
-      } finally {
-        await broker.close();
-      }
+      await stopped;
     }
-  }
-}
+  },
+  closePlatform: async () => {
+    await platform?.close();
+  },
+  closeBroker: () => broker.close(),
+});
 try {
   const platformApproval = process.env.DISCORD_PLATFORM_CONFIG
     ? readDiscordPlatformApproval(process.env.DISCORD_PLATFORM_CONFIG)
@@ -161,10 +169,8 @@ for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () => {
     if (closing) return;
     closing = true;
-    server!.close(() => {
-      void closeRuntime().then(
-        () => process.exit(0),
-        () => process.exit(1),
-      );
-    });
+    void closeRuntime().then(
+      () => process.exit(0),
+      () => process.exit(1),
+    );
   });
