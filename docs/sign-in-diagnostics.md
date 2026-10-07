@@ -21,7 +21,7 @@ failure cannot change the callback's authentication behavior.
 | `callback-binding`                               | Callback origin/path, denial, duplicate parameters or state mismatch.          |
 | `token-request`                                  | Token endpoint network failure or timeout.                                     |
 | `token-response`                                 | Token endpoint HTTP, content type, bounded body or JSON failure.               |
-| `token-schema`                                   | Returned token shape or exact granted login scope did not validate.            |
+| `token-schema`                                   | Returned token shape or required identify scope did not validate.              |
 | `user-request` / `user-response` / `user-schema` | Current User transport, response or identity validation.                       |
 | `human-account`                                  | Provider identifies a bot account.                                             |
 | `identity-provider`                              | Unclassified trusted identity provider failure.                                |
@@ -33,3 +33,18 @@ callback or disable state/CSRF checks. Do not rotate credentials or broaden
 scopes based only on the generic error. Compare service restart time, public
 origin, safe code hashes and category before proposing a repair. This logging
 change is diagnostic and does not itself repair a provider or browser failure.
+
+The refined token-schema category carries only an allowlisted field, presence,
+JSON type and validation issue code. The live failure identified `scope` as a
+present string rejected by the original exact `identify` literal. Its value
+was never logged, so extra grants versus spacing was not determined.
+
+The compatibility repair requires `identify` in a bounded, valid
+space-delimited scope list and tolerates ASCII space variation. A response with
+additional grants provides no additional application authority: login still
+requests only `identify`, calls only Current User, verifies a human ID and
+discards the token and all other profile fields. Missing identify, malformed or
+oversized scope lists, invalid tokens, non-Bearer token type and invalid expiry
+continue to fail closed. Callback binding, one-use challenges and sessions are
+unchanged. The approved one-file repair rollout passed exact hash and health
+checks. Fresh login verification is still required before claiming recovery.

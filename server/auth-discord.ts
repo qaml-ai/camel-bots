@@ -19,7 +19,16 @@ const Token = z.object({
     .regex(/^[A-Za-z0-9._~+/=-]+$/),
   token_type: z.literal("Bearer"),
   expires_in: z.number().int().positive(),
-  scope: z.literal("identify"),
+  // The provider reports granted scopes as a space-delimited list. Existing
+  // authorization may report additional grants; identity still requires
+  // identify, and this flow uses only Current User then discards the token.
+  // Accept ASCII spacing variation without accepting malformed scope tokens.
+  scope: z
+    .string()
+    .min(1)
+    .max(200)
+    .regex(/^[\x20\x21\x23-\x5B\x5D-\x7E]+$/)
+    .refine((scope) => scope.trim().split(/ +/).includes("identify")),
 });
 function tokenSchemaCategory(
   input: unknown,

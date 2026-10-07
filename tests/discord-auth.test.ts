@@ -146,12 +146,12 @@ test("signin diagnostics distinguish safe failure stages and persisted challenge
       access_token: token,
       token_type: "Bearer",
       expires_in: 3600,
-      scope: "identify email",
+      scope: "email",
     });
     await finish(await start());
     assert.equal(
       events.at(-1)?.category,
-      "token-schema:scope:present:string:invalid_value",
+      "token-schema:scope:present:string:invalid",
     );
     const serialized = JSON.stringify(events);
     for (const value of [
@@ -193,12 +193,9 @@ test("token schema diagnostics expose only fixed field/presence/type/issue categ
     origin + "/api/auth/callback?code=synthetic-code&state=" + challenge.state,
   );
   const cases = [
-    [
-      { ...valid, scope: "identify guilds" },
-      "scope:present:string:invalid_value",
-    ],
-    [{ ...valid, scope: null }, "scope:present:null:invalid_value"],
-    [{ ...valid, scope: 1 }, "scope:present:number:invalid_value"],
+    [{ ...valid, scope: "guilds" }, "scope:present:string:invalid"],
+    [{ ...valid, scope: null }, "scope:present:null:invalid_type"],
+    [{ ...valid, scope: 1 }, "scope:present:number:invalid_type"],
     [
       { ...valid, token_type: "bearer" },
       "token_type:present:string:invalid_value",
@@ -258,7 +255,7 @@ test("token schema diagnostics expose only fixed field/presence/type/issue categ
         assert(error instanceof SigninProviderFailure);
         assert.equal(
           error.category,
-          `token-schema:${field}:missing:undefined:${field === "scope" || field === "token_type" ? "invalid_value" : "invalid_type"}`,
+          `token-schema:${field}:missing:undefined:${field === "token_type" ? "invalid_value" : "invalid_type"}`,
         );
         return true;
       },
@@ -270,6 +267,79 @@ test("token schema diagnostics expose only fixed field/presence/type/issue categ
     await f.provider.finish(callback, challenge),
     discordOwner(alice),
   );
+});
+test("login accepts identify in a bounded provider scope list while requesting only identify and retaining all credential checks", async () => {
+  const valid = {
+    access_token: token,
+    token_type: "Bearer",
+    expires_in: 3600,
+    scope: "identify",
+  };
+  const challenge = newChallenge();
+  const callback = new URL(
+    origin + "/api/auth/callback?code=synthetic-code&state=" + challenge.state,
+  );
+  for (const scope of [
+    "identify",
+    "identify guilds",
+    "guilds identify",
+    "identify guilds bot applications.commands",
+    " identify  ",
+    "identify  guilds",
+  ]) {
+    const f = transport();
+    f.setGrant({ ...valid, scope });
+    const start = new URL(await f.provider.begin(challenge));
+    assert.equal(start.searchParams.get("scope"), "identify");
+    assert.equal(
+      await f.provider.finish(callback, challenge),
+      discordOwner(alice),
+    );
+    assert.deepEqual(
+      f.calls.map((call) => call.url),
+      [
+        "https://discord.com/api/oauth2/token",
+        "https://discord.com/api/v10/users/@me",
+      ],
+    );
+  }
+  for (const scope of [
+    "",
+    " ",
+    "guilds",
+    "email guilds",
+    "identifyemail",
+    "IDENTIFY",
+    "identify\n",
+    "identify\t guilds",
+    'identify "guilds"',
+    "identify\\guilds",
+    "identify " + "x".repeat(200),
+  ]) {
+    const f = transport();
+    f.setGrant({ ...valid, scope });
+    await assert.rejects(
+      f.provider.finish(callback, challenge),
+      /could not be verified/,
+    );
+    assert.equal(f.calls.length, 1);
+  }
+  for (const change of [
+    { access_token: "" },
+    { access_token: "unsafe\n" },
+    { access_token: "x".repeat(4097) },
+    { token_type: "Basic" },
+    { expires_in: 0 },
+    { expires_in: "3600" },
+  ]) {
+    const f = transport();
+    f.setGrant({ ...valid, ...change, scope: "identify guilds" });
+    await assert.rejects(
+      f.provider.finish(callback, challenge),
+      /could not be verified/,
+    );
+    assert.equal(f.calls.length, 1);
+  }
 });
 test("Discord uses confidential code grant and identify-only Current User, stable verified ID ownership and no OIDC/email/guild/bot scope", async () => {
   const f = transport(),
@@ -352,7 +422,7 @@ test("Discord rejects forged/duplicate state, redirects, denial, wrong profiles/
     access_token: token,
     token_type: "Bearer",
     expires_in: 3600,
-    scope: "identify email guilds",
+    scope: "email guilds",
   });
   await assert.rejects(
     f.provider.finish(new URL(base), challenge),
