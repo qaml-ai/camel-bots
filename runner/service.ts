@@ -1,4 +1,5 @@
-import { readFileSync, statSync, lstatSync, statfsSync } from "node:fs";
+import { privateFilePermissions } from "../server/private-file.ts";
+import { readFileSync, lstatSync, statfsSync } from "node:fs";
 import { Broker } from "./broker.ts";
 import { GvisorExecutor } from "./gvisor.ts";
 import { listenControl } from "./control.ts";
@@ -17,8 +18,8 @@ if (process.env.RUNNER_APPROVED !== "true")
   throw Error("Runner service needs explicit operator approval");
 const allowancePath =
   process.env.RUNNER_ALLOWANCES || "/etc/camel-bots/allowances.json";
-const metadata = statSync(allowancePath);
-if (!metadata.isFile() || (metadata.mode & 0o077) !== 0)
+const metadata = lstatSync(allowancePath);
+if (!privateFilePermissions(allowancePath, metadata))
   throw Error("Allowance file must be private");
 const executor = new GvisorExecutor(process.env.SANDBOX_IMAGE || "");
 executor.preflight();

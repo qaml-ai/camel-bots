@@ -1,3 +1,4 @@
+import { privateFilePermissions } from "./private-file.ts";
 // Trusted web-to-runner IPC. Host Unix permissions are the authentication
 // boundary; generated Workers have neither this socket nor a network route.
 import { request } from "node:http";
@@ -83,7 +84,7 @@ export function readDiscordPlatformApproval(path: string) {
   if (!path.startsWith("/") || resolve(path) !== path)
     throw Error("Private Discord platform approval required");
   const info = lstatSync(path);
-  if (!info.isFile() || info.size > 8192 || (info.mode & 0o077) !== 0)
+  if (info.size > 8192 || !privateFilePermissions(path, info))
     throw Error("Private Discord platform approval required");
   return DiscordPlatformApproval.parse(JSON.parse(readFileSync(path, "utf8")));
 }

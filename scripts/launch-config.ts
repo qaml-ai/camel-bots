@@ -1,3 +1,4 @@
+import { privateFilePermissions } from "../server/private-file.ts";
 import { z } from "zod";
 import { lstatSync, readFileSync } from "node:fs";
 import {
@@ -161,7 +162,7 @@ export function currentLaunchApproval(raw: unknown, now = Date.now()) {
 }
 export function readLaunchApproval(path: string) {
   const s = lstatSync(path);
-  if (!s.isFile() || s.size > 16384 || (s.mode & 0o077) !== 0)
+  if (s.size > 16384 || !privateFilePermissions(path, s))
     throw Error("Private launch approval required");
   return currentLaunchApproval(JSON.parse(readFileSync(path, "utf8")));
 }

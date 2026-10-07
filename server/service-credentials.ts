@@ -1,3 +1,4 @@
+import { privateFilePermissions } from "./private-file.ts";
 import { lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -30,12 +31,7 @@ export function serviceCredential(
     throw Error("Private systemd credential directory required");
   const path = join(directory, name),
     info = lstatSync(path);
-  if (
-    !info.isFile() ||
-    info.size < 1 ||
-    info.size > 4096 ||
-    (info.mode & 0o077) !== 0
-  )
+  if (info.size < 1 || info.size > 4096 || !privateFilePermissions(path, info))
     throw Error("Invalid private service credential");
   const value = readFileSync(path, "utf8").trim();
   if (!value || /[\r\n\0]/.test(value))
