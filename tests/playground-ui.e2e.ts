@@ -34,7 +34,12 @@ test(
       await page.goto(origin);
       await page.getByRole("button", { name: "Open workspace" }).click();
       await page.getByLabel("Bot name").fill("Persistent counter");
-      await page.getByRole("button", { name: "Meet your bot" }).click();
+      await page.getByLabel("Describe your bot").fill("draft only");
+      await page.getByRole("button", { name: "Send message" }).click();
+      await expect(
+        page.getByText("Draft saved. Your changes are unpublished."),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       const send = page.getByRole("button", { name: "Send test message" });
       await send.click();
       await expect(page.getByText(/You are mention #1\./)).toBeVisible();
@@ -45,6 +50,7 @@ test(
         .locator("nav button")
         .filter({ hasText: "Persistent counter" })
         .click();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       await send.click();
       await expect(page.getByText(/You are mention #3\./)).toBeVisible();
       await page

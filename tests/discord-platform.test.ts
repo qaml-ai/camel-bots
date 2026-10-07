@@ -831,6 +831,7 @@ test(
         .locator("nav button")
         .filter({ hasText: project.name })
         .click();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       await page.getByRole("button", { name: "Discord setup" }).click();
       await page
         .getByRole("button", { name: "Connect my Discord application" })
@@ -887,6 +888,7 @@ test(
         .locator("nav button")
         .filter({ hasText: project.name })
         .click();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       await page.getByRole("button", { name: "Discord setup" }).click();
       await expect(
         page.getByRole("button", { name: "Selected for this project" }),

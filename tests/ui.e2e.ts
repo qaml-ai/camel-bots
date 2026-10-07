@@ -1,3 +1,4 @@
+import "./conversation-ui.e2e.ts";
 import "./playground-ui.e2e.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -13,7 +14,7 @@ import { approval } from "./helpers/launch.ts";
 import { Store } from "../server/store.ts";
 import { LocalSourceRuntime } from "../server/source-local.ts";
 import { LocalObjectStore } from "../server/file-pipeline/store.mjs";
-import { discordProvider } from "../server/auth-discord.ts";
+import { discordProvider, discordOwner } from "../server/auth-discord.ts";
 import { discordEnrollmentProvider } from "../server/discord-enrollment.ts";
 test(
   "real browser: confirmed deletion removes an active bot, blocks an in-flight build, and cannot return on reload/back",
@@ -52,7 +53,11 @@ test(
       await page.goto(origin);
       await page.getByRole("button", { name: "Open workspace" }).click();
       await page.getByLabel("Bot name").fill("Keep my data");
-      await page.getByRole("button", { name: "Meet your bot" }).click();
+      await page.getByLabel("Describe your bot").fill("draft only");
+      await page.getByRole("button", { name: "Send message" }).click();
+      await expect(
+        page.getByText("Draft saved. Your changes are unpublished."),
+      ).toBeVisible();
       const bot = app.store.list("local-owner")[0];
       bot.deployment = {
         version: bot.id,
@@ -76,6 +81,7 @@ test(
         .getByRole("button", { name: "Send message", exact: true })
         .click();
       await entered;
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       await page
         .getByRole("button", { name: "Delete bot", exact: true })
         .click();
@@ -155,9 +161,15 @@ test(
       await page.goto(origin);
       await page.getByRole("button", { name: "Open workspace" }).click();
       await page.getByLabel("Bot name").fill("Synthetic UI");
-      await page.getByRole("button", { name: "Meet your bot" }).click();
+      await page.getByLabel("Describe your bot").fill("draft only");
+      await page.getByRole("button", { name: "Send message" }).click();
+      await expect(
+        page.getByText("Draft saved. Your changes are unpublished."),
+      ).toBeVisible();
       await expect(page.getByText("Fixture builder")).toBeVisible();
       await expect(page.getByText("simulated hosting")).toBeVisible();
+      codingRequests = 0;
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       await page.getByRole("button", { name: "Source", exact: true }).click();
       await page.getByRole("button", { name: "Use source workspace" }).click();
       await expect(
@@ -172,6 +184,7 @@ test(
       await expect(
         page.getByRole("button", { name: "Save source" }),
       ).toBeDisabled();
+      await page.getByRole("button", { name: "Close details" }).click();
       await page.getByLabel("Describe your bot").fill("deploy");
       await page.getByRole("button", { name: "Send message" }).click();
       await expect(
@@ -179,6 +192,7 @@ test(
       ).toBeVisible();
       assert.equal(instance.store.list("local-owner")[0].versions.length, 0);
       assert.equal(codingRequests, 0);
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       await page
         .getByRole("button", { name: "Playground", exact: true })
         .click();
@@ -193,25 +207,45 @@ test(
         page.getByText("Keeps state across process restarts"),
       ).toBeVisible();
       await expect(page.locator(".checks .fail")).toHaveCount(0);
+      await page.getByRole("button", { name: "Close details" }).click();
       await page.getByLabel("Describe your bot").fill("deploy please");
       await page.getByRole("button", { name: "Send message" }).click();
+      await expect(
+        page.getByText(
+          "Simulated release ready. Nothing was deployed to Discord.",
+        ),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
+      await page.getByRole("button", { name: "Releases", exact: true }).click();
       await expect(page.getByText("Version 1", { exact: true })).toBeVisible();
-      await expect(page.locator(".hosting-card strong")).toHaveText("Running");
+      await expect(page.locator(".hosting-card strong")).toHaveText(
+        "Simulated",
+      );
       assert.equal(
         codingRequests,
         0,
         "deploy uses Publish rather than a paid coding request",
       );
+      await page.getByRole("button", { name: "Close details" }).click();
       await page
         .getByLabel("Describe your bot")
         .fill(
           'Make the reply "Agent built {author}! Hello #{count}." and put it live',
         );
       await page
-        .getByRole("button", { name: "Build & deploy", exact: true })
+        .getByRole("button", { name: "Send message", exact: true })
         .click();
+      await expect(
+        page.getByText(
+          "Simulated release ready. Nothing was deployed to Discord.",
+        ),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
+      await page.getByRole("button", { name: "Releases", exact: true }).click();
       await expect(page.getByText("Version 2", { exact: true })).toBeVisible();
-      await expect(page.locator(".hosting-card strong")).toHaveText("Running");
+      await expect(page.locator(".hosting-card strong")).toHaveText(
+        "Simulated",
+      );
       assert.equal(
         codingRequests,
         1,
@@ -231,12 +265,15 @@ test(
         .first()
         .click();
       await page.getByRole("button", { name: "Keep data & redeploy" }).click();
-      await expect(page.locator(".hosting-card strong")).toHaveText("Running");
+      await expect(page.locator(".hosting-card strong")).toHaveText(
+        "Simulated",
+      );
       await page.reload();
       await page
         .locator("nav button")
         .filter({ hasText: "Synthetic UI" })
         .click();
+      await page.getByRole("button", { name: "Details", exact: true }).click();
       await page.getByRole("button", { name: "Source", exact: true }).click();
       assert.match(
         await page.getByLabel("Source code").inputValue(),
@@ -445,26 +482,81 @@ test(
           );
         });
       await page.getByLabel("Bot name").fill("Public enrollment UI");
-      await page.getByRole("button", { name: "Meet your bot" }).click();
-      await page.getByRole("button", { name: "Discord setup" }).click();
+      await page
+        .getByLabel("Describe your bot")
+        .fill("A friendly mention counter");
+      await page.getByRole("button", { name: "Send message" }).click();
       await page
         .getByLabel("Discord server", { exact: true })
         .selectOption(guild);
       await page
         .getByLabel("Discord channel", { exact: true })
         .selectOption(channel);
+      let resumed = 0;
+      let originalOperation = "";
+      await page.route("**/api/bots/*/chat", async (route) => {
+        resumed++;
+        const intent = route.request().postDataJSON();
+        assert.equal(intent.text, "A friendly mention counter");
+        assert.equal(intent.allowDeployment, true);
+        assert.equal(
+          route.request().headers()["idempotency-key"],
+          originalOperation,
+        );
+        assert.equal(
+          await page.evaluate(() =>
+            sessionStorage.getItem("camel-bots-setup-draft"),
+          ),
+          null,
+        );
+        await route.fulfill({
+          status: 503,
+          json: { error: "Synthetic resume verified; no paid model called" },
+        });
+      });
+      page.on("console", (message) => {
+        if (!message.text().startsWith("test-handoff:")) return;
+        const capture = JSON.parse(
+          message.text().slice("test-handoff:".length),
+        );
+        originalOperation = capture.operationId;
+        assert.equal(capture.owner, discordOwner(user));
+      });
+      await page.evaluate(() => {
+        const save = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key === "camel-bots-setup-draft") {
+            const draft = JSON.parse(value);
+            console.log(
+              "test-handoff:" +
+                JSON.stringify({
+                  operationId: draft.operationId,
+                  owner: draft.owner,
+                }),
+            );
+          }
+          save.call(this, key, value);
+        };
+      });
       await page
         .getByRole("button", { name: "Connect Discord server" })
         .click();
-      await expect(page.getByRole("status")).toContainText(
-        "Connected to your Discord channel",
+      await expect(page.getByRole("alert")).toContainText(
+        "Synthetic resume verified",
       );
+      assert.equal(resumed, 1);
+      await page.reload();
+      await expect(
+        page.getByRole("heading", { name: "Public enrollment UI", level: 2 }),
+      ).toBeVisible();
+      assert.equal(resumed, 1);
       const bot = instance.store.list(allowance.owner)[0];
       assert.equal(bot.connector.channelId, channel);
       assert.equal(bot.connector.kind, "managed");
       assert(!JSON.stringify(bot).includes("synthetic-ui-access"));
       assert.deepEqual(errors, []);
     } finally {
+      await page.unrouteAll({ behavior: "wait" });
       await browser.close();
       await instance.app.close();
       scratch.close();
@@ -554,6 +646,7 @@ test(
         ),
         true,
       );
+      await page.locator('summary[aria-label="Workspace options"]').click();
       await page
         .getByRole("button", { name: "Agent access", exact: true })
         .click();
@@ -613,6 +706,8 @@ test(
         page.getByRole("button", { name: "Copy access token" }),
       ).toHaveCount(0);
       await page.getByRole("button", { name: "Close agent access" }).click();
+      if (!(await page.getByRole("button", { name: "Sign out" }).isVisible()))
+        await page.locator('summary[aria-label="Workspace options"]').click();
       await page.getByRole("button", { name: "Sign out" }).click();
       await page.waitForFunction(
         () => (window as any).builderToolFixture.tools.size === 0,
@@ -632,6 +727,7 @@ test(
       const ordinary = await browser.newPage();
       await ordinary.goto(origin);
       await ordinary.getByRole("button", { name: "Open workspace" }).click();
+      await ordinary.locator('summary[aria-label="Workspace options"]').click();
       await expect(
         ordinary.getByRole("button", { name: "Agent access", exact: true }),
       ).toBeVisible();
@@ -706,6 +802,8 @@ test(
           }),
         )
         .toBe("[]");
+      if (!(await page.getByRole("button", { name: "Sign out" }).isVisible()))
+        await page.locator('summary[aria-label="Workspace options"]').click();
       await page.getByRole("button", { name: "Sign out" }).click();
       await page.waitForFunction(
         async () =>
