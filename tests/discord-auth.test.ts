@@ -149,7 +149,10 @@ test("signin diagnostics distinguish safe failure stages and persisted challenge
       scope: "identify email",
     });
     await finish(await start());
-    assert.equal(events.at(-1)?.category, "token-schema");
+    assert.equal(
+      events.at(-1)?.category,
+      "token-schema:scope:present:string:invalid_value",
+    );
     const serialized = JSON.stringify(events);
     for (const value of [
       secret,
@@ -177,6 +180,96 @@ test("signin diagnostics distinguish safe failure stages and persisted challenge
     await instance.app.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+test("token schema diagnostics expose only fixed field/presence/type/issue categories while retaining exact validation", async () => {
+  const valid = {
+    access_token: token,
+    token_type: "Bearer",
+    expires_in: 3600,
+    scope: "identify",
+  };
+  const challenge = newChallenge();
+  const callback = new URL(
+    origin + "/api/auth/callback?code=synthetic-code&state=" + challenge.state,
+  );
+  const cases = [
+    [
+      { ...valid, scope: "identify guilds" },
+      "scope:present:string:invalid_value",
+    ],
+    [{ ...valid, scope: null }, "scope:present:null:invalid_value"],
+    [{ ...valid, scope: 1 }, "scope:present:number:invalid_value"],
+    [
+      { ...valid, token_type: "bearer" },
+      "token_type:present:string:invalid_value",
+    ],
+    [
+      { ...valid, token_type: "never-retain" },
+      "token_type:present:string:invalid_value",
+    ],
+    [
+      { ...valid, expires_in: "3600" },
+      "expires_in:present:string:invalid_type",
+    ],
+    [{ ...valid, expires_in: 0 }, "expires_in:present:number:too_small"],
+    [{ ...valid, access_token: "" }, "access_token:present:string:too_small"],
+    [
+      { ...valid, access_token: "never-retain\n" },
+      "access_token:present:string:invalid_format",
+    ],
+    [
+      { ...valid, access_token: {} },
+      "access_token:present:object:invalid_type",
+    ],
+  ] as const;
+  for (const [grant, detail] of cases) {
+    const f = transport();
+    f.setGrant(grant);
+    await assert.rejects(
+      f.provider.finish(callback, challenge),
+      (error: unknown) => {
+        assert(error instanceof SigninProviderFailure);
+        assert.equal(error.category, "token-schema:" + detail);
+        assert(!JSON.stringify(error).includes("never-retain"));
+        assert(!JSON.stringify(error).includes(token));
+        assert(!error.cause);
+        return true;
+      },
+    );
+    assert.equal(
+      f.calls.length,
+      1,
+      "invalid grant must never reach Current User",
+    );
+  }
+  for (const field of [
+    "access_token",
+    "token_type",
+    "expires_in",
+    "scope",
+  ] as const) {
+    const f = transport();
+    const grant: Record<string, unknown> = { ...valid };
+    delete grant[field];
+    f.setGrant(grant);
+    await assert.rejects(
+      f.provider.finish(callback, challenge),
+      (error: unknown) => {
+        assert(error instanceof SigninProviderFailure);
+        assert.equal(
+          error.category,
+          `token-schema:${field}:missing:undefined:${field === "scope" || field === "token_type" ? "invalid_value" : "invalid_type"}`,
+        );
+        return true;
+      },
+    );
+  }
+  const f = transport();
+  f.setGrant(valid); // Optional refresh_token omitted; it is not required or retained.
+  assert.equal(
+    await f.provider.finish(callback, challenge),
+    discordOwner(alice),
+  );
 });
 test("Discord uses confidential code grant and identify-only Current User, stable verified ID ownership and no OIDC/email/guild/bot scope", async () => {
   const f = transport(),

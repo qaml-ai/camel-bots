@@ -21,6 +21,44 @@ const Token = z.object({
   expires_in: z.number().int().positive(),
   scope: z.literal("identify"),
 });
+function tokenSchemaCategory(
+  input: unknown,
+  issue: z.core.$ZodIssue,
+): SigninFailureCategory {
+  const fields = ["access_token", "token_type", "expires_in", "scope"] as const;
+  const field =
+    fields.find((name) => issue.path.length === 1 && issue.path[0] === name) ||
+    "response";
+  const object =
+    input !== null && typeof input === "object" && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : undefined;
+  const present =
+    field === "response" || Boolean(object && Object.hasOwn(object, field));
+  const value = field === "response" ? input : object?.[field];
+  const type =
+    value === null
+      ? "null"
+      : Array.isArray(value)
+        ? "array"
+        : typeof value === "undefined" ||
+            typeof value === "object" ||
+            typeof value === "string" ||
+            typeof value === "number" ||
+            typeof value === "boolean"
+          ? typeof value
+          : "other";
+  const codes = [
+    "invalid_type",
+    "invalid_value",
+    "invalid_format",
+    "too_small",
+    "too_big",
+  ] as const;
+  const code = codes.find((name) => issue.code === name) || "invalid";
+  // Only fixed enums leave this function; never issue.message/input/values.
+  return `token-schema:${field}:${present ? "present" : "missing"}:${type}:${code}` as SigninFailureCategory;
+}
 const User = z.object({
   id: z.string().regex(/^\d{17,20}$/),
   bot: z.boolean().optional(),
@@ -132,7 +170,12 @@ export function discordProvider(
         category = "token-response";
         const tokenJson = await boundedJson(tokenResponse);
         category = "token-schema";
-        const grant = Token.parse(tokenJson);
+        const parsed = Token.safeParse(tokenJson);
+        if (!parsed.success) {
+          category = tokenSchemaCategory(tokenJson, parsed.error.issues[0]);
+          throw Error();
+        }
+        const grant = parsed.data;
         category = "user-request";
         const userResponse = await request(userEndpoint, {
           method: "GET",
