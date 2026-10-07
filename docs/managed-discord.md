@@ -80,3 +80,19 @@ Feature tests exercise single-use/tampered/expired proofs, ownership/CSRF, multi
 Native runtime tests execute generated fixtures only in the repository’s restricted workerd sandbox on Mac (gVisor on Linux when enabled). They require the same stable user’s persisted SQL counter to advance **1 → 2** across invocations and broker restarts, and a different user to remain at 1. Broker receipt counts and an empty legacy outbox are asserted directly. Response getters/toJSON hooks, forged channel fields and oversized payloads are rejected.
 
 The opt-in resolver, authenticated human guild authorization, root-owned registry/vault, restricted socket, service factories and app components are now wired; see [trusted service composition](discord-platform-service.md). The updated image has been validated under real Linux gVisor in an isolated checkout; evidence is recorded in the external validation bundle. Public services remain stopped and fenced. Reviewed configuration/key deployment, live consent/install/command effects and public activation still require explicit authorization. No new live permissions or credentials were inferred.
+
+Server and channel selection uses named pickers rather than channel URLs. Load
+Discord servers with the existing `identify guilds` OAuth flow; only owned
+servers or servers with Manage Server/Administrator permission appear. The web
+keeps names and IDs in memory for at most five minutes, scoped to the original
+session and project, and discards the OAuth grant. Restart, logout or expiry
+requires authorization again. Directory listing grants no hosting or routing.
+
+The trusted runner lists text channels through the selected bot's current
+transport, including only channels with View Channel and Send Messages. It
+rechecks identity generation and deletion fences after asynchronous reads.
+Hosting enrollment uses the platform identity before a project has a hosting
+slot. A server without the platform bot offers an explicit installation flow
+with the existing 3072 permissions; the user completes Discord consent. It
+allocates no hosting slot until a real channel is selected and connected.
+Existing enrollment, fresh binding proofs and deployment checks still apply.

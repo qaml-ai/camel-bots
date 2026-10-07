@@ -815,6 +815,17 @@ test(
         genericBodies.push(request.postData() ?? "");
     });
     try {
+      await page.route("**/api/bots/*/discord-directory**", async (route) => {
+        await route.fulfill({
+          json: new URL(route.request().url()).pathname.endsWith("/channels")
+            ? { channels: [{ id: channelId, name: "general" }] }
+            : {
+                servers: [{ id: guildId, name: "Test server" }],
+                authorizationRequired: false,
+                expiresAt: Date.now() + 300000,
+              },
+        });
+      });
       await page.goto(browserOrigin + "/integration");
       await page
         .locator("nav button")
@@ -848,8 +859,11 @@ test(
         page.getByRole("button", { name: "Selected for this project" }),
       ).toBeDisabled();
       await page
-        .getByLabel("Discord channel links")
-        .fill(`https://discord.com/channels/${guildId}/${channelId}`);
+        .getByLabel("Discord server", { exact: true })
+        .selectOption(guildId);
+      await page
+        .getByLabel("Discord channels", { exact: true })
+        .selectOption(channelId);
       await page
         .getByRole("button", { name: "Authorize server and channels" })
         .click();

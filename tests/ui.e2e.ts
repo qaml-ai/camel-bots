@@ -317,6 +317,18 @@ test(
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin === a.host.publicOrigin) {
+        if (url.pathname.includes("/discord-directory")) {
+          await route.fulfill({
+            json: url.pathname.endsWith("/channels")
+              ? { channels: [{ id: channel, name: "general" }] }
+              : {
+                  servers: [{ id: guild, name: "Test server" }],
+                  authorizationRequired: false,
+                  expiresAt: Date.now() + 300000,
+                },
+          });
+          return;
+        }
         const response = await route.fetch({
           url: address + url.pathname + url.search,
           headers: await route.request().allHeaders(),
@@ -401,8 +413,11 @@ test(
       await page.getByRole("button", { name: "Meet your bot" }).click();
       await page.getByRole("button", { name: "Discord setup" }).click();
       await page
-        .getByLabel("Discord channel link")
-        .fill(`https://discord.com/channels/${guild}/${channel}`);
+        .getByLabel("Discord server", { exact: true })
+        .selectOption(guild);
+      await page
+        .getByLabel("Discord channel", { exact: true })
+        .selectOption(channel);
       await page
         .getByRole("button", { name: "Connect Discord server" })
         .click();

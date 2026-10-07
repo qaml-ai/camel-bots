@@ -181,6 +181,26 @@ export function trustedDiscordClients() {
         },
       },
     });
+    Object.defineProperty(client.guilds, "fetch", {
+      value: async (id: string) => {
+        const values = [...channels.values()].filter(
+          (channel) => channel.guildId === id,
+        );
+        if (!values.length) throw Error("Unknown synthetic server");
+        return {
+          ...values[0].guild,
+          channels: {
+            fetch: async () =>
+              new Map(
+                values.map((value, index) => [
+                  value.id,
+                  { ...value, name: index ? "testing" : "general" },
+                ]),
+              ),
+          },
+        };
+      },
+    });
     for (const [id, value] of channels)
       client.channels.cache.set(id, value as never);
     Object.defineProperty(client.channels, "fetch", {

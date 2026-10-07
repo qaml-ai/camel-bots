@@ -1,3 +1,7 @@
+import {
+  DiscordChannelPicker,
+  type DiscordChannelChoice,
+} from "./DiscordChannelPicker.tsx";
 import { useState } from "react";
 import "./ManagedBindings.css";
 
@@ -22,13 +26,17 @@ export function ManagedBindings({
   onAuthorize,
   onDisconnect,
   disabled = false,
+  projectId,
+  csrf,
 }: {
+  projectId: string;
+  csrf: string;
   bindings: ManagedBindingView[];
   onAuthorize: (selection: Selection) => Promise<void>;
   onDisconnect: (bindingId: string) => Promise<void>;
   disabled?: boolean;
 }) {
-  const [links, setLinks] = useState(""),
+  const [choice, setChoice] = useState<DiscordChannelChoice | null>(null),
     [defaultMessages, setDefault] = useState(true),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -36,38 +44,12 @@ export function ManagedBindings({
     setError("");
     setBusy(true);
     try {
-      const rows = links
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((link) => {
-          const url = new URL(link),
-            m = url.pathname.match(/^\/channels\/(\d{17,20})\/(\d{17,20})\/?$/);
-          if (
-            url.origin !== "https://discord.com" ||
-            url.username ||
-            url.password ||
-            url.search ||
-            url.hash ||
-            !m
-          )
-            throw Error("Use Discord server channel links.");
-          return { guildId: m[1], channelId: m[2] };
-        });
-      if (
-        !rows.length ||
-        rows.length > 16 ||
-        rows.some((r) => r.guildId !== rows[0].guildId) ||
-        new Set(rows.map((r) => r.channelId)).size !== rows.length
-      )
-        throw Error(
-          "Choose up to 16 different channels in one server per connection.",
-        );
+      if (!choice) throw Error("Choose a server and channels.");
       await onAuthorize({
-        guildId: rows[0].guildId,
-        channelIds: rows.map((r) => r.channelId),
+        guildId: choice.guildId,
+        channelIds: choice.channelIds,
         defaultMessages,
       });
-      setLinks("");
     } catch (e) {
       setError(
         e instanceof Error && /^Use |^Choose /.test(e.message)
@@ -88,16 +70,13 @@ export function ManagedBindings({
         Connect up to four servers. Each connection verifies your server access
         and the bot’s channel permissions.
       </p>
-      <label>
-        Channel links{" "}
-        <textarea
-          aria-label="Discord channel links"
-          value={links}
-          onChange={(e) => setLinks(e.target.value)}
-          disabled={disabled || busy}
-          placeholder="https://discord.com/channels/server/channel"
-        />
-      </label>
+      <DiscordChannelPicker
+        projectId={projectId}
+        csrf={csrf}
+        multiple
+        disabled={disabled || busy}
+        onChange={setChoice}
+      />
       <label>
         <input
           type="checkbox"
@@ -116,6 +95,7 @@ export function ManagedBindings({
         disabled={
           disabled ||
           busy ||
+          !choice ||
           bindings.filter(
             (b) =>
               b.state === "active" &&

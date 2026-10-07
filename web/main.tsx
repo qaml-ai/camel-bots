@@ -1,3 +1,7 @@
+import {
+  DiscordChannelPicker,
+  type DiscordChannelChoice,
+} from "./DiscordChannelPicker.tsx";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type { Bot } from "../server/domain";
@@ -38,7 +42,9 @@ function App() {
     [code, setCode] = useState(""),
     [logs, setLogs] = useState<any[]>([]),
     [setup, setSetup] = useState(false),
-    [channelUrl, setChannelUrl] = useState(""),
+    [channelChoice, setChannelChoice] = useState<
+      (DiscordChannelChoice & { projectId: string }) | null
+    >(null),
     [name, setName] = useState("Mochi"),
     [rollback, setRollback] = useState<string | null>(null),
     [deleteTarget, setDeleteTarget] = useState<{
@@ -536,22 +542,33 @@ function App() {
                           </p>
                         )}
                         {!bot.connector.secretReady && (
-                          <label>
-                            Discord channel link
-                            <input
-                              value={channelUrl}
-                              placeholder="https://discord.com/channels/…/…"
-                              onChange={(e) => setChannelUrl(e.target.value)}
-                            />
-                          </label>
+                          <DiscordChannelPicker
+                            key={bot.id}
+                            projectId={bot.id}
+                            csrf={session.csrf}
+                            managed
+                            disabled={!!busy}
+                            onChange={(choice) =>
+                              setChannelChoice(
+                                choice
+                                  ? { ...choice, projectId: bot.id }
+                                  : null,
+                              )
+                            }
+                          />
                         )}
                         {!bot.connector.secretReady && (
                           <button
-                            disabled={!!busy || !channelUrl.trim()}
+                            disabled={
+                              !!busy ||
+                              !channelChoice ||
+                              channelChoice.projectId !== bot.id
+                            }
                             onClick={() =>
                               void run("Connecting Discord", async () => {
                                 const result = await action("connect-discord", {
-                                  channelUrl,
+                                  guildId: channelChoice!.guildId,
+                                  channelId: channelChoice!.channelIds[0],
                                 });
                                 window.location.assign(result.url);
                               })

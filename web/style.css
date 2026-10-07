@@ -969,3 +969,22 @@ h1 em {
     font-size: 11px;
   }
 }
+
+.discord-picker {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.discord-picker select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.7rem;
+  color: inherit;
+  background: var(--paper, #fff);
+  border: 1px solid #ccc;
+  border-radius: 0.5rem;
+}
+.discord-picker select[multiple] {
+  min-height: 7rem;
+}

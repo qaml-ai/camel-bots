@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Client } from "discord.js";
 import { Broker } from "./broker.ts";
@@ -11,6 +12,7 @@ import {
 import {
   DiscordIdentityRuntime,
   readDiscordChannelPermissions,
+  readDiscordDirectory,
   type DiscordIdentityRuntimeOptions,
   type RuntimeLease,
 } from "./discord-identity-runtime.ts";
@@ -635,6 +637,75 @@ export class DiscordPlatformRuntime {
       }
     }
   }
+  private async directory(scope: ProjectScope, input: unknown) {
+    const body = z
+      .object({
+        guildId: Snowflake,
+        expiresAt: z.number().int().positive(),
+        managed: z.boolean().default(false),
+      })
+      .strict()
+      .parse(input);
+    // Trusted web supplies a verified owner/session guild attestation. Discovery
+    // is read-only and may precede hosting enrollment; it cannot admit a tenant.
+    const selected = body.managed ? undefined : this.selected(scope);
+    const scopeHash = createHash("sha256")
+      .update(JSON.stringify([scope.ownerId, scope.projectId]))
+      .digest("hex");
+    const guard = () => {
+      if (
+        this.closed ||
+        (!body.managed &&
+          JSON.stringify(this.selected(scope)) !== JSON.stringify(selected)) ||
+        this.broker.db
+          .prepare("SELECT 1 FROM bot_tombstones WHERE scope=?")
+          .get(scopeHash) ||
+        body.expiresAt <= this.now() ||
+        body.expiresAt > this.now() + 300000 ||
+        this.broker.db
+          .prepare(
+            "SELECT 1 FROM discord_runtime_project_fences WHERE owner=? AND project=?",
+          )
+          .get(scope.ownerId, scope.projectId)
+      )
+        throw Error("Discovery authority expired");
+    };
+    guard();
+    if (selected?.kind === "byob") {
+      const identity = this.projectIdentity(scope);
+      const result = await this.runtime.directory(
+        identity.identityId,
+        identity.credentialGeneration,
+        body.guildId,
+      );
+      guard();
+      if (
+        JSON.stringify(this.projectIdentity(scope)) !== JSON.stringify(identity)
+      )
+        throw Error("Discovery identity changed");
+      return result;
+    }
+    if (!this.managedReady() || !this.managedLease || !this.options.managed)
+      throw Error("Managed transport unavailable");
+    const result = await this.bounded(
+      readDiscordDirectory(
+        this.options.managed.client,
+        this.managedLease,
+        body.guildId,
+        () => {
+          try {
+            guard();
+            return this.managedReady();
+          } catch {
+            return false;
+          }
+        },
+      ),
+    );
+    guard();
+    if (!this.managedReady()) throw Error("Discovery transport changed");
+    return result;
+  }
   async call(input: DiscordPlatformRpcRequest): Promise<unknown> {
     let privateInput: { token?: string } | undefined;
     let expensive = false;
@@ -643,9 +714,10 @@ export class DiscordPlatformRuntime {
       const scope = ProjectScope.parse(input.scope),
         payload = input.payload;
       if (input.method === "project.fence") return this.projectFence(scope);
-      this.assertActive(scope);
+      if (input.method !== "directory.channels") this.assertActive(scope);
       if (
         [
+          "directory.channels",
           "identity.connect",
           "identity.rotate",
           "identity.readiness",
@@ -661,6 +733,8 @@ export class DiscordPlatformRuntime {
       const identityId = () =>
         z.object({ identityId: Uuid }).strict().parse(payload).identityId;
       switch (input.method) {
+        case "directory.channels":
+          return await this.directory(scope, payload);
         case "identity.list":
           return { identities: this.byob ? this.byob.list(scope) : [] };
         case "identity.connect": {

@@ -11,6 +11,7 @@ export const DiscordPlatformRpcRequest = z
   .object({
     method: z.enum([
       "features",
+      "directory.channels",
       "identity.list",
       "identity.connect",
       "identity.rotate",

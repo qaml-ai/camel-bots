@@ -133,6 +133,8 @@ export function DiscordConnections({
       )}
       {features.bindings && (
         <ManagedBindings
+          projectId={projectId}
+          csrf={csrf}
           bindings={bindings}
           disabled={busy || !selection?.identity}
           onAuthorize={async (channels) => {

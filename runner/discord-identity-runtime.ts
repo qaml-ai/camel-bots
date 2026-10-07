@@ -69,6 +69,51 @@ export async function readDiscordChannelPermissions(
   return permissions.bitfield.toString();
 }
 
+export async function readDiscordDirectory(
+  client: Client,
+  lease: RuntimeLease,
+  guildId: string,
+  available: () => boolean,
+) {
+  const live = () =>
+    available() &&
+    client.isReady() &&
+    client.application?.id === lease.applicationId &&
+    client.user?.id === lease.botUserId;
+  if (!live()) throw Error("Discord transport unavailable");
+  const guild = await client.guilds.fetch(guildId);
+  if (!live() || guild.id !== guildId) throw Error("Discord server differs");
+  const member = await guild.members.fetchMe({ force: true });
+  if (!live() || member.id !== lease.botUserId)
+    throw Error("Discord member differs");
+  const channels = await guild.channels.fetch();
+  if (!live() || channels.size > 500)
+    throw Error("Discord channel listing unavailable");
+  const result = [];
+  for (const channel of channels.values()) {
+    if (
+      !channel ||
+      channel.type !== ChannelType.GuildText ||
+      channel.guildId !== guildId
+    )
+      continue;
+    const permissions = channel.permissionsFor(member);
+    if (!permissions || (permissions.bitfield & 3072n) !== 3072n) continue;
+    if (
+      !/^\d{17,20}$/.test(channel.id) ||
+      !channel.name ||
+      channel.name.length > 100
+    )
+      throw Error("Discord channel listing invalid");
+    result.push({ id: channel.id, name: channel.name });
+  }
+  if (!live() || Buffer.byteLength(JSON.stringify(result)) > 24000)
+    throw Error("Discord channel listing limit");
+  return result.sort(
+    (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+  );
+}
+
 // Construct only in the trusted credential-consuming runner. An application
 // process may inject IdentityRuntime over an approved bridge, but must never
 // instantiate this Client factory or receive a Gateway credential itself.
@@ -378,6 +423,21 @@ export class DiscordIdentityRuntime implements IdentityRuntime {
     } catch {
       throw Error("Discord permissions unavailable");
     }
+  }
+  async directory(
+    identityId: string,
+    credentialGeneration: number,
+    guildId: string,
+  ) {
+    const connection = this.connections.get(identityId);
+    if (!connection || !this.ready(identityId, credentialGeneration))
+      throw Error("Discord transport unavailable");
+    return this.bounded(
+      readDiscordDirectory(connection.client, connection.lease, guildId, () =>
+        this.live(connection),
+      ),
+      connection.cancellation.signal,
+    );
   }
   async registerCommands(
     scope: ProjectScope,

@@ -22,6 +22,8 @@ function Fixture() {
   ]);
   return (
     <ManagedBindings
+      projectId="00000000-0000-4000-8000-000000000001"
+      csrf="fixture-csrf"
       bindings={bindings}
       onAuthorize={async (selection) => {
         requests.push(selection);

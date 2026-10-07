@@ -5,7 +5,7 @@ import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
 
 test(
-  "managed connections UI validates links and sends only selection data; disconnect affects one binding",
+  "managed connections UI uses scoped pickers and sends only selection data; disconnect affects one binding",
   { skip: process.platform !== "darwin" && !process.env.RUN_BROWSER_TESTS },
   async () => {
     const vite = await createServer({
@@ -43,33 +43,49 @@ test(
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
       page.setDefaultTimeout(5000);
+      await page.route("**/api/bots/*/discord-directory**", async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        const result = path.endsWith("/channels")
+          ? {
+              channels: [
+                { id: "1556799758314635327", name: "general" },
+                { id: "1556799758314635328", name: "testing" },
+              ],
+            }
+          : {
+              servers: [
+                { id: "1556799757756661770", name: "Camel Bots Test" },
+                { id: "1556799757756661771", name: "Other server" },
+              ],
+              expiresAt: Date.now() + 300000,
+              authorizationRequired: false,
+            };
+        await route.fulfill({ json: result });
+      });
       await page.goto(`http://127.0.0.1:${address.port}/managed-fixture`);
-      await page
-        .getByLabel("Discord channel links")
-        .waitFor()
-        .catch(async () => {
-          throw Error(
-            "Fixture errors: " +
-              errors.join(" | ") +
-              " Body: " +
-              (await page.locator("body").innerText()),
-          );
-        });
-      const links = page.getByLabel("Discord channel links");
-      await links.fill(
-        "https://discord.com/channels/1556799757756661770/1556799758314635327\nhttps://discord.com/channels/1556799757756661771/1556799758314635328",
+      const server = page.getByLabel("Discord server", { exact: true }),
+        channels = page.getByLabel("Discord channels", { exact: true });
+      await server.selectOption("1556799757756661770");
+      await channels.selectOption([
+        "1556799758314635327",
+        "1556799758314635328",
+      ]);
+      // Switching servers immediately clears the old channels/selection.
+      await server.selectOption("1556799757756661771");
+      assert.equal(
+        await page
+          .getByRole("button", { name: "Authorize server and channels" })
+          .isDisabled(),
+        true,
       );
-      await page
-        .getByRole("button", { name: "Authorize server and channels" })
-        .click();
-      await page.getByRole("alert").waitFor();
-      assert.match(await page.getByRole("alert").innerText(), /one server/);
+      await server.selectOption("1556799757756661770");
+      await channels.selectOption([
+        "1556799758314635327",
+        "1556799758314635328",
+      ]);
       assert.deepEqual(
         await page.evaluate(() => (window as any).managedRequests),
         [],
-      );
-      await links.fill(
-        "https://discord.com/channels/1556799757756661770/1556799758314635327\nhttps://discord.com/channels/1556799757756661770/1556799758314635328",
       );
       await page.getByRole("checkbox").uncheck();
       await page

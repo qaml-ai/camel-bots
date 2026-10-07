@@ -595,7 +595,8 @@ test("authenticated enrollment binds the session, owner, bot, CSRF and channel; 
       url: path,
       headers,
       payload: {
-        channelUrl: `https://discord.com/channels/${guild}/${channel}`,
+        guildId: guild,
+        channelId: channel,
       },
     });
   try {

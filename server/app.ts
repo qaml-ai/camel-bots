@@ -1,3 +1,4 @@
+import { registerDiscordDirectory } from "./discord-directory.ts";
 import { allowanceExpired } from "../scripts/host-config.ts";
 import Fastify from "fastify";
 import statics from "@fastify/static";
@@ -289,6 +290,20 @@ export async function createApp(
     return s;
   };
   discordPlatform.register(app, { origin, fixture, authorize: session });
+  const discordDirectory =
+    options.discordRemote?.endpoint && guildAuthorizationProvider
+      ? registerDiscordDirectory(app, {
+          store,
+          origin,
+          provider: guildAuthorizationProvider,
+          enrollmentProvider,
+          endpoint: options.discordRemote.endpoint,
+          authorize: (req, mutation) => ({
+            owner: session(req, mutation).owner,
+            sessionId: cookieValue(req, sessionCookie) || "",
+          }),
+        })
+      : undefined;
   app.addHook("onReady", async () => {
     await reconcileDeleted();
   });
@@ -398,6 +413,15 @@ export async function createApp(
       )
         throw Error();
       const saved = JSON.parse(challenge.json);
+      if (
+        saved.purpose === "discord-directory" ||
+        saved.purpose === "discord-directory-install"
+      ) {
+        if (!discordDirectory) throw Error();
+        return reply.redirect(
+          "/?connected=" + (await discordDirectory.finish(req, saved)),
+        );
+      }
       if (saved.purpose === "discord-guild") {
         if (
           !discordRemote ||
@@ -654,11 +678,15 @@ export async function createApp(
       throw Error("Self-service Discord connection is unavailable");
     currentLaunchApproval(launch);
     const bot = store.get(idSchema.parse((req.params as any).id), s.owner);
-    const { channelUrl } = z
-        .object({ channelUrl: z.string().min(1).max(500) })
-        .strict()
-        .parse(req.body),
-      selection = channelSelection(channelUrl);
+    // Keep the former API shape for existing clients; the UI submits picker IDs.
+    const input = z
+      .union([
+        ChannelSelection,
+        z.object({ channelUrl: z.string().min(1).max(500) }).strict(),
+      ])
+      .parse(req.body);
+    const selection =
+      "channelUrl" in input ? channelSelection(input.channelUrl) : input;
     store.reservePublicOperation(s.owner);
     store.db
       .prepare("DELETE FROM auth_challenges WHERE expires<?")
