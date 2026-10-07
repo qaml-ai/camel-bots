@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import type { EventCapabilityView } from "../server/discord-event-support.ts";
+import { useEffect, useRef, useState } from "react";
 import { ByobIdentity } from "./ByobIdentity.tsx";
 import {
   ManagedBindings,
@@ -29,12 +30,14 @@ export function DiscordConnections({
 }) {
   const [selection, setSelection] = useState<Selection | null>(null),
     [bindings, setBindings] = useState<ManagedBindingView[]>([]),
+    [capabilities, setCapabilities] = useState<EventCapabilityView>(),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [commandPlan, setCommandPlan] = useState<{
       bindingId: string;
       digest: string;
       root: string;
+      topLevel?: boolean;
       manifest: { commands: { name: string; description: string }[] };
     } | null>(null);
   async function request<T>(suffix: string, body?: unknown): Promise<T> {
@@ -52,29 +55,49 @@ export function DiscordConnections({
       throw Error("Discord connections unavailable. Refresh and retry.");
     return response.json();
   }
+  const currentContext = useRef({ projectId, csrf });
+  currentContext.current = { projectId, csrf };
   async function refresh() {
-    setSelection(await request<Selection>("discord-identity"));
-    if (features.bindings)
-      setBindings(
-        (await request<{ bindings: ManagedBindingView[] }>("discord-bindings"))
-          .bindings,
-      );
+    const [selected, connected] = await Promise.all([
+      request<Selection>("discord-identity"),
+      features.bindings
+        ? request<{
+            bindings: ManagedBindingView[];
+            capabilities?: EventCapabilityView;
+          }>("discord-bindings")
+        : Promise.resolve({ bindings: [], capabilities: undefined }),
+    ]);
+    if (
+      currentContext.current.projectId !== projectId ||
+      currentContext.current.csrf !== csrf
+    )
+      return;
+    setSelection(selected);
+    setBindings(connected.bindings);
+    setCapabilities(connected.capabilities);
+    setCommandPlan(null);
   }
   useEffect(() => {
     let active = true;
     setSelection(null);
     setBindings([]);
+    setCapabilities(undefined);
+    setCommandPlan(null);
     setError("");
     void Promise.all([
       request<Selection>("discord-identity"),
       features.bindings
-        ? request<{ bindings: ManagedBindingView[] }>("discord-bindings")
-        : Promise.resolve({ bindings: [] }),
+        ? request<{
+            bindings: ManagedBindingView[];
+            capabilities?: EventCapabilityView;
+          }>("discord-bindings")
+        : Promise.resolve({ bindings: [], capabilities: undefined }),
     ])
       .then(([selected, connected]) => {
         if (active) {
           setSelection(selected);
           setBindings(connected.bindings);
+          setCapabilities(connected.capabilities);
         }
       })
       .catch(() => {
@@ -85,6 +108,8 @@ export function DiscordConnections({
     };
   }, [projectId, csrf, features.bindings]);
   async function select(identityId: string) {
+    setCapabilities(undefined);
+    setCommandPlan(null);
     setBusy(true);
     setError("");
     try {
@@ -133,6 +158,14 @@ export function DiscordConnections({
       )}
       {features.bindings && (
         <ManagedBindings
+          key={[
+            projectId,
+            selection?.selectedIdentityId ?? "none",
+            selection?.identity?.credentialGeneration ?? 0,
+            selection?.identity?.status ?? "pending",
+          ].join(":")}
+          identityKind={selection?.identity?.kind ?? "managed"}
+          capabilities={capabilities}
           projectId={projectId}
           csrf={csrf}
           bindings={bindings}
@@ -195,9 +228,13 @@ export function DiscordConnections({
           {commandPlan && (
             <div>
               <p>
-                Register /{commandPlan.root} with{" "}
+                {commandPlan.topLevel
+                  ? "Register top-level commands "
+                  : `Register /${commandPlan.root} with `}
                 {commandPlan.manifest.commands
-                  .map((command) => command.name)
+                  .map((command) =>
+                    commandPlan.topLevel ? `/${command.name}` : command.name,
+                  )
                   .join(", ")}
                 .
               </p>

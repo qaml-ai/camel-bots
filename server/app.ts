@@ -29,6 +29,10 @@ import { Builder } from "./builder.ts";
 import { HostingProvider, type Hosting } from "./hosting.ts";
 import { BotService } from "./service.ts";
 import { BuilderActions } from "./builder-actions.ts";
+import {
+  registerChatGptPlugin,
+  type ChatGptPluginOptions,
+} from "./chatgpt-mcp.ts";
 import { registerBuilderMcp } from "./builder-mcp.ts";
 import { configureSource } from "./source-config.ts";
 import type { SourceRuntime } from "./source-workspace.ts";
@@ -66,6 +70,7 @@ export async function createApp(
     hosting?: Hosting;
     sourceRuntime?: SourceRuntime;
     publicOrigin?: string;
+    chatgptPlugin?: ChatGptPluginOptions;
     identityProvider?: IdentityProvider;
     publicAccess?: boolean;
     signinDiagnostic?: (event: SigninDiagnostic) => void;
@@ -318,6 +323,18 @@ export async function createApp(
       sessionId: cookieValue(req, sessionCookie)!,
     }),
   });
+  const chatgptLinks = options.chatgptPlugin
+    ? registerChatGptPlugin(app, {
+        ...options.chatgptPlugin,
+        store,
+        actions,
+        origin,
+        authorize: (req, mutation) => ({
+          ...session(req, mutation),
+          sessionId: cookieValue(req, sessionCookie)!,
+        }),
+      })
+    : undefined;
   discordPlatform.register(app, { origin, fixture, authorize: session });
   const discordDirectory =
     options.discordRemote?.endpoint && guildAuthorizationProvider
@@ -627,6 +644,7 @@ export async function createApp(
       gatewayApplicationId: launch?.gatewayApplicationId,
       enrollment: Boolean(enrollmentProvider),
       discordFeatures: discordPlatform.features,
+      chatgptPlugin: Boolean(chatgptLinks),
       sourceWorkspace: source?.runtime.kind || "disabled",
       authMode: publicAccess ? authKind : passwordAuth ? "password" : "local",
     };
@@ -837,6 +855,17 @@ export async function createApp(
       }),
     })),
   );
+  app.post("/api/bots/:id/interrupt", async (req) => {
+    const signed = session(req, true);
+    const id = idSchema.parse((req.params as { id: string }).id);
+    z.object({}).strict().parse(req.body);
+    store.get(id, signed.owner);
+    builder.cancel(id);
+    return {
+      status: "requested",
+      message: "Stop requested; work already sent may finish.",
+    };
+  });
   app.post("/api/bots/:id/:action", async (req, reply) => {
     const s = session(req, true),
       { id, action } = req.params as { id: string; action: string };
@@ -924,6 +953,7 @@ export async function createApp(
     store,
     service,
     actions,
+    chatgptLinks,
     discordPlatform,
     reconcileDeletions: reconcileDeleted,
   };

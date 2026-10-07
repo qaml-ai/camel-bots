@@ -3,9 +3,11 @@ type Grant = { id: string; name: string; scopes: string[]; expiresAt: number };
 export function McpAccess({
   api,
   onClose,
+  chatgptPlugin = false,
 }: {
   api: (path: string, body?: unknown) => Promise<any>;
   onClose: () => void;
+  chatgptPlugin?: boolean;
 }) {
   const [grants, setGrants] = useState<Grant[]>([]),
     [name, setName] = useState("My MCP client"),
@@ -60,8 +62,17 @@ export function McpAccess({
           Endpoint: <code>{endpoint}</code>
         </p>
         <p>
-          Use an MCP client that supports a private Authorization header. OAuth
-          connection setup is not available.
+          Use an MCP client that supports a private Authorization header.
+          {chatgptPlugin ? (
+            <>
+              {" "}
+              For ChatGPT,{" "}
+              <a href="/chatgpt/connect">connect with your account</a> and
+              choose permissions on the separate consent page.
+            </>
+          ) : (
+            " ChatGPT account connection is awaiting provider setup."
+          )}
         </p>
         <label>
           Client name

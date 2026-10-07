@@ -87,7 +87,24 @@ test(
         await page.evaluate(() => (window as any).managedRequests),
         [],
       );
-      await page.getByRole("checkbox").uncheck();
+      await page
+        .getByLabel("Handle mentions without a project selector")
+        .uncheck();
+      await page.getByLabel("Bot alias", { exact: true }).fill("Bad Alias");
+      assert(
+        await page
+          .getByRole("button", { name: "Authorize server and channels" })
+          .isDisabled(),
+      );
+      await page.getByLabel("Bot alias", { exact: true }).fill("helper");
+      await page.getByLabel("Buttons", { exact: true }).check();
+      await page.getByLabel("Reactions", { exact: true }).check();
+      for (const label of [
+        "Member joins",
+        "Direct messages",
+        "Messages without mentions",
+      ])
+        assert(await page.getByLabel(label, { exact: true }).isDisabled());
       await page
         .getByRole("button", { name: "Authorize server and channels" })
         .click();
@@ -100,6 +117,14 @@ test(
           guildId: "1556799757756661770",
           channelIds: ["1556799758314635327", "1556799758314635328"],
           defaultMessages: false,
+          alias: "helper",
+          events: {
+            buttons: true,
+            memberJoins: false,
+            directMessages: false,
+            reactions: true,
+            nonMentionMessages: false,
+          },
         },
       );
       await page
@@ -112,7 +137,7 @@ test(
       );
       assert.match(
         await page.locator("body").innerText(),
-        /Buttons, modals, DMs and scheduled events are not available/,
+        /Modals and scheduled events are not available/,
       );
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,

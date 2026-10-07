@@ -30,7 +30,7 @@ Consent browser log: `/tmp/camel-bots-chatgpt-browser.log`.
 These contain synthetic test results, not production connection evidence.
 
 Reusable wiring regression: after composing the app/index integration patch, run
-`node --import tsx --test tests/chatgpt-wiring.integration.ts`. It uses the real
+`node --import tsx --test tests/chatgpt-wiring.test.ts`. It uses the real
 `createApp` login/session and CSRF path, synthetic provider responses and injected
 HTTP; it also rejects foreign-owner source, checks the 13-tool catalog and proves
 the returned `revokeOwner` hook fences a cached mutation retry. It passed against

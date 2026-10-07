@@ -1,3 +1,4 @@
+import { configuredChatGptPlugin } from "./chatgpt-config.ts";
 import { createApp } from "./app.ts";
 import {
   readDiscordPlatformApproval,
@@ -47,7 +48,13 @@ const discordRemote = discordApproval
       ),
     }
   : undefined;
-const { app, service, store } = await createApp({ discordRemote });
+const chatgptPlugin = await configuredChatGptPlugin(
+  process.env.PUBLIC_ORIGIN || "",
+);
+const { app, service, store } = await createApp({
+  discordRemote,
+  chatgptPlugin,
+});
 // Trusted, temporary operator recovery setting; never accepted from HTTP input.
 // Existing service credentials are used through their normal startup path.
 if (process.env.SOURCE_RECOVERY_PROJECT) {

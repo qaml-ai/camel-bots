@@ -1,4 +1,13 @@
 import {
+  BotAlias,
+  type EventSubscriptions,
+} from "../server/discord-capabilities.ts";
+import type { EventCapabilityView } from "../server/discord-event-support.ts";
+import {
+  DiscordEventSettings,
+  emptyEventSubscriptions,
+} from "./DiscordEventSettings.tsx";
+import {
   DiscordChannelPicker,
   type DiscordChannelChoice,
 } from "./DiscordChannelPicker.tsx";
@@ -15,8 +24,11 @@ export type ManagedBindingView = {
   state: "active" | "revoked";
   usable?: boolean;
   commandRoot?: string;
+  topLevelCommands?: string[];
 };
 type Selection = {
+  alias?: string;
+  events?: EventSubscriptions;
   guildId: string;
   channelIds: string[];
   defaultMessages: boolean;
@@ -28,9 +40,13 @@ export function ManagedBindings({
   disabled = false,
   projectId,
   csrf,
+  identityKind = "managed",
+  capabilities,
 }: {
   projectId: string;
   csrf: string;
+  identityKind?: "managed" | "byob";
+  capabilities?: EventCapabilityView;
   bindings: ManagedBindingView[];
   onAuthorize: (selection: Selection) => Promise<void>;
   onDisconnect: (bindingId: string) => Promise<void>;
@@ -38,17 +54,40 @@ export function ManagedBindings({
 }) {
   const [choice, setChoice] = useState<DiscordChannelChoice | null>(null),
     [defaultMessages, setDefault] = useState(true),
+    [routing, setRouting] = useState({
+      alias: "",
+      events: { ...emptyEventSubscriptions },
+    }),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const validAlias =
+    identityKind !== "managed" ||
+    !routing.alias ||
+    BotAlias.safeParse(routing.alias).success;
   async function authorize() {
     setError("");
     setBusy(true);
     try {
       if (!choice) throw Error("Choose a server and channels.");
+      if (!validAlias) throw Error("Choose a valid, unreserved bot alias.");
+      if (
+        Object.entries(routing.events).some(
+          ([key, enabled]) =>
+            enabled &&
+            !capabilities?.[key as keyof EventSubscriptions].available,
+        )
+      )
+        throw Error("Choose only available events. Refresh the connection.");
       await onAuthorize({
         guildId: choice.guildId,
         channelIds: choice.channelIds,
         defaultMessages,
+        ...(identityKind === "managed" && routing.alias
+          ? { alias: routing.alias }
+          : {}),
+        ...(Object.values(routing.events).some(Boolean)
+          ? { events: routing.events }
+          : {}),
       });
     } catch (e) {
       setError(
@@ -90,12 +129,21 @@ export function ManagedBindings({
         One project can handle unselected mentions in a channel. Other projects
         use their displayed selector or slash command.
       </p>
+      <DiscordEventSettings
+        identityKind={identityKind}
+        alias={routing.alias}
+        value={routing.events}
+        capabilities={capabilities}
+        disabled={disabled || busy}
+        onChange={setRouting}
+      />
       <button
         className="secondary"
         disabled={
           disabled ||
           busy ||
           !choice ||
+          !validAlias ||
           bindings.filter(
             (b) =>
               b.state === "active" &&
@@ -121,11 +169,19 @@ export function ManagedBindings({
                   : "Connected"}
             <br />
             Mention selector: <code>{b.selector}</code>
-            {b.commandRoot && (
+            {b.topLevelCommands?.length ? (
               <>
                 {" "}
-                · Slash command: <code>/{b.commandRoot}</code>
+                · Slash commands:{" "}
+                {b.topLevelCommands.map((name) => `/${name}`).join(", ")}
               </>
+            ) : (
+              b.commandRoot && (
+                <>
+                  {" "}
+                  · Slash command: <code>/{b.commandRoot}</code>
+                </>
+              )
             )}
             <br />
             <button
@@ -149,8 +205,8 @@ export function ManagedBindings({
         ))}
       </ul>
       <p>
-        Buttons, modals, DMs and scheduled events are not available in this
-        release.
+        Modals and scheduled events are not available in this release. Event
+        subscriptions require an authorized connection.
       </p>
     </section>
   );
