@@ -442,7 +442,7 @@ test("Discord rejects forged/duplicate state, redirects, denial, wrong profiles/
     /trusted/,
   );
 });
-test("Discord HTTP callback rotates host-only sessions, consumes challenges once, keeps stable account isolation and CSRF, discards provider tokens/profile", async () => {
+test("Discord HTTP callback accepts returning users with expanded grants, rotates host-only sessions, consumes challenges once and preserves account isolation and CSRF", async () => {
   const dir = mkdtempSync(join(tmpdir(), "discord-signin-")),
     f = transport();
   const { app, store } = await createApp({
@@ -475,6 +475,10 @@ test("Discord HTTP callback rotates host-only sessions, consumes challenges once
         payload: {},
       });
       assert.equal(start.statusCode, 200);
+      assert.equal(
+        new URL(start.json().url).searchParams.get("scope"),
+        "identify",
+      );
       const cookie = start.headers["set-cookie"]!.toString().split(";")[0];
       assert.match(cookie, /^__Host-login_challenge=/);
       const state = new URL(start.json().url).searchParams.get("state"),
@@ -504,8 +508,16 @@ test("Discord HTTP callback rotates host-only sessions, consumes challenges once
       assert.equal(info.authMode, "discord");
       return { cookie: sessionCookie, info };
     };
-    const first = await login(),
-      again = await login(first.cookie);
+    const first = await login();
+    // Model a returning user after a guild/install grant for the same application.
+    // This synthetic provider response does not establish Discord's live grant behavior.
+    f.setGrant({
+      access_token: token,
+      token_type: "Bearer",
+      expires_in: 3600,
+      scope: "identify guilds bot applications.commands",
+    });
+    const again = await login(first.cookie);
     assert.notEqual(first.cookie, again.cookie);
     assert.equal(first.info.owner, again.info.owner);
     assert.equal(
