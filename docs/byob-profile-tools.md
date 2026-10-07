@@ -1,0 +1,5 @@
+# Private Discord profile tools adapter
+
+`server/byob-profile-tools.ts` provides metadata and confirmed update catalogs/dispatch, without registering them or granting access. Dispatch requires an injected current human-owner authorization callback and uses the same owner-scoped service and generation guards. The ChatGPT plugin owner reviewed metadata under existing `read` and mutation under existing `deploy` as a conservative mapping, because the latter changes Discord externally. These tools are deliberately absent from the plugin's phase-one 13-tool allowlist. Integrating them requires explicit catalog/security-scheme review and consent wording; there is no generated Worker or builder-model profile capability.
+
+The adapter uses the [same trusted profile path](byob-profile.md). `tests/byob-profile-tools.test.ts` checks injected authorization, strict authority/confirmation input, current generation dispatch, public projection, no replay hint and unsupported fallback. No catalog or grant is created by importing this module.
