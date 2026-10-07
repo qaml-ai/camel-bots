@@ -1,5 +1,5 @@
 {
-  "status": "PROPOSAL ONLY; replace placeholders and obtain one-time approval before applying",
+  "status": "OFFLINE PROPOSAL ONLY; exact prospective names; activation gates unverified; nothing created or applied",
   "trust": {
     "Version": "2012-10-17",
     "Statement": [
@@ -12,7 +12,7 @@
         "Condition": {
           "StringEquals": {
             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-            "token.actions.githubusercontent.com:sub": "REPLACE_WITH_VERIFIED_EXACT_qaml-ai_camel-bots_IMMUTABLE_SUB_environment_camel-bots-production"
+            "token.actions.githubusercontent.com:sub": "repo:qaml-ai@151090534/camel-bots@1407593551:environment:camel-bots-production"
           }
         }
       }
@@ -24,10 +24,14 @@
       {
         "Effect": "Allow",
         "Action": "s3:PutObject",
-        "Resource": "arn:aws:s3:::REPLACE_WITH_APPROVED_DEDICATED_ARTIFACT_BUCKET/releases/*",
+        "Resource": "arn:aws:s3:::camel-bots-cicd-904534089871-production/releases/*",
         "Condition": {
-          "StringEquals": { "s3:x-amz-server-side-encryption": "AES256" },
-          "Null": { "s3:if-none-match": "false" }
+          "StringEquals": {
+            "s3:x-amz-server-side-encryption": "AES256"
+          },
+          "Null": {
+            "s3:if-none-match": "false"
+          }
         }
       },
       {
@@ -37,13 +41,21 @@
           "arn:aws:ec2:us-west-2:904534089871:instance/i-01bf07f861f4983e9",
           "arn:aws:ssm:us-west-2:904534089871:document/CamelBotsCodeDeploy"
         ],
-        "Condition": { "StringEquals": { "aws:RequestedRegion": "us-west-2" } }
+        "Condition": {
+          "StringEquals": {
+            "aws:RequestedRegion": "us-west-2"
+          }
+        }
       },
       {
         "Effect": "Allow",
         "Action": "ssm:GetCommandInvocation",
         "Resource": "*",
-        "Condition": { "StringEquals": { "aws:RequestedRegion": "us-west-2" } }
+        "Condition": {
+          "StringEquals": {
+            "aws:RequestedRegion": "us-west-2"
+          }
+        }
       }
     ]
   },
@@ -53,7 +65,7 @@
       {
         "Effect": "Allow",
         "Action": "s3:GetObject",
-        "Resource": "arn:aws:s3:::REPLACE_WITH_APPROVED_DEDICATED_ARTIFACT_BUCKET/releases/*"
+        "Resource": "arn:aws:s3:::camel-bots-cicd-904534089871-production/releases/*"
       }
     ]
   },
@@ -61,6 +73,58 @@
     "approved": false,
     "instanceId": "i-01bf07f861f4983e9",
     "region": "us-west-2",
-    "artifactBucket": "camel-bots-cicd-904534089871-REPLACE"
+    "artifactBucket": "camel-bots-cicd-904534089871-production"
+  },
+  "resources": {
+    "account": "904534089871",
+    "region": "us-west-2",
+    "artifactBucket": {
+      "name": "camel-bots-cicd-904534089871-production",
+      "arn": "arn:aws:s3:::camel-bots-cicd-904534089871-production",
+      "state": "prospective; global name availability and existence unverified"
+    },
+    "githubDeployRole": {
+      "name": "camel-bots-github-deploy",
+      "arn": "arn:aws:iam::904534089871:role/camel-bots-github-deploy",
+      "inlinePolicyName": "CamelBotsImmutableCodeDeploy",
+      "state": "prospective; existence unverified",
+      "iamMaxSessionDurationSeconds": 3600,
+      "workflowSessionDurationSeconds": 900
+    },
+    "oidcProvider": {
+      "url": "https://token.actions.githubusercontent.com",
+      "arn": "arn:aws:iam::904534089871:oidc-provider/token.actions.githubusercontent.com",
+      "clientIds": ["sts.amazonaws.com"],
+      "state": "prospective reuse-or-create target; no live provider existence/trust claim"
+    },
+    "instanceArn": "arn:aws:ec2:us-west-2:904534089871:instance/i-01bf07f861f4983e9",
+    "ssmDocument": {
+      "name": "CamelBotsCodeDeploy",
+      "arn": "arn:aws:ssm:us-west-2:904534089871:document/CamelBotsCodeDeploy",
+      "version": "1",
+      "state": "prospective; version/content/live existence unverified"
+    },
+    "historicalHostRole": {
+      "arn": "arn:aws:iam::904534089871:role/camel-bots-production-role",
+      "additiveInlinePolicyName": "CamelBotsCICDArtifactRead",
+      "state": "historical nonsecret evidence only; refresh attachment before applying"
+    },
+    "historicalInstanceProfile": {
+      "arn": "arn:aws:iam::904534089871:instance-profile/camel-bots-production-profile",
+      "state": "historical nonsecret evidence only; refresh attachment before applying"
+    },
+    "hostPrincipalEvidence": [
+      "2026-10-05/task-8/persistent-service/resources.json",
+      "2026-10-05/task-8/persistent-service/validation-bundle.json"
+    ],
+    "github": {
+      "repository": "qaml-ai/camel-bots",
+      "ownerId": 151090534,
+      "repositoryId": 1407593551,
+      "branch": "main",
+      "environment": "camel-bots-production",
+      "metadataEvidence": "integration owner read-only GitHub connector verification",
+      "actualOidcCustomizationVerified": false
+    }
   }
 }

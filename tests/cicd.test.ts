@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 // Plain JS helpers run without installation or AWS credentials in Actions.
 import { validateProvenance, pollCommand } from "../scripts/cicd/dispatch.mjs";
 import {
@@ -159,6 +160,74 @@ test("main auto-deploy proposal remains literal-disabled before approval", () =>
   );
   assert.equal(document.mainSteps[0].inputs.timeoutSeconds, "900");
   assert.doesNotMatch(document.mainSteps[0].inputs.runCommand[0], /\{\{/);
+});
+
+test("exact one-time approval proposal binds immutable trust and independently reviewed control bytes", () => {
+  const permissions = JSON.parse(
+    readFileSync("scripts/cicd/permissions.proposal.json", "utf8"),
+  );
+  const activation = JSON.parse(
+    readFileSync("scripts/cicd/activation.proposal.json", "utf8"),
+  );
+  assert.equal(activation.approved, false);
+  const trust = permissions.trust.Statement[0];
+  assert.equal(
+    trust.Principal.Federated,
+    "arn:aws:iam::904534089871:oidc-provider/token.actions.githubusercontent.com",
+  );
+  assert.deepEqual(trust.Condition.StringEquals, {
+    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+    "token.actions.githubusercontent.com:sub":
+      "repo:qaml-ai@151090534/camel-bots@1407593551:environment:camel-bots-production",
+  });
+  assert.equal(
+    permissions.resources.github.actualOidcCustomizationVerified,
+    false,
+  );
+  assert.equal(
+    permissions.resources.githubDeployRole.arn,
+    "arn:aws:iam::904534089871:role/camel-bots-github-deploy",
+  );
+  assert.equal(
+    permissions.resources.historicalHostRole.arn,
+    "arn:aws:iam::904534089871:role/camel-bots-production-role",
+  );
+  assert.match(permissions.resources.historicalHostRole.state, /historical/);
+  assert.equal(
+    activation.artifactBucketConfiguration.name,
+    "camel-bots-cicd-904534089871-production",
+  );
+  assert.equal(
+    activation.githubEnvironmentPolicy.perReleaseReviewerRequired,
+    false,
+  );
+  assert.doesNotMatch(JSON.stringify(permissions), /REPLACE_WITH/);
+  for (const [path, expected] of [
+    [
+      activation.reviewedControlFiles.updater.sourcePath,
+      activation.reviewedControlFiles.updater.sha256,
+    ],
+    [
+      activation.reviewedControlFiles.ssmDocument.sourcePath,
+      activation.reviewedControlFiles.ssmDocument.sourceBytesSha256,
+    ],
+  ])
+    assert.equal(
+      createHash("sha256").update(readFileSync(path)).digest("hex"),
+      expected,
+    );
+  assert.deepEqual(
+    permissions.instanceProfileAdditivePolicy.Statement.map(
+      (s: { Action: string }) => s.Action,
+    ),
+    ["s3:GetObject"],
+  );
+  assert.deepEqual(
+    permissions.githubDeployRolePolicy.Statement.map(
+      (s: { Action: string }) => s.Action,
+    ),
+    ["s3:PutObject", "ssm:SendCommand", "ssm:GetCommandInvocation"],
+  );
 });
 
 test("offline Python updater fault injection passes", () => {

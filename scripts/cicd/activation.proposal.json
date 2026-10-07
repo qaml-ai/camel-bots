@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 1,
+  "approved": false,
+  "status": "Exact offline proposal; deployment remains literal-disabled; no resources, trust, grants or host changes applied",
+  "ordinaryReleasePolicy": "After one-time certification and enabling, successful protected same-repository current-main CI artifacts deploy automatically without per-release approval. Schema, security, identity, sandbox and service configuration changes require a separate reviewed migration/baseline.",
+  "artifactBucketConfiguration": {
+    "name": "camel-bots-cicd-904534089871-production",
+    "region": "us-west-2",
+    "availabilityVerified": false,
+    "publicAccessBlock": {
+      "BlockPublicAcls": true,
+      "IgnorePublicAcls": true,
+      "BlockPublicPolicy": true,
+      "RestrictPublicBuckets": true
+    },
+    "ownershipControls": {
+      "Rules": [
+        {
+          "ObjectOwnership": "BucketOwnerEnforced"
+        }
+      ]
+    },
+    "versioning": {
+      "Status": "Enabled"
+    },
+    "encryption": {
+      "Rules": [
+        {
+          "ApplyServerSideEncryptionByDefault": {
+            "SSEAlgorithm": "AES256"
+          }
+        }
+      ]
+    },
+    "lifecycle": {
+      "Rules": [
+        {
+          "ID": "CamelBotsCICDReleaseRetention",
+          "Status": "Enabled",
+          "Filter": {
+            "Prefix": "releases/"
+          },
+          "Expiration": {
+            "Days": 30
+          },
+          "NoncurrentVersionExpiration": {
+            "NoncurrentDays": 1
+          },
+          "AbortIncompleteMultipartUpload": {
+            "DaysAfterInitiation": 1
+          }
+        }
+      ]
+    }
+  },
+  "artifactBucketPolicy": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "TLSOnly",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:*",
+        "Resource": [
+          "arn:aws:s3:::camel-bots-cicd-904534089871-production",
+          "arn:aws:s3:::camel-bots-cicd-904534089871-production/*"
+        ],
+        "Condition": {
+          "Bool": {
+            "aws:SecureTransport": "false"
+          }
+        }
+      },
+      {
+        "Sid": "RequireExplicitSSES3",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::camel-bots-cicd-904534089871-production/releases/*",
+        "Condition": {
+          "StringNotEquals": {
+            "s3:x-amz-server-side-encryption": "AES256"
+          }
+        }
+      },
+      {
+        "Sid": "RequireImmutableConditionalWrite",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::camel-bots-cicd-904534089871-production/releases/*",
+        "Condition": {
+          "Null": {
+            "s3:if-none-match": "true"
+          }
+        }
+      }
+    ]
+  },
+  "reviewedControlFiles": {
+    "sourceCommit": "8fda808cd835e309b6c8aac203732819c469d148",
+    "integrationCherryPick": "b9d72bb (reported by integration owner; full final integration commit not yet supplied)",
+    "updater": {
+      "sourcePath": "scripts/cicd/host.py",
+      "installedPath": "/usr/local/libexec/camel-bots-code-deploy.py",
+      "sha256": "5459b0f1094edfcabb423ef3288051c6693059d1de30c0e4435b0a6336843308",
+      "ownership": "root:root",
+      "mode": "0755",
+      "automaticSelfUpdate": false
+    },
+    "ssmDocument": {
+      "sourcePath": "scripts/cicd/ssm-document.proposal.json",
+      "name": "CamelBotsCodeDeploy",
+      "arn": "arn:aws:ssm:us-west-2:904534089871:document/CamelBotsCodeDeploy",
+      "prospectiveVersion": "1",
+      "sourceBytesSha256": "2ed2ef6283f69deb75204f2ad6fd148e74ddea546c49805a35d659389164e217",
+      "executionTimeoutSeconds": 900
+    }
+  },
+  "githubEnvironmentVariablesAfterApproval": {
+    "AWS_DEPLOY_ROLE_ARN": "arn:aws:iam::904534089871:role/camel-bots-github-deploy",
+    "ARTIFACT_BUCKET": "camel-bots-cicd-904534089871-production",
+    "SSM_DOCUMENT_VERSION": "1",
+    "CAMEL_BOTS_CICD_APPROVED": "true"
+  },
+  "githubEnvironmentPolicy": {
+    "name": "camel-bots-production",
+    "allowedDeploymentBranch": "main",
+    "allowDeploymentTags": false,
+    "perReleaseReviewerRequired": false,
+    "note": "Protect merge/main with observed exact Local runtime checks status context; gate deployment with successful Release artifact completion. Do not require main-only Release artifact as a pull-request merge check.",
+    "trustedMaintainerWorkflowReviewRequired": true,
+    "actualSettingsVerified": false,
+    "requiredMergeCheckWorkflow": "Local runtime checks",
+    "deploymentGateWorkflow": "Release artifact",
+    "requiredCheckContextVerified": false
+  },
+  "hostApprovalAfterApproval": {
+    "path": "/etc/camel-bots-cicd.json",
+    "ownership": "root:root",
+    "mode": "0600",
+    "content": {
+      "approved": true,
+      "instanceId": "i-01bf07f861f4983e9",
+      "region": "us-west-2",
+      "artifactBucket": "camel-bots-cicd-904534089871-production"
+    }
+  },
+  "retentionAndCostProposal": {
+    "githubArtifactRetentionDays": 30,
+    "s3CurrentArtifactRetentionDays": 30,
+    "s3NoncurrentRetentionDays": 1,
+    "hostCodeRetention": "Keep current plus two most recent certified compatible code releases; never delete a pending or rollback target. Approve retention tooling separately; current updater performs no garbage collection.",
+    "privateSnapshotRetention": "Keep newest three successful rollout snapshots and every unresolved failure snapshot for at least seven days; private root-only snapshots are never uploaded to artifact bucket. Pending/failure snapshots require operator reconciliation before deletion.",
+    "artifactStorageOperationalCeilingBytes": 21474836480,
+    "incrementalAwsBudgetUSDPerMonth": 5,
+    "warningUSDPerMonth": 2,
+    "newEc2AlbNatOrDnsResources": false,
+    "newCustomerInferenceBudget": false,
+    "costStatus": "Proposed operating ceilings, not a measured estimate or hard billing cap. GitHub private Actions minutes/artifact billing is separate and unverified. No budget/alarms/retention automation has been created. Activation must approve a monitoring/disable response for exceeding ceilings.",
+    "existingProductBudgetEvidenceUSDPerMonth": 175
+  },
+  "unresolvedActivationGates": [
+    "Fresh read-only confirmation of host instance/profile/role attachment and provider existence/configuration; historical evidence is not current-state proof",
+    "Repository OIDC customization/template must match the exact intended immutable subject; no JWT or credential reads",
+    "Prospective bucket name availability, IAM validation/simulation and approved policy creation",
+    "Final integrated commit plus actual Linux artifact run ID/archive SHA256 and schema/security baseline hashes; these do not yet exist in this offline bundle",
+    "Separately reviewed integrated schema/security migration and initial code installation; compatible rollback and preserved user data",
+    "Native equivalent-host certification: gVisor/SQLite durability, clean stop/restart, process ownership, interruption/failure rollback, retention/disk checks",
+    "Reviewed host directory bootstrap and independent installed updater hash match; compatible SSM agent/CLI/Python",
+    "Single reviewed activation of environment/config/role/document and removal of literal false guard; none approved or performed by this file"
+  ],
+  "oneTimeSetupActionsAfterApproval": [
+    {
+      "scope": "arn:aws:iam::904534089871:oidc-provider/token.actions.githubusercontent.com",
+      "actions": [
+        "Read-only inspect provider URL/client IDs",
+        "Create matching provider only if confirmed absent"
+      ],
+      "limits": "Reuse matching existing provider; no broadening unrelated audiences or trusts"
+    },
+    {
+      "scope": "arn:aws:iam::904534089871:role/camel-bots-github-deploy",
+      "actions": [
+        "Create named role with reviewed exact trust and 3600-second IAM maximum",
+        "Put only CamelBotsImmutableCodeDeploy inline policy"
+      ],
+      "limits": "No reusable admin grant or IAM/PassRole capability on deploy role"
+    },
+    {
+      "scope": "arn:aws:s3:::camel-bots-cicd-904534089871-production",
+      "actions": [
+        "Create bucket in us-west-2 only if available and owned as expected",
+        "Apply public block, owner-enforced ownership, versioning, AES256, exact deny policy and 30-day lifecycle"
+      ],
+      "limits": "No customer bucket or other-resource edits"
+    },
+    {
+      "scope": "arn:aws:iam::904534089871:role/camel-bots-production-role",
+      "actions": [
+        "After live profile attachment confirmation, add only CamelBotsCICDArtifactRead policy"
+      ],
+      "limits": "Do not replace existing profile/source/SSM policies or add credential grants"
+    },
+    {
+      "scope": "arn:aws:ssm:us-west-2:904534089871:document/CamelBotsCodeDeploy",
+      "actions": [
+        "Create reviewed command document as version 1 if confirmed absent; otherwise reconcile version/content before approval"
+      ],
+      "limits": "No automatic overwrite or unreviewed alternate versions"
+    },
+    {
+      "scope": "i-01bf07f861f4983e9 only",
+      "actions": [
+        "Perform rehearsed separately approved migration and root host bootstrap documented in docs/ci-cd-activation.md",
+        "Certify native restart/rollback and record exact artifact/baseline/control hashes"
+      ],
+      "limits": "No credential reads/rotation, force owner deletion, customer resource deletion or undeclared data restore"
+    },
+    {
+      "scope": "qaml-ai/camel-bots main and environment camel-bots-production only",
+      "actions": [
+        "Apply verified immutable-subject settings if necessary",
+        "Configure main-only protected deployment environment and exact variables",
+        "Activate reviewed main-event guard once after certification"
+      ],
+      "limits": "No per-release reviewers for certified compatible releases; schema/security changes remain separately reviewed"
+    }
+  ]
+}
