@@ -77,17 +77,34 @@ not revived. SDK authentication still checks the captured application/user and
 current durable generation. Failed startup remains available for human readiness
 and reauthorization; it does not mark a transport ready.
 
-The current prototype binding lease defaults to 300 seconds. A hosting allowance
-with ongoing expiry admits hosting; it does not replace the separate human guild
-installation proof. OAuth provider access tokens are discarded. Under the
-current five-minute guild proof policy, expired bindings require fresh human
-Current User/Manage Server authorization and SDK channel permission checks.
-Operators may review a bounded binding lease up to 24 hours in private config;
-that is a separate explicit policy change. This implementation does not invent
-fresh human authorization from an old allowance. A future ongoing renewal policy
-must explicitly pin owner/project, identity/application/generation, guild,
-channels and revocation/expiry, reuse a proven initial human grant, and check SDK
-permissions at renewal and effects before extending a lease.
+Ongoing installations are an explicit private policy, defaulting to off
+(`ongoingInstallations: []`). Initial enrollment still consumes fresh human
+Current User/Manage Server authorization valid for at most five minutes, a
+one-use server binding proof, and fresh SDK installation/channel permission
+checks. OAuth provider tokens are discarded; an ongoing hosting allowance never
+renews or substitutes for human proof. The old 300-second binding setting remains
+a compatibility default for bindings without an approved ongoing policy.
+
+An approved ongoing policy creates a durable grant in the same trusted SQLite
+transaction that consumes the initial proof and inserts the binding. Its binding
+has `expiresAt: null`, meaning authorized until disconnected, independently of
+source publication or restart. The grant pins owner/project, complete identity
+(including bot user ID and credential generation), guild, exact channels, alias,
+default routing and event opt-ins. Disconnect, project deletion, policy removal,
+identity rotation or scope mismatch fences admission; consumed policies cannot
+silently create another grant. Reconnect checks each installation separately,
+so permission loss in one tenant does not disable another tenant's shared Client.
+SDK installation and channel permissions are read freshly before effects; failed
+checks deny that binding. Readiness checks drain before the registry closes.
+
+Human permission revocation uses the explicitly reviewed
+`manual-revoke-or-policy-remove` policy: the owner/operator must disconnect or
+remove the private policy if the original human loses Manage Server permission.
+The discarded OAuth token cannot establish ongoing human permissions. Bot
+uninstallation and channel permission loss are checked through the SDK. See
+[the frozen proposal](ongoing-slash-policy-preview.json) for one-time activation
+scope; it is review data and has performed no external action. No privileged
+intent is requested by this slash-only proposal.
 
 The exact `8136e0d` native assets are independently exercised in
 `tests/discord-slash-native-compatibility.test.ts`: existing v2 slash inputs and

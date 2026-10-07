@@ -1,0 +1,72 @@
+{
+  "proposalOnly": true,
+  "externalActionsPerformed": 0,
+  "defaultPolicy": { "ongoingInstallations": [] },
+  "basis": "Authorized read-only metadata 2026-10-07T21:10:40Z, identity snapshot 2026-10-07T21:27:25Z, and exact owner supplied by deployment owner",
+  "frozenRelease": {
+    "version": "6a88f2b6-ed82-4400-8a69-a4d5e8940a14",
+    "sourceHash": "702f91f9895584114bca8f801d47c0d79005395dc6498aa17949450e984d0d5c",
+    "commands": [
+      "/camel-live-smoke roll",
+      "/camel-live-smoke stats",
+      "/camel-live-smoke top"
+    ]
+  },
+  "proposedPrivateApprovalPatch": {
+    "commands": true,
+    "commandRegistrationApproved": true,
+    "privilegedIntents": [],
+    "ongoingInstallations": [
+      {
+        "policyId": "c4df2fe7-940c-4e3e-88cc-230aa7394106",
+        "approved": true,
+        "ongoing": true,
+        "evidence": "review:camel-live-smoke-ongoing-2026-10-07",
+        "humanRevocationPolicy": "manual-revoke-or-policy-remove",
+        "scope": {
+          "ownerId": "discord-460f7f62a24f93c7bbf851e2e02dc9a1cb51c7a9fc0e52b749492a71c3973d91",
+          "projectId": "45f97fa6-d2e5-41b4-a4ea-b2d278e2ea3e"
+        },
+        "identity": {
+          "identityId": "4e38e114-e6af-4815-9a2d-246a8d95f969",
+          "kind": "managed",
+          "applicationId": "1556800379226951682",
+          "botUserId": "1556800379226951682",
+          "credentialGeneration": 1,
+          "status": "ready"
+        },
+        "guildId": "1556799757756661770",
+        "channelIds": ["1556799758314635327"],
+        "alias": "camel-live-smoke",
+        "defaultMessages": true,
+        "events": {
+          "buttons": false,
+          "memberJoins": false,
+          "directMessages": false,
+          "reactions": false,
+          "nonMentionMessages": false
+        }
+      }
+    ]
+  },
+  "initialAuthorization": "Fresh <=5 minute human Current User/Manage Server guild authorization plus one-use binding proof and current SDK installation/channel permissions; hosting allowance is not human proof",
+  "effectAuthorization": "Exact active grant/current identity/current release, fresh bot installation/channel permissions, command owned IDs only; unknown effects remain uncertain",
+  "revocationPolicy": "Human permission loss requires owner/operator disconnect or private-policy removal. Bot uninstall and channel permission loss are checked via SDK. Disconnect/deletion/rotation immediately fence routes; a consumed policy cannot be reused for a new grant.",
+  "activationChecks": [
+    "Obtain explicit deployment-owner approval for this exact proposal; this JSON does not activate config",
+    "Recheck exact owner, application, identity generation, guild, channel, immutable version and source hash against current safe metadata",
+    "Install the tested routing/publish/ongoing adapters and matching public null-expiry UI schema; verify native slash validator assets in the pinned image",
+    "Apply the proposed fields through the existing private approval mechanism only; no new credential or IAM grants",
+    "Select this identity, complete fresh human authorization and bind camel-live-smoke with all event opt-ins false",
+    "Publish the frozen source, derive commands from its immutable manifest, reject unowned guild root collisions and observe durable commands ready with owned ID",
+    "On unknown partial results stop for owned-ID reconciliation; never bulk/global register or replay uncertain effects"
+  ],
+  "notAuthorizedByThisFile": [
+    "Deployment",
+    "Configuration activation",
+    "Live command registration",
+    "Permission grants",
+    "Privileged intent toggles",
+    "Live Discord posts"
+  ]
+}
