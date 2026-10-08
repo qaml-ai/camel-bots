@@ -26,7 +26,14 @@ const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
 const v8 = new V8Exec({ prespawn: 0 });
 const apps = new FakeApps();
+// Discord misbehaving, when a test says so: slow to take an app's commands, refusing them, or limiting renames.
+const trouble = { slowCommands: 0, refuseCommands: false, limitRenames: false };
 discord.handler = async req => {
+  if (/^\/applications\/\d+\/commands$/.test(req.path.split("?")[0])) {
+    if (trouble.slowCommands) await new Promise(resolve => setTimeout(resolve, trouble.slowCommands));
+    if (trouble.refuseCommands) return { status: 400, body: { code: 50035, message: "Invalid Form Body" } };
+  }
+  if (trouble.limitRenames && req.method === "PATCH" && req.path === "/users/@me") return { status: 429, headers: { "retry-after": "1200" }, body: { message: "You are being rate limited.", retry_after: 1200, global: false } };
   const app = await apps.handle(req);
   if (app) return app;
   if (req.method === "POST" && req.path === "/oauth2/token") {
@@ -92,10 +99,14 @@ let pebble = "";
 const pebbleApp = apps.add({ username: "Pebble", owner: USERS.ana.id });
 
 test("create_bot: on the camel app by name, or under the person's own app; opened at once; once per call", async () => {
+  // What calls kept is let go after two days.
+  await db.query("insert into builder_calls (key, owner, tool, claim, result, created_at) values ('old:1', $1, 'create_bot', 'x', '{}', now() - interval '49 hours')", [USERS.ana.id]);
   const made = await tool("create_bot", { description: "Rolls dice", name: "Dice Roller", emoji: "🎲" }, { key: "call-1" });
   assert.equal(made.error, false, made.value);
   dice = made.value.bot.id;
-  assert.deepEqual({ ...made.value, bot: undefined }, { bot: undefined, created: true, emoji: "🎲", files: ["bot.ts"], notes: null, status: "draft", app: null });
+  assert.deepEqual({ ...made.value, bot: undefined }, { bot: undefined, created: true, emoji: "🎲", opened: true, files: ["bot.ts"], notes: null, status: "draft", app: null });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal((await db.query("select count(*)::int as n from builder_calls where key = 'old:1'")).rows[0].n, 0);
   assert.equal(made.value.bot.name, "dice-roller");
   assert.equal(await mountedAt(asAna.agent), await draftVolume(dice));
   assert.equal((await db.query("select open_bot from builder_agents where owner = $1", [USERS.ana.id])).rows[0].open_bot, dice);
@@ -105,26 +116,53 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   const again = await Promise.all([tool("create_bot", { description: "Rolls dice", name: "Dice Roller" }, { key: "call-1" }), tool("create_bot", { description: "Rolls dice", name: "Dice Roller" }, { key: "call-1" })]);
   assert.deepEqual(again.map(answer => answer.value.bot.id), [dice, dice]);
   assert.equal((await api(ana, "GET", "/api/bots")).body.length, 1);
-  assert.deepEqual((await db.query("select tool, owner from builder_calls")).rows, [{ tool: "create_bot", owner: USERS.ana.id }]);
+  // What it keeps is small: the bot, not what it showed (files, notes).
+  assert.deepEqual((await db.query("select tool, owner, result from builder_calls")).rows, [{ tool: "create_bot", owner: USERS.ana.id, result: { bot: { id: dice, name: "dice-roller" }, emoji: "🎲", app: null } }]);
   // Another call: the name is taken now. A call that failed leaves nothing behind: tried again, it runs again.
   assert.match((await tool("create_bot", { description: "More dice", name: "dice-roller" }, { key: "call-2" })).value, /already have a bot called dice-roller/);
   assert.equal((await db.query("select count(*)::int as n from builder_calls")).rows[0].n, 1);
-  // A claim whose attempt died (no result, long ago) is taken over.
-  await db.query("insert into builder_calls (key, owner, tool, created_at) values ($1, $2, 'create_bot', now() - interval '1 hour')", [`${asAna.agent}:call-stale`, USERS.ana.id]);
-  const stale = await tool("create_bot", { description: "Flips coins", name: "coins" }, { key: "call-stale" });
-  assert.equal(stale.value.bot.name, "coins");
+  // A claim whose attempt died (nothing kept, long ago) is taken over, by one of two calls that come at once.
+  await db.query("insert into builder_calls (key, owner, tool, claim, created_at) values ($1, $2, 'create_bot', 'dead', now() - interval '1 hour')", [`${asAna.agent}:call-stale`, USERS.ana.id]);
+  const stale = await Promise.all([1, 2].map(() => tool("create_bot", { description: "Flips coins", name: "coins" }, { key: "call-stale" })));
+  assert.deepEqual(stale.map(answer => [answer.error, answer.value.bot?.name]), [[false, "coins"], [false, "coins"]]);
+  assert.equal(stale[0].value.bot.id, stale[1].value.bot.id);
   assert.equal((await db.query("select result->'bot'->>'name' as name from builder_calls where key = $1", [`${asAna.agent}:call-stale`])).rows[0].name, "coins");
-  assert.equal((await api(ana, "DELETE", `/api/bots/${stale.value.bot.id}`)).status, 204);
+  assert.equal((await api(ana, "DELETE", `/api/bots/${stale[0].value.bot.id}`)).status, 204);
+  // A key another tool's call has: refused at once, not waited on.
+  await db.query("insert into builder_calls (key, owner, tool, claim, result) values ($1, $2, 'publish_bot', 'x', '{}')", [`${asAna.agent}:call-other`, USERS.ana.id]);
+  assert.match((await tool("create_bot", { description: "x", name: "other" }, { key: "call-other" })).value, /This call's key is another call's/);
+
+  // Made, but not opened (camelRun too slow to mount its draft): kept as made, and answered so, never made twice.
+  camelRun.delay((method, path) => method === "PUT" && path.endsWith("/mounts") ? 5_500 : 0);
+  let half: { error: boolean; value: any };
+  try { half = await tool("create_bot", { description: "Half done", name: "half" }, { key: "call-half" }); }
+  finally { camelRun.delay(() => 0); }
+  assert.deepEqual([half.error, half.value.created, half.value.opened, half.value.bot.name], [false, true, false, "half"]);
+  assert.match(half.value.openError, /camelRun didn't answer \(in 5 s\).*open it with open_bot/);
+  const halfAgain = await tool("create_bot", { description: "Half done", name: "half" }, { key: "call-half" });
+  assert.deepEqual([halfAgain.value.bot, halfAgain.value.opened], [half.value.bot, true]);
+  assert.equal((await api(ana, "DELETE", `/api/bots/${half.value.bot.id}`)).status, 204);
 
   // The arguments, by the tool's names.
   assert.match((await tool("create_bot", { description: "x" })).value, /Give either name .* or app/);
   assert.match((await tool("create_bot", { description: "x", name: "Bad Name!" })).value, /^Error: name: 1-32 letters, digits, - or _/);
   assert.match((await tool("create_bot", { description: "x", name: "ok", emoji: "" })).value, /^Error: emoji: /);
 
-  // Under the person's own app: named after it.
+  // Under the person's own app: named after it. Discord is slow to take its commands, and camelRun calls again
+  // meanwhile: that call waits for the first, and answers as it does.
   assert.equal((await api(ana, "POST", "/api/apps", { token: pebbleApp.token })).status, 200);
-  const own = await tool("create_bot", { description: "A pebble", app: pebbleApp.id }, { key: "call-3" });
+  trouble.slowCommands = 600;
+  const started = Date.now();
+  let owns: Array<{ error: boolean; value: any }>;
+  try {
+    const first = tool("create_bot", { description: "A pebble", app: pebbleApp.id }, { key: "call-3" });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    owns = await Promise.all([first, tool("create_bot", { description: "A pebble", app: pebbleApp.id }, { key: "call-3" })]);
+  } finally { trouble.slowCommands = 0; }
+  assert.ok(Date.now() - started >= 600);
+  const own = owns[0];
   assert.equal(own.error, false, own.value);
+  assert.deepEqual(owns[1].value.bot, own.value.bot);
   pebble = own.value.bot.id;
   assert.deepEqual([own.value.bot.name, own.value.app], ["pebble", { id: pebbleApp.id, name: "Pebble", status: "ready" }]);
   assert.equal(await mountedAt(asAna.agent), await draftVolume(pebble));
@@ -146,6 +184,11 @@ test("update_bot: name, emoji, description, pause; under its own app a new name 
   const own = (await tool("update_bot", { bot: "pebble", name: "Pebble Rock" })).value;
   assert.deepEqual([own.bot, own.renamedFrom, own.app], [{ id: pebble, name: "pebble-rock" }, "pebble", { id: pebbleApp.id, name: "Pebble Rock" }]);
   assert.equal(pebbleApp.username, "Pebble Rock");
+  // Discord limiting renames comes back plainly, and nothing changed.
+  trouble.limitRenames = true;
+  try { assert.match((await tool("update_bot", { bot: "pebble-rock", name: "Pebble Stone" })).value, /limiting changes to this bot's profile .*Try again in 20 minutes/); }
+  finally { trouble.limitRenames = false; }
+  assert.equal((await named(pebble)).name, "pebble-rock");
   // bo's agent reaches none of ana's bots.
   assert.match((await tool("update_bot", { bot: dice, paused: true }, { as: asBo })).value, /No bot .* among this person's bots/);
   assert.equal((await named(dice)).status, "draft");
@@ -175,9 +218,29 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   // Back on the camel app it keeps its name; camel is in that server.
   const back = (await tool("switch_app", { bot: "dicey-bot", app: null })).value;
   assert.deepEqual(back, { bot: { id: dice, name: "dicey-bot" }, app: null, needsAdding: [] });
+  // Discord refusing its commands under the app: the move stands, and the answer says so (moving it there again retries).
+  trouble.refuseCommands = true;
+  let partly: { error: boolean; value: any };
+  try { partly = await tool("switch_app", { bot: "dicey-bot", app: diceyApp.id }); }
+  finally { trouble.refuseCommands = false; }
+  assert.deepEqual([partly.error, partly.value.app?.id], [false, diceyApp.id]);
+  assert.match(partly.value.incomplete, /The bot moved, but its Discord app didn't take its commands. Move it there again to retry/);
+  assert.equal((await tool("switch_app", { bot: "dicey-bot", app: diceyApp.id })).value.incomplete, undefined);
+  assert.equal((await tool("switch_app", { bot: "dicey-bot", app: null })).value.app, null);
+  assert.match((await tool("switch_app", { bot: "dicey-bot", app: "not-an-id" })).value, /^Error: app: a Discord id/);
+
+  // Across people: bo's agent reaches none of ana's bots, and ana's none of bo's apps.
+  const bosApp = [...apps.apps.values()].find(app => app.username === "Bo App")!;
+  assert.match((await tool("switch_app", { bot: dice, app: null }, { as: asBo })).value, /No bot .* among this person's bots/);
+  assert.match((await tool("switch_app", { bot: "dicey-bot", app: bosApp.id })).value, /No such Discord application/);
+  assert.match((await tool("enable_message_content", { bot: dice }, { as: asBo })).value, /No bot .* among this person's bots/);
+  assert.match((await tool("update_app_profile", { bot: pebble, description: "mine now" }, { as: asBo })).value, /No bot .* among this person's bots/);
+  assert.match((await tool("update_app_profile", { app: pebbleApp.id, description: "mine now" }, { as: asBo })).value, /No Discord app .* among this person's apps/);
+  assert.match((await tool("update_app_profile", { app: bosApp.id, description: "mine now" })).value, /No Discord app .* among this person's apps/);
+  assert.equal(bosApp.description, "");
 
   // Message Content, on the bot's own app or one named; the camel app's bots have it.
-  assert.match((await tool("enable_message_content", { bot: "dicey-bot" })).value, /runs under the camel app/);
+  assert.match((await tool("enable_message_content", { bot: "dicey-bot" })).value, /runs on the camel app, which has Message Content already/);
   const content = (await tool("enable_message_content", { app: diceyApp.id })).value;
   assert.deepEqual([content.app.id, content.app.messageContent], [diceyApp.id, true]);
   assert.match((await tool("enable_message_content", { bot: "dicey-bot", app: diceyApp.id })).value, /not both/);
@@ -189,6 +252,8 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   assert.equal(pebbleApp.description, "A pebble that talks");
   assert.equal((await tool("update_app_profile", { app: pebbleApp.id, activity: "" })).value.app.activity, null);
   assert.match((await tool("update_app_profile", { app: pebbleApp.id })).value, /Nothing to change/);
+  assert.match((await tool("update_app_profile", { bot: "dicey-bot", description: "x" })).value, /runs on the camel app, whose profile on Discord is camel's own/);
+  assert.match((await tool("update_app_profile", { description: "x" })).value, /Pass bot .* or app \(list_apps\)$/);
 });
 
 test("reset_test_data starts a bot's preview database afresh, for its owner's agent only", async () => {

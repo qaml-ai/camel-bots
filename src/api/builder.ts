@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Agents, schema, tool, type DefinitionInput, type Mount, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
@@ -56,7 +56,9 @@ const LOCK_WAIT = "5s";
 const LOCKED_CALL_MS = 5_000;
 /** How long a call made again waits for the first attempt's result (once), and when a claim with none is let go. */
 const ONCE_WAIT_MS = 30_000;
+const ONCE_POLL_MS = 250;
 const ONCE_STALE = "5 minutes";
+const ONCE_KEEP = "48 hours";
 /**
  * What a tool result carries at most: bots listed and channels per bot, the files and NOTES.md bytes an opened bot
  * shows, problems, versions, a log's characters.
@@ -156,6 +158,8 @@ export class Builder {
   private definition?: Promise<{ id: string; revision: number }>;
   private tenant?: Promise<string>;
   private tools?: Promise<(request: Request) => Promise<Response>>;
+  /** When builder_calls was last pruned by this process (pruneCalls). */
+  private prunedAt = 0;
   /** Each owner's turn at their lock in this process, by owner (forOwner): the last turn's end. */
   private readonly ownerQueues = new Map<string, Promise<void>>();
 
@@ -301,11 +305,13 @@ export class Builder {
    * it is kept short and cheap to wait for: callers in this process wait their turn here, in a queue per owner, not in
    * Postgres (where each would hold a connection); a node's turn waits LOCK_WAIT at most for another node's, then fails
    * with an error the agent can act on; and what runs under it calls camelRun once each, briefly (lockedMounts).
+   * Advisory locks are the database's, so the key names the schema too (as the migrations' lock does): schemas sharing
+   * a database (the tests') don't share owners' locks.
    */
   private forOwner<T>(owner: string, work: (sql: Sql) => Promise<T>): Promise<T> {
     const turn = (this.ownerQueues.get(owner) ?? Promise.resolve()).then(() => transaction(this.config.db, async sql => {
       await sql.query(`set local lock_timeout = '${LOCK_WAIT}'`);
-      try { await sql.query("select pg_advisory_xact_lock(hashtext('camel-builder'), hashtext($1))", [owner]); }
+      try { await sql.query("select pg_advisory_xact_lock(hashtext('camel-builder:' || coalesce(current_schema(), '')), hashtext($1))", [owner]); }
       catch (error) {
         if ((error as { code?: string }).code === "55P03") throw new Error("Another change to this person's bots is under way; try again in a moment");
         throw error;
@@ -473,37 +479,53 @@ export class Builder {
   }
 
   /**
-   * A call that must act once: run `work`, or, when camelRun calls again with the same idempotency key (after a lost
-   * connection, or once the person answered), give the first call's result (builder_calls). The first attempt claims
-   * the key; one that comes while it runs waits for its result (ONCE_WAIT_MS at most). A claim left without a result for
-   * ONCE_STALE (its process died) is taken over. A call that failed leaves no claim, so trying again runs it again. A
-   * call without a stable key from the runtime has nothing to be recognized by, and just runs.
+   * A call that must act once: `act` does it, and `answer` says what it did. When camelRun calls again with the same
+   * idempotency key (after a lost connection, or once the person answered), the act isn't done again: what it kept is
+   * read back (builder_calls), and answered from. What it keeps is small (the bot, the version): the answer is made
+   * again each time.
+   *
+   * The first attempt claims the key, with a token of its own; one that comes while it runs waits for what it keeps
+   * (ONCE_WAIT_MS at most). An act that fails leaves no claim, so trying again acts again. A claim left with nothing kept
+   * for ONCE_STALE (its process died) is taken over, and the attempt it was taken from then records nothing. A call
+   * without a stable key from the runtime has nothing to be recognized by, and just acts.
    */
-  private async once<T>(context: ToolContext, caller: { owner: string; agent: string }, tool: string, work: () => Promise<T>): Promise<T> {
-    if (context.idempotencyKey === context.callId) return work();
+  private async once<K, T>(context: ToolContext, caller: { owner: string; agent: string }, tool: string, act: () => Promise<K>, answer: (kept: K) => Promise<T>): Promise<T> {
+    if (context.idempotencyKey === context.callId) return answer(await act());
     const { db } = this.config;
     const key = `${caller.agent}:${context.idempotencyKey}`;
-    const claimed = await db.query(`
-      insert into builder_calls (key, owner, tool) values ($1, $2, $3)
-      on conflict (key) do update set created_at = now()
-        where builder_calls.result is null and builder_calls.created_at < now() - interval '${ONCE_STALE}'
-      returning key`, [key, caller.owner, tool]);
-    if (!claimed.rowCount) {
-      for (const until = Date.now() + ONCE_WAIT_MS; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 250))) {
-        const { rows } = await db.query("select result from builder_calls where key = $1 and owner = $2 and tool = $3", [key, caller.owner, tool]);
-        if (!rows[0]) return this.once(context, caller, tool, work);
-        if (rows[0].result !== null) return rows[0].result as T;
+    this.pruneCalls();
+    for (const until = Date.now() + ONCE_WAIT_MS; ; await new Promise(resolve => setTimeout(resolve, ONCE_POLL_MS))) {
+      const token = randomBytes(12).toString("base64url");
+      const claimed = await db.query(`
+        insert into builder_calls (key, owner, tool, claim) values ($1, $2, $3, $4)
+        on conflict (key) do update set claim = excluded.claim, created_at = now()
+          where builder_calls.result is null and builder_calls.created_at < now() - interval '${ONCE_STALE}'
+            and builder_calls.owner = excluded.owner and builder_calls.tool = excluded.tool
+        returning key`, [key, caller.owner, tool, token]);
+      if (claimed.rowCount) {
+        let kept: K;
+        try { kept = await act(); }
+        catch (error) {
+          await db.query("delete from builder_calls where key = $1 and claim = $2 and result is null", [key, token]).catch(() => {});
+          throw error;
+        }
+        await db.query("update builder_calls set result = $3 where key = $1 and claim = $2", [key, token, JSON.stringify(kept)]);
+        return answer(kept);
       }
-      throw new Error("This call is still running from before; wait for it, then look again (list_bots)");
+      const { rows: [row] } = await db.query("select owner, tool, result from builder_calls where key = $1", [key]);
+      if (row && (row.owner !== caller.owner || row.tool !== tool)) throw new Error("This call's key is another call's");
+      if (row && row.result !== null) return answer(row.result as K);
+      // Still running (or it just failed, and its claim went: then the next round claims it).
+      if (Date.now() > until) throw new Error("This call is still running from before; wait for it, then look again (list_bots)");
     }
-    let result: T;
-    try { result = await work(); }
-    catch (error) {
-      await db.query("delete from builder_calls where key = $1 and result is null", [key]).catch(() => {});
-      throw error;
-    }
-    await db.query("update builder_calls set result = $2 where key = $1", [key, JSON.stringify(result)]);
-    return result;
+  }
+
+  /** builder_calls kept ONCE_KEEP at most (camelRun calls again within a day), deleted now and then. */
+  private pruneCalls() {
+    if (Date.now() - this.prunedAt < 3_600_000) return;
+    this.prunedAt = Date.now();
+    void this.config.db.query(`delete from builder_calls where created_at < now() - interval '${ONCE_KEEP}'`)
+      .catch(error => console.error(JSON.stringify({ type: "builder_calls_prune_failed", error: (error as Error).message })));
   }
 
   /** The owner's own Discord apps, or an error when they are off on this server. */
@@ -513,9 +535,10 @@ export class Builder {
   }
 
   /** The owner's Discord app: `app` (its id), or the one `bot` runs under. */
-  private async appFor(owner: string, args: { bot?: string | undefined; app?: string | undefined }): Promise<{ app: AppRecord; bot?: { id: string; name: string } }> {
+  private async appFor(owner: string, args: { bot?: string | undefined; app?: string | undefined }, onCamel: (bot: string) => string): Promise<{ app: AppRecord; bot?: { id: string; name: string } }> {
     const apps = this.appsOn();
-    if ((args.bot === undefined) === (args.app === undefined)) throw new Error("Pass bot (one under its own Discord app) or app (list_apps), not both");
+    if (args.bot !== undefined && args.app !== undefined) throw new Error("Pass bot or app, not both");
+    if (args.bot === undefined && args.app === undefined) throw new Error("Pass bot (one under its own Discord app) or app (list_apps)");
     if (args.app !== undefined) {
       const app = await apps.get(owner, args.app);
       if (!app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
@@ -523,7 +546,7 @@ export class Builder {
     }
     const bot = await this.botFor(owner, args.bot!);
     const id = (await this.config.db.query("select app from discord_bots where bot = $1", [bot.id])).rows[0]?.app as string | null;
-    if (!id) throw new Error(`${bot.name} runs under the camel app, not a Discord app of this person's`);
+    if (!id) throw new Error(onCamel(bot.name));
     return { app: await apps.owned(owner, id), bot };
   }
 
@@ -659,11 +682,15 @@ export class Builder {
         execute: async (args, context) => {
           const caller = await this.caller(context.identity);
           const input = parsed(S.CreateBot, { name: args.name, description: args.description, avatarEmoji: args.emoji, appId: args.app });
-          // Once per call: camelRun calls again with the same key after a lost connection. The bot is made outside the
+          // Made once per call (camelRun calls again with the same key after a lost connection), and kept as soon as it
+          // is; then opened, outside that: a bot made and not opened is answered as such, not made again. Made outside the
           // owner's lock (its Discord calls take a while); only opening it takes the lock.
           return this.once(context, caller, "create_bot", async () => {
             const created = await bots.create(caller.owner, input);
-            return { created: true, emoji: created.avatarEmoji, ...await this.open(caller.owner, caller.agent, { id: created.id, name: created.name }) };
+            return { bot: { id: created.id, name: created.name }, emoji: created.avatarEmoji, app: created.app && { id: created.app.id, name: created.app.name, status: created.app.status } };
+          }, async kept => {
+            try { return { created: true, ...kept, opened: true, ...await this.open(caller.owner, caller.agent, kept.bot, context.signal) }; }
+            catch (error) { return { created: true, ...kept, opened: false, openError: `${(error as Error).message}. It is made: open it with open_bot.` }; }
           });
         },
       }),
@@ -684,7 +711,14 @@ export class Builder {
           const changed = [...(args.name !== undefined ? ["name"] : []), ...(args.emoji !== undefined ? ["emoji"] : []), ...(args.description !== undefined ? ["description"] : []), ...(args.paused !== undefined ? ["paused"] : [])];
           if (!changed.length) throw new Error("Nothing to change: pass name, emoji, description or paused");
           if (app && args.name !== undefined) await bots.updateApp(owner, app, { name: args.name });
-          if (Object.values(patch).some(value => value !== undefined)) await bots.update(owner, found.id, patch);
+          if (Object.values(patch).some(value => value !== undefined)) {
+            try { await bots.update(owner, found.id, patch); }
+            catch (error) {
+              // Discord took the app's new name already: say so, with what didn't change.
+              if (app && args.name !== undefined) throw new Error(`The app is renamed "${args.name}" on Discord, and the bot's name follows it, but the rest didn't change: ${(error as Error).message}`);
+              throw error;
+            }
+          }
           const after = await bots.get(owner, found.id);
           return {
             bot: { id: found.id, name: after.name }, changed, ...(after.name !== found.name ? { renamedFrom: found.name } : {}),
@@ -718,15 +752,26 @@ export class Builder {
         input: schema.Object({ bot, app: schema.Union([schema.String(), schema.Null()], { description: "An app's id (list_apps), or null for the camel app" }) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
+          const { appId } = parsed(S.SetBotApp, { appId: args.app });
           const found = await this.botFor(owner, args.bot);
           // Its errors as they are (Discord refusing its commands, an app in use): it changes no mounts, and holds no lock.
-          const after = await bots.move(owner, found.id, args.app);
+          // A move that stands though a sync after it failed (Discord refusing its commands there) is answered as a move,
+          // with what failed.
+          let after: Awaited<ReturnType<Bots["get"]>>;
+          let incomplete: string | undefined;
+          try { after = await bots.move(owner, found.id, appId); }
+          catch (error) {
+            const now = await bots.get(owner, found.id);
+            if ((now.app?.id ?? null) !== appId) throw error;
+            after = now;
+            incomplete = (error as Error).message;
+          }
           const servers = [...new Map(after.bindings.map(binding => [binding.guildId, binding.guildName])).entries()];
           let needsAdding: Array<{ guildId: string; guildName: string | null; installUrl: string | null }> | undefined;
           let unchecked: string | undefined;
           if (!servers.length) needsAdding = [];
-          else if (args.app) {
-            const app = args.app;
+          else if (appId) {
+            const app = appId;
             const joined = await this.appsOn().botGuilds(owner, app).then(guilds => new Set(guilds.map(guild => guild.id)), (error: Error) => { unchecked = error.message; return null; });
             if (joined) needsAdding = servers.filter(([id]) => !joined.has(id)).map(([id, name]) => ({ guildId: id, guildName: name, installUrl: appInstallUrl(app, id) }));
           } else {
@@ -738,6 +783,7 @@ export class Builder {
             bot: { id: found.id, name: after.name }, ...(after.name !== found.name ? { renamedFrom: found.name } : {}),
             app: after.app && { id: after.app.id, name: after.app.name, status: after.app.status },
             ...(needsAdding ? { needsAdding } : { serversUnchecked: `Discord couldn't say which servers the app is in: ${unchecked}` }),
+            ...(incomplete ? { incomplete } : {}),
           };
         },
       }),
@@ -746,7 +792,7 @@ export class Builder {
         input: schema.Object({ bot: schema.Optional(bot), app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
-          const target = await this.appFor(owner, args);
+          const target = await this.appFor(owner, args, name => `${name} runs on the camel app, which has Message Content already: nothing to switch on`);
           const app = await this.appsOn().enableMessageContent(owner, target.app.applicationId);
           return { ...(target.bot ? { bot: target.bot } : {}), app: this.appBrief(app) };
         },
@@ -762,7 +808,7 @@ export class Builder {
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           if (args.description === undefined && args.activity === undefined) throw new Error("Nothing to change: pass description or activity");
-          const target = await this.appFor(owner, { bot: args.bot, app: args.app });
+          const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on the camel app, whose profile on Discord is camel's own: only a bot under its own Discord app has one to change`);
           const app = await bots.updateApp(owner, target.app.applicationId, {
             ...(args.description !== undefined ? { description: args.description } : {}), ...(args.activity !== undefined ? { activity: args.activity || null } : {}),
           });
