@@ -45,6 +45,9 @@ export interface FakeAgent {
   prompts: FakePrompt[];
   /** Oldest first. */
   inputs: FakeInput[];
+  /** As GET /v1/agents reports them: mid-turn, or with a live connection (tests set them). */
+  running?: boolean;
+  connected?: boolean;
 }
 export interface FakeVolume { seq: number; files: Map<string, { content: Buffer; version: number }> }
 
@@ -75,6 +78,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   /** How many agents each key has had deleted: the next is a new one, with a new id. */
   const generations = new Map<string, number>();
   const volumes = new Map<string, FakeVolume>();
+  /** Requests to refuse instead of answering (tests of failures): each refuses the first request it matches. */
+  const faults: Array<{ method: string; path: RegExp; status: number }> = [];
   /** The agents' own workspace volumes (apart from `volumes`, which holds the ones camel-bots made). */
   const workspaces = new Set<string>();
   /** How long each request waits before it is answered (none by default): to widen races, or to be slow. */
@@ -146,6 +151,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const method = req.method!;
     // Every call camel-bots makes is an operator's, with the API key.
     if (req.headers.authorization !== `Bearer ${apiKey}`) refuse(401, "unauthorized", "an operator's call needs the API key");
+    const fault = faults.findIndex(entry => entry.method === method && entry.path.test(path));
+    if (fault >= 0) refuse(faults.splice(fault, 1)[0]!.status, "injected", `fake camelRun refuses ${method} ${path}`);
     if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
 
     // Definitions: an upsert by key makes one, or a new revision when what it is given differs.
@@ -155,9 +162,17 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       const key = String(req.headers["idempotency-key"] ?? randomBytes(8).toString("hex"));
       const now = Date.now();
       const known = definitions.get(key);
-      if (!known) definitions.set(key, { id: `def_${sha1(key).slice(0, 16)}`, key, revision: 1, createdAt: now, updatedAt: now, fields: body });
+      // Its id from the tenant and the key, as camelRun makes it (camelai-run src/definitions.ts).
+      if (!known) definitions.set(key, { id: `def_${createHash("sha256").update(`${TENANT}:${key}`).digest("hex").slice(0, 20)}`, key, revision: 1, createdAt: now, updatedAt: now, fields: body });
       else if (canonical(known.fields) !== canonical(body)) Object.assign(known, { revision: known.revision + 1, updatedAt: now, fields: body });
       return [201, definitionView(definitions.get(key)!)];
+    }
+    // The live agents made from a definition, as camelRun lists them (GET /v1/definitions/{id}/agents).
+    const madePath = /^\/v1\/definitions\/([^/]+)\/agents$/.exec(path);
+    if (madePath && method === "GET") {
+      const definition = [...definitions.values()].find(entry => entry.id === decodeURIComponent(madePath[1]));
+      if (!definition) return refuse(404, "not_found", "No such definition");
+      return [200, [...agents.values()].filter(agent => agent.body?.definition === definition.id).map(agent => ({ id: agent.id, revision: definition.revision }))];
     }
     const definitionPath = /^\/v1\/definitions\/([^/]+)$/.exec(path);
     if (definitionPath) {
@@ -182,7 +197,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     }
 
     // Agents: an upsert by key (the Idempotency-Key) makes one with a workspace of its own, unless given mounts.
-    if (path === "/v1/agents" && method === "GET") return [200, [...agents.values()].map(agent => ({ id: agent.id, key: agent.key, name: agent.body?.name ?? null }))];
+    if (path === "/v1/agents" && method === "GET") return [200, [...agents.values()].map(agent => ({ id: agent.id, key: agent.key, name: agent.body?.name ?? null, running: !!agent.running, connected: !!agent.connected }))];
     if (path === "/v1/agents" && method === "POST") {
       const key = String(req.headers["idempotency-key"]);
       const known = agents.get(key);
@@ -336,6 +351,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
 
   return {
     url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime,
+    /** Refuse the next request of `method` to a path matching `path` with `status`. */
+    fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
     /** The fetch camel-bots is given: camelRun's API here, its signing keys from `runtime`. */
     fetch: fetchVia,
     /** A tool server's handler, recording what goes through it as `runtime.callTool` does. */

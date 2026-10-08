@@ -130,7 +130,8 @@ Each bot has one SQLite file, written by one node at a time:
   is mounted at `/bot`, where it edits with camelRun's file tools. Its own tools (served at `/builder/mcp`) list and open
   bots, check, save and try (synthetic events through the same runtime) the open bot's draft, and read any bot's logs
   and versions. Every call names its bot, and is checked against the agent's user each time. Publishing is the user's
-  click, never automatic.
+  click, never automatic. The per-bot agents it replaced are deleted by `scripts/drop-bot-builders.ts`
+  (`src/api/legacy-builders.ts`; how to run it: infra/terraform/README.md).
 - **Web** (React, shadcn/ui, Tailwind, Inter/zinc, TanStack Query, a router):
   1. sign in with Discord (guilds come with it);
   2. describe;

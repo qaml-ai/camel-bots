@@ -42,7 +42,7 @@ const TOOLS_PATH = "/builder/mcp";
 /** How recent a definition's update must be for this process to apply it to live agents (see definitionId). */
 const APPLY_WINDOW_MS = 120_000;
 /** Production's public URL: its keys are the plain ones. */
-const PRODUCTION_URL = "https://bots.camelai.com";
+export const PRODUCTION_URL = "https://bots.camelai.com";
 /** How long a question camel-builder asks waits for an answer (a new message closes it sooner). */
 const INPUT_EXPIRES_SECONDS = 86_400;
 /** How long a turn at an owner's lock waits for another node's (forOwner), and each camelRun call made under it. */
