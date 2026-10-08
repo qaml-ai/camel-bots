@@ -53,6 +53,12 @@
   --dc-blurple-text: oklch(0.5 0.2 277);
   --dc-link: oklch(0.52 0.15 245);
   --dc-field: oklch(1 0 0);
+
+  /* The create flow's Discord windows, and its mention and green text: stand-ins here, Discord's under .discord. */
+  --dc-window: var(--dc-embed);
+  --dc-window-border: var(--border);
+  --dc-mention-text: var(--brand);
+  --dc-green-text: var(--success);
 }
 
 .dark {
@@ -149,6 +155,11 @@
   --dc-link: #00a8fc;
   /* The private token field's box. */
   --dc-field: #0b0b0d;
+
+  --dc-window: #1a1a1e;
+  --dc-window-border: #2c2d33;
+  --dc-mention-text: #c9cdfb;
+  --dc-green-text: #57d38c;
 }
 
 @theme inline {
@@ -199,6 +210,10 @@
   --color-dc-blurple-text: var(--dc-blurple-text);
   --color-dc-link: var(--dc-link);
   --color-dc-field: var(--dc-field);
+  --color-dc-window: var(--dc-window);
+  --color-dc-window-border: var(--dc-window-border);
+  --color-dc-mention-text: var(--dc-mention-text);
+  --color-dc-green-text: var(--dc-green-text);
 }
 
 @layer base {
