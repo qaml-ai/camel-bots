@@ -1,12 +1,14 @@
 // camel-builder's settings tools (src/api/builder.ts): create_bot (once per call), update_bot, reset_test_data, and the
 // person's own Discord apps (list_apps, switch_app, enable_message_content, update_app_profile), each for the agent's
-// own person only. A real node on Postgres, with Discord (and its apps) faked at its HTTP boundary and camelRun at its
-// API (tests/camelrun.ts). Nothing here runs bot code, so it needs no v8-exec.
+// own person only; and what waits for the person's approval (publish_bot, rollback_bot, delete_bot). A real node on
+// Postgres, with Discord (and its apps) faked at its HTTP boundary and camelRun at its API and identity tokens
+// (tests/camelrun.ts). Only the last test runs bot code (bundling a release), so only it needs v8-exec.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -83,10 +85,22 @@ const agentOf = async (cookie: string, user: keyof typeof USERS): Promise<Identi
   ({ subject: USERS[user].id, context: { builder: "user" }, agent: (await api(cookie, "POST", "/api/builder/session")).body.agentId });
 const asAna = await agentOf(ana, "ana");
 const asBo = await agentOf(bo, "bo");
-const tool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string } = {}) => {
+// `approvedBy`: the person camelRun says approved the call, as the approval claim in its identity token.
+const tool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string; approvedBy?: Record<string, unknown> } = {}) => {
   const params = { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}) };
-  const response = await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, options.as ?? asAna));
-  const result = (await response.json()).result;
+  const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params };
+  const as = options.as ?? asAna;
+  const request = options.approvedBy
+    ? new Request(tools, {
+      method: "POST", body: JSON.stringify(message),
+      headers: {
+        "content-type": "application/json", accept: "application/json, text/event-stream",
+        authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
+      },
+    })
+    : await camelRun.runtime.request(tools, message, as);
+  const result = (await (await mcp(request)).json()).result;
+  if (result.resultType === "input_required") return { error: false, inputRequired: result.inputRequests, value: null };
   const text = (result.content[0] as { text: string }).text;
   return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
 };
@@ -263,4 +277,69 @@ test("reset_test_data starts a bot's preview database afresh, for its owner's ag
   assert.equal(await generation(), before + 1);
   assert.match((await tool("reset_test_data", { bot: dice }, { as: asBo })).value, /No bot/);
   assert.equal(await generation(), before + 1);
+});
+
+const skipV8 = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const byAna = { via: "api", from: USERS.ana.id };
+
+test("publish_bot, rollback_bot and delete_bot wait for the person's approval, take ids, and act once per call", async () => {
+  // Not approved yet: the tool server asks for it (camelRun then shows the person the call), and nothing happens.
+  const version = await node.versions.create(dice, "export default {}", { commands: [] });
+  const asked = await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-1" });
+  assert.ok(asked.inputRequired, JSON.stringify(asked));
+  assert.equal((await named(dice)).releasedVersion, null);
+  // Approved by someone else than the agent's person (another one, or no one named): refused.
+  for (const by of [{ via: "api", from: USERS.bo.id }, { via: "api", actor: USERS.bo.id }, { via: "api" }]) {
+    assert.match((await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-1", approvedBy: by })).value, /needs the person's own approval/);
+  }
+  assert.equal((await named(dice)).releasedVersion, null);
+  // By the bot's name: refused (a rename between the card and the click could point it at another bot).
+  assert.match((await tool("publish_bot", { bot: "dicey-bot", version: version.version }, { key: "pub-2", approvedBy: byAna })).value, /Pass the bot's id/);
+
+  // Approved by the person: released, once, however often camelRun calls with that key.
+  const published = await tool("publish_bot", { bot: dice, version: version.version, summary: "First release" }, { key: "pub-1", approvedBy: byAna });
+  assert.equal(published.error, false, published.value);
+  assert.deepEqual([published.value.bot, published.value.version.version, published.value.version.released, published.value.unsavedDraft], [{ id: dice, name: "dicey-bot" }, version.version, true, false]);
+  assert.equal((await named(dice)).releasedVersion, version.version);
+  assert.deepEqual((await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-1", approvedBy: byAna })).value, published.value);
+  // Kept once, and small: the bot and the version's number.
+  assert.deepEqual((await db.query("select result from builder_calls where key = $1", [`${asAna.agent}:pub-1`])).rows, [{ result: { bot: { id: dice, name: "dicey-bot" }, version: version.version } }]);
+  // An actor's approval is the person's too; the draft has changes it leaves out.
+  const draft = camelRun.volumes.get(await draftVolume(dice))!;
+  draft.files.set("/bot.ts", { content: Buffer.from("// changed"), version: ++draft.seq });
+  assert.equal((await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-3", approvedBy: { via: "api", actor: USERS.ana.id } })).value.unsavedDraft, true);
+  // Another person's agent, approved by them: not their bot.
+  assert.match((await tool("publish_bot", { bot: dice, version: version.version }, { as: asBo, key: "pub-4", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No bot/);
+
+  // Delete: asked first; approved, gone (its draft leaves the agent); called again, the same answer.
+  assert.ok((await tool("delete_bot", { bot: pebble }, { key: "del-1" })).inputRequired);
+  await tool("open_bot", { bot: pebble });
+  const deleted = await tool("delete_bot", { bot: pebble }, { key: "del-1", approvedBy: byAna });
+  assert.deepEqual(deleted.value, { deleted: { id: pebble, name: "pebble-rock" } });
+  assert.equal((await api(ana, "GET", `/api/bots/${pebble}`)).status, 404);
+  assert.equal(await mountedAt(asAna.agent), undefined);
+  assert.deepEqual((await tool("delete_bot", { bot: pebble }, { key: "del-1", approvedBy: byAna })).value, deleted.value);
+  assert.match((await tool("delete_bot", { bot: pebble }, { key: "del-2", approvedBy: byAna })).value, /No bot/);
+});
+
+test("publish_bot makes one version per call from the saved code; rollback_bot one from an earlier version", { skip: skipV8 }, async () => {
+  const versions = async () => (await db.query("select count(*)::int as n from bot_versions where bot = $1", [dice])).rows[0].n as number;
+  const before = await versions();
+  // Called twice at once with one key (camelRun after a lost connection): one version.
+  const first = await Promise.all([1, 2].map(() => tool("publish_bot", { bot: dice }, { key: "pub-new", approvedBy: byAna })));
+  assert.equal(first[0].error, false, first[0].value);
+  assert.deepEqual(first[1].value, first[0].value);
+  assert.equal(await versions(), before + 1);
+  const second = await tool("publish_bot", { bot: dice }, { key: "pub-new-2", approvedBy: byAna });
+  assert.equal(second.error, false, second.value);
+  assert.equal(await versions(), before + 2);
+
+  const back = first[0].value.version.version;
+  assert.ok((await tool("rollback_bot", { bot: dice, version: back }, { key: "rb-1" })).inputRequired);
+  const rolled = await Promise.all([1, 2].map(() => tool("rollback_bot", { bot: dice, version: back }, { key: "rb-1", approvedBy: byAna })));
+  assert.equal(rolled[0].error, false, rolled[0].value);
+  assert.deepEqual(rolled[1].value, rolled[0].value);
+  assert.deepEqual([rolled[0].value.version.version, rolled[0].value.version.rolledBackFrom], [second.value.version.version + 1, back]);
+  assert.equal(await versions(), before + 3);
+  assert.equal((await named(dice)).releasedVersion, second.value.version.version + 1);
 });
