@@ -3,6 +3,7 @@ import type { Api } from "../contract";
 import { ApiError, type Activity, type Bot, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
 import { mockApps } from "./apps";
 import { mockBuilder } from "./builder";
+import { mockUserBuilder } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
 import { CHANNELS, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
 
@@ -309,10 +310,17 @@ export const mockApi: Api = {
       window.clearInterval(timer);
     };
   },
+  async builderState() {
+    await latency();
+    return { endpoint: "/api/builder/chat", agentId: state.chat ? "agent_camel_builder" : null, openBot: state.openBot && state.bots.some((entry) => entry.bot.id === state.openBot) ? state.openBot : null };
+  },
   exportUrl: (id) => `data:application/json,${encodeURIComponent(JSON.stringify({ bot: id, testData: find(id).testData }))}`,
 
   async builder(id) {
     await latency();
+    // The person's one chat, about all their bots.
+    if (!id) return mockUserBuilder(state, (bot) => mockApi.release(bot));
+    // The classic UI's builder for one bot.
     return mockBuilder(() => find(id), ({ commands, turn }) => {
       const entry = find(id);
       entry.commands = commands;

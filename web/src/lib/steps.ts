@@ -1,30 +1,56 @@
 import type { ToolPart } from "@camelai/run/chat";
 
+export interface StepWords {
+  /** Plain words with no file names ("Changed its code"), for the Discord-style chat; else "Edited bot.ts". */
+  plain?: boolean;
+  /** A command as people type it for this bot (`/mochi roll`), for "Tried …"; else `/roll`. */
+  command?: (name: string) => string;
+}
+
+/** camel-builder's own tools reach the chat as `bot__<tool>`; camelRun's file tools and ask_user are bare. */
+export const toolName = (name: string) => name.replace(/^bot__/, "").toLowerCase();
+
 /** A builder tool call in plain words: "Wrote bot.ts", "Ran 3 checks", "Tried /roll". */
-export function stepLabel(part: ToolPart): string {
+export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   const done = part.state === "done";
   const args = part.args ?? {};
   const raw = typeof args.path === "string" ? args.path : typeof args.file === "string" ? args.file : null;
   // camelRun's file tools see the draft at /bot.
-  const path = raw?.replace(/^\/bot(\/|$)/, "") || null;
-  const name = part.name.toLowerCase();
+  const path = words.plain ? null : raw?.replace(/^\/bot(\/|$)/, "") || null;
+  const name = toolName(part.name);
+  const bot = typeof args.bot === "string" && !/^b[0-9a-f]{16}$/.test(args.bot) ? args.bot.replace(/^@/, "") : null;
   const data = (part.result?.data ?? safeJson(part.result?.text)) as Record<string, unknown> | undefined;
-  // The builder's tools: camelRun's file tools (read, write, edit, ls, glob, grep) on the draft, and save, check,
-  // preview and logs; and the ones before them (list_files, read_file, write_file, delete_file).
+  const code = words.plain ? "its code" : (path ?? "your bot");
+  // camel-builder's tools (docs/builder.md): one bot at a time, open at /bot.
+  if (name === "open_bot") return `${done ? "Opened" : "Opening"} ${bot ?? "the bot"}`;
+  if (name === "list_bots") return done ? "Looked at your bots" : "Looking at your bots";
+  if (name === "ask_user") return part.state === "input_required" ? "Asking you" : "Asked you";
+  if (name === "create_bot") return `${done ? "Made" : "Making"} ${typeof args.name === "string" ? args.name : "a bot"}`;
+  if (name === "update_bot") return done ? "Changed its settings" : "Changing its settings";
+  if (name === "switch_app") return done ? "Switched its Discord app" : "Switching its Discord app";
+  if (name === "enable_message_content") return done ? "Turned on Message Content" : "Turning on Message Content";
+  if (name === "update_app_profile") return done ? "Changed its profile" : "Changing its profile";
+  if (name === "reset_test_data") return done ? "Reset its test data" : "Resetting its test data";
+  if (name === "request_bot_token") return part.state === "input_required" ? "Asking for a bot token" : "Asked for a bot token";
+  if (name === "publish_bot") return part.state === "input_required" ? "Waiting for you to publish" : done ? "Published" : "Publishing";
+  if (name === "rollback_bot") return part.state === "input_required" ? "Waiting for you to roll back" : done ? "Rolled back" : "Rolling back";
+  if (name === "delete_bot") return part.state === "input_required" ? "Waiting for you to delete" : done ? "Deleted" : "Deleting";
+  if (name === "versions" || name === "read_version_file") return done ? "Looked at its versions" : "Looking at its versions";
   if (name === "save") {
     const problems = Array.isArray(data?.problems) ? data.problems.length : 0;
     if (!done) return "Saving";
     return problems ? `Found ${problems} ${problems === 1 ? "problem" : "problems"}` : "Saved";
   }
-  if (/delete|remove/.test(name)) return `${done ? "Removed" : "Removing"} ${path ?? "a file"}`;
-  if (name === "edit") return `${done ? "Edited" : "Editing"} ${path ?? "your bot"}`;
-  if (/write|edit|create|patch/.test(name)) return `${done ? "Wrote" : "Writing"} ${path ?? "your bot"}`;
+  if (/delete|remove/.test(name)) return `${done ? "Removed" : "Removing"} ${words.plain ? "a file" : (path ?? "a file")}`;
+  if (name === "edit") return words.plain ? `${done ? "Changed" : "Changing"} its code` : `${done ? "Edited" : "Editing"} ${code}`;
+  if (/write|edit|create|patch/.test(name)) return words.plain ? `${done ? "Changed" : "Changing"} its code` : `${done ? "Wrote" : "Writing"} ${code}`;
   if (name === "grep") {
+    if (words.plain) return done ? "Searched its code" : "Searching its code";
     const pattern = typeof args.pattern === "string" ? `“${args.pattern.slice(0, 24)}”` : "the code";
     return `${done ? "Searched for" : "Searching for"} ${pattern}`;
   }
-  if (/(^|_)list(_|$)|^ls$|^glob$/.test(name)) return done ? "Looked through the files" : "Looking through the files";
-  if (/(^|_)(read|view|open|cat)(_|$)/.test(name)) return `${done ? "Read" : "Reading"} ${path ?? "your bot"}`;
+  if (/(^|_)list(_|$)|^ls$|^glob$/.test(name)) return done ? (words.plain ? "Looked through its files" : "Looked through the files") : words.plain ? "Looking through its files" : "Looking through the files";
+  if (/(^|_)(read|view|open|cat)(_|$)/.test(name)) return `${done ? "Read" : "Reading"} ${code}`;
   if (/check|test|lint|typecheck/.test(name)) {
     const count = typeof data?.checks === "number" ? data.checks : null;
     const problems = Array.isArray(data?.problems) ? data.problems.length : 0;
@@ -33,14 +59,15 @@ export function stepLabel(part: ToolPart): string {
     return count ? `Ran ${count} checks` : "Checks passed";
   }
   if (/preview|try|simulate/.test(name)) {
-    const what = typeof args.command === "string" ? `/${args.command.replace(/^\//, "")}`
+    const command = typeof args.command === "string" ? args.command.replace(/^\//, "") : null;
+    const what = command ? (words.command?.(command) ?? `/${command}`)
       : typeof args.content === "string" ? `“${args.content.slice(0, 24)}”`
       : typeof args.customId === "string" ? "a button" : "it out";
     return `${done ? "Tried" : "Trying"} ${what}`;
   }
   if (/log/.test(name)) return done ? "Read the live logs" : "Reading the live logs";
-  const words = part.name.replace(/[_-]+/g, " ").trim();
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  const plain = name.replace(/[_-]+/g, " ").trim();
+  return plain.charAt(0).toUpperCase() + plain.slice(1);
 }
 
 function safeJson(text?: string): unknown {
@@ -52,10 +79,12 @@ function safeJson(text?: string): unknown {
   }
 }
 
+/** Steps that only look (read, list, search, open): left out of a summary when there's anything else. */
+const LOOKS = /(^|_)(read|list|view|open|cat|ls|glob|grep)(_|$)|^open_bot$|^list_bots$/i;
+
 /** The steps that changed or tried something, in a line: "Wrote bot.ts · Ran 3 checks · Tried /roll". */
-export function stepsSummary(parts: ToolPart[]): string {
-  const labels = [...new Set(parts.filter((part) => !/(^|_)(read|list|view|open|cat|ls|glob|grep)(_|$)/i.test(part.name)).map(stepLabel))];
-  const shown = labels.length ? labels : [...new Set(parts.map(stepLabel))];
+export function stepsSummary(parts: ToolPart[], words: StepWords = {}): string {
+  const labels = [...new Set(parts.filter((part) => !LOOKS.test(toolName(part.name))).map((part) => stepLabel(part, words)))];
+  const shown = labels.length ? labels : [...new Set(parts.map((part) => stepLabel(part, words)))];
   return shown.length > 3 ? `${shown.slice(0, 3).join(" · ")} +${shown.length - 3}` : shown.join(" · ");
 }
-

@@ -251,6 +251,10 @@ export type LiveMessage = { type: "event"; event: Activity } | { type: "log"; lo
 export const builderSessionSchema = z.object({ agentId: z.string(), token: z.string(), expiresAt: z.number(), endpoint: z.string() });
 export type BuilderSession = z.infer<typeof builderSessionSchema>;
 
+/** The person's camel-builder chat: its route, its agent (null until it first opens), and the bot whose draft it has open. */
+export const builderStateSchema = z.object({ endpoint: z.string(), agentId: z.string().nullable(), openBot: z.string().nullable() });
+export type BuilderState = z.infer<typeof builderStateSchema>;
+
 export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji">> & { paused?: boolean };
 /** A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). */
 export type NewBot = { description: string; avatarEmoji?: string } & ({ name: string; appId?: never } | { appId: string; name?: never });

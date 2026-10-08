@@ -1,16 +1,31 @@
-import type { ChatSnapshot } from "@camelai/run/chat";
+import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  Activity, AppCheck, AppGuild, AppPatch, Bot, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewRequest, PreviewResult, Version,
+  Activity, AppCheck, AppGuild, AppPatch, Bot, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewRequest, PreviewResult, Version,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
 export type BuilderSnapshot = ChatSnapshot & { loaded: boolean };
 
-/** The builder chat: the part of `@camelai/run/chat`'s AgentChat the UI uses, so the mock can stand in for it. */
+/** What goes with a message: `viewing`, the bot the person has open in the app (the server passes it on as metadata). */
+export interface BuilderSend {
+  data?: { viewing?: string };
+}
+
+/**
+ * The person's camel-builder chat, about all their bots: the part of `@camelai/run/chat`'s AgentChat the UI uses, so
+ * the mock can stand in for it. It waits on the person through inputs (`snapshot.inputs`, and on their tool parts):
+ * a question ("Which bot?"), an approval (publish, roll back, delete), or a url (a bot token, at /connect/<id>).
+ */
 export interface BuilderChat {
   getSnapshot(): BuilderSnapshot;
   subscribe(listener: () => void): () => void;
-  send(text: string): Promise<unknown>;
+  /** Sends a message; resolves to its id (kept when the agent's copy of it arrives). */
+  send(text: string, options?: BuilderSend): Promise<{ id: string } | void>;
+  /** Answers an input: true/false for an approval or a url, a label (or labels, or own words) for a question. */
+  answer(input: ChatInput | string, value: InputValue | InputAnswer): Promise<void>;
+  decline(input: ChatInput | string): Promise<void>;
+  /** The page of history before the oldest message shown; false when there is none (`snapshot.hasOlder`). */
+  loadOlder(): Promise<boolean>;
   stop(): Promise<void>;
   destroy(): void;
 }
@@ -60,7 +75,13 @@ export interface Api {
   live(id: string, onMessage: (message: LiveMessage) => void): () => void;
   exportUrl(id: string): string;
 
-  builder(id: string): Promise<BuilderChat>;
+  /**
+   * The person's camel-builder chat (`/api/builder/chat`), about all their bots. With `bot`, the same chat through that
+   * bot's deprecated route, which names the bot in each message: the classic UI's builder.
+   */
+  builder(bot?: string): Promise<BuilderChat>;
+  /** The chat's agent and the bot it has open (`GET /api/builder`); nothing is made by asking. */
+  builderState(): Promise<BuilderState>;
 
   /** Bring your own Discord app: tokens go in, never come out. */
   apps(): Promise<DiscordApp[]>;

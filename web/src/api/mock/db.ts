@@ -20,7 +20,27 @@ export interface MockBot {
 }
 /** A connected Discord app, with the token the mock "Discord" knows it by (the real server never shows one). */
 export interface MockApp { app: DiscordApp; token: string; nameChanges: number[] }
-export interface MockState { signedIn: boolean; bots: MockBot[]; installed: string[]; seq: number; apps: MockApp[] }
+/** One turn of the person's camel-builder chat (about all their bots): what they said, the tool calls, the reply. */
+export interface MockTurn {
+  id: string;
+  user: string;
+  at: number;
+  /** The bot open in the app when it was sent (the message's metadata). */
+  viewing?: string;
+  parts: Array<{ name: string; args: Record<string, unknown>; result: string; error?: boolean }>;
+  reply: string;
+}
+export interface MockState {
+  signedIn: boolean;
+  bots: MockBot[];
+  installed: string[];
+  seq: number;
+  apps: MockApp[];
+  /** The person's camel-builder chat, made from the bots' own builder turns when it first opens. */
+  chat?: MockTurn[];
+  /** The bot whose draft camel-builder has open at /bot. */
+  openBot?: string | null;
+}
 
 export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";
 export const KIND_FEATURES: Record<Kind, string[]> = {

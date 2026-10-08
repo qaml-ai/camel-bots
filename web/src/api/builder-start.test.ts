@@ -6,7 +6,7 @@ import { api } from "./index";
 vi.mock("./index", () => ({ api: { builder: vi.fn() } }));
 
 test("the page takes the chat its route started; the route starts no other while the page holds it", async () => {
-  const made: Array<{ id: string; destroyed: boolean }> = [];
+  const made: Array<{ id: string | undefined; destroyed: boolean }> = [];
   vi.mocked(api.builder).mockImplementation(async (id) => {
     const chat = { id, destroyed: false };
     made.push(chat);

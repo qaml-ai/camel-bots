@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, appCheckSchema, appGuildSchema, discordAppSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, ApiError, appCheckSchema, appGuildSchema, builderStateSchema, discordAppSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   meSchema, pageSchema, previewResultSchema, versionSchema,
 } from "./types";
 
@@ -108,12 +108,13 @@ export const realApi: Api = {
   },
   exportUrl: (id) => `/api/bots/${enc(id)}/export`,
 
-  async builder(id): Promise<BuilderChat> {
-    // The person's camel-builder chat, through the bot's route (which names the bot in each message it sends): the chat
-    // client mints its own short-lived browser tokens through it (with our session cookie), and streams from camelRun
-    // directly.
-    return builderChat({ endpoint: `/api/bots/${enc(id)}/builder`, headers: { "X-Requested-With": "fetch" } });
+  async builder(bot): Promise<BuilderChat> {
+    // The person's camel-builder chat: the chat client mints its own short-lived browser tokens through the route (with
+    // our session cookie), and streams from camelRun directly. A bot's own route (the classic UI) names the bot in each
+    // message it sends.
+    return builderChat({ endpoint: bot ? `/api/bots/${enc(bot)}/builder` : "/api/builder/chat", headers: { "X-Requested-With": "fetch" } });
   },
+  builderState: () => json(builderStateSchema, "GET", "/api/builder"),
 
   apps: () => json(discordAppSchema.array(), "GET", "/api/apps"),
   app: (appId) => json(discordAppSchema, "GET", `/api/apps/${enc(appId)}`),
