@@ -2,6 +2,7 @@
 
 export * from "./admin.ts";
 export * from "./api.ts";
+export * from "./app-gateways.ts";
 export * from "./apps.ts";
 export * from "./commands.ts";
 export * from "./directory.ts";

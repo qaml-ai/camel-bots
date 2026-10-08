@@ -210,6 +210,8 @@ export interface AppClient {
   botUserId: Snowflake;
   generation: number;
   rest: DiscordRest;
+  /** For the app's gateway connection (app-gateways.ts) only. Never log it. */
+  token: string;
 }
 
 export interface DiscordAppsOptions {
@@ -344,6 +346,7 @@ export class DiscordApps {
       applicationId,
       botUserId: row.bot_user_id,
       generation,
+      token,
       rest: this.#rest(token, () => {
         void this.markNeedsToken(applicationId, generation, "Discord stopped accepting the bot token (it was reset or the bot was deleted).").catch((error) =>
           console.error(JSON.stringify({ type: "app_mark_failed", app: applicationId, error: (error as Error).message })),

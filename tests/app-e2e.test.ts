@@ -189,14 +189,16 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
 
 // Bring your own Discord app: the counter moves to its owner's own application. Connecting it points the app's
 // interactions endpoint at the node (the fake Discord PINGs it, as Discord does); its commands become the app's global
-// commands; a command and a button come to /interactions/<app> and are answered through that app's webhooks; the
-// schedule's post goes out with the app's own token; and once Discord stops accepting that token, the app needs a new one.
+// commands; a command and a button come to /interactions/<app> and are answered through that app's webhooks; a mention
+// comes through the app's own gateway connection and is answered with its token; the schedule's post goes out with it; and once Discord stops accepting that token, the app needs a new one.
 test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, async () => {
   const rest = await new FakeRest().start();
+  const gateway = await new FakeGateway().start();
   const camelRun = await fakeCamelRun();
   const apps = new FakeApps();
   apps.pingEndpoint = true;
   rest.handler = req => {
+    if (req.method === "GET" && req.path === "/gateway/bot") return { body: { url: gateway.url, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 } } };
     if (req.method === "GET" && /\/guilds\/\d+\/commands$/.test(req.path)) return { body: [] };
     return apps.handle(req);
   };
@@ -205,8 +207,9 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
   const vault = new LocalTokenVault(randomBytes(32));
   const node = await createNode({
     node: "byo-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
-    discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
+    discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: { totalShards: 1 } },
     camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
+    appGateways: { intervalMs: 50, identifyIntervalMs: 0 },
     web: { publicUrl: "https://bots.example.com", clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters" },
     apps: { vault },
     schedulerTickMs: 50,
@@ -214,7 +217,7 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
   after(async () => {
     await node.crash().catch(() => {});
     v8.close();
-    await Promise.all([rest.stop(), camelRun.close()]);
+    await Promise.all([rest.stop(), gateway.stop(), camelRun.close()]);
   });
 
   // The owner connects their app. Discord checks the endpoint with a signed PING, which the node answers.
@@ -254,10 +257,22 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
   await until(() => edits(click.token).length === 1, 15_000);
   assert.equal(edits(click.token)[0].body.content, "The count is **3**.");
 
+  // A mention of the app's own user, through the app's own gateway connection (the node holds shard 0, so it holds the
+  // apps' connections too); the reply is ctx.ai's, sent with the app's token.
+  await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 2 && p.d.token === own.token)));
+  const appConnection = gateway.connections.find(c => c.received.some(p => p.op === 2 && p.d.token === own.token))!;
+  const mention = { id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: USER, content: `<@${own.botUserId}> how high can you count?`, mentions: [{ id: own.botUserId, username: "Counter Deluxe", bot: true }] };
+  gateway.dispatch(appConnection, gateway.sessionOf(appConnection)!, "MESSAGE_CREATE", mention);
+  await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
+  const answered = rest.find("POST", `/channels/${CHANNEL}/messages`)[0];
+  assert.equal(answered.body.content, "Counting is my favorite thing!");
+  assert.equal(answered.body.message_reference.message_id, mention.id);
+  assert.equal(answered.headers.authorization, `Bot ${own.token}`);
+
   // The schedule posts with the app's own token.
   await node.db.query("update bot_schedules set next_at = now() where bot = 'counter' and name = 'daily'");
-  await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
-  const daily = rest.find("POST", `/channels/${CHANNEL}/messages`)[0];
+  await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 2, 15_000);
+  const daily = rest.find("POST", `/channels/${CHANNEL}/messages`)[1];
   assert.equal(daily.body.content, "Daily count: **3**.");
   assert.equal(daily.headers.authorization, `Bot ${own.token}`);
 
@@ -268,10 +283,12 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
     return apps.handle(req);
   };
   await node.db.query("update bot_schedules set next_at = now() where bot = 'counter' and name = 'daily'");
-  await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 2, 15_000);
+  await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 3, 15_000);
   for (let i = 0; i < 100 && (await connector.find(own.id))!.status === "ready"; i++) await new Promise(resolve => setTimeout(resolve, 25));
   assert.equal((await connector.find(own.id))!.status, "needs_token");
   // Its users are told plainly; the bot doesn't run.
   const later = await post({ ...base(), type: 2, data: { id: "600000000000000002", name: "show", type: 1 } });
   assert.equal(later.data.content, APP_NOT_READY);
+  // And its gateway connection closes.
+  await until(() => appConnection.ws.readyState === appConnection.ws.CLOSED, 15_000);
 });

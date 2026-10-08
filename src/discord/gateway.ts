@@ -17,7 +17,7 @@ import { routeMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
 import type { DiscordRest } from "./rest.ts";
 
-export const GatewayOp = { DISPATCH: 0, HEARTBEAT: 1, IDENTIFY: 2, RESUME: 6, RECONNECT: 7, INVALID_SESSION: 9, HELLO: 10, HEARTBEAT_ACK: 11 } as const;
+export const GatewayOp = { DISPATCH: 0, HEARTBEAT: 1, IDENTIFY: 2, PRESENCE_UPDATE: 3, RESUME: 6, RECONNECT: 7, INVALID_SESSION: 9, HELLO: 10, HEARTBEAT_ACK: 11 } as const;
 
 /** Close codes after which reconnecting can't help (bad token, sharding or intents): stop and report. */
 export const FATAL_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
@@ -51,6 +51,15 @@ export class IdentifyQueue {
   }
 }
 
+/** What the bot shows on Discord: online, with a custom status when `activity` is set. */
+export interface Presence {
+  activity: string | null;
+}
+
+function presencePayload(presence: Presence) {
+  return { since: null, status: "online", afk: false, activities: presence.activity ? [{ name: "Custom Status", type: 4, state: presence.activity }] : [] };
+}
+
 export interface ShardOptions {
   id: number;
   total: number;
@@ -60,6 +69,8 @@ export interface ShardOptions {
   identify: IdentifyQueue;
   /** First reconnect delay; doubles per failed attempt up to 30 s. */
   reconnectBaseMs?: number;
+  /** Sent with IDENTIFY; Discord's default (online, no activity) without it. */
+  presence?: Presence;
 }
 
 /**
@@ -77,11 +88,19 @@ export class Shard extends EventEmitter {
   #acked = true;
   #stopped = false;
   #attempts = 0;
+  #presence: Presence | undefined;
 
   constructor(options: ShardOptions) {
     super();
     this.id = options.id;
     this.#options = options;
+    this.#presence = options.presence;
+  }
+
+  /** Change what the bot shows: now when connected, and on every later IDENTIFY. */
+  setPresence(presence: Presence): void {
+    this.#presence = presence;
+    this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(presence) });
   }
 
   get sessionId() {
@@ -192,6 +211,7 @@ export class Shard extends EventEmitter {
         intents: this.#options.intents,
         properties: { os: process.platform, browser: "camel-bots", device: "camel-bots" },
         shard: [this.id, this.#options.total],
+        ...(this.#presence ? { presence: presencePayload(this.#presence) } : {}),
       },
     });
   }
@@ -278,6 +298,7 @@ export interface GatewayOptions {
   shardIds?: number[];
   identifyIntervalMs?: number;
   reconnectBaseMs?: number;
+  presence?: Presence;
 }
 
 /** All of this process's shards. Re-emits shard events with the shard id appended. */
@@ -300,7 +321,7 @@ export class Gateway extends EventEmitter {
     const identify = new IdentifyQueue(info.session_start_limit.max_concurrency || 1, this.#options.identifyIntervalMs ?? 5000);
     for (const id of ids) {
       if (id < 0 || id >= total) throw new Error(`shard ${id} is outside 0..${total - 1}`);
-      const shard = new Shard({ id, total, token: this.#options.token, intents: this.#options.intents, url: info.url, identify, reconnectBaseMs: this.#options.reconnectBaseMs });
+      const shard = new Shard({ id, total, token: this.#options.token, intents: this.#options.intents, url: info.url, identify, reconnectBaseMs: this.#options.reconnectBaseMs, ...(this.#options.presence ? { presence: this.#options.presence } : {}) });
       for (const event of ["dispatch", "ready", "resumed", "reconnecting", "fatal", "closed"]) {
         shard.on(event, (...args: unknown[]) => this.emit(event, ...args, id));
       }
@@ -311,6 +332,10 @@ export class Gateway extends EventEmitter {
 
   stop(): void {
     for (const shard of this.shards) shard.stop();
+  }
+
+  setPresence(presence: Presence): void {
+    for (const shard of this.shards) shard.setPresence(presence);
   }
 }
 

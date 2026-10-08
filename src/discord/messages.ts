@@ -12,6 +12,7 @@
 import type { MessageEvent, Snowflake } from "../types.ts";
 import { displayName, snowflakeTime, type RawMessage } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
+import type { DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -59,4 +60,41 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
     if (addressed || bound || mentioned) events.push(event(bot.id, addressed || mentioned));
   }
   return events;
+}
+
+/**
+ * MESSAGE_CREATE on a bring-your-own app's gateway → its one bot's event. The app has its own Discord user, so the bot
+ * sees every message in its bound channels (and their threads), messages that @mention it, reply to it or address it
+ * by name or prefix, and every DM to it. `rest` is the app's, for looking a thread's parent up.
+ */
+export async function routeAppMessage(
+  directory: BotDirectory,
+  bot: BotProfile,
+  appUserId: Snowflake,
+  message: RawMessage,
+  threads?: ThreadMap,
+  rest?: DiscordRest,
+): Promise<MessageEvent[]> {
+  if (message.author.bot || message.webhook_id) return [];
+  const replyTo = message.message_reference?.message_id;
+  const event = (mentionsBot: boolean): MessageEvent => ({
+    kind: "message",
+    bot: bot.id,
+    guild: message.guild_id ?? null,
+    channel: message.channel_id,
+    user: { id: message.author.id, name: displayName(message.author, message.member) },
+    at: snowflakeTime(message.id),
+    message: { id: message.id, content: message.content, mentionsBot, ...(replyTo ? { replyTo } : {}) },
+  });
+  if (!message.guild_id) return [event(true)];
+  const mentioned =
+    (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
+  const replied = message.referenced_message?.author?.id === appUserId;
+  const addressed = mentioned || replied || addresses(bot, message.content);
+  if (addressed) return [event(true)];
+  const channels = await directory.channels(bot.id, message.guild_id);
+  if (!channels.length) return [];
+  if (channels.includes(message.channel_id)) return [event(false)];
+  const parent = threads ? await threads.parentOf(message.channel_id, rest ?? null) : null;
+  return parent && channels.includes(parent) ? [event(false)] : [];
 }

@@ -1,0 +1,136 @@
+// Bring-your-own apps' gateway connections (src/discord/app-gateways.ts) and their message routing: one connection per
+// ready app serving a bot, intents from its flags, presence, reconnects on a new token, 4004 and 4014.
+import { test, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import type { MessageEvent } from "../src/types.ts";
+import { AppGateways, DiscordApps, Intents, LocalTokenVault, MemoryBotDirectory, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
+import { FakeApps, FakeGateway, FakeRest, snowflake, until } from "./discord/fakes.ts";
+import { testDatabase } from "./discord/pg.ts";
+
+const ANA = "300000000000000001";
+const GUILD = "100000000000000001";
+const CHANNEL = "200000000000000001";
+const OTHER = "200000000000000002";
+const THREAD = "200000000000000003";
+const USER = { id: "300000000000000005", username: "ana", global_name: "Ana" };
+
+const pg = await testDatabase();
+const skip = pg ? false : "TEST_DATABASE_URL is not set";
+const rest = await new FakeRest().start();
+const gateway = await new FakeGateway().start();
+const fakes = new FakeApps();
+rest.handler = req => req.path === "/gateway/bot"
+  ? { body: { url: gateway.url, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 } } }
+  : fakes.handle(req);
+after(async () => { await Promise.all([rest.stop(), gateway.stop()]); await pg?.close(); });
+beforeEach(async () => {
+  if (!pg) return;
+  await pg.db.query("delete from discord_bots");
+  await pg.db.query("delete from discord_apps");
+  await pg.db.query("insert into users (id, name) values ($1, 'Ana') on conflict do nothing", [ANA]);
+});
+
+test("an app's messages: its bound channels and their threads, mentions, replies, its name, and DMs", async () => {
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "mochi", name: "mochi", prefix: "m!" });
+  await directory.setApp("mochi", "700000000000000001");
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  const bot = (await directory.bot("mochi"))!;
+  const appUser = "700000000000000001";
+  const message = (fields: object) => ({ id: snowflake(), channel_id: OTHER, guild_id: GUILD, author: USER, content: "hello", ...fields });
+  const route = (fields: object, threads?: any) => routeAppMessage(directory, bot, appUser, message(fields) as any, threads);
+  const seen = async (fields: object, threads?: any) => (await route(fields, threads)).map(e => e.message.mentionsBot);
+
+  assert.deepEqual(await seen({ channel_id: CHANNEL }), [false], "every message in a bound channel");
+  assert.deepEqual(await seen({}), [], "not in other channels");
+  assert.deepEqual(await seen({ content: `<@${appUser}> hi` }), [true]);
+  assert.deepEqual(await seen({ mentions: [{ id: appUser, username: "mochi", bot: true }] }), [true]);
+  assert.deepEqual(await seen({ message_reference: { message_id: "1" }, referenced_message: { id: "1", author: { id: appUser, username: "mochi" } } }), [true]);
+  assert.deepEqual(await seen({ content: "m!roll" }), [true]);
+  assert.deepEqual(await seen({ content: "Mochi, roll" }), [true]);
+  assert.deepEqual(await seen({ guild_id: undefined, channel_id: "200000000000000099" }), [true], "a DM");
+  assert.deepEqual(await seen({ channel_id: CHANNEL, author: { ...USER, bot: true } }), [], "never bots");
+  assert.deepEqual(await seen({ channel_id: CHANNEL, webhook_id: "1" }), [], "never webhooks");
+  const threads = { parentOf: async (channel: string) => channel === THREAD ? CHANNEL : null };
+  assert.deepEqual(await seen({ channel_id: THREAD }, threads), [false], "a thread of a bound channel");
+  const event = (await route({ channel_id: CHANNEL }))[0]!;
+  assert.deepEqual({ ...event, at: 0, message: { ...event.message, id: "" } }, {
+    kind: "message", bot: "mochi", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: 0, message: { id: "", content: "hello", mentionsBot: false },
+  });
+});
+
+test("one connection per ready app serving a bot, following its token, intents, presence and bot", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const vault = new LocalTokenVault(randomBytes(32));
+  const apps = new DiscordApps({ db: pg!.db, vault, publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const one = fakes.add({ owner: ANA, flags: 0 });
+  const two = fakes.add({ owner: ANA, flags: 1 << 19 });
+  const idle = fakes.add({ owner: ANA });
+  for (const app of [one, two, idle]) await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.upsertBot({ id: "rex", name: "rex" });
+  await directory.setApp("mochi", one.id);
+  await directory.setApp("rex", two.id);
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  await pg!.db.query("update discord_apps set activity = 'Counting sheep' where application_id = $1", [two.id]);
+
+  const events: MessageEvent[] = [];
+  const gateways = new AppGateways({ apps, directory, dispatch: event => { events.push(event); }, intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {} });
+  after(() => gateways.stop());
+  const identifies = () => gateway.connections.flatMap(c => c.received.filter(p => p.op === 2).map(p => ({ conn: c, d: p.d })));
+  const identified = (token: string) => identifies().filter(i => i.d.token === token);
+  const before = gateway.connections.length;
+  await gateways.reconcile();
+  await gateway.until(() => identified(one.token).length === 1 && identified(two.token).length === 1);
+  assert.deepEqual(gateways.connected.sort(), [one.id, two.id].sort(), "an app serving no bot stays offline");
+  assert.equal(identified(idle.token).length, 0);
+  const first = identified(one.token)[0]!.d;
+  assert.equal(first.intents & Intents.MESSAGE_CONTENT, 0, "no message content without the intent");
+  assert.equal(first.intents & Intents.GUILD_MESSAGES, Intents.GUILD_MESSAGES);
+  assert.deepEqual(first.presence?.activities ?? [], []);
+  const second = identified(two.token)[0]!.d;
+  assert.equal(second.intents & Intents.MESSAGE_CONTENT, Intents.MESSAGE_CONTENT);
+  assert.deepEqual(second.presence.activities, [{ name: "Custom Status", type: 4, state: "Counting sheep" }]);
+  assert.equal(gateway.connections.length - before, 2);
+
+  // A message on mochi's app goes to mochi.
+  const conn = identified(one.token)[0]!.conn;
+  gateway.dispatch(conn, gateway.sessionOf(conn)!, "MESSAGE_CREATE", { id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: USER, content: "hi" });
+  await until(() => events.length === 1);
+  assert.equal(events[0]!.bot, "mochi");
+
+  // A new custom status is sent in place.
+  await pg!.db.query("update discord_apps set activity = 'Napping' where application_id = $1", [one.id]);
+  await gateways.reconcile();
+  await gateway.until(() => conn.received.some(p => p.op === 3));
+  assert.deepEqual(conn.received.find(p => p.op === 3).d.activities, [{ name: "Custom Status", type: 4, state: "Napping" }]);
+
+  // A new token reconnects with it.
+  fakes.apps.delete(one.token);
+  one.token = `${one.token.slice(0, -1)}8`;
+  fakes.apps.set(one.token, one);
+  await apps.connect(ANA, one.token, one.id);
+  await gateways.reconcile();
+  await gateway.until(() => identified(one.token).length === 1);
+
+  // Discord refuses the token at the gateway (4004): that generation needs a new one, and the app goes offline.
+  identified(one.token)[0]!.conn.ws.close(4004);
+  for (let i = 0; i < 100 && (await apps.find(one.id))!.status === "ready"; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal((await apps.find(one.id))!.status, "needs_token");
+  await gateways.reconcile();
+  assert.deepEqual(gateways.connected, [two.id]);
+
+  // Discord refuses Message Content (4014): the app is recorded without it and reconnects without it.
+  two.flags = 0;
+  identified(two.token)[0]!.conn.ws.close(4014);
+  for (let i = 0; i < 100 && (await apps.find(two.id))!.flags !== 0; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  await gateways.reconcile();
+  await gateway.until(() => identified(two.token).length === 2);
+  assert.equal(identified(two.token)[1]!.d.intents & Intents.MESSAGE_CONTENT, 0);
+
+  // Its bot moves back to the shared app: the app goes offline.
+  await directory.setApp("rex", null);
+  await gateways.reconcile();
+  assert.deepEqual(gateways.connected, []);
+});

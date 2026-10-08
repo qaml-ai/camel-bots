@@ -139,6 +139,11 @@ export class FakeGateway {
     else this.missed.push({ t, d });
   }
 
+  /** The session a connection identified or last resumed on. */
+  sessionOf(conn: GatewayConnection): string | undefined {
+    return [...this.#live].find(([, live]) => live === conn)?.[0];
+  }
+
   dispatch(conn: GatewayConnection, session: string, t: string, d: unknown): void {
     const s = this.sessions.get(session)!;
     s.seq++;
