@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { CamelRunAi } from "../src/app/ai.ts";
+import { commitReason } from "../src/app/dispatcher.ts";
 import { nextCron, parseCron } from "../src/app/cron.ts";
 import { Outbound } from "../src/app/outbound.ts";
 import { migrate } from "../src/db.ts";
@@ -142,4 +143,9 @@ test("ai: stateless runs without js_exec, JSON mode, and a daily spend cap per b
     // Another bot has its own.
     await ai.run("c", { prompt: "hi" });
   } finally { server.close(); }
+});
+
+test("a failed commit's reason: what the bot's writes ran into is code, losing the bot is host", () => {
+  const failed = (code?: string) => Object.assign(new Error("x"), code ? { code } : {});
+  assert.deepEqual(["quota", "timeout", "refused", "ERR_SQLITE_ERROR", "lost_claim", undefined].map(code => commitReason(failed(code))), ["code", "code", "code", "code", "host", "host"]);
 });

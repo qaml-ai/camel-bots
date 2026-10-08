@@ -31,6 +31,16 @@ export interface DispatcherOptions {
 
 export type Dispatched = { ran: false; reason: string } | { ran: true; node: string; outcome: EventOutcome };
 
+/**
+ * EventOutcome.reason for a commit that failed, from its StorageErrorCode: what the bot's writes ran into (a quota, a
+ * statement's deadline, refused SQL, SQLite's own errors) is "code"; this node losing the bot, or anything else, "host".
+ */
+export function commitReason(error: unknown): "code" | "host" {
+  const code = (error as { code?: unknown })?.code;
+  if (code === "quota" || code === "timeout" || code === "refused") return "code";
+  return typeof code === "string" && code.startsWith("ERR_SQLITE") ? "code" : "host";
+}
+
 export function sameSecret(given: string | null, secret: string) {
   const a = Buffer.from(given ?? ""), b = Buffer.from(secret);
   return a.length === b.length && timingSafeEqual(a, b);
@@ -125,9 +135,7 @@ export class Dispatcher {
     if (outcome.ok) {
       try { await database.commitEvent(); }
       catch (error) {
-        // A storage error's code (lost_claim, quota…) says why; anything else is the node's.
-        const code = (error as { code?: unknown }).code;
-        outcome = { ...outcome, ok: false, reason: typeof code === "string" && ["quota", "timeout", "refused", "lost_claim"].includes(code) ? code : "host", error: `The event's writes were not saved: ${(error as Error).message}` };
+        outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` };
       }
     } else database.abortEvent();
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
