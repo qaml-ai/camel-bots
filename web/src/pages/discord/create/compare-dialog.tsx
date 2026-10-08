@@ -1,8 +1,8 @@
 import { Check, ChevronDown, KeyRound } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import type { AppChoice, KindInfo } from "@/lib/create-flow";
 import { cn } from "@/lib/utils";
 import { AppTag, clock, Pill } from "./discord-bits";
@@ -164,8 +164,23 @@ const GRID = "grid grid-cols-[150px_minmax(0,1fr)_minmax(0,1fr)] gap-5 px-1 max-
  * label, and for each option a small Discord-style example and one sentence. The column headers stick while it scrolls.
  * Choosing an option picks it on step 2 and closes the dialog.
  */
-export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind }: { open: boolean; onOpenChange: (open: boolean) => void; app: AppChoice; onChoose: (app: AppChoice) => void; who: Who; kind: KindInfo }) {
+export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind, trigger }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  app: AppChoice;
+  onChoose: (app: AppChoice) => void;
+  who: Who;
+  kind: KindInfo;
+  /** The button that opens it, and gets focus back when it closes. */
+  trigger: ReactNode;
+}) {
   const [more, setMore] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  // "More differences" moves focus to the first of the rest.
+  const fifth = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (more) fifth.current?.focus();
+  }, [more]);
   const all = rows(who, kind);
   const shown = more ? all : all.slice(0, 4);
   return (
@@ -176,9 +191,18 @@ export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind }: 
         if (!next) setMore(false);
       }}
     >
-      <DialogContent className="top-[max(16px,8vh)] flex max-h-[calc(100dvh-max(16px,8vh)-16px)] w-[min(880px,calc(100%-2rem))] max-w-none translate-y-0 flex-col gap-0 overflow-hidden rounded-xl border-input bg-popover p-0 shadow-[0_16px_48px_rgb(0_0_0/0.6)] sm:max-w-none [&>[data-slot=dialog-close]]:top-5 [&>[data-slot=dialog-close]]:right-5">
+      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      <DialogContent
+        // Opening reads its title first.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          title.current?.focus();
+        }}
+        className="top-[max(16px,8vh)] flex max-h-[calc(100dvh-max(16px,8vh)-16px)] w-[min(880px,calc(100%-2rem))] max-w-none translate-y-0 flex-col gap-0 overflow-hidden rounded-xl border-input bg-popover p-0 shadow-[0_16px_48px_rgb(0_0_0/0.6)] sm:max-w-none [&>[data-slot=dialog-close]]:top-5 [&>[data-slot=dialog-close]]:right-5">
         <div className="flex-none px-5 pt-5 pb-2">
-          <DialogTitle className="pr-8 text-xl font-bold text-dc-strong">Camel's app or your own?</DialogTitle>
+          <DialogTitle ref={title} tabIndex={-1} className="pr-8 text-xl font-bold text-dc-strong outline-none">
+            Camel's app or your own?
+          </DialogTitle>
           <DialogDescription className="sr-only">What changes between Camel's app and your own Discord app.</DialogDescription>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
@@ -191,10 +215,13 @@ export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind }: 
           </div>
           {shown.map((row, index) => (
             <section key={row.label} aria-label={row.label} className={cn(GRID, "py-3.5", index > 0 && "border-t")}>
-              <h3 className="text-sm font-semibold text-dc-strong">{row.label}</h3>
+              <h3 ref={index === 4 ? fifth : undefined} tabIndex={-1} className="text-sm font-semibold text-dc-strong outline-none">
+                {row.label}
+              </h3>
               {OPTIONS.map(([key, label]) => (
                 <div key={key} className="grid content-start gap-2">
-                  <span className="hidden text-[11.5px] font-bold text-muted-foreground uppercase max-md:block">{label}</span>
+                  {/* Under the column headers on wider screens, so screen readers still hear which option it is. */}
+                  <span className="sr-only text-[11.5px] font-bold text-muted-foreground uppercase max-md:not-sr-only max-md:block">{label}</span>
                   <div className="flex min-h-[34px] items-center rounded-lg bg-dc-window px-2.5 py-2 text-[13.5px]">{row[key][0]}</div>
                   <p className="text-[13.5px] text-foreground">{row[key][1]}</p>
                 </div>

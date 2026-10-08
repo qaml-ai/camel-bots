@@ -35,6 +35,8 @@ describe("the preview's tour", () => {
     tour = run(tour, 10_000, true);
     expect(tour).toEqual({ index: 0, t: 1000, mode: "tour" });
     expect(progress(tour, lens[0])).toBe(1);
+    // Held at its end, a tick changes nothing: the same object, so nothing is drawn again.
+    expect(advance(tour, TICK_MS, lens, true)).toBe(tour);
     tour = run(tour, FADE_MS + TICK_MS);
     expect(tour.index).toBe(1);
   });

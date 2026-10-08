@@ -89,6 +89,8 @@ export function advance(tour: Tour, dt: number, lens: readonly number[], hold: b
   if (tour.mode === "rest") return tour;
   const len = lens[tour.index];
   const t = hold && tour.mode === "tour" ? Math.min(tour.t + dt, len) : tour.t + dt;
+  // Held at its end: nothing changes, and nothing needs drawing again.
+  if (t === tour.t) return tour;
   if (tour.mode === "one") return t >= len ? { index: tour.index, t: END, mode: "rest" } : { ...tour, t };
   if (t < len + FADE_MS) return { ...tour, t };
   // The tour ends resting on the first scene.

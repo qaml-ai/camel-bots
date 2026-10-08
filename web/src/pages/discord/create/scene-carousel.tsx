@@ -19,7 +19,10 @@ const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("
 export function SceneCarousel({ app, name, appName, look, kind, me }: { app: AppChoice; name: string; appName: string; look: Look; kind: KindInfo; me: Me }) {
   const [reduce] = useState(reducedMotion);
   const [tour, setTour] = useState(() => startTour(reduce));
-  const [hold, setHold] = useState(false);
+  // During the tour, pointing at it or focusing it holds on the current scene; each lets go on its own.
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const hold = hover || focus;
   const lens = useMemo(() => sceneLengths({ name, appName, command: kind.command.name }), [name, appName, kind]);
   const live = useRef({ lens, hold });
   live.current = { lens, hold };
@@ -42,16 +45,22 @@ export function SceneCarousel({ app, name, appName, look, kind, me }: { app: App
       className="gap-2.5"
       data-mode={tour.mode}
       // Holds once the pointer moves over it (not when it just appears under a resting pointer), and on keyboard focus.
-      onMouseMove={() => !hold && tour.mode === "tour" && setHold(true)}
-      onMouseLeave={() => setHold(false)}
-      onFocus={() => setHold(true)}
+      onMouseMove={() => !hover && tour.mode === "tour" && setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onFocus={() => setFocus(true)}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHold(false);
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocus(false);
       }}
     >
       <TabsList variant="underline" aria-label="What changes">
         {SCENES.map((item) => (
-          <TabsTrigger key={item.id} value={item.id} className="after:hidden">
+          <TabsTrigger
+            key={item.id}
+            value={item.id}
+            className="after:hidden"
+            // The tab that's already picked doesn't change the value, so a click on it plays its scene again here.
+            onClick={() => item.id === scene.id && pick(item.id)}
+          >
             {item.label}
             {item.id === scene.id ? (
               <span

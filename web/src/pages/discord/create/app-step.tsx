@@ -33,18 +33,27 @@ export function AppStep({ app, onApp, name, appName, look, kind, me, nav }: {
       <div className="grid gap-3 min-[1100px]:mt-1 min-[1100px]:grid-cols-[360px_minmax(0,520px)] min-[1100px]:gap-10">
         <div className="grid content-start gap-2.5">
           <AppCards app={app} onApp={onApp} name={name} command={kind.command.name} className="min-[1100px]:grid-cols-1" />
-          {/* Right under the cards, so the button bar never covers it. */}
-          <Button variant="grey" size="sm" className="mt-0.5 mb-2 h-7 justify-self-start gap-1 px-2.5 text-[13px]" onClick={() => setComparing(true)}>
-            See every difference
-            <ChevronRight className="size-3.5" />
-          </Button>
+          {/* Right under the cards, so the button bar never covers it. It opens the comparison, which gives focus back to it. */}
+          <CompareDialog
+            open={comparing}
+            onOpenChange={setComparing}
+            app={app}
+            onChoose={onApp}
+            who={{ name, appName, look }}
+            kind={kind}
+            trigger={
+              <Button variant="grey" size="sm" className="mt-0.5 mb-2 h-7 justify-self-start gap-1 px-2.5 text-[13px]">
+                See every difference
+                <ChevronRight className="size-3.5" />
+              </Button>
+            }
+          />
           <div data-slot="app-nav" className="mt-2.5 hidden items-center justify-between gap-3 min-[1100px]:flex">
             {nav}
           </div>
         </div>
         <SceneCarousel app={app} name={name} appName={appName} look={look} kind={kind} me={me} />
       </div>
-      <CompareDialog open={comparing} onOpenChange={setComparing} app={app} onChoose={onApp} who={{ name, appName, look }} kind={kind} />
     </>
   );
 }
