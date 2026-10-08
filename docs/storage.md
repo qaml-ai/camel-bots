@@ -17,6 +17,13 @@ tables `migrations/002_storage.sql`.
   1000 records or 32 MB of them, and when a bot is released.
 - **Restore.** Each acquire rebuilds the file from the latest snapshot (checked against its sha256) and the records
   after it (gap-free, each continuing a sha256 hash chain), in a temporary file swapped in at the end.
+- **SQLite runs off the main thread.** Each bot's local database lives on one of the node's SQLite worker threads
+  (`SqliteWorkers`, default `min(cores, 8)` and at least 2), pinned at open to the one with the fewest bots; its
+  statements, commits, restores, snapshots (`VACUUM INTO`, gzip) and exports all run there. The main thread keeps
+  ownership, the Postgres log, object storage and the Discord gateway, so a statement running to its deadline never
+  delays timers there or bots on other workers (`tests/storage-workers.test.ts`). Each SQL call costs one message hop
+  to the worker and back (tens of microseconds). A worker that dies fails only the open events of its bots; their next
+  events restore from the log.
 - **Limits** are enforced in SQLite itself: the size cap through `max_page_count`, the statement deadline and the
   authorizer through `native/sqlite-guard` (Node 22's node:sqlite exposes neither a progress handler nor an authorizer).
 
@@ -25,5 +32,7 @@ Known gaps:
 - **Orphan snapshots.** A compaction whose fenced transaction fails (its node lost the bot) leaves its upload in object
   storage, unreferenced. A background job will delete objects under `snapshots/` that `bot_snapshots` does not name
   (not built yet; low priority, the objects are small and rare).
+- Bots pinned to the same worker share it: one's statement running to its 1 s deadline delays the others' SQL there
+  for that long. More workers shrink the odds; bots are not moved between workers once pinned.
 - A dead node's bots wait for its heartbeat to expire: there is no probing of late peers.
 - Every acquire restores fully; the local file of an earlier ownership is not reused.

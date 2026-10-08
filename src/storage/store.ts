@@ -3,6 +3,7 @@ import type pg from "pg";
 import { BotDatabase, type CompactionPolicy, type StorageLimits } from "./bot-database.ts";
 import type { ObjectStore } from "./object-store.ts";
 import { NotOwner, type Ownership, type Route } from "./ownership.ts";
+import { SqliteWorkers } from "./worker-pool.ts";
 
 export interface BotStoreOptions {
   db: pg.Pool;
@@ -10,6 +11,8 @@ export interface BotStoreOptions {
   ownership: Ownership;
   /** Where this node keeps its bots' local files. */
   dir: string;
+  /** The SQLite worker threads its bots' databases run on (default: a pool of its own, closed with the store). */
+  workers?: SqliteWorkers;
   limits?: Partial<StorageLimits>;
   compaction?: Partial<CompactionPolicy>;
 }
@@ -19,11 +22,13 @@ export interface BotStoreOptions {
  * has it); when the node fences itself every database is closed, and the next `open` acquires again.
  */
 export class BotStore {
-  private readonly options: BotStoreOptions;
+  private readonly options: BotStoreOptions & { workers: SqliteWorkers };
+  private readonly ownWorkers: boolean;
   private readonly bots = new Map<string, Promise<BotDatabase>>();
 
   constructor(options: BotStoreOptions) {
-    this.options = options;
+    this.ownWorkers = !options.workers;
+    this.options = { ...options, workers: options.workers ?? new SqliteWorkers() };
     options.ownership.onFence(() => this.dropAll());
   }
 
@@ -82,5 +87,6 @@ export class BotStore {
   /** Release every bot (with a snapshot each) and close. */
   async close() {
     await Promise.all([...this.bots.keys()].map(bot => this.release(bot)));
+    if (this.ownWorkers) await this.options.workers.close();
   }
 }

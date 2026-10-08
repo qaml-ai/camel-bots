@@ -6,7 +6,7 @@ import { after } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import pg from "pg";
 import { migrate } from "../src/db.ts";
-import { BotStore, MemoryObjectStore, Ownership, type CompactionPolicy, type StorageLimits } from "../src/storage/index.ts";
+import { BotStore, MemoryObjectStore, Ownership, SqliteWorkers, type CompactionPolicy, type StorageLimits } from "../src/storage/index.ts";
 
 /** CI's Postgres service; locally, camelRun's agent-runtime-pg container works. */
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://postgres:test@127.0.0.1:55432/postgres";
@@ -43,9 +43,12 @@ export function tempDir() {
 export interface TestNode { name: string; db: pg.Pool; ownership: Ownership; store: BotStore; dir: string }
 
 /** A cluster of nodes over one schema and one object store, each with its own pool, files and ownership. */
-export async function testCluster(options: { ttlMs?: number; limits?: Partial<StorageLimits>; compaction?: Partial<CompactionPolicy> } = {}) {
+export async function testCluster(options: { ttlMs?: number; workers?: number; limits?: Partial<StorageLimits>; compaction?: Partial<CompactionPolicy> } = {}) {
   const { pool } = await testDatabase();
   const objects = new MemoryObjectStore();
+  // The nodes share the SQLite workers, as nodes in one process may (each bot's database there has a handle of its own).
+  const workers = new SqliteWorkers({ size: options.workers ?? 2 });
+  cleanups.push(() => workers.close());
   const admin = pool();
   const nodes: TestNode[] = [];
   const node = async (name: string): Promise<TestNode> => {
@@ -53,7 +56,7 @@ export async function testCluster(options: { ttlMs?: number; limits?: Partial<St
     const ownership = new Ownership(db, { node: name, ttlMs: options.ttlMs ?? 60_000 });
     await ownership.start();
     const dir = tempDir();
-    const store = new BotStore({ db, objects, ownership, dir, limits: options.limits, compaction: options.compaction });
+    const store = new BotStore({ db, objects, ownership, dir, workers, limits: options.limits, compaction: options.compaction });
     const created = { name, db, ownership, store, dir };
     nodes.push(created);
     return created;
@@ -64,7 +67,7 @@ export async function testCluster(options: { ttlMs?: number; limits?: Partial<St
     killed.ownership.stop();
     await admin.query("update nodes set expires_at = now() - interval '1 millisecond' where node = $1", [killed.name]);
   };
-  return { admin, objects, node, kill };
+  return { admin, objects, workers, node, kill };
 }
 
 type Value = string | number | bigint | null | Uint8Array;

@@ -1,0 +1,382 @@
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { constants, DatabaseSync, type Session, type StatementSync } from "node:sqlite";
+import type { SqlRow, SqlValue } from "../types.ts";
+import { QuotaExceeded, SqlRefused, StatementTimeout } from "./errors.ts";
+import { GuardedConnection } from "./guard.ts";
+import { chain, decodeRecord, encodeRecord, GENESIS, type Step } from "./log.ts";
+import { classify } from "./sql-text.ts";
+
+export interface StorageLimits {
+  /** The database's size cap (page_count × page_size), enforced by SQLite's max_page_count: writes past it fail. */
+  maxBytes: number;
+  /** How long one statement may run before SQLite interrupts it. */
+  statementMs: number;
+  /** The most rows, and bytes (strings and blobs at their length, numbers at 8), one query may return. */
+  maxRows: number;
+  maxResultBytes: number;
+  /** The largest log record one event may write. */
+  maxEventBytes: number;
+}
+
+export const DEFAULT_LIMITS: StorageLimits = {
+  maxBytes: 100 * 1024 * 1024,
+  statementMs: 1_000,
+  maxRows: 10_000,
+  maxResultBytes: 4 * 1024 * 1024,
+  maxEventBytes: 16 * 1024 * 1024,
+};
+
+/** What a restore starts from: the snapshot (gzipped, as stored) and the log records after it, as Postgres has them. */
+export interface RestoreInput {
+  snapshot?: { gzipped: Uint8Array; sha256: string; seq: number; hash: Uint8Array; key: string };
+  rows: Array<{ seq: number; record: Uint8Array; hash: Uint8Array }>;
+}
+
+/** A position in the bot's log: the last record the file holds, and its link in the hash chain. */
+export interface Position { seq: number; hash: Uint8Array }
+
+interface EventState {
+  steps: Step[];
+  /** The session recording row changes since the last step; none while a schema change runs. */
+  session?: Session;
+  /** sqlite_sequence as the event began, to see whether AUTOINCREMENT counters moved. */
+  sequences: string;
+  /** The bot's open transaction (a savepoint), and how many steps there were when it began. */
+  transaction?: { mark: number };
+  /** Set once SQLite rolled the event's transaction back by itself (an interrupt, a full disk): it can only abort. */
+  broken?: Error;
+}
+
+/**
+ * A bot's local SQLite file and the SQLite side of its events. Everything here is synchronous and runs in a SQLite
+ * worker thread (sqlite-worker.ts), never on the main thread: a bot's statement may run for up to its deadline, and that
+ * must not stall other bots or the node's timers. BotDatabase, on the main thread, drives it and owns the Postgres side.
+ *
+ * Every event is one local transaction. `prepareCommit` turns what it wrote (session changesets, schema changes,
+ * AUTOINCREMENT counters) into one record and leaves the transaction open; once the record is in the log the main thread
+ * calls `finishCommit`, or `abort`.
+ */
+export class LocalDatabase {
+  private readonly path: string;
+  private readonly limits: StorageLimits;
+  private connection?: GuardedConnection;
+  private schemaVersion?: StatementSync;
+  private position: Position = { seq: 0, hash: GENESIS };
+  private event?: EventState;
+
+  constructor(path: string, limits: StorageLimits) {
+    this.path = path;
+    this.limits = limits;
+  }
+
+  /**
+   * Rebuild the file: check the snapshot against its sha256, apply each record after it in order (each must continue
+   * the hash chain), then swap the result in. It always starts from the snapshot, so it can be run again.
+   */
+  restore(input: RestoreInput): Position {
+    const building = `${this.path}.${randomUUID()}.restoring`;
+    let seq = 0, hash: Uint8Array = GENESIS;
+    try {
+      if (input.snapshot) {
+        const { gzipped, sha256, key } = input.snapshot;
+        const file = gunzipSync(gzipped);
+        if (createHash("sha256").update(file).digest("hex") !== sha256) throw new Error(`Snapshot ${key} does not match its checksum`);
+        writeFileSync(building, file);
+        ({ seq, hash } = input.snapshot);
+      }
+      const connection = new GuardedConnection(building);
+      try {
+        connection.trusted(db => db.exec("pragma journal_mode = delete; pragma synchronous = off"));
+        for (const row of input.rows) {
+          if (row.seq !== seq + 1) throw new Error(`The log skips from ${seq} to ${row.seq}`);
+          const link = chain(hash, row.seq, row.record);
+          if (!link.equals(row.hash)) throw new Error(`Record ${row.seq} does not continue its hash chain`);
+          replay(connection, decodeRecord(row.record));
+          seq = row.seq;
+          hash = link;
+        }
+      } finally { connection.close(); }
+      this.close();
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(this.path + suffix, { force: true });
+      renameSync(building, this.path);
+    } finally { rmSync(building, { force: true }); }
+    const connection = this.connection = new GuardedConnection(this.path);
+    connection.trusted(db => {
+      // Durability is the log's: the local file needs no fsync.
+      db.exec("pragma journal_mode = wal; pragma synchronous = off");
+      const pageSize = Number((db.prepare("pragma page_size").get() as { page_size: number }).page_size);
+      db.exec(`pragma max_page_count = ${Math.max(1, Math.floor(this.limits.maxBytes / pageSize))}`);
+    });
+    this.schemaVersion = connection.db.prepare("pragma schema_version");
+    this.position = { seq, hash };
+    return this.position;
+  }
+
+  private get open(): GuardedConnection {
+    if (!this.connection) throw new Error("The database is not open");
+    return this.connection;
+  }
+
+  begin() {
+    if (this.event) throw new Error("An event is already open");
+    this.open.trusted(db => db.exec("begin immediate"));
+    this.event = { steps: [], sequences: this.sequences(), session: this.open.db.createSession() };
+  }
+
+  /**
+   * End the event's writing: its record and the position it takes in the log, with the transaction left open (null
+   * when it wrote nothing: then it is committed already).
+   */
+  prepareCommit(): { record: Uint8Array; seq: number; hash: Uint8Array } | null {
+    const event = this.current();
+    // A transaction the handler left open is rolled back, as closing a connection would.
+    if (event.transaction) this.undo(event);
+    this.cut(event);
+    const sequences = this.sequences();
+    if (sequences !== event.sequences) event.steps.push({ type: "sequence", rows: JSON.parse(sequences) });
+    if (!event.steps.length) {
+      this.open.trusted(db => db.exec("commit"));
+      this.event = undefined;
+      return null;
+    }
+    const record = encodeRecord(event.steps);
+    if (record.byteLength > this.limits.maxEventBytes) throw new QuotaExceeded(`This event wrote ${record.byteLength} bytes of changes, more than the ${this.limits.maxEventBytes} allowed`);
+    const seq = this.position.seq + 1;
+    return { record, seq, hash: chain(this.position.hash, seq, record) };
+  }
+
+  /** The record is in the log: commit locally, at its position. */
+  finishCommit(position: Position) {
+    this.current();
+    this.event = undefined;
+    this.open.trusted(db => db.exec("commit"));
+    this.position = position;
+  }
+
+  /** Roll the event back, if one is open. */
+  abort() {
+    const event = this.event;
+    this.event = undefined;
+    event?.session?.close();
+    if (this.connection?.db.isOpen && this.connection.db.isTransaction) this.connection.trusted(db => db.exec("rollback"));
+  }
+
+  private current(): EventState {
+    if (!this.event) throw new Error("No event is open: SQL runs only inside a handler");
+    if (this.event.broken) throw this.event.broken;
+    return this.event;
+  }
+
+  /** End the current run of row changes: its changeset becomes a step. */
+  private cut(event: EventState) {
+    if (!event.session) return;
+    // Sessions read the schema with SQL of their own, which the authorizer must let through.
+    const changeset = this.open.trusted(() => event.session!.changeset());
+    event.session.close();
+    event.session = undefined;
+    if (changeset.byteLength) event.steps.push({ type: "changeset", bytes: changeset });
+  }
+
+  private sequences(): string {
+    return this.open.trusted(db => {
+      // SQLite creates the table with the first AUTOINCREMENT table.
+      if (!db.prepare("select 1 from sqlite_schema where name = 'sqlite_sequence'").get()) return "[]";
+      return JSON.stringify(db.prepare("select name, seq from sqlite_sequence order by name").all());
+    });
+  }
+
+  exec(sql: string, params: SqlValue[]): { changes: number; lastInsertRowid: number | null } {
+    return this.statement(sql, params, statement => {
+      const { changes, lastInsertRowid } = statement.run(...params);
+      return { changes: Number(changes), lastInsertRowid: Number(changes) ? Number(lastInsertRowid) : null };
+    });
+  }
+
+  query(sql: string, params: SqlValue[]): SqlRow[] {
+    return this.statement(sql, params, statement => {
+      const rows: SqlRow[] = [];
+      let bytes = 0;
+      for (const row of statement.iterate(...params)) {
+        if (rows.length >= this.limits.maxRows) throw new QuotaExceeded(`The query returned more than ${this.limits.maxRows} rows`);
+        for (const value of Object.values(row)) bytes += typeof value === "string" ? value.length : value instanceof Uint8Array ? value.byteLength : 8;
+        if (bytes > this.limits.maxResultBytes) throw new QuotaExceeded(`The query returned more than ${this.limits.maxResultBytes} bytes`);
+        rows.push({ ...row } as SqlRow);
+      }
+      return rows;
+    });
+  }
+
+  beginTransaction() {
+    const event = this.current();
+    if (event.transaction) throw new Error("A transaction is already open");
+    this.cut(event);
+    this.open.trusted(db => db.exec("savepoint bot_transaction"));
+    event.transaction = { mark: event.steps.length };
+    event.session = this.open.db.createSession();
+  }
+
+  commitTransaction() {
+    const event = this.current();
+    if (!event.transaction) throw new Error("No transaction is open");
+    this.open.trusted(db => db.exec("release bot_transaction"));
+    event.transaction = undefined;
+  }
+
+  rollbackTransaction() {
+    const event = this.current();
+    if (!event.transaction) throw new Error("No transaction is open");
+    this.undo(event);
+  }
+
+  private undo(event: EventState) {
+    event.session?.close();
+    this.open.trusted(db => db.exec("rollback to bot_transaction; release bot_transaction"));
+    // Schema changes made inside it are undone too.
+    event.steps.length = event.transaction!.mark;
+    event.transaction = undefined;
+    event.session = this.open.db.createSession();
+  }
+
+  private statement<T>(sql: string, params: SqlValue[], run: (statement: StatementSync) => T): T {
+    const event = this.current();
+    if (typeof sql !== "string") throw new SqlRefused("SQL must be a string");
+    if (!Array.isArray(params) || !params.every(value => value === null || typeof value === "string" || typeof value === "number" || typeof value === "bigint" || value instanceof Uint8Array)) {
+      throw new SqlRefused("Parameters must be strings, numbers, bigints, null or bytes");
+    }
+    if (classify(sql) === "schema") return this.schemaChange(event, sql, params, run);
+    const version = this.schemaVersion!.get();
+    try { return this.bounded(event, () => run(this.open.db.prepare(sql))); }
+    finally {
+      // classify() said this changes no schema; were it wrong, the log would miss the change.
+      if (!event.broken && this.schemaVersion!.get()?.schema_version !== version?.schema_version) {
+        event.broken = new SqlRefused("This statement changed the schema without CREATE, ALTER or DROP");
+      }
+    }
+  }
+
+  /** A schema change: logged as its SQL (sessions record rows only), between the changesets before and after it. */
+  private schemaChange<T>(event: EventState, sql: string, params: SqlValue[], run: (statement: StatementSync) => T): T {
+    if (params.length) throw new SqlRefused("CREATE, ALTER and DROP take no parameters");
+    // Row changes the statement itself makes (a dropped table's foreign key actions) are not recorded: replaying the
+    // statement makes them again.
+    this.cut(event);
+    this.open.trusted(db => db.exec("savepoint schema_change"));
+    let done = false;
+    const before = this.schemaVersion!.get()?.schema_version;
+    try {
+      const result = this.bounded(event, () => run(this.open.db.prepare(sql)));
+      const problem = this.open.trusted(keylessTable);
+      if (problem) throw new SqlRefused(problem);
+      this.open.trusted(db => db.exec("release schema_change"));
+      done = true;
+      // One that changed nothing (`create table if not exists`, which ctx.kv runs in each event using it) is not logged.
+      if (this.schemaVersion!.get()?.schema_version !== before) event.steps.push({ type: "schema", sql });
+      return result;
+    } catch (error) {
+      if (!done && !event.broken && this.open.db.isTransaction) this.open.trusted(db => db.exec("rollback to schema_change; release schema_change"));
+      throw error;
+    } finally {
+      if (!event.broken) event.session = this.open.db.createSession();
+    }
+  }
+
+  /** Run one of the bot's statements under the statement deadline, translating SQLite's refusals. */
+  private bounded<T>(event: EventState, work: () => T): T {
+    this.open.deadline(this.limits.statementMs);
+    try { return work(); }
+    catch (error) {
+      const translated = translate(error, this.limits);
+      // An interrupt or a full disk can roll the whole transaction back: then the event can only abort.
+      if (!this.open.db.isTransaction) event.broken = translated;
+      throw translated;
+    } finally { this.open.deadline(0); }
+  }
+
+  /**
+   * A gzipped consistent copy of the committed database (`VACUUM INTO` on a second connection, which sees only committed
+   * transactions) and the log position it holds, or null when that is not past `after`.
+   */
+  snapshot(after: number): (Position & { gzipped: Uint8Array; sha256: string; bytes: number }) | null {
+    const { seq, hash } = this.position;
+    if (seq <= after) return null;
+    const copy = `${this.path}.${randomUUID()}.snapshot`;
+    try {
+      this.copyTo(copy);
+      const file = readFileSync(copy);
+      return { seq, hash, gzipped: gzipSync(file), sha256: createHash("sha256").update(file).digest("hex"), bytes: file.byteLength };
+    } finally { rmSync(copy, { force: true }); }
+  }
+
+  /** A consistent copy of the committed database at `path`. */
+  exportTo(path: string) {
+    if (!this.connection) throw new Error("The database is not open");
+    rmSync(path, { force: true });
+    this.copyTo(path);
+  }
+
+  private copyTo(path: string) {
+    const reader = new DatabaseSync(this.path, { readOnly: true });
+    try { reader.exec(`vacuum into '${path.replaceAll("'", "''")}'`); }
+    finally { reader.close(); }
+  }
+
+  close() {
+    this.abort();
+    this.connection?.close();
+    this.connection = undefined;
+  }
+}
+
+/** Apply one record to a database being rebuilt. */
+function replay(connection: GuardedConnection, steps: Step[]) {
+  connection.trusted(db => {
+    for (const step of steps) {
+      if (step.type === "schema") {
+        // As it first ran: with foreign keys on, so a dropped table's foreign key actions happen again.
+        db.exec(step.sql);
+      } else if (step.type === "changeset") {
+        // A changeset holds every row its event changed, those that triggers and foreign key actions changed too.
+        db.exec("pragma foreign_keys = off");
+        connection.triggers(false);
+        try {
+          const applied = db.applyChangeset(step.bytes, { onConflict: () => constants.SQLITE_CHANGESET_ABORT });
+          if (!applied) throw new Error("A changeset did not apply cleanly: the database differs from the log");
+        } finally {
+          connection.triggers(true);
+          db.exec("pragma foreign_keys = on");
+        }
+      } else {
+        db.exec("delete from sqlite_sequence");
+        const insert = db.prepare("insert into sqlite_sequence (name, seq) values (?, ?)");
+        for (const row of step.rows) insert.run(row.name, row.seq);
+      }
+    }
+  });
+}
+
+/**
+ * Why the schema cannot be logged, if it cannot: sessions record only rows of tables with a primary key, and skip rows
+ * whose key holds a NULL, which an ordinary table's non-INTEGER key allows.
+ */
+function keylessTable(db: DatabaseSync): string | undefined {
+  const tables = db.prepare("select name, wr from pragma_table_list where schema = 'main' and type = 'table' and name not like 'sqlite\\_%' escape '\\'").all() as Array<{ name: string; wr: number }>;
+  const keys = db.prepare("select name, type, \"notnull\" from pragma_table_info(?) where pk > 0");
+  for (const table of tables) {
+    const columns = keys.all(table.name) as Array<{ name: string; type: string; notnull: number }>;
+    if (!columns.length) return `Table ${table.name} needs a PRIMARY KEY (for example id INTEGER PRIMARY KEY): changes to tables without one cannot be saved`;
+    if (table.wr || (columns.length === 1 && columns[0].type.toUpperCase() === "INTEGER")) continue;
+    const nullable = columns.find(column => !column.notnull);
+    if (nullable) return `Column ${table.name}.${nullable.name} is part of the PRIMARY KEY, so declare it NOT NULL`;
+  }
+  return undefined;
+}
+
+function translate(error: unknown, limits: StorageLimits): Error {
+  const message = (error as Error)?.message ?? String(error);
+  if (/^interrupted$/.test(message)) return new StatementTimeout(`The statement ran longer than ${limits.statementMs} ms`);
+  if (/database or disk is full/.test(message)) return new QuotaExceeded(`The database is full (${limits.maxBytes} bytes at most)`);
+  if (/not authorized|authorization denied/.test(message)) return new SqlRefused(`Not allowed: ${message}`);
+  return error instanceof Error ? error : new Error(message);
+}
