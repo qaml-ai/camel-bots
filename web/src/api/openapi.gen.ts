@@ -238,7 +238,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The draft's files */
+        /** The bot's saved code: its files */
         get: operations["getApiBotsBy_idFiles"];
         put?: never;
         post?: never;
@@ -255,7 +255,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One draft file (path may contain /) */
+        /** One file of the saved code (path may contain /) */
         get: operations["getApiBotsBy_idFilesBy_path"];
         put?: never;
         post?: never;
@@ -274,7 +274,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Bundle the draft: its manifest or its problems */
+        /** Bundle and typecheck the saved code: its manifest or its problems */
         post: operations["postApiBotsBy_idCheck"];
         delete?: never;
         options?: never;
@@ -291,7 +291,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run the draft for one event against the bot's preview database; Discord actions are recorded */
+        /** Run the saved code for one event against the bot's preview database; Discord actions are recorded */
         post: operations["postApiBotsBy_idPreview"];
         /** Start the preview database afresh */
         delete: operations["deleteApiBotsBy_idPreview"];
@@ -326,7 +326,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Release a version, or a new one from the draft: 422 draft_invalid, with its problems, unless it checks clean (types included) */
+        /** Release a version, or a new one from the saved code: 422 draft_invalid, with its problems, unless it checks clean (types included) */
         post: operations["postApiBotsBy_idRelease"];
         delete?: never;
         options?: never;

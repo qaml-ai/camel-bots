@@ -3,6 +3,7 @@ import { Agents, schema, tool } from "@camelai/run";
 import { createAgentHandler, serveTools, type AgentHandler } from "@camelai/run/server";
 import type { Db } from "../db.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
+import { DRAFT_MOUNT, Drafts } from "./drafts.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 
@@ -38,8 +39,11 @@ const TOOLS_PATH = "/builder/mcp";
 const APPLY_WINDOW_MS = 120_000;
 
 /**
- * The builder: a camelRun agent per bot, whose tools (the bot's draft files, check, preview, logs) this app serves over
- * HTTP at /builder/mcp, named in the `camel-bots-builder` definition. Every call carries the runtime's signed identity:
+ * The builder: a camelRun agent per bot. It works on the bot's draft with camelRun's own file tools, in the bot's draft
+ * volume mounted at /bot (src/api/drafts.ts); its own workspace stays at /workspace, for scratch. Its other tools
+ * (check, preview, save, logs) this app serves over HTTP at /builder/mcp, named in the `camel-bots-builder` definition;
+ * they read the draft from the volume. `save` makes the draft the bot's code, which the web app shows and a release
+ * bundles. Every call carries the runtime's signed identity:
  * the agent's subject (the bot's owner) and its context (`{ bot }`), both set when the agent was made and out of the
  * model's reach. A call is answered only when that subject still owns that bot. The agent never releases: that is
  * the owner's click.
@@ -50,6 +54,7 @@ const APPLY_WINDOW_MS = 120_000;
 export class Builder {
   private readonly config: BuilderConfig;
   readonly agents: Agents;
+  readonly drafts: Drafts;
   private definition?: Promise<string>;
   private tenant?: Promise<string>;
   private tools?: Promise<(request: Request) => Promise<Response>>;
@@ -60,6 +65,7 @@ export class Builder {
   constructor(config: BuilderConfig) {
     this.config = config;
     this.agents = new Agents({ apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
+    this.drafts = new Drafts(config.db, this.agents.runtime);
     this.chat = createAgentHandler({
       apiKey: config.camelRun.apiKey,
       url: config.camelRun.url,
@@ -93,8 +99,8 @@ export class Builder {
       name: "camel-bots builder",
       description: "Builds one camel-bots Discord bot with its owner",
       systemPrompt: BUILDER_INSTRUCTIONS,
-      // The bot's files are its own tools' (bot_files); a workspace of the runtime's would only confuse the model.
-      fileTools: false,
+      // The draft is a volume of the agent's (/bot), which it works on with the runtime's file tools.
+      fileTools: true,
       ...(this.config.model ? { model: this.config.model } : {}),
       mcpServers: [{ name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct" }],
     });
@@ -114,19 +120,34 @@ export class Builder {
   }
 
   /**
-   * Make (or bring up to date) a bot's builder agent. The runtime's own call, not `agents.upsert`, which would also
-   * connect to the agent's events: this process serves no tools over that connection, and holds none.
+   * Make (or bring up to date) a bot's builder agent, with the bot's draft volume mounted at /bot. The runtime's own
+   * call, not `agents.upsert`, which would also connect to the agent's events: this process serves no tools over that
+   * connection, and holds none. The mounts are set after: an upsert refuses mounts that differ from an existing
+   * agent's, and keeps the agent's own workspace only when it is given none.
    */
   async ensureAgent(bot: string, owner: string): Promise<string> {
-    const { session } = await this.agents.runtime.upsertAgent(agentKey(bot), await this.setup(bot, owner));
+    const [{ session }, volume] = await Promise.all([this.agents.runtime.upsertAgent(agentKey(bot), await this.setup(bot, owner)), this.drafts.volume(bot)]);
+    const mounts = await this.agents.runtime.mounts(session.id);
+    if (!mounts.some(mount => mount.path === DRAFT_MOUNT && mount.volumeId === volume.id && mount.mode === "rw")) {
+      // First, so relative paths are the draft's; the workspace keeps the runtime's uploads and scratch.
+      await this.agents.runtime.setMounts(session.id, [{ volumeId: volume.id, path: DRAFT_MOUNT, mode: "rw" }, ...mounts.filter(mount => mount.path !== DRAFT_MOUNT)]);
+    }
     return session.id;
+  }
+
+  /** A deleted bot's builder agent and draft volume go: both are tried, and the first failure is thrown after. */
+  async remove(bot: string) {
+    const results = await Promise.allSettled([this.deleteAgent(bot), this.drafts.remove(bot)]);
+    const failed = results.find(result => result.status === "rejected");
+    if (failed) throw failed.reason;
   }
 
   async deleteAgent(bot: string) {
     const session = await this.agents.runtime.agentCredentials(agentKey(bot)).catch(() => null);
     if (!session) return;
     const response = await (this.config.camelRun.fetch ?? fetch)(new URL(`/v1/agents/${encodeURIComponent(session.id)}`, this.config.camelRun.url), {
-      method: "DELETE", headers: { authorization: `Bearer ${session.token}` },
+      // An operator's call: the agent's own token cannot delete it.
+      method: "DELETE", headers: { authorization: `Bearer ${this.config.camelRun.apiKey}` },
     });
     if (!response.ok && response.status !== 404) throw new Error(`camelRun refused to delete the builder agent (${response.status})`);
   }
@@ -162,33 +183,24 @@ export class Builder {
     const { bots, db } = this.config;
     const identityOf = (context: { identity?: { subject: string; context: Record<string, unknown> } }) => this.botOf(context.identity);
     return {
-      list_files: tool({
-        description: "List the bot's draft files and their sizes",
-        input: schema.Object({}),
-        execute: async (_args, context) => bots.files(await identityOf(context)),
-      }),
-      read_file: tool({
-        description: "Read one of the bot's draft files",
-        input: schema.Object({ path: schema.String({ description: "e.g. bot.ts" }) }),
-        execute: async ({ path }, context) => (await bots.readFile(await identityOf(context), path)).content,
-      }),
-      write_file: tool({
-        description: "Create or replace one of the bot's draft files (the whole content)",
-        input: schema.Object({ path: schema.String(), content: schema.String() }),
-        execute: async ({ path, content }, context) => bots.writeFile(await identityOf(context), path, content),
-      }),
-      delete_file: tool({
-        description: "Delete one of the bot's draft files",
-        input: schema.Object({ path: schema.String() }),
-        execute: async ({ path }, context) => { await bots.deleteFile(await identityOf(context), path); return { deleted: path }; },
-      }),
       check: tool({
-        description: "Bundle the draft: its manifest, or the problems (file, line, message) that stop it from building or loading",
+        description: "Bundle and typecheck the draft (/bot): its manifest, or the problems (file, line, message) that stop it from building, loading or typechecking",
         input: schema.Object({}),
-        execute: async (_args, context) => bots.check(await identityOf(context)),
+        execute: async (_args, context) => {
+          const bot = await identityOf(context);
+          return bots.check(bot, await this.drafts.read(bot));
+        },
+      }),
+      save: tool({
+        description: "Save the draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the problems are returned.",
+        input: schema.Object({}),
+        execute: async (_args, context) => {
+          const bot = await identityOf(context);
+          return bots.save(bot, await this.drafts.read(bot));
+        },
       }),
       preview: tool({
-        description: "Run one event against the draft, with a scratch database that persists between previews. Returns the outcome (errors, logs) and the Discord actions the bot took (recorded, not sent).",
+        description: "Run one event against the draft (/bot), with a scratch database that persists between previews. Returns the outcome (errors, logs) and the Discord actions the bot took (recorded, not sent).",
         input: schema.Object({
           kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction")]),
           content: schema.Optional(schema.String({ description: "message: its text" })),
@@ -201,7 +213,7 @@ export class Builder {
         execute: async (args, context) => {
           const bot = await identityOf(context);
           const { rows } = await db.query("select u.id, u.name from app_bots b join users u on u.id = b.owner where b.bot = $1", [bot]);
-          return bots.preview({ id: rows[0].id, name: rows[0].name }, bot, args);
+          return bots.preview({ id: rows[0].id, name: rows[0].name }, bot, args, await this.drafts.read(bot));
         },
       }),
       logs: tool({

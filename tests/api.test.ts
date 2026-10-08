@@ -31,14 +31,17 @@ test("openapi.json is generated from the API's schemas (npm run openapi)", () =>
   assert.deepEqual(JSON.parse(readFileSync(new URL("../openapi.json", import.meta.url), "utf8")), JSON.parse(JSON.stringify(openapi())));
 });
 
-/** camelRun's agent API as the SDK calls it, recording what it was asked. */
+/** camelRun's agent and volume API as the SDK calls it, recording what it was asked. */
 async function fakeCamelRun() {
   const calls: Array<{ method: string; path: string; body: any; headers: IncomingMessage["headers"] }> = [];
-  const agents = new Map<string, { id: string; body: any }>();
+  const agents = new Map<string, { id: string; body: any; mounts: Array<Record<string, unknown>> }>();
+  const volumes = new Map<string, { seq: number; files: Map<string, { content: Buffer; version: number }> }>();
   const server = createServer(async (req, res) => {
-    let text = "";
-    for await (const chunk of req) text += chunk;
-    const body = text ? JSON.parse(text) : null;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const raw = Buffer.concat(chunks);
+    const json = String(req.headers["content-type"] ?? "").startsWith("application/json");
+    const body = json && raw.length ? JSON.parse(raw.toString()) : null;
     calls.push({ method: req.method!, path: req.url!, body, headers: req.headers });
     const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     const path = req.url!.split("?")[0];
@@ -46,17 +49,53 @@ async function fakeCamelRun() {
     if (req.method === "POST" && path === "/v1/definitions") return send(200, { id: "def_builder", revision: 1, createdAt: 0, updatedAt: 0, ...body });
     if (req.method === "POST" && path === "/v1/agents") {
       const key = String(req.headers["idempotency-key"]);
-      const agent = agents.get(key) ?? { id: `client_${createHash("sha1").update(key).digest("hex")}`, body };
+      // A new agent gets a workspace of its own.
+      const agent = agents.get(key) ?? { id: `client_${createHash("sha1").update(key).digest("hex")}`, body, mounts: [{ volumeId: `vol_${createHash("sha1").update(key).digest("hex").slice(0, 24)}`, path: "/workspace", mode: "rw" }] };
       agent.body = body;
       agents.set(key, agent);
       return send(200, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null });
     }
+    const credentials = /^\/v1\/agents\/([^/]+)\/credentials$/.exec(path);
+    const known = credentials && agents.get(decodeURIComponent(credentials[1]));
+    if (known) return send(200, { id: known.id, token: `agent-token-${known.id}`, expiresAt: null });
+    const deleted = req.method === "DELETE" && /^\/v1\/agents\/([^/]+)$/.exec(path);
+    if (deleted) {
+      // Only an operator (the API key) deletes an agent.
+      if (req.headers.authorization !== "Bearer camelrun-key") return send(401, { error: { code: "unauthorized", message: "an operator's call" } });
+      for (const [key, agent] of agents) if (agent.id === deleted[1]) agents.delete(key);
+      return send(200, { deleted: true });
+    }
+    const mounts = /^\/v1\/agents\/([^/]+)\/mounts$/.exec(path);
+    const mounted = mounts && [...agents.values()].find(agent => agent.id === mounts[1]);
+    if (mounted && req.method === "GET") return send(200, mounted.mounts);
+    if (mounted && req.method === "PUT") return send(200, mounted.mounts = body.mounts);
     const browser = /^\/v1\/agents\/([^/]+)\/browser-tokens$/.exec(path);
     if (req.method === "POST" && browser) return send(200, { token: `browser-${browser[1]}`, expiresAt: Date.now() + 900_000, agentId: browser[1], url: "http://camelrun.test" });
-    send(404, { error: { code: "not_found", message: `fake camelRun has no ${req.method} ${path}` } });
+    if (req.method === "POST" && path === "/v1/volumes") {
+      const id = `vol_${randomBytes(12).toString("hex")}`;
+      volumes.set(id, { seq: 0, files: new Map() });
+      return send(200, { id, name: body?.name ?? "", createdAt: Date.now(), seq: 0, files: 0, bytes: 0 });
+    }
+    const [, id, file] = /^\/v1\/volumes\/(vol_[0-9a-f]{24})(?:\/files(\/.*)?)?$/.exec(path) ?? [];
+    const volume = id ? volumes.get(id) : undefined;
+    if (!volume) return send(404, { error: { code: "not_found", message: `fake camelRun has no ${req.method} ${path}` } });
+    const entry = (name: string, value: { content: Buffer; version: number }) => ({ path: name, version: value.version, size: value.content.length, updatedAt: 0, contentType: "text/plain" });
+    if (file === undefined && path.endsWith("/files")) return send(200, { files: [...volume.files].sort(([a], [b]) => a < b ? -1 : 1).map(([name, value]) => entry(name, value)) });
+    if (file === undefined && req.method === "GET") return send(200, { id, name: "", createdAt: 0, seq: volume.seq, files: volume.files.size, bytes: 0 });
+    if (file === undefined && req.method === "DELETE") { volumes.delete(id); return send(200, { deleted: true }); }
+    const name = decodeURIComponent(file!);
+    if (req.method === "PUT") {
+      volume.files.set(name, { content: raw, version: ++volume.seq });
+      return send(200, entry(name, volume.files.get(name)!));
+    }
+    const found = volume.files.get(name);
+    if (!found) return send(404, { error: { code: "not_found", message: `${name} does not exist` } });
+    if (req.method === "DELETE") { volume.files.delete(name); return send(200, { path: name, deleted: true, seq: ++volume.seq }); }
+    res.writeHead(200, { "content-type": "text/plain", "x-file-version": String(found.version) });
+    res.end(found.content);
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  return { calls, agents, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }) };
+  return { calls, agents, volumes, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }) };
 }
 
 test("the web API: sign-in, owners only, drafts, preview isolation, release and rollback, bindings, install, the builder", { skip, timeout: 120_000 }, async () => {
@@ -181,7 +220,14 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(agent.body.definition, "def_builder");
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
   assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct" }]);
-  assert.equal(definition.fileTools, false);
+  // It works on the draft with camelRun's file tools, in the bot's own volume at /bot (seeded with the template), and
+  // keeps its own workspace.
+  assert.equal(definition.fileTools, true);
+  const [draftVolume] = camelRun.volumes.keys();
+  assert.deepEqual(agent.mounts, [{ volumeId: draftVolume, path: "/bot", mode: "rw" }, { volumeId: agent.mounts[1].volumeId, path: "/workspace", mode: "rw" }]);
+  const volume = camelRun.volumes.get(draftVolume)!;
+  assert.deepEqual([...volume.files.keys()], ["/bot.ts"]);
+  assert.equal(volume.files.get("/bot.ts")!.content.toString(), (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content);
   assert.match(definition.systemPrompt, /You build Discord bots for camel-bots/);
   assert.match(definition.systemPrompt, /Every table needs a `PRIMARY KEY`/);
   assert.equal((await call(ana, "POST", "/api/bots", { name: "Bad Name!", description: "x" })).status, 400);
@@ -371,19 +417,47 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     const text = (result.content[0] as { text: string }).text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
   };
-  const draft = (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content;
-  assert.deepEqual((await tool("list_files", {})).value, [{ path: "bot.ts", size: Buffer.byteLength(draft) }]);
-  assert.deepEqual((await tool("write_file", { path: "lib/words.ts", content: "export const word = 'hi';" })).value, { path: "lib/words.ts", size: 25 });
-  assert.equal((await tool("read_file", { path: "lib/words.ts" })).value, "export const word = 'hi';");
-  assert.equal((await tool("check", {})).value.ok, true);
-  const previewed = (await tool("preview", { kind: "command", command: "add" })).value;
-  assert.equal(previewed.actions[0].message.content, "count 2");
+  // The agent's file tools write the draft (here, straight into its volume); check and preview read it, save makes it
+  // the bot's code, only when it checks clean.
+  const saved = (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content;
+  const edit = (path: string, content: string | null) => {
+    if (content === null) volume.files.delete(`/${path}`);
+    else volume.files.set(`/${path}`, { content: Buffer.from(content), version: ++volume.seq });
+    if (content === null) volume.seq++;
+  };
+  const reply = saved.replace(`"count " + count`, `word + " " + count`);
+  edit("bot.ts", reply);
+  const unresolved = (await tool("check", {})).value;
+  assert.equal(unresolved.ok, false);
+  assert.match(unresolved.problems[0].message, /word/);
+  const refusedSave = (await tool("save", {})).value;
+  assert.deepEqual([refusedSave.saved, refusedSave.problems], [false, unresolved.problems]);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content, saved, "a draft with problems is not saved");
+  edit("bot.ts", `import { word } from "./lib/words";\n${reply}`);
+  edit("lib/words.ts", "export const word = 'hi';");
+  edit("scratch.txt", "not part of the bot");
+  edit("NOTES.md", "ideas");
+  const draftChecked = (await tool("check", {})).value;
+  assert.deepEqual([draftChecked.ok, draftChecked.ignored], [true, ["scratch.txt"]]);
+  // A preview runs the draft; the owner's preview runs the saved code.
+  assert.equal((await tool("preview", { kind: "command", command: "add" })).value.actions[0].message.content, "hi 2");
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "add" })).body.actions[0].message.content, "count 3");
+  const savedNow = (await tool("save", {})).value;
+  assert.deepEqual([savedNow.saved, savedNow.files], [true, ["NOTES.md", "bot.ts", "lib/words.ts"]]);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["NOTES.md", "bot.ts", "lib/words.ts"]);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, true);
+  assert.equal((await db.query("select saved_seq from app_bots where bot = $1", [bot.id])).rows[0].saved_seq, String(volume.seq));
+  // A release bundles the saved code, not the volume.
+  edit("bot.ts", "this does not build (");
+  const third = (await call(ana, "POST", `/api/bots/${bot.id}/release`, {})).body;
+  assert.deepEqual([third.version, third.manifest.commands], [3, ["add", "show"]]);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/rollback`, { version: 1 })).body.released, true);
   assert.equal((await tool("logs", {})).value.events.length, 4);
   // Another user's agent, or another bot: refused.
-  assert.match((await tool("list_files", {}, { subject: USERS.bo.id, context: { bot: bot.id }, agent: `client_${"0".repeat(40)}` })).value, /no longer belongs/);
-  assert.match((await tool("list_files", {}, { subject: USERS.ana.id, context: { bot: "bnope" }, agent: agent.id })).value, /no longer belongs/);
+  assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { bot: bot.id }, agent: `client_${"0".repeat(40)}` })).value, /no longer belongs/);
+  assert.match((await tool("check", {}, { subject: USERS.ana.id, context: { bot: "bnope" }, agent: agent.id })).value, /no longer belongs/);
   // A token for another tenant is not accepted at all.
-  const foreign = await runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_files", arguments: {} } }, { subject: USERS.ana.id, context: { bot: bot.id }, tenant: "someone-else" });
+  const foreign = await runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check", arguments: {} } }, { subject: USERS.ana.id, context: { bot: bot.id }, tenant: "someone-else" });
   assert.equal((await mcp(foreign)).status, 401);
   assert.equal((await mcp(new Request(tools, { method: "POST", body: "{}" }))).status, 401);
 
@@ -465,7 +539,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual(paused, { ran: false, reason: "the bot is paused" });
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}`)).status, 204);
   assert.deepEqual((await call(ana, "GET", "/api/bots")).body, []);
-  // Its live and preview databases went with it.
+  // Its builder agent, draft volume, live and preview databases went with it.
+  assert.equal(camelRun.agents.size, 0);
+  assert.equal(camelRun.volumes.size, 0);
   assert.deepEqual(await stores(), []);
   assert.equal((await db.query("select count(*)::int as n from bot_log where bot like $1", [`${bot.id}%`])).rows[0].n, 0);
   assert.equal((await call(ana, "POST", "/auth/logout")).status, 204);

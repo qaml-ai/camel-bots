@@ -30,10 +30,11 @@ function plan(entry: MockBot, text: string): Plan {
     commands,
     reply,
     steps: [
-      { name: "read_file", args: { path: "bot.ts" }, result: "ok", ms: 450 },
-      { name: "write_file", args: { path: "bot.ts" }, result: "ok", ms: 1100 },
+      { name: "read", args: { path: "/bot/bot.ts" }, result: "ok", ms: 450 },
+      { name: "edit", args: { path: "/bot/bot.ts" }, result: "ok", ms: 1100 },
       { name: "check", args: {}, result: JSON.stringify({ ok: true, checks: 3 }), ms: 800 },
       { name: "preview", args: { kind: "command", command: tryCommand }, result: JSON.stringify({ ok: true }), ms: 650 },
+      { name: "save", args: {}, result: JSON.stringify({ ok: true, saved: true }), ms: 500 },
     ],
   };
 }
@@ -83,8 +84,8 @@ export function mockBuilder(entry: () => MockBot, commit: (change: { commands: s
       parts.push(tool(`${assistant.id}-s${index}`, step.name, step.args, "running"));
       replaceLast({ ...assistant, parts: [...parts] });
       await wait(step.ms * speed());
-      // The draft changes when the write lands, as the real builder's would.
-      if (step.name === "write_file") commit({ commands: p.commands, turn: { user: text, steps: p.steps.map(({ name, args, result }) => ({ name, args, result })), reply: p.reply, at } });
+      // The code changes when the save lands, as the real builder's would.
+      if (step.name === "save") commit({ commands: p.commands, turn: { user: text, steps: p.steps.map(({ name, args, result }) => ({ name, args, result })), reply: p.reply, at } });
       parts[index] = tool(`${assistant.id}-s${index}`, step.name, step.args, "done", step.result);
       replaceLast({ ...assistant, parts: [...parts] });
     }

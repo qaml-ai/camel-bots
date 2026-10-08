@@ -67,7 +67,7 @@ test("the tools accept identity tokens for the public URL and its aliases, and n
     new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? runtime.fetch(input as never, init) : fetch(input, init)) as typeof fetch;
   const handler = await builder({ publicAliases: ["https://bots-next.camelai.com"], fetch: fetchVia }).toolServer();
   const call = async (audience: string) => {
-    const request = await runtime.request(audience, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_files", arguments: {} } }, { subject: "u1", context: { bot: "b1" } });
+    const request = await runtime.request(audience, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check", arguments: {} } }, { subject: "u1", context: { bot: "b1" } });
     // Served at the same path whatever name the token was for (the ALB answers every name).
     return handler(new Request("https://bots.camelai.com/builder/mcp", { method: "POST", headers: request.headers, body: await request.text() }));
   };
