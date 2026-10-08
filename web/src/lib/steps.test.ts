@@ -20,7 +20,22 @@ it("says what the builder's tools did in plain words", () => {
   expect(stepLabel(tool("some_new_tool", {}))).toBe("Some new tool");
 });
 
+it("names camelRun's file tools on the draft (at /bot) and save", () => {
+  expect(stepLabel(tool("read", { path: "/bot/lib/dice.ts" }))).toBe("Read lib/dice.ts");
+  expect(stepLabel(tool("write", { path: "/bot/bot.ts", content: "" }))).toBe("Wrote bot.ts");
+  expect(stepLabel(tool("edit", { path: "bot.ts", old: "a", new: "b" }))).toBe("Edited bot.ts");
+  expect(stepLabel(tool("edit", { path: "/bot/bot.ts", old: "a", new: "b" }, "running"))).toBe("Editing bot.ts");
+  expect(stepLabel(tool("grep", { pattern: "ctx.reply" }))).toBe("Searched for “ctx.reply”");
+  expect(stepLabel(tool("ls", { path: "/bot" }))).toBe("Looked through the files");
+  expect(stepLabel(tool("glob", { pattern: "**/*.ts" }))).toBe("Looked through the files");
+  expect(stepLabel(tool("save", {}, "done", '{"ok":true}'))).toBe("Saved");
+  expect(stepLabel(tool("save", {}, "done", '{"ok":false,"problems":[{"message":"x"},{"message":"y"}]}'))).toBe("Found 2 problems");
+  expect(stepLabel(tool("save", {}, "running"))).toBe("Saving");
+});
+
 it("sums a turn up by what it changed and tried", () => {
   const parts = [tool("read_file", { path: "bot.ts" }), tool("write_file", { path: "bot.ts" }), tool("check", {}, "done", '{"checks":3}'), tool("preview", { command: "roll" })];
   expect(stepsSummary(parts)).toBe("Wrote bot.ts · Ran 3 checks · Tried /roll");
+  const camelRun = [tool("grep", { pattern: "roll" }), tool("read", { path: "/bot/bot.ts" }), tool("edit", { path: "/bot/bot.ts" }), tool("save", {}, "done", '{"ok":true}')];
+  expect(stepsSummary(camelRun)).toBe("Edited bot.ts · Saved");
 });

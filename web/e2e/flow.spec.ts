@@ -117,15 +117,14 @@ test("live bots publish changes; settings rename and delete", async ({ page }) =
   await expect(page.getByText("mochi-two")).toHaveCount(0);
 });
 
-test("code viewer is read-only until edit is on", async ({ page }) => {
+test("the code viewer is read-only", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
   await page.getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: "Code" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("export default")).toBeVisible();
   await expect(dialog.getByRole("textbox")).toHaveCount(0);
-  await dialog.getByRole("switch", { name: "Edit" }).click();
-  await expect(dialog.getByRole("textbox", { name: "Edit bot.ts" })).toBeVisible();
+  await expect(dialog.getByRole("switch")).toHaveCount(0);
 });
 
 test("the preview is honest: replies come from the camel app; the bot's name is only in our chrome", async ({ page }) => {

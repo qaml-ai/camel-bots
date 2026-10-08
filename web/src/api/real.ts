@@ -59,9 +59,6 @@ export const realApi: Api = {
   async file(id, path) {
     return (await json(fileContentSchema, "GET", `/api/bots/${enc(id)}/files/${path.split("/").map(enc).join("/")}`)).content;
   },
-  async saveFile(id, path, content) {
-    await request("PUT", `/api/bots/${enc(id)}/files/${path.split("/").map(enc).join("/")}`, { content });
-  },
   check: (id) => json(checkSchema, "POST", `/api/bots/${enc(id)}/check`, {}),
 
   preview: (id, body) => json(previewResultSchema, "POST", `/api/bots/${enc(id)}/preview`, body),

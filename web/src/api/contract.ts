@@ -31,7 +31,6 @@ export interface Api {
 
   files(id: string): Promise<BotFile[]>;
   file(id: string, path: string): Promise<string>;
-  saveFile(id: string, path: string, content: string): Promise<void>;
   check(id: string): Promise<CheckResult>;
 
   preview(id: string, request: PreviewRequest): Promise<PreviewResult>;
