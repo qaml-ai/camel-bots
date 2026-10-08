@@ -8,6 +8,7 @@ import { appInstallUrl, type AppRecord, type DiscordApps } from "../discord/inde
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appView } from "./apps.ts";
 import { Drafts, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
+import { ApiError } from "./http.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
@@ -755,12 +756,14 @@ export class Builder {
           const { appId } = parsed(S.SetBotApp, { appId: args.app });
           const found = await this.botFor(owner, args.bot);
           // Its errors as they are (Discord refusing its commands, an app in use): it changes no mounts, and holds no lock.
-          // A move that stands though a sync after it failed (Discord refusing its commands there) is answered as a move,
-          // with what failed.
+          // A move that stands though a sync after it failed (Discord refusing its commands there: a 502, or a 422 for its
+          // manifest) is answered as a move, with what failed; any other error, or the bot not where it was asked to go,
+          // is the error.
           let after: Awaited<ReturnType<Bots["get"]>>;
           let incomplete: string | undefined;
           try { after = await bots.move(owner, found.id, appId); }
           catch (error) {
+            if (!(error instanceof ApiError) || (error.status !== 502 && error.status !== 422)) throw error;
             const now = await bots.get(owner, found.id);
             if ((now.app?.id ?? null) !== appId) throw error;
             after = now;
