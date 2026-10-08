@@ -12,7 +12,7 @@
 import type { BotManifest, BotModal, Snowflake } from "../types.ts";
 import { ComponentType, Limits, OptionType, ResponseType, type RawApplicationCommand, type RawCommandOptionDef } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
-import type { DiscordRest } from "./rest.ts";
+import { DiscordApiError, type DiscordRest } from "./rest.ts";
 
 export class ManifestError extends Error {
   readonly problems: string[];
@@ -277,6 +277,8 @@ export interface SyncResult {
   unchanged: string[];
   /** Bots whose manifest couldn't be registered (their registered command, if any, is left alone). */
   errors: Array<{ bot: string; error: string }>;
+  /** Set when nothing was synced because the shared app is not in the guild (Discord's Missing Access, or no such guild). */
+  skipped?: string;
 }
 
 export class CommandRegistrar {
@@ -323,7 +325,15 @@ export class CommandRegistrar {
       }
     }
     const base = `/applications/${this.#applicationId}/guilds/${guild}/commands`;
-    const existing = (await this.#rest.get<RawApplicationCommand[]>(base)) ?? [];
+    let existing: RawApplicationCommand[];
+    try {
+      existing = (await this.#rest.get<RawApplicationCommand[]>(base)) ?? [];
+    } catch (error) {
+      // The shared app is not in that guild (any more): there are no commands of its there to change. A bot under its
+      // own app can be bound in a guild the shared app has left, or never joined.
+      if (!(error instanceof DiscordApiError) || !(error.status === 403 || (error.status === 404 && error.code === 10004))) throw error;
+      return { ...result, skipped: error.message };
+    }
     const byName = new Map(existing.map((c) => [c.name, c]));
 
     // Deletes first, so a full guild has room for the new ones.

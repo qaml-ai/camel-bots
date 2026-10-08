@@ -725,8 +725,15 @@ test("bot names: unique among an owner's bots; under its own app a bot takes the
   assert.equal((await call(ana, "POST", "/api/apps", { token: spare.token })).status, 200);
   assert.equal((await call(ana, "PATCH", `/api/apps/${spare.id}`, { name: "Pebble" })).status, 200);
   assert.equal(await named(ana, pebble), "pebbles");
-  // Straight from one own app to another: it takes the new app's name, and the old app is free.
-  const switched = await call(ana, "PUT", `/api/bots/${mochi}/app`, { appId: spare.id });
+  // Straight from one own app to another: it takes the new app's name, and the old app is free. Here the old app's
+  // commands can't be removed: the move stands all the same, and the 502 says just that.
+  const keeping = discord.handler;
+  discord.handler = async req => req.path === `/applications/${pebbleApp.id}/commands` ? { status: 400, body: { message: "Nope", code: 0 } } : keeping(req);
+  const switching = await call(ana, "PUT", `/api/bots/${mochi}/app`, { appId: spare.id });
+  discord.handler = keeping;
+  assert.deepEqual(code(switching), [502, "discord"]);
+  assert.match(switching.body.error.message, /^The bot moved, with its commands where it is now, but its old Discord app's commands couldn't be removed .*Nope/);
+  const switched = await call(ana, "GET", `/api/bots/${mochi}`);
   assert.deepEqual([switched.status, switched.body.name, switched.body.app?.id], [200, "pebble", spare.id]);
   assert.deepEqual([(await call(ana, "GET", `/api/apps/${pebbleApp.id}`)).body.botId, (await call(ana, "GET", `/api/apps/${spare.id}`)).body.botId], [null, mochi]);
   // Renaming a bot under its own app leaves the camel app's commands in its servers alone.

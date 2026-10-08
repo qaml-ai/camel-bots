@@ -18,13 +18,17 @@ import type { ThreadMap } from "./threads.ts";
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * Whether a message starts with the bot's prefix or name (after any leading @mentions). A bot under its own app also
- * answers to the app's name on Discord as people type it (`appName`: "Dicey Bot, roll"), whatever its case.
+ * Whether a message starts with the bot's prefix or name (after any leading @mentions), whatever its case: the name
+ * as a word of its own ("mochi roll", "mochi, roll", not "mochiko"). A bot under its own app also answers to the app's
+ * name on Discord (`appName`) as people type it, followed by a comma, a colon or nothing else ("Dicey Bot, roll",
+ * "Dicey Bot: roll"), so that a short or common one ("The") doesn't catch ordinary messages. Compared as NFC.
  */
 export function addresses(bot: BotProfile, content: string, appName?: string): boolean {
-  const text = content.replace(/^\s*(<@!?\d+>\s*)*/, "");
+  const text = content.normalize("NFC").replace(/^\s*(<@!?\d+>\s*)*/, "");
   if (bot.prefix && text.toLowerCase().startsWith(bot.prefix.toLowerCase())) return true;
-  return [bot.name, ...(appName?.trim() ? [appName.trim()] : [])].some(name => new RegExp(`^${escape(name)}($|[^a-z0-9_-])`, "iu").test(text));
+  if (new RegExp(`^${escape(bot.name)}($|[^\\p{L}\\p{N}\\p{M}_-])`, "iu").test(text)) return true;
+  const name = appName?.normalize("NFC").trim();
+  return !!name && new RegExp(`^${escape(name)}\\s*([,:]|$)`, "iu").test(text);
 }
 
 export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap): Promise<MessageEvent[]> {

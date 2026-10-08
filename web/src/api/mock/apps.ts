@@ -72,13 +72,16 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
   };
   const summary = (app: DiscordApp): Bot["app"] => ({ id: app.id, name: app.name, avatarUrl: app.avatarUrl, status: app.status });
   const otherNames = (bot: MockBot) => state.bots.filter((other) => other !== bot).map((other) => other.bot.name);
-  /** Keep the bot's copy of its app's summary in step, and its name, which follows the app's (as on the server). */
-  const sync = (entry: MockApp) => {
+  /**
+   * Keep the bot's copy of its app's summary in step, and, after what may rename the app (`named`), its name, which
+   * follows the app's (as on the server).
+   */
+  const sync = (entry: MockApp, { named = true } = {}) => {
     entry.app.updatedAt = Date.now();
     for (const bot of state.bots) {
       if (bot.bot.app?.id !== entry.app.id) continue;
       bot.bot.app = summary(entry.app);
-      bot.bot.name = followAppName(bot.bot.name, entry.app.name, otherNames(bot));
+      if (named) bot.bot.name = followAppName(bot.bot.name, entry.app.name, otherNames(bot));
     }
     save(state);
   };
@@ -164,7 +167,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       const entry = get(appId);
       ready(entry);
       entry.app.messageContent = true;
-      sync(entry);
+      sync(entry, { named: false });
       return clone(entry.app);
     },
     async appGuilds(appId) {
