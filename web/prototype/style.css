@@ -1214,6 +1214,28 @@ a.btn {
   background: rgba(0, 0, 0, 0.8);
   animation: fade 0.15s;
 }
+/* A pinned dialog keeps its top edge while its content grows, and only
+   the middle scrolls. */
+.overlay.pinned {
+  align-items: start;
+  padding-top: max(16px, 8vh);
+}
+.modal.pinned {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - max(16px, 8vh) - 16px);
+  max-height: calc(100dvh - max(16px, 8vh) - 16px);
+  overflow: hidden;
+}
+.modal.pinned .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.modal.pinned .modal-head,
+.modal.pinned .modal-foot {
+  flex: none;
+}
 .modal {
   width: min(480px, 100%);
   max-height: calc(100vh - 32px);
@@ -1544,7 +1566,7 @@ a.btn {
 .toast {
   position: fixed;
   left: 50%;
-  top: 44px;
+  bottom: 88px;
   z-index: 200;
   padding: 10px 16px;
   border-radius: 8px;
@@ -1571,7 +1593,7 @@ a.btn {
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translate(-50%, -8px);
+    transform: translate(-50%, 8px);
   }
 }
 @keyframes spin {
@@ -1689,6 +1711,14 @@ a.btn {
   color: var(--muted);
   font-size: 13px;
   font-weight: 400;
+}
+.status-line .chip {
+  margin-left: 0;
+}
+.status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .status-line .status-dot {
   width: 10px;
@@ -2001,9 +2031,17 @@ a.btn {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 12px;
   color: var(--muted);
   font-size: 13px;
+}
+/* Each part wraps as a whole, with space instead of "·". */
+.dash-meta .status-line {
+  display: contents;
+}
+.dash-meta > span,
+.status-text {
+  white-space: nowrap;
 }
 .stats {
   display: grid;
@@ -2264,6 +2302,44 @@ a.btn {
   flex: 1;
   min-width: 0;
 }
+.app-row-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* "More profile options" and "Pause, download or delete": larger targets,
+   and what they open shares the rows' left edge. */
+.settings-list .more-btn {
+  min-height: 32px;
+  padding: 4px 0;
+  font-size: 14px;
+}
+.settings-list .more-body {
+  margin-top: 4px;
+  padding: 0;
+  background: none;
+}
+.set-row.more-row {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.more-row .set-row {
+  padding-right: 0;
+  padding-left: 0;
+}
+/* Disabled buttons look disabled (not a faded colour). */
+.settings-list .btn:disabled:not(.private-form .btn),
+.modal .btn:disabled:not(.private-form .btn),
+.flow .btn:disabled:not(.private-form .btn) {
+  opacity: 1;
+  background: var(--bg-raised);
+  color: var(--faint);
+}
+.modal .btn.link:disabled:not(.private-form .btn),
+.flow .btn.link:disabled:not(.private-form .btn) {
+  background: none;
+}
 .app-title .chip {
   margin-left: 4px;
 }
@@ -2297,23 +2373,25 @@ a.menu-item {
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
-.app-choice-main {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
 .app-choice .choice-name {
   flex-wrap: wrap;
 }
-.choice.has-side {
-  padding-right: 100px;
+/* Overflow only: the token field keeps its own look. */
+.app-choice > .private-form,
+.notice > .private-form {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
-.choice-side {
-  position: absolute;
-  top: 50%;
-  right: 14px;
-  margin: 0;
-  transform: translateY(-50%);
+/* Disconnect: a quiet button under the picked unused app. */
+.choice-extra {
+  display: flex;
+  padding-left: 64px;
+}
+.freed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 .choice:disabled {
   cursor: default;
@@ -3327,13 +3405,11 @@ a.menu-item {
 }
 
 /* step 2: from 1100 px the cards (with Back and Continue) on the left, the
-   preview on the right; below that, the preview on top. */
+   preview on the right; below that, the cards first and the preview under
+   them. */
 .app-grid {
   display: grid;
   gap: 12px;
-}
-.app-right {
-  order: -1;
 }
 .app-left {
   display: grid;
@@ -3354,9 +3430,6 @@ a.menu-item {
     grid-template-columns: 360px minmax(0, 520px);
     gap: 40px;
     margin-top: 4px;
-  }
-  .app-right {
-    order: 0;
   }
   .app-grid .pick-rows {
     grid-template-columns: 1fr;
@@ -3710,6 +3783,16 @@ a.menu-item {
 .cmp-head + .cmp-row {
   border-top: 0;
 }
+.cmp-choose {
+  display: grid;
+  grid-template-columns: 150px 1fr 1fr;
+  gap: 20px;
+  padding: 12px 4px 4px;
+  border-top: 1px solid var(--border);
+}
+.cmp-choose .btn {
+  justify-self: start;
+}
 .cmp-more {
   display: inline-flex;
   align-items: center;
@@ -4061,6 +4144,19 @@ a.menu-item {
     width: auto;
     min-width: 0;
   }
+  /* The Discord app row: Change goes under the text. */
+  .app-row {
+    flex-wrap: wrap;
+  }
+  .app-row-actions {
+    flex-basis: 100%;
+    padding-left: 52px;
+  }
+  /* Toggles stay on the right, as in Discord. */
+  .set-row.toggle-row {
+    flex-direction: row;
+    align-items: center;
+  }
   .set-row {
     flex-direction: column;
     align-items: stretch;
@@ -4131,6 +4227,13 @@ a.menu-item {
   }
   .cmp-option {
     display: block;
+  }
+  .cmp-choose {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .cmp-choose > span:first-child {
+    display: none;
   }
   .np.two {
     grid-template-columns: 1fr;

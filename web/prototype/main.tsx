@@ -102,6 +102,7 @@ import {
   setPaused,
   suggestBot,
   switchApp,
+  takenLooks,
   testTurn,
   tokenAccepted,
   tokenize,
@@ -231,7 +232,8 @@ function App() {
         if (!b) return st;
         // `ask`: a request ready to send ("/roll is failing, can you fix
         // it?"), after the mention.
-        const mention = `@${b.name} ` + (ask ?? "");
+        const bare = `@${b.name}`;
+        const mention = `${bare} ` + (ask ?? "");
         const draft = (st.drafts.home ?? "").trim();
         // A draft about another bot is kept for that bot (it comes back
         // when you build it again); a draft about no bot gets the mention
@@ -241,15 +243,27 @@ function App() {
         );
         const drafts = { ...st.drafts };
         if (other) drafts["home:" + other.id] = draft;
-        const kept = drafts["home:" + id];
-        delete drafts["home:" + id];
-        drafts.home = kept
-          ? kept
-          : draft.startsWith(mention.trim())
-            ? draft
-            : other || !draft
-              ? mention
-              : mention + draft;
+        let keptFor = other?.name;
+        let kept: string | undefined;
+        if (ask) {
+          // A ready request replaces the box; what you were writing is
+          // kept for this bot, for later.
+          if (!other && draft && draft !== bare) {
+            drafts["home:" + id] = draft;
+            keptFor = b.name;
+          }
+          drafts.home = mention;
+        } else {
+          kept = drafts["home:" + id];
+          delete drafts["home:" + id];
+          drafts.home = kept
+            ? kept
+            : draft.startsWith(mention.trim())
+              ? draft
+              : other || !draft
+                ? mention
+                : mention + draft;
+        }
         return {
           ...st,
           view: { kind: "home" },
@@ -261,10 +275,10 @@ function App() {
           focusTick: st.focusTick + 1,
           composerCaret: kept ? null : mention.length,
           glowTick: st.glowTick + 1,
-          toast: other
+          toast: keptFor
             ? {
                 id: uid(),
-                text: `Your draft for ${other.name} is kept for later`,
+                text: `Your draft for ${keptFor} is kept for later`,
               }
             : st.toast,
         };
@@ -564,18 +578,19 @@ function StatusDot({ bot }: { bot: Bot }) {
     <span className={"status-dot " + kind} aria-hidden="true" />
   ) : null;
 }
-// Status and publish state together, as one small line.
+// Status, and "Unpublished changes" only when there are some, as one
+// small line.
 function StatusLine({ bot }: { bot: Bot }) {
   const { s } = useApp();
   const dot = dotFor(bot, s);
   return (
     <span className="status-line">
-      {dot && <span className={"status-dot " + dot} />}
-      {statusText(bot, s)}
-      {bot.released !== undefined && (
-        <span className={"chip " + (bot.changes ? "pending" : "ready")}>
-          {publishText(bot)}
-        </span>
+      <span className="status-text">
+        {dot && <span className={"status-dot " + dot} />}
+        {statusText(bot, s)}
+      </span>
+      {bot.released !== undefined && bot.changes && (
+        <span className="chip pending">{publishText(bot)}</span>
       )}
     </span>
   );
@@ -1039,9 +1054,15 @@ function Rail() {
       const r = el.getBoundingClientRect();
       setTip({ text, sub, top: r.top + r.height / 2 });
     };
+    // Hover tips only with a mouse, and on keyboard focus: a tap on a phone
+    // would leave one stuck on screen.
     return {
-      onMouseEnter: (e: React.MouseEvent<HTMLElement>) => show(e.currentTarget),
-      onFocus: (e: React.FocusEvent<HTMLElement>) => show(e.currentTarget),
+      onMouseEnter: (e: React.MouseEvent<HTMLElement>) => {
+        if (window.matchMedia("(hover: hover)").matches) show(e.currentTarget);
+      },
+      onFocus: (e: React.FocusEvent<HTMLElement>) => {
+        if (e.currentTarget.matches(":focus-visible")) show(e.currentTarget);
+      },
       onMouseLeave: () => setTip(null),
       onBlur: () => setTip(null),
     };
@@ -1213,19 +1234,29 @@ function Composer({
     const el = boxEl.current;
     if (!glowTick || !el) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    el.animate(
-      [
-        {
-          boxShadow:
-            "0 0 0 2px rgba(88, 101, 242, 0.9), 0 0 24px rgba(88, 101, 242, 0.45)",
-        },
-        {
-          boxShadow:
-            "0 0 0 2px rgba(88, 101, 242, 0), 0 0 24px rgba(88, 101, 242, 0)",
-        },
-      ],
-      { duration: 1200, easing: "ease-out" },
+    // After the next paint, once a prefilled request has grown the box.
+    const frame = requestAnimationFrame(() =>
+      el.animate(
+        [
+          {
+            boxShadow:
+              "0 0 0 2px rgba(88, 101, 242, 0.9), 0 0 24px rgba(88, 101, 242, 0.45)",
+          },
+          // Holds briefly, then fades.
+          {
+            offset: 0.3,
+            boxShadow:
+              "0 0 0 2px rgba(88, 101, 242, 0.9), 0 0 24px rgba(88, 101, 242, 0.45)",
+          },
+          {
+            boxShadow:
+              "0 0 0 2px rgba(88, 101, 242, 0), 0 0 24px rgba(88, 101, 242, 0)",
+          },
+        ],
+        { duration: 1200, easing: "ease-out" },
+      ),
     );
+    return () => cancelAnimationFrame(frame);
   }, [glowTick]);
   const [caret, setCaret] = useState(0);
   const [index, setIndex] = useState(0);
@@ -1495,6 +1526,7 @@ function Menu({
 }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   // Keep it on screen: align its right edge to the button when it would
   // overflow on the right.
   useLayoutEffect(() => {
@@ -1504,11 +1536,26 @@ function Menu({
     if (el.getBoundingClientRect().right > window.innerWidth - 8)
       el.classList.add("flip");
   }, [open]);
+  // Escape closes it and puts focus back on its button.
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Only the menu closes, not a dialog behind it.
+      e.stopImmediatePropagation();
+      setOpen(false);
+      button.current?.focus();
+    };
+    window.addEventListener("keydown", h, true);
+    return () => window.removeEventListener("keydown", h, true);
+  }, [open]);
   return (
     <span className="menu-wrap">
       <button
+        ref={button}
         className={className ?? "picker"}
         aria-expanded={open}
+        aria-haspopup="menu"
         onClick={() => setOpen(!open)}
       >
         {label} {caret && <Icon name="chevron" size={14} />}
@@ -1690,8 +1737,17 @@ function EventRow({ item }: { item: Extract<ChatItem, { kind: "event" }> }) {
     </div>
   );
 }
-// The builder's work in one line: "Wrote bot.ts · Ran 3 checks · Tried
-// /roll ✓", expandable to every step.
+// A step as it happens: "Reading its code…", "Trying /mochi roll…".
+const doing = (step: string) =>
+  step
+    .replace(/^Read /, "Reading ")
+    .replace(/^Wrote /, "Writing ")
+    .replace(/^Changed /, "Changing ")
+    .replace(/^Set up /, "Setting up ")
+    .replace(/^Ran /, "Running ")
+    .replace(/^Tried /, "Trying ");
+// The builder's work in one line: "Changed its code · Ran 3 checks · Tried
+// /roll ✓", expandable to every step, in plain words.
 function StepsRow({ item }: { item: Extract<ChatItem, { kind: "steps" }> }) {
   const [open, setOpen] = useState(false);
   const shown = item.steps.filter((x) => !/^Read /.test(x));
@@ -1714,7 +1770,7 @@ function StepsRow({ item }: { item: Extract<ChatItem, { kind: "steps" }> }) {
           <Icon name="chevron" size={14} />
           {item.active ? (
             <>
-              <span className="spinner dark" /> {last}…
+              <span className="spinner dark" /> {doing(last)}…
             </>
           ) : (
             <>
@@ -2911,9 +2967,6 @@ function Dashboard({ bot, tab }: { bot: Bot; tab: DashTab }) {
   const day = events.filter(
     (e) => Date.now() - new Date(e.at).getTime() < 86400000,
   );
-  const median = day.length
-    ? [...day].sort((a, b) => a.ms - b.ms)[Math.floor(day.length / 2)].ms
-    : null;
   return (
     <div className="page-scroll">
       <div className="dash" style={accent(bot.color)}>
@@ -2923,18 +2976,18 @@ function Dashboard({ bot, tab }: { bot: Bot; tab: DashTab }) {
             <h2>{bot.name}</h2>
             <div className="dash-meta">
               <StatusLine bot={bot} />
-              {bot.released ? <span>· Version {bot.released}</span> : null}
-              {events[0] ? <span>· Last used {ago(events[0].at)}</span> : null}
+              {events[0] ? <span>Last used {ago(events[0].at)}</span> : null}
             </div>
             <p className="muted">{bot.description}</p>
           </div>
           <div className="dash-actions">
             <Btn
+              icon="chat"
               title="Opens the chat with camel-builder"
+              aria-label={`Build ${bot.name} in the chat`}
               onClick={() => build(bot.id)}
             >
               Build
-              <Icon name="external" size={14} />
             </Btn>
             <PrimaryAction bot={bot} />
           </div>
@@ -2947,10 +3000,6 @@ function Dashboard({ bot, tab }: { bot: Bot; tab: DashTab }) {
               <b>
                 {day.length} {day.length === 1 ? "use" : "uses"}
               </b>
-            </div>
-            <div className="stat">
-              <span>Typical reply</span>
-              <b>{median === null ? "—" : `${median} ms`}</b>
             </div>
           </div>
         )}
@@ -3103,7 +3152,6 @@ function ActivityPanel({ bot, events }: { bot: Bot; events: Activity[] }) {
                 </>
               )}
             </div>
-            <span className="muted small">{e.ms} ms</span>
             <span className={"act-ok " + (e.ok ? "ok" : "bad")}>
               <Icon name={e.ok ? "check" : "warn"} size={14} />
             </span>
@@ -3283,62 +3331,65 @@ function SettingsPanel({ bot }: { bot: Bot }) {
       <AppRow bot={bot} />
       <NameRow key={bot.name} bot={bot} />
       <PictureRow bot={bot} />
-      <More label="More">
-        {bot.released !== undefined && (
+      <div className="set-row column more-row">
+        <More label="Pause, download or delete">
+          {bot.released !== undefined && (
+            <div className="set-row toggle-row">
+              <div>
+                <b>Pause</b>
+                <span className="muted small">
+                  {bot.status === "paused"
+                    ? `${bot.name} is paused: it ignores messages and commands.`
+                    : "Stop answering in Discord for now. Nothing is lost."}
+                </span>
+              </div>
+              <label className="switch">
+                <input
+                  type="checkbox"
+                  checked={bot.status === "paused"}
+                  onChange={(e) =>
+                    set((st) => setPaused(st, bot.id, e.target.checked))
+                  }
+                />
+                <span />
+              </label>
+            </div>
+          )}
           <div className="set-row">
             <div>
-              <b>Pause</b>
+              <b>Download its data</b>
               <span className="muted small">
-                {bot.status === "paused"
-                  ? `${bot.name} is paused: it ignores messages and commands.`
-                  : "Stop answering in Discord for now. Nothing is lost."}
+                A copy of everything {bot.name} has saved.
               </span>
             </div>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={bot.status === "paused"}
-                onChange={(e) =>
-                  set((st) => setPaused(st, bot.id, e.target.checked))
-                }
-              />
-              <span />
-            </label>
+            <Btn
+              small
+              onClick={() =>
+                toast("Demo mode: there's no real data to download.")
+              }
+            >
+              Download
+            </Btn>
           </div>
-        )}
-        <div className="set-row">
-          <div>
-            <b>Download its data</b>
-            <span className="muted small">
-              A copy of everything {bot.name} has saved.
-            </span>
+          <div className="set-row danger">
+            <div>
+              <b>Delete bot</b>
+              <span className="muted small">
+                Removes it from Discord and erases its versions and data for
+                good.
+              </span>
+            </div>
+            <Btn
+              small
+              kind="danger-outline"
+              icon="trash"
+              onClick={() => modal({ kind: "delete", botId: bot.id })}
+            >
+              Delete
+            </Btn>
           </div>
-          <Btn
-            small
-            onClick={() =>
-              toast("Demo mode: there's no real data to download.")
-            }
-          >
-            Download
-          </Btn>
-        </div>
-        <div className="set-row danger">
-          <div>
-            <b>Delete bot</b>
-            <span className="muted small">
-              Removes it from Discord and erases its versions and data for good.
-            </span>
-          </div>
-          <Btn
-            small
-            kind="danger-outline"
-            icon="trash"
-            onClick={() => modal({ kind: "delete", botId: bot.id })}
-          >
-            Delete
-          </Btn>
-        </div>
-      </More>
+        </More>
+      </div>
     </div>
   );
 }
@@ -3394,10 +3445,11 @@ function useReplaceToken(d: DiscordBot | undefined) {
 }
 
 // What stops the bot answering, with the fix right here: a token Discord
-// stopped accepting, an app that's turned off, or a server its app isn't in
-// yet (after switching apps). Above the tabs, so every tab shows it.
+// stopped accepting, an app that's turned off, a pause, or a server its app
+// isn't in yet (after switching apps). Above the tabs, so every tab shows
+// it; one at a time.
 function BotProblems({ bot }: { bot: Bot }) {
-  const { s, run, modal } = useApp();
+  const { s, set, run, modal, toast } = useApp();
   const own = ownBot(s, bot);
   const replace = useReplaceToken(own);
   const [waiting, setWaiting] = useState<string[]>([]);
@@ -3406,8 +3458,8 @@ function BotProblems({ bot }: { bot: Bot }) {
       <div className="notice warn">
         <Icon name="warn" size={18} />
         <span>
-          Discord stopped accepting {own.name}'s token, so {bot.name} isn't
-          answering. It keeps its channels.
+          Discord stopped accepting {bot.name}'s token, so it isn't answering.
+          It keeps its channels.
         </span>
         {replace.open ? (
           replace.field
@@ -3423,23 +3475,42 @@ function BotProblems({ bot }: { bot: Bot }) {
       <div className="notice warn">
         <Icon name="warn" size={18} />
         <span>
-          {own.name} is turned off, so {bot.name} isn't answering. Move it to
-          another app to keep it going.
+          Its Discord app is turned off, so {bot.name} isn't answering. Switch
+          to another app to keep it going.
         </span>
         <Btn small kind="primary" onClick={() => modal(SWITCH(bot.id))}>
-          Change app
+          Switch app
         </Btn>
       </div>
     );
-  const missing = bot.status === "paused" ? [] : missingServers(s, bot);
+  if (bot.status === "paused")
+    return (
+      <div className="notice warn">
+        <Icon name="info" size={18} />
+        <span>
+          {bot.name} is paused. It ignores messages and commands until you
+          resume it.
+        </span>
+        <Btn
+          small
+          kind="primary"
+          onClick={() => {
+            set((st) => setPaused(st, bot.id, false));
+            toast(`${bot.name} is answering again`);
+          }}
+        >
+          Resume
+        </Btn>
+      </div>
+    );
+  const missing = missingServers(s, bot);
   if (!missing.length) return null;
   const app = own?.name ?? SHARED_NAME;
   return (
     <div className="notice warn">
       <Icon name="warn" size={18} />
       <span>
-        {app} isn't in {missing.join(" or ")} yet, so {bot.name} can't answer
-        there.
+        {app} isn't in {missing.join(" or ")} yet, so it can't answer there.
       </span>
       {missing.map((g) =>
         waiting.includes(g) ? (
@@ -3497,7 +3568,7 @@ function AppRow({ bot }: { bot: Bot }) {
         logEvent(
           markRevoked(st, own.id, "needs_token"),
           "warn",
-          `refreshed Discord app **${own.name}**: Discord no longer accepts its token`,
+          `updated Discord app **${own.name}** from Discord: Discord no longer accepts its token`,
           "you",
         ),
       );
@@ -3525,57 +3596,59 @@ function AppRow({ bot }: { bot: Bot }) {
             <code>{commandText(bot, cmd)}</code>.
           </p>
         </div>
-        <Btn small onClick={() => modal(SWITCH(bot.id))}>
-          Change
-        </Btn>
-        {own && (
-          <Menu
-            className="icon-btn"
-            caret={false}
-            label={
-              <>
-                <Icon name="more" size={20} />
-                <span className="sr-only">More for {own.name}</span>
-              </>
-            }
-          >
-            {(close) => (
-              <>
-                <button
-                  role="menuitem"
-                  className="menu-item"
-                  onClick={() => {
-                    close();
-                    refresh();
-                  }}
-                >
-                  Refresh from Discord
-                </button>
-                <button
-                  role="menuitem"
-                  className="menu-item"
-                  onClick={() => {
-                    close();
-                    replace.start();
-                  }}
-                >
-                  Replace token
-                </button>
-                <a
-                  role="menuitem"
-                  className="menu-item"
-                  href={editInDiscord(own.appId)}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={close}
-                >
-                  Open Discord's developer site
-                  <Icon name="external" size={14} />
-                </a>
-              </>
-            )}
-          </Menu>
-        )}
+        <div className="app-row-actions">
+          <Btn small onClick={() => modal(SWITCH(bot.id))}>
+            Change
+          </Btn>
+          {own && (
+            <Menu
+              className="icon-btn"
+              caret={false}
+              label={
+                <>
+                  <Icon name="more" size={20} />
+                  <span className="sr-only">More for {own.name}</span>
+                </>
+              }
+            >
+              {(close) => (
+                <>
+                  <button
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      close();
+                      refresh();
+                    }}
+                  >
+                    Update from Discord
+                  </button>
+                  <button
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      close();
+                      replace.start();
+                    }}
+                  >
+                    Paste a new token
+                  </button>
+                  <a
+                    role="menuitem"
+                    className="menu-item"
+                    href={editInDiscord(own.appId)}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={close}
+                  >
+                    Open Discord's developer site
+                    <Icon name="external" size={14} />
+                  </a>
+                </>
+              )}
+            </Menu>
+          )}
+        </div>
       </div>
       {asking && (
         <p className="field-note">
@@ -3663,14 +3736,11 @@ function NameRow({ bot }: { bot: Bot }) {
             setWait(false);
           }}
         />
-        <Btn
-          small
-          kind="primary"
-          type="submit"
-          disabled={!changed || !!problem || locked}
-        >
-          Save
-        </Btn>
+        {changed && !locked && (
+          <Btn small kind="primary" type="submit" disabled={!!problem}>
+            Save
+          </Btn>
+        )}
       </form>
     </div>
   );
@@ -3747,37 +3817,38 @@ function ProfileMore({ bot, own }: { bot: Bot; own: DiscordBot }) {
           onChange={(e) => setStatus(e.target.value)}
         />
       </label>
-      <div className="ov-actions-row">
-        <Btn
-          small
-          kind="primary"
-          disabled={!changed}
-          onClick={() => {
-            set((st) =>
-              logEvent(
-                {
-                  ...st,
-                  discordBots: st.discordBots.map((d) =>
-                    d.id === own.id
-                      ? {
-                          ...d,
-                          about: about || undefined,
-                          activity: status.trim() || undefined,
-                        }
-                      : d,
-                  ),
-                },
-                "discord",
-                `updated **${own.name}**'s profile in Discord`,
-                "you",
-              ),
-            );
-            toast(`${own.name}'s profile is updated in Discord`);
-          }}
-        >
-          Save to Discord
-        </Btn>
-      </div>
+      {changed && (
+        <div className="ov-actions-row">
+          <Btn
+            small
+            kind="primary"
+            onClick={() => {
+              set((st) =>
+                logEvent(
+                  {
+                    ...st,
+                    discordBots: st.discordBots.map((d) =>
+                      d.id === own.id
+                        ? {
+                            ...d,
+                            about: about || undefined,
+                            activity: status.trim() || undefined,
+                          }
+                        : d,
+                    ),
+                  },
+                  "discord",
+                  `updated **${own.name}**'s profile in Discord`,
+                  "you",
+                ),
+              );
+              toast(`${own.name}'s profile is updated in Discord`);
+            }}
+          >
+            Save to Discord
+          </Btn>
+        </div>
+      )}
     </More>
   );
 }
@@ -3827,7 +3898,9 @@ function AppServers({ bot, always }: { bot: Bot; always?: boolean }) {
   return (
     <div className="app-servers">
       <p className="muted small">
-        {name} has to be in these servers for {bot.name} to answer there:
+        {missing.length
+          ? `Add ${name} to these servers so it can answer there:`
+          : `${name} is in all of these servers now:`}
       </p>
       <ul>
         {servers.map((g) => (
@@ -4000,7 +4073,8 @@ function CreateFlow({ draft }: { draft: Draft }) {
   const [stuck, setStuck] = useState(false);
   const measure = () => {
     const el = scroller.current;
-    if (el) setStuck(el.scrollHeight - el.scrollTop - el.clientHeight > 1);
+    if (el)
+      setStuck(el.scrollHeight - Math.ceil(el.scrollTop) - el.clientHeight > 2);
   };
   useEffect(() => {
     const el = scroller.current;
@@ -4860,43 +4934,63 @@ function SceneCarousel({
   const [index, setIndex] = useState(0);
   const [t, setT] = useState(reduce ? 1e9 : 0);
   const [paused, setPaused] = useState(false);
+  // "tour": the four scenes play once, in order; "one": a clicked tab's
+  // scene plays once; "rest": the end frame stays (after the tour, on
+  // Commands). Reduced motion: no autoplay, end frames only.
+  const [mode, setMode] = useState<"tour" | "one" | "rest">(
+    reduce ? "rest" : "tour",
+  );
   const id = SCENES[index].id;
   const own = app === "own";
   const scene = LANES[id]({ own, name, Name, look, behavior, t });
   const length = useRef(scene.len);
   length.current = scene.len;
   useEffect(() => {
-    if (reduce) return;
+    if (mode === "rest") return;
+    // During the tour, hovering or focusing holds on the current scene.
+    const hold = paused && mode === "tour";
     const timer = window.setInterval(
       () =>
         setT((x) =>
-          paused ? Math.min(x + TICK_MS, length.current) : x + TICK_MS,
+          hold ? Math.min(x + TICK_MS, length.current) : x + TICK_MS,
         ),
       TICK_MS,
     );
     return () => clearInterval(timer);
-  }, [reduce, paused]);
+  }, [mode, paused]);
   useEffect(() => {
-    if (reduce || t < scene.len + FADE_MS) return;
-    setIndex((i) => (i + 1) % SCENES.length);
-    setT(0);
-  }, [t, scene.len, reduce]);
+    if (mode === "one" && t >= scene.len) {
+      setMode("rest");
+      setT(1e9);
+    }
+    if (mode !== "tour" || t < scene.len + FADE_MS) return;
+    if (index < SCENES.length - 1) {
+      setIndex(index + 1);
+      setT(0);
+    } else {
+      // Done: rest on Commands, its underline full.
+      setIndex(0);
+      setT(1e9);
+      setMode("rest");
+    }
+  }, [t, scene.len, mode, index]);
   // Switching options keeps the scene where it is (at most its last frame).
   useEffect(() => {
-    if (!reduce) setT((x) => Math.min(x, length.current - 1));
+    if (mode !== "rest") setT((x) => Math.min(x, length.current - 1));
   }, [app]);
   const go = (i: number) => {
     setIndex(i);
     setT(reduce ? 1e9 : 0);
+    setMode(reduce ? "rest" : "one");
   };
-  const leaving = !reduce && t > scene.len;
+  const leaving = mode === "tour" && t > scene.len;
   const author = own ? Name : SHARED_NAME;
   return (
     <div
       className="carousel"
       // Holds once the pointer moves over it (not when it just appears
       // under a resting pointer), and on keyboard focus.
-      onMouseMove={() => !paused && setPaused(true)}
+      onMouseMove={() => !paused && mode === "tour" && setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={(e) => {
@@ -5082,15 +5176,22 @@ function ConnectStep({
         <div className="found-text">
           <div className="app-title">
             <span>
-              Found <strong>{f.name}</strong>
+              {f.id ? (
+                <strong>{f.name}</strong>
+              ) : (
+                <>
+                  Found <strong>{f.name}</strong>
+                </>
+              )}
             </span>
             <AppTag />
           </div>
-          <span className="muted small">
-            {f.id
-              ? "Connected before, not running a bot"
-              : `Nothing is saved until you ${forBot ? "connect it" : "create your bot"}`}
-          </span>
+          {!f.id && (
+            <span className="muted small">
+              Nothing is saved until you{" "}
+              {forBot ? "connect it" : "create your bot"}
+            </span>
+          )}
         </div>
         <span
           className="found-ok"
@@ -5294,6 +5395,7 @@ function NameStep({
           <LookPicker
             look={ownLook}
             label={`Picture for ${ownName}`}
+            taken={takenLooks(s)}
             onPick={(look) => setOwn({ look })}
           />
         </div>
@@ -5362,6 +5464,7 @@ function NameStep({
         <LookPicker
           look={camelLook}
           label={`Picture for ${camelName}`}
+          taken={takenLooks(s)}
           onPick={(look) => patch({ camel: { ...draft.camel, look } })}
         />
       </div>
@@ -5480,13 +5583,20 @@ function LookPicker({
   look,
   label,
   disabled,
+  taken = [],
   onPick,
 }: {
   look: Look;
   label: string;
   disabled?: boolean;
+  // Pictures other bots already use: left out (the create flow).
+  taken?: Look[];
   onPick: (l: Look) => void;
 }) {
+  const free = (l: Look) =>
+    l.picture
+      ? !taken.some((t) => t.picture === l.picture)
+      : !taken.some((t) => !t.picture && t.emoji === l.emoji);
   const [pics, setPics] = useState(false);
   const preset = (i: number) =>
     !look.picture &&
@@ -5495,20 +5605,22 @@ function LookPicker({
   return (
     <div className="look-picker">
       <div className="look-grid" role="radiogroup" aria-label={label}>
-        {ICONS.map((ic, i) => (
-          <button
-            key={i}
-            role="radio"
-            aria-checked={preset(i)}
-            aria-label={`Picture ${ic.emoji}`}
-            className={"look-opt" + (preset(i) ? " on" : "")}
-            style={{ background: ic.color }}
-            disabled={disabled}
-            onClick={() => onPick({ ...ic, picture: undefined })}
-          >
-            {ic.emoji}
-          </button>
-        ))}
+        {ICONS.map((ic, i) =>
+          !free(ic) && !preset(i) ? null : (
+            <button
+              key={i}
+              role="radio"
+              aria-checked={preset(i)}
+              aria-label={`Picture ${ic.emoji}`}
+              className={"look-opt" + (preset(i) ? " on" : "")}
+              style={{ background: ic.color }}
+              disabled={disabled}
+              onClick={() => onPick({ ...ic, picture: undefined })}
+            >
+              {ic.emoji}
+            </button>
+          ),
+        )}
         {look.picture && !pics && (
           <button
             role="radio"
@@ -5533,7 +5645,9 @@ function LookPicker({
         <div className="look-samples">
           <span className="muted small">Sample pictures</span>
           <div className="look-grid" role="radiogroup" aria-label="Pictures">
-            {PICTURES.map((p) => (
+            {PICTURES.filter(
+              (p) => look.picture === p.id || free({ ...look, picture: p.id }),
+            ).map((p) => (
               <button
                 key={p.id}
                 role="radio"
@@ -5624,7 +5738,7 @@ function MiniProfile({
   );
 }
 function IdentityCompare() {
-  const { s } = useApp();
+  const { s, draft: patch, modal } = useApp();
   const [more, setMore] = useState(false);
   const d = s.view.kind === "new" ? s.view.draft : undefined;
   const sug = d ? suggestBot(s, d.words) : undefined;
@@ -5781,6 +5895,26 @@ function IdentityCompare() {
           <Icon name="chevron" size={14} />
         </button>
       )}
+      {d && (
+        // Choosing here picks it on step 2 and closes the dialog.
+        <div className="cmp-choose">
+          <span />
+          {(["camel", "own"] as const).map((k) => (
+            <Btn
+              key={k}
+              small
+              className={d.app === k ? "picked" : undefined}
+              onClick={() => {
+                patch({ app: k });
+                modal(null);
+              }}
+            >
+              {d.app === k && <Icon name="check" size={14} />}
+              {k === "camel" ? "Use Camel's app" : "Use your own app"}
+            </Btn>
+          ))}
+        </div>
+      )}
       <p className="muted small">What the bot can do is the same either way.</p>
     </div>
   );
@@ -5825,6 +5959,7 @@ function ModalFrame({
   icon,
   small,
   wide,
+  pinned,
   onClose,
   children,
   foot,
@@ -5833,15 +5968,26 @@ function ModalFrame({
   icon?: ReactNode;
   small?: boolean;
   wide?: boolean;
+  // Its top edge stays put while its content grows (rows that open), and
+  // only the middle scrolls: the title and the buttons stay in view.
+  pinned?: boolean;
   onClose: () => void;
   children: ReactNode;
   foot?: ReactNode;
 }) {
   useEscape(onClose);
   return (
-    <div className="overlay" onMouseDown={onClose}>
+    <div
+      className={"overlay" + (pinned ? " pinned" : "")}
+      onMouseDown={onClose}
+    >
       <div
-        className={"modal" + (small ? " small" : "") + (wide ? " wide" : "")}
+        className={
+          "modal" +
+          (small ? " small" : "") +
+          (wide ? " wide" : "") +
+          (pinned ? " pinned" : "")
+        }
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
@@ -5912,18 +6058,21 @@ function ConnectModal({
   onSwitch: (app: string) => void;
 }) {
   const { s, set, openBot } = useApp();
-  const free = freeDiscordBots(s);
   const full = s.discordBots.length >= MAX_DISCORD_BOTS;
   const [step, setStep] = useState<
     "app" | "confirm" | "pick" | "install" | "servers" | "done"
   >(start);
+  // Switching starts on the app it uses now: nothing changes until you pick
+  // another one.
   const [choice, setChoice] = useState<string | undefined>(
-    !switching || bot.app
-      ? SHARED
-      : (free[0]?.id ?? (full ? undefined : NEW_OWN)),
+    switching ? (bot.app ?? SHARED) : SHARED,
   );
-  // The app it ran on before switching ("Pebble is free now").
+  // An unused app's Disconnect asks in its row; the footer waits meanwhile.
+  const [confirming, setConfirming] = useState<string | null>(null);
+  // The app and name it had before switching ("so it's called Pebble",
+  // "Its old Discord app is free now").
   const [from] = useState(bot.app);
+  const [fromName] = useState(bot.name);
   const [app, setApp] = useState<string>(bot.app ?? SHARED);
   const [guild, setGuild] = useState<string | undefined>();
   const [channel, setChannel] = useState<string | undefined>();
@@ -6001,14 +6150,21 @@ function ConnectModal({
     const picked = s.discordBots.find((d) => d.id === choice);
     body = (
       <>
-        <p>Which app should {bot.name} run on?</p>
-        <AppChoices bot={bot} choice={choice} onChoose={setChoice} />
+        <p>Which Discord app should {bot.name} use?</p>
+        <AppChoices
+          bot={bot}
+          choice={choice}
+          onChoose={setChoice}
+          confirming={confirming}
+          onConfirming={setConfirming}
+        />
       </>
     );
     next = (
       <Btn
         kind="primary"
         disabled={
+          !!confirming ||
           !choice ||
           choice === (bot.app ?? SHARED) ||
           (!!picked && picked.status !== "ready") ||
@@ -6047,17 +6203,20 @@ function ConnectModal({
         ? s.discordBots.find((d) => d.id === from)
         : undefined;
     const freed = was && !usedBy(s, was) ? was : undefined;
+    const renamed = moved.name !== fromName;
     body = (
       <>
         <p className="ok-note">
-          {moved.name} runs on {own ? own.name : "Camel's app"} now, and keeps
-          its channels.
+          Done. It now uses {own ? "its own Discord app" : "Camel's app"}
+          {renamed ? `, so it's called ${moved.name}` : ""}. It keeps its
+          channels.
         </p>
         {missingServers(s, moved).length ? (
           <AppServers bot={moved} always />
         ) : (
           <p className="muted">
-            {appName} is in all of {moved.name}'s servers already.
+            {own ? "Its own Discord app" : SHARED_NAME} is already in all its
+            servers.
           </p>
         )}
         {freed && <FreedApp d={freed} />}
@@ -6228,11 +6387,16 @@ function ConnectModal({
     <ModalFrame
       title={title}
       icon={<BotAvatar bot={bot} size={40} />}
+      pinned
       onClose={onClose}
       foot={
         <>
           {step !== "servers" && (
-            <Btn kind="link" onClick={back ? () => setStep(back) : onClose}>
+            <Btn
+              kind="link"
+              disabled={!!confirming}
+              onClick={back ? () => setStep(back) : onClose}
+            >
               {back ? "Back" : "Cancel"}
             </Btn>
           )}
@@ -6245,27 +6409,33 @@ function ConnectModal({
   );
 }
 
-// The Switch app picker's choices: Camel's app and every app you connected.
-// One app runs one bot, so an app that runs another bot can't be picked. An
-// unused app can be disconnected here (DELETE /api/apps/{id}), and one whose
-// token stopped working takes a new one in its row. No ⋯ menus: a dialog
-// would cut them off.
+// The Switch app picker's choices: Camel's app and every app you connected,
+// starting on the one it uses now. One app runs one bot, so an app another
+// bot uses can't be picked. A picked unused app shows a small Disconnect
+// under it (DELETE /api/apps/{id}), confirmed in place; one whose token
+// stopped working takes a new one there too. No ⋯ menus: a dialog would cut
+// them off.
 function AppChoices({
   bot,
   choice,
   onChoose,
+  confirming,
+  onConfirming,
 }: {
   bot: Bot;
   choice?: string;
   onChoose: (id: string | undefined) => void;
+  confirming: string | null;
+  onConfirming: (id: string | null) => void;
 }) {
   const { s, set } = useApp();
-  const [confirming, setConfirming] = useState<string | null>(null);
+  const current = bot.app ?? SHARED;
+  // A token only for an app you're switching to; the one it uses now is
+  // fixed from the bot's page.
   const fixing = s.discordBots.find(
-    (d) => d.id === choice && d.status === "needs_token",
+    (d) => d.id === choice && d.id !== current && d.status === "needs_token",
   );
   const replace = useReplaceToken(fixing);
-  const current = bot.app ?? SHARED;
   const full = s.discordBots.length >= MAX_DISCORD_BOTS;
   const cmd = COMMANDS[bot.behavior][0]?.name ?? "help";
   const onCamel = commandText({ name: bot.name, app: undefined }, cmd);
@@ -6297,16 +6467,16 @@ function AppChoices({
         ),
         sub:
           user?.id === bot.id
-            ? `Replies as ${d.name}, with /${cmd}.`
+            ? `This bot's own app. Replies as ${d.name}, with /${cmd}.`
             : user
-              ? `Runs ${user.name}. One app runs one bot.`
+              ? `Used by your ${user.name} bot. One app runs one bot.`
               : d.status === "needs_token"
-                ? "Not running a bot. Discord stopped accepting its token."
+                ? "Not used by a bot. Discord stopped accepting its token: paste a new token to use it."
                 : d.status === "disabled"
-                  ? "Not running a bot. It can't be used right now."
-                  : `Not running a bot. ${bot.name} would reply as ${d.name}, with /${cmd}.`,
+                  ? "Not used by a bot. It's turned off right now."
+                  : `Not used by a bot. Replies as ${d.name}, with /${cmd}.`,
         chip: d.status !== "ready" ? d.status : undefined,
-        pickable: !user && d.status !== "disabled",
+        pickable: user?.id === bot.id || (!user && d.status !== "disabled"),
         d,
       };
     }),
@@ -6330,52 +6500,45 @@ function AppChoices({
     <div className="choice-list" role="radiogroup" aria-label="Discord app">
       {rows.map((r) => {
         const now = r.id === current;
-        const unused = r.d && !usedBy(s, r.d);
+        const picked = choice === r.id;
+        const unused = r.d && !usedBy(s, r.d) ? r.d : undefined;
         return (
           <div key={r.id} className="app-choice">
-            <div className="app-choice-main">
-              <button
-                role="radio"
-                aria-checked={choice === r.id}
-                disabled={now || !r.pickable}
-                className={
-                  "choice" +
-                  (choice === r.id ? " on" : "") +
-                  (!now && !r.pickable ? " off" : "") +
-                  (unused ? " has-side" : "")
-                }
-                onClick={() => {
-                  onChoose(r.id);
-                  setConfirming(null);
-                }}
-              >
-                {r.avatar}
-                <span className="choice-text">
-                  <span className="choice-name">
-                    {r.name}
-                    {now && <span className="tag">Now</span>}
-                    {r.chip && (
-                      <span className={"chip " + r.chip}>
-                        {STATUS_LABEL[r.chip]}
-                      </span>
-                    )}
-                  </span>
-                  <span className="choice-sub">{r.sub}</span>
+            <button
+              role="radio"
+              aria-checked={picked}
+              disabled={!r.pickable || !!confirming}
+              className={
+                "choice" + (picked ? " on" : "") + (!r.pickable ? " off" : "")
+              }
+              onClick={() => onChoose(r.id)}
+            >
+              {r.avatar}
+              <span className="choice-text">
+                <span className="choice-name">
+                  {r.name}
+                  {now && <span className="tag">Now</span>}
+                  {r.chip && (
+                    <span className={"chip " + r.chip}>
+                      {STATUS_LABEL[r.chip]}
+                    </span>
+                  )}
                 </span>
-              </button>
-              {unused && confirming !== r.id && (
-                <button
-                  className="link-btn choice-side"
-                  onClick={() => setConfirming(r.id)}
-                >
-                  Disconnect
-                </button>
-              )}
-            </div>
-            {r.d && confirming === r.id && (
+                <span className="choice-sub">{r.sub}</span>
+              </span>
+            </button>
+            {picked && fixing?.id === r.id && replace.field}
+            {picked && unused && confirming !== r.id && (
+              <div className="choice-extra">
+                <Btn small onClick={() => onConfirming(r.id)}>
+                  Disconnect {unused.name}…
+                </Btn>
+              </div>
+            )}
+            {unused && confirming === r.id && (
               <div className="confirm-box">
                 <p>
-                  <strong>Disconnect {r.d.name} from Camel?</strong> Its
+                  <strong>Disconnect {unused.name} from Camel?</strong> Its
                   commands are cleared. You can connect it again with its token.
                 </p>
                 <div className="ov-actions-row">
@@ -6383,28 +6546,28 @@ function AppChoices({
                     small
                     kind="danger"
                     onClick={() => {
-                      const id = r.id;
-                      setConfirming(null);
-                      if (choice === id) onChoose(undefined);
+                      const id = unused.id;
+                      onConfirming(null);
+                      onChoose(current);
                       set((st) => disconnectApp(st, id));
                     }}
                   >
                     Disconnect
                   </Btn>
-                  <Btn small kind="link" onClick={() => setConfirming(null)}>
-                    Cancel
+                  <Btn small kind="link" onClick={() => onConfirming(null)}>
+                    Keep it
                   </Btn>
                 </div>
               </div>
             )}
-            {fixing && fixing.id === r.id && replace.field}
           </div>
         );
       })}
     </div>
   );
 }
-// What switching changes, in plain words, before it happens.
+// What switching changes, in plain words, before it happens: the rename
+// first, then the rest.
 function SwitchSummary({ bot, to }: { bot: Bot; to?: DiscordBot }) {
   const { s } = useApp();
   const was = ownBot(s, bot);
@@ -6412,7 +6575,6 @@ function SwitchSummary({ bot, to }: { bot: Bot; to?: DiscordBot }) {
   const after = to
     ? { name: to.name, app: to.id }
     : { name: slugName(bot.name) || bot.name, app: undefined };
-  const toName = to ? to.name : SHARED_NAME;
   const have = s.installed[to?.id ?? SHARED] ?? [];
   const missing = [...new Set(bot.channels.map((c) => c.guild))].filter(
     (g) => !have.includes(g),
@@ -6421,35 +6583,44 @@ function SwitchSummary({ bot, to }: { bot: Bot; to?: DiscordBot }) {
     <>
       <p>
         <strong>
-          Move {bot.name} to {to ? to.name : "Camel's app"}?
+          Switch {bot.name} to {to ? to.name : "Camel's app"}?
         </strong>
       </p>
       <ul className="switch-list">
+        {after.name !== bot.name && (
+          <li>
+            {to ? (
+              <>
+                {bot.name} will be renamed <strong>{to.name}</strong>, its
+                Discord app's name.
+              </>
+            ) : (
+              <>
+                {bot.name} will be renamed <strong>{after.name}</strong>: on
+                Camel's app the name is also the command, so it's lowercase.
+              </>
+            )}{" "}
+            You can rename it later in Settings.
+          </li>
+        )}
         <li>
-          Replies come from {toName} instead of {was ? was.name : SHARED_NAME}.
+          Replies come from {to ? to.name : SHARED_NAME} instead of{" "}
+          {was ? "its own Discord app" : SHARED_NAME}.
         </li>
         <li>
           Commands change from <code>{commandText(bot, cmd)}</code> to{" "}
           <code>{commandText(after, cmd)}</code>.
         </li>
-        {to ? (
-          <li>
-            {bot.name} takes {to.name}'s name and picture, in Camel too.
-          </li>
-        ) : after.name !== bot.name ? (
-          <li>
-            Its name becomes {after.name}, in lowercase, because it's also the
-            command.
-          </li>
-        ) : null}
         {bot.channels.length > 0 && (
           <li>
             It keeps its channels.
             {missing.length > 0 &&
-              ` ${toName} isn't in ${missing.join(" or ")} yet: you'll add it next.`}
+              ` ${to ? to.name : SHARED_NAME} isn't in ${missing.join(" or ")} yet: you'll add it next.`}
           </li>
         )}
-        {was && <li>{was.name} stays connected, free for another bot.</li>}
+        {was && (
+          <li>Its old Discord app stays connected, free for another bot.</li>
+        )}
       </ul>
     </>
   );
@@ -6461,12 +6632,14 @@ function FreedApp({ d }: { d: DiscordBot }) {
   const [sure, setSure] = useState(false);
   if (!sure)
     return (
-      <p className="muted small">
-        {d.name} is free now.{" "}
-        <button className="link-btn" onClick={() => setSure(true)}>
-          Disconnect it
-        </button>
-      </p>
+      <div className="freed">
+        <span className="muted small">
+          Its old Discord app, {d.name}, is free now.
+        </span>
+        <Btn small onClick={() => setSure(true)}>
+          Disconnect {d.name}…
+        </Btn>
+      </div>
     );
   return (
     <div className="confirm-box">
@@ -6483,7 +6656,7 @@ function FreedApp({ d }: { d: DiscordBot }) {
           Disconnect
         </Btn>
         <Btn small kind="link" onClick={() => setSure(false)}>
-          Cancel
+          Keep it
         </Btn>
       </div>
     </div>

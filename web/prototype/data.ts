@@ -218,7 +218,7 @@ export type ChatItem =
       text: string;
       actor?: "you";
     }
-  // The builder's tool calls in plain words: "Wrote bot.ts · Ran 3 checks".
+  // The builder's tool calls in plain words: "Changed its code · Ran 3 checks".
   | {
       id: string;
       at: string;
@@ -347,6 +347,13 @@ export const ICONS = [
   { emoji: "💡", color: "#c99a2e" },
   { emoji: "🤖", color: "#4f545c" },
   { emoji: "🐙", color: "#9b59b6" },
+  // More choices for common kinds of bots: music, quotes, reminders,
+  // moderation, polls.
+  { emoji: "🎵", color: "#e0457b" },
+  { emoji: "💬", color: "#2e86c1" },
+  { emoji: "⏰", color: "#c0392b" },
+  { emoji: "🛡️", color: "#16a085" },
+  { emoji: "📊", color: "#7cb342" },
 ];
 export const COMMANDS: Record<Behavior, CommandSpec[]> = {
   dice: [
@@ -415,17 +422,24 @@ function at(daysAgo: number, hour: number, minute: number) {
   d.setHours(hour, minute, 0, 0);
   return d.toISOString();
 }
-const minutesAgo = (m: number) =>
-  new Date(Date.now() - m * 60000).toISOString();
 
-// A live bot's recent activity and logs, like the mock API's.
-function seedActivity(bot: Bot, channel: string, count: number) {
+// A live bot's recent activity and logs, like the mock API's. `endAt`: when
+// it stopped answering (a paused bot has no uses after that).
+function seedActivity(
+  bot: Bot,
+  channel: string,
+  count: number,
+  endAt?: string,
+) {
+  const end = endAt ? new Date(endAt).getTime() : Date.now();
   const users = ["kit", "ozzie", "marlowe", USER.name];
   const commands = COMMANDS[bot.behavior].map((c) => c.name);
   const activity: Activity[] = [];
   const logs: LogLine[] = [];
   for (let i = 0; i < count; i++) {
-    const when = minutesAgo(i * 23 + (i % 3) * 4 + 3);
+    const when = new Date(
+      end - (i * 23 + (i % 3) * 4 + 3) * 60000,
+    ).toISOString();
     // mochi has two problems in its recent activity; quizzy has none.
     const failed = bot.id === "mochi" && (i === 4 || i === 11);
     const kind: Activity["kind"] =
@@ -534,15 +548,15 @@ export function seed(settings: Settings): State {
     state: CardState = "done",
   ): ChatItem => ({ id: uid(), at: when, kind: "card", state, card: c });
   const built = (command: string) => [
-    "Read bot.ts",
-    "Wrote bot.ts",
-    "Wrote commands.json",
+    "Read its code",
+    "Wrote its code",
+    "Set up its commands",
     "Ran 3 checks",
     `Tried ${command}`,
   ];
   const changed = (command: string) => [
-    "Read bot.ts",
-    "Wrote bot.ts",
+    "Read its code",
+    "Changed its code",
     "Ran 3 checks",
     `Tried ${command}`,
   ];
@@ -593,7 +607,8 @@ export function seed(settings: Settings): State {
     createdAt: d1(15, 31),
   };
   const mochiData = seedActivity(mochi, "dice-tower", 14);
-  const quizzyData = seedActivity(quizzy, "bot-playground", 9);
+  // quizzy was paused yesterday at 9:06 pm: nothing after that.
+  const quizzyData = seedActivity(quizzy, "bot-playground", 9, d1(21, 0));
   return {
     ...base,
     focus: "mochi",

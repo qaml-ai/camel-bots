@@ -523,8 +523,8 @@ function edit(s: State, bot: Bot, words: string): Step[] {
     ),
     ...work(
       [
-        "Read bot.ts",
-        "Wrote bot.ts",
+        "Read its code",
+        "Changed its code",
         "Ran 3 checks",
         `Tried ${commandText(bot, first)}`,
       ],
@@ -618,8 +618,28 @@ function pickName(words: string, behavior: Behavior, s: State) {
 // What the create flow suggests from "What should your bot do?".
 export function suggestBot(s: State, words: string) {
   const behavior = detectBehavior(words);
-  const look: Look = { ...ICONS[BEHAVIOR[behavior].icon] };
-  return { behavior, name: pickName(words, behavior, s), look };
+  return {
+    behavior,
+    name: pickName(words, behavior, s),
+    look: freeLook(s, behavior),
+  };
+}
+// Pictures your bots already use, so a new bot doesn't look like one of
+// them in the rail. (Discord apps no bot uses don't count.)
+export function takenLooks(s: State): Look[] {
+  return s.bots.map((b) => ({
+    emoji: b.emoji,
+    color: b.color,
+    picture: b.picture,
+  }));
+}
+// The kind's own preset when it's free, else the first free one.
+function freeLook(s: State, behavior: Behavior): Look {
+  const taken = takenLooks(s);
+  const used = (i: number) => taken.some((t) => t.emoji === ICONS[i].emoji);
+  const own = BEHAVIOR[behavior].icon;
+  const i = !used(own) ? own : ICONS.findIndex((_, k) => !used(k));
+  return { ...ICONS[i < 0 ? own : i] };
 }
 // Names on Camel's app are also commands (`/mochi roll`) and how people
 // address it (`mochi, roll`), like the backend checks them.
@@ -657,7 +677,7 @@ export function planNewBot(
   const bot: Bot = {
     id,
     name,
-    ...(opts.look ?? ICONS[info.icon]),
+    ...(opts.look ?? freeLook(s, behavior)),
     description: info.description,
     behavior,
     voice: "plain",
@@ -701,9 +721,9 @@ export function planNewBot(
   steps.push(
     ...work(
       [
-        "Read bot.ts",
-        "Wrote bot.ts",
-        "Wrote commands.json",
+        "Read its code",
+        "Wrote its code",
+        "Set up its commands",
         "Ran 3 checks",
         `Tried ${commandText(bot, first)}`,
       ],
@@ -915,7 +935,7 @@ function editAll(s: State, words: string): Step[] {
     ),
     ...work(
       [
-        ...bots.map((b) => `Wrote ${b.name}/bot.ts`),
+        ...bots.map((b) => `Changed ${b.name}'s code`),
         "Ran checks for each",
         ...bots.map((b) => `Tried ${b.name}`),
       ],
