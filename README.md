@@ -42,6 +42,7 @@ npm start
 | `INTERNAL_URL` | How other nodes reach this one (default `http://<hostname>:<port>`). |
 | `NODE_NAME` | Its name in the cluster (default the hostname). |
 | `DATA_DIR` | Bots' local files (default `./data`); snapshots go to `S3_BUCKET` (`S3_PREFIX`) or `$DATA_DIR/objects`. |
+| `PUBLIC_URL` | Turns on the web API (`/api`, `/auth`, `/builder/mcp`; [openapi.json](openapi.json)): where browsers reach the app, and camelRun the builder's tools. Needs `DISCORD_CLIENT_SECRET` and `SESSION_SECRET` (32+ characters). `BUILDER_MODEL` picks the builder's model (default camelRun's). |
 
 Release a bot from a folder: it is bundled, stored as a new version and released through the node at `NODE_URL`
 (default `http://127.0.0.1:8080`), which registers its commands and schedules.
@@ -60,6 +61,8 @@ SIGTERM drains a node: it stops taking work, finishes running events, snapshots 
    on the Message Content intent; copy its token, application id and public key.
 2. Expose the node over https (for example `cloudflared tunnel --url http://localhost:8080`) and set the
    application's Interactions Endpoint URL to `https://<tunnel>/interactions`. Discord checks it with a signed PING.
-3. Install the app in your test server: `https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot+applications.commands&permissions=274877992000`.
-4. Release the counter with `--guild` and `--channel` as above, then try `/counter add`, the +1 button, and
+3. For the web app, add `<PUBLIC_URL>/auth/discord/callback` and `<PUBLIC_URL>/auth/install/callback` to the
+   application's OAuth2 redirects, and set `PUBLIC_URL` to the tunnel's address.
+4. Install the app in your test server: `https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot+applications.commands&permissions=274877992000`.
+5. Release the counter with `--guild` and `--channel` as above, then try `/counter add`, the +1 button, and
    `@<app> hello` in that channel.

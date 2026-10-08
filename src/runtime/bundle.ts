@@ -70,34 +70,46 @@ function files(sources: Record<string, string>): Plugin {
   };
 }
 
+/** What is wrong with a bot's files, each problem with its file and line where known. */
+export class BundleError extends Error {
+  readonly problems: Array<{ file?: string; line?: number; message: string }>;
+  constructor(summary: string, problems: Array<{ file?: string; line?: number; message: string }>) {
+    super(`${summary}${problems.length ? `:\n${problems.map(({ file, line, message }) => file ? `${file}${line ? `:${line}` : ""}: ${message}` : message).join("\n")}` : ""}`);
+    this.name = "BundleError";
+    this.problems = problems;
+  }
+}
+const problem = (summary: string, message: string, file?: string) => new BundleError(summary, [{ ...(file ? { file } : {}), message }]);
+
 /**
  * Bundle a bot's files (TypeScript or JavaScript, `entry` among them) to one script that sets `__bot` to the entry's
  * exports, compiled once here for every event the version runs (prelude.js loads it), and read its manifest
  * (`export const manifest = {...}`) by loading it in the sandbox: its top level is the bot's code, never run here.
- * Throws with what is wrong: a build error, a module that does not load, or an invalid manifest.
+ * Throws a BundleError with what is wrong: a build error, a module that does not load, or an invalid manifest.
  */
 export async function bundleBot(sources: Record<string, string>, entry: string, options: { pool?: CodeExecutor } = {}): Promise<{ script: string; manifest: BotManifest }> {
   const paths = Object.keys(sources);
-  if (paths.length > BUNDLE_LIMITS.files) throw new Error(`A bot has at most ${BUNDLE_LIMITS.files} files`);
+  if (paths.length > BUNDLE_LIMITS.files) throw problem("Too many files", `A bot has at most ${BUNDLE_LIMITS.files} files`);
   for (const path of paths) {
-    if (typeof sources[path] !== "string" || Buffer.byteLength(sources[path]) > BUNDLE_LIMITS.fileBytes) throw new Error(`${path} is not text of at most ${BUNDLE_LIMITS.fileBytes} bytes`);
+    if (typeof sources[path] !== "string" || Buffer.byteLength(sources[path]) > BUNDLE_LIMITS.fileBytes) throw problem("A file is too large", `at most ${BUNDLE_LIMITS.fileBytes} bytes of text`, path);
   }
-  if (!Object.hasOwn(sources, entry)) throw new Error(`The entry ${entry} is not among the bot's files`);
+  if (!Object.hasOwn(sources, entry)) throw problem("No entry", `The entry ${entry} is not among the bot's files`);
   const built = await build({
     entryPoints: [entry], bundle: true, write: false, format: "iife", globalName: "__bot", platform: "neutral", target: "es2023",
     plugins: [files(sources)], logLevel: "silent", legalComments: "none", charset: "utf8",
   }).catch((error: { errors?: { text: string; location?: { file: string; line: number } | null }[] }) => {
-    throw new Error(`The bot does not build:\n${(error.errors ?? []).slice(0, 10).map(({ text, location }) => location ? `${location.file.replace(/^bot:\//, "")}:${location.line}: ${text}` : text).join("\n")}`);
+    throw new BundleError("The bot does not build", (error.errors ?? []).slice(0, 20).map(({ text, location }) =>
+      location ? { file: location.file.replace(/^bot:\//, ""), line: location.line, message: text } : { message: text }));
   });
   const script = built.outputFiles[0].text;
-  if (Buffer.byteLength(script) > BUNDLE_LIMITS.scriptBytes) throw new Error(`The bundled script is over ${BUNDLE_LIMITS.scriptBytes} bytes`);
+  if (Buffer.byteLength(script) > BUNDLE_LIMITS.scriptBytes) throw problem("Too large", `The bundled script is over ${BUNDLE_LIMITS.scriptBytes} bytes`);
   const { result } = await execute({
     script, event: null, handler: null, limits: { ...EVENT_LIMITS.defaults, cpuMs: 1_000, wallMs: 10_000 },
     bridge: { names: [], call: async () => null }, ...(options.pool ? { pool: options.pool } : {}),
-  }).catch(error => { throw new Error(`The bot does not load: ${errorText(error)}`); });
-  if (!result.ok) throw new Error(`The bot does not load: ${result.error.message}${result.error.stack ? `\n${result.error.stack}` : ""}`);
-  if (!result.handlers?.length) throw new Error("The bot's default export has no handlers: export default { async message(event, ctx) {} }, and command, interaction or schedule");
+  }).catch(error => { throw problem("The bot does not load", errorText(error)); });
+  if (!result.ok) throw problem("The bot does not load", `${result.error.message}${result.error.stack ? `\n${result.error.stack}` : ""}`);
+  if (!result.handlers?.length) throw problem("No handlers", "The bot's default export has no handlers: export default { async message(event, ctx) {} }, and command, interaction or schedule");
   const manifest = BotManifestSchema.safeParse(result.manifest ?? {});
-  if (!manifest.success) throw new Error(`Invalid manifest: ${z.prettifyError(manifest.error)}`);
+  if (!manifest.success) throw new BundleError("Invalid manifest", manifest.error.issues.map(issue => ({ message: `manifest${issue.path.map(part => typeof part === "number" ? `[${part}]` : `.${String(part)}`).join("")}: ${issue.message}` })));
   return { script, manifest: manifest.data };
 }

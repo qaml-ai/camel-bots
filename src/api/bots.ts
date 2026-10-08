@@ -1,0 +1,326 @@
+import { randomBytes } from "node:crypto";
+import { posix } from "node:path";
+import type { Db } from "../db.ts";
+import type { BotEvent, BotManifest } from "../types.ts";
+import { bindBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError, type DiscordAdmin, type DiscordRest, type PgBotDirectory } from "../discord/index.ts";
+import { bundleBot, BundleError, BUNDLE_LIMITS, type CodeExecutor } from "../runtime/index.ts";
+import type { Dispatcher, PreviewResult } from "../app/dispatcher.ts";
+import type { Versions } from "../app/versions.ts";
+import { ApiError, badRequest, notFound } from "./http.ts";
+
+export const ENTRY = "bot.ts";
+/** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
+export const PREVIEW_GUILD = "100000000000000000";
+export const PREVIEW_CHANNEL = "100000000000000001";
+
+/** What a new bot starts as: a reply to mentions and one command, for the builder to make into the described bot. */
+export const TEMPLATE = `// This bot's code. A bot is an ES module: export a manifest (its slash commands and schedules) and handlers.
+export const manifest = {
+  commands: [{ name: "hello", description: "Say hello" }],
+};
+
+export default {
+  async message(event, ctx) {
+    if (event.message.mentionsBot) await ctx.reply(\`Hi \${event.user.name}!\`);
+  },
+  async command(event, ctx) {
+    if (event.name === "hello") await ctx.reply(\`Hello, \${event.user.name}!\`);
+  },
+};
+`;
+
+const FILE_PATH = /^[A-Za-z0-9_-][A-Za-z0-9_.\/-]{0,199}$/;
+const FILE_TYPES = /\.(m?[tj]s|json|md)$/;
+
+/** A draft file's path: relative, normalized, and one of the kinds a bot is made of. */
+export function filePath(path: string): string {
+  const normal = posix.normalize(path);
+  if (!FILE_PATH.test(path) || normal !== path || normal.startsWith("..") || normal.includes("/../") || normal.includes("//")) throw badRequest(`Invalid file path: ${path}`);
+  if (!FILE_TYPES.test(path)) throw badRequest("A bot's files are .ts, .js, .mjs, .mts, .json or .md");
+  return path;
+}
+
+export interface BotsDeps {
+  db: Db;
+  admin: DiscordAdmin & { directory: PgBotDirectory };
+  versions: Versions;
+  dispatcher: Dispatcher;
+  /** The node's release: point the bot at a version, sync schedules, then its manifest and commands. */
+  release(bot: string, version: number): Promise<void>;
+  /** The app's REST client (its bot token): channels of guilds. */
+  rest: DiscordRest;
+  pool?: CodeExecutor;
+  /** Called after a bot is created and before it is deleted (the builder's agent). */
+  onCreate?(bot: string, owner: string): Promise<void>;
+  onDelete?(bot: string): Promise<void>;
+}
+
+const iso = (value: Date | string) => new Date(value).toISOString();
+
+/** Every bot operation of the web API and the builder's tools, always for the bot's owner. */
+export class Bots {
+  private readonly deps: BotsDeps;
+  constructor(deps: BotsDeps) { this.deps = deps; }
+
+  /** The bot, when `user` owns it; else not found (whether or not it exists). */
+  async owned(user: string, bot: string): Promise<{ bot: string; previewGeneration: number }> {
+    const { rows } = await this.deps.db.query("select bot, preview_generation from app_bots where bot = $1 and owner = $2", [bot, user]);
+    if (!rows[0]) throw notFound("No such bot");
+    return { bot, previewGeneration: rows[0].preview_generation };
+  }
+
+  async list(user: string, only?: string) {
+    const { rows } = await this.deps.db.query(`
+      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.paused, r.version, b.updated_at,
+        (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok
+      from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
+      where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null]);
+    const ids = rows.map(row => row.bot);
+    const { rows: bindings } = await this.deps.db.query(`
+      select g.bot, g.guild, gu.name as guild_name, bound.channel, c.name as channel_name
+      from discord_bindings g cross join unnest(g.channels) as bound (channel)
+      left join discord_guilds gu on gu.guild = g.guild left join bot_channels c on c.channel = bound.channel
+      where g.bot = any($1) order by g.guild, bound.channel`, [ids]);
+    return rows.map(row => ({
+      id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji,
+      status: row.paused ? "paused" : row.version === null ? "draft" : row.last_ok === false ? "error" : "live",
+      releasedVersion: row.version,
+      bindings: bindings.filter(binding => binding.bot === row.bot)
+        .map(binding => ({ guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name })),
+      updatedAt: iso(row.updated_at),
+    }));
+  }
+
+  async get(user: string, bot: string) {
+    await this.owned(user, bot);
+    return (await this.list(user, bot))[0];
+  }
+
+  async create(user: string, input: { name: string; description: string }) {
+    const bot = `b${randomBytes(8).toString("hex")}`;
+    try { await saveBotProfile(this.deps.admin, { id: bot, name: input.name, description: input.description }); }
+    catch (error) { throw this.conflict(error); }
+    await this.deps.db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, user]);
+    await this.deps.db.query("insert into bot_files (bot, path, content) values ($1, $2, $3)", [bot, ENTRY, TEMPLATE]);
+    await this.deps.onCreate?.(bot, user);
+    return this.get(user, bot);
+  }
+
+  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; paused?: boolean }) {
+    await this.owned(user, bot);
+    if (input.name !== undefined || input.description !== undefined) {
+      const current = await this.deps.admin.directory.bot(bot);
+      try { await saveBotProfile(this.deps.admin, { ...current!, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) }); }
+      catch (error) { throw this.conflict(error); }
+    }
+    await this.deps.db.query(`
+      update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = coalesce($3, paused), updated_at = now() where bot = $1`,
+      [bot, input.avatarEmoji ?? null, input.paused ?? null]);
+    return this.get(user, bot);
+  }
+
+  /** Delete a bot: its commands leave every guild, and its versions, schedules and files go. */
+  async remove(user: string, bot: string) {
+    await this.owned(user, bot);
+    await this.deps.onDelete?.(bot).catch(error => console.error(JSON.stringify({ type: "builder_delete_failed", bot, error: (error as Error).message })));
+    await removeBot(this.deps.admin, bot);
+    await this.deps.db.query("delete from bot_schedules where bot = $1", [bot]);
+    await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
+    await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);
+    await this.deps.db.query("delete from app_bots where bot = $1", [bot]);
+  }
+
+  private conflict(error: unknown) {
+    return error instanceof BindingConflict || error instanceof ManifestError ? new ApiError(409, "conflict", error.message) : error;
+  }
+
+  // Draft files.
+
+  async files(bot: string) {
+    const { rows } = await this.deps.db.query("select path, octet_length(content) as size from bot_files where bot = $1 order by path", [bot]);
+    return rows.map(row => ({ path: row.path, size: Number(row.size) }));
+  }
+
+  async readFile(bot: string, path: string) {
+    const { rows } = await this.deps.db.query("select content from bot_files where bot = $1 and path = $2", [bot, filePath(path)]);
+    if (!rows[0]) throw notFound(`No file ${path}`);
+    return { path, content: rows[0].content as string };
+  }
+
+  async writeFile(bot: string, path: string, content: string) {
+    filePath(path);
+    if (Buffer.byteLength(content) > BUNDLE_LIMITS.fileBytes) throw badRequest(`A file is at most ${BUNDLE_LIMITS.fileBytes} bytes`);
+    const { rowCount } = await this.deps.db.query(`
+      insert into bot_files (bot, path, content) select $1, $2, $3 where (select count(*) from bot_files where bot = $1 and path <> $2) < $4
+      on conflict (bot, path) do update set content = excluded.content, updated_at = now()`, [bot, path, content, BUNDLE_LIMITS.files]);
+    if (!rowCount) throw badRequest(`A bot has at most ${BUNDLE_LIMITS.files} files`);
+    await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
+    return { path, size: Buffer.byteLength(content) };
+  }
+
+  async deleteFile(bot: string, path: string) {
+    const { rowCount } = await this.deps.db.query("delete from bot_files where bot = $1 and path = $2", [bot, filePath(path)]);
+    if (!rowCount) throw notFound(`No file ${path}`);
+  }
+
+  private async sources(bot: string): Promise<Record<string, string>> {
+    const { rows } = await this.deps.db.query("select path, content from bot_files where bot = $1 and path !~ '\\.md$'", [bot]);
+    return Object.fromEntries(rows.map(row => [row.path, row.content]));
+  }
+
+  /** Bundle the draft: its script and manifest, or what is wrong. */
+  async bundle(bot: string): Promise<{ ok: true; script: string; manifest: BotManifest } | { ok: false; problems: BundleError["problems"] }> {
+    try {
+      const { script, manifest } = await bundleBot(await this.sources(bot), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {});
+      return { ok: true, script, manifest };
+    } catch (error) {
+      if (error instanceof BundleError) return { ok: false, problems: error.problems };
+      throw error;
+    }
+  }
+
+  async check(bot: string) {
+    const bundled = await this.bundle(bot);
+    return bundled.ok ? { ok: true, manifest: bundled.manifest, problems: [] } : { ok: false, problems: bundled.problems };
+  }
+
+  /** Run the draft for a synthetic event against the bot's preview database; Discord actions are recorded, not sent. */
+  async preview(user: { id: string; name: string }, bot: string, input: { kind: "message" | "command" | "interaction"; content?: string; command?: string; options?: Record<string, string | number | boolean>; customId?: string; values?: string[] }): Promise<PreviewResult> {
+    const { previewGeneration } = await this.owned(user.id, bot);
+    const bundled = await this.bundle(bot);
+    if (!bundled.ok) throw new ApiError(422, "draft_invalid", `The draft does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
+    const base = { bot, guild: PREVIEW_GUILD, channel: PREVIEW_CHANNEL, user: { id: user.id, name: user.name }, at: Date.now() };
+    const id = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(Math.floor(Math.random() * 4096)));
+    let event: BotEvent;
+    if (input.kind === "message") event = { ...base, kind: "message", message: { id: id(), content: input.content ?? "", mentionsBot: true } };
+    else if (input.kind === "command") {
+      if (!input.command) throw badRequest("command: which subcommand to run");
+      event = { ...base, kind: "command", name: input.command, options: input.options ?? {}, interaction: { id: id(), token: "preview" } };
+    } else {
+      if (!input.customId) throw badRequest("customId: which component was used");
+      event = { ...base, kind: "interaction", customId: input.customId, ...(input.values ? { values: input.values } : {}), interaction: { id: id(), token: "preview" }, message: { id: id() } };
+    }
+    return this.deps.dispatcher.preview({ bot, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event });
+  }
+
+  /** A fresh preview database: later previews start from an empty one. */
+  async resetPreview(user: string, bot: string) {
+    await this.owned(user, bot);
+    await this.deps.db.query("update app_bots set preview_generation = preview_generation + 1 where bot = $1", [bot]);
+  }
+
+  // Versions.
+
+  async listVersions(bot: string) {
+    const { rows } = await this.deps.db.query(`
+      select v.version, v.created_at, v.manifest, r.version is not null as released
+      from bot_versions v left join bot_releases r on r.bot = v.bot and r.version = v.version where v.bot = $1 order by v.version desc`, [bot]);
+    return rows.map(row => versionView(row));
+  }
+
+  /** Release `version`, or a new version bundled from the draft. */
+  async release(bot: string, version?: number) {
+    let number = version;
+    if (number === undefined) {
+      const bundled = await this.bundle(bot);
+      if (!bundled.ok) throw new ApiError(422, "draft_invalid", `The draft does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
+      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest)).version;
+    } else if (!(await this.deps.versions.get(bot, number))) throw notFound(`No version ${number}`);
+    try { await this.deps.release(bot, number); }
+    catch (error) { throw error instanceof ManifestError ? new ApiError(422, "manifest_invalid", error.message) : error; }
+    await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
+    return (await this.listVersions(bot)).find(entry => entry.version === number)!;
+  }
+
+  // Discord bindings.
+
+  /** Bind the bot to a channel of a guild the user manages, where the app is. */
+  async bind(bot: string, guild: string, channel: string) {
+    const info = await this.channel(guild, channel);
+    const current = (await this.deps.admin.directory.guildBots(guild)).find(entry => entry.bot.id === bot)?.channels ?? [];
+    try { await bindBot(this.deps.admin, bot, guild, [...new Set([...current, channel])]); }
+    catch (error) { throw this.conflict(error); }
+    await this.deps.db.query(`
+      insert into bot_channels (channel, guild, name) values ($1, $2, $3) on conflict (channel) do update set name = excluded.name, updated_at = now()`,
+      [channel, guild, info.name]);
+    return this.get((await this.deps.db.query("select owner from app_bots where bot = $1", [bot])).rows[0].owner, bot);
+  }
+
+  async unbind(bot: string, guild: string, channel: string) {
+    const current = (await this.deps.admin.directory.guildBots(guild)).find(entry => entry.bot.id === bot)?.channels;
+    if (!current?.includes(channel)) throw notFound("The bot is not in that channel");
+    const rest = current.filter(entry => entry !== channel);
+    if (rest.length) await bindBot(this.deps.admin, bot, guild, rest);
+    else await unbindBot(this.deps.admin, bot, guild);
+  }
+
+  /** The guild's text channels, as the app sees them. */
+  async channels(guild: string): Promise<Array<{ id: string; name: string }>> {
+    let channels: Array<{ id: string; name: string; type: number; position?: number }>;
+    try { channels = await this.deps.rest.get(`/guilds/${guild}/channels`); }
+    catch { throw new ApiError(409, "app_not_installed", "The camel app is not in that server: install it first"); }
+    // Text and announcement channels.
+    return channels.filter(channel => channel.type === 0 || channel.type === 5)
+      .sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).map(channel => ({ id: channel.id, name: channel.name }));
+  }
+
+  private async channel(guild: string, channel: string) {
+    const found = (await this.channels(guild)).find(entry => entry.id === channel);
+    if (!found) throw badRequest("That channel is not a text channel of that server");
+    return found;
+  }
+
+  // Activity.
+
+  async events(bot: string, cursor?: string) {
+    const { rows } = await this.deps.db.query(`
+      select id, version, kind, ok, reason, error, wall_ms, cpu_ms, at from bot_events where bot = $1 and ($2::bigint is null or id < $2) order by id desc limit 51`,
+      [bot, cursor ? cursorOf(cursor) : null]);
+    const items = rows.slice(0, 50).map(row => ({
+      id: String(row.id), version: row.version, kind: row.kind, ok: row.ok, reason: row.reason, error: row.error, wallMs: row.wall_ms, cpuMs: row.cpu_ms, at: iso(row.at),
+    }));
+    return { items, nextCursor: rows.length > 50 ? items.at(-1)!.id : null };
+  }
+
+  async logs(bot: string, cursor?: string, limit = 100) {
+    const { rows } = await this.deps.db.query(`
+      select id, event_id, level, message, at from bot_logs where bot = $1 and ($2::bigint is null or id < $2) order by id desc limit $3`,
+      [bot, cursor ? cursorOf(cursor) : null, limit + 1]);
+    const items = rows.slice(0, limit).map(row => ({ id: String(row.id), eventId: String(row.event_id), level: row.level, message: row.message, at: iso(row.at) }));
+    return { items, nextCursor: rows.length > limit ? items.at(-1)!.id : null };
+  }
+
+  /** Events and logs after the given ids, oldest first (the live stream's poll). */
+  async after(bot: string, eventId: string, logId: string) {
+    const events = await this.deps.db.query(`
+      select id, version, kind, ok, reason, error, wall_ms, cpu_ms, at from bot_events where bot = $1 and id > $2 order by id limit 100`, [bot, eventId]);
+    const logs = await this.deps.db.query(`select id, event_id, level, message, at from bot_logs where bot = $1 and id > $2 order by id limit 500`, [bot, logId]);
+    return {
+      events: events.rows.map(row => ({ id: String(row.id), version: row.version, kind: row.kind, ok: row.ok, reason: row.reason, error: row.error, wallMs: row.wall_ms, cpuMs: row.cpu_ms, at: iso(row.at) })),
+      logs: logs.rows.map(row => ({ id: String(row.id), eventId: String(row.event_id), level: row.level, message: row.message, at: iso(row.at) })),
+    };
+  }
+
+  async latestIds(bot: string) {
+    const { rows } = await this.deps.db.query(`
+      select (select coalesce(max(id), 0) from bot_events where bot = $1) as event, (select coalesce(max(id), 0) from bot_logs where bot = $1) as log`, [bot]);
+    return { event: String(rows[0].event), log: String(rows[0].log) };
+  }
+
+  exportDatabase(bot: string) { return this.deps.dispatcher.exportDatabase(bot); }
+}
+
+/** The storage id of a bot's preview database, never its live one's: generated bot ids have no "--". */
+export const previewStore = (bot: string, generation: number) => `${bot}--preview-${generation}`;
+
+const cursorOf = (cursor: string) => {
+  if (!/^\d{1,19}$/.test(cursor)) throw badRequest("Invalid cursor");
+  return cursor;
+};
+
+function versionView(row: { version: number; created_at: Date; manifest: BotManifest; released: boolean }) {
+  return {
+    version: row.version, createdAt: iso(row.created_at), released: row.released,
+    manifest: { commands: (row.manifest.commands ?? []).map(command => command.name), schedules: (row.manifest.schedules ?? []).map(schedule => schedule.name) },
+  };
+}

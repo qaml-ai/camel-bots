@@ -82,7 +82,7 @@ test("a bundle with a manifest round-trips; imports reach only the bot's files",
     await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { schedules: ${JSON.stringify(schedules)} }; export default { schedule() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
   }
   await assert.rejects(bundleBot({ "bot.ts": `export default { message() {`, }, "bot.ts", { pool }), /does not build/);
-  await assert.rejects(bundleBot({ "bot.ts": `throw new Error("top level"); export default { message() {} };` }, "bot.ts", { pool }), /does not load: Error: top level/);
+  await assert.rejects(bundleBot({ "bot.ts": `throw new Error("top level"); export default { message() {} };` }, "bot.ts", { pool }), /does not load:\nError: top level/);
   await assert.rejects(bundleBot({ "bot.ts": `export default {};` }, "bot.ts", { pool }), /no handlers/);
 });
 

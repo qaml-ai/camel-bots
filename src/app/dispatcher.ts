@@ -1,11 +1,15 @@
 import { timingSafeEqual } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type pg from "pg";
-import type { BotEvent, BotHost, BotVersion, EventOutcome } from "../types.ts";
+import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome } from "../types.ts";
 import { DiscordBotHost, type BotDirectory, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import type { CamelRunAi } from "./ai.ts";
 import type { Outbound } from "./outbound.ts";
+import { RecordingDiscordHost, type PreviewAction } from "./preview.ts";
 import type { Schedules } from "./schedules.ts";
 import type { Versions } from "./versions.ts";
 
@@ -30,6 +34,10 @@ export interface DispatcherOptions {
 }
 
 export type Dispatched = { ran: false; reason: string } | { ran: true; node: string; outcome: EventOutcome };
+
+/** A draft's event run against the bot's preview database (`store`), never its live one. */
+export interface PreviewRequest { bot: string; store: string; script: string; manifest: BotManifest; event: BotEvent }
+export interface PreviewResult { outcome: EventOutcome; actions: PreviewAction[] }
 
 /**
  * EventOutcome.reason for a commit that failed, from its StorageErrorCode: what the bot's writes ran into (a quota, a
@@ -67,34 +75,63 @@ export class Dispatcher {
   }
 
   private async route(event: BotEvent, hops: number): Promise<Dispatched> {
-    const { store, versions } = this.options;
+    const { versions, db } = this.options;
     if (!(await versions.released(event.bot))) return { ran: false, reason: "the bot has no released version" };
-    const route = await store.route(event.bot);
-    if (route !== "self") return this.forward(route.node, event, hops);
+    const { rows } = await db.query("select paused from app_bots where bot = $1", [event.bot]);
+    if (rows[0]?.paused) return { ran: false, reason: "the bot is paused" };
     try {
-      return await this.runHere(event);
+      return await this.onOwner(event.bot, hops, () => this.runHere(event), "/internal/events", { event }, response => response.json() as Promise<Dispatched>);
     } catch (error) {
-      if (error instanceof NotOwner) return this.forward(error.owner, event, hops);
-      throw error;
+      return this.failed(event, (error as Error).message);
     }
   }
 
-  private async forward(node: string, event: BotEvent, hops: number): Promise<Dispatched> {
-    if (hops >= MAX_HOPS) return this.failed(event, `ownership of bot ${event.bot} kept moving`);
+  /** Run a draft's event on the owner of its preview database: the handler's actions are recorded, not sent. */
+  preview(request: PreviewRequest, hops = 0): Promise<PreviewResult> {
+    return this.onOwner(request.store, hops, () => this.previewHere(request), "/internal/preview", request, response => response.json() as Promise<PreviewResult>);
+  }
+
+  /** A consistent copy of a bot's live database, read on its owner. */
+  exportDatabase(bot: string, hops = 0): Promise<ArrayBuffer> {
+    return this.onOwner(bot, hops, async () => {
+      const database = await this.options.store.open(bot);
+      const dir = await mkdtemp(join(tmpdir(), "camel-bots-export-"));
+      try {
+        await database.exportTo(join(dir, "bot.sqlite"));
+        const file = await readFile(join(dir, "bot.sqlite"));
+        return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
+      } finally { await rm(dir, { recursive: true, force: true }); }
+    }, "/internal/export", { bot }, response => response.arrayBuffer());
+  }
+
+  /**
+   * `here` on the node that owns `id` (this one when it does, or when nobody live does), or `path` on the owner over
+   * internal HTTP, which goes through this again there with one more hop.
+   */
+  private async onOwner<T>(id: string, hops: number, here: () => Promise<T>, path: string, payload: object, read: (response: Response) => Promise<T>): Promise<T> {
+    const route = await this.options.store.route(id);
+    if (route === "self") {
+      try { return await here(); }
+      catch (error) { if (!(error instanceof NotOwner)) throw error; return this.remote(error.owner, path, payload, hops, read); }
+    }
+    return this.remote(route.node, path, payload, hops, read);
+  }
+
+  private async remote<T>(node: string, path: string, payload: object, hops: number, read: (response: Response) => Promise<T>): Promise<T> {
+    if (hops >= MAX_HOPS) throw new Error(`ownership kept moving while this was forwarded`);
     const { rows } = await this.options.db.query("select url from app_nodes where node = $1", [node]);
-    if (!rows[0]) return this.failed(event, `node ${node} has no internal address`);
+    if (!rows[0]) throw new Error(`node ${node} has no internal address`);
+    let response: Response;
     try {
-      const response = await fetch(new URL("/internal/events", rows[0].url), {
+      response = await fetch(new URL(path, rows[0].url), {
         method: "POST",
         headers: { "content-type": "application/json", [INTERNAL_SECRET_HEADER]: this.options.internalSecret },
-        body: JSON.stringify({ event, hops: hops + 1 }),
+        body: JSON.stringify({ ...payload, hops: hops + 1 }),
         signal: AbortSignal.timeout(150_000),
       });
-      if (!response.ok) throw new Error(`${response.status} ${(await response.text()).slice(0, 200)}`);
-      return await response.json() as Dispatched;
-    } catch (error) {
-      return this.failed(event, `forwarding to ${node} failed: ${(error as Error).message}`);
-    }
+    } catch (error) { throw new Error(`forwarding to ${node} failed: ${(error as Error).message}`); }
+    if (!response.ok) throw new Error(`forwarding to ${node} failed: ${response.status} ${(await response.text()).slice(0, 200)}`);
+    return read(response);
   }
 
   /** An event that never ran: say so in the log, and to the user when it is an interaction waiting on "thinking…". */
@@ -141,6 +178,37 @@ export class Dispatcher {
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
     await this.record(version, event, outcome).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     return { ran: true, node: this.options.node, outcome };
+  }
+
+  private async previewHere(request: PreviewRequest): Promise<PreviewResult> {
+    const { store, outbound, ai } = this.options;
+    const { bot, event } = request;
+    const database = await store.open(request.store);
+    const discord = new RecordingDiscordHost(event);
+    const host: BotHost = {
+      discord,
+      sql: database.sql,
+      // Real, and billed to the bot, as its live events are.
+      fetch: (url, init) => outbound.fetch(bot, url, init),
+      ai: req => ai.run(bot, req),
+      // A preview sets no schedules: they would fire the live bot.
+      schedule: { every: async () => {}, cancel: async () => {} },
+      log: () => {},
+    };
+    const version: BotVersion = { bot, version: 0, script: request.script, manifest: request.manifest, createdAt: Date.now() };
+    await database.beginEvent();
+    let outcome: EventOutcome;
+    try {
+      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}) });
+    } catch (error) {
+      database.abortEvent();
+      throw error;
+    }
+    if (outcome.ok) {
+      try { await database.commitEvent(); }
+      catch (error) { outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` }; }
+    } else database.abortEvent();
+    return { outcome, actions: discord.actions };
   }
 
   private async record(version: BotVersion, event: BotEvent, outcome: EventOutcome) {
