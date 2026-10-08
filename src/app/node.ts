@@ -195,6 +195,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
+      ...(apps ? { apps } : {}),
     });
     // The definition now, not on the first chat opened (when that fails, the first chat opened tries again).
     void builder.definitionId().catch(error => console.error(JSON.stringify({ type: "builder_definition_failed", error: (error as Error).message })));

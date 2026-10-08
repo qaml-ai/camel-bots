@@ -9,8 +9,8 @@ import { kickoff, sessionStore } from "@/lib/kickoff";
 const EMPTY: BuilderSnapshot = { loaded: false, status: "connecting", messages: [], inputs: [], error: null, hasOlder: false, connected: false, agentId: null };
 const noop = () => () => {};
 
-/** Tool calls that change the draft: when one finishes, the preview and versions refetch. */
-export const WRITES = /write|edit|create|delete|patch|apply|save|release|version/i;
+/** Tool calls that change the draft or the bot (its settings, its app): when one finishes, they refetch. */
+export const WRITES = /write|edit|create|delete|patch|apply|save|release|version|update|switch|reset|enable/i;
 
 /** The bot's builder chat: connects, streams, and keeps the draft's queries fresh as the agent works. */
 export function useBuilderChat(bot: Bot) {

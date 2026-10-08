@@ -289,14 +289,15 @@ test("the owner's lock is cheap to wait for: waiters hold no connection (other r
     const waited = Date.now() - started;
     assert.ok(finished < 3, `the calls were still taking turns (${finished} done)`);
     assert.ok(waited < 400, `an unrelated request waited ${waited} ms`);
-    assert.ok((await Promise.all(opening)).every(answer => !answer.error));
+    const opened = await Promise.all(opening);
+    assert.ok(opened.every(answer => !answer.error), JSON.stringify(opened.filter(answer => answer.error)));
   } finally { camelRun.delay(() => 0); }
 
   // Another node holding the lock (here, a session of our own): a turn waits 5 s at most, and says why it gave up.
   const other = await pool().connect();
   try {
     await other.query("begin");
-    await other.query("select pg_advisory_xact_lock(hashtext('camel-builder'), hashtext($1))", [USERS.ana.id]);
+    await other.query("select pg_advisory_xact_lock(hashtext('camel-builder:' || coalesce(current_schema(), '')), hashtext($1))", [USERS.ana.id]);
     const started = Date.now();
     const refused = await tool("open_bot", { bot: "dice-bot" });
     assert.match(refused.value, /Another change to this person's bots is under way; try again in a moment/);
