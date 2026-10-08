@@ -1,4 +1,4 @@
-// vendored from qaml-ai/run@4e0f1fa5585d1ae9368dc4898f00cc5a3f6e709f, keep in sync
+// vendored from qaml-ai/run@4e0f1fa5585d1ae9368dc4898f00cc5a3f6e709f, keep in sync (changes marked "camel-bots:")
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Guest } from "./codemode.ts";
@@ -133,12 +133,12 @@ export function v8ExecBinary(env: NodeJS.ProcessEnv = process.env) {
 
 /**
  * A runner's settings from `env`: AGENT_V8_EXEC, AGENT_V8_JITLESS and AGENT_V8_SECCOMP (both on by default),
- * AGENT_V8_PRESPAWN processes started ahead (2 under agent-launcher, else none), AGENT_V8_MAX at once (64).
+ * AGENT_V8_PRESPAWN processes started ahead (camel-bots: 2 by default, so an event never waits for V8's setup), AGENT_V8_MAX at once (64).
  */
 export function v8Settings(env: NodeJS.ProcessEnv) {
   return {
     binary: v8ExecBinary(env), jitless: envFlag(env, "AGENT_V8_JITLESS", true), seccomp: envFlag(env, "AGENT_V8_SECCOMP", true),
-    prespawn: Number(env.AGENT_V8_PRESPAWN || (env.AGENT_SANDBOX_DIR ? 2 : 0)), max: Number(env.AGENT_V8_MAX || 64),
+    prespawn: Number(env.AGENT_V8_PRESPAWN || 2), max: Number(env.AGENT_V8_MAX || 64),
   };
 }
 

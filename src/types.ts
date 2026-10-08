@@ -49,6 +49,13 @@ export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "gui
 }
 
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent;
+
+/**
+ * An event as a bot's handler gets it: without the interaction's token. Bots never hold it (it would let them answer
+ * Discord around the host); `ctx.reply` completes the interaction through the host.
+ */
+export type BotVisibleEvent = WithoutToken<BotEvent>;
+type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction"> & { interaction: { id: Snowflake } } : E;
 export type HandlerName = "message" | "command" | "interaction" | "schedule";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = { message: "message", command: "command", interaction: "interaction", schedule: "schedule" };
 
@@ -76,6 +83,10 @@ export interface BotHost {
     edit(channel: Snowflake, messageId: Snowflake, message: OutgoingMessage | string): Promise<void>;
     react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void>;
   };
+  /**
+   * Statements arrive serialized per event: the runtime sends the next only once the last has settled, in the order the
+   * bot made them, even when it starts several at once (`Promise.all`, in a transaction or not).
+   */
   sql: {
     exec(sql: string, params: SqlValue[]): Promise<{ changes: number; lastInsertRowid: number | null }>;
     query(sql: string, params: SqlValue[]): Promise<SqlRow[]>;
@@ -93,14 +104,19 @@ export interface BotHost {
 /** A bot version's manifest: what the edge registers and the scheduler runs. */
 export interface BotManifest {
   commands?: Array<{ name: string; description: string; options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel"; required?: boolean; choices?: Array<{ name: string; value: string | number }> }> }>;
+  /** Declarative schedules, each running the `schedule` handler with its name: a cron string or an interval in ms. `ctx.schedule` sets dynamic ones. */
+  schedules?: Array<{ name: string; every: string | number }>;
 }
 
 /** An immutable bot version. */
 export interface BotVersion {
   bot: string;
   version: number;
-  /** The bot's ES module bundled to one script that sets `__bot` to its exports (`bundleBot`). */
-  bundle: string;
+  /**
+   * The bot's ES module bundled and compiled once to a script that sets `__bot` to its exports (`bundleBot`), as each
+   * event loads it. Sources are the builder's, kept apart from versions.
+   */
+  script: string;
   manifest: BotManifest;
   createdAt: number;
 }
