@@ -1,4 +1,4 @@
-// vendored from qaml-ai/run@4e0f1fa5585d1ae9368dc4898f00cc5a3f6e709f, keep in sync
+// vendored from qaml-ai/run@4e0f1fa5585d1ae9368dc4898f00cc5a3f6e709f, keep in sync (changes marked "camel-bots:")
 // v8-exec: one js_exec execution in a fresh process, on a bare V8 isolate.
 //
 // The parent (src/v8-exec.ts) spawns this per execution and speaks length-prefixed JSON frames
@@ -29,7 +29,8 @@ const GLUE: &str = include_str!("glue.js");
 
 // SANDBOX_LIMITS (src/limits.ts).
 const OUTPUT_EVENTS: usize = 1024;
-const TOOL_CALLS: usize = 256;
+// camel-bots: 1,000 (camelRun's is 256), so a bot's loop of kv calls fits in one event.
+const TOOL_CALLS: usize = 1000;
 const CONCURRENT_TOOLS: usize = 32;
 const ARGUMENT_BYTES: i32 = 128 * 1024;
 const RESULT_BYTES: i32 = 1024 * 1024;

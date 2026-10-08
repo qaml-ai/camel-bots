@@ -1,4 +1,4 @@
-// vendored from qaml-ai/run@4e0f1fa5585d1ae9368dc4898f00cc5a3f6e709f, keep in sync
+// vendored from qaml-ai/run@4e0f1fa5585d1ae9368dc4898f00cc5a3f6e709f, keep in sync (changes marked "camel-bots:")
 // (src/codemode.ts's executeCode and its guest checks, and src/limits.ts's SANDBOX_LIMITS; without tool search, fs,
 // CodeGate or tool schemas: a bot's tools are the runtime's own, and their arguments are checked by name in run.ts)
 import { Rpc, errorText, type WireMessage } from "./rpc.ts";
@@ -12,7 +12,8 @@ export const SANDBOX_LIMITS = Object.freeze({
   timeoutMs: 30_000, maxTimeoutMs: 120_000, outputCharacters: 32_000, maxOutputCharacters: 128_000,
   /** Code, as v8-exec gets it: a bot's bundle with the runtime's prelude, within a frame (sandbox-wire.ts). */
   codeCharacters: 1_500_000,
-  toolCalls: 256,
+  /** camel-bots: 1,000 (camelRun's is 256), as v8-exec's TOOL_CALLS. */
+  toolCalls: 1_000,
   concurrentTools: 32,
   argumentBytes: 128 * 1024,
   resultBytes: 1024 * 1024,

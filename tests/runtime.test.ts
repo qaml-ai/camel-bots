@@ -10,7 +10,8 @@ import { PRELUDE } from "../src/runtime/run.ts";
 import type { BotEvent, BotHost, BotVersion, SqlRow } from "../src/types.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec();
+// As the runtime's own pool (v8Settings): two processes started ahead.
+const pool = new V8Exec({ prespawn: 2 });
 test.after(() => pool.close());
 
 const base = { bot: "b1", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, at: 0 };
@@ -54,8 +55,8 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
 }
 
 async function version(source: string, files: Record<string, string> = {}): Promise<BotVersion> {
-  const { bundle, manifest } = await bundleBot({ "bot.ts": source, ...files }, "bot.ts", { pool });
-  return { bot: "b1", version: 1, bundle, manifest, createdAt: 0 };
+  const { script, manifest } = await bundleBot({ "bot.ts": source, ...files }, "bot.ts", { pool });
+  return { bot: "b1", version: 1, script, manifest, createdAt: 0 };
 }
 const run = (bot: BotVersion, event: BotEvent, host: BotHost, limits?: Parameters<typeof runEvent>[0]["limits"]) => runEvent({ version: bot, event, host, pool, ...(limits ? { limits } : {}) });
 
@@ -66,16 +67,19 @@ test("the prelude has no less-than sign, so v8-exec never runs it through its Ty
 test("a bundle with a manifest round-trips; imports reach only the bot's files", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     import { greet } from "./lib/greet";
-    export const manifest = { commands: [{ name: "roll", description: "Roll a die", options: [{ name: "sides", description: "Sides", type: "integer" }] }] };
+    export const manifest = { commands: [{ name: "roll", description: "Roll a die", options: [{ name: "sides", description: "Sides", type: "integer" }] }], schedules: [{ name: "daily", every: "0 9 * * *" }, { name: "hourly", every: 3600000 }] };
     export default { async command(event: { name: string }, ctx: any) { await ctx.reply(greet(event.name)); } };
   `, { "lib/greet.ts": "export const greet = (name: string): string => `ran ${name}`;" });
-  assert.deepEqual(bot.manifest, { commands: [{ name: "roll", description: "Roll a die", options: [{ name: "sides", description: "Sides", type: "integer" }] }] });
+  assert.deepEqual(bot.manifest, { commands: [{ name: "roll", description: "Roll a die", options: [{ name: "sides", description: "Sides", type: "integer" }] }], schedules: [{ name: "daily", every: "0 9 * * *" }, { name: "hourly", every: 3600000 }] });
   const { host, calls } = fakeHost();
   assert.equal((await run(bot, events.command, host)).ok, true);
   assert.deepEqual(calls, [["reply", "command", "ran roll"]]);
 
   await assert.rejects(bundleBot({ "bot.ts": `import fs from "node:fs"; export default { message() { fs; } };` }, "bot.ts", { pool }), /imports only its own files/);
   await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { commands: [{ name: "Bad Name", description: "" }] }; export default { message() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
+  for (const schedules of [[{ name: "fast", every: 1000 }], [{ name: "x", every: "* * *" }], [{ name: "a", every: 60000 }, { name: "a", every: 120000 }]]) {
+    await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { schedules: ${JSON.stringify(schedules)} }; export default { schedule() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
+  }
   await assert.rejects(bundleBot({ "bot.ts": `export default { message() {`, }, "bot.ts", { pool }), /does not build/);
   await assert.rejects(bundleBot({ "bot.ts": `throw new Error("top level"); export default { message() {} };` }, "bot.ts", { pool }), /does not load: Error: top level/);
   await assert.rejects(bundleBot({ "bot.ts": `export default {};` }, "bot.ts", { pool }), /no handlers/);
@@ -156,6 +160,49 @@ test("a transaction commits, and rolls back when its function throws", { skip, t
   assert.equal(outcome.ok, true, outcome.error);
   assert.deepEqual(calls, [["begin"], ["commit"], ["begin"], ["rollback"], ["reply", "message", "1"]]);
   assert.equal(outcome.logs[0].message, "caught no");
+});
+
+test("SQL statements reach the host one at a time, in the order the bot made them", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        await ctx.sql.exec("create table n (v integer)");
+        await ctx.sql.transaction(tx => Promise.all([1, 2, 3, 4, 5].map(v => tx.exec("insert into n values (?)", v))));
+        const [, rows] = await Promise.all([ctx.sql.exec("insert into n values (6)"), ctx.sql.query("select v from n order by rowid")]);
+        await ctx.reply(rows.map(row => row.v).join());
+      },
+    };
+  `);
+  const { host, calls } = fakeHost();
+  // The first statements are the slowest: without serializing, later ones would overtake them, or overlap.
+  const exec = host.sql.exec;
+  let running = 0, overlapped = false;
+  host.sql.exec = async (sql, params) => {
+    overlapped ||= running++ > 0;
+    await sleep(params[0] === undefined ? 0 : 30 - 5 * Number(params[0]));
+    try { return await exec(sql, params); } finally { running--; }
+  };
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(overlapped, false);
+  assert.deepEqual(calls.at(-1), ["reply", "message", "1,2,3,4,5,6"]);
+});
+
+test("an event may make 1,000 ctx calls", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        for (let i = 0; i < 600; i++) await ctx.kv.set("k" + i, i);
+        await ctx.reply(String((await ctx.kv.list("k")).length));
+        try { for (;;) await ctx.kv.get("k1"); } catch (error) { ctx.log(error.message); }
+      },
+    };
+  `);
+  const { host, calls } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [["reply", "message", "600"]]);
+  assert.deepEqual(outcome.logs.map(log => log.message), ["Codemode tool call limit exceeded"]);
 });
 
 test("a handler stopped mid-transaction is rolled back", { skip, timeout: 30_000 }, async () => {

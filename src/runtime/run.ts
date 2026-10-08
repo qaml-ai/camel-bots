@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, type BotEvent, type BotHost, type BotVersion, type EventOutcome, type HandlerName, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, type BotEvent, type BotHost, type BotVisibleEvent, type BotVersion, type EventOutcome, type HandlerName, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { errorText } from "./rpc.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 
-/** The sandbox's side of an event (prelude.js): a function expression, called with the event, bundle, handler and limits. */
+/** The sandbox's side of an event (prelude.js): a function expression, called with the event, script, handler and limits. */
 export const PRELUDE = readFileSync(new URL("./prelude.js", import.meta.url), "utf8");
 
 /** One event's limits: CPU and wall time, and how many log lines and characters it keeps. The heap is v8-exec's, 128 MB. */
@@ -29,26 +29,26 @@ function eventLimits(limits: Partial<EventLimits> = {}): EventLimits {
 }
 
 /** The bot's view of an event: without the interaction's token, which would let it answer Discord around the host. */
-function visible(event: BotEvent) {
+function visible(event: BotEvent): BotVisibleEvent {
   return "interaction" in event ? { ...event, interaction: { id: event.interaction.id } } : event;
 }
 
 /**
  * JSON as a literal in the code v8-exec runs, with "<" escaped: v8-exec strips TypeScript from code that has one,
- * which must never touch the bot's bundle or its event.
+ * which must never touch the bot's script or its event.
  */
 const literal = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 type Log = EventOutcome["logs"][number];
 type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: string[] } | { ok: false; error: { message: string; stack: string } };
 
-/** Load a bundle in a fresh v8-exec process and call one handler (or, with `handler` null, describe it). */
+/** Load a bot's script in a fresh v8-exec process and call one handler (or, with `handler` null, describe it). */
 export async function execute(options: {
-  bundle: string; event: unknown; handler: HandlerName | null; limits: EventLimits;
+  script: string; event: unknown; handler: HandlerName | null; limits: EventLimits;
   bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.bundle, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }].map(literal).join(", ")});`;
+  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }].map(literal).join(", ")});`;
   let logs = 0;
   const run: CodeResult = await executeCode({
     code, bridge: options.bridge, timeoutMs: limits.wallMs, cpuMs: limits.cpuMs, maxOutputCharacters: limits.logCharacters + RESULT_CHARACTERS,
@@ -87,7 +87,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   const outcome = (fields: Omit<EventOutcome, "wallMs" | "logs">): EventOutcome => ({ ...fields, wallMs: Math.round(performance.now() - started), logs });
   try {
     const { result, cpuMs } = await execute({
-      bundle: options.version.bundle, event: visible(event), handler: HANDLER_OF[event.kind], limits, bridge: bridge(host, event, transaction),
+      script: options.version.script, event: visible(event), handler: HANDLER_OF[event.kind], limits, bridge: bridge(host, event, transaction),
       ...(options.pool ? { pool: options.pool } : {}),
       onLog: log => {
         logs.push(log);
@@ -139,6 +139,14 @@ const encodeRow = (row: SqlRow) => Object.fromEntries(Object.entries(row).map(([
 
 /** The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. */
 function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }): ToolBridge {
+  // One statement at a time, in the order the bot made them (BotHost.sql): the guest sends its calls in order, and
+  // each starts only once the one before it has settled, so a Promise.all keeps its order, in a transaction or out.
+  let statements: Promise<unknown> = Promise.resolve();
+  const serial = <T>(statement: () => Promise<T>) => {
+    const result = statements.then(statement);
+    statements = result.catch(() => {});
+    return result;
+  };
   const channel = (value: unknown) => optional(value, "channel", string) ?? event.channel ?? (() => { throw new TypeError("This event has no channel: pass one"); })();
   const tools: Record<(typeof TOOL_NAMES)[number], (args: Record<string, unknown>) => Promise<unknown>> = {
     reply: args => host.discord.reply(event, message(args.message)),
@@ -149,11 +157,17 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
       const id = optional(args.messageId, "messageId", string) ?? own ?? (() => { throw new TypeError("This event has no message: pass a message id"); })();
       return host.discord.react(channel(args.channel), id, string(args.emoji, "emoji"));
     },
-    sql_exec: args => host.sql.exec(string(args.sql, "sql"), sqlParams(args.params)),
-    sql_query: async args => (await host.sql.query(string(args.sql, "sql"), sqlParams(args.params))).map(encodeRow),
-    sql_begin: async () => { await host.sql.begin(); transaction.open = true; },
-    sql_commit: async () => { await host.sql.commit(); transaction.open = false; },
-    sql_rollback: async () => { transaction.open = false; await host.sql.rollback(); },
+    sql_exec: args => {
+      const sql = string(args.sql, "sql"), params = sqlParams(args.params);
+      return serial(() => host.sql.exec(sql, params));
+    },
+    sql_query: args => {
+      const sql = string(args.sql, "sql"), params = sqlParams(args.params);
+      return serial(async () => (await host.sql.query(sql, params)).map(encodeRow));
+    },
+    sql_begin: () => serial(async () => { await host.sql.begin(); transaction.open = true; }),
+    sql_commit: () => serial(async () => { await host.sql.commit(); transaction.open = false; }),
+    sql_rollback: () => serial(async () => { transaction.open = false; await host.sql.rollback(); }),
     fetch: args => {
       const init = optional(args.init, "init", record) ?? {};
       const headers = optional(init.headers, "headers", record);
