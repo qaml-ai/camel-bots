@@ -1,0 +1,229 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/** The create flow's step 2 (?ui=discord): the two choices, the scene preview, and "See every difference". */
+
+const tab = (page: Page, name: string) => page.getByRole("tab", { name });
+const stage = (page: Page) => page.getByRole("img", { name: /, with / });
+const cards = (page: Page) => page.getByRole("radiogroup", { name: "How your bot appears in Discord" });
+const scroller = (page: Page) => page.locator("main footer").locator("..");
+
+/** Seeded mode has mochi, quizzy and penny, so a trivia bot is "brainy", and its own app "Brainy". */
+async function toStep2(page: Page) {
+  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
+}
+
+/** A real click on a card's text: the card is the radio's label. */
+const pickCard = (page: Page, title: "Camel's app" | "Your own app") => cards(page).getByText(title, { exact: true }).click();
+const progressLine = (page: Page, name: string) => tab(page, name).locator("[data-slot=scene-progress]");
+
+/*
+ * The scenes' lengths for brainy (lib/scene-tour.ts), each with a 350 ms crossfade after it: Commands 5.79 s, Chatting
+ * 7.2 s, Profile 4.85 s, DMs 6.01 s. So the tour shows Chatting from 5.79 s, Profile from 12.99 s and DMs from 17.84 s,
+ * and rests on Commands from 23.85 s.
+ */
+test("the preview plays the four scenes once, rests on Commands, and a clicked tab plays its scene", async ({ page }) => {
+  await page.clock.install();
+  await toStep2(page);
+  // The pointer stays off the preview, so the tour doesn't hold.
+  await page.mouse.move(5, 895);
+  const carousel = page.locator("[data-mode]");
+  await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
+  await expect(carousel).toHaveAttribute("data-mode", "tour");
+  await expect(stage(page)).toHaveAccessibleName("Commands, with Camel's app");
+
+  await page.clock.runFor(7000);
+  await expect(tab(page, "Chatting")).toHaveAttribute("aria-selected", "true");
+  await expect(stage(page)).toHaveAccessibleName("Chatting, with Camel's app");
+
+  // Picking the other card switches the window to it, keeping the scene.
+  await pickCard(page, "Your own app");
+  await expect(stage(page)).toHaveAccessibleName("Chatting, with your own app");
+  await expect(tab(page, "Chatting")).toHaveAttribute("aria-selected", "true");
+  await pickCard(page, "Camel's app");
+  await page.mouse.move(5, 895);
+
+  await page.clock.runFor(8000);
+  await expect(tab(page, "Profile")).toHaveAttribute("aria-selected", "true");
+  await page.clock.runFor(5000);
+  await expect(tab(page, "DMs")).toHaveAttribute("aria-selected", "true");
+  await expect(carousel).toHaveAttribute("data-mode", "tour");
+
+  await page.clock.runFor(10_000);
+  await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
+  await expect(carousel).toHaveAttribute("data-mode", "rest");
+  await expect(stage(page)).toContainText("camel replies");
+  await expect(progressLine(page, "Commands")).toHaveAttribute("style", /scaleX\(1\)/);
+  // Once is enough: it stays.
+  await page.clock.runFor(30_000);
+  await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
+  await expect(carousel).toHaveAttribute("data-mode", "rest");
+
+  // Clicking the tab it rests on plays that scene again, once.
+  await tab(page, "Commands").click();
+  await expect(carousel).toHaveAttribute("data-mode", "one");
+  await page.clock.runFor(1000);
+  await expect(progressLine(page, "Commands")).not.toHaveAttribute("style", /scaleX\(1\)/);
+  await page.clock.runFor(10_000);
+  await expect(carousel).toHaveAttribute("data-mode", "rest");
+
+  await tab(page, "Profile").click();
+  await expect(carousel).toHaveAttribute("data-mode", "one");
+  await page.clock.runFor(2000);
+  await expect(stage(page)).toContainText("the same for every Camel bot");
+  await page.clock.runFor(10_000);
+  await expect(tab(page, "Profile")).toHaveAttribute("aria-selected", "true");
+  await expect(carousel).toHaveAttribute("data-mode", "rest");
+});
+
+test("clicking the scene that's playing on the tour plays it again from its start", async ({ page }) => {
+  await page.clock.install();
+  await toStep2(page);
+  await page.mouse.move(5, 895);
+  await page.clock.runFor(4000);
+  await tab(page, "Commands").click();
+  await page.mouse.move(5, 895);
+  await expect(page.locator("[data-mode]")).toHaveAttribute("data-mode", "one");
+  // From its start again: 1 s in, the reply (at 2 s) hasn't come yet, though it had before the click.
+  await page.clock.runFor(1000);
+  await expect(stage(page)).not.toContainText("camel replies");
+  await page.clock.runFor(10_000);
+  await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-mode]")).toHaveAttribute("data-mode", "rest");
+});
+
+test("pointing at the preview, or focusing it, holds the tour on its scene; each lets go on its own", async ({ page }) => {
+  await page.clock.install();
+  await toStep2(page);
+  await page.mouse.move(5, 895);
+  await stage(page).hover();
+  await page.clock.runFor(20_000);
+  await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
+  await expect(progressLine(page, "Commands")).toHaveAttribute("style", /scaleX\(1\)/);
+  await page.mouse.move(5, 895);
+  await page.clock.runFor(1000);
+  await expect(tab(page, "Chatting")).toHaveAttribute("aria-selected", "true");
+
+  // Focus holds too, and the pointer leaving doesn't end it.
+  await tab(page, "Chatting").focus();
+  await stage(page).hover();
+  await page.mouse.move(5, 895);
+  await page.clock.runFor(20_000);
+  await expect(tab(page, "Chatting")).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("heading", { level: 1 }).focus();
+  await page.clock.runFor(1000);
+  await expect(tab(page, "Profile")).toHaveAttribute("aria-selected", "true");
+});
+
+test("reduced motion: no autoplay, each tab shows its last frame, and the arrow keys move between tabs", async ({ page }) => {
+  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await toStep2(page);
+  await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
+  await expect(stage(page)).toContainText("camel replies");
+  await expect(stage(page)).toContainText("/brainy trivia");
+  await page.clock.runFor(30_000);
+  await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-mode]")).toHaveAttribute("data-mode", "rest");
+
+  await tab(page, "Chatting").click();
+  await expect(stage(page)).toContainText("starts with its name");
+  await page.keyboard.press("ArrowRight");
+  await expect(tab(page, "Profile")).toBeFocused();
+  await expect(tab(page, "Profile")).toHaveAttribute("aria-selected", "true");
+  await expect(stage(page)).toContainText("the same for every Camel bot");
+
+  await pickCard(page, "Your own app");
+  await expect(stage(page)).toHaveAccessibleName("Profile, with your own app");
+  await expect(stage(page)).toContainText("its own profile");
+  await expect(stage(page)).toContainText("🎯 Playing trivia");
+  await tab(page, "Profile").press("End");
+  await expect(stage(page)).toContainText("straight to Brainy");
+  // Never two previews at once.
+  await expect(stage(page)).toHaveCount(1);
+});
+
+test("See every difference: the four that matter, then the rest, with sticky headers; choosing picks it", async ({ page }) => {
+  await toStep2(page);
+  const open = page.getByRole("button", { name: "See every difference" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Camel's app or your own?" });
+  // It opens on its title.
+  await expect(dialog.getByRole("heading", { name: "Camel's app or your own?" })).toBeFocused();
+  const rows = dialog.getByRole("heading", { level: 3 });
+  await expect(rows).toHaveText(["Who replies", "Slash commands", "Talking to it", "Setup and upkeep"]);
+  const commands = dialog.getByRole("region", { name: "Slash commands" });
+  await expect(commands).toContainText("/brainy trivia");
+  await expect(commands).toContainText("/trivia");
+  // Each cell says which option it is, for screen readers too, under the column headers.
+  await expect(commands).toContainText("Camel's app");
+  await expect(commands).toContainText("Your own app");
+  await expect(dialog.getByRole("button", { name: "Use Camel's app" })).toHaveAttribute("aria-current", "true");
+
+  await dialog.getByRole("button", { name: "More differences (4)" }).click();
+  await expect(rows).toHaveText(["Who replies", "Slash commands", "Talking to it", "Setup and upkeep", "Its profile", "Direct messages", "Adding it to a server", "Sharing a server with other Camel bots"]);
+  await expect(dialog.getByRole("heading", { name: "Its profile" })).toBeFocused();
+  const head = dialog.locator("[data-slot=compare-head]");
+  const before = (await head.boundingBox())!;
+  await head.evaluate((element) => element.parentElement!.scrollTo(0, 10_000));
+  await expect(dialog.getByRole("button", { name: "Use your own app" })).toBeInViewport();
+  const after = (await head.boundingBox())!;
+  expect(Math.abs(after.y - before.y)).toBeLessThan(1);
+  await expect(head).toBeInViewport();
+
+  // Choosing closes it, and focus goes back to the button that opened it.
+  await dialog.getByRole("button", { name: "Use your own app" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+  await expect(cards(page).getByRole("radio", { name: /^Your own app/ })).toBeChecked();
+  await expect(page.getByRole("navigation", { name: "Steps" })).toContainText("Step 2 of 4");
+  await expect(stage(page)).toHaveAccessibleName(/with your own app/);
+
+  await open.click();
+  await expect(dialog.getByRole("button", { name: "Use your own app" })).toHaveAttribute("aria-current", "true");
+  await expect(rows).toHaveCount(4);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+  await expect(cards(page).getByRole("radio", { name: /^Your own app/ })).toBeChecked();
+
+  await open.click();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 720],
+]) {
+  test(`${width}×${height}: the cards on the left with Back and Continue under them, the preview on the right, no scrolling`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await toStep2(page);
+    const left = (await cards(page).boundingBox())!;
+    const right = (await page.getByRole("tablist", { name: "What changes" }).boundingBox())!;
+    expect(right.x).toBeGreaterThan(left.x + left.width);
+    expect(Math.abs(right.y - left.y)).toBeLessThan(24);
+    const next = (await page.getByRole("button", { name: "Continue" }).boundingBox())!;
+    expect(next.x + next.width).toBeLessThanOrEqual(left.x + left.width + 1);
+    expect(next.y).toBeGreaterThan(left.y + left.height);
+    await expect(page.locator("main footer")).toBeHidden();
+    expect(await scroller(page).evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(true);
+  });
+}
+
+test("narrower than 1100 px: the cards first, then the preview, then Back and Continue", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await toStep2(page);
+  const top = (await cards(page).boundingBox())!;
+  const preview = (await stage(page).boundingBox())!;
+  expect(preview.y).toBeGreaterThan(top.y + top.height);
+  const compare = (await page.getByRole("button", { name: "See every difference" }).boundingBox())!;
+  expect(compare.y).toBeGreaterThan(top.y + top.height);
+  expect(compare.y).toBeLessThan(preview.y);
+  await expect(page.locator("main footer")).toBeVisible();
+  const next = (await page.getByRole("button", { name: "Continue" }).boundingBox())!;
+  expect(next.y).toBeGreaterThan(preview.y + preview.height);
+});

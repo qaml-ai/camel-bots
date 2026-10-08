@@ -7,7 +7,7 @@ import { api, ApiError, type Bot, type Me } from "@/api";
 import { errorText, keys, useBots } from "@/api/queries";
 import { CamelMark } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
-import { flowSteps, KINDS, kindOf, nameFix, nameProblem, reachableStep, STEP_LABEL, suggestName, suggestPicture, type FlowDraft, type FlowStep } from "@/lib/create-flow";
+import { appName, flowSteps, KINDS, kindOf, nameFix, nameProblem, reachableStep, STEP_LABEL, suggestName, suggestPicture, type FlowDraft, type FlowStep } from "@/lib/create-flow";
 import { KICKOFF_KEY } from "@/lib/kickoff";
 import { shortDescription, slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
@@ -110,6 +110,8 @@ export function CreateFlow({ me }: { me: Me }) {
     </>
   );
   const brandNew = bots.data?.length === 0;
+  // Step 2 is two columns from 1100 px: a wider column.
+  const wide = step === "app";
 
   return (
     <main data-step={step} className="flex h-dvh min-w-0 flex-col bg-background">
@@ -136,10 +138,15 @@ export function CreateFlow({ me }: { me: Me }) {
       <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div
           key={step}
-          className="mx-auto grid w-full max-w-[720px] flex-none animate-in content-start gap-3 px-6 pt-[clamp(24px,7vh,80px)] pb-2 duration-300 fade-in slide-in-from-bottom-[6px] max-md:gap-2.5 max-md:px-4 max-md:pt-3 max-md:pb-6"
+          className={cn(
+            "mx-auto grid w-full max-w-[720px] flex-none animate-in content-start gap-3 px-6 pt-[clamp(24px,7vh,80px)] pb-2 duration-300 fade-in slide-in-from-bottom-[6px] max-md:gap-2.5 max-md:px-4 max-md:pt-3 max-md:pb-6",
+            wide && "min-[1100px]:max-w-[968px]",
+          )}
         >
           {step === "describe" ? <DescribeStep words={draft.words} onWords={(words) => patch({ words })} onNext={primary.go} /> : null}
-          {step === "app" ? <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} command={kind.command.name} /> : null}
+          {step === "app" ? (
+            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={appName(command)} look={{ emoji }} kind={kind} me={me} nav={nav} />
+          ) : null}
           {step === "connect" ? (
             <ConnectStep
               onCamel={() => {
@@ -168,7 +175,11 @@ export function CreateFlow({ me }: { me: Me }) {
             (phones: docked at the bottom on every step). The fade above them shows only while content scrolls under. */}
         <footer
           data-stuck={stuck || undefined}
-          className="sticky bottom-0 z-10 flex-none bg-background before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-5 before:bg-linear-to-b before:from-transparent before:to-background before:opacity-0 before:transition-opacity before:duration-150 data-[stuck]:before:opacity-100 max-md:mt-auto max-md:border-t"
+          className={cn(
+            "sticky bottom-0 z-10 flex-none bg-background before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-5 before:bg-linear-to-b before:from-transparent before:to-background before:opacity-0 before:transition-opacity before:duration-150 data-[stuck]:before:opacity-100 max-md:mt-auto max-md:border-t",
+            // From 1100 px, step 2 has them under its cards instead.
+            wide && "min-[1100px]:hidden",
+          )}
         >
           <div className="mx-auto flex w-full max-w-[720px] items-center justify-between gap-3 px-6 pt-4 pb-10 max-md:px-4 max-md:py-2.5">{nav}</div>
         </footer>

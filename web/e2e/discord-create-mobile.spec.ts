@@ -83,6 +83,60 @@ test("phone: a double tap on Continue goes one step, and never makes the bot", a
   await expect(page).toHaveURL(/step=name$/);
 });
 
+test("phone: step 2 has the cards first, then the preview; the comparison stacks", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.getByRole("button", { name: "Trivia night" }).tap();
+  await page.getByRole("button", { name: "Continue" }).tap();
+  const cards = (await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).boundingBox())!;
+  const compare = (await page.getByRole("button", { name: "See every difference" }).boundingBox())!;
+  const tabs = (await page.getByRole("tablist", { name: "What changes" }).boundingBox())!;
+  expect(compare.y).toBeGreaterThan(cards.y + cards.height);
+  expect(tabs.y).toBeGreaterThan(compare.y + compare.height);
+  await expect(page.getByRole("img", { name: /, with / })).toHaveCount(1);
+  await page.getByRole("tab", { name: "DMs" }).tap();
+  await expect(page.getByRole("img", { name: "DMs, with Camel's app" })).toContainText("passed to brainy");
+  await docked(page);
+  await noSideScroll(page);
+
+  await page.getByRole("button", { name: "See every difference" }).tap();
+  const dialog = page.getByRole("dialog", { name: "Camel's app or your own?" });
+  await expect(dialog.locator("[data-slot=compare-head]")).toBeHidden();
+  const row = dialog.getByRole("region", { name: "Who replies" });
+  await expect(row.getByText("Camel's app", { exact: true })).toBeVisible();
+  await expect(row.getByText("Your own app", { exact: true })).toBeVisible();
+  const box = (await dialog.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(375);
+  await noSideScroll(page);
+  await dialog.getByRole("button", { name: "More differences (4)" }).tap();
+  await dialog.getByRole("button", { name: "Use your own app" }).tap();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("navigation", { name: "Steps" }).getByRole("button")).toHaveCount(4);
+});
+
+test("phone: the longest name still fits step 2's cards, preview and comparison", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.getByRole("button", { name: "Trivia night" }).tap();
+  await page.getByRole("button", { name: "Continue" }).tap();
+  await page.getByRole("button", { name: "Continue" }).tap();
+  await page.getByRole("textbox", { name: "Name" }).fill("a-very-long-trivia-bot-name-here");
+  await page.getByRole("button", { name: "Back", exact: true }).tap();
+  await expect(page.getByText("Commands like /a-very-long-trivia-bot-name-here trivia")).toBeVisible();
+  await noSideScroll(page);
+  for (const tab of ["Chatting", "DMs"]) {
+    await page.getByRole("tab", { name: tab }).tap();
+    await noSideScroll(page);
+  }
+  await page.getByRole("button", { name: "See every difference" }).tap();
+  await page.getByRole("dialog").getByRole("button", { name: "More differences (4)" }).tap();
+  const dialog = page.getByRole("dialog");
+  expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await dialog.locator(".overflow-y-auto").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await noSideScroll(page);
+});
+
 test("phone: a brand-new user goes from the flow to the bot", async ({ page }) => {
   await page.goto("/?ui=discord&mock=empty&fast");
   await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();

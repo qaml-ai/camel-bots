@@ -51,44 +51,72 @@ export type BotKind = "dice" | "trivia" | "welcome" | "facts" | "hello";
 /** A kind's first command, its reply, and the names and picture suggested for it. */
 export interface KindInfo {
   command: { name: string; description: string };
-  /** The reply to that command (with **bold**). */
+  /** The reply to that command (with **bold**), and a button under it. */
   reply: string;
+  button?: string;
+  /** The channel the previews show it in, and one earlier message there so it's never empty. */
+  channel: string;
+  earlier: string;
   names: string[];
   emoji: string;
+  /** Its own app's custom status and About me, in the profile previews. */
+  profile: { status: string; about: string };
 }
 
 export const KINDS: Record<BotKind, KindInfo> = {
   dice: {
     command: { name: "roll", description: "Roll some dice" },
     reply: "🎲 rolled 4 + 5 = **9**",
+    button: "🎲 Roll again",
+    channel: "dice-tower",
+    earlier: "who's rolling first?",
     names: ["mochi", "clatter", "nat"],
     emoji: "🎲",
+    profile: { status: "🎲 Rolling dice", about: "Rolls dice for your game night." },
   },
   trivia: {
     command: { name: "trivia", description: "Ask a trivia question" },
     reply: "🧠 Which planet has the most moons?",
+    button: "🪐 Saturn",
+    channel: "games",
+    earlier: "trivia time? 🍕",
     names: ["quizzy", "brainy", "pop"],
     emoji: "🧠",
+    profile: { status: "🎯 Playing trivia", about: "Posts trivia questions and keeps score." },
   },
   welcome: {
     command: { name: "welcome", description: "Welcome someone" },
     reply: "👋 Welcome, **kit**! Grab a role in #roles.",
+    button: "📜 Rules",
+    channel: "general",
+    earlier: "say hi to kit, everyone!",
     names: ["penny", "hiya", "doorbell"],
     emoji: "👋",
+    profile: { status: "👋 Welcoming people", about: "Says hi to new members and shows the rules." },
   },
   facts: {
     command: { name: "fact", description: "A random fun fact" },
     reply: "💡 Honey never spoils.",
+    button: "💡 Another one",
+    channel: "general",
+    earlier: "anyone got a fun fact?",
     names: ["nugget", "sparky", "fact-fox"],
     emoji: "💡",
+    profile: { status: "💡 Sharing fun facts", about: "A fun fact when you ask, and one every morning." },
   },
   hello: {
     command: { name: "hello", description: "Say hi" },
     reply: "👋 Hi there!",
+    channel: "general",
+    earlier: "morning!",
     names: ["pip", "biscuit", "sprout", "pebble"],
     emoji: "🤖",
+    profile: { status: "👋 Saying hi", about: "Says hi back." },
   },
 };
+
+/** An own app's name before it's connected: the suggested one, capitalized ("mochi" → "Mochi"). */
+export const appName = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
 /** The kind of bot, from whole words in what it should do ("payroll" isn't a dice bot). */
 export function kindOf(words: string): BotKind {
