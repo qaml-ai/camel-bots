@@ -11,8 +11,9 @@ const home = async (page: Page, url: string) => {
   await page.goto(url);
   await expect(page.getByRole("heading", { name: "Your bots" })).toBeVisible();
 };
-const accountMenu = async (page: Page) => {
-  await page.getByRole("button", { name: "Account: Rowan" }).click();
+/** The account menu's items: the header's in the current UI, the rail's in the Discord-style one. */
+const accountMenu = async (page: Page, button: string) => {
+  await page.getByRole("button", { name: button }).click();
   await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
   const items = await page.getByRole("menuitem").allTextContents();
   await page.keyboard.press("Escape");
@@ -25,7 +26,7 @@ test("?ui=discord turns on Discord's look, dark only, until ?ui=classic", async 
 
   await home(page, "/?ui=discord&mock=seeded&fast");
   expect(await look(page)).toEqual({ classes: ["dark", "discord"], background: "rgb(0, 0, 0)" });
-  expect(await accountMenu(page)).toEqual(["Sign out"]);
+  expect(await accountMenu(page, "Rowan: your account")).toEqual(["Sign out"]);
 
   // Remembered without the switch in the address, and across the app.
   await home(page, "/?mock=seeded&fast");
@@ -44,5 +45,23 @@ test("?ui=discord turns on Discord's look, dark only, until ?ui=classic", async 
 test("without the switch, the app is as it was", async ({ page }) => {
   await home(page, "/?mock=seeded&fast");
   expect(await look(page)).toEqual({ classes: ["dark"], background: "oklch(0.16 0.004 285.8)" });
-  expect(await accountMenu(page)).toEqual(["Light mode", "Sign out"]);
+  expect(await accountMenu(page, "Account: Rowan")).toEqual(["Light mode", "Sign out"]);
+});
+
+test("index.html applies the switch before the app's code runs, so the other look never flashes", async ({ page }) => {
+  // Only the inline script in index.html runs.
+  await page.route(/\/src\/main\.tsx$/, (route) => route.abort());
+  const classes = async (url: string) => {
+    await page.goto(url);
+    return page.evaluate(() => [...document.documentElement.classList].sort());
+  };
+  expect(await classes("/?ui=discord")).toEqual(["dark", "discord"]);
+  // Remembered (by the app, not running here), even over a light theme, until ?ui=classic.
+  await page.evaluate(() => {
+    window.localStorage.setItem("camel-bots:ui", "discord");
+    window.localStorage.setItem("camel-bots:theme", "light");
+  });
+  expect(await classes("/")).toEqual(["dark", "discord"]);
+  expect(await classes("/?ui=retro")).toEqual(["dark", "discord"]);
+  expect(await classes("/?ui=classic")).toEqual([]);
 });

@@ -1,0 +1,133 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/** The Discord-style UI's shell (?ui=discord): the rail and the account menu around the pages, and its sign-in page. */
+
+const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder and your bots" });
+const icon = (page: Page, name: RegExp | string) => rail(page).getByRole("link", { name });
+const item = (page: Page, name: RegExp | string) => rail(page).locator("[data-slot=rail-item]").filter({ has: page.getByRole("link", { name }) });
+const pill = (page: Page, name: RegExp | string) => item(page, name).locator("[data-slot=rail-pill]");
+const dot = (page: Page, name: RegExp | string) => item(page, name).locator("[data-slot=status-dot]");
+const names = (page: Page) => rail(page).getByRole("link").evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")));
+
+test("the rail lists your bots, with a dot only when it means something", async ({ page }) => {
+  await page.goto("/?ui=discord&mock=seeded&fast");
+  await expect(icon(page, /^penny,/)).toBeVisible();
+  expect(await names(page)).toEqual(["camel-builder, make and change your bots", "mochi, Live in #dice-tower", "quizzy, Paused", "penny, Draft", "Make a new bot"]);
+  await expect(dot(page, /^mochi,/)).toHaveAttribute("data-dot", "green");
+  await expect(dot(page, /^quizzy,/)).toHaveCount(0);
+  await expect(dot(page, /^penny,/)).toHaveCount(0);
+  await expect(icon(page, /^mochi,/)).toHaveText("🎲");
+
+  // A bot on its own Discord app shows that app's picture, and turns yellow when the app needs a new token.
+  await page.goto("/?ui=discord&mock=needs-token&fast");
+  await expect(dot(page, /^pebble,/)).toHaveAttribute("data-dot", "yellow");
+  await expect(icon(page, "pebble, Needs a new token").locator("img")).toHaveAttribute("src", /^data:image\/svg\+xml/);
+  await expect(dot(page, /^mochi,/)).toHaveAttribute("data-dot", "green");
+});
+
+test("a bot's icon opens its page, with the pill beside it", async ({ page }) => {
+  await page.goto("/?ui=discord&mock=seeded&fast");
+  await expect(icon(page, /^camel-builder/)).toHaveAttribute("aria-current", "page");
+  await expect(pill(page, /^camel-builder/)).toHaveCSS("height", "40px");
+
+  await icon(page, /^mochi,/).click();
+  await expect(page).toHaveURL(/\/bots\/bot_mochi$/);
+  await expect(page.getByRole("heading", { name: "mochi", exact: true })).toBeVisible();
+  await expect(icon(page, /^mochi,/)).toHaveAttribute("aria-current", "page");
+  await expect(pill(page, /^mochi,/)).toHaveCSS("height", "40px");
+  await expect(icon(page, /^camel-builder/)).not.toHaveAttribute("aria-current");
+  await page.mouse.move(700, 450);
+  await expect(pill(page, /^camel-builder/)).toBeHidden();
+  await expect(pill(page, /^quizzy,/)).toBeHidden();
+
+  // Still its page on another tab.
+  await page.getByRole("navigation", { name: "Bot sections" }).getByRole("button", { name: "Dashboard" }).click();
+  await expect(page).toHaveURL(/\/bots\/bot_mochi\?tab=dashboard$/);
+  await expect(icon(page, /^mochi,/)).toHaveAttribute("aria-current", "page");
+
+  await icon(page, /^quizzy,/).click();
+  await expect(page).toHaveURL(/\/bots\/bot_quizzy$/);
+  await expect(icon(page, /^quizzy,/)).toHaveAttribute("aria-current", "page");
+  await expect(icon(page, /^mochi,/)).not.toHaveAttribute("aria-current");
+});
+
+test("+ opens a new bot", async ({ page }) => {
+  await page.goto("/?ui=discord&mock=seeded&fast");
+  await icon(page, "Make a new bot").click();
+  await expect(page).toHaveURL(/\/new$/);
+  await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
+  await expect(icon(page, "Make a new bot")).toHaveAttribute("aria-current", "page");
+  await expect(rail(page)).toBeVisible();
+});
+
+test("tooltips show the name on hover and on keyboard focus", async ({ page }) => {
+  await page.goto("/?ui=discord&mock=seeded&fast");
+  const tip = (name: string) => page.getByRole("tooltip", { name });
+  await icon(page, /^mochi,/).hover();
+  await expect(tip("mochi Live in #dice-tower")).toBeVisible();
+  await page.mouse.move(700, 450);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+  await page.keyboard.press("Tab");
+  await expect(icon(page, /^camel-builder/)).toBeFocused();
+  await expect(tip("camel-builder Make and change your bots")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(tip("mochi Live in #dice-tower")).toBeVisible();
+  await expect(page.getByRole("tooltip")).toHaveCount(1);
+});
+
+test("the account menu: who you are, closes on Escape, and signs out", async ({ page }) => {
+  await page.goto("/?ui=discord&mock=seeded&fast");
+  const avatar = rail(page).getByRole("button", { name: "Rowan: your account" });
+  await avatar.click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toContainText("Rowan");
+  await expect(menu).toContainText("Signed in with Discord");
+  expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Sign out"]);
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(avatar).toBeFocused();
+
+  await avatar.click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();
+  await expect(page.getByText("You're signed out.")).toBeVisible();
+  await expect(rail(page)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Sign in with Discord" }).click();
+  await expect(icon(page, /^mochi,/)).toBeVisible();
+});
+
+test("signed out, its own sign-in page, with why the last sign-in didn't finish", async ({ page }) => {
+  await page.goto("/?ui=discord&mock=new&fast&signinError=access_denied");
+  await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "You cancelled on Discord" })).toBeVisible();
+  await expect(rail(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Describe a Discord bot/ })).toHaveCount(0);
+  await page.goto("/bots/bot_mochi?fast");
+  await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
+});
+
+test("back from adding to a server, the bot's page opens Add to Discord inside the shell", async ({ page }) => {
+  await page.goto("/bots/bot_penny?ui=discord&mock=seeded&fast&installed=1&guildId=900000000000000001");
+  const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
+  await expect(dialog.getByRole("status")).toContainText("Cozy Corner");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(page).not.toHaveURL(/installed|guildId/);
+  await expect(icon(page, /^penny,/)).toHaveAttribute("aria-current", "page");
+
+  await page.goto("/bots/bot_penny?installError=access_denied&fast");
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("access_denied");
+  await page.keyboard.press("Escape");
+  await expect(icon(page, /^penny,/)).toHaveAttribute("aria-current", "page");
+});
+
+test("without the switch there's no rail", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast");
+  await expect(page.getByRole("heading", { name: "Your bots" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Account: Rowan" })).toBeVisible();
+  await expect(rail(page)).toHaveCount(0);
+  await page.goto("/bots/bot_mochi?fast");
+  await expect(page.getByRole("heading", { name: "mochi", exact: true })).toBeVisible();
+  await expect(rail(page)).toHaveCount(0);
+});
