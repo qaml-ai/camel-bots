@@ -13,6 +13,8 @@ An event runs in a fresh v8-exec process; the pool keeps two started ahead (AGEN
 test files running alongside), and p50 1.4 ms and p95 2.5 ms on an M-series Mac (no seccomp). Without a process started
 ahead it is p50 4.5–5.2 ms on the Mac. A ~220 KB script takes about 8.5 ms at p50.
 
+Production runs on ECS Fargate at https://bots-next.camelai.com: [infra/terraform/README.md](infra/terraform/README.md).
+
 ## Run locally
 
 A node is one process (`src/app/main.ts`): Discord's interactions endpoint and gateway shards, the bots' SQLite
@@ -39,7 +41,7 @@ npm start
 | `DISCORD_SHARDS` | `all` (default), `none`, or `<ids>/<total>` (`0,1/4`). Give each shard to exactly one node. |
 | `CAMELRUN_API_KEY` | For `ctx.ai`; `CAMELRUN_URL` (default https://run.camelai.com), `AI_DAILY_USD` per bot (default 1). |
 | `PORT`, `HOST` | The node's server (default `0.0.0.0:8080`): `POST /interactions`, `/internal/*`, `/healthz`. |
-| `INTERNAL_URL` | How other nodes reach this one (default `http://<hostname>:<port>`). |
+| `INTERNAL_URL` | How other nodes reach this one (default on ECS the task's private IPv4 from its metadata endpoint, elsewhere `http://<hostname>:<port>`). |
 | `NODE_NAME` | Its name in the cluster (default the hostname). |
 | `DATA_DIR` | Bots' local files (default `./data`); snapshots go to `S3_BUCKET` (`S3_PREFIX`) or `$DATA_DIR/objects`. |
 | `PUBLIC_URL` | Turns on the web API (`/api`, `/auth`, `/builder/mcp`; [openapi.json](openapi.json)): where browsers reach the app, and camelRun the builder's tools. Needs `DISCORD_CLIENT_SECRET` and `SESSION_SECRET` (32+ characters). `BUILDER_MODEL` picks the builder's model (default camelRun's). |

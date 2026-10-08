@@ -1,0 +1,141 @@
+variable "region" {
+  type    = string
+  default = "us-west-2"
+}
+
+variable "account_id" {
+  description = "The only AWS account this configuration may touch."
+  type        = string
+  default     = "904534089871"
+}
+
+variable "name" {
+  description = "Name of the service and most of its resources. The old deployment's are camel-bots-production-*."
+  type        = string
+  default     = "camel-bots"
+}
+
+variable "hostname" {
+  description = "Where people and Discord reach the app (PUBLIC_URL, the interactions endpoint). bots.camelai.com stays on the old deployment until the cutover."
+  type        = string
+  default     = "bots-next.camelai.com"
+}
+
+variable "zone" {
+  description = "The Cloudflare zone hostname is in (looked up by name)."
+  type        = string
+  default     = "camelai.com"
+}
+
+variable "secret_prefix" {
+  description = "Secrets Manager name prefix."
+  type        = string
+  default     = "camel-bots"
+}
+
+# --- Network (network.tf) ---
+
+variable "vpc_cidr" {
+  description = "The VPC's range; the old deployment's VPC is 10.77.0.0/16, the default VPC 172.31.0.0/16."
+  type        = string
+  default     = "10.78.0.0/16"
+}
+
+variable "availability_zones" {
+  type    = list(string)
+  default = ["us-west-2a", "us-west-2b"]
+}
+
+# --- Postgres (rds.tf) ---
+
+variable "database_instance_class" {
+  type    = string
+  default = "db.t4g.small"
+}
+
+variable "database_engine_version" {
+  description = "Postgres major version; minor versions upgrade automatically."
+  type        = string
+  default     = "16"
+}
+
+variable "database_password_version" {
+  description = "Bump to generate a new database password and write it to the instance, database-master and DATABASE_URL in one apply (then roll the service)."
+  type        = number
+  default     = 1
+}
+
+# --- Snapshots bucket (s3.tf) ---
+
+variable "noncurrent_version_days" {
+  description = "Days before overwritten or deleted snapshot versions are expired."
+  type        = number
+  default     = 30
+}
+
+# --- ECS (ecs.tf) ---
+
+variable "image_tag" {
+  description = "Image tag for the task definitions Terraform registers. Deploys (.github/workflows/deploy.yml, infra/ecs-deploy.sh) register later revisions; the services ignore task_definition."
+  type        = string
+  default     = "bootstrap"
+}
+
+variable "node_count" {
+  description = "Tasks of the nodes service (no gateway shards: interactions, web, internal forwarding, bots). 0 until every secret is filled (README.md, \"Scaling up\"); then 1 or more."
+  type        = number
+  default     = 0
+}
+
+variable "gateway_count" {
+  description = "Tasks of the gateway service: a node that also holds every Discord gateway shard (DISCORD_SHARDS=all). 0 or 1: two would both receive, and handle, every gateway event, until shards are leased (PLAN.md)."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = contains([0, 1], var.gateway_count)
+    error_message = "gateway_count is 0 or 1 until gateway shards are leased."
+  }
+}
+
+variable "task_cpu" {
+  type    = number
+  default = 1024
+}
+
+variable "task_memory" {
+  type    = number
+  default = 2048
+}
+
+variable "ephemeral_storage_gib" {
+  description = "Each task's disk (21 to 200 GiB): the SQLite files of the bots it owns, under /data."
+  type        = number
+  default     = 50
+}
+
+variable "app_env" {
+  description = "Non-secret settings for the nodes. Database, storage, URLs and shards are set in ecs.tf."
+  type        = map(string)
+  default = {
+    CAMELRUN_URL = "https://run.camelai.com"
+    AI_DAILY_USD = "1"
+  }
+}
+
+variable "alb_idle_timeout" {
+  type    = number
+  default = 120
+}
+
+variable "alert_email" {
+  description = "Subscribed to the alerts topic (the subscription must be confirmed from the email)."
+  type        = string
+  default     = "miguel@camelqa.com"
+}
+
+variable "github_subjects" {
+  description = "OIDC subject prefixes of the repository whose production environment may deploy (gh api repos/qaml-ai/camel-bots/actions/oidc/customization/sub)."
+  type        = list(string)
+  default     = ["qaml-ai@151090534/camel-bots@1407593551"]
+}

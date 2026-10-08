@@ -1,0 +1,256 @@
+# The nodes, as Fargate tasks behind the ALB (alb.tf), in two services that differ only in DISCORD_SHARDS:
+#
+# - `camel-bots` (node_count tasks): DISCORD_SHARDS=none. Interactions, the web app, bots, internal forwarding.
+# - `camel-bots-gateway` (gateway_count, 0 or 1 task): the same node holding every Discord gateway shard
+#   (DISCORD_SHARDS=all). Shards are assigned statically for now, and two nodes holding the same shard would both
+#   handle every gateway event; once shards are leased (PLAN.md), this collapses into the one service. Its deploys
+#   stop the old task before starting the new one (no overlap), so a deploy leaves a short gap in gateway events
+#   rather than duplicates.
+#
+# Both register in the same target group and are full nodes: any of them may own any bot. Terraform registers the
+# first task definition revisions (image_tag); deploys register later ones and roll the services, so the services
+# ignore task_definition. See README.md, "Deploying".
+
+locals {
+  app_port       = 8080
+  container_name = "camel-bots"
+  cluster_name   = var.name
+  image          = "${aws_ecr_repository.app.repository_url}:${var.image_tag}"
+
+  services = {
+    nodes   = { name = var.name, family = var.name, shards = "none", count = var.node_count }
+    gateway = { name = "${var.name}-gateway", family = "${var.name}-gateway", shards = "all", count = var.gateway_count }
+  }
+
+  app_environment = merge(var.app_env, {
+    PUBLIC_URL = "https://${var.hostname}"
+    S3_BUCKET  = aws_s3_bucket.snapshots.id
+    S3_PREFIX  = local.snapshot_prefix
+    AWS_REGION = var.region
+    # INTERNAL_URL is not set: each node takes its task's private IPv4 from the ECS metadata endpoint at startup
+    # (src/app/main.ts), and peers reach it there on app_port (the task security group admits itself).
+  })
+}
+
+resource "aws_cloudwatch_log_group" "app" {
+  name              = "/ecs/${var.name}"
+  retention_in_days = 30
+}
+
+# Container Insights performance events (metrics only). ECS would create the group with 1-day retention anyway.
+resource "aws_cloudwatch_log_group" "container_insights" {
+  name              = "/aws/ecs/containerinsights/${local.cluster_name}/performance"
+  retention_in_days = 1
+}
+
+resource "aws_ecs_cluster" "main" {
+  name = local.cluster_name
+
+  setting {
+    name  = "containerInsights"
+    value = "enabled"
+  }
+
+  depends_on = [aws_cloudwatch_log_group.container_insights]
+}
+
+# --- IAM ---
+
+data "aws_iam_policy_document" "ecs_tasks_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:ecs:${var.region}:${var.account_id}:*"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [var.account_id]
+    }
+  }
+}
+
+# Used by ECS itself: pull the image, write logs, and read the secrets it injects.
+resource "aws_iam_role" "task_execution" {
+  name               = "${var.name}-task-execution"
+  description        = "camel-bots ECS task execution"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "task_execution" {
+  role       = aws_iam_role.task_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+resource "aws_iam_role_policy" "task_execution_secrets" {
+  name = "task-secrets"
+  role = aws_iam_role.task_execution.name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "secretsmanager:GetSecretValue"
+      Resource = values(local.task_secrets)
+    }]
+  })
+}
+
+# Used by the node: snapshots in S3, and ECS Exec.
+resource "aws_iam_role" "task" {
+  name               = "${var.name}-task"
+  description        = "camel-bots ECS task"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+resource "aws_iam_role_policy" "task" {
+  name = "camel-bots-task"
+  role = aws_iam_role.task.name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = concat(local.snapshot_statements, [
+      {
+        Sid    = "EcsExec"
+        Effect = "Allow"
+        Action = [
+          "ssmmessages:CreateControlChannel",
+          "ssmmessages:CreateDataChannel",
+          "ssmmessages:OpenControlChannel",
+          "ssmmessages:OpenDataChannel",
+        ]
+        Resource = "*"
+      },
+    ])
+  })
+}
+
+# --- Network ---
+
+resource "aws_security_group" "task" {
+  name        = "${var.name}-task"
+  description = "camel-bots nodes: 8080 from the ALB and from each other"
+  vpc_id      = aws_vpc.main.id
+  tags        = { Name = "${var.name}-task" }
+}
+
+resource "aws_vpc_security_group_ingress_rule" "task_from_alb" {
+  security_group_id            = aws_security_group.task.id
+  referenced_security_group_id = aws_security_group.alb.id
+  ip_protocol                  = "tcp"
+  from_port                    = local.app_port
+  to_port                      = local.app_port
+  description                  = "ALB"
+}
+
+# Node-to-node forwarding (/internal/*) to the node that owns a bot.
+resource "aws_vpc_security_group_ingress_rule" "task_from_task" {
+  security_group_id            = aws_security_group.task.id
+  referenced_security_group_id = aws_security_group.task.id
+  ip_protocol                  = "tcp"
+  from_port                    = local.app_port
+  to_port                      = local.app_port
+  description                  = "camel-bots nodes"
+}
+
+# Discord, camelRun, S3, ECR, Secrets Manager, Postgres.
+resource "aws_vpc_security_group_egress_rule" "task_all_ipv4" {
+  security_group_id = aws_security_group.task.id
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+# --- Task definitions and services ---
+
+resource "aws_ecs_task_definition" "app" {
+  for_each                 = local.services
+  family                   = each.value.family
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = var.task_cpu
+  memory                   = var.task_memory
+  execution_role_arn       = aws_iam_role.task_execution.arn
+  task_role_arn            = aws_iam_role.task.arn
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "ARM64"
+  }
+
+  # The bots' SQLite files (DATA_DIR=/data) live on the task's disk; snapshots make them durable.
+  ephemeral_storage {
+    size_in_gib = var.ephemeral_storage_gib
+  }
+
+  container_definitions = jsonencode([{
+    name         = local.container_name
+    image        = local.image
+    essential    = true
+    portMappings = [{ containerPort = local.app_port, protocol = "tcp" }]
+    environment = [for name, value in merge(local.app_environment, { DISCORD_SHARDS = each.value.shards }) :
+    { name = name, value = value }]
+    secrets = [for name in sort(keys(local.task_secrets)) : { name = name, valueFrom = local.task_secrets[name] }]
+    # SIGTERM starts the node's drain (finish events, snapshot and release bots); SIGKILL follows after this.
+    stopTimeout = 120
+    # As camelRun's: an init as PID 1 forwards signals and reaps v8-exec processes. The entrypoint (agent-launcher)
+    # starts as root and needs Fargate's default SETUID, SETGID, CHOWN and KILL capabilities to run the node and each
+    # v8-exec as uids of their own, with its seccomp filter: set no `user` here and drop none of those.
+    linuxParameters = { initProcessEnabled = true }
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = aws_cloudwatch_log_group.app.name
+        awslogs-region        = var.region
+        awslogs-stream-prefix = each.key
+        mode                  = "non-blocking"
+        max-buffer-size       = "25m"
+      }
+    }
+  }])
+}
+
+resource "aws_ecs_service" "app" {
+  for_each               = local.services
+  name                   = each.value.name
+  cluster                = aws_ecs_cluster.main.id
+  task_definition        = aws_ecs_task_definition.app[each.key].arn
+  desired_count          = each.value.count
+  launch_type            = "FARGATE"
+  platform_version       = "LATEST"
+  enable_execute_command = true
+  propagate_tags         = "SERVICE"
+
+  # The gateway never runs two tasks at once (see the top of this file).
+  deployment_minimum_healthy_percent = each.key == "gateway" ? 0 : 100
+  deployment_maximum_percent         = each.key == "gateway" ? 100 : 200
+  health_check_grace_period_seconds  = 60
+  availability_zone_rebalancing      = "ENABLED"
+
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
+  network_configuration {
+    subnets          = aws_subnet.private[*].id
+    assign_public_ip = false
+    security_groups  = [aws_security_group.task.id]
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.main.arn
+    container_name   = local.container_name
+    container_port   = local.app_port
+  }
+
+  depends_on = [aws_lb_listener.https, aws_iam_role_policy.task_execution_secrets]
+
+  lifecycle {
+    # Deploys roll new task definition revisions.
+    ignore_changes = [task_definition]
+  }
+}

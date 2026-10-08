@@ -22,15 +22,27 @@ function shards(value = "all") {
   return { shardIds: match[1].split(",").map(Number), totalShards: Number(match[2]) };
 }
 
+/** On ECS (Fargate), how peers reach this task: its private IPv4, from the task metadata endpoint. */
+async function ecsInternalUrl(port: number) {
+  const uri = env.ECS_CONTAINER_METADATA_URI_V4;
+  if (!uri) return undefined;
+  const { Networks } = await (await fetch(uri)).json() as { Networks?: { IPv4Addresses?: string[] }[] };
+  const address = Networks?.find(network => network.IPv4Addresses?.length)?.IPv4Addresses![0];
+  if (!address) throw new Error("ECS container metadata has no private IPv4 address; set INTERNAL_URL");
+  return `http://${address}:${port}`;
+}
+
 const dir = resolve(env.DATA_DIR ?? "data");
+const port = Number(env.PORT ?? 8080);
+const internalUrl = env.INTERNAL_URL || await ecsInternalUrl(port);
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
   database: required("DATABASE_URL"),
   dir: join(dir, "bots"),
   objects: env.S3_BUCKET ? new S3ObjectStore(new S3Client({}), { bucket: env.S3_BUCKET, prefix: env.S3_PREFIX ?? "snapshots/" }) : new FsObjectStore(join(dir, "objects")),
-  port: Number(env.PORT ?? 8080),
+  port,
   host: env.HOST ?? "0.0.0.0",
-  ...(env.INTERNAL_URL ? { internalUrl: env.INTERNAL_URL } : {}),
+  ...(internalUrl ? { internalUrl } : {}),
   internalSecret: required("INTERNAL_SECRET"),
   discord: {
     token: required("DISCORD_TOKEN"), applicationId: required("DISCORD_APPLICATION_ID"), publicKey: required("DISCORD_PUBLIC_KEY"),
