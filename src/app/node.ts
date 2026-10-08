@@ -1,0 +1,186 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { hostname } from "node:os";
+import pg from "pg";
+import { createPool, migrate, transaction } from "../db.ts";
+import type { BotEvent } from "../types.ts";
+import {
+  CommandRegistrar, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, SendLimiter, ThreadMap, bindBot, botCommand, createInteractionHandler, gatewayHandler,
+  nodeListener, releaseBot, saveBotProfile, type BotDirectory,
+} from "../discord/index.ts";
+import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
+import { BotStore, Ownership, type ObjectStore } from "../storage/index.ts";
+import { CamelRunAi } from "./ai.ts";
+import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret } from "./dispatcher.ts";
+import { Outbound, type OutboundPolicy } from "./outbound.ts";
+import { Scheduler, Schedules } from "./schedules.ts";
+import { Versions } from "./versions.ts";
+
+export interface NodeConfig {
+  /** This node's name in the cluster (ownership, events). */
+  node: string;
+  /** Postgres: a URL, or a pool (tests pass one on their own schema). */
+  database: string | pg.Pool;
+  /** Where this node keeps its bots' SQLite files. */
+  dir: string;
+  objects: ObjectStore;
+  /** The HTTP server: Discord's interactions (POST /interactions) and internal requests (/internal/*). Port 0: any. */
+  port: number;
+  host?: string;
+  /** Where other nodes reach this one's server; by default http://<host>:<port>, or the machine's name when bound to all interfaces. */
+  internalUrl?: string;
+  /** Shared by every node: internal requests carry it. */
+  internalSecret: string;
+  discord: {
+    token: string;
+    applicationId: string;
+    publicKey: string;
+    apiBase?: string;
+    /** The gateway shards this node runs: none (false), or all of them, or `shardIds` of `totalShards`. Give each shard to one node. */
+    gateway?: false | { totalShards?: number; shardIds?: number[] };
+  };
+  /** Where the edge looks bots up; by default the Postgres one, on `database`. */
+  directory?: BotDirectory;
+  camelRun: { url: string; apiKey: string; dailyUsd?: number; timeoutMs?: number };
+  outbound?: OutboundPolicy;
+  ownershipTtlMs?: number;
+  schedulerTickMs?: number;
+  /** v8-exec processes; by default a runner with two started ahead. */
+  pool?: CodeExecutor;
+}
+
+export interface BotsNode {
+  readonly node: string;
+  readonly url: string;
+  readonly db: pg.Pool;
+  readonly directory: BotDirectory;
+  readonly dispatcher: Dispatcher;
+  readonly versions: Versions;
+  readonly scheduler: Scheduler;
+  /** Release a stored version (or roll back to one): point the bot at it, sync its schedules, then its manifest and commands. */
+  release(bot: string, version: number): Promise<void>;
+  /** Stop taking work, finish what runs, snapshot and release every bot, and leave the cluster. */
+  drain(): Promise<void>;
+  /** As if the process died: stop everything at once, releasing nothing (tests of takeover). */
+  crash(): Promise<void>;
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/** One camel-bots node: everything in PLAN.md's architecture that runs in a process. */
+export async function createNode(config: NodeConfig): Promise<BotsNode> {
+  const ownsPool = typeof config.database === "string";
+  const db = typeof config.database === "string" ? createPool(config.database) : config.database;
+  await migrate(db);
+  const ownership = new Ownership(db, { node: config.node, ttlMs: config.ownershipTtlMs });
+  await ownership.start();
+  const store = new BotStore({ db, objects: config.objects, ownership, dir: config.dir });
+  const directory = config.directory ?? new PgBotDirectory(db);
+  const rest = new DiscordRest({ token: config.discord.token, ...(config.discord.apiBase ? { baseUrl: config.discord.apiBase } : {}) });
+  const registrar = new CommandRegistrar({ rest, applicationId: config.discord.applicationId, directory });
+  const admin = { directory, registrar };
+  // Fed by this node's gateway shards; a channel it has not seen is looked up over REST.
+  const threads = new ThreadMap({ rest });
+  const versions = new Versions(db);
+  const schedules = new Schedules(db);
+  const pool = config.pool ?? new V8Exec({ prespawn: 2 });
+  const dispatcher = new Dispatcher({
+    node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,
+    outbound: new Outbound(config.outbound),
+    ai: new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd: config.camelRun.dailyUsd ?? 1, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}) }),
+    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), threads },
+  });
+  const dispatch = (event: BotEvent) => dispatcher.dispatch(event).then(result => {
+    if (!result.ran) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
+  });
+
+  const release = async (bot: string, version: number) => {
+    const stored = await versions.get(bot, version);
+    if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
+    // Refused before anything changes when Discord could not take its commands.
+    const profile = await directory.bot(bot);
+    if (!profile) throw new Error(`Bot ${bot} has no Discord profile`);
+    botCommand(profile, stored.manifest);
+    await transaction(db, async sql => {
+      await versions.release(bot, version, sql);
+      await schedules.sync(bot, stored.manifest, sql);
+    });
+    await releaseBot(admin, bot, stored.manifest);
+  };
+
+  const interactions = createInteractionHandler({ publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch });
+  let accepting = true;
+  const internal = async (request: Request, path: string): Promise<Response> => {
+    if (!sameSecret(request.headers.get(INTERNAL_SECRET_HEADER), config.internalSecret)) return new Response("forbidden", { status: 403 });
+    const body = await request.json() as any;
+    if (path === "/internal/events") {
+      if (!accepting) return new Response("draining", { status: 503 });
+      return json(await dispatcher.dispatch(body.event as BotEvent, Number(body.hops) || 0));
+    }
+    // Local administration until the builder exists (scripts/release.ts).
+    if (path === "/internal/bind") {
+      await saveBotProfile(admin, body.profile);
+      if (body.guild) await bindBot(admin, body.profile.id, body.guild, body.channels ?? []);
+      return json({ ok: true });
+    }
+    if (path === "/internal/release") {
+      await release(String(body.bot), Number(body.version));
+      return json({ ok: true });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const handler = async (request: Request): Promise<Response> => {
+    const path = new URL(request.url).pathname;
+    if (path === "/healthz") return new Response(accepting ? "ok" : "draining", { status: accepting ? 200 : 503 });
+    if (path === "/interactions") return accepting ? interactions(request) : new Response("draining", { status: 503 });
+    if (path.startsWith("/internal/") && request.method === "POST") {
+      try { return await internal(request, path); }
+      catch (error) { return json({ error: (error as Error).message }, 500); }
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const server: Server = createServer(nodeListener(handler));
+  await new Promise<void>(resolve => server.listen(config.port, config.host ?? "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  // Bound to every interface, peers reach it by the machine's name; set internalUrl where that does not resolve.
+  const reachable = !config.host || config.host === "0.0.0.0" || config.host === "::" ? (config.host ? hostname() : "127.0.0.1") : config.host;
+  const url = config.internalUrl ?? `http://${reachable}:${port}`;
+  await db.query("insert into app_nodes (node, url) values ($1, $2) on conflict (node) do update set url = excluded.url, updated_at = now()", [config.node, url]);
+
+  let gateway: Gateway | undefined;
+  if (config.discord.gateway !== false) {
+    const shards = config.discord.gateway ?? {};
+    gateway = new Gateway({ token: config.discord.token, intents: EDGE_INTENTS, rest, ...shards });
+    gateway.on("dispatch", gatewayHandler({ directory, dispatch, threads }));
+    gateway.on("fatal", (code: number) => console.error(JSON.stringify({ type: "gateway_fatal", code })));
+    await gateway.start();
+  }
+  const scheduler = new Scheduler(schedules, event => dispatch(event), config.schedulerTickMs);
+  scheduler.start();
+
+  const closeServer = () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); });
+  const stopTaking = () => {
+    accepting = false;
+    scheduler.stop();
+    gateway?.stop();
+  };
+  return {
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release,
+    async drain() {
+      stopTaking();
+      await Promise.allSettled([...dispatcher.running]);
+      await closeServer();
+      // Snapshots first, so the next owner of each bot replays little.
+      await store.close();
+      await ownership.close();
+      if (!config.pool) (pool as V8Exec).close();
+      if (ownsPool) await db.end();
+    },
+    async crash() {
+      stopTaking();
+      ownership.stop();
+      await closeServer();
+      if (!config.pool) (pool as V8Exec).close();
+    },
+  };
+}

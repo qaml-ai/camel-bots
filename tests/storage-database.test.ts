@@ -284,3 +284,15 @@ test("storage errors carry their code; the bot's own SQL errors carry none of th
   await takeover("bot");
   assert.equal(await code(db.commitEvent()), "lost_claim");
 });
+
+test("a schema statement that changes nothing (create table if not exists) writes no log record", async () => {
+  const { a, takeover } = await single();
+  const db = await a.store.open("noop");
+  const create = "create table if not exists kv (key text primary key not null, value text not null)";
+  assert.notEqual((await event(db, () => db.exec(create))).seq, null);
+  assert.equal((await event(db, () => db.exec(create))).seq, null);
+  const { seq } = await event(db, async () => { await db.exec(create); await db.exec("insert into kv values (?, ?)", ["a", "1"]); });
+  assert.equal(seq, 2);
+  const copy = await takeover("noop");
+  await event(copy, async () => assert.deepEqual(await copy.query("select key, value from kv", []), [{ key: "a", value: "1" }]));
+});
