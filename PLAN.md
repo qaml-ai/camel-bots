@@ -70,8 +70,9 @@ Each bot has one SQLite file, written by one node at a time:
   epoch: camelRun's actor-ownership pattern (`~/agent-runtime/src/ownership.ts`), reimplemented small. The edge routes a
   bot's events to its owner; any node can take a bot whose owner is gone.
 - **Durability:** a handler's writes go through a SQLite session. After the handler's transaction commits locally, its
-  changeset is appended to Postgres (`bot_log`: bot, seq, epoch-fenced, bytes) before the event is acknowledged (before any
-  Discord reply). Periodically, compaction writes a snapshot (`VACUUM INTO`, gzipped) to S3, then deletes the log rows it
+  changeset is appended to Postgres (`bot_log`: bot, seq, epoch-fenced, bytes) before the event completes. Discord actions
+  are not transactional: `ctx.reply` and `ctx.discord.*` take effect when made (bots need the message ids during the
+  handler), so a handler whose commit fails may already have replied. Periodically, compaction writes a snapshot (`VACUUM INTO`, gzipped) to S3, then deletes the log rows it
   covers (S3 first, then a short transaction).
 - **Restore:** a new owner downloads the latest snapshot and applies the changesets after it, in order.
 - **Quotas:** a maximum database size per bot (default 100 MB), a statement timeout through the bridge, and a row and byte
@@ -131,12 +132,16 @@ Each bot has one SQLite file, written by one node at a time:
   4. Add to Discord, with one redirect, returning to "Live in #channel" and an "Open in Discord" link;
   5. bot home: status, activity and logs, versions with rollback, the chat, settings, code (read-only by default).
 
+Gateway shards are assigned to nodes statically for now (`DISCORD_SHARDS`). In milestone 4 they become leased like bots:
+the same ownership table with actor `shard:<n>`, so a dead node's shards move to a live one.
+
 ### 5. Infra (`infra/`)
 
 Terraform beside camelRun (same account and region): ECS Fargate service(s) from an ECR image built in CI, Postgres
 (its own RDS instance, Multi-AZ with automated backups and PITR; not shared with camelRun), an S3 bucket, Secrets Manager, CloudWatch
 logs and alarms, and an ALB behind Cloudflare that only accepts Cloudflare's ranges. Deploys go through GitHub Actions
-OIDC, as in camelRun.
+OIDC, as in camelRun. Each task sets `INTERNAL_URL` explicitly (its private address), since nodes forward events to a
+bot's owner over it.
 
 ## Milestones
 
