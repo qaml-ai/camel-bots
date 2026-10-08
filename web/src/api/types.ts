@@ -17,7 +17,8 @@ export const guildSchema = z.object({
 });
 export type Guild = z.infer<typeof guildSchema>;
 
-export const channelSchema = z.object({ id: z.string(), name: z.string(), category: z.string().nullable().optional() });
+/** In Discord's order: uncategorized first, then by category. */
+export const channelSchema = z.object({ id: z.string(), name: z.string(), category: z.string().nullable() });
 export type Channel = z.infer<typeof channelSchema>;
 
 export const bindingSchema = z.object({
@@ -42,9 +43,9 @@ export const botSchema = z.object({
   bindings: z.array(bindingSchema),
   updatedAt: time,
   /** The draft differs from the released version (true when nothing is released). */
-  draftChanged: z.boolean().optional(),
+  draftChanged: z.boolean(),
   /** When it last handled an event. */
-  lastActivityAt: time.nullable().optional(),
+  lastActivityAt: time.nullable(),
 });
 export type Bot = z.output<typeof botSchema>;
 
@@ -165,9 +166,12 @@ export const activitySchema = z.object({
   wallMs: z.number(),
   cpuMs: z.number().nullable().optional(),
   at: time,
-  name: z.string().nullable().optional(),
-  user: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
-  channelName: z.string().nullable().optional(),
+  /** A command's name or a component's customId; null for messages and schedules. */
+  name: z.string().nullable(),
+  /** Null for schedules. */
+  user: z.object({ id: z.string(), name: z.string() }).nullable(),
+  /** Null until the bot is bound to that channel. */
+  channelName: z.string().nullable(),
 });
 export type Activity = z.output<typeof activitySchema>;
 

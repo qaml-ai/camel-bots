@@ -3,14 +3,10 @@ import { toast } from "sonner";
 import { api, type Bot } from "@/api";
 import { errorText, keys, useVersions } from "@/api/queries";
 
-/**
- * What publishing would change: versions newer than the live one (after a rollback), plus the draft when it changed
- * since. `null` when the server doesn't say whether the draft changed: publishing is then always offered.
- */
-export function usePending(bot: Bot): number | null {
+/** What publishing would change: versions newer than the live one (after a rollback), and the draft when it changed. */
+export function usePending(bot: Bot): number {
   const versions = useVersions(bot.id);
   const newer = versions.data?.filter((version) => bot.releasedVersion !== null && version.version > bot.releasedVersion).length ?? 0;
-  if (bot.draftChanged === undefined) return null;
   return bot.draftChanged ? Math.max(newer, 1) : newer;
 }
 

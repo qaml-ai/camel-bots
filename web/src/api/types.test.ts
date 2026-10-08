@@ -7,11 +7,11 @@ it("reads a bot: ISO times to ms, unnamed guilds and channels filled in", () => 
   const bot = botSchema.parse({
     id: "b0123", name: "mochi", description: "Rolls dice", avatarEmoji: "🎲", status: "live", releasedVersion: 2,
     bindings: [{ guildId: "900000000000000001", guildName: null, channelId: "910000000000000001", channelName: "general" }],
-    updatedAt: "2026-10-07T12:00:00.000Z",
+    updatedAt: "2026-10-07T12:00:00.000Z", draftChanged: true, lastActivityAt: null,
   });
   expect(bot.updatedAt).toBe(Date.parse("2026-10-07T12:00:00.000Z"));
   expect(bot.bindings[0].guildName).toBe("your server");
-  expect(bot.draftChanged).toBeUndefined();
+  expect(bot.draftChanged).toBe(true);
 });
 
 it("keeps the manifest's commands it can read and skips the rest", () => {
@@ -31,7 +31,7 @@ it("shows preview messages it can't draw as a note instead of failing", () => {
 
 it("reads versions, events and logs", () => {
   expect(versionSchema.parse({ version: 3, createdAt: "2026-10-07T12:00:00Z", released: true, manifest: { commands: ["roll"], schedules: [] } }).createdAt).toBeTypeOf("number");
-  const event = activitySchema.parse({ id: "7", version: 3, kind: "command", ok: false, reason: "code", error: "TypeError: x", wallMs: 20, cpuMs: 3, at: "2026-10-07T12:00:00Z" });
-  expect(event.name).toBeUndefined();
+  const event = activitySchema.parse({ id: "7", version: 3, kind: "command", ok: false, reason: "code", error: "TypeError: x", wallMs: 20, cpuMs: 3, at: "2026-10-07T12:00:00Z", name: "roll", user: { id: "1", name: "kit" }, channelName: null });
+  expect(event.name).toBe("roll");
   expect(logSchema.parse({ id: "1", eventId: "7", level: "debug", message: "m", at: "2026-10-07T12:00:00Z" }).level).toBe("info");
 });

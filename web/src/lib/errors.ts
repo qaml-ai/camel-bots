@@ -22,7 +22,13 @@ export function errorText(error: unknown): string {
     return error.message;
   }
   if (error instanceof TypeError) return "We couldn't reach camel bots. Check your connection and try again.";
-  return error instanceof Error ? error.message : "Something went wrong. Try again.";
+  if (error instanceof Error) return error.message;
+  // The chat client's errors are plain { code, message }.
+  if (typeof error === "object" && error && "message" in error && typeof error.message === "string") {
+    const code = "code" in error && typeof error.code === "string" ? error.code : "";
+    return COPY[code]?.(error.message) ?? error.message;
+  }
+  return "Something went wrong. Try again.";
 }
 
 /** What a failed Discord sign-in (`/?signinError=<code>`) means. */

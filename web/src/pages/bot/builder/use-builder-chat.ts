@@ -2,7 +2,7 @@ import type { ChatSnapshot, ToolPart } from "@camelai/run/chat";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, type Bot, type BuilderChat } from "@/api";
-import { invalidateDraft } from "@/api/queries";
+import { errorText, invalidateDraft } from "@/api/queries";
 import { KICKOFF_KEY } from "@/pages/home/describe-box";
 
 const EMPTY: ChatSnapshot = { status: "connecting", messages: [], inputs: [], error: null, hasOlder: false, connected: false, agentId: null };
@@ -15,30 +15,33 @@ export const WRITES = /write|edit|create|delete|patch|apply|save|release|version
 export function useBuilderChat(bot: Bot) {
   const [chat, setChat] = useState<BuilderChat | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const client = useQueryClient();
 
   useEffect(() => {
     let alive = true;
     let made: BuilderChat | null = null;
+    setFailed(null);
+    setChat(null);
     api.builder(bot.id).then(
       (next) => {
         if (!alive) return next.destroy();
         made = next;
         setChat(next);
       },
-      (error: Error) => alive && setFailed(error.message),
+      (error: unknown) => alive && setFailed(errorText(error)),
     );
     return () => {
       alive = false;
       made?.destroy();
     };
-  }, [bot.id]);
+  }, [bot.id, attempt]);
 
   const snapshot = useSyncExternalStore(chat ? chat.subscribe : noop, () => chat?.getSnapshot() ?? EMPTY);
 
-  // A brand-new bot: start the builder on its description, once.
+  // A brand-new bot: start the builder on what was asked, once, when the chat is up (kept until then).
   useEffect(() => {
-    if (!chat || snapshot.status === "connecting" || snapshot.messages.length > 0) return;
+    if (!chat || !snapshot.connected || snapshot.status === "connecting" || snapshot.status === "error" || snapshot.messages.length > 0) return;
     let ask: string | null = null;
     try {
       ask = window.sessionStorage.getItem(KICKOFF_KEY(bot.id));
@@ -47,7 +50,7 @@ export function useBuilderChat(bot: Bot) {
       // No storage: the person sends the first message.
     }
     if (ask) void chat.send(ask);
-  }, [chat, snapshot.status, snapshot.messages.length, bot.id]);
+  }, [chat, snapshot.connected, snapshot.status, snapshot.messages.length, bot.id]);
 
   // Refetch the draft when a write finishes or a turn ends.
   const seen = useRef(new Set<string>());
@@ -68,5 +71,8 @@ export function useBuilderChat(bot: Bot) {
     if (changed) invalidateDraft(client, bot.id);
   }, [snapshot, client, bot.id]);
 
-  return { chat, snapshot, failed };
+  // The chat could not be set up, or it lost its connection to the builder for good.
+  const lost = snapshot.status === "error" || (!!snapshot.error && !snapshot.connected);
+  const problem = failed ? { text: failed, detail: null } : lost ? { text: "We couldn't reach it. Try again in a moment.", detail: errorText(snapshot.error) } : null;
+  return { chat, snapshot, problem, retry: () => setAttempt((count) => count + 1) };
 }

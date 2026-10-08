@@ -7,9 +7,11 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
 
 - **Mock mode** (no server): `npm run dev`, then http://localhost:5178. `?mock=new` starts signed out with no bots,
   `?mock=empty` signed in with none, `?mock=seeded` with three; `?fast` shortens every delay.
-- **Against a local node:** start the node with `PUBLIC_URL=http://localhost:5178` (so sign-in comes back here and
-  its CSRF origin check matches), then `VITE_API=real npm run dev`. /api and /auth are proxied to :8080 (or
-  `API_TARGET`).
+- **Against a local node:** `npm run dev:web-api` at the repo root runs the real node (Postgres from `DATABASE_URL`,
+  v8-exec, SQLite, the web API) with Discord and camelRun faked at their HTTP edges; sign-in goes through the fake
+  Discord as "rowan". Then `VITE_API=real npm run dev` here: /api and /auth are proxied to :8080 (or `API_TARGET`).
+  The node's `PUBLIC_URL` must be http://localhost:5178, so sign-in comes back here and its CSRF origin check
+  matches. The builder chat can't stream from the fake camelRun; the app says so and offers to retry.
 
 A build uses the real API unless `VITE_API=mock`; a real build carries no mock code.
 
