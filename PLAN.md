@@ -103,7 +103,7 @@ Each bot has one SQLite file, written by one node at a time:
 ### 5. Infra (`infra/`)
 
 Terraform beside camelRun (same account and region): ECS Fargate service(s) from an ECR image built in CI, Postgres
-(its own database on camelRun's RDS instance, or a small instance of its own), an S3 bucket, Secrets Manager, CloudWatch
+(its own RDS instance, Multi-AZ with automated backups and PITR; not shared with camelRun), an S3 bucket, Secrets Manager, CloudWatch
 logs and alarms, and an ALB behind Cloudflare that only accepts Cloudflare's ranges. Deploys go through GitHub Actions
 OIDC, as in camelRun.
 
