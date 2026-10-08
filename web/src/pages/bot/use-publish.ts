@@ -1,43 +1,61 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { api, type Bot } from "@/api";
+import { api, type Bot, type Version } from "@/api";
 import { errorText, keys, useVersions } from "@/api/queries";
 
-/** What publishing would change: versions newer than the live one (after a rollback), and the draft when it changed. */
+/** What publishing would change: versions newer than the live one (a release that didn't go out), and the draft when it changed. */
 export function usePending(bot: Bot): number {
   const versions = useVersions(bot.id);
   const newer = versions.data?.filter((version) => bot.releasedVersion !== null && version.version > bot.releasedVersion).length ?? 0;
   return bot.draftChanged ? Math.max(newer, 1) : newer;
 }
 
-/** Release a version (the draft, bundled into a new one, when none is given) or roll back; with an undo. */
+/** A release or rollback changed the bot, its versions, and (a rollback) its code: refetch them. */
+function invalidateReleased(client: QueryClient, id: string) {
+  void client.invalidateQueries({ queryKey: keys.bot(id) });
+  void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+}
+
+/** Roll back to a version: a new version made from its code, which the builder's code becomes too. */
+function rollBack(client: QueryClient, bot: Bot, version: number) {
+  return api.rollback(bot.id, version).then((released) => {
+    invalidateReleased(client, bot.id);
+    return released;
+  });
+}
+
+/** Release a version (the draft, bundled into a new one, when none is given); with an undo, which rolls back. */
 export function useRelease(bot: Bot) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ version, rollback }: { version?: number; rollback?: boolean }) =>
-      rollback && version !== undefined ? api.rollback(bot.id, version) : api.release(bot.id, version),
-    onSuccess: (released, { rollback }) => {
+    mutationFn: ({ version }: { version?: number }) => api.release(bot.id, version),
+    onSuccess: () => {
       const previous = bot.releasedVersion;
-      void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
-      void client.invalidateQueries({ queryKey: keys.bots, exact: true });
-      const message = rollback ? `${bot.name} is back on version ${released.version}` : `${bot.name} is updated in Discord`;
-      toast.success(message, {
-        action:
-          previous !== null && previous !== released.version
-            ? {
-                label: "Undo",
-                onClick: () =>
-                  void api.rollback(bot.id, previous).then(
-                    () => {
-                      void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
-                      toast(`Back on version ${previous}`);
-                    },
-                    (error) => toast.error(errorText(error)),
-                  ),
-              }
-            : undefined,
+      // Undo rolls back to what ran before, when its code was kept.
+      const undoable = client.getQueryData<Version[]>(keys.versions(bot.id))?.find((version) => version.version === previous)?.hasSources;
+      invalidateReleased(client, bot.id);
+      toast.success(`${bot.name} is updated in Discord`, {
+        action: previous !== null && undoable
+          ? {
+              label: "Undo",
+              onClick: () =>
+                void rollBack(client, bot, previous).then(
+                  (released) => toast(`Back on version ${previous}'s code, as version ${released.version}`),
+                  (error) => toast.error(errorText(error)),
+                ),
+            }
+          : undefined,
       });
     },
+    onError: (error) => toast.error(errorText(error)),
+  });
+}
+
+export function useRollback(bot: Bot) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (version: number) => rollBack(client, bot, version),
+    onSuccess: (released, version) => toast.success(`${bot.name} is back on version ${version}'s code, as version ${released.version}`),
     onError: (error) => toast.error(errorText(error)),
   });
 }

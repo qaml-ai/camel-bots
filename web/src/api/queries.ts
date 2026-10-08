@@ -16,6 +16,8 @@ export const keys = {
   file: (id: string, path: string) => ["bots", id, "files", path] as const,
   check: (id: string) => ["bots", id, "check"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
+  versionFiles: (id: string, version: number) => ["bots", id, "versions", version, "files"] as const,
+  versionFile: (id: string, version: number, path: string) => ["bots", id, "versions", version, "files", path] as const,
   events: (id: string) => ["bots", id, "events"] as const,
   logs: (id: string) => ["bots", id, "logs"] as const,
   apps: ["apps"] as const,
@@ -43,6 +45,12 @@ export const useFile = (id: string, path: string | null) =>
 /** The draft's commands (for the preview's autocomplete) and any problems. */
 export const useCheck = (id: string) => useQuery({ queryKey: keys.check(id), queryFn: () => api.check(id) });
 export const useVersions = (id: string) => useQuery({ queryKey: keys.versions(id), queryFn: () => api.versions(id) });
+/** A released version never changes: its files are fetched once. */
+export const useVersionFiles = (id: string, version: number | null) =>
+  useQuery({ queryKey: keys.versionFiles(id, version ?? 0), queryFn: () => api.versionFiles(id, version!), enabled: version !== null, staleTime: Infinity, retry: false });
+export const versionFileQuery = (id: string, version: number, path: string) =>
+  ({ queryKey: keys.versionFile(id, version, path), queryFn: () => api.versionFile(id, version, path), staleTime: Infinity });
+export const fileQuery = (id: string, path: string) => ({ queryKey: keys.file(id, path), queryFn: () => api.file(id, path) });
 export const useEvents = (id: string) => useQuery({ queryKey: keys.events(id), queryFn: () => api.events(id) });
 export const useLogs = (id: string) => useQuery({ queryKey: keys.logs(id), queryFn: () => api.logs(id) });
 

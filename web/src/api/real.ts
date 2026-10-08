@@ -68,7 +68,12 @@ export const realApi: Api = {
 
   versions: (id) => json(versionSchema.array(), "GET", `/api/bots/${enc(id)}/versions`),
   release: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/release`, version === undefined ? {} : { version }),
-  rollback: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/rollback`, { version }),
+  rollback: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/versions/${version}/rollback`),
+  versionFiles: (id, version) => json(botFileSchema.array(), "GET", `/api/bots/${enc(id)}/versions/${version}/files`),
+  async versionFile(id, version, path) {
+    return (await json(fileContentSchema, "GET", `/api/bots/${enc(id)}/versions/${version}/files/${path.split("/").map(enc).join("/")}`)).content;
+  },
+  versionDownloadUrl: (id, version) => `/api/bots/${enc(id)}/versions/${version}/download`,
 
   async installUrl(id, guildId) {
     const response = await request("GET", `/api/bots/${enc(id)}/install?guildId=${enc(guildId)}`);

@@ -202,8 +202,15 @@ export type PreviewRequest =
 export const versionSchema = z.object({
   version: z.number(),
   createdAt: time,
+  /** The version the bot runs now. */
   released: z.boolean(),
   manifest: z.object({ commands: z.array(z.string()), schedules: z.array(z.string()).optional() }),
+  /** Who released it; null when that wasn't recorded. */
+  releasedBy: z.object({ id: z.string(), name: z.string() }).nullable().optional().transform((by) => by ?? null),
+  /** Its code was kept: it can be viewed, downloaded and rolled back to. */
+  hasSources: z.boolean().optional().transform((has) => has ?? false),
+  /** A rollback made it from this version. */
+  rolledBackFrom: z.number().nullable().optional().transform((from) => from ?? null),
 });
 export type Version = z.output<typeof versionSchema>;
 

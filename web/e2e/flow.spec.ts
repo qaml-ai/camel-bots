@@ -69,10 +69,26 @@ test("sign in, describe a bot, try it, add it to Discord, see it live, roll back
   await page.getByRole("tab", { name: "Versions" }).click();
   const versions = page.getByRole("tabpanel", { name: "Versions" });
   await expect(versions.getByRole("listitem").filter({ hasText: "Version 2" }).getByText("Live")).toBeVisible();
-  await versions.getByRole("button", { name: "Roll back" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Roll back" }).click();
-  await expect(page.getByText(/is back on version 1/)).toBeVisible();
-  await expect(versions.getByRole("listitem").filter({ hasText: "Version 1" }).getByText("Live")).toBeVisible();
+  // Version 1's code, then what changed since.
+  await versions.getByRole("listitem").filter({ hasText: "Version 1" }).getByRole("button", { name: "Code" }).click();
+  const browser = page.getByRole("dialog", { name: "Versions" });
+  const detail = browser.getByRole("region", { name: "Version 1" });
+  await expect(detail.getByText("export default")).toBeVisible();
+  await expect(detail.getByRole("link", { name: "Download" })).toHaveAttribute("href", /.+/);
+  await detail.getByRole("radio", { name: "Changes since" }).click();
+  await expect(detail.getByText(/Your current code changed 2 files since version 1/)).toBeVisible();
+  await expect(detail.getByLabel("added").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // A rollback publishes version 1's code again as version 3, after a confirm; history only grows.
+  await versions.getByRole("listitem").filter({ hasText: "Version 1" }).getByRole("button", { name: "Roll back" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("as a new version");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Roll back to v1" }).click();
+  await expect(page.getByText(/is back on version 1's code, as version 3/)).toBeVisible();
+  const third = versions.getByRole("listitem").filter({ hasText: "Version 3" });
+  await expect(third.getByText("Live")).toBeVisible();
+  await expect(third.getByText("From v1")).toBeVisible();
+  await expect(versions.getByRole("listitem")).toHaveCount(3);
 });
 
 test("a server without the app goes through the install redirect and comes back to the dialog", async ({ page }) => {

@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
+import { crc32, inflateRawSync } from "node:zlib";
 import { testRuntime } from "@camelai/run/testing";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
@@ -30,6 +31,24 @@ const USERS = {
 test("openapi.json is generated from the API's schemas (npm run openapi)", () => {
   assert.deepEqual(JSON.parse(readFileSync(new URL("../openapi.json", import.meta.url), "utf8")), JSON.parse(JSON.stringify(openapi())));
 });
+
+/** A zip's files by path, in order (its local headers: deflated or stored). */
+function unzip(archive: Buffer): Record<string, string> {
+  const files: Record<string, string> = {};
+  let at = 0;
+  while (archive.readUInt32LE(at) === 0x04034b50) {
+    const [method, size, nameLength, extra] = [archive.readUInt16LE(at + 8), archive.readUInt32LE(at + 18), archive.readUInt16LE(at + 26), archive.readUInt16LE(at + 28)];
+    const name = archive.subarray(at + 30, at + 30 + nameLength).toString();
+    const data = archive.subarray(at + 30 + nameLength + extra, at + 30 + nameLength + extra + size);
+    const content = method === 8 ? inflateRawSync(data) : data;
+    assert.equal(crc32(content), archive.readUInt32LE(at + 14));
+    files[name] = content.toString();
+    at += 30 + nameLength + extra + size;
+  }
+  assert.equal(archive.readUInt32LE(archive.length - 22), 0x06054b50);
+  assert.equal(archive.readUInt16LE(archive.length - 12), Object.keys(files).length);
+  return files;
+}
 
 /** camelRun's agent and volume API as the SDK calls it, recording what it was asked. */
 async function fakeCamelRun() {
@@ -240,7 +259,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     ["GET", `/api/bots/${bot.id}`], ["PATCH", `/api/bots/${bot.id}`, { paused: true }], ["DELETE", `/api/bots/${bot.id}`],
     ["GET", `/api/bots/${bot.id}/files`], ["GET", `/api/bots/${bot.id}/files/bot.ts`],
     ["POST", `/api/bots/${bot.id}/check`], ["POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "hi" }], ["DELETE", `/api/bots/${bot.id}/preview`],
-    ["GET", `/api/bots/${bot.id}/versions`], ["POST", `/api/bots/${bot.id}/release`, {}], ["POST", `/api/bots/${bot.id}/rollback`, { version: 1 }],
+    ["GET", `/api/bots/${bot.id}/versions`], ["POST", `/api/bots/${bot.id}/release`, {}],
+    ["GET", `/api/bots/${bot.id}/versions/1/files`], ["GET", `/api/bots/${bot.id}/versions/1/files/bot.ts`], ["GET", `/api/bots/${bot.id}/versions/1/download`],
+    ["POST", `/api/bots/${bot.id}/versions/1/rollback`],
     ["GET", `/api/bots/${bot.id}/install`], ["POST", `/api/bots/${bot.id}/bindings`, { guildId: OTHER_GUILD, channelId: CHANNEL }],
     ["GET", `/api/bots/${bot.id}/events`], ["GET", `/api/bots/${bot.id}/logs`], ["GET", `/api/bots/${bot.id}/export`], ["POST", `/api/bots/${bot.id}/builder/session`],
   ] as Array<[string, string, unknown?]>) {
@@ -304,11 +325,20 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(discord.find("POST", /\/webhooks\//).length + discord.find("PATCH", /\/webhooks\//).length, 0);
 
   // Release: a new version from the draft; the live bot has its own database, which the preview never touched.
+  await write("NOTES.md", "v1 notes");
   const released = await call(ana, "POST", `/api/bots/${bot.id}/release`, {});
-  assert.deepEqual(released.body, { version: 1, createdAt: released.body.createdAt, released: true, manifest: { commands: ["add"], schedules: [] } });
+  assert.deepEqual(released.body, {
+    version: 1, createdAt: released.body.createdAt, released: true, manifest: { commands: ["add"], schedules: [] },
+    releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: null,
+  });
+  await remove("NOTES.md");
+  // Its sources are stored with it (notes included), as they were released.
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions/1/files`)).body, [
+    { path: "NOTES.md", size: 8 }, { path: "bot.ts", size: Buffer.byteLength(source) },
+  ]);
   const afterRelease = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
   assert.deepEqual([afterRelease.status, afterRelease.draftChanged, afterRelease.lastActivityAt], ["live", false, null]);
-  // Notes are not part of a release; code is.
+  // Notes are not part of what a release bundles; code is.
   await write("NOTES.md", "ideas");
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, false);
   await write("bot.ts", `${source}\n// later`);
@@ -345,9 +375,61 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await remove("lib/unicode.ts");
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body.map((entry: { version: number; released: boolean; manifest: unknown }) => [entry.version, entry.released, entry.manifest]),
     [[2, true, { commands: ["add", "show"], schedules: [] }], [1, false, { commands: ["add"], schedules: [] }]]);
-  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/rollback`, { version: 1 })).body.released, true);
-  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.releasedVersion, 1);
-  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/rollback`, { version: 9 })).status, 404);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/versions/2/files/lib/unicode.ts`)).body.content, "export const party = \"🎉 é ü 中\";");
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/versions/2/files/nope.ts`)).status, 404);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/versions/2/files/..%2Fx.ts`)).status, 400);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/versions/9/files`)).body.error.code, "not_found");
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/versions/x/files`)).status, 404);
+
+  // The download: a zip of the version's files in a folder, and a manifest.
+  const download = await fetch(`${base}/api/bots/${bot.id}/versions/2/download`, { headers: { cookie: ana } });
+  assert.equal(download.headers.get("content-type"), "application/zip");
+  assert.equal(download.headers.get("content-disposition"), `attachment; filename="counter-bot-v2.zip"`);
+  const archive = unzip(Buffer.from(await download.arrayBuffer()));
+  assert.deepEqual(Object.keys(archive), ["counter-bot-v2/bot.ts", "counter-bot-v2/lib/unicode.ts", "counter-bot-v2/camel-bots-version.json"]);
+  assert.equal(archive["counter-bot-v2/lib/unicode.ts"], "export const party = \"🎉 é ü 中\";");
+  assert.equal(archive["counter-bot-v2/bot.ts"], (await call(ana, "GET", `/api/bots/${bot.id}/versions/2/files/bot.ts`)).body.content);
+  const described = JSON.parse(archive["counter-bot-v2/camel-bots-version.json"]);
+  assert.deepEqual({ ...described, createdAt: undefined, sourceHash: undefined }, {
+    bot: bot.id, name: "counter-bot", version: 2, createdAt: undefined, releasedBy: "Ana", rolledBackFrom: null, entry: "bot.ts",
+    commands: ["add", "show"], schedules: [], sourceHash: undefined, files: ["bot.ts", "lib/unicode.ts"],
+  });
+  assert.match(described.sourceHash, /^[0-9a-f]{64}$/);
+
+  // A rollback releases a new version made from the old one (history only grows), and the saved code and the builder's
+  // draft become its files.
+  await write("bot.ts", `${source}\n// unreleased work`);
+  volume.files.set("/scratch.ts", { content: Buffer.from("unsaved"), version: ++volume.seq });
+  const rolledBack = await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`);
+  assert.equal(rolledBack.status, 200, JSON.stringify(rolledBack.body));
+  assert.deepEqual({ ...rolledBack.body, createdAt: undefined }, {
+    version: 3, createdAt: undefined, released: true, manifest: { commands: ["add"], schedules: [] },
+    releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: 1,
+  });
+  const afterRollback = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
+  assert.deepEqual([afterRollback.releasedVersion, afterRollback.draftChanged], [3, false]);
+  const filesOf = async (path: string) => Object.fromEntries(await Promise.all((await call(ana, "GET", path)).body.map(async (file: { path: string }) =>
+    [file.path, (await call(ana, "GET", `${path}/${file.path}`)).body.content])));
+  const v1 = await filesOf(`/api/bots/${bot.id}/versions/1/files`);
+  assert.deepEqual(await filesOf(`/api/bots/${bot.id}/versions/3/files`), v1);
+  assert.deepEqual(await filesOf(`/api/bots/${bot.id}/files`), v1);
+  assert.deepEqual(Object.fromEntries([...volume.files].map(([path, file]) => [path.slice(1), file.content.toString()])), v1);
+  assert.equal((await db.query("select saved_seq from app_bots where bot = $1", [bot.id])).rows[0].saved_seq, String(volume.seq));
+  const v1Script = (await db.query("select version, script from bot_versions where bot = $1 and version in (1, 3) order by version", [bot.id])).rows;
+  assert.equal(v1Script[1].script, v1Script[0].script);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body.map((entry: { version: number; released: boolean }) => [entry.version, entry.released]), [[3, true], [2, false], [1, false]]);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/versions/9/rollback`)).status, 404);
+  // The old re-pointing rollback is gone.
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/rollback`, { version: 1 })).status, 404);
+  // A version released before sources were kept: listed as such, and not readable or rolled back to.
+  const legacy = await node.versions.create(bot.id, v1Script[0].script, { commands: [{ name: "add", description: "Add one" }] });
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body[0].hasSources, false);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/versions/${legacy.version}/files`)).body.error.code, "source_not_recorded");
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/versions/${legacy.version}/download`)).body.error.code, "source_not_recorded");
+  const refusedRollback = await call(ana, "POST", `/api/bots/${bot.id}/versions/${legacy.version}/rollback`);
+  assert.deepEqual([refusedRollback.status, refusedRollback.body.error.code], [409, "source_not_recorded"]);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.releasedVersion, 3);
+  await db.query("delete from bot_versions where bot = $1 and version = $2", [bot.id, legacy.version]);
 
   // Events and logs.
   const events = (await call(ana, "GET", `/api/bots/${bot.id}/events`)).body;
@@ -462,8 +544,17 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // A release bundles the saved code, not the volume.
   edit("bot.ts", "this does not build (");
   const third = (await call(ana, "POST", `/api/bots/${bot.id}/release`, {})).body;
-  assert.deepEqual([third.version, third.manifest.commands], [3, ["add", "show"]]);
-  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/rollback`, { version: 1 })).body.released, true);
+  assert.deepEqual([third.version, third.manifest.commands], [4, ["add"]]);
+  // The builder reads released versions (the bot is the agent's own, whatever its arguments say).
+  const listed = (await tool("versions", {})).value;
+  assert.deepEqual(listed.map((entry: { version: number; released: boolean; files: string[] }) => [entry.version, entry.released, entry.files]),
+    [[4, true, ["NOTES.md", "bot.ts", "lib/words.ts"]], [3, false, ["NOTES.md", "bot.ts"]], [2, false, ["bot.ts", "lib/unicode.ts"]], [1, false, ["NOTES.md", "bot.ts"]]]);
+  assert.equal((await tool("read_version_file", { version: 4, path: "/bot/lib/words.ts" })).value.content, "export const word = 'hi';");
+  assert.equal((await tool("read_version_file", { version: 1, path: "NOTES.md" })).value.content, "v1 notes");
+  assert.match((await tool("read_version_file", { version: 1, path: "lib/words.ts" })).value, /no file/);
+  assert.equal((await tool("versions", {}, { subject: USERS.ana.id, context: { bot: "bnope" }, agent: agent.id })).error, true);
+  assert.match((await tool("read_version_file", { version: 1, path: "bot.ts" }, { subject: USERS.bo.id, context: { bot: bot.id }, agent: agent.id })).value, /no longer belongs/);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`)).body.version, 5);
   assert.equal((await tool("logs", {})).value.events.length, 4);
   // Another user's agent, or another bot: refused.
   assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { bot: bot.id }, agent: `client_${"0".repeat(40)}` })).value, /no longer belongs/);

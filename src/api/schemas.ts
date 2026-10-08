@@ -82,10 +82,13 @@ export const PreviewResult = z.object({ outcome: Outcome, actions: z.array(Previ
 
 export const ManifestSummary = z.object({ commands: z.array(z.string()), schedules: z.array(z.string()) });
 export const Version = z.object({
-  version: z.number().int(), createdAt: z.string().describe("ISO 8601"), released: z.boolean(), manifest: ManifestSummary,
+  version: z.number().int(), createdAt: z.string().describe("ISO 8601"),
+  released: z.boolean().describe("Whether it is the version the bot runs now"), manifest: ManifestSummary,
+  releasedBy: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who released it; null when unknown (released before this was recorded)"),
+  hasSources: z.boolean().describe("Whether its source was recorded: its files can be read, downloaded and rolled back to"),
+  rolledBackFrom: z.number().int().nullable().describe("The version a rollback copied into this one"),
 }).meta({ id: "Version" });
 export const Release = z.object({ version: z.number().int().positive().optional() }).meta({ id: "Release" });
-export const Rollback = z.object({ version: z.number().int().positive() }).meta({ id: "Rollback" });
 
 export const InstallLink = z.object({ url: z.string() }).meta({ id: "InstallLink" });
 export const CreateBinding = z.object({ guildId: snowflake, channelId: snowflake }).meta({ id: "CreateBinding" });

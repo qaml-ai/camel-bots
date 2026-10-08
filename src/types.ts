@@ -157,7 +157,7 @@ export interface BotVersion {
   version: number;
   /**
    * The bot's ES module bundled and compiled once to a script that sets `__bot` to its exports (`bundleBot`), as each
-   * event loads it. Sources are the builder's, kept apart from versions.
+   * event loads it. Its sources, when recorded, are stored apart (bot_version_files).
    */
   script: string;
   manifest: BotManifest;

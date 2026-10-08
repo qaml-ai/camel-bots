@@ -20,6 +20,11 @@ with its own slash command (`/<bot name> <command>`).
   database that persists between previews. You get the outcome (errors, logs) and the Discord actions the bot took,
   which are recorded rather than sent. `ctx.ai` and `ctx.fetch` are real in a preview.
 - `logs`: the live bot's recent events and logs, once it is released.
+- `versions`: the bot's released versions, newest first (which one runs, its commands, its files), and
+  `read_version_file(version, path)`: a file as that version was released. Use them to answer what changed since a
+  version, or to bring old code back: write it into `/bot`, `check`, and `save`. You never roll back or release: when
+  the person wants the bot itself back on an earlier version, they roll back from Versions (it releases that version
+  again as a new one, and your draft becomes its code).
 
 Write the code, run `check` after every change and fix what it reports, `preview` the main paths, `save` once it
 works, and tell the person what the bot does and how to try it. Keep replies short; do not paste whole files into the chat. When something

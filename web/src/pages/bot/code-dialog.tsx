@@ -1,29 +1,11 @@
 import { FileCode2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { Bot } from "@/api";
 import { useFile, useFiles } from "@/api/queries";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { highlightLines } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
-
-function CodeView({ code }: { code: string }) {
-  const lines = useMemo(() => highlightLines(code), [code]);
-  return (
-    <pre className="min-h-full p-4 font-mono text-[13px] leading-6">
-      <code>
-        {lines.map((line, index) => (
-          <div key={index} className="flex">
-            <span aria-hidden className="w-10 shrink-0 pr-4 text-right text-muted-foreground/50 select-none">{index + 1}</span>
-            <span className="whitespace-pre">
-              {line.map((token, i) => (token.kind ? <span key={i} className={`tok-${token.kind}`}>{token.text}</span> : token.text))}
-            </span>
-          </div>
-        ))}
-      </code>
-    </pre>
-  );
-}
+import { CodeView } from "./code-view";
 
 /** The bot's code as its builder saved it: read-only (changes go through the builder). */
 export function CodeDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; onOpenChange: (open: boolean) => void }) {

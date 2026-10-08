@@ -1017,10 +1017,10 @@
         }
       }
     },
-    "/api/bots/{id}/rollback": {
-      "post": {
-        "summary": "Release an earlier version",
-        "operationId": "postApiBotsBy_idRollback",
+    "/api/bots/{id}/versions/{version}/files": {
+      "get": {
+        "summary": "A version's files, as released (404 source_not_recorded for versions released before sources were kept)",
+        "operationId": "getApiBotsBy_idVersionsBy_versionFiles",
         "parameters": [
           {
             "name": "id",
@@ -1029,18 +1029,166 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Rollback"
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FileEntry"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
-        },
+        }
+      }
+    },
+    "/api/bots/{id}/versions/{version}/files/{path}": {
+      "get": {
+        "summary": "One file of a version (path may contain /)",
+        "operationId": "getApiBotsBy_idVersionsBy_versionFilesBy_path",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileContent"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/versions/{version}/download": {
+      "get": {
+        "summary": "A zip of a version's files, with camel-bots-version.json describing it",
+        "operationId": "getApiBotsBy_idVersionsBy_versionDownload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/versions/{version}/rollback": {
+      "post": {
+        "summary": "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept)",
+        "operationId": "postApiBotsBy_idVersionsBy_versionRollback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -1980,7 +2128,8 @@
             "description": "ISO 8601"
           },
           "released": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether it is the version the bot runs now"
           },
           "manifest": {
             "type": "object",
@@ -2002,13 +2151,44 @@
               "commands",
               "schedules"
             ]
+          },
+          "releasedBy": {
+            "nullable": true,
+            "description": "Who released it; null when unknown (released before this was recorded)",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "hasSources": {
+            "type": "boolean",
+            "description": "Whether its source was recorded: its files can be read, downloaded and rolled back to"
+          },
+          "rolledBackFrom": {
+            "nullable": true,
+            "description": "The version a rollback copied into this one",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [
           "version",
           "createdAt",
           "released",
-          "manifest"
+          "manifest",
+          "releasedBy",
+          "hasSources",
+          "rolledBackFrom"
         ]
       },
       "Release": {
@@ -2021,20 +2201,6 @@
             "maximum": 9007199254740991
           }
         }
-      },
-      "Rollback": {
-        "type": "object",
-        "properties": {
-          "version": {
-            "type": "integer",
-            "minimum": 0,
-            "exclusiveMinimum": true,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": [
-          "version"
-        ]
       },
       "InstallLink": {
         "type": "object",

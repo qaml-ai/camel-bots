@@ -10,6 +10,7 @@ import type { Versions } from "../app/versions.ts";
 import { avatarUrl } from "./apps.ts";
 import type { Draft } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
+import { zip } from "./zip.ts";
 
 export const ENTRY = "bot.ts";
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
@@ -59,6 +60,8 @@ export interface BotsDeps {
   /** Called after a bot is created and before it is deleted (the builder's agent). */
   onCreate?(bot: string, owner: string): Promise<void>;
   onDelete?(bot: string): Promise<void>;
+  /** After a rollback reset the saved code to `files`: make the builder's draft the same (src/api/drafts.ts). */
+  onRestore?(bot: string, files: Record<string, string>): Promise<void>;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -202,10 +205,25 @@ export class Bots {
     return { path, content: rows[0].content as string };
   }
 
+  /** The saved code's files, notes included. */
+  private async saved(bot: string): Promise<Record<string, string>> {
+    const { rows } = await this.deps.db.query("select path, content from bot_files where bot = $1", [bot]);
+    return Object.fromEntries(rows.map(row => [row.path, row.content]));
+  }
+
   /** The saved code's sources (its notes left out). */
   private async sources(bot: string): Promise<Record<string, string>> {
-    const { rows } = await this.deps.db.query("select path, content from bot_files where bot = $1 and path !~ '\\.md$'", [bot]);
-    return Object.fromEntries(rows.map(row => [row.path, row.content]));
+    return codeOf(await this.saved(bot));
+  }
+
+  /** Make `files` the bot's saved code, at the draft's change number `seq` when known. */
+  private async replaceSaved(bot: string, files: Record<string, string>, seq: number | null) {
+    await transaction(this.deps.db, async sql => {
+      await sql.query("delete from bot_files where bot = $1", [bot]);
+      const paths = Object.keys(files);
+      await sql.query("insert into bot_files (bot, path, content) select $1, unnest($2::text[]), unnest($3::text[])", [bot, paths, paths.map(path => files[path])]);
+      await sql.query("update app_bots set saved_seq = coalesce($2, saved_seq), saved_at = now(), updated_at = now() where bot = $1", [bot, seq]);
+    });
   }
 
   /**
@@ -215,12 +233,7 @@ export class Bots {
   async save(bot: string, draft: Draft) {
     const checked = await this.check(bot, draft);
     if (!checked.ok) return { ...checked, saved: false };
-    await transaction(this.deps.db, async sql => {
-      await sql.query("delete from bot_files where bot = $1", [bot]);
-      const paths = Object.keys(draft.files);
-      await sql.query("insert into bot_files (bot, path, content) select $1, unnest($2::text[]), unnest($3::text[])", [bot, paths, paths.map(path => draft.files[path])]);
-      await sql.query("update app_bots set saved_seq = $2, saved_at = now(), updated_at = now() where bot = $1", [bot, draft.seq]);
-    });
+    await this.replaceSaved(bot, draft.files, draft.seq);
     return { ...checked, saved: true, files: Object.keys(draft.files).sort() };
   }
 
@@ -279,28 +292,94 @@ export class Bots {
 
   async listVersions(bot: string) {
     const { rows } = await this.deps.db.query(`
-      select v.version, v.created_at, v.manifest, r.version is not null as released
-      from bot_versions v left join bot_releases r on r.bot = v.bot and r.version = v.version where v.bot = $1 order by v.version desc`, [bot]);
+      select v.version, v.created_at, v.manifest, r.version is not null as released, v.rolled_back_from, v.released_by, u.name as released_by_name,
+        exists (select 1 from bot_version_files f where f.bot = v.bot and f.version = v.version) as has_sources
+      from bot_versions v left join bot_releases r on r.bot = v.bot and r.version = v.version left join users u on u.id = v.released_by
+      where v.bot = $1 order by v.version desc`, [bot]);
     return rows.map(row => versionView(row));
   }
 
-  /** Release `version`, or a new version from the draft once it checks clean. */
-  async release(bot: string, version?: number) {
+  /**
+   * Release `version`, or a new version from the saved code once it checks clean: its sources (notes included) are
+   * stored with it, as read for the bundle.
+   */
+  async release(bot: string, version?: number, user?: string) {
     let number = version;
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
-      const sources = await this.sources(bot);
+      const saved = await this.saved(bot);
+      const sources = codeOf(saved);
       const bundled = await this.bundle(bot, sources);
       const problems = [...(bundled.ok ? [] : bundled.problems), ...typecheck(sources)];
       if (!bundled.ok || problems.length) {
         throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
       }
-      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, sourceHash(sources))).version;
+      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), sources: saved, ...(user ? { releasedBy: user } : {}) })).version;
     } else if (!(await this.deps.versions.get(bot, number))) throw notFound(`No version ${number}`);
-    try { await this.deps.release(bot, number); }
+    await this.publish(bot, number);
+    return (await this.listVersions(bot)).find(entry => entry.version === number)!;
+  }
+
+  private async publish(bot: string, version: number) {
+    try { await this.deps.release(bot, version); }
     catch (error) { throw error instanceof ManifestError ? new ApiError(422, "manifest_invalid", error.message) : error; }
     await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
-    return (await this.listVersions(bot)).find(entry => entry.version === number)!;
+  }
+
+  /**
+   * Roll back to `version`: a new version (the next number) with its script, manifest and sources, released as any
+   * release is (schedules, commands). History only grows. The saved code becomes those sources, and so does the
+   * builder's draft, so the builder starts from what runs.
+   */
+  async rollback(bot: string, version: number, user: string) {
+    const [target, sources] = await Promise.all([this.deps.versions.get(bot, version), this.deps.versions.sources(bot, version)]);
+    if (!target) throw notFound(`No version ${version}`);
+    if (!sources) throw new ApiError(409, "source_not_recorded", `Version ${version}'s source was not recorded, so it can't be rolled back to`);
+    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: sourceHash(sources), sources, releasedBy: user, rolledBackFrom: version });
+    await this.publish(bot, copy.version);
+    await this.replaceSaved(bot, sources, null);
+    // The draft follows; failing that, the rollback still stands (and the builder's next save would replace it).
+    await this.deps.onRestore?.(bot, sources).catch(error => console.error(JSON.stringify({ type: "draft_restore_failed", bot, version, error: (error as Error).message })));
+    return (await this.listVersions(bot)).find(entry => entry.version === copy.version)!;
+  }
+
+  /** A version's files (path and size), when its sources were recorded. */
+  async versionFiles(bot: string, version: number) {
+    const sources = await this.recorded(bot, version);
+    return Object.keys(sources).sort().map(path => ({ path, size: Buffer.byteLength(sources[path]) }));
+  }
+
+  async readVersionFile(bot: string, version: number, path: string) {
+    const content = (await this.recorded(bot, version))[filePath(path)];
+    if (content === undefined) throw notFound(`Version ${version} has no file ${path}`);
+    return { path, content };
+  }
+
+  /** A zip of a version's sources in a folder `<name>-v<version>/`, with camel-bots-version.json describing it. */
+  async versionArchive(bot: string, version: number) {
+    const sources = await this.recorded(bot, version);
+    const { rows: [row] } = await this.deps.db.query(`
+      select d.name, v.created_at, v.manifest, v.source_hash, v.rolled_back_from, u.name as released_by_name
+      from bot_versions v join discord_bots d using (bot) left join users u on u.id = v.released_by where v.bot = $1 and v.version = $2`, [bot, version]);
+    const folder = `${row.name}-v${version}`;
+    const paths = Object.keys(sources).sort();
+    const manifest = {
+      bot, name: row.name, version, createdAt: iso(row.created_at), releasedBy: row.released_by_name ?? null, rolledBackFrom: row.rolled_back_from,
+      entry: ENTRY, commands: (row.manifest.commands ?? []).map((command: { name: string }) => command.name),
+      schedules: (row.manifest.schedules ?? []).map((schedule: { name: string }) => schedule.name), sourceHash: row.source_hash, files: paths,
+    };
+    return {
+      filename: `${folder}.zip`,
+      zip: zip([...paths.map(path => ({ path: `${folder}/${path}`, content: sources[path] })), { path: `${folder}/camel-bots-version.json`, content: `${JSON.stringify(manifest, null, 2)}\n` }], new Date(row.created_at)),
+    };
+  }
+
+  /** A version's sources: 404 when there is no such version, or when they were not recorded (versions released before they were). */
+  private async recorded(bot: string, version: number) {
+    const sources = await this.deps.versions.sources(bot, version);
+    if (sources) return sources;
+    if (!(await this.deps.versions.get(bot, version))) throw notFound(`No version ${version}`);
+    throw new ApiError(404, "source_not_recorded", `Version ${version}'s source was not recorded (it was released before camel-bots kept sources)`);
   }
 
   // Discord bindings.
@@ -407,9 +486,11 @@ const cursorOf = (cursor: string) => {
   return cursor;
 };
 
-function versionView(row: { version: number; created_at: Date; manifest: BotManifest; released: boolean }) {
+function versionView(row: { version: number; created_at: Date; manifest: BotManifest; released: boolean; rolled_back_from: number | null; released_by: string | null; released_by_name: string | null; has_sources: boolean }) {
   return {
     version: row.version, createdAt: iso(row.created_at), released: row.released,
+    releasedBy: row.released_by ? { id: row.released_by, name: row.released_by_name ?? "" } : null,
+    hasSources: row.has_sources, rolledBackFrom: row.rolled_back_from,
     manifest: { commands: (row.manifest.commands ?? []).map(command => command.name), schedules: (row.manifest.schedules ?? []).map(schedule => schedule.name) },
   };
 }

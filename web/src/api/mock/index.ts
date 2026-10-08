@@ -30,7 +30,16 @@ function statusOf(entry: MockBot): Bot["status"] {
   return entry.events[0]?.ok === false ? "error" : "live";
 }
 function versionView(entry: MockBot, version: MockVersion): Version {
-  return { version: version.version, createdAt: version.createdAt, released: version.version === entry.bot.releasedVersion, manifest: { commands: [...version.commands], schedules: [] } };
+  return {
+    version: version.version, createdAt: version.createdAt, released: version.version === entry.bot.releasedVersion, manifest: { commands: [...version.commands], schedules: [] },
+    releasedBy: version.files ? { id: ME.id, name: ME.name } : null, hasSources: !!version.files, rolledBackFrom: version.rolledBackFrom ?? null,
+  };
+}
+function versionSources(entry: MockBot, number: number): Record<string, string> {
+  const version = entry.versions.find((candidate) => candidate.version === number);
+  if (!version) throw new ApiError(404, "not_found", `No version ${number}`);
+  if (!version.files) throw new ApiError(404, "source_not_recorded", `Version ${number}'s source was not recorded`);
+  return version.files;
 }
 
 const subscribers = new Map<string, Set<(message: LiveMessage) => void>>();
@@ -205,7 +214,39 @@ export const mockApi: Api = {
     return versionView(entry, target);
   },
   async rollback(id, version) {
-    return this.release(id, version);
+    await latency();
+    const entry = find(id);
+    const files = (() => {
+      try {
+        return versionSources(entry, version);
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "source_not_recorded") throw new ApiError(409, error.code, error.message);
+        throw error;
+      }
+    })();
+    const from = entry.versions.find((candidate) => candidate.version === version)!;
+    const copy: MockVersion = { version: (entry.versions.at(-1)?.version ?? 0) + 1, createdAt: Date.now(), commands: [...from.commands], files: { ...files }, rolledBackFrom: version };
+    entry.versions.push(copy);
+    entry.bot.releasedVersion = copy.version;
+    entry.commands = [...from.commands];
+    entry.files = { ...files };
+    entry.bot.status = statusOf(entry);
+    touch(entry);
+    return versionView(entry, copy);
+  },
+  async versionFiles(id, version) {
+    await latency();
+    return Object.entries(versionSources(find(id), version)).map(([path, content]) => ({ path, size: new Blob([content]).size }));
+  },
+  async versionFile(id, version, path) {
+    await latency();
+    const content = versionSources(find(id), version)[path];
+    if (content === undefined) throw new ApiError(404, "not_found", `Version ${version} has no file ${path}`);
+    return content;
+  },
+  versionDownloadUrl(id, version) {
+    const entry = find(id);
+    return `data:application/json,${encodeURIComponent(JSON.stringify({ bot: entry.bot.name, version, files: entry.versions.find((candidate) => candidate.version === version)?.files ?? {} }, null, 2))}`;
   },
 
   async installUrl(id, guildId) {

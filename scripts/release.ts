@@ -32,7 +32,7 @@ v8Exec().close();
 
 const db = new pg.Pool({ connectionString: env.DATABASE_URL });
 await migrate(db);
-const version = await new Versions(db).create(values.bot, script, manifest);
+const version = await new Versions(db).create(values.bot, script, manifest, { sources: files });
 await db.end();
 console.log(`stored ${values.bot} v${version.version} (${script.length} bytes, ${manifest.commands?.length ?? 0} commands, ${manifest.schedules?.length ?? 0} schedules)`);
 

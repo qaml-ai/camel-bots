@@ -3,7 +3,8 @@ import { COMMANDS } from "./commands";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
 
-export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> }
+/** `files` is null for a version released before code was kept; `rolledBackFrom`, the version a rollback copied. */
+export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> | null; rolledBackFrom?: number }
 export interface MockBot {
   bot: Bot;
   kind: Kind;
@@ -115,7 +116,8 @@ function seedBot(id: string, name: string, emoji: string, description: string, k
   const features = KIND_FEATURES[kind];
   const versions: MockVersion[] = Array.from({ length: versionCount }, (_, index) => {
     const commands = features.slice(0, Math.min(index + 1, features.length));
-    return { version: index + 1, createdAt: now - (versionCount - index) * 26 * 60 * MIN, commands, files: sourceFor(name, commands) };
+    // The oldest of several versions predates kept code.
+    return { version: index + 1, createdAt: now - (versionCount - index) * 26 * 60 * MIN, commands, files: versionCount > 2 && index === 0 ? null : sourceFor(name, commands) };
   });
   const latest = versions.at(-1);
   const released = extra.releasedVersion ?? null;
@@ -124,7 +126,7 @@ function seedBot(id: string, name: string, emoji: string, description: string, k
     bot: { id, name, description, avatarEmoji: emoji, status: "draft", releasedVersion: null, bindings: [], updatedAt: now - 3 * 60 * MIN, draftChanged: false, lastActivityAt: activity.events[0]?.at ?? null, app: null, ...extra },
     kind,
     commands: latest?.commands ?? [],
-    files: latest?.files ?? sourceFor(name, []),
+    files: latest?.files ?? sourceFor(name, latest?.commands ?? []),
     versions,
     testData: {},
     turns: versions.map((version, index) => ({

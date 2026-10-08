@@ -59,8 +59,9 @@ Execution: each event runs in a fresh **v8-exec** process, vendored from qaml-ai
 host calls `bot[handler](event, ctx)` on the bundled module. Wall time per event is capped (default 30 s), because `ctx.ai`
 and `ctx.fetch` are async.
 
-Releases: a bot version is an immutable compiled script plus its manifest (`{ commands: [...], schedules: [...] }`, validated). A
-release points the bot at a version; a rollback points it at an earlier one. Tests run a version against synthetic events
+Releases: a bot version is an immutable compiled script plus its manifest (`{ commands: [...], schedules: [...] }`, validated),
+and the sources it was built from. A release points the bot at a version; a rollback releases a new version copied from an
+earlier one (history only grows), and resets the saved code and the builder's draft to its sources. Tests run a version against synthetic events
 with a scratch SQLite copy, never the live database.
 
 ### 2. Storage (`src/storage/`)

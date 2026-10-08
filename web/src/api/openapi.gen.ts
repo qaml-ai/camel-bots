@@ -334,7 +334,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/bots/{id}/rollback": {
+    "/api/bots/{id}/versions/{version}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A version's files, as released (404 source_not_recorded for versions released before sources were kept) */
+        get: operations["getApiBotsBy_idVersionsBy_versionFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/versions/{version}/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One file of a version (path may contain /) */
+        get: operations["getApiBotsBy_idVersionsBy_versionFilesBy_path"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/versions/{version}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A zip of a version's files, with camel-bots-version.json describing it */
+        get: operations["getApiBotsBy_idVersionsBy_versionDownload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/versions/{version}/rollback": {
         parameters: {
             query?: never;
             header?: never;
@@ -343,8 +394,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Release an earlier version */
-        post: operations["postApiBotsBy_idRollback"];
+        /** Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept) */
+        post: operations["postApiBotsBy_idVersionsBy_versionRollback"];
         delete?: never;
         options?: never;
         head?: never;
@@ -640,17 +691,24 @@ export interface components {
             version: number;
             /** @description ISO 8601 */
             createdAt: string;
+            /** @description Whether it is the version the bot runs now */
             released: boolean;
             manifest: {
                 commands: string[];
                 schedules: string[];
             };
+            /** @description Who released it; null when unknown (released before this was recorded) */
+            releasedBy: {
+                id: string;
+                name: string;
+            } | null;
+            /** @description Whether its source was recorded: its files can be read, downloaded and rolled back to */
+            hasSources: boolean;
+            /** @description The version a rollback copied into this one */
+            rolledBackFrom: number | null;
         };
         Release: {
             version?: number;
-        };
-        Rollback: {
-            version: number;
         };
         InstallLink: {
             url: string;
@@ -1608,20 +1666,114 @@ export interface operations {
             };
         };
     };
-    postApiBotsBy_idRollback: {
+    getApiBotsBy_idVersionsBy_versionFiles: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 id: string;
+                version: string;
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Rollback"];
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileEntry"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
         };
+    };
+    getApiBotsBy_idVersionsBy_versionFilesBy_path: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                version: string;
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileContent"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idVersionsBy_versionDownload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idVersionsBy_versionRollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {

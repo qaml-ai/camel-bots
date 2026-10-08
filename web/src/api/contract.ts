@@ -40,8 +40,14 @@ export interface Api {
   resetPreview(id: string): Promise<void>;
 
   versions(id: string): Promise<Version[]>;
+  /** A version's files, as released (404 source_not_recorded for versions released before code was kept). */
+  versionFiles(id: string, version: number): Promise<BotFile[]>;
+  versionFile(id: string, version: number, path: string): Promise<string>;
+  /** A zip of the version's files. */
+  versionDownloadUrl(id: string, version: number): string;
   /** Releases a version, or bundles the draft into a new one when none is given. */
   release(id: string, version?: number): Promise<Version>;
+  /** Releases a new version made from `version`'s code, which becomes the builder's code too. */
   rollback(id: string, version: number): Promise<Version>;
 
   installUrl(id: string, guildId: string): Promise<string>;

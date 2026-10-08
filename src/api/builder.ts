@@ -56,12 +56,12 @@ export function definitionKey(publicUrl: string): string {
 /**
  * The builder: a camelRun agent per bot. It works on the bot's draft with camelRun's own file tools, in the bot's draft
  * volume mounted at /bot (src/api/drafts.ts); its own workspace stays at /workspace, for scratch. Its other tools
- * (check, preview, save, logs) this app serves over HTTP at /builder/mcp, named in the builder definition (definitionKey);
- * they read the draft from the volume. `save` makes the draft the bot's code, which the web app shows and a release
+ * (check, preview, save, logs, versions, read_version_file) this app serves over HTTP at /builder/mcp, named in the
+ * builder definition (definitionKey); they read the draft from the volume. `save` makes the draft the bot's code, which the web app shows and a release
  * bundles. Every call carries the runtime's signed identity:
  * the agent's subject (the bot's owner) and its context (`{ bot }`), both set when the agent was made and out of the
- * model's reach. A call is answered only when that subject still owns that bot. The agent never releases: that is
- * the owner's click.
+ * model's reach. A call is answered only when that subject still owns that bot. The agent never releases or rolls
+ * back: those are the owner's clicks. It reads released versions, and restores old code by writing it into the draft.
  *
  * Browsers read the conversation with a short-lived browser token (`session`) and send through `chat`, the SDK's
  * agent handler at /api/bots/:id/builder, which checks the session and the bot's owner on every request.
@@ -260,6 +260,27 @@ export class Builder {
         execute: async (_args, context) => {
           const bot = await identityOf(context);
           return { events: (await bots.events(bot)).items.slice(0, 20), logs: (await bots.logs(bot, undefined, 50)).items };
+        },
+      }),
+      versions: tool({
+        description: "The bot's released versions, newest first: when, by whom, its commands and schedules, whether it is the one running, and its files (empty when its source was not recorded). Read one with read_version_file.",
+        input: schema.Object({}),
+        execute: async (_args, context) => {
+          const bot = await identityOf(context);
+          const { rows } = await db.query("select version, array_agg(path order by path collate \"C\") as files from bot_version_files where bot = $1 group by version", [bot]);
+          const files = new Map(rows.map(row => [row.version as number, row.files as string[]]));
+          return (await bots.listVersions(bot)).map(version => ({ ...version, files: files.get(version.version) ?? [] }));
+        },
+      }),
+      read_version_file: tool({
+        description: "One file of a released version, as it was released (read only). To bring old code back, write it into /bot and save.",
+        input: schema.Object({
+          version: schema.Integer({ description: "The version's number", minimum: 1 }),
+          path: schema.String({ description: "The file's path in the bot, like bot.ts or lib/dice.ts" }),
+        }),
+        execute: async (args, context) => {
+          const bot = await identityOf(context);
+          return bots.readVersionFile(bot, args.version, args.path.replace(/^\/bot\//, "").replace(/^\//, ""));
         },
       }),
     };

@@ -97,6 +97,29 @@ export class Drafts {
     }
   }
 
+  /**
+   * Make the draft exactly `files` (a rollback's sources, now the saved code): each written, every other file removed,
+   * and the saved code recorded as of the volume's change number after. A bot with no volume yet needs nothing: its
+   * volume is seeded from the saved code when it is made.
+   */
+  async restore(bot: string, files: Record<string, string>) {
+    const known = (await this.db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0]?.draft_volume;
+    if (!known) return;
+    const volume = this.runtime.volume(known);
+    const listed: string[] = [];
+    let after: string | undefined;
+    do {
+      const page = await volume.list(after ? { after } : {});
+      listed.push(...page.files.map(file => file.path.replace(/^\//, "")));
+      after = page.next;
+    } while (after);
+    await Promise.all([
+      ...Object.entries(files).map(([path, content]) => volume.write(path, content, { contentType: "text/plain" })),
+      ...listed.filter(path => !Object.hasOwn(files, path)).map(path => volume.remove(path).catch((error: { status?: number }) => { if (error.status !== 404) throw error; })),
+    ]);
+    await this.db.query("update app_bots set saved_seq = $2 where bot = $1", [bot, (await volume.info()).seq ?? 0]);
+  }
+
   /** Delete the bot's volume, when it has one. */
   async remove(bot: string) {
     const { rows } = await this.db.query("select draft_volume from app_bots where bot = $1", [bot]);

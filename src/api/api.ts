@@ -20,6 +20,11 @@ export interface ApiConfig {
 }
 
 const MANAGE_GUILD = 1n << 5n;
+/** A version number in a path. */
+const versionOf = (params: Params) => {
+  if (!/^[1-9]\d{0,8}$/.test(params.version)) throw notFound(`No version ${params.version}`);
+  return Number(params.version);
+};
 const INSTALL_MS = 30 * 60_000;
 const LIVE_POLL_MS = 1_000;
 const LIVE_MAX_MS = 10 * 60_000;
@@ -184,12 +189,20 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   route("GET", "/api/bots/:id/versions", async (_request, params, context) => json(await bots.listVersions((await owned(context, params)).bot)));
   route("POST", "/api/bots/:id/release", async (request, params, context) => {
-    const { bot } = await owned(context, params);
-    return ok(S.Version, await bots.release(bot, (await body(request, S.Release)).version));
+    const { session, bot } = await owned(context, params);
+    return ok(S.Version, await bots.release(bot, (await body(request, S.Release)).version, session.user.id));
   });
-  route("POST", "/api/bots/:id/rollback", async (request, params, context) => {
-    const { bot } = await owned(context, params);
-    return ok(S.Version, await bots.release(bot, (await body(request, S.Rollback)).version));
+  route("GET", "/api/bots/:id/versions/:version/files", async (_request, params, context) =>
+    json(await bots.versionFiles((await owned(context, params)).bot, versionOf(params))));
+  route("GET", "/api/bots/:id/versions/:version/files/*path", async (_request, params, context) =>
+    ok(S.FileContent, await bots.readVersionFile((await owned(context, params)).bot, versionOf(params), params.path)));
+  route("GET", "/api/bots/:id/versions/:version/download", async (_request, params, context) => {
+    const { filename, zip } = await bots.versionArchive((await owned(context, params)).bot, versionOf(params));
+    return new Response(new Uint8Array(zip), { headers: { "content-type": "application/zip", "content-disposition": `attachment; filename="${filename}"`, "cache-control": "no-store" } });
+  });
+  route("POST", "/api/bots/:id/versions/:version/rollback", async (_request, params, context) => {
+    const { session, bot } = await owned(context, params);
+    return ok(S.Version, await bots.rollback(bot, versionOf(params), session.user.id));
   });
 
   route("GET", "/api/bots/:id/install", async (request, params, context) => {
@@ -317,7 +330,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
   { method: "GET", path: "/api/bots/{id}/versions", summary: "Versions, newest first", response: S.Version.array() },
   { method: "POST", path: "/api/bots/{id}/release", summary: "Release a version, or a new one from the saved code: 422 draft_invalid, with its problems, unless it checks clean (types included)", body: S.Release, response: S.Version },
-  { method: "POST", path: "/api/bots/{id}/rollback", summary: "Release an earlier version", body: S.Rollback, response: S.Version },
+  { method: "GET", path: "/api/bots/{id}/versions/{version}/files", summary: "A version's files, as released (404 source_not_recorded for versions released before sources were kept)", response: S.FileEntry.array() },
+  { method: "GET", path: "/api/bots/{id}/versions/{version}/files/{path}", summary: "One file of a version (path may contain /)", response: S.FileContent },
+  { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },
+  { method: "POST", path: "/api/bots/{id}/versions/{version}/rollback", summary: "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept)", response: S.Version },
   { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the camel app to a server and comes back to /bots/:id?installed=1", query: { guildId: "Preselect this server" }, response: S.InstallLink },
   { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel", body: S.CreateBinding, response: S.Bot, status: 201 },
   { method: "DELETE", path: "/api/bots/{id}/bindings/{guildId}/{channelId}", summary: "Take the bot out of a channel", status: 204 },
