@@ -27,27 +27,37 @@ test("a bot's slow statement stalls neither the main thread nor a bot on another
     const running = slow.query(forever, []).then(() => assert.fail("the statement should time out"), (error: Error) => error);
     let done = false;
     void running.then(() => { done = true; });
-    const latencies: number[] = [];
+    // When each of the other bot's events finished, and how long it took.
+    const finished: number[] = [], latencies: number[] = [];
     while (!done) {
       const before = performance.now();
       await event(fast, () => fast.exec("insert into t (at) values (?)", [before]));
+      finished.push(performance.now());
       latencies.push(performance.now() - before);
     }
     const error = await running;
+    const ended = performance.now();
     slow.abortEvent();
-    const ran = performance.now() - started;
+    const ran = ended - started;
     assert.ok(error instanceof StatementTimeout, String(error));
     // The statement held its worker for its whole deadline (1 s by default)...
     assert.ok(ran >= 900, `the slow statement ran ${ran.toFixed(0)} ms`);
-    // ...while the other bot's events went on, and the main thread's timers stayed on time.
+    // ...while the other bot kept going. A stall (the two bots on one worker, or SQLite on the main thread) stops it for
+    // the whole statement: no event finishes until the statement ends. So the test asks for progress throughout, not
+    // for a bound on any one event: the longest stretch with no event finishing, from the statement's start to its end,
+    // is under half its run. One event's time is the wrong measure: it includes the commit to Postgres and three thread
+    // hops, and on a two-core CI runner (the slow statement spinning one, other test files running) a single event has
+    // taken 370 ms with nothing stalled.
+    const gaps = [...finished, ended].map((at, i, all) => at - (i === 0 ? started : all[i - 1]!));
+    const longest = Math.max(...gaps);
     latencies.sort((x, y) => x - y);
-    const median = latencies[Math.floor(latencies.length / 2)], worst = latencies.at(-1)!;
-    // Locally: ~2000 events, median ~0.5 ms, worst under 10 ms, timers under 2 ms late. A stall would cost the whole second;
-    // the bounds leave room for a busy CI runner (two cores, other test files running, the slow statement spinning one).
+    const median = latencies[Math.floor(latencies.length / 2)]!;
+    // Locally: ~500-2000 events, median ~1-3 ms, the longest stretch under 10 ms, timers under 2 ms late.
     assert.ok(latencies.length >= 20, `only ${latencies.length} events of the other bot ran meanwhile`);
+    assert.ok(longest < ran / 2, `the other bot finished no event for ${longest.toFixed(0)} ms of the statement's ${ran.toFixed(0)}`);
     assert.ok(median < 10, `the other bot's median event took ${median.toFixed(1)} ms`);
-    assert.ok(worst < 250, `the other bot's slowest event took ${worst.toFixed(1)} ms`);
-    assert.ok(lag < 100, `a main-thread timer ran ${lag.toFixed(1)} ms late`);
+    // The main thread, likewise: a stall there holds every timer for the whole statement.
+    assert.ok(lag < ran / 4, `a main-thread timer ran ${lag.toFixed(1)} ms late (the statement ran ${ran.toFixed(0)} ms)`);
   } finally { clearInterval(timer); }
 });
 
