@@ -1,0 +1,132 @@
+import { SendHorizontal, Slash } from "lucide-react";
+import { useId, useMemo, useState } from "react";
+import type { CommandSpec } from "@/api";
+import { applySuggestion, parseSlash, suggest, type Suggestion, withoutBotName } from "@/lib/slash";
+import { cn } from "@/lib/utils";
+
+/** The preview's message box: plain messages, or slash commands with Discord-style autocomplete. */
+export function SlashInput({ commands, channel, botName, disabled, onText, onCommand }: {
+  commands: CommandSpec[];
+  channel: string;
+  botName: string;
+  disabled?: boolean;
+  onText: (text: string) => void;
+  onCommand: (name: string, options: Record<string, string | number | boolean>) => void;
+}) {
+  const [value, setValue] = useState("");
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const list = useId();
+  const hint = useId();
+  const suggestions = useMemo(() => (dismissed ? [] : suggest(withoutBotName(value, botName), commands)), [value, commands, dismissed, botName]);
+  const open = suggestions.length > 0;
+  const current = Math.min(active, suggestions.length - 1);
+  // Enter completes a command name or a required option; with only optional options left, it sends.
+  const highlighted = open ? suggestions[current] : null;
+  const complete = highlighted?.kind === "command" && value.trim().slice(1).toLowerCase() === highlighted.command.name && !highlighted.command.options?.some((option) => option.required);
+  const enterPicks = open && !complete && suggestions.some((suggestion) => suggestion.kind === "command" || suggestion.option.required);
+
+  const change = (next: string) => {
+    setValue(next);
+    setActive(0);
+    setDismissed(false);
+    setProblem(null);
+  };
+  const pick = (suggestion: Suggestion) => change(applySuggestion(value, suggestion));
+  const submit = () => {
+    const text = value.trim();
+    if (!text || disabled) return;
+    if (text.startsWith("/")) {
+      const parsed = parseSlash(withoutBotName(text, botName), commands);
+      if (!parsed?.command) return setProblem(parsed?.name ? `${botName} doesn't have /${parsed.name}. Type / to see its commands.` : "Type a command name after /");
+      if (parsed.problems.length) return setProblem(parsed.problems.join(" · "));
+      onCommand(parsed.command.name, parsed.options);
+    } else {
+      onText(text);
+    }
+    change("");
+  };
+
+  return (
+    <div className="relative px-4 pb-4">
+      {open ? (
+        <ul id={list} role="listbox" aria-label={suggestions[0].kind === "command" ? "Commands" : "Options"} className="absolute inset-x-4 bottom-full mb-2 max-h-64 overflow-y-auto rounded-lg border bg-popover p-1.5 shadow-xl">
+          <li role="presentation" className="px-2 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+            {suggestions[0].kind === "command" ? `${botName}'s commands` : `/${suggestions[0].command.name} options`}
+          </li>
+          {suggestions.map((suggestion, index) => {
+            const key = suggestion.kind === "command" ? suggestion.command.name : suggestion.option.name;
+            return (
+              <li
+                key={key}
+                id={`${list}-${index}`}
+                role="option"
+                aria-selected={index === current}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  pick(suggestion);
+                }}
+                onMouseEnter={() => setActive(index)}
+                className={cn("flex cursor-pointer items-baseline gap-2 rounded-md px-2 py-1.5 text-sm", index === current && "bg-accent")}
+              >
+                <span className="font-medium">{suggestion.kind === "command" ? `/${key}` : `${key}:`}</span>
+                {suggestion.kind === "option" && suggestion.option.required ? <span className="text-xs text-brand">required</span> : null}
+                <span className="truncate text-muted-foreground">{suggestion.kind === "command" ? suggestion.command.description : suggestion.option.description}</span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (enterPicks) pick(suggestions[current]);
+          else submit();
+        }}
+        className="flex items-center gap-2 rounded-lg bg-dc-input px-3 focus-within:ring-2 focus-within:ring-ring"
+      >
+        <button type="button" aria-label="Show commands" onClick={() => change("/")} className="grid size-6 shrink-0 place-items-center rounded-full bg-dc-muted/25 text-dc-text hover:bg-dc-muted/40">
+          <Slash className="size-3.5" />
+        </button>
+        <input
+          role="combobox"
+          aria-label={`Message #${channel}`}
+          aria-expanded={open}
+          aria-controls={open ? list : undefined}
+          aria-activedescendant={open ? `${list}-${current}` : undefined}
+          aria-autocomplete="list"
+          aria-describedby={problem ? hint : undefined}
+          aria-invalid={!!problem}
+          autoComplete="off"
+          spellCheck={false}
+          disabled={disabled}
+          value={value}
+          onChange={(event) => change(event.target.value)}
+          onKeyDown={(event) => {
+            if (!open) return;
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              const step = event.key === "ArrowDown" ? 1 : -1;
+              setActive((current + step + suggestions.length) % suggestions.length);
+            } else if (event.key === "Tab") {
+              event.preventDefault();
+              pick(suggestions[current]);
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              setDismissed(true);
+            }
+          }}
+          placeholder={`Message #${channel} — type / for commands`}
+          className="h-11 min-w-0 flex-1 bg-transparent text-[15px] text-dc-text outline-none placeholder:text-dc-muted"
+        />
+        <button type="submit" aria-label="Send" disabled={!value.trim() || disabled} className="grid size-8 shrink-0 place-items-center rounded-md text-dc-muted hover:text-dc-text disabled:opacity-40">
+          <SendHorizontal className="size-4" />
+        </button>
+      </form>
+      <p id={hint} aria-live="polite" className={cn("mt-1.5 min-h-4 text-xs", problem ? "text-destructive" : "text-dc-muted")}>
+        {problem ?? (commands.length ? `Try ${commands.slice(0, 3).map((command) => `/${command.name}`).join(", ")} or mention @${botName}` : "")}
+      </p>
+    </div>
+  );
+}

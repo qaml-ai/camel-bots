@@ -1,0 +1,66 @@
+import type { Bot } from "@/api";
+import { useEvents } from "@/api/queries";
+import { BotAvatar } from "@/components/bot-avatar";
+import { StatusPill } from "@/components/status-pill";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ago } from "@/lib/time";
+import { SettingsPanel } from "../settings-panel";
+import { VersionsList } from "../versions-list";
+import { ActivityFeed } from "./activity-feed";
+import { BindingsPanel } from "./bindings-panel";
+import { LogsPanel } from "./logs-panel";
+import { useLive } from "./use-live";
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border bg-card px-4 py-3">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="mt-0.5 text-lg font-semibold tabular-nums">{value}</div>
+    </div>
+  );
+}
+
+export function Dashboard({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
+  useLive(bot.id);
+  const events = useEvents(bot.id).data?.items ?? [];
+  const day = events.filter((event) => event.at > Date.now() - 86_400_000);
+  const errors = day.filter((event) => !event.ok).length;
+  const median = day.length ? [...day].sort((a, b) => a.wallMs - b.wallMs)[Math.floor(day.length / 2)].wallMs : null;
+
+  return (
+    <main className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+        <div className="flex flex-wrap items-center gap-4">
+          <BotAvatar emoji={bot.avatarEmoji} size="lg" />
+          <div className="min-w-0 flex-1">
+            <h2 className="text-2xl font-semibold tracking-tight">{bot.name}</h2>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <StatusPill bot={bot} />
+              {bot.releasedVersion ? <span>Version {bot.releasedVersion}</span> : null}
+              {bot.lastActivityAt ? <span>· Last used {ago(bot.lastActivityAt)}</span> : null}
+            </div>
+          </div>
+        </div>
+        <div className="mt-6 grid grid-cols-3 gap-3">
+          <Stat label="Last 24 hours" value={`${day.length} ${day.length === 1 ? "use" : "uses"}`} />
+          <Stat label="Errors" value={String(errors)} />
+          <Stat label="Typical reply" value={median === null ? "—" : `${median} ms`} />
+        </div>
+        <Tabs defaultValue="activity" className="mt-8">
+          <TabsList className="w-full justify-start overflow-x-auto sm:w-auto">
+            <TabsTrigger value="activity">Activity</TabsTrigger>
+            <TabsTrigger value="logs">Logs</TabsTrigger>
+            <TabsTrigger value="versions">Versions</TabsTrigger>
+            <TabsTrigger value="channels">Channels</TabsTrigger>
+            <TabsTrigger value="settings">Settings</TabsTrigger>
+          </TabsList>
+          <TabsContent value="activity" className="mt-4"><ActivityFeed bot={bot} /></TabsContent>
+          <TabsContent value="logs" className="mt-4"><LogsPanel bot={bot} /></TabsContent>
+          <TabsContent value="versions" className="mt-4"><VersionsList bot={bot} /></TabsContent>
+          <TabsContent value="channels" className="mt-4"><BindingsPanel bot={bot} onAdd={onAdd} /></TabsContent>
+          <TabsContent value="settings" className="mt-4"><div className="rounded-xl border bg-card px-5"><SettingsPanel bot={bot} /></div></TabsContent>
+        </Tabs>
+      </div>
+    </main>
+  );
+}
