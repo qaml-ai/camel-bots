@@ -28,8 +28,10 @@ test("a live bot moves to its own Discord app, joins its server, gets a new prof
   await expect(row.getByText("Added")).toBeVisible({ timeout: 10_000 });
   await dialog.getByRole("button", { name: "Done" }).click();
 
-  // Its profile: edit and save; the preview follows the form.
-  const editor = page.getByRole("region", { name: "mochi's Discord app" });
+  // Its name now follows the app's (Nimbus): nimbus. Its profile: edit and save; the preview follows the form, and the
+  // bot takes the new name.
+  await expect(page.getByRole("region", { name: "nimbus's Discord app" })).toBeVisible();
+  const editor = page.getByRole("region", { name: /'s Discord app$/ });
   await expect(editor.getByText(/can't read messages in its channels/)).toBeVisible();
   await editor.getByRole("button", { name: "Turn it on" }).click();
   await expect(editor.getByText(/can't read messages in its channels/)).toBeHidden();
@@ -40,6 +42,7 @@ test("a live bot moves to its own Discord app, joins its server, gets a new prof
   await expect(preview.getByText("Rolling for initiative")).toBeVisible();
   await editor.getByRole("button", { name: "Save to Discord" }).click();
   await expect(page.getByText("Mochi Dice is updated on Discord")).toBeVisible();
+  await expect(page.getByRole("region", { name: "mochi-dice's Discord app" })).toBeVisible();
   await expect(editor.getByRole("button", { name: "Save to Discord" })).toBeDisabled();
   await editor.getByRole("button", { name: /Connection details/ }).click();
   await expect(editor.getByText("1300000000000000042").first()).toBeVisible();
@@ -47,6 +50,6 @@ test("a live bot moves to its own Discord app, joins its server, gets a new prof
   // Back to camel bots; the app stays connected and can be picked again.
   await editor.getByRole("button", { name: "Move back" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Move back" }).click();
-  await expect(page.getByText("mochi is back in camel bots")).toBeVisible();
+  await expect(page.getByText("mochi-dice is back in camel bots")).toBeVisible();
   await expect(page.getByRole("button", { name: "Use Mochi Dice" })).toBeVisible();
 });

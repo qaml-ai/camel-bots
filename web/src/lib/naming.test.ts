@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { nameFromApp, shortDescription, slugName, suggestIdentity, uniqueName } from "./naming";
+import { followAppName, nameFromApp, shortDescription, slugName, suggestIdentity, uniqueName } from "./naming";
 
 it("names a bot from what it does, as a valid command name", () => {
   const { name, emoji, alternatives } = suggestIdentity("Roll dice for our D&D group");
@@ -21,6 +21,11 @@ it("names a bot under its own app after the app, numbered when taken, as the ser
   expect(uniqueName("pebble", ["mochi"])).toBe("pebble");
   expect(uniqueName("pebble", ["pebble", "pebble-2"])).toBe("pebble-3");
   expect(uniqueName(`${"a".repeat(29)}-xy`, [`${"a".repeat(29)}-xy`])).toBe(`${"a".repeat(29)}-2`);
+  // When the app is renamed: kept when made from the name, a number only while the base is someone else's.
+  expect(followAppName("pebble", "Pebble", [])).toBe("pebble");
+  expect(followAppName("pebble-2", "Pebble", ["pebble"])).toBe("pebble-2");
+  expect(followAppName("pebble-2", "Pebble", ["mochi"])).toBe("pebble");
+  expect(followAppName("pebble-2", "Rocky", ["rocky"])).toBe("rocky-2");
 });
 
 it("keeps descriptions within 100 characters, at a word", () => {

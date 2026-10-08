@@ -2,9 +2,9 @@
  * The gateway connections of bring-your-own apps: one per ready app that serves a bot, on the node that runs the shared
  * app's shard 0 (so exactly one node holds them). Every `intervalMs` it reconciles with Postgres: it connects new apps,
  * disconnects ones that went away (no bot, not ready, deleted), reconnects one whose token or intents changed, and
- * updates presence in place. Each connection reconnects and resumes on its own (gateway.ts); a 4004 close (the token
- * was reset) marks that token generation `needs_token`; a 4014 (the Message Content intent is off in the portal)
- * re-reads the app's flags and connects without it.
+ * updates presence and the app's name (which its bot answers to besides its own) in place. Each connection reconnects
+ * and resumes on its own (gateway.ts); a 4004 close (the token was reset) marks that token generation `needs_token`; a
+ * 4014 (the Message Content intent is off in the portal) re-reads the app's flags and connects without it.
  *
  * Later these can be leased across gateway nodes like bots (an `app:<id>` actor in the ownership table): `reconcile`
  * would only take the apps this node holds.
@@ -40,6 +40,8 @@ interface Connection {
   generation: number;
   intents: number;
   activity: string | null;
+  /** The app's name on Discord, which its bot answers to too (kept up to date by `reconcile`). */
+  name: string;
   gateway: Gateway | null;
   /** Set when it closed for good: when it may be tried again. */
   retryAt: number | null;
@@ -100,6 +102,7 @@ export class AppGateways {
     for (const app of wanted.values()) {
       if (this.#stopped) return;
       const connection = this.#connections.get(app.applicationId);
+      if (connection) connection.name = app.name;
       if (!connection) await this.#connect(app);
       else if (!connection.gateway && connection.retryAt !== null && Date.now() >= connection.retryAt) {
         this.#connections.delete(app.applicationId);
@@ -112,7 +115,7 @@ export class AppGateways {
   }
 
   async #connect(app: AppRecord): Promise<void> {
-    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), activity: app.activity, gateway: null, retryAt: null };
+    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), activity: app.activity, name: app.name, gateway: null, retryAt: null };
     this.#connections.set(app.applicationId, connection);
     const failed = () => {
       connection.gateway?.stop();
@@ -138,7 +141,7 @@ export class AppGateways {
         void (async () => {
           const bot = await this.#options.directory.appBot(app.applicationId);
           if (!bot) return;
-          const events = await routeAppMessage(this.#options.directory, bot, client.botUserId, data as RawMessage, this.#options.threads, client.rest);
+          const events = await routeAppMessage(this.#options.directory, bot, client.botUserId, data as RawMessage, this.#options.threads, client.rest, connection.name);
           if (!events.length) return;
           if (this.#options.claim && !(await this.#options.claim(`app:${app.applicationId}:MESSAGE_CREATE:${(data as RawMessage).id}`))) return;
           for (const event of events) {

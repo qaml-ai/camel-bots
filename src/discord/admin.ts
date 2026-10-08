@@ -31,12 +31,15 @@ async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotMa
   await syncAppCommands(client.rest, profile.app, profile, manifest);
 }
 
-/** Create a bot or change its name, description or prefix (a rename renames its command in every guild). */
+/**
+ * Create a bot or change its name, description or prefix (a rename renames its command in every guild). Under its own
+ * app (`profile.app`) there is nothing to register: its commands are the app's own, which carry neither.
+ */
 export async function saveBotProfile(admin: DiscordAdmin, profile: BotProfile): Promise<SyncResult[]> {
   const manifest = await admin.directory.manifest(profile.id);
   if (manifest) botCommand(profile, manifest);
   await admin.directory.upsertBot(profile);
-  return admin.registrar.registerBot(profile.id);
+  return profile.app ? [] : admin.registrar.registerBot(profile.id);
 }
 
 /** A release or a rollback: point the bot at a version's manifest (null: no release) and re-register its commands. */

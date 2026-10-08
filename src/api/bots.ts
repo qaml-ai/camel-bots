@@ -214,15 +214,20 @@ export class Bots {
    */
   async move(user: string, bot: string, app: string | null) {
     await this.owned(user, bot);
-    let record: AppRecord | undefined;
     if (app) {
-      record = await this.apps().owned(user, app).catch(error => { throw this.conflict(error); });
+      const record = await this.apps().owned(user, app).catch(error => { throw this.conflict(error); });
       if (record.bot && record.bot !== bot) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
     }
     try { await moveBot(this.deps.admin, bot, app); }
-    catch (error) { throw this.refused(error); }
+    catch (error) {
+      // Back on the camel app its name (its app's) or prefix clashes in one of its servers: say how to get past it.
+      if (!app && error instanceof BindingConflict) {
+        throw new ApiError(409, "conflict", `It can't go back to the camel app: ${error.message}. Rename its Discord app first (its name follows the app's), or take it out of that server, then move it back.`);
+      }
+      throw this.refused(error);
+    }
     // Renamed once it is under the app, where no guild's other bots constrain its name.
-    if (record) await this.nameAfterApp(user, bot, record.name, { keep: false });
+    if (app) await this.nameAfterApp(user, bot, app, { keep: false });
     await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
     return this.get(user, bot);
   }
@@ -245,14 +250,18 @@ export class Bots {
   }
 
   /**
-   * Name a bot under its own app after the app (`nameFromApp`, numbered when another of the owner's bots has that
-   * name). With `keep`, a name already made from it (`base` or `base-2`, …) stays. Returns its old name when it changed.
+   * Name a bot under its own app after the app's name as it is now (`nameFromApp`, numbered when another of the owner's
+   * bots has that name). With `keep`, a name already made from it stays: the base itself, or `base-2`, … while another
+   * of the owner's bots still has the base (once that one is free, the bot takes it). Nothing changes unless the bot is
+   * still under that app: a move may have come in between. Returns its old name when it changed.
    */
-  private async nameAfterApp(user: string, bot: string, appName: string, { keep }: { keep: boolean }): Promise<string | null> {
-    const base = nameFromApp(appName);
-    const current = (await this.deps.admin.directory.bot(bot))!;
-    if (keep && isNameFrom(current.name, base)) return null;
-    const name = uniqueName(base, await this.otherNames(user, bot));
+  private async nameAfterApp(user: string, bot: string, app: string, { keep }: { keep: boolean }): Promise<string | null> {
+    const [current, record] = await Promise.all([this.deps.admin.directory.bot(bot), this.apps().get(user, app)]);
+    if (!current || current.app !== app || !record) return null;
+    const base = nameFromApp(record.name);
+    const others = await this.otherNames(user, bot);
+    if (keep && (current.name === base || (isNameFrom(current.name, base) && others.includes(base)))) return null;
+    const name = uniqueName(base, others);
     if (name === current.name) return null;
     try { await saveBotProfile(this.deps.admin, { ...current, name }); }
     catch (error) { throw this.conflict(error); }
@@ -268,7 +277,7 @@ export class Bots {
 
   /** After its name may have changed on Discord: the bot the app runs, if any, follows it. */
   private async appNamed(user: string, record: AppRecord): Promise<AppRecord> {
-    if (record.bot) await this.nameAfterApp(user, record.bot, record.name, { keep: true });
+    if (record.bot) await this.nameAfterApp(user, record.bot, record.applicationId, { keep: true });
     return record;
   }
 
@@ -288,7 +297,18 @@ export class Bots {
 
   /** Change what Discord shows for the app: its name, avatar, banner, description or custom status. */
   async updateApp(user: string, app: string, input: AppProfileInput) {
-    return this.appNamed(user, await this.apps().updateProfile(user, app, input));
+    const apps = this.apps();
+    let record: AppRecord;
+    try { record = await apps.updateProfile(user, app, input); }
+    catch (error) {
+      // A later part (its description) can fail after Discord took the new name: the bot follows the name all the same.
+      if (input.name !== undefined) {
+        await apps.get(user, app).then(now => now && this.appNamed(user, now))
+          .catch(rename => console.error(JSON.stringify({ type: "bot_rename_failed", app, error: (rename as Error).message })));
+      }
+      throw error;
+    }
+    return this.appNamed(user, record);
   }
 
   /** Read the app's profile and intents from Discord again. */

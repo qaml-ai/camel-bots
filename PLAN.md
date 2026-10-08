@@ -151,9 +151,11 @@ A bot has one name, its handle, unique among its owner's bots (`src/api/names.ts
 duplicates stay). On the shared app the owner picks it (409 `name_taken` when another of their bots has it). Under its
 own app it is made from the app's name ("Dicey Bot" is `dicey-bot`, numbered `dicey-bot-2` when taken) and follows it:
 when the app's name changes (an edit, a refresh, a new token), the bot is renamed unless its name is already made from
-the new one; renaming the bot itself is refused (409 `name_from_app`). Back on the shared app it keeps its name. A bot
-can be created under its own app (`POST /api/bots` with `appId` instead of `name`): named after the app, it is under
-the app from the start and never on the shared app.
+the new one (the base, or `base-2`, … while another of the owner's bots has the base); renaming the bot itself is
+refused (409 `name_from_app`). People address it by its handle or by the app's name as Discord shows it ("Dicey Bot,
+roll"). Back on the shared app it keeps its name (when that clashes in one of its servers, rename the app first, or take
+the bot out of that server). A bot can be created under its own app (`POST /api/bots` with `appId` instead of `name`):
+named after the app, it is under the app from the start and never on the shared app.
 
 Gateway shards are assigned to nodes statically for now (`DISCORD_SHARDS`). In milestone 4 they become leased like bots:
 the same ownership table with actor `shard:<n>`, so a dead node's shards move to a live one.

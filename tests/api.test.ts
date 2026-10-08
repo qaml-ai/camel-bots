@@ -657,7 +657,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
 const code = (answer: { status: number; body: any }) => [answer.status, answer.body?.error?.code];
 
 test("bot names: unique among an owner's bots; under its own app a bot takes the app's name and follows it", { timeout: 60_000 }, async t => {
-  const { apps, call, create, ana, bo } = await appsNode(t);
+  const { apps, discord, call, create, ana, bo } = await appsNode(t);
   const named = async (cookie: string, bot: string) => (await call(cookie, "GET", `/api/bots/${bot}`)).body.name;
   const bind = async (cookie: string, bot: string) => assert.equal((await call(cookie, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
 
@@ -686,7 +686,7 @@ test("bot names: unique among an owner's bots; under its own app a bot takes the
   assert.deepEqual([movedDice.body.name, movedDice.body.app.name, movedDice.body.bindings.length], ["dicey-bot", "Dicey Bot", 1]);
   const pebble = await create(ana, "pebble");
   const pebbleApp = apps.add({ username: "Pebble" });
-  await call(ana, "POST", "/api/apps", { token: pebbleApp.token });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: pebbleApp.token })).status, 200);
   assert.equal((await call(ana, "PUT", `/api/bots/${mochi}/app`, { appId: pebbleApp.id })).body.name, "pebble-2");
   // Its name is the app's: renamed only by renaming the app; other changes go through.
   assert.deepEqual(code(await call(ana, "PATCH", `/api/bots/${mochi}`, { name: "rocky" })), [409, "name_from_app"]);
@@ -698,6 +698,10 @@ test("bot names: unique among an owner's bots; under its own app a bot takes the
   // its name is already made from the new one.
   assert.equal((await call(ana, "PATCH", `/api/apps/${pebbleApp.id}`, { name: "Pebble", description: "A pebble" })).status, 200);
   assert.equal(await named(ana, mochi), "pebble-2");
+  // A number stays only while another of the owner's bots has the base: once that one is free, the bot takes it.
+  assert.equal((await call(ana, "PATCH", `/api/bots/${pebble}`, { name: "pebbles" })).status, 200);
+  assert.equal((await call(ana, "POST", `/api/apps/${pebbleApp.id}/refresh`)).status, 200);
+  assert.equal(await named(ana, mochi), "pebble");
   assert.equal((await call(ana, "PATCH", `/api/apps/${pebbleApp.id}`, { name: "Rocky" })).status, 200);
   assert.equal(await named(ana, mochi), "rocky");
   pebbleApp.username = "Rocky Road";
@@ -710,14 +714,32 @@ test("bot names: unique among an owner's bots; under its own app a bot takes the
   assert.equal((await call(ana, "POST", "/api/apps", { token: pebbleApp.token })).status, 200);
   assert.equal(await named(ana, mochi), "stone-cold");
   assert.deepEqual(code(await call(ana, "POST", "/api/bots", { name: "stone-cold", description: "x" })), [409, "name_taken"]);
+  // A later part of a profile edit failing (its description) doesn't keep the bot from following the name Discord took.
+  const working = discord.handler;
+  discord.handler = async req => req.method === "PATCH" && req.path === "/applications/@me" ? { status: 400, body: { message: "Nope", code: 0 } } : working(req);
+  assert.deepEqual(code(await call(ana, "PATCH", `/api/apps/${pebbleApp.id}`, { name: "Stone", description: "Rocks" })), [400, "discord"]);
+  discord.handler = working;
+  assert.equal(await named(ana, mochi), "stone");
   // An app that runs no bot renames nothing.
   const spare = apps.add({ username: "Spare" });
-  await call(ana, "POST", "/api/apps", { token: spare.token });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: spare.token })).status, 200);
   assert.equal((await call(ana, "PATCH", `/api/apps/${spare.id}`, { name: "Pebble" })).status, 200);
-  assert.equal(await named(ana, pebble), "pebble");
+  assert.equal(await named(ana, pebble), "pebbles");
+  // Straight from one own app to another: it takes the new app's name, and the old app is free.
+  const switched = await call(ana, "PUT", `/api/bots/${mochi}/app`, { appId: spare.id });
+  assert.deepEqual([switched.status, switched.body.name, switched.body.app?.id], [200, "pebble", spare.id]);
+  assert.deepEqual([(await call(ana, "GET", `/api/apps/${pebbleApp.id}`)).body.botId, (await call(ana, "GET", `/api/apps/${spare.id}`)).body.botId], [null, mochi]);
+  // Renaming a bot under its own app leaves the camel app's commands in its servers alone.
+  const before = discord.requests.length;
+  assert.equal((await call(ana, "PATCH", `/api/apps/${diceyApp.id}`, { name: "Dicey" })).status, 200);
+  assert.equal(await named(ana, dice), "dicey");
+  assert.deepEqual(discord.requests.slice(before).filter(request => request.path.startsWith(`/applications/${APP}/`)), []);
+  assert.equal((await call(ana, "PATCH", `/api/apps/${diceyApp.id}`, { name: "Dicey Bot" })).status, 200);
 
-  // Back on Camel's app a bot keeps its name, unless that collides in one of its servers.
-  assert.deepEqual(code(await call(ana, "PUT", `/api/bots/${dice}/app`, { appId: null })), [409, "conflict"]);
+  // Back on Camel's app a bot keeps its name, unless that collides in one of its servers (which says what to do).
+  const clash = await call(ana, "PUT", `/api/bots/${dice}/app`, { appId: null });
+  assert.deepEqual(code(clash), [409, "conflict"]);
+  assert.match(clash.body.error.message, /already called "dicey-bot".*Rename its Discord app first.*or take it out of that server/);
   assert.equal((await call(ana, "GET", `/api/bots/${dice}`)).body.app.id, diceyApp.id);
   assert.equal((await call(bo, "PATCH", `/api/bots/${bosDicey}`, { name: "dice-2" })).status, 200);
   const back = await call(ana, "PUT", `/api/bots/${dice}/app`, { appId: null });

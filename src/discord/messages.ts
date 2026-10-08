@@ -17,11 +17,14 @@ import type { ThreadMap } from "./threads.ts";
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Whether a message starts with the bot's prefix or name (after any leading @mentions). */
-export function addresses(bot: BotProfile, content: string): boolean {
+/**
+ * Whether a message starts with the bot's prefix or name (after any leading @mentions). A bot under its own app also
+ * answers to the app's name on Discord as people type it (`appName`: "Dicey Bot, roll"), whatever its case.
+ */
+export function addresses(bot: BotProfile, content: string, appName?: string): boolean {
   const text = content.replace(/^\s*(<@!?\d+>\s*)*/, "");
   if (bot.prefix && text.toLowerCase().startsWith(bot.prefix.toLowerCase())) return true;
-  return new RegExp(`^${escape(bot.name)}($|[^a-z0-9_-])`, "i").test(text);
+  return [bot.name, ...(appName?.trim() ? [appName.trim()] : [])].some(name => new RegExp(`^${escape(name)}($|[^a-z0-9_-])`, "iu").test(text));
 }
 
 export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap): Promise<MessageEvent[]> {
@@ -65,7 +68,8 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
 /**
  * MESSAGE_CREATE on a bring-your-own app's gateway → its one bot's event. The app has its own Discord user, so the bot
  * sees every message in its bound channels (and their threads), messages that @mention it, reply to it or address it
- * by name or prefix, and every DM to it. `rest` is the app's, for looking a thread's parent up.
+ * by name (its own, or `appName`, the app's on Discord) or prefix, and every DM to it. `rest` is the app's, for looking
+ * a thread's parent up.
  */
 export async function routeAppMessage(
   directory: BotDirectory,
@@ -74,6 +78,7 @@ export async function routeAppMessage(
   message: RawMessage,
   threads?: ThreadMap,
   rest?: DiscordRest,
+  appName?: string,
 ): Promise<MessageEvent[]> {
   if (message.author.bot || message.webhook_id) return [];
   const replyTo = message.message_reference?.message_id;
@@ -90,7 +95,7 @@ export async function routeAppMessage(
   const mentioned =
     (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
   const replied = message.referenced_message?.author?.id === appUserId;
-  const addressed = mentioned || replied || addresses(bot, message.content);
+  const addressed = mentioned || replied || addresses(bot, message.content, appName);
   if (addressed) return [event(true)];
   const channels = await directory.channels(bot.id, message.guild_id);
   if (!channels.length) return [];

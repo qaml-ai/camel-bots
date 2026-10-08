@@ -54,6 +54,10 @@ test("an app's messages: its bound channels and their threads, mentions, replies
   assert.deepEqual(await seen({ channel_id: CHANNEL, webhook_id: "1" }), [], "never webhooks");
   const threads = { parentOf: async (channel: string) => channel === THREAD ? CHANNEL : null };
   assert.deepEqual(await seen({ channel_id: THREAD }, threads), [false], "a thread of a bound channel");
+  // It answers to its app's name on Discord too, as people type it, in any case; its own name still works.
+  const called = async (content: string) => (await routeAppMessage(directory, bot, appUser, message({ content }) as any, undefined, undefined, "Dicey Bot")).map(e => e.message.mentionsBot);
+  for (const content of ["Dicey Bot, roll", "dicey bot roll", "DICEY BOT", "<@300000000000000009> Dicey Bot: roll", "mochi, roll", "m!roll"]) assert.deepEqual(await called(content), [true], content);
+  for (const content of ["Dicey Botany", "Dicey, roll", "roll for Dicey Bot", "Dicey_Bot roll"]) assert.deepEqual(await called(content), [], content);
   const event = (await route({ channel_id: CHANNEL }))[0]!;
   assert.deepEqual({ ...event, at: 0, message: { ...event.message, id: "" } }, {
     kind: "message", bot: "mochi", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: 0, message: { id: "", content: "hello", mentionsBot: false },
@@ -99,6 +103,13 @@ test("one connection per ready app serving a bot, following its token, intents, 
   gateway.dispatch(conn, gateway.sessionOf(conn)!, "MESSAGE_CREATE", { id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: USER, content: "hi" });
   await until(() => events.length === 1);
   assert.equal(events[0]!.bot, "mochi");
+  // Addressed by its app's name on Discord, kept up to date as the app is renamed (no reconnect for that).
+  await pg!.db.query("update discord_apps set name = 'Dicey Bot' where application_id = $1", [one.id]);
+  await gateways.reconcile();
+  gateway.dispatch(conn, gateway.sessionOf(conn)!, "MESSAGE_CREATE", { id: snowflake(), channel_id: OTHER, guild_id: GUILD, author: USER, content: "dicey bot, roll" });
+  await until(() => events.length === 2);
+  assert.deepEqual([events[1]!.bot, events[1]!.message.mentionsBot], ["mochi", true]);
+  assert.equal(identified(one.token).length, 1);
 
   // A new custom status is sent in place.
   await pg!.db.query("update discord_apps set activity = 'Napping' where application_id = $1", [one.id]);

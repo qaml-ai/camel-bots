@@ -123,7 +123,7 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   const listed: unknown[] = Array.isArray(result.handlers) ? result.handlers : [];
   const handlers = HANDLERS.filter(name => listed.includes(name));
   if (!handlers.length) {
-    const others = (Array.isArray(result.others) ? result.others : []).filter((name): name is string => typeof name === "string").map(name => `\`${name.slice(0, 40)}\``);
+    const others = (Array.isArray(result.others) ? result.others : []).filter((name): name is string => typeof name === "string").slice(0, 10).map(name => `\`${name.slice(0, 40)}\``);
     const found = others.length ? ` (it has ${others.join(", ")}, which ${others.length === 1 ? "is not a handler" : "are not handlers"})` : "";
     throw problem("No handlers", `The bot's default export has no handlers: export default { async message(event, ctx) {} }, and command, interaction or schedule${found}`);
   }
