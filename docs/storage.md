@@ -15,10 +15,14 @@ tables `migrations/002_storage.sql`.
 - **Snapshots.** Compaction uploads a gzipped `VACUUM INTO` copy to `snapshots/<bot>/<seq>-<epoch>.sqlite.gz`, then, in
   one short fenced transaction, records it in `bot_snapshots` and deletes the log records it covers. It runs after
   1000 records or 32 MB of them, and when a bot is released. The snapshot it supersedes stays for the collector.
+- **Destroy.** `BotStore.destroy(bot)` (through `Dispatcher.destroy`, which forwards it to the bot's owner) deletes a
+  bot's storage for good: its local file, then its log, snapshot record and ownership row in one transaction under its
+  claim, then its snapshot objects. It takes the bot when no live node holds it, and it is idempotent. The API destroys
+  a preview's old generation on reset, and a bot's live and preview stores when the bot is deleted.
 - **Snapshot GC** (`snapshot-gc.ts`). Every hour, the node holding the `gc:snapshots` lease (an ownership row like a
   bot's) deletes snapshot objects `bot_snapshots` does not name: superseded ones, and uploads of owners fenced before
-  recording them. It deletes only objects older than 24 h, keeps each bot's newest two (by log position, then epoch)
-  and never the referenced one, and logs a `snapshot_gc` metric line per run.
+  recording them. It deletes only objects older than 24 h, keeps each existing bot's newest two (by log position, then
+  epoch; a destroyed bot, with no `bot_owners` row, keeps none) and never the referenced one, and logs a `snapshot_gc` metric line per run.
 - **Restore.** Each acquire rebuilds the file from the latest snapshot (checked against its sha256) and the records
   after it (gap-free, each continuing a sha256 hash chain), in a temporary file swapped in at the end.
 - **SQLite runs off the main thread.** Each bot's local database lives on one of the node's SQLite worker threads
@@ -33,7 +37,8 @@ tables `migrations/002_storage.sql`.
 
 Known gaps:
 
-- A deleted bot's last two snapshots stay (the collector keeps every bot's newest two); bot deletion should remove them.
+- An event or preview already in flight when its bot is destroyed may open the store again afterwards, leaving a
+  fresh, nearly empty store behind; nothing deletes it until the bot is destroyed again.
 - Bots pinned to the same shared worker share it: one's statement running to its 1 s deadline delays the others' SQL
   there for that long. A bot that does so 3 times in 10 minutes moves, at its next event, to a worker of its own
   (restored there from the log), logging a `bot_isolated` metric line; there are at most 2 such workers, and with none

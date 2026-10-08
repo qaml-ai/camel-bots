@@ -97,6 +97,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   };
 
   const { pool } = await testDatabase();
+  const db = pool();
   const publicUrl = "https://bots.example";
   node = await createNode({
     node: "api-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
@@ -241,8 +242,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(await live(), "count 1");
   assert.equal((await preview()).actions[0].message.content, "count 3");
   assert.equal(await live(), "count 2");
-  // A reset starts the preview database afresh, and leaves the live one alone.
+  // A reset starts the preview database afresh, and leaves the live one alone; the old generation's storage is deleted.
+  const stores = async () => (await db.query("select bot from bot_owners where bot like $1 order by bot", [`${bot.id}%`])).rows.map(row => row.bot);
+  assert.deepEqual(await stores(), [bot.id, `${bot.id}--preview-1`]);
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/preview`)).status, 204);
+  assert.deepEqual(await stores(), [bot.id]);
+  assert.equal((await db.query("select count(*)::int as n from bot_log where bot = $1", [`${bot.id}--preview-1`])).rows[0].n, 0);
   assert.equal((await preview()).actions[0].message.content, "count 1");
   assert.equal(await live(), "count 3");
   const exported = (await call(ana, "GET", `/api/bots/${bot.id}/export`)).body as Uint8Array;
@@ -339,6 +344,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual(paused, { ran: false, reason: "the bot is paused" });
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}`)).status, 204);
   assert.deepEqual((await call(ana, "GET", "/api/bots")).body, []);
+  // Its live and preview databases went with it.
+  assert.deepEqual(await stores(), []);
+  assert.equal((await db.query("select count(*)::int as n from bot_log where bot like $1", [`${bot.id}%`])).rows[0].n, 0);
   assert.equal((await call(ana, "POST", "/auth/logout")).status, 204);
   assert.equal((await call(ana, "GET", "/api/me")).status, 401);
 });

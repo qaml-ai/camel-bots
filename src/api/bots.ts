@@ -123,11 +123,14 @@ export class Bots {
     return this.get(user, bot);
   }
 
-  /** Delete a bot: its commands leave every guild, and its versions, schedules and files go. */
+  /** Delete a bot: its commands leave every guild, and its versions, schedules, files and databases go. */
   async remove(user: string, bot: string) {
-    await this.owned(user, bot);
+    const { previewGeneration } = await this.owned(user, bot);
     await this.deps.onDelete?.(bot).catch(error => console.error(JSON.stringify({ type: "builder_delete_failed", bot, error: (error as Error).message })));
     await removeBot(this.deps.admin, bot);
+    // Its live and preview databases, before its row: a failure leaves the bot to delete again (destroy is idempotent).
+    await this.deps.dispatcher.destroy(bot);
+    await this.deps.dispatcher.destroy(previewStore(bot, previewGeneration));
     await this.deps.db.query("delete from bot_schedules where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);
@@ -217,7 +220,9 @@ export class Bots {
   /** A fresh preview database: later previews start from an empty one. */
   async resetPreview(user: string, bot: string) {
     await this.owned(user, bot);
-    await this.deps.db.query("update app_bots set preview_generation = preview_generation + 1 where bot = $1", [bot]);
+    const { rows: [{ previous }] } = await this.deps.db.query("update app_bots set preview_generation = preview_generation + 1 where bot = $1 returning preview_generation - 1 as previous", [bot]);
+    // The old generation is never opened again: delete its storage. Failing that, the reset still holds.
+    await this.deps.dispatcher.destroy(previewStore(bot, previous)).catch(error => console.error(JSON.stringify({ type: "preview_destroy_failed", bot, generation: previous, error: (error as Error).message })));
   }
 
   // Versions.

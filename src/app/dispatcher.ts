@@ -91,6 +91,11 @@ export class Dispatcher {
     return this.onOwner(request.store, hops, () => this.previewHere(request), "/internal/preview", request, response => response.json() as Promise<PreviewResult>);
   }
 
+  /** Delete a store's storage for good (BotStore.destroy), on its owner: a live bot's, or a preview generation's. */
+  destroy(id: string, hops = 0): Promise<void> {
+    return this.onOwner(id, hops, () => this.options.store.destroy(id), "/internal/destroy", { id }, async () => undefined);
+  }
+
   /** A consistent copy of a bot's live database, read on its owner. */
   exportDatabase(bot: string, hops = 0): Promise<ArrayBuffer> {
     return this.onOwner(bot, hops, async () => {
