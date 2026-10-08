@@ -1,4 +1,4 @@
-/** Serve a fetch-style handler (`Request → Response`) from node:http. */
+/** Serve a fetch-style handler (`Request → Response`) from node:http, streaming the response body. */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 
@@ -19,14 +19,24 @@ export function nodeListener(handler: (request: Request) => Promise<Response>, {
       const headers = new Headers();
       for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v);
       const method = req.method ?? "GET";
+      // Aborted when the client goes away, so a stream (server-sent events) stops.
+      const closed = new AbortController();
+      res.on("close", () => closed.abort());
       const request = new Request(`http://${req.headers.host ?? "localhost"}${req.url ?? "/"}`, {
         method,
         headers,
         body: method === "GET" || method === "HEAD" ? undefined : Buffer.concat(chunks),
+        signal: closed.signal,
       });
       const response = await handler(request);
       res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(Buffer.from(await response.arrayBuffer()));
+      if (!response.body) return void res.end();
+      // Written as it comes: a stream's parts reach the client at once.
+      for await (const chunk of response.body) {
+        if (res.destroyed) break;
+        res.write(chunk);
+      }
+      res.end();
     } catch (error) {
       console.error("http handler:", error);
       if (!res.headersSent) res.writeHead(500);

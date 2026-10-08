@@ -1,0 +1,283 @@
+import type { z } from "zod";
+import { completeInstall, installUrl, readInstallRedirect, type PgBotDirectory } from "../discord/index.ts";
+import type { Auth, Session } from "./auth.ts";
+import type { Bots } from "./bots.ts";
+import type { Builder } from "./builder.ts";
+import { ApiError, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
+import * as S from "./schemas.ts";
+
+export interface ApiConfig {
+  auth: Auth;
+  bots: Bots;
+  /** Absent when camelRun is not configured: the builder's routes answer 503. */
+  builder?: Builder;
+  directory: PgBotDirectory;
+  publicUrl: string;
+  discord: { clientId: string; clientSecret: string; apiBase?: string };
+}
+
+const MANAGE_GUILD = 1n << 5n;
+const INSTALL_MS = 30 * 60_000;
+const LIVE_POLL_MS = 1_000;
+const LIVE_MAX_MS = 10 * 60_000;
+
+type Context = { session: Session | null };
+type Handler = (request: Request, params: Params, context: Context) => Promise<Response>;
+
+/**
+ * The web app's server side (PLAN.md section 4): sign-in, the user's guilds, their bots and everything about them, and
+ * the builder. JSON under /api, errors as `{ error: { code, message } }`; openapi.json describes it (scripts/openapi.ts).
+ * Every /api/bots/:id route answers only the bot's owner (anyone else gets a 404). Mutations need an
+ * `X-Requested-With` header, and an `Origin`, when sent, of the app's own (CSRF).
+ */
+export function createApi(config: ApiConfig): (request: Request) => Promise<Response | null> {
+  const { auth, bots, directory } = config;
+  const origin = new URL(config.publicUrl).origin;
+  const installRedirect = new URL("/auth/install/callback", config.publicUrl).toString();
+
+  const signedIn = (context: Context): Session => {
+    if (!context.session) throw new ApiError(401, "unauthenticated", "Sign in first");
+    return context.session;
+  };
+  const owned = async (context: Context, params: Params) => {
+    const session = signedIn(context);
+    await bots.owned(session.user.id, params.id);
+    return { session, bot: params.id };
+  };
+  const builder = () => {
+    if (!config.builder) throw new ApiError(503, "builder_unavailable", "The builder is not configured on this server");
+    return config.builder;
+  };
+
+  /** The guilds the user manages (Manage Server, or owner), as Discord says now. */
+  const managed = async (session: Session) => {
+    const guilds = await auth.discord<Array<{ id: string; name: string; icon: string | null; owner?: boolean; permissions?: string }>>(await auth.accessToken(session), "/users/@me/guilds");
+    return guilds.filter(guild => guild.owner || (BigInt(guild.permissions ?? "0") & MANAGE_GUILD) === MANAGE_GUILD);
+  };
+  const managedGuild = async (session: Session, guild: string) => {
+    if (!(await managed(session)).some(entry => entry.id === guild)) throw new ApiError(403, "not_a_manager", "You need Manage Server in that server");
+  };
+
+  const ok = (schema: z.ZodType, value: unknown, status = 200) => json(schema.parse(value), status);
+
+  const routes: Route<Context>[] = [];
+  const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
+
+  // Sign-in.
+  route("GET", "/auth/discord", async () => new Response(null, { status: 302, headers: { location: await auth.start() } }));
+  route("GET", "/auth/discord/callback", async request => {
+    try {
+      const { cookie } = await auth.finish(new URL(request.url));
+      return new Response(null, { status: 302, headers: { location: "/", "set-cookie": cookie } });
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : "signin_failed";
+      if (!(error instanceof ApiError)) console.error(JSON.stringify({ type: "signin_failed", error: (error as Error).message }));
+      return new Response(null, { status: 302, headers: { location: `/?signinError=${encodeURIComponent(code)}` } });
+    }
+  });
+  route("POST", "/auth/logout", async request => new Response(null, { status: 204, headers: { "set-cookie": await auth.logout(request) } }));
+  route("GET", "/auth/install/callback", async (request, _params, context) => {
+    const url = new URL(request.url);
+    const state = url.searchParams.get("state") ?? "";
+    const sealed = auth.unseal(state);
+    let claim: { b: string; u: string; e: number } | null = null;
+    try { claim = sealed ? JSON.parse(Buffer.from(sealed, "base64url").toString("utf8")) : null; } catch {}
+    if (!claim || claim.e < Date.now() || claim.u !== context.session?.user.id) {
+      return new Response(null, { status: 302, headers: { location: `/?installError=${encodeURIComponent("This install link expired. Start again.")}` } });
+    }
+    const back = (query: string) => new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(claim!.b)}?${query}` } });
+    const redirect = readInstallRedirect(url, state);
+    if (!redirect.ok) return back(`installError=${encodeURIComponent(redirect.error)}`);
+    try {
+      const installed = await completeInstall({ clientId: config.discord.clientId, clientSecret: config.discord.clientSecret, redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
+      await directory.guildInstalled(installed.guildId, installed.guildName ?? "");
+      return back(`installed=1&guildId=${installed.guildId}`);
+    } catch (error) {
+      return back(`installError=${encodeURIComponent((error as Error).message)}`);
+    }
+  });
+
+  // The user.
+  route("GET", "/api/me", async (_request, _params, context) => ok(S.Me, signedIn(context).user));
+  route("GET", "/api/guilds", async (_request, _params, context) => {
+    const guilds = await managed(signedIn(context));
+    const result = [];
+    for (const guild of guilds) {
+      result.push({
+        id: guild.id, name: guild.name, iconUrl: guild.icon ? `https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png` : null,
+        canManage: true, botInstalled: await directory.isInstalled(guild.id),
+      });
+    }
+    return json(result);
+  });
+  route("GET", "/api/guilds/:guild/channels", async (_request, params, context) => {
+    await managedGuild(signedIn(context), params.guild);
+    return json(await bots.channels(params.guild));
+  });
+
+  // Bots.
+  route("GET", "/api/bots", async (_request, _params, context) => json(await bots.list(signedIn(context).user.id)));
+  route("POST", "/api/bots", async (request, _params, context) => ok(S.Bot, await bots.create(signedIn(context).user.id, await body(request, S.CreateBot)), 201));
+  route("GET", "/api/bots/:id", async (_request, params, context) => ok(S.Bot, await bots.get(signedIn(context).user.id, params.id)));
+  route("PATCH", "/api/bots/:id", async (request, params, context) => ok(S.Bot, await bots.update(signedIn(context).user.id, params.id, await body(request, S.UpdateBot))));
+  route("DELETE", "/api/bots/:id", async (_request, params, context) => {
+    await bots.remove(signedIn(context).user.id, params.id);
+    return new Response(null, { status: 204 });
+  });
+
+  route("GET", "/api/bots/:id/files", async (_request, params, context) => json(await bots.files((await owned(context, params)).bot)));
+  route("GET", "/api/bots/:id/files/*path", async (_request, params, context) => ok(S.FileContent, await bots.readFile((await owned(context, params)).bot, params.path)));
+  route("PUT", "/api/bots/:id/files/*path", async (request, params, context) => {
+    const { bot } = await owned(context, params);
+    return ok(S.FileEntry, await bots.writeFile(bot, params.path, (await body(request, S.PutFile)).content));
+  });
+  route("DELETE", "/api/bots/:id/files/*path", async (_request, params, context) => {
+    await bots.deleteFile((await owned(context, params)).bot, params.path);
+    return new Response(null, { status: 204 });
+  });
+
+  route("POST", "/api/bots/:id/check", async (_request, params, context) => ok(S.CheckResult, await bots.check((await owned(context, params)).bot)));
+  route("POST", "/api/bots/:id/preview", async (request, params, context) => {
+    const { session, bot } = await owned(context, params);
+    return ok(S.PreviewResult, await bots.preview(session.user, bot, await body(request, S.PreviewRequest)));
+  });
+  route("DELETE", "/api/bots/:id/preview", async (_request, params, context) => {
+    await bots.resetPreview(signedIn(context).user.id, params.id);
+    return new Response(null, { status: 204 });
+  });
+
+  route("GET", "/api/bots/:id/versions", async (_request, params, context) => json(await bots.listVersions((await owned(context, params)).bot)));
+  route("POST", "/api/bots/:id/release", async (request, params, context) => {
+    const { bot } = await owned(context, params);
+    return ok(S.Version, await bots.release(bot, (await body(request, S.Release)).version));
+  });
+  route("POST", "/api/bots/:id/rollback", async (request, params, context) => {
+    const { bot } = await owned(context, params);
+    return ok(S.Version, await bots.release(bot, (await body(request, S.Rollback)).version));
+  });
+
+  route("GET", "/api/bots/:id/install", async (request, params, context) => {
+    const { session, bot } = await owned(context, params);
+    const guildId = new URL(request.url).searchParams.get("guildId") ?? undefined;
+    if (guildId !== undefined && !/^\d{15,21}$/.test(guildId)) throw new ApiError(400, "invalid_request", "guildId: a Discord id");
+    const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: session.user.id, e: Date.now() + INSTALL_MS })).toString("base64url"));
+    return ok(S.InstallLink, { url: installUrl({ clientId: config.discord.clientId, redirectUri: installRedirect, state, ...(guildId ? { guildId } : {}) }) });
+  });
+  route("POST", "/api/bots/:id/bindings", async (request, params, context) => {
+    const { session, bot } = await owned(context, params);
+    const { guildId, channelId } = await body(request, S.CreateBinding);
+    await managedGuild(session, guildId);
+    return ok(S.Bot, await bots.bind(bot, guildId, channelId), 201);
+  });
+  route("DELETE", "/api/bots/:id/bindings/:guild/:channel", async (_request, params, context) => {
+    const { bot } = await owned(context, params);
+    await bots.unbind(bot, params.guild, params.channel);
+    return new Response(null, { status: 204 });
+  });
+
+  route("GET", "/api/bots/:id/events", async (request, params, context) =>
+    ok(S.EventPage, await bots.events((await owned(context, params)).bot, new URL(request.url).searchParams.get("cursor") ?? undefined)));
+  route("GET", "/api/bots/:id/logs", async (request, params, context) =>
+    ok(S.LogPage, await bots.logs((await owned(context, params)).bot, new URL(request.url).searchParams.get("cursor") ?? undefined)));
+  route("GET", "/api/bots/:id/live", async (request, params, context) => live(request, (await owned(context, params)).bot));
+  route("GET", "/api/bots/:id/export", async (_request, params, context) => {
+    const { bot } = await owned(context, params);
+    return new Response(await bots.exportDatabase(bot), {
+      headers: { "content-type": "application/vnd.sqlite3", "content-disposition": `attachment; filename="${bot}.sqlite"`, "cache-control": "no-store" },
+    });
+  });
+
+  route("POST", "/api/bots/:id/builder/session", async (_request, params, context) => {
+    const { session, bot } = await owned(context, params);
+    return ok(S.BuilderSession, await builder().session(bot, session.user.id));
+  });
+
+  /** SSE: each new event (`event: event`) and log (`event: log`) as it is recorded, by polling the tables. */
+  async function live(request: Request, bot: string) {
+    let { event: eventId, log: logId } = await bots.latestIds(bot);
+    const encoder = new TextEncoder();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const started = Date.now();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(": live\n\n"));
+        const tick = async () => {
+          if (request.signal.aborted || Date.now() - started > LIVE_MAX_MS) return controller.close();
+          try {
+            const { events, logs } = await bots.after(bot, eventId, logId);
+            for (const item of events) controller.enqueue(encoder.encode(`id: e${item.id}\nevent: event\ndata: ${JSON.stringify(item)}\n\n`));
+            for (const item of logs) controller.enqueue(encoder.encode(`id: l${item.id}\nevent: log\ndata: ${JSON.stringify(item)}\n\n`));
+            if (events.length) eventId = events.at(-1)!.id;
+            if (logs.length) logId = logs.at(-1)!.id;
+            if (!events.length && !logs.length) controller.enqueue(encoder.encode(": keepalive\n\n"));
+          } catch (error) {
+            return controller.error(error);
+          }
+          timer = setTimeout(() => void tick(), LIVE_POLL_MS);
+        };
+        timer = setTimeout(() => void tick(), LIVE_POLL_MS);
+      },
+      cancel() { clearTimeout(timer); },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
+  }
+
+  const match = matcher(routes);
+  const mutation = (method: string) => method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
+
+  return async request => {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    try {
+      // The builder's tools: camelRun calls them with its identity tokens, which serveTools checks.
+      if (path === "/builder/mcp") return await (await builder().toolServer())(request);
+      const isApi = path.startsWith("/api/") || path.startsWith("/auth/");
+      if (!isApi) return null;
+      if (mutation(request.method)) {
+        const from = request.headers.get("origin");
+        if (!request.headers.get("x-requested-with") || (from !== null && from !== origin)) throw new ApiError(403, "csrf", "Cross-site request refused");
+      }
+      const context: Context = { session: await auth.session(request) };
+      // The builder's chat: @camelai/run's agent handler, which checks the session and the bot's owner itself.
+      if (/^\/api\/bots\/[^/]+\/builder(\/|$)/.test(path) && !path.endsWith("/builder/session")) return await builder().chat(request);
+      const found = match(request.method, path);
+      if (!found) throw notFound();
+      if ("allowed" in found) return json({ error: { code: "method_not_allowed", message: `Use ${found.allowed.join(" or ")}` } }, 405, { allow: found.allowed.join(", ") });
+      return await found.route.handler(request, found.params, context);
+    } catch (error) {
+      if (error instanceof ApiError) return errorResponse(error);
+      console.error(JSON.stringify({ type: "api_error", method: request.method, path, error: (error as Error).message }));
+      return errorResponse(new ApiError(500, "internal", "Something went wrong"));
+    }
+  };
+}
+
+/** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
+export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
+  { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
+  { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },
+  { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", response: S.Channel.array() },
+  { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
+  { method: "POST", path: "/api/bots", summary: "Create a bot from the template, with its builder agent", body: S.CreateBot, response: S.Bot, status: 201 },
+  { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
+  { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji, pause or resume", body: S.UpdateBot, response: S.Bot },
+  { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
+  { method: "GET", path: "/api/bots/{id}/files", summary: "The draft's files", response: S.FileEntry.array() },
+  { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One draft file (path may contain /)", response: S.FileContent },
+  { method: "PUT", path: "/api/bots/{id}/files/{path}", summary: "Write one draft file", body: S.PutFile, response: S.FileEntry },
+  { method: "DELETE", path: "/api/bots/{id}/files/{path}", summary: "Delete one draft file", status: 204 },
+  { method: "POST", path: "/api/bots/{id}/check", summary: "Bundle the draft: its manifest or its problems", response: S.CheckResult },
+  { method: "POST", path: "/api/bots/{id}/preview", summary: "Run the draft for one event against the bot's preview database; Discord actions are recorded", body: S.PreviewRequest, response: S.PreviewResult },
+  { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
+  { method: "GET", path: "/api/bots/{id}/versions", summary: "Versions, newest first", response: S.Version.array() },
+  { method: "POST", path: "/api/bots/{id}/release", summary: "Release a version, or a new one bundled from the draft", body: S.Release, response: S.Version },
+  { method: "POST", path: "/api/bots/{id}/rollback", summary: "Release an earlier version", body: S.Rollback, response: S.Version },
+  { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the camel app to a server and comes back to /bots/:id?installed=1", query: { guildId: "Preselect this server" }, response: S.InstallLink },
+  { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel", body: S.CreateBinding, response: S.Bot, status: 201 },
+  { method: "DELETE", path: "/api/bots/{id}/bindings/{guildId}/{channelId}", summary: "Take the bot out of a channel", status: 204 },
+  { method: "GET", path: "/api/bots/{id}/events", summary: "Recent events, newest first", query: { cursor: "From a page's nextCursor" }, response: S.EventPage },
+  { method: "GET", path: "/api/bots/{id}/logs", summary: "Recent logs, newest first", query: { cursor: "From a page's nextCursor" }, response: S.LogPage },
+  { method: "GET", path: "/api/bots/{id}/live", summary: "Server-sent events: `event` (a BotEvent) and `log` (a BotLog) as they are recorded", produces: "text/event-stream" },
+  { method: "GET", path: "/api/bots/{id}/export", summary: "The bot's live SQLite database", produces: "application/vnd.sqlite3" },
+  { method: "POST", path: "/api/bots/{id}/builder/session", summary: "A browser token for the bot's builder agent, and the chat endpoint", response: S.BuilderSession },
+];

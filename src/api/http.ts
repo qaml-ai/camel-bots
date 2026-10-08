@@ -1,0 +1,75 @@
+import type { z } from "zod";
+
+/** An error the API answers with: `{ error: { code, message } }` and its status. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export const notFound = (what = "Not found") => new ApiError(404, "not_found", what);
+export const badRequest = (message: string, code = "invalid_request") => new ApiError(400, code, message);
+
+export const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
+
+export const errorResponse = (error: ApiError) => json({ error: { code: error.code, message: error.message } }, error.status);
+
+/** A request's JSON body, checked against `schema`; a bad one is a 400 naming the first problem. */
+export async function body<S extends z.ZodType>(request: Request, schema: S): Promise<z.infer<S>> {
+  let value: unknown;
+  try { value = await request.json(); } catch { throw badRequest("The body must be JSON"); }
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw badRequest(`${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`);
+  }
+  return parsed.data;
+}
+
+export function cookies(request: Request): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const at = part.indexOf("=");
+    if (at > 0) out[part.slice(0, at).trim()] = decodeURIComponent(part.slice(at + 1).trim());
+  }
+  return out;
+}
+
+export type Params = Record<string, string>;
+export interface Route<C> {
+  method: string;
+  /** `/api/bots/:id/files/*path`: `:name` is one segment, `*name` the rest. */
+  path: string;
+  handler: (request: Request, params: Params, context: C) => Promise<Response>;
+}
+
+/** Routes matched in order; params decoded. */
+export function matcher<C>(routes: Route<C>[]) {
+  const compiled = routes.map(route => {
+    const names: string[] = [];
+    const pattern = route.path.split("/").map(part => {
+      if (part.startsWith(":")) { names.push(part.slice(1)); return "([^/]+)"; }
+      if (part.startsWith("*")) { names.push(part.slice(1)); return "(.+)"; }
+      return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }).join("/");
+    return { route, names, regex: new RegExp(`^${pattern}$`) };
+  });
+  return (method: string, path: string): { route: Route<C>; params: Params } | { allowed: string[] } | null => {
+    const allowed: string[] = [];
+    for (const { route, names, regex } of compiled) {
+      const match = regex.exec(path);
+      if (!match) continue;
+      if (route.method !== method) { allowed.push(route.method); continue; }
+      const params: Params = {};
+      names.forEach((name, index) => { params[name] = decodeURIComponent(match[index + 1]); });
+      return { route, params };
+    }
+    return allowed.length ? { allowed } : null;
+  };
+}

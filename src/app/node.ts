@@ -11,10 +11,14 @@ import {
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { CamelRunAi } from "./ai.ts";
-import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret } from "./dispatcher.ts";
+import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type PreviewRequest } from "./dispatcher.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
 import { Versions } from "./versions.ts";
+import { createApi } from "../api/api.ts";
+import { Auth } from "../api/auth.ts";
+import { Bots } from "../api/bots.ts";
+import { Builder } from "../api/builder.ts";
 
 export interface NodeConfig {
   /** This node's name in the cluster (ownership, events). */
@@ -41,7 +45,19 @@ export interface NodeConfig {
   };
   /** Where the edge looks bots up; by default the Postgres one, on `database`. */
   directory?: BotDirectory;
-  camelRun: { url: string; apiKey: string; dailyUsd?: number; timeoutMs?: number };
+  camelRun: { url: string; apiKey: string; dailyUsd?: number; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string };
+  /**
+   * The web app's API (/api, /auth, /builder/mcp; src/api): sign-in with Discord, bots, the builder. Off without it.
+   * Needs the Postgres directory.
+   */
+  web?: {
+    /** Where browsers (and camelRun, for the builder's tools) reach the app: https://bots.camelai.com. */
+    publicUrl: string;
+    clientSecret: string;
+    sessionSecret: string;
+    /** Discord's site, for the authorize page (tests use a fake). */
+    oauthBase?: string;
+  };
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
   schedulerTickMs?: number;
@@ -118,10 +134,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const internal = async (request: Request, path: string): Promise<Response> => {
     if (!sameSecret(request.headers.get(INTERNAL_SECRET_HEADER), config.internalSecret)) return new Response("forbidden", { status: 403 });
     const body = await request.json() as any;
-    if (path === "/internal/events") {
-      if (!accepting) return new Response("draining", { status: 503 });
-      return json(await dispatcher.dispatch(body.event as BotEvent, Number(body.hops) || 0));
-    }
+    if (!accepting && (path === "/internal/events" || path === "/internal/preview")) return new Response("draining", { status: 503 });
+    if (path === "/internal/events") return json(await dispatcher.dispatch(body.event as BotEvent, Number(body.hops) || 0));
+    if (path === "/internal/preview") return json(await dispatcher.preview(body as PreviewRequest, Number(body.hops) || 0));
+    if (path === "/internal/export") return new Response(await dispatcher.exportDatabase(String(body.bot), Number(body.hops) || 0), { headers: { "content-type": "application/vnd.sqlite3" } });
     // Local administration until the builder exists (scripts/release.ts).
     if (path === "/internal/bind") {
       await saveBotProfile(admin, body.profile);
@@ -134,8 +150,29 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     }
     return new Response("not found", { status: 404 });
   };
+  let api: ((request: Request) => Promise<Response | null>) | undefined;
+  if (config.web) {
+    if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
+    const auth = new Auth({ db, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
+    let builder: Builder | undefined;
+    const bots = new Bots({
+      db, admin: { directory, registrar }, versions, dispatcher, release, rest, pool,
+      // A builder agent that could not be made now is made when its chat opens.
+      onCreate: async (bot, owner) => { await builder?.ensureAgent(bot, owner).catch(error => console.error(JSON.stringify({ type: "builder_create_failed", bot, error: (error as Error).message }))); },
+      onDelete: async bot => { await builder?.deleteAgent(bot); },
+    });
+    builder = new Builder({
+      db, bots, auth, publicUrl: config.web.publicUrl,
+      camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
+      ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
+    });
+    api = createApi({ auth, bots, builder, directory, publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
+  }
+
   const handler = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
+    const answered = api && await api(request);
+    if (answered) return answered;
     if (path === "/healthz") return new Response(accepting ? "ok" : "draining", { status: accepting ? 200 : 503 });
     if (path === "/interactions") return accepting ? interactions(request) : new Response("draining", { status: 503 });
     if (path.startsWith("/internal/") && request.method === "POST") {

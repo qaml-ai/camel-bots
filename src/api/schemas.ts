@@ -1,0 +1,101 @@
+import { z } from "zod";
+
+/**
+ * The web API's shapes: requests are checked against these, and openapi.json is generated from them
+ * (`npm run openapi`), so the UI's types and the server never disagree.
+ */
+const snowflake = z.string().regex(/^\d{15,21}$/, "a Discord id");
+
+export const ApiErrorBody = z.object({ error: z.object({ code: z.string(), message: z.string() }) }).meta({ id: "Error" });
+
+export const Me = z.object({ id: z.string(), name: z.string(), avatarUrl: z.string().nullable() }).meta({ id: "Me" });
+
+export const Guild = z.object({
+  id: snowflake, name: z.string(), iconUrl: z.string().nullable(),
+  canManage: z.boolean(), botInstalled: z.boolean().describe("Whether the camel app is in this server"),
+}).meta({ id: "Guild" });
+
+export const Channel = z.object({ id: snowflake, name: z.string() }).meta({ id: "Channel" });
+
+export const Binding = z.object({ guildId: snowflake, guildName: z.string().nullable(), channelId: snowflake, channelName: z.string().nullable() }).meta({ id: "Binding" });
+
+export const BotStatus = z.enum(["draft", "live", "paused", "error"]);
+
+export const Bot = z.object({
+  id: z.string(), name: z.string(), description: z.string(), avatarEmoji: z.string(),
+  status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
+  releasedVersion: z.number().int().nullable(),
+  bindings: z.array(Binding),
+  updatedAt: z.string().describe("ISO 8601"),
+}).meta({ id: "Bot" });
+
+/** Bot names are its slash command (`/mochi`): lowercase letters, digits, - and _. Spaces become dashes. */
+const botName = z.string().trim().min(1).max(32).transform(name => name.toLowerCase().replace(/\s+/g, "-"))
+  .pipe(z.string().regex(/^[a-z0-9_-]{1,32}$/, "1-32 letters, digits, - or _"));
+
+export const CreateBot = z.object({ name: botName, description: z.string().trim().min(1).max(100) }).meta({ id: "CreateBot" });
+export const UpdateBot = z.object({
+  name: botName.optional(), description: z.string().trim().min(1).max(100).optional(),
+  avatarEmoji: z.string().min(1).max(16).optional(), paused: z.boolean().optional(),
+}).meta({ id: "UpdateBot" });
+
+export const FileEntry = z.object({ path: z.string(), size: z.number().int() }).meta({ id: "FileEntry" });
+export const FileContent = z.object({ path: z.string(), content: z.string() }).meta({ id: "FileContent" });
+export const PutFile = z.object({ content: z.string() }).meta({ id: "PutFile" });
+
+export const Problem = z.object({ file: z.string().optional(), line: z.number().int().optional(), message: z.string() }).meta({ id: "Problem" });
+export const ManifestSchema = z.object({
+  commands: z.array(z.record(z.string(), z.unknown())).optional(),
+  schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),
+}).loose().meta({ id: "Manifest" });
+export const CheckResult = z.object({ ok: z.boolean(), manifest: ManifestSchema.optional(), problems: z.array(Problem) }).meta({ id: "CheckResult" });
+
+export const PreviewRequest = z.object({
+  kind: z.enum(["message", "command", "interaction"]),
+  content: z.string().max(4000).optional().describe("message: the message's text"),
+  command: z.string().max(32).optional().describe("command: the subcommand's name"),
+  options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe("command: its options"),
+  customId: z.string().max(100).optional().describe("interaction: the component's own custom id"),
+  values: z.array(z.string()).optional().describe("interaction: a select's values"),
+}).meta({ id: "PreviewRequest" });
+
+export const LogLine = z.object({ level: z.enum(["info", "warn", "error"]), message: z.string(), at: z.number() });
+export const Outcome = z.object({
+  ok: z.boolean(), error: z.string().optional(), reason: z.string().optional(),
+  cpuMs: z.number().optional(), wallMs: z.number(), logs: z.array(LogLine),
+}).meta({ id: "Outcome" });
+export const PreviewAction = z.object({
+  type: z.enum(["reply", "send", "edit", "react"]),
+  message: z.record(z.string(), z.unknown()).optional().describe("The message as Discord would get it"),
+  id: z.string().optional(), channel: z.string().optional(), messageId: z.string().optional(), emoji: z.string().optional(),
+}).meta({ id: "PreviewAction" });
+export const PreviewResult = z.object({ outcome: Outcome, actions: z.array(PreviewAction) }).meta({ id: "PreviewResult" });
+
+export const ManifestSummary = z.object({ commands: z.array(z.string()), schedules: z.array(z.string()) });
+export const Version = z.object({
+  version: z.number().int(), createdAt: z.string().describe("ISO 8601"), released: z.boolean(), manifest: ManifestSummary,
+}).meta({ id: "Version" });
+export const Release = z.object({ version: z.number().int().positive().optional() }).meta({ id: "Release" });
+export const Rollback = z.object({ version: z.number().int().positive() }).meta({ id: "Rollback" });
+
+export const InstallLink = z.object({ url: z.string() }).meta({ id: "InstallLink" });
+export const CreateBinding = z.object({ guildId: snowflake, channelId: snowflake }).meta({ id: "CreateBinding" });
+
+export const BotEventRow = z.object({
+  id: z.string(), version: z.number().int(), kind: z.string(), ok: z.boolean(), reason: z.string().nullable(), error: z.string().nullable(),
+  wallMs: z.number(), cpuMs: z.number().nullable(), at: z.string(),
+}).meta({ id: "BotEvent" });
+export const BotLogRow = z.object({ id: z.string(), eventId: z.string(), level: z.string(), message: z.string(), at: z.string() }).meta({ id: "BotLog" });
+const page = <T extends z.ZodType>(item: T, id: string) => z.object({
+  items: z.array(item).describe("Newest first"), nextCursor: z.string().nullable().describe("Pass as ?cursor for older ones"),
+}).meta({ id });
+export const EventPage = page(BotEventRow, "EventPage");
+export const LogPage = page(BotLogRow, "LogPage");
+
+export const BuilderSession = z.object({
+  agentId: z.string(), token: z.string().describe("A browser token for the bot's builder agent (read only)"),
+  expiresAt: z.number().describe("Unix ms"),
+  endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
+}).meta({ id: "BuilderSession" });
+
+export const Ok = z.object({ ok: z.literal(true) });

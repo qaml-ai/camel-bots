@@ -37,7 +37,9 @@ const node = await createNode({
     ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
     gateway: shards(env.DISCORD_SHARDS),
   },
-  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1) },
+  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}) },
+  // The web app's API, when PUBLIC_URL is set.
+  ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url }));
 
