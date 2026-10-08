@@ -41,7 +41,11 @@ async function fakeCamelRun() {
 
 test("the counter bot end to end on two nodes, surviving its owner's death", { skip, timeout: 120_000 }, async () => {
   const rest = await new FakeRest().start();
-  const gateway = await new FakeGateway().start();
+  const gateway = new FakeGateway();
+  // Heartbeats every 50 ms (the fake's default) can miss an ack on a busy runner, and the shard then reconnects:
+  // this test is not about heartbeats.
+  gateway.heartbeatInterval = 60_000;
+  await gateway.start();
   const camelRun = await fakeCamelRun();
   rest.handler = req => {
     if (req.method === "GET" && req.path === "/gateway/bot") return { body: { url: gateway.url, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 } } };
@@ -125,7 +129,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   assert.deepEqual((await events(2)).map(event => event.node), ["node-a", "node-a"]);
 
   // A mention, through node A's gateway shard: the reply is ctx.ai's.
-  const connection = gateway.connections[0];
+  const connection = gateway.connections.at(-1)!;
   const session = [...gateway.sessions.keys()][0];
   const mention = { id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: USER, content: `<@${APP_USER}> how high can you count?`, mentions: [{ id: APP_USER, username: "camel", bot: true }] };
   gateway.dispatch(connection, session, "MESSAGE_CREATE", mention);

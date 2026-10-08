@@ -215,9 +215,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(refused.body.error.code, "draft_invalid");
   assert.deepEqual(refused.body.error.problems, untyped.problems);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body, []);
-  const untypedPreview = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "add" })).body;
-  assert.equal(untypedPreview.outcome.ok, true);
-  await call(ana, "DELETE", `/api/bots/${bot.id}/preview`);
+  // (A message: this bot has no message handler, so the preview database stays as it is.)
+  const untypedPreview = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "hi" })).body;
+  assert.deepEqual([untypedPreview.outcome.ok, untypedPreview.actions], [true, []]);
   await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source });
   await call(ana, "PUT", `/api/bots/${bot.id}/files/broken.ts`, { content: "export const x = (;" });
   await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: `import "./broken";\n${source}` });
