@@ -1,0 +1,149 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { MIGRATIONS, migrate } from "../src/db.ts";
+import { BindingConflict, MemoryBotDirectory, type BotDirectory } from "../src/discord/directory.ts";
+import { PgBotDirectory } from "../src/discord/pg-directory.ts";
+import { testDatabase } from "./discord/pg.ts";
+
+const pg = await testDatabase();
+after(() => pg?.close());
+const skip = pg ? false : "TEST_DATABASE_URL is not set";
+
+const C1 = "200000000000000001";
+const C2 = "200000000000000002";
+
+let n = 0;
+/** Unique ids per test, so the Postgres tests share one schema without interfering. */
+const ids = () => {
+  const k = `${++n}`;
+  return { a: `a${k}`, b: `b${k}`, name: (s: string) => `${s}${k}`, guild: `1000000000000${k.padStart(5, "0")}`, other: `1100000000000${k.padStart(5, "0")}` };
+};
+
+const implementations: Array<[string, () => BotDirectory, string | false]> = [
+  ["memory", () => new MemoryBotDirectory(), false],
+  ["postgres", () => new PgBotDirectory(pg!.db), skip],
+];
+
+for (const [label, make, skipped] of implementations) {
+  test(`${label}: profiles, manifests and bindings round-trip`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, name, guild } = ids();
+    assert.equal(await d.bot(a), null);
+    await d.upsertBot({ id: a, name: name("mochi"), prefix: "m!", description: "The cat" });
+    assert.deepEqual(await d.bot(a), { id: a, name: name("mochi"), prefix: "m!", description: "The cat" });
+    assert.equal(await d.manifest(a), null);
+    const manifest = { commands: [{ name: "roll", description: "Roll", ephemeral: true }] };
+    await d.setManifest(a, manifest);
+    assert.deepEqual(await d.manifest(a), manifest);
+    await d.setManifest(a, null);
+    assert.equal(await d.manifest(a), null);
+    await assert.rejects(d.setManifest("nobody", manifest), BindingConflict);
+
+    await d.bind(a, guild, [C1, C1, C2]);
+    assert.deepEqual(await d.guildBots(guild), [{ bot: { id: a, name: name("mochi"), prefix: "m!", description: "The cat" }, channels: [C1, C2] }]);
+    assert.deepEqual(await d.botGuilds(a), [guild]);
+    assert.equal(await d.isBoundChannel(a, C2), true);
+    await d.bind(a, guild, [C2]);
+    assert.equal(await d.isBoundChannel(a, C1), false, "re-binding replaces the channels");
+    await assert.rejects(d.bind(a, guild, ["not-a-channel"]), /channel ids/);
+    await assert.rejects(d.bind("nobody", guild, []), /unknown bot/);
+    await d.unbind(a, guild);
+    assert.deepEqual(await d.guildBots(guild), []);
+  });
+
+  test(`${label}: names and prefixes can't collide in a guild, renames included`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, b, name, guild, other } = ids();
+    await d.upsertBot({ id: a, name: name("mochi"), prefix: "m!" });
+    await d.upsertBot({ id: b, name: name("mochi") });
+    await d.bind(a, guild, []);
+    await assert.rejects(d.bind(b, guild, []), /already called/);
+    await d.bind(b, other, []);
+    await d.upsertBot({ id: b, name: name("rex"), prefix: "M!x" });
+    await assert.rejects(d.bind(b, guild, []), /overlaps/);
+    await d.upsertBot({ id: b, name: name("rex"), prefix: "r!" });
+    await d.bind(b, guild, []);
+    await assert.rejects(d.upsertBot({ id: b, name: name("mochi") }), /already called/);
+    assert.equal((await d.bot(b))!.name, name("rex"), "a refused rename changes nothing");
+  });
+
+  test(`${label}: two same-named bots binding to one guild at once: exactly one wins`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, b, name, guild } = ids();
+    await d.upsertBot({ id: a, name: name("twin") });
+    await d.upsertBot({ id: b, name: name("twin") });
+    const results = await Promise.allSettled([d.bind(a, guild, []), d.bind(b, guild, [])]);
+    assert.deepEqual(results.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
+    assert.equal((await d.guildBots(guild)).length, 1);
+  });
+
+  test(`${label}: a rename racing a bind can't produce a collision`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, b, name, guild } = ids();
+    await d.upsertBot({ id: a, name: name("one") });
+    await d.upsertBot({ id: b, name: name("two") });
+    await d.bind(a, guild, []);
+    await Promise.allSettled([d.bind(b, guild, []), d.upsertBot({ id: a, name: name("two") })]);
+    const names = (await d.guildBots(guild)).map((g) => g.bot.name);
+    assert.equal(new Set(names).size, names.length, `names in the guild: ${names.join(", ")}`);
+  });
+
+  test(`${label}: removing a bot drops its bindings and returns its guilds`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, name, guild, other } = ids();
+    await d.upsertBot({ id: a, name: name("gone") });
+    await d.bind(a, guild, [C1]);
+    await d.bind(a, other, []);
+    assert.deepEqual((await d.removeBot(a)).sort(), [guild, other].sort());
+    assert.equal(await d.bot(a), null);
+    assert.deepEqual(await d.guildBots(guild), []);
+    assert.equal(await d.isBoundChannel(a, C1), false);
+  });
+
+  test(`${label}: the sent-message record, DM affinity and installs`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, b, guild } = ids();
+    const message = `3${guild.slice(1)}`;
+    await d.recordSent(a, C1, message);
+    await d.recordSent(b, C1, message);
+    assert.equal(await d.sentBy(C1, message), a, "the first record stands");
+    assert.equal(await d.sentBy(C2, message), null);
+    const user = `4${guild.slice(1)}`;
+    assert.equal(await d.dmBot(user), null);
+    await d.setDmBot(user, a);
+    await d.setDmBot(user, b);
+    assert.equal(await d.dmBot(user), b);
+    await d.guildInstalled(guild, "Cafe");
+    await d.guildRemoved(guild);
+    if (d instanceof PgBotDirectory) assert.equal(await d.isInstalled(guild), false);
+    if (d instanceof MemoryBotDirectory) assert.equal(d.installed.has(guild), false);
+  });
+}
+
+test("postgres: a guild holds at most 100 bots", { skip }, async () => {
+  const d = new PgBotDirectory(pg!.db);
+  const { name, guild } = ids();
+  for (let i = 0; i < 100; i++) {
+    await d.upsertBot({ id: `cap${n}_${i}`, name: name(`cap${i}x`) });
+    await d.bind(`cap${n}_${i}`, guild, []);
+  }
+  await d.upsertBot({ id: `cap${n}_100`, name: name("cap100x") });
+  await assert.rejects(d.bind(`cap${n}_100`, guild, []), /at most 100/);
+});
+
+test("postgres: old sent-message records are pruned", { skip }, async () => {
+  const d = new PgBotDirectory(pg!.db);
+  await d.recordSent("old", C2, "500000000000000001");
+  await pg!.db.query("update discord_sent set sent_at = now() - interval '40 days' where message = '500000000000000001'");
+  await d.recordSent("new", C2, "500000000000000002");
+  assert.ok((await d.pruneSent(30 * 86_400_000)) >= 1);
+  assert.equal(await d.sentBy(C2, "500000000000000001"), null);
+  assert.equal(await d.sentBy(C2, "500000000000000002"), "new");
+});
+
+test("migrations apply once", { skip }, async () => {
+  assert.deepEqual(await migrate(pg!.db, MIGRATIONS), []);
+  const { rows } = await pg!.db.query("select name from schema_migrations order by name");
+  assert.ok(rows.some((r) => r.name === "001_discord.sql"));
+});
+

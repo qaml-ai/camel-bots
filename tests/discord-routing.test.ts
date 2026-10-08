@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { BindingConflict, MemoryBotDirectory, checkCollision } from "../src/discord/directory.ts";
 import { routeMessage } from "../src/discord/messages.ts";
 import type { RawMessage } from "../src/discord/api.ts";
-import { snowflake } from "./discord/fakes.ts";
+import { DiscordRest } from "../src/discord/rest.ts";
+import { ThreadMap } from "../src/discord/threads.ts";
+import { FakeRest, snowflake } from "./discord/fakes.ts";
 
 const APP_USER = "999000000000000001";
 const GUILD = "100000000000000001";
@@ -78,15 +80,44 @@ test("two bots bound to one channel both see it", async () => {
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hi", { channel_id: GENERAL }))), ["mochi1", "rex1"]);
 });
 
-test("a name as a word or a prefix addresses a bot anywhere in the guild", async () => {
+test("a name or a prefix at the start addresses a bot anywhere in the guild", async () => {
   const d = await directory();
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("Mochi, roll a die"))), ["mochi1*"]);
-  assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hey rex!"))), ["rex1*"]);
+  assert.deepEqual(bots(await routeMessage(d, APP_USER, message("mochi roll"))), ["mochi1*"]);
+  assert.deepEqual(bots(await routeMessage(d, APP_USER, message("  rex!"))), ["rex1*"]);
+  assert.deepEqual(bots(await routeMessage(d, APP_USER, message(`<@${APP_USER}> mochi roll`))), ["mochi1*"], "after an @mention");
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("m!roll"))), ["mochi1*"]);
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("R!help"))), ["rex1*"]);
-  assert.deepEqual(await routeMessage(d, APP_USER, message("mochimochi and trex")), []);
+  // Not at the start, or not the whole name: nobody.
+  assert.deepEqual(await routeMessage(d, APP_USER, message("hey mochi")), []);
+  assert.deepEqual(await routeMessage(d, APP_USER, message("I asked rex earlier")), []);
+  assert.deepEqual(await routeMessage(d, APP_USER, message("mochimochi")), []);
+  assert.deepEqual(await routeMessage(d, APP_USER, message("say m!roll")), []);
   // Addressed in the other bot's channel: both see it, only one is addressed.
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("mochi?", { channel_id: GAMES }))), ["mochi1*", "rex1"]);
+});
+
+test("a thread under a bound channel counts as bound; its parent is looked up once", async () => {
+  const d = await directory();
+  const fake = await new FakeRest().start();
+  try {
+    const THREAD = "250000000000000001";
+    fake.handler = (r) => (r.path === `/channels/${THREAD}` ? { body: { id: THREAD, type: 11, parent_id: GENERAL } } : r.path.startsWith("/channels/") ? { body: { id: r.path.split("/")[2], type: 0, parent_id: "900000000000000001" } } : undefined);
+    const threads = new ThreadMap({ rest: new DiscordRest({ token: "t", baseUrl: fake.url }) });
+    const events = await routeMessage(d, APP_USER, message("hi", { channel_id: THREAD }), threads);
+    assert.deepEqual(bots(events), ["mochi1"]);
+    assert.equal(events[0]!.channel, THREAD, "the event is in the thread, so replies go there");
+    await routeMessage(d, APP_USER, message("again", { channel_id: THREAD }), threads);
+    // A plain channel's parent is its category: not a thread, and remembered as such.
+    assert.deepEqual(await routeMessage(d, APP_USER, message("hi", { channel_id: OTHER }), threads), []);
+    await routeMessage(d, APP_USER, message("hi", { channel_id: OTHER }), threads);
+    assert.deepEqual(fake.requests.map((r) => r.path), [`/channels/${THREAD}`, `/channels/${OTHER}`]);
+    // A directly bound channel needs no lookup.
+    await routeMessage(d, APP_USER, message("hi", { channel_id: GENERAL }), threads);
+    assert.equal(fake.requests.length, 2);
+  } finally {
+    await fake.stop();
+  }
 });
 
 test("a reply to a bot's message goes to that bot", async () => {

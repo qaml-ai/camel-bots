@@ -14,6 +14,7 @@ import type { MessageEvent, Snowflake } from "../types.ts";
 import { API_VERSION, type RawMessage } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
 import { routeMessage } from "./messages.ts";
+import type { ThreadMap } from "./threads.ts";
 import type { DiscordRest } from "./rest.ts";
 
 export const GatewayOp = { DISPATCH: 0, HEARTBEAT: 1, IDENTIFY: 2, RESUME: 6, RECONNECT: 7, INVALID_SESSION: 9, HELLO: 10, HEARTBEAT_ACK: 11 } as const;
@@ -320,12 +321,19 @@ export function shardOf(guild: Snowflake, total: number): number {
 
 /**
  * The edge's dispatch handler: messages become `MessageEvent`s for their bots; GUILD_CREATE and GUILD_DELETE track
- * installs (a GUILD_DELETE with `unavailable` is an outage, not a removal).
+ * installs (a GUILD_DELETE with `unavailable` is an outage, not a removal); channel and thread events feed `threads`.
  */
-export function gatewayHandler(options: { directory: BotDirectory; dispatch: (event: MessageEvent) => void | Promise<void>; onError?: (error: unknown) => void }) {
+export function gatewayHandler(options: {
+  directory: BotDirectory;
+  dispatch: (event: MessageEvent) => void | Promise<void>;
+  /** Thread parents, fed from these dispatches; share it with the hosts so they see threads as bound too. */
+  threads?: ThreadMap;
+  onError?: (error: unknown) => void;
+}) {
   let appUserId: Snowflake | null = null;
   const onError = options.onError ?? ((error) => console.error("discord gateway:", error));
   return (type: string, data: unknown): Promise<void> => {
+    options.threads?.observe(type, data);
     const run = async () => {
       switch (type) {
         case "READY":
@@ -333,7 +341,7 @@ export function gatewayHandler(options: { directory: BotDirectory; dispatch: (ev
           return;
         case "MESSAGE_CREATE": {
           if (!appUserId) return;
-          for (const event of await routeMessage(options.directory, appUserId, data as RawMessage)) {
+          for (const event of await routeMessage(options.directory, appUserId, data as RawMessage, options.threads)) {
             await Promise.resolve(options.dispatch(event)).catch(onError);
           }
           return;

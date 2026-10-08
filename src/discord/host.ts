@@ -6,9 +6,10 @@
  */
 
 import type { BotEvent, BotHost, EventOutcome, OutgoingMessage, Snowflake } from "../types.ts";
-import { isSnowflake } from "./api.ts";
+import { MessageFlags, isSnowflake } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
+import type { ThreadMap } from "./threads.ts";
 import { ValidationError, parseEmoji, toDiscordMessage } from "./validate.ts";
 
 /** An error the bot sees (a refused action, not an infrastructure failure). */
@@ -53,6 +54,8 @@ export interface DiscordHostOptions {
   /** The event being handled: `reply` answers it, and its channel is open to the bot. */
   event: BotEvent;
   maxActionsPerEvent?: number;
+  /** Thread parents (the gateway's), so threads under a bound channel are open to the bot too. */
+  threads?: ThreadMap;
 }
 
 type DiscordHost = BotHost["discord"];
@@ -65,6 +68,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #event: BotEvent;
   readonly #bot: string;
   readonly #maxActions: number;
+  readonly #threads: ThreadMap | null;
   #actions = 0;
   /** Whether the deferred "thinking…" response has been replaced (or removed). */
   #originalUsed = false;
@@ -77,6 +81,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#event = options.event;
     this.#bot = options.event.bot;
     this.#maxActions = options.maxActionsPerEvent ?? 20;
+    this.#threads = options.threads ?? null;
   }
 
   /** Whether the ack was a deferred message ("thinking…") that a reply should replace, rather than a silent ack. */
@@ -98,8 +103,10 @@ export class DiscordBotHost implements DiscordHost {
   async #checkChannel(channel: unknown): Promise<Snowflake> {
     if (!isSnowflake(channel)) throw new HostError("channel must be a Discord channel id");
     if (channel === this.#event.channel) return channel;
-    if (!(await this.#directory.isBoundChannel(this.#bot, channel))) throw new HostError("this bot can only use the channels it is added to");
-    return channel;
+    if (await this.#directory.isBoundChannel(this.#bot, channel)) return channel;
+    const parent = await this.#threads?.parentOf(channel);
+    if (parent && (await this.#directory.isBoundChannel(this.#bot, parent))) return channel;
+    throw new HostError("this bot can only use the channels it is added to");
   }
 
   #message(message: OutgoingMessage | string, allowEphemeral: boolean) {
@@ -134,11 +141,14 @@ export class DiscordBotHost implements DiscordHost {
     }
 
     const hook = this.#hook();
+    // An `ephemeral` command was deferred privately: all its replies stay private.
+    const privately = e.interaction.ephemeral === true;
+    if (privately) payload.flags = MessageFlags.EPHEMERAL;
     if (this.#deferredMessage && !this.#originalUsed) {
       this.#originalUsed = true;
-      // Ephemerality is fixed when the response is deferred (we defer publicly), so an ephemeral first reply removes
-      // the "thinking…" and follows up ephemerally instead.
-      if (payload.flags === undefined) {
+      // Ephemerality is fixed by the deferral. A first reply that matches it replaces the "thinking…"; an ephemeral
+      // reply to a public deferral removes it and follows up privately instead.
+      if (privately || payload.flags === undefined) {
         const { flags: _, ...edit } = payload;
         const sent = await this.#rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body: edit });
         return { id: await this.#record(e.channel, sent) };
