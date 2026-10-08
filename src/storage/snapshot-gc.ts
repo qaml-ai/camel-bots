@@ -12,20 +12,23 @@ export interface SnapshotGcOptions {
   objects: ObjectStore;
   /** Objects written more recently than this are never deleted (an upload whose record is still to come). Default 24 h. */
   graceMs?: number;
-  /** How many of each bot's newest snapshots stay, referenced or not. Default 2. */
+  /** How many of each bot's newest snapshots stay, referenced or not, while the bot exists. Default 2. */
   keep?: number;
 }
 
 /**
  * Delete snapshot objects nothing needs: those `bot_snapshots` does not name (superseded by a newer snapshot, or uploaded
  * by an owner that was fenced before recording it), once older than the grace period, keeping each bot's newest `keep`
- * (by log position, then epoch). The one `bot_snapshots` names is never deleted. Keys it does not recognize are left.
+ * (by log position, then epoch) while the bot exists (it has a `bot_owners` row; a destroyed bot keeps none). The one
+ * `bot_snapshots` names is never deleted. Keys it does not recognize are left.
  * `holds` is checked before each deletion, so a collector that lost its lease stops.
  */
 export async function collectSnapshots(options: SnapshotGcOptions & { now?: number; holds?: () => boolean }): Promise<{ deleted: string[]; kept: number }> {
   const graceMs = options.graceMs ?? 24 * 60 * 60_000, keep = options.keep ?? 2, now = options.now ?? Date.now();
   // Read first: a snapshot recorded after this is newer than the grace period, so nothing here can delete it.
   const referenced = new Set((await options.db.query<{ key: string }>("select key from bot_snapshots")).rows.map(row => row.key));
+  // A bot with no ownership row was destroyed (or never opened, so it has no snapshots): none of its objects stay.
+  const bots = new Set((await options.db.query<{ bot: string }>("select bot from bot_owners")).rows.map(row => row.bot));
   const byBot = new Map<string, Array<{ key: string; seq: number; epoch: number; modified: Date }>>();
   for await (const object of options.objects.list("snapshots/")) {
     const match = KEY.exec(object.key);
@@ -37,10 +40,11 @@ export async function collectSnapshots(options: SnapshotGcOptions & { now?: numb
   }
   const deleted: string[] = [];
   let kept = 0;
-  for (const objects of byBot.values()) {
+  for (const [bot, objects] of byBot) {
     objects.sort((a, b) => b.seq - a.seq || b.epoch - a.epoch);
+    const keeping = bots.has(bot) ? keep : 0;
     for (const [index, object] of objects.entries()) {
-      if (index < keep || referenced.has(object.key) || now - object.modified.getTime() < graceMs) { kept++; continue; }
+      if (index < keeping || referenced.has(object.key) || now - object.modified.getTime() < graceMs) { kept++; continue; }
       if (options.holds && !options.holds()) return { deleted, kept };
       await options.objects.delete(object.key);
       deleted.push(object.key);
