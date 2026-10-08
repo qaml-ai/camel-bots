@@ -1,0 +1,88 @@
+// The bot SDK's types (src/runtime/bot-sdk.d.ts) against the contract's (src/types.ts), and `check`'s typechecking.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { TEMPLATE } from "../src/api/bots.ts";
+import { readFileSync } from "node:fs";
+import { typecheck } from "../src/runtime/typecheck.ts";
+
+test("the SDK's types are the contract's, as a bot sees them", () => {
+  const sdk = fileURLToPath(new URL("../src/runtime/bot-sdk.d.ts", import.meta.url));
+  const types = fileURLToPath(new URL("../src/types.ts", import.meta.url));
+  const probe = fileURLToPath(new URL("./bot-sdk-probe.ts", import.meta.url));
+  const source = `
+    import type * as Host from ${JSON.stringify(types)};
+    import type * as Sdk from "camel-bots";
+    type Same<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
+    type Visible<K> = Extract<Host.BotVisibleEvent, { kind: K }>;
+    export const checks: [
+      Same<Host.OutgoingMessage, Sdk.OutgoingMessage>,
+      Same<Host.BotManifest, Sdk.Manifest>,
+      Same<Visible<"message">, Sdk.MessageEvent>,
+      Same<Visible<"command">, Sdk.CommandEvent>,
+      Same<Visible<"interaction">, Sdk.InteractionEvent>,
+      Same<Visible<"schedule">, Sdk.ScheduleEvent>,
+      Same<Host.SqlValue, Sdk.SqlValue>,
+      Same<Awaited<ReturnType<Host.BotHost["ai"]>>, Awaited<ReturnType<Sdk.Ctx["ai"]>>>,
+      Same<Awaited<ReturnType<Host.BotHost["sql"]["exec"]>>, Awaited<ReturnType<Sdk.Sql["exec"]>>>,
+      Same<Parameters<Host.BotHost["schedule"]["every"]>, Parameters<Sdk.Ctx["schedule"]["every"]>>,
+      // And it tells shapes apart.
+      Same<Host.OutgoingMessage, Sdk.Embed>,
+    ] = [true, true, true, true, true, true, true, true, true, true, false];`;
+  const host = ts.createCompilerHost({});
+  const read = host.readFile.bind(host);
+  host.readFile = name => name === probe ? source : read(name);
+  const getSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (name, language) => name === probe ? ts.createSourceFile(name, source, language) : getSourceFile(name, language);
+  host.fileExists = (exists => (name: string) => name === probe || exists(name))(host.fileExists.bind(host));
+  const program = ts.createProgram([sdk, probe], {
+    strict: true, noEmit: true, skipLibCheck: true, target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    allowImportingTsExtensions: true, lib: ["lib.es2023.d.ts"], types: [],
+  }, host);
+  const problems = ts.getPreEmitDiagnostics(program).filter(diagnostic => diagnostic.file?.fileName === probe)
+    .map(diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+  assert.deepEqual(problems, []);
+});
+
+test("check typechecks a bot against the SDK, quickly, with no DOM and no Node", () => {
+  assert.deepEqual(typecheck({ "bot.ts": TEMPLATE }), []);
+  const source = `
+    import type { Bot, Manifest } from "camel-bots";
+    import { greet } from "./lib";
+    export const manifest = { commands: [{ name: "hi", description: "Hi", options: [{ name: "n", description: "N", type: "integer" }] }] } satisfies Manifest;
+    export default {
+      async command(event, ctx) {
+        const [row] = await ctx.sql.query<{ n: number }>("select 1 as n");
+        await ctx.reply({ content: greet(String(row.n + Number(event.options.n))), ephemeral: true });
+        const count = await ctx.kv.get<number>("count");
+        await ctx.kv.set("count", (count ?? 0) + 1);
+      },
+      async interaction(event, ctx) { if (event.message) await ctx.discord.edit(event.message.id, "edited"); },
+    } satisfies Bot;`;
+  const lib = { "lib.ts": "export const greet = (name: string): string => `hi ${name}`;", "notes.js": "export const x = y;" };
+  const started = performance.now();
+  assert.deepEqual(typecheck({ "bot.ts": source, ...lib }), []);
+  const broken = source
+    .replace("row.n + ", "row.m + ")
+    .replace(`await ctx.reply({`, `setTimeout(() => {}, 1); process.exit(1); document.title; await ctx.reply({`)
+    .replace(`await ctx.kv.set("count", (count ?? 0) + 1);`, `await ctx.kv.set("count", () => 1);`)
+    .replace(`type: "integer"`, `type: "float"`);
+  const problems = typecheck({ "bot.ts": broken, ...lib });
+  assert.deepEqual(problems.map(problem => [problem.line, problem.message.split("\n")[0].replace(/\. (Do|Try) .*/, "")]), [
+    [4, `Type '"float"' is not assignable to type '"string" | "number" | "boolean" | "integer" | "user" | "channel"'.`],
+    [8, "Cannot find name 'setTimeout'."],
+    [8, "Cannot find name 'process'"],
+    [8, "Cannot find name 'document'"],
+    [8, "Property 'm' does not exist on type '{ n: number; }'."],
+    [10, "Argument of type '() => number' is not assignable to parameter of type 'Json'."],
+  ]);
+  assert.ok(problems.every(problem => problem.file === "bot.ts"));
+  assert.ok(performance.now() - started < 1_000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test("the builder's example module typechecks as it is", () => {
+  const docs = readFileSync(new URL("../docs/builder.md", import.meta.url), "utf8");
+  const example = /```ts\n(import type \{ Bot, Manifest \}[\s\S]*?)```/.exec(docs)![1];
+  assert.deepEqual(typecheck({ "bot.ts": example }), []);
+});

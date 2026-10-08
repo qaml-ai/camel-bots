@@ -4,6 +4,7 @@ import type { Db } from "../db.ts";
 import type { BotEvent, BotManifest } from "../types.ts";
 import { bindBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError, type DiscordAdmin, type DiscordRest, type PgBotDirectory } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, type CodeExecutor } from "../runtime/index.ts";
+import { typecheck } from "../runtime/typecheck.ts";
 import type { Dispatcher, PreviewResult } from "../app/dispatcher.ts";
 import type { Versions } from "../app/versions.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
@@ -14,10 +15,13 @@ export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
 
 /** What a new bot starts as: a reply to mentions and one command, for the builder to make into the described bot. */
-export const TEMPLATE = `// This bot's code. A bot is an ES module: export a manifest (its slash commands and schedules) and handlers.
+export const TEMPLATE = `// This bot's code: an ES module with its manifest (slash commands and schedules) and its handlers.
+// \`import type\` from "camel-bots" gives the types of events and ctx; check typechecks against them.
+import type { Bot, Manifest } from "camel-bots";
+
 export const manifest = {
   commands: [{ name: "hello", description: "Say hello" }],
-};
+} satisfies Manifest;
 
 export default {
   async message(event, ctx) {
@@ -26,7 +30,7 @@ export default {
   async command(event, ctx) {
     if (event.name === "hello") await ctx.reply(\`Hello, \${event.user.name}!\`);
   },
-};
+} satisfies Bot;
 `;
 
 const FILE_PATH = /^[A-Za-z0-9_-][A-Za-z0-9_.\/-]{0,199}$/;
@@ -169,9 +173,9 @@ export class Bots {
   }
 
   /** Bundle the draft: its script and manifest, or what is wrong. */
-  async bundle(bot: string): Promise<{ ok: true; script: string; manifest: BotManifest } | { ok: false; problems: BundleError["problems"] }> {
+  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest } | { ok: false; problems: BundleError["problems"] }> {
     try {
-      const { script, manifest } = await bundleBot(await this.sources(bot), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {});
+      const { script, manifest } = await bundleBot(sources ?? await this.sources(bot), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {});
       return { ok: true, script, manifest };
     } catch (error) {
       if (error instanceof BundleError) return { ok: false, problems: error.problems };
@@ -179,9 +183,16 @@ export class Bots {
     }
   }
 
+  /**
+   * Bundle and typecheck the draft (against the bot SDK, src/runtime/bot-sdk.d.ts): its manifest when it bundles, and
+   * every problem either finds. Type errors fail the check but not a release or a preview, which only need it to run.
+   */
   async check(bot: string) {
-    const bundled = await this.bundle(bot);
-    return bundled.ok ? { ok: true, manifest: bundled.manifest, problems: [] } : { ok: false, problems: bundled.problems };
+    const sources = await this.sources(bot);
+    const bundled = await this.bundle(bot, sources);
+    const types = typecheck(sources);
+    const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
+    return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest } : {}), problems };
   }
 
   /** Run the draft for a synthetic event against the bot's preview database; Discord actions are recorded, not sent. */

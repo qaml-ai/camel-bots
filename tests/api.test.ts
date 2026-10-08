@@ -169,6 +169,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.match(definition.systemPrompt, /You build Discord bots for camel-bots/);
   assert.match(definition.systemPrompt, /Every table needs a `PRIMARY KEY`/);
   assert.equal((await call(ana, "POST", "/api/bots", { name: "Bad Name!", description: "x" })).status, 400);
+  // The template bundles and typechecks against the bot SDK.
+  assert.deepEqual((await call(ana, "POST", `/api/bots/${bot.id}/check`)).body, { ok: true, manifest: { commands: [{ name: "hello", description: "Say hello" }] }, problems: [] });
 
   // Nobody else sees or touches it: every route answers 404, as for a bot that does not exist.
   assert.deepEqual((await call(bo, "GET", "/api/bots")).body, []);
@@ -187,18 +189,26 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // Drafts: write a counter, check it.
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["bot.ts"]);
   const source = `
-    export const manifest = { commands: [{ name: "add", description: "Add one" }] };
+    import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { commands: [{ name: "add", description: "Add one" }] } satisfies Manifest;
     export default {
       async command(event, ctx) {
-        const count = ((await ctx.kv.get("count")) ?? 0) + 1;
+        const count = ((await ctx.kv.get<number>("count")) ?? 0) + 1;
         await ctx.kv.set("count", count);
         await ctx.reply({ content: "count " + count, components: [{ type: "row", components: [{ type: "button", customId: "again", label: "Again" }] }] });
       },
-    };`;
+    } satisfies Bot;`;
   assert.equal((await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source })).status, 200);
   assert.equal((await call(ana, "PUT", `/api/bots/${bot.id}/files/../x.ts`, { content: "" })).status, 404);
   assert.equal((await call(ana, "PUT", `/api/bots/${bot.id}/files/a%2F..%2Fb.ts`, { content: "" })).status, 400);
   assert.deepEqual((await call(ana, "POST", `/api/bots/${bot.id}/check`)).body, { ok: true, manifest: { commands: [{ name: "add", description: "Add one" }] }, problems: [] });
+  // Untyped handlers still bundle; their type errors are reported with file and line.
+  await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source.replace("} satisfies Bot;", "};") });
+  const untyped = (await call(ana, "POST", `/api/bots/${bot.id}/check`)).body;
+  assert.equal(untyped.ok, false);
+  assert.deepEqual(untyped.manifest, { commands: [{ name: "add", description: "Add one" }] });
+  assert.deepEqual(untyped.problems[0], { file: "bot.ts", line: 5, message: "Parameter 'event' implicitly has an 'any' type." });
+  await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source });
   await call(ana, "PUT", `/api/bots/${bot.id}/files/broken.ts`, { content: "export const x = (;" });
   await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: `import "./broken";\n${source}` });
   const broken = (await call(ana, "POST", `/api/bots/${bot.id}/check`)).body;

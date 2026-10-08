@@ -2,13 +2,18 @@ import { readFileSync } from "node:fs";
 import { Agents, schema, tool } from "@camelai/run";
 import { createAgentHandler, serveTools, type AgentHandler } from "@camelai/run/server";
 import type { Db } from "../db.ts";
+import { BOT_SDK } from "../runtime/typecheck.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 
-/** What every builder agent is told: docs/builder.md (the module, ctx, Discord's limits) and docs/bot-authoring.md (storage). */
+/**
+ * What every builder agent is told: docs/builder.md (the module, ctx, Discord's limits), docs/bot-authoring.md
+ * (storage), and the bot SDK's types, which `check` typechecks against.
+ */
 export const BUILDER_INSTRUCTIONS = [
   readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"),
   readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
+  `# The types: "camel-bots"\n\n\`\`\`ts\n${BOT_SDK}\`\`\`\n`,
 ].join("\n");
 
 export interface BuilderConfig {

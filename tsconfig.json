@@ -11,5 +11,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "tests", "scripts", "examples"]
+  "include": ["src", "tests", "scripts", "examples"],
+  "exclude": ["src/runtime/bot-sdk.d.ts"]
 }
