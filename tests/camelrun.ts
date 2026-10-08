@@ -1,12 +1,22 @@
 // camelRun faked at its HTTP API, for tests: what camel-bots calls with its API key, as the SDK (AgentRuntime, volume
 // handles) and @camelai/run/server's agent handler call it. Definitions (keyed, with revisions), keyed agents (their
-// mounts, prompts and human inputs), browser tokens and volumes; every request recorded. Identity tokens for the
-// builder's tools are signed by the SDK's testRuntime, whose keys `fetch` serves at /.well-known/.
+// mounts, prompts and human inputs), browser tokens and volumes; every request recorded. Tool calls reach camel-bots
+// through `runtime` (the SDK's testRuntime, which signs their identity tokens, its keys served at /.well-known/ by
+// `fetch`), and what they send and get back is recorded too, so `saw` covers everything camelRun (and so the model)
+// would see.
 //
-// It follows camelRun's rules where camel-bots relies on them (camelai-run src/client-sessions.ts, src/inputs.ts,
-// src/api-schemas.ts): an existing agent's subject, context, definition and mounts can't change through an upsert (409),
-// an upsert without mounts keeps them, an agent has at most 16 mounts, a system prompt is at most 32,000 characters, a
-// new message supersedes the agent's pending inputs, and only an input's audience may answer it.
+// It follows camelRun's rules where camel-bots relies on them (camelai-run src/api.ts, src/client-sessions.ts,
+// src/inputs.ts, src/volumes.ts, src/api-schemas.ts):
+// - an agent's routes take its id; only /credentials also takes the key it was made with;
+// - an upsert can't change an existing agent's subject, context, definition or mounts (409), and keeps its mounts when
+//   given none; a key whose agent was deleted makes a new agent, with a new id;
+// - mounts: at most 16, each `ro` or `rw`, of a volume that exists, none inside another;
+// - a definition needs a name, and a system prompt of at most 32,000 characters; a PATCH giving fields is always a new
+//   revision;
+// - only an agent whose definition sets humanInput or the ask_user builtin can be asked for input; an input is for
+//   the person whose message started the turn; a new message supersedes the pending ones;
+// - an answer must fit its input (a url's or a decline's carries no content), and the same answer again is 200;
+// - creates answer 201; errors are `{ error, code }`.
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -14,7 +24,9 @@ import { isDeepStrictEqual } from "node:util";
 import { testRuntime } from "@camelai/run/testing";
 
 export interface FakeCall { method: string; path: string; body: any; text: string; headers: IncomingMessage["headers"] }
-export interface FakeMount { volumeId: string; path: string; mode?: string }
+/** A tool call through `runtime`: what reached the tool server, and what camelRun got back from it. */
+export interface FakeToolCall { request: string; headers: Record<string, string>; response: string }
+export interface FakeMount { volumeId: string; path: string; mode: "ro" | "rw"; subpath?: string; notify?: boolean }
 export interface FakeDefinition { id: string; key: string; revision: number; createdAt: number; updatedAt: number; fields: Record<string, any> }
 export interface FakeInput {
   id: string; agent: string; tenant: string; requestId: string; toolCallId: string;
@@ -24,7 +36,7 @@ export interface FakeInput {
   answer?: { action: "accept" | "decline" | "cancel"; content?: unknown; by: Record<string, unknown>; at: number };
   createdAt: number; expiresAt: number;
 }
-export interface FakePrompt { text: string; requestId: string; from?: { id: string; name?: string }; metadata?: Record<string, string>; whileRunning?: string }
+export interface FakePrompt { text: string; requestId: string; from?: { id: string; name?: string }; actor?: string; metadata?: Record<string, string>; whileRunning?: string }
 export interface FakeAgent {
   id: string; key: string;
   /** What its latest upsert asked for (POST /v1/agents). */
@@ -40,25 +52,32 @@ const TENANT = "test";
 const MAX_MOUNTS = 16;
 const MAX_SYSTEM_PROMPT = 32_000;
 const FINAL = { accept: "answered", decline: "declined", cancel: "cancelled" } as const;
+const MOUNT_FIELDS = ["volumeId", "path", "mode", "subpath", "notify"];
 const sha1 = (text: string) => createHash("sha1").update(text).digest("hex");
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, inner) =>
   inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => a < b ? -1 : 1)) : inner);
 const sameMounts = (a: FakeMount[], b: FakeMount[]) =>
   isDeepStrictEqual(a.map(({ volumeId, path, mode }) => ({ volumeId, path, mode: mode ?? "rw" })), b.map(({ volumeId, path, mode }) => ({ volumeId, path, mode: mode ?? "rw" })));
+/** An agent's own workspace volume, named after it as camelRun names it (VolumeService.workspaceOf). */
+const workspaceOf = (agent: string) => `vol_${createHash("sha256").update(`workspace:${agent}`).digest("hex").slice(0, 24)}`;
+const within = (path: string, parent: string) => path === parent || path.startsWith(`${parent}/`);
 
 export type FakeCamelRun = Awaited<ReturnType<typeof fakeCamelRun>>;
 
 export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const apiKey = options.apiKey ?? "camelrun-key";
   const calls: FakeCall[] = [];
+  const toolCalls: FakeToolCall[] = [];
   /** By key (the upsert's Idempotency-Key). */
   const definitions = new Map<string, FakeDefinition>();
   /** By key (the upsert's Idempotency-Key). */
   const agents = new Map<string, FakeAgent>();
+  /** How many agents each key has had deleted: the next is a new one, with a new id. */
+  const generations = new Map<string, number>();
   const volumes = new Map<string, FakeVolume>();
+  /** The agents' own workspace volumes (apart from `volumes`, which holds the ones camel-bots made). */
+  const workspaces = new Set<string>();
   const agentById = (id: string) => [...agents.values()].find(agent => agent.id === id);
-  /** An agent by its id or the key it was made with, as camelRun's agent routes take either. */
-  const agentOf = (ref: string) => agents.get(ref) ?? agentById(ref);
   const definitionView = (definition: FakeDefinition) => ({ ...definition.fields, id: definition.id, revision: definition.revision, createdAt: definition.createdAt, updatedAt: definition.updatedAt });
 
   class Refused extends Error {
@@ -68,20 +87,52 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   }
   const refuse = (status: number, code: string, message: string): never => { throw new Refused(status, code, message); };
   const checkDefinition = (fields: Record<string, any>) => {
+    if (typeof fields.name !== "string" || !fields.name.trim() || fields.name.trim().length > 120) refuse(400, "invalid_request", "name: 1 to 120 characters");
     const prompt = fields.systemPrompt;
     if (prompt !== undefined && prompt !== null && (typeof prompt !== "string" || !prompt.trim() || prompt.trim().length > MAX_SYSTEM_PROMPT)) {
       refuse(400, "invalid_request", `systemPrompt: at most ${MAX_SYSTEM_PROMPT} characters`);
     }
   };
-  const checkMounts = (mounts: FakeMount[]) => {
-    if (mounts.length > MAX_MOUNTS) refuse(400, "invalid_request", `An agent has at most ${MAX_MOUNTS} mounts`);
-    if (new Set(mounts.map(mount => mount.path)).size !== mounts.length) refuse(400, "invalid_request", "Two mounts at one path");
+  const checkMounts = (requested: unknown): FakeMount[] => {
+    if (!Array.isArray(requested) || requested.length > MAX_MOUNTS) refuse(400, "invalid_request", `mounts must be an array of at most ${MAX_MOUNTS}`);
+    const mounts: FakeMount[] = [];
+    for (const mount of requested as FakeMount[]) {
+      if (!mount || typeof mount !== "object" || Object.keys(mount).some(key => !MOUNT_FIELDS.includes(key))) refuse(400, "invalid_request", "A mount is {volumeId, path, mode: \"ro\" | \"rw\", subpath?, notify?}");
+      if (typeof mount.path !== "string" || !mount.path.startsWith("/") || mount.path === "/" || mount.path.endsWith("/")) refuse(400, "invalid_request", "A mount path needs a name, like /workspace");
+      if (mount.mode !== "ro" && mount.mode !== "rw") refuse(400, "invalid_request", "mode must be ro or rw");
+      if (!volumes.has(mount.volumeId) && !workspaces.has(mount.volumeId)) refuse(404, "not_found", `Unknown volume ${String(mount.volumeId)}`);
+      if (mounts.some(other => within(mount.path, other.path) || within(other.path, mount.path))) refuse(400, "invalid_request", `Mount path ${mount.path} overlaps another mount`);
+      mounts.push(mount);
+    }
+    return mounts;
+  };
+  /** Whether the agent has someone to ask: its definition (or, without one, the agent) sets humanInput or ask_user. */
+  const asks = (agent: FakeAgent) => {
+    const sources = agent.body?.definition ? [...definitions.values()].find(entry => entry.id === agent.body.definition)?.fields : agent.body;
+    return !!(sources?.humanInput || sources?.builtins?.includes("ask_user"));
   };
   /** The agent's pending inputs close when a new message comes, as camelRun's do (state superseded). */
   const supersede = (agent: FakeAgent) => {
     for (const input of agent.inputs) {
       if (input.state === "pending") Object.assign(input, { state: "superseded", answer: { action: "cancel", by: { system: "superseded" }, at: Date.now() } });
     }
+  };
+  /** An answer as camelRun takes it (inputs.ts answerInput): content only where the input asks for some. */
+  const answerOf = (input: FakeInput, body: any): { action: keyof typeof FINAL; content?: unknown } => {
+    const action = body?.action;
+    if (!(action in FINAL)) refuse(400, "invalid_request", "action is accept, decline or cancel");
+    if (action !== "accept" || input.kind === "approval" || input.kind === "url") {
+      if (body.content !== undefined && input.kind !== "approval" && input.kind !== "url") refuse(400, "invalid_request", "Only an accepted answer has content");
+      const reason = input.kind === "approval" && action !== "accept" && typeof body.content?.reason === "string" ? { reason: body.content.reason } : undefined;
+      return { action, ...(reason ? { content: reason } : {}) };
+    }
+    if (input.kind === "form") {
+      if (!body.content || typeof body.content !== "object" || Array.isArray(body.content)) refuse(400, "invalid_request", "content does not fit the form's schema");
+      return { action, content: body.content };
+    }
+    const answers = body.content?.answers;
+    if (!answers || typeof answers !== "object" || Array.isArray(answers)) refuse(400, "invalid_request", "Answer questions with content: { answers: { \"<question>\": \"<label>\" } }");
+    return { action, content: { answers } };
   };
 
   /** The answer to one request: a status and its JSON, or a volume file's content. */
@@ -102,7 +153,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       const known = definitions.get(key);
       if (!known) definitions.set(key, { id: `def_${sha1(key).slice(0, 16)}`, key, revision: 1, createdAt: now, updatedAt: now, fields: body });
       else if (canonical(known.fields) !== canonical(body)) Object.assign(known, { revision: known.revision + 1, updatedAt: now, fields: body });
-      return [200, definitionView(definitions.get(key)!)];
+      return [201, definitionView(definitions.get(key)!)];
     }
     const definitionPath = /^\/v1\/definitions\/([^/]+)$/.exec(path);
     if (definitionPath) {
@@ -119,7 +170,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         const fields = { ...definition.fields };
         for (const [name, value] of Object.entries(changes)) if (value === null) delete fields[name]; else fields[name] = value;
         checkDefinition(fields);
-        if (canonical(fields) !== canonical(definition.fields)) Object.assign(definition, { revision: definition.revision + 1, updatedAt: Date.now(), fields });
+        // Every update is a revision of its own, changed or not.
+        if (Object.keys(changes).length) Object.assign(definition, { revision: definition.revision + 1, updatedAt: Date.now(), fields });
         const made = [...agents.values()].filter(agent => agent.body?.definition === definition.id);
         return [200, { ...definitionView(definition), ...(apply === "all" ? { applied: made.map(agent => ({ agent: agent.id, requestId: `configure_${randomBytes(4).toString("hex")}`, status: "updated" })) } : {}) }];
       }
@@ -139,30 +191,37 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         ];
         if (fixed.length) refuse(409, "conflict", `An existing agent's ${fixed.join(", ")} cannot change; delete it (DELETE /v1/agents/${known.id}) or use another idempotency key`);
         known.body = body;
-        return [200, { id: known.id, token: `agent-token-${known.id}`, expiresAt: null }];
+        return [201, { id: known.id, token: `agent-token-${known.id}`, expiresAt: null }];
       }
-      const mounts: FakeMount[] = body.mounts ?? [{ volumeId: `vol_${sha1(key).slice(0, 24)}`, path: "/workspace", mode: "rw" }];
-      checkMounts(mounts);
-      const agent: FakeAgent = { id: `client_${sha1(key)}`, key, body, mounts, prompts: [], inputs: [] };
+      const generation = generations.get(key) ?? 0;
+      const id = `client_${sha1(generation ? `${key}#${generation}` : key)}`;
+      let mounts: FakeMount[];
+      if (body.mounts === undefined) {
+        workspaces.add(workspaceOf(id));
+        mounts = [{ volumeId: workspaceOf(id), path: "/workspace", mode: "rw" }];
+      } else mounts = checkMounts(body.mounts);
+      const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [] };
       agents.set(key, agent);
-      return [200, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null }];
+      return [201, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null }];
     }
     const agentPath = /^\/v1\/agents\/([^/]+)(?:\/(.+))?$/.exec(path);
     if (agentPath) {
-      const agent = agentOf(decodeURIComponent(agentPath[1]));
+      const ref = decodeURIComponent(agentPath[1]);
       const rest = agentPath[2];
-      if (!agent) return refuse(404, "not_found", "No such agent");
+      // Only /credentials looks an agent up by its key as well; every other route takes its id.
+      const agent = rest === "credentials" ? agents.get(ref) ?? agentById(ref) : agentById(ref);
+      if (!agent) return refuse(404, "not_found", "Unknown agent");
       if (rest === "credentials" && method === "GET") return [200, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null }];
       if (rest === undefined && method === "DELETE") {
+        // Its own workspace goes with it; volumes mounted from elsewhere stay.
         agents.delete(agent.key);
+        workspaces.delete(workspaceOf(agent.id));
+        generations.set(agent.key, (generations.get(agent.key) ?? 0) + 1);
         return [200, { deleted: true }];
       }
       if (rest === "mounts" && method === "GET") return [200, agent.mounts];
-      if (rest === "mounts" && method === "PUT") {
-        checkMounts(body.mounts);
-        return [200, agent.mounts = body.mounts];
-      }
-      if (rest === "browser-tokens" && method === "POST") return [200, { token: `browser-${agent.id}`, expiresAt: Date.now() + 900_000, agentId: agent.id, url: "http://camelrun.test" }];
+      if (rest === "mounts" && method === "PUT") return [200, agent.mounts = checkMounts(body?.mounts)];
+      if (rest === "browser-tokens" && method === "POST") return [201, { token: `browser-${agent.id}`, expiresAt: Date.now() + 900_000, agentId: agent.id, url: "http://camelrun.test" }];
       if (rest === "prompt" && method === "POST") {
         const known = agent.prompts.find(prompt => prompt.requestId === body.requestId);
         if (known) return [200, { id: known.requestId, state: "running" }];
@@ -178,19 +237,19 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       if (answered && method === "POST") {
         const input = agent.inputs.find(entry => entry.id === decodeURIComponent(answered[1]));
         if (!input) return refuse(404, "not_found", "No such input");
-        const action = body?.action as keyof typeof FINAL;
-        if (!(action in FINAL)) refuse(400, "invalid_request", "action is accept, decline or cancel");
+        const answer = answerOf(input, body);
         const who = body.from?.id ?? body.actor;
         const audience = input.responders.audience ?? [];
         if (audience.length && who === undefined) refuse(400, "invalid_request", `This input is for ${audience.join(", ")}: answer with from or actor naming who answers`);
-        if (audience.length && !audience.includes(who)) refuse(403, "forbidden", "Not one of the input's responders");
+        if (audience.length && !audience.includes(who)) refuse(403, "forbidden", "This person may not answer this input");
         if (input.state !== "pending") {
-          if (input.answer?.action === action && input.state === FINAL[action]) return [200, { input, request: null }];
-          refuse(409, "conflict", `The input is ${input.state}`);
+          const same = input.answer && !input.answer.by.system && input.answer.action === answer.action && canonical(input.answer.content ?? null) === canonical(answer.content ?? null);
+          if (same) return [200, { input, request: null }];
+          refuse(409, "conflict", `This input is already ${input.state}`);
         }
         Object.assign(input, {
-          state: FINAL[action],
-          answer: { action, ...(body.content !== undefined ? { content: body.content } : {}), by: { via: "api", ...(body.from ? { from: body.from } : {}), ...(body.actor ? { actor: body.actor } : {}) }, at: Date.now() },
+          state: FINAL[answer.action],
+          answer: { ...answer, by: { via: "api", ...(body.from ? { from: body.from } : {}), ...(body.actor ? { actor: body.actor } : {}) }, at: Date.now() },
         });
         return [202, { input, request: null }];
       }
@@ -200,7 +259,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     if (method === "POST" && path === "/v1/volumes") {
       const id = `vol_${randomBytes(12).toString("hex")}`;
       volumes.set(id, { seq: 0, files: new Map() });
-      return [200, { id, name: body?.name ?? "", createdAt: Date.now(), seq: 0, files: 0, bytes: 0 }];
+      return [201, { id, name: body?.name ?? "", createdAt: Date.now(), seq: 0, files: 0, bytes: 0 }];
     }
     const [, id, file] = /^\/v1\/volumes\/(vol_[0-9a-f]{24})(?:\/files(\/.*)?)?$/.exec(path) ?? [];
     const volume = id ? volumes.get(id) : undefined;
@@ -242,37 +301,67 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   // Signs identity tokens for tool calls; its keys are served at /.well-known/ through `fetch`.
-  const runtime = await testRuntime({ url });
+  const signer = await testRuntime({ url });
   const fetchVia = ((input: RequestInfo | URL, init?: RequestInit) =>
-    new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? runtime.fetch(input as never, init) : fetch(input, init)) as typeof fetch;
+    new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? signer.fetch(input as never, init) : fetch(input, init)) as typeof fetch;
+  const headersOf = (headers: Headers) => Object.fromEntries([...headers]);
+  /** A tool server whose every request and answer is recorded: what camelRun sends tools, and what it hands the model. */
+  const recorded = (handler: (request: Request) => Promise<Response>) => async (request: Request) => {
+    const sent = await request.clone().text();
+    const response = await handler(request);
+    toolCalls.push({ request: sent, headers: { ...headersOf(request.headers), ...headersOf(response.headers) }, response: await response.clone().text() });
+    return response;
+  };
+  const runtime: typeof signer = {
+    ...signer,
+    callTool: (handler, serverUrl, name, args, identity) => signer.callTool(recorded(handler), serverUrl, name, args, identity),
+    // A request made here is recorded as it is made; send it through `recorded` to record its answer too.
+    request: async (serverUrl, message, identity) => {
+      const request = await signer.request(serverUrl, message, identity);
+      toolCalls.push({ request: await request.clone().text(), headers: headersOf(request.headers), response: "" });
+      return request;
+    },
+  };
 
   return {
-    url, apiKey, calls, definitions, agents, volumes, runtime,
+    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime,
     /** The fetch camel-bots is given: camelRun's API here, its signing keys from `runtime`. */
     fetch: fetchVia,
-    /** An agent by its id or key. */
-    agent: agentOf,
+    /** A tool server's handler, recording what goes through it as `runtime.callTool` does. */
+    recorded,
+    /** An agent by its id or the key it was made with (for tests; camelRun's own routes take ids). */
+    agent: (ref: string) => agents.get(ref) ?? agentById(ref),
     /**
-     * What a tool's `requireUrl` or `ask`, or ask_user, leaves waiting: a pending input on the agent, for the person
-     * whose message started the turn (`audience`), as camelRun records it.
+     * What a tool's `requireUrl` or `ask`, or ask_user, leaves waiting: a pending input on the agent, as camelRun
+     * records it. It is for the person whose latest message started the turn (its actor, or sender), unless
+     * `audience` says otherwise; an agent with nobody to ask (no humanInput, no ask_user) can't ask at all.
      */
-    ask(agentRef: string, input: Pick<FakeInput, "kind" | "message" | "detail"> & { audience?: string[]; toolCallId?: string; requestId?: string; expiresInSeconds?: number }): FakeInput {
-      const agent = agentOf(agentRef);
-      if (!agent) throw new Error(`fake camelRun has no agent ${agentRef}`);
+    ask(agentId: string, input: Pick<FakeInput, "kind" | "message" | "detail"> & { audience?: string[]; toolCallId?: string; requestId?: string; expiresInSeconds?: number }): FakeInput {
+      const agent = agentById(agentId);
+      if (!agent) throw new Error(`fake camelRun has no agent ${agentId}`);
+      if (!asks(agent)) throw new Error(`Agent ${agentId} has nobody to ask: its definition sets neither humanInput nor the ask_user builtin`);
+      const turn = agent.prompts.at(-1);
+      const actor = turn?.actor ?? turn?.from?.id;
+      const audience = input.audience ?? (actor ? [actor] : undefined);
       const now = Date.now();
       const asked: FakeInput = {
         id: `in_${randomBytes(8).toString("hex")}`, agent: agent.id, tenant: TENANT,
-        requestId: input.requestId ?? agent.prompts.at(-1)?.requestId ?? `req_${randomBytes(4).toString("hex")}`,
+        requestId: input.requestId ?? turn?.requestId ?? `req_${randomBytes(4).toString("hex")}`,
         toolCallId: input.toolCallId ?? `call_${randomBytes(4).toString("hex")}`,
         kind: input.kind, message: input.message, detail: input.detail,
-        responders: input.audience ? { audience: input.audience } : {},
+        responders: audience?.length ? { audience } : {},
         state: "pending", createdAt: now, expiresAt: now + (input.expiresInSeconds ?? 7 * 86_400) * 1000,
       };
       agent.inputs.push(asked);
       return asked;
     },
-    /** Whether any request camelRun got carried `text` (in its body or URL). */
-    saw: (text: string) => calls.some(call => call.text.includes(text) || call.path.includes(text)),
+    /**
+     * Whether `text` reached camelRun: in any request camel-bots made to it (path, headers, body), or in any tool call's
+     * request or answer through `runtime` (what the model would read).
+     */
+    saw: (text: string) =>
+      calls.some(call => call.text.includes(text) || call.path.includes(text) || JSON.stringify(call.headers).includes(text)) ||
+      toolCalls.some(call => call.request.includes(text) || call.response.includes(text) || JSON.stringify(call.headers).includes(text)),
     close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }),
   };
 }
