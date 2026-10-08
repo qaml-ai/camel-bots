@@ -1,0 +1,106 @@
+import { createRootRoute, createRoute, createRouter, Link, Outlet } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
+import { z } from "zod";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { RequireMe } from "@/pages/require-me";
+import { Landing } from "@/pages/landing";
+import { Home } from "@/pages/home/home";
+import { Describe } from "@/pages/describe";
+import { api } from "@/api";
+
+// The bot page (builder, preview, dashboard) is most of the app: it loads when first opened.
+const BotPage = lazy(() => import("@/pages/bot/bot-page").then((module) => ({ default: module.BotPage })));
+import { useNotice } from "@/lib/use-notice";
+
+const root = createRootRoute({
+  component: () => (
+    <TooltipProvider delayDuration={300}>
+      <Outlet />
+      <Toaster position="bottom-right" />
+    </TooltipProvider>
+  ),
+  notFoundComponent: () => (
+    <div className="grid min-h-dvh place-items-center p-6 text-center">
+      <div>
+        <div className="text-5xl">🫥</div>
+        <h1 className="mt-4 text-xl font-semibold">Nothing here</h1>
+        <Link to="/" className="mt-4 inline-block text-brand hover:underline">Back to your bots</Link>
+      </div>
+    </div>
+  ),
+});
+
+const index = createRoute({
+  getParentRoute: () => root,
+  path: "/",
+  validateSearch: z.object({ signinError: z.string().optional(), installError: z.string().optional() }),
+  component: function Index() {
+    const search = index.useSearch();
+    useNotice(search.signinError ? "Signing in with Discord didn't work. Try again." : search.installError ?? null);
+    return <RequireMe signedOut={<Landing />}>{(me) => <Home me={me} />}</RequireMe>;
+  },
+});
+const create = createRoute({ getParentRoute: () => root, path: "/new", component: () => <RequireMe>{(me) => <Describe me={me} />}</RequireMe> });
+
+const botSearch = z.object({
+  tab: z.enum(["build", "dashboard"]).optional().catch(undefined),
+  /** Back from installing the app in a server (`installed=1&guildId=…`): "Add to Discord" opens on it. */
+  installed: z.string().optional(),
+  guildId: z.string().optional(),
+  installError: z.string().optional(),
+});
+export const botRoute = createRoute({
+  getParentRoute: () => root,
+  path: "/bots/$botId",
+  validateSearch: botSearch,
+  component: function Bot() {
+    const { botId } = botRoute.useParams();
+    return (
+      <RequireMe>
+        {(me) => (
+          <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+            <BotPage me={me} botId={botId} />
+          </Suspense>
+        )}
+      </RequireMe>
+    );
+  },
+});
+
+// Mock mode only: stands in for Discord's install page.
+const MockDiscordInstall =
+  import.meta.env.VITE_API === "mock"
+    ? lazy(() => import("@/pages/mock-discord-install").then((module) => ({ default: module.MockDiscordInstall })))
+    : () => null;
+const mockInstall = createRoute({
+  getParentRoute: () => root,
+  path: "/mock-discord/install",
+  validateSearch: z.object({ bot: z.string(), guildId: z.string() }),
+  component: function Install() {
+    const search = mockInstall.useSearch();
+    return (
+      <Suspense>
+        <MockDiscordInstall botId={search.bot} guildId={search.guildId} />
+      </Suspense>
+    );
+  },
+});
+
+export const router = createRouter({
+  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, mockInstall] : [index, create, botRoute]),
+  defaultPreload: "intent",
+  scrollRestoration: true,
+  // Plain query strings: Discord ids are too big for JSON numbers, so every value stays a string.
+  parseSearch: (search) => Object.fromEntries(new URLSearchParams(search)),
+  stringifySearch: (search) => {
+    const query = new URLSearchParams(Object.entries(search).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)])).toString();
+    return query ? `?${query}` : "";
+  },
+});
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}

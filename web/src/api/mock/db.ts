@@ -1,0 +1,206 @@
+import type { Activity, Bot, Channel, Guild, LogLine, Me } from "../types";
+import { COMMANDS } from "./commands";
+
+/** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
+
+export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> }
+export interface MockBot {
+  bot: Bot;
+  kind: Kind;
+  /** The draft: its commands and files (what the preview runs). */
+  commands: string[];
+  files: Record<string, string>;
+  versions: MockVersion[];
+  testData: Record<string, number | string>;
+  events: Activity[];
+  logs: LogLine[];
+  /** The builder chat's turns so far (rebuilt into a snapshot on load). */
+  turns: Array<{ user: string; steps: Array<{ name: string; args: Record<string, unknown>; result: string }>; reply: string; at: number }>;
+}
+export interface MockState { signedIn: boolean; bots: MockBot[]; installed: string[]; seq: number }
+
+export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";
+export const KIND_FEATURES: Record<Kind, string[]> = {
+  dice: ["roll", "stats", "help"],
+  trivia: ["trivia", "score", "help"],
+  welcome: ["welcome", "rules", "help"],
+  poll: ["poll", "help"],
+  general: ["ping", "hello", "help"],
+};
+export function kindOf(description: string): Kind {
+  if (/\b(dice|roll|d20|rpg|dnd)\b/i.test(description)) return "dice";
+  if (/\b(trivia|quiz|question)\b/i.test(description)) return "trivia";
+  if (/\b(welcome|greet|onboard|new member)\b/i.test(description)) return "welcome";
+  if (/\b(poll|vote|survey)\b/i.test(description)) return "poll";
+  return "general";
+}
+
+export const ME: Me = { id: "200000000000000001", name: "Rowan", avatarUrl: null };
+export const GUILDS: Guild[] = [
+  { id: "900000000000000001", name: "Cozy Corner", iconUrl: null, canManage: true, botInstalled: true },
+  { id: "900000000000000002", name: "Dice Goblins", iconUrl: null, canManage: true, botInstalled: true },
+  { id: "900000000000000003", name: "Study Hall", iconUrl: null, canManage: true, botInstalled: false },
+  { id: "900000000000000004", name: "Pixel Pals", iconUrl: null, canManage: false, botInstalled: false },
+];
+export const CHANNELS: Record<string, Channel[]> = {
+  "900000000000000001": [
+    { id: "910000000000000001", name: "general", category: "Text channels" },
+    { id: "910000000000000002", name: "bot-playground", category: "Text channels" },
+    { id: "910000000000000003", name: "memes", category: "Text channels" },
+    { id: "910000000000000004", name: "announcements", category: "Info" },
+  ],
+  "900000000000000002": [
+    { id: "920000000000000001", name: "tavern", category: "Campaign" },
+    { id: "920000000000000002", name: "dice-tower", category: "Campaign" },
+    { id: "920000000000000003", name: "off-topic", category: "Chat" },
+  ],
+  "900000000000000003": [
+    { id: "930000000000000001", name: "general", category: null },
+    { id: "930000000000000002", name: "homework-help", category: null },
+  ],
+};
+
+/** bot.ts for a set of commands, so the code viewer has something true to show. */
+export function sourceFor(name: string, commands: string[]): Record<string, string> {
+  const body = commands.map((command) => COMMANDS[command]?.source).filter(Boolean).join("\n\n");
+  return {
+    "bot.ts": `// ${name}: written by your builder. Ask it for changes, or edit here.
+import { rollDice, pickQuestion, answerButtons, voteButtons, helpEmbed, RULES } from "./helpers.ts";
+import manifest from "./commands.json";
+
+export default {
+  async command(event, ctx) {
+${body}
+  },
+
+  async message(event, ctx) {
+    if (event.message.mentionsBot) {
+      await ctx.reply(\`Hi \${event.user.name}! Type / to see what I can do.\`);
+    }
+  },
+};
+`,
+    "helpers.ts": `export function rollDice(sides: number, count = 1): number[] {
+  return Array.from({ length: Math.min(count, 10) }, () => 1 + Math.floor(Math.random() * sides));
+}
+
+export const RULES = {
+  title: "House rules",
+  description: "1. Be kind\\n2. No spam\\n3. Keep it in the right channel\\n4. Have fun",
+};
+`,
+    "commands.json": JSON.stringify({ commands: commands.map((command) => COMMANDS[command]?.spec).filter(Boolean) }, null, 2) + "\n",
+  };
+}
+
+const MIN = 60_000;
+function seedActivity(bot: string, commands: string[], now: number, count: number): { events: Activity[]; logs: LogLine[] } {
+  const users = [{ id: "300000000000000001", name: "kit" }, { id: "300000000000000002", name: "ozzie" }, { id: "300000000000000003", name: "marlowe" }, ME];
+  const events: Activity[] = [];
+  const logs: LogLine[] = [];
+  for (let index = 0; index < count; index++) {
+    const at = now - index * 7 * MIN - (index % 3) * 41_000;
+    const failed = index === 4;
+    const name = commands[index % commands.length];
+    const id = `${bot}-ev-${index}`;
+    events.push({ id, at, version: 1, kind: "command", name, user: users[index % users.length], channelName: "dice-tower", ok: !failed, wallMs: 18 + ((index * 37) % 140), reason: failed ? "code" : null, error: failed ? "TypeError: Cannot read properties of undefined (reading 'length')" : null });
+    logs.push({ id: `${id}-log`, at: at + 5, level: failed ? "error" : "info", message: failed ? `/${name} failed: TypeError: Cannot read properties of undefined (reading 'length')` : `/${name} by ${users[index % users.length].name}`, eventId: id });
+  }
+  return { events, logs };
+}
+
+function seedBot(id: string, name: string, emoji: string, description: string, kind: Kind, versionCount: number, now: number, extra: Partial<Bot>): MockBot {
+  const features = KIND_FEATURES[kind];
+  const versions: MockVersion[] = Array.from({ length: versionCount }, (_, index) => {
+    const commands = features.slice(0, Math.min(index + 1, features.length));
+    return { version: index + 1, createdAt: now - (versionCount - index) * 26 * 60 * MIN, commands, files: sourceFor(name, commands) };
+  });
+  const latest = versions.at(-1);
+  const released = extra.releasedVersion ?? null;
+  const activity = released ? seedActivity(id, latest?.commands ?? features, now, 14) : { events: [], logs: [] };
+  return {
+    bot: { id, name, description, avatarEmoji: emoji, status: "draft", releasedVersion: null, bindings: [], updatedAt: now - 3 * 60 * MIN, draftChanged: false, lastActivityAt: activity.events[0]?.at ?? null, ...extra },
+    kind,
+    commands: latest?.commands ?? [],
+    files: latest?.files ?? sourceFor(name, []),
+    versions,
+    testData: {},
+    turns: versions.map((version, index) => ({
+      user: index === 0 ? description : `Add a /${version.commands.at(-1)} command`,
+      steps: [
+        { name: "read_file", args: { path: "bot.ts" }, result: "ok" },
+        { name: "write_file", args: { path: "bot.ts" }, result: "ok" },
+        { name: "check", args: {}, result: JSON.stringify({ ok: true, checks: 3 }) },
+        { name: "preview", args: { kind: "command", command: version.commands.at(-1) }, result: JSON.stringify({ ok: true }) },
+      ],
+      reply: index === 0
+        ? `${name} is ready to try. It has **/${version.commands[0]}** — ${COMMANDS[version.commands[0]].spec.description.toLowerCase()}.\n\nGive it a go on the right.`
+        : `Done — I added **/${version.commands.at(-1)}**. Everything else works as before.`,
+      at: version.createdAt - 30_000,
+    })),
+    ...activity,
+  };
+}
+
+export function seedState(scenario: string | null): MockState {
+  const now = Date.now();
+  if (scenario === "empty" || scenario === "new") return { signedIn: scenario === "empty", bots: [], installed: [], seq: 1 };
+  return {
+    signedIn: true,
+    installed: [],
+    seq: 10,
+    bots: [
+      seedBot("bot_mochi", "mochi", "🎲", "Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.", "dice", 2, now, {
+        status: "live", releasedVersion: 2,
+        bindings: [{ guildId: GUILDS[1].id, guildName: GUILDS[1].name, channelId: "920000000000000002", channelName: "dice-tower" }],
+      }),
+      seedBot("bot_quizzy", "quizzy", "🧠", "Posts a trivia question when asked and keeps score.", "trivia", 3, now, {
+        status: "paused", releasedVersion: 3,
+        bindings: [{ guildId: GUILDS[0].id, guildName: GUILDS[0].name, channelId: "910000000000000002", channelName: "bot-playground" }],
+      }),
+      seedBot("bot_penny", "penny", "👋", "Welcomes new members and shows the rules.", "welcome", 1, now, { status: "draft" }),
+    ],
+  };
+}
+
+const KEY = "camel-bots:mock";
+
+/** `?fast` (kept for the session) shortens every delay, for tests. */
+export function fast(): boolean {
+  try {
+    return window.sessionStorage.getItem(`${KEY}:fast`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function load(): MockState {
+  const params = new URLSearchParams(window.location.search);
+  try {
+    if (params.has("fast")) window.sessionStorage.setItem(`${KEY}:fast`, "1");
+  } catch {
+    // Tests run with storage on.
+  }
+  const scenario = params.get("mock");
+  if (scenario) {
+    const state = seedState(scenario);
+    save(state);
+    return state;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(KEY);
+    if (raw) return JSON.parse(raw) as MockState;
+  } catch {
+    // Storage is off or corrupt: start over.
+  }
+  const state = seedState(null);
+  state.signedIn = false;
+  return state;
+}
+export function save(state: MockState) {
+  try {
+    window.sessionStorage.setItem(KEY, JSON.stringify(state));
+  } catch {
+    // The mock still works in memory.
+  }
+}

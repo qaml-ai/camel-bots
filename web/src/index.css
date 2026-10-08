@@ -1,0 +1,148 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Zinc, plus one accent: Discord's blurple, so "Add to Discord" and the preview feel at home. */
+:root {
+  --radius: 0.75rem;
+  --background: oklch(0.985 0 0);
+  --foreground: oklch(0.141 0.005 285.823);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.141 0.005 285.823);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.141 0.005 285.823);
+  --primary: oklch(0.21 0.006 285.885);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.967 0.001 286.375);
+  --secondary-foreground: oklch(0.21 0.006 285.885);
+  --muted: oklch(0.967 0.001 286.375);
+  --muted-foreground: oklch(0.5 0.016 285.938);
+  --accent: oklch(0.955 0.002 286.375);
+  --accent-foreground: oklch(0.21 0.006 285.885);
+  --destructive: oklch(0.56 0.23 27.325);
+  --border: oklch(0.92 0.004 286.32);
+  --input: oklch(0.9 0.004 286.32);
+  --ring: oklch(0.585 0.2 277);
+  --brand: oklch(0.56 0.2 277);
+  --brand-foreground: oklch(0.99 0 0);
+  --brand-soft: oklch(0.95 0.03 277);
+  --success: oklch(0.55 0.14 155);
+  --warning: oklch(0.62 0.15 60);
+
+  /* The Discord-style preview channel. */
+  --dc-bg: oklch(1 0 0);
+  --dc-hover: oklch(0.975 0.002 286);
+  --dc-text: oklch(0.3 0.01 270);
+  --dc-muted: oklch(0.5 0.01 270);
+  --dc-embed: oklch(0.97 0.003 270);
+  --dc-input: oklch(0.95 0.004 270);
+  --dc-mention: oklch(0.93 0.05 277);
+}
+
+.dark {
+  --background: oklch(0.16 0.004 285.8);
+  --foreground: oklch(0.975 0 0);
+  --card: oklch(0.2 0.005 285.8);
+  --card-foreground: oklch(0.975 0 0);
+  --popover: oklch(0.21 0.006 285.885);
+  --popover-foreground: oklch(0.975 0 0);
+  --primary: oklch(0.96 0.001 286.375);
+  --primary-foreground: oklch(0.21 0.006 285.885);
+  --secondary: oklch(0.26 0.006 286.033);
+  --secondary-foreground: oklch(0.975 0 0);
+  --muted: oklch(0.25 0.006 286.033);
+  --muted-foreground: oklch(0.72 0.015 286.067);
+  --accent: oklch(0.26 0.006 286.033);
+  --accent-foreground: oklch(0.975 0 0);
+  --destructive: oklch(0.68 0.19 22.216);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 13%);
+  --ring: oklch(0.68 0.17 277);
+  --brand: oklch(0.6 0.2 277);
+  --brand-foreground: oklch(0.99 0 0);
+  --brand-soft: oklch(0.3 0.08 277);
+  --success: oklch(0.74 0.16 155);
+  --warning: oklch(0.8 0.14 75);
+
+  --dc-bg: oklch(0.24 0.008 270);
+  --dc-hover: oklch(0.225 0.008 270);
+  --dc-text: oklch(0.9 0.006 270);
+  --dc-muted: oklch(0.7 0.01 270);
+  --dc-embed: oklch(0.21 0.008 270);
+  --dc-input: oklch(0.28 0.008 270);
+  --dc-mention: oklch(0.36 0.08 277);
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-soft: var(--brand-soft);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-dc-bg: var(--dc-bg);
+  --color-dc-hover: var(--dc-hover);
+  --color-dc-text: var(--dc-text);
+  --color-dc-muted: var(--dc-muted);
+  --color-dc-embed: var(--dc-embed);
+  --color-dc-input: var(--dc-input);
+  --color-dc-mention: var(--dc-mention);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+}
+
+/* Syntax colors for the code viewer. */
+.tok-k { color: oklch(0.5 0.2 300); }
+.tok-s { color: oklch(0.5 0.13 150); }
+.tok-c { color: var(--muted-foreground); font-style: italic; }
+.tok-n { color: oklch(0.55 0.15 50); }
+.tok-f { color: oklch(0.5 0.17 250); }
+.dark .tok-k { color: oklch(0.75 0.15 300); }
+.dark .tok-s { color: oklch(0.8 0.13 150); }
+.dark .tok-n { color: oklch(0.8 0.13 60); }
+.dark .tok-f { color: oklch(0.78 0.12 240); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
