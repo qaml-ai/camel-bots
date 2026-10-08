@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Bot, BuilderChat, BuilderSnapshot } from "@/api";
 import { releaseBuilderChat, takeBuilderChat } from "@/api/builder-start";
 import { errorText, invalidateDraft } from "@/api/queries";
-import { KICKOFF_KEY } from "@/pages/home/describe-box";
+import { kickoff, sessionStore } from "@/lib/kickoff";
 
 const EMPTY: BuilderSnapshot = { loaded: false, status: "connecting", messages: [], inputs: [], error: null, hasOlder: false, connected: false, agentId: null };
 const noop = () => () => {};
@@ -42,20 +42,14 @@ export function useBuilderChat(bot: Bot) {
 
   const snapshot = useSyncExternalStore(chat ? chat.subscribe : noop, () => chat?.getSnapshot() ?? EMPTY);
 
-  // A brand-new bot: start the builder on what was asked, once, when the chat is up (kept until then). The chat is the
-  // person's one conversation about all their bots, so it may hold other bots' messages already: what was asked is
-  // taken out of storage as it is sent, which keeps it to once.
+  // A brand-new bot: start the builder on what was asked (kept until then), once the chat is up: tried once per chat,
+  // and forgotten only once sent (src/lib/kickoff.ts).
+  const kicked = useRef<BuilderChat | null>(null);
   useEffect(() => {
-    if (!chat || !snapshot.loaded || !snapshot.connected || snapshot.status === "connecting" || snapshot.status === "error") return;
-    let ask: string | null = null;
-    try {
-      ask = window.sessionStorage.getItem(KICKOFF_KEY(bot.id));
-      window.sessionStorage.removeItem(KICKOFF_KEY(bot.id));
-    } catch {
-      // No storage: the person sends the first message.
-    }
-    if (ask) void chat.send(ask);
-  }, [chat, snapshot.loaded, snapshot.connected, snapshot.status, bot.id]);
+    if (!chat || kicked.current === chat || !snapshot.loaded || !snapshot.connected || snapshot.status === "connecting" || snapshot.status === "error") return;
+    kicked.current = chat;
+    void kickoff(chat, { id: bot.id, name: bot.name }, sessionStore());
+  }, [chat, snapshot.loaded, snapshot.connected, snapshot.status, bot.id, bot.name]);
 
   // Refetch the draft when a write finishes or a turn ends.
   const seen = useRef(new Set<string>());

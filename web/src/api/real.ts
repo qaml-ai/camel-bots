@@ -109,8 +109,9 @@ export const realApi: Api = {
   exportUrl: (id) => `/api/bots/${enc(id)}/export`,
 
   async builder(id): Promise<BuilderChat> {
-    // The bot's builder agent handler: the chat client mints its own short-lived browser tokens through it (with our
-    // session cookie), and streams from camelRun directly.
+    // The person's camel-builder chat, through the bot's route (which names the bot in each message it sends): the chat
+    // client mints its own short-lived browser tokens through it (with our session cookie), and streams from camelRun
+    // directly.
     return builderChat({ endpoint: `/api/bots/${enc(id)}/builder`, headers: { "X-Requested-With": "fetch" } });
   },
 
