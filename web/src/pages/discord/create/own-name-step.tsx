@@ -78,7 +78,7 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, usedPicture
               Keep {app.name}
             </Button>
           ) : null}
-          {tooSoon.picture && picture ? (
+          {tooSoon.picture && picture && app.avatarUrl ? (
             <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => onPicture(undefined)}>
               Keep the current picture
             </Button>
@@ -129,38 +129,41 @@ function AppPicturePicker({ app, picture, onPicture, used, label }: { app: Disco
   const option = "grid size-10 cursor-pointer place-items-center overflow-hidden rounded-full text-xl leading-none outline-2 outline-offset-2 outline-transparent transition-transform select-none peer-checked:outline-white peer-focus-visible:outline-ring hover:-translate-y-px";
   return (
     <div className="grid gap-2">
-      <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-2">
-        {app.avatarUrl ? (
-          <label className="relative">
-            <input type="radio" name="app-picture" className="peer sr-only" aria-label="Its picture in Discord now" checked={!picture} onChange={() => onPicture(undefined)} />
-            <span aria-hidden className={option}>
-              <img src={app.avatarUrl} alt="" className="size-full object-cover" />
-            </span>
-          </label>
-        ) : null}
-        {picture && !picture.emoji ? (
-          <label className="relative">
-            <input type="radio" name="app-picture" className="peer sr-only" aria-label="The picture you uploaded" checked readOnly />
-            <span aria-hidden className={option}>
-              <img src={picture.uri} alt="" className="size-full object-cover" />
-            </span>
-          </label>
-        ) : null}
-        {presets.map((emoji) => (
-          <label key={emoji} className="relative">
-            <input
-              type="radio"
-              name="app-picture"
-              className="peer sr-only"
-              aria-label={`Picture ${emoji}`}
-              checked={picture?.emoji === emoji}
-              onChange={() => onPicture({ emoji, uri: emojiPicture(emoji, PICTURE_COLORS[emoji] ?? "#4f545c") })}
-            />
-            <span aria-hidden className={option} style={{ background: PICTURE_COLORS[emoji] }}>
-              {emoji}
-            </span>
-          </label>
-        ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="radiogroup" aria-label={label} className="flex flex-wrap items-center gap-2">
+          {app.avatarUrl ? (
+            <label className="relative">
+              <input type="radio" name="app-picture" className="peer sr-only" aria-label="Its picture in Discord now" checked={!picture} onChange={() => onPicture(undefined)} />
+              <span aria-hidden className={option}>
+                <img src={app.avatarUrl} alt="" className="size-full object-cover" />
+              </span>
+            </label>
+          ) : null}
+          {picture && !picture.emoji ? (
+            <label className="relative">
+              <input type="radio" name="app-picture" className="peer sr-only" aria-label="The picture you uploaded" checked readOnly />
+              <span aria-hidden className={option}>
+                <img src={picture.uri} alt="" className="size-full object-cover" />
+              </span>
+            </label>
+          ) : null}
+          {presets.map((emoji) => (
+            <label key={emoji} className="relative">
+              <input
+                type="radio"
+                name="app-picture"
+                className="peer sr-only"
+                aria-label={`Picture ${emoji}`}
+                checked={picture?.emoji === emoji}
+                onChange={() => onPicture({ emoji, uri: emojiPicture(emoji, PICTURE_COLORS[emoji] ?? "#4f545c") })}
+              />
+              <span aria-hidden className={option} style={{ background: PICTURE_COLORS[emoji] }}>
+                {emoji}
+              </span>
+            </label>
+          ))}
+        </div>
+        {/* Outside the choices: it opens a file picker, it isn't one of them. */}
         <Button variant="ghost" className="h-10 gap-1.5 rounded-full border border-dashed border-[#4e5058] px-3.5 text-[13px] text-foreground hover:border-foreground hover:text-dc-strong" onClick={() => upload.current?.click()}>
           <ImagePlus className="size-4" />
           Upload a picture
@@ -184,7 +187,9 @@ function AppPicturePicker({ app, picture, onPicture, used, label }: { app: Disco
           }}
         />
       </div>
-      {problem ? <p className={cn("text-[13px] text-dc-red-text")}>{problem}</p> : null}
+      <p role="alert" className={cn("text-[13px] text-dc-red-text empty:hidden")}>
+        {problem}
+      </p>
     </div>
   );
 }

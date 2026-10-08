@@ -1,9 +1,14 @@
+/** The largest picture file read at all. */
+const MAX_FILE = 10 * 1024 * 1024;
+
 /**
  * An image file, scaled down to fit `width`×`height` (never up) and encoded as a data: URI small enough for the
  * server (700 KB): PNG when it fits, else WebP. Animated GIFs come out still.
  */
 export async function imageDataUri(file: File, width: number, height: number, maxBytes = 700 * 1024): Promise<string> {
   if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) throw new Error("Pick a PNG, JPEG, GIF or WebP image.");
+  // Not decoded at all past this: a huge image can take the page's memory.
+  if (file.size > MAX_FILE) throw new Error("That picture is too big. Pick one under 10 MB.");
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, width / bitmap.width, height / bitmap.height);
   const canvas = document.createElement("canvas");

@@ -1,4 +1,8 @@
 import { slugName, uniqueName } from "./naming";
+import { looksLikeToken } from "./token";
+
+/** A bot token typed or pasted where a name goes: a name is public, so it's never sent. */
+const TOKEN_AS_NAME = "That looks like a bot token, not a name. Names are public, so clear it (and reset the token on Discord if it's real).";
 
 /**
  * The Discord-style UI's create flow (docs/discord-ui.md, "Making a bot"): one stepped flow for everyone, with what it
@@ -152,6 +156,7 @@ export const RESERVED_NAMES = ["camel", "help", "settings"];
  */
 export function nameProblem(name: string, yourNames: readonly string[]): string | null {
   if (!name) return "Give it a name.";
+  if (looksLikeToken(name)) return TOKEN_AS_NAME;
   if (name.length > 32) return "Use 32 characters or fewer.";
   if (!/^[a-z0-9_-]+$/.test(name)) return "Use lowercase letters, numbers, - or _ (no spaces).";
   if (RESERVED_NAMES.includes(name)) return `“${name}” is saved for Camel itself. Pick another name.`;
@@ -161,6 +166,7 @@ export function nameProblem(name: string, yourNames: readonly string[]): string 
 
 /** The one-click fix offered under a broken name, or null when there's nothing close that works. */
 export function nameFix(name: string, yourNames: readonly string[]): string | null {
+  if (looksLikeToken(name)) return null;
   let base = slugName(name);
   if (!base) return null;
   if (RESERVED_NAMES.includes(base)) base = `${base}-bot`;
@@ -208,6 +214,7 @@ export const PICTURE_COLORS: Record<string, string> = {
 /** What's wrong with a name for your own app, by Discord's rule for a bot's name, or null. */
 export function appNameProblem(name: string): string | null {
   const trimmed = name.trim();
+  if (looksLikeToken(trimmed)) return TOKEN_AS_NAME;
   if (trimmed.length < 2) return "Use at least 2 characters.";
   if (trimmed.length > 32) return "Use 32 characters or fewer.";
   return null;
@@ -218,7 +225,7 @@ export function appNameProblem(name: string): string | null {
  * app needs Discord's Message Content setting. (Once it's built, `POST /api/bots/{id}/check` knows for sure.)
  */
 export function readsMessages(words: string): boolean {
-  return kindOf(words) === "hello" || /\b(messages?|says?|said|chat|talks?|keywords?|whenever someone|when someone|reads?|responds? to|replies to)\b/i.test(words);
+  return /\b(chat(s|ting)?|talk(s|ing)? (to|with)|keywords?|(when|whenever|if) (someone|anyone|people|somebody|a member) (says?|types?|writes?|posts?|sends?|asks?|mentions?)|reads? (every|all|the|their|people's|new)?\s?messages|respond(s|ing)? to (messages|people|anyone|everyone|questions)|repl(y|ies|ying) to (messages|people|anyone|everyone|questions)|listens?( for)?|answers? questions)\b/i.test(words);
 }
 
 /** The kind's own picture when it's free, else the first free one (or the kind's own, when all are taken). */

@@ -99,8 +99,20 @@ describe("your own app", () => {
     expect(readsMessages("Post a trivia question when asked")).toBe(false);
     expect(readsMessages("Post a trivia question, and chat with people")).toBe(true);
     expect(readsMessages("Reply whenever someone says good morning")).toBe(true);
-    // A bot of no kind the flow knows: it may well read messages.
-    expect(readsMessages("Keep our server tidy")).toBe(true);
+    expect(readsMessages("Read every message and answer questions about our rules")).toBe(true);
+    expect(readsMessages("Listen for the word pizza")).toBe(true);
+    // Sending messages isn't reading them.
+    expect(readsMessages("Post a daily message")).toBe(false);
+    expect(readsMessages("Send a message every morning with the weather")).toBe(false);
+    expect(readsMessages("Keep our server tidy")).toBe(false);
+  });
+
+  it("never takes a bot token as a name: names are public", () => {
+    const token = "MTMwMDAwMDAwMDAwMDAwMDA0Mg.GmOcK1.mockSecretPartOfTheTokenDoNotU";
+    expect(appNameProblem(token)).toMatch(/looks like a bot token/);
+    expect(nameProblem(token, [])).toMatch(/looks like a bot token/);
+    // And no fix made from it.
+    expect(nameFix(token, [])).toBeNull();
   });
 
   it("has a colour for every preset, for the picture Discord gets", () => {

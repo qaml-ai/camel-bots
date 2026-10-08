@@ -28,7 +28,8 @@ is its dashboard, with the private token field (`src/components/discord/token-fi
 (`src/pages/discord/create/`, `/new?step=`), which **+** opens and where someone with no bots yet lands
 (`?mock=empty`). The bot page's Build button opens the current builder (`?tab=build`) for now; the other pages inside
 are still the current ones. In mock mode, a bot token for an own app is its id in base64, `.GmOcK1.`, then any 20 or
-more letters (with "reset" in them, Discord refuses it; with "grant", its app has Requires OAuth2 Code Grant on).
+more letters (with "reset" in them, Discord refuses it; with "grant", its app has Requires OAuth2 Code Grant on; with "elsewhere", its Interactions Endpoint URL points to
+another service; with "nopicture", it has no picture yet).
 
 ## The API
 

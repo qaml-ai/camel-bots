@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, ExternalLink, Info, TriangleAlert } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type DiscordApp } from "@/api";
 import { errorText, storeApp } from "@/api/queries";
@@ -50,11 +50,34 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
   const client = useQueryClient();
   const free = apps?.filter((candidate) => candidate.status === "ready" && !candidate.botId) ?? [];
   const full = (apps?.length ?? 0) >= MAX_APPS;
+  // An app whose Interactions Endpoint URL points somewhere else: connecting would point it at Camel, so it waits for
+  // "Connect anyway" and the token pasted again (the token is never kept). Only the app's id is remembered.
+  const [elsewhere, setElsewhere] = useState<{ id: string; name: string; url: string; confirmed: boolean } | null>(null);
+  // Each pick, clear or found app starts a new round: a token check still on its way from before is then ignored.
+  const round = useRef(0);
+  // The token field comes back focused after "Use a different token" or "paste its token again".
+  const [again, setAgain] = useState(false);
+  const pick = (next: FoundApp) => {
+    round.current++;
+    setElsewhere(null);
+    onFound(next);
+  };
+  const clear = () => {
+    round.current++;
+    setAgain(true);
+    onClear();
+  };
 
   const connect = async (token: string) => {
+    const mine = ++round.current;
     const check = await api.checkAppToken(token);
+    if (mine !== round.current) return;
     const runsABot = `${check.name} already runs one of your bots, and one app runs one bot. Use another app, or Camel's app.`;
     if (apps?.some((candidate) => candidate.id === check.id && candidate.botId)) throw new Error(runsABot);
+    if (check.endpointElsewhere && !(elsewhere?.id === check.id && elsewhere.confirmed)) {
+      setElsewhere({ id: check.id, name: check.name, url: check.endpointElsewhere, confirmed: false });
+      return;
+    }
     let app: DiscordApp;
     try {
       app = await api.connectApp(token);
@@ -65,6 +88,8 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
     storeApp(client, app);
     // Connected before, to a bot: its token is fresh now, but it can't run this one too.
     if (app.botId) throw new Error(runsABot);
+    if (mine !== round.current) return;
+    setElsewhere(null);
     onFound({ app, before: false, codeGrant: check.requiresCodeGrant });
   };
 
@@ -84,8 +109,8 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
       </StepHead>
       {full && !found ? (
         <Notice tone="warn">
-          You've connected {MAX_APPS} Discord apps, the most one account can have. {free.length ? "Use one you connected before, or" : "Use"} Camel's app instead. To
-          free one up, open a bot's Settings and click Change next to its Discord app.
+          You've connected {MAX_APPS} Discord apps, the most one account can have. {free.length ? "Use one you connected before, or" : "Use"} Camel's app instead. A
+          new token for one of yours that needs it works too. To free one up, open a bot's Settings and click Change next to its Discord app.
         </Notice>
       ) : null}
       {!found && free.length > 0 ? (
@@ -95,7 +120,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
             <button
               key={candidate.id}
               type="button"
-              onClick={() => onFound({ app: candidate, before: true, codeGrant: false })}
+              onClick={() => pick({ app: candidate, before: true, codeGrant: false })}
               className="inline-flex items-center gap-1.5 rounded-full border border-input bg-muted py-1 pr-3 pl-1.5 text-[13px] text-foreground transition-colors outline-none hover:border-[#46474f] hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <BotPicture picture={candidate.avatarUrl} emoji="🤖" className="size-5 text-[20px]" />
@@ -105,7 +130,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
         </div>
       ) : null}
       {found?.before ? (
-        <Found found={found} reads={reads} onClear={onClear} />
+        <Found found={found} reads={reads} onClear={clear} />
       ) : (
         <ol className="mt-1 grid">
           <Item n={1} state={found ? "done" : "todo"} title="Create an application">
@@ -136,10 +161,31 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
           </Item>
           <Item n={3} state={found && !found.codeGrant ? "done" : "current"} title={found ? "Checked with Discord" : "Paste it here"} last keepBody>
             {found ? (
-              <Found found={found} reads={reads} onClear={onClear} />
+              <Found found={found} reads={reads} onClear={clear} />
             ) : (
               <>
-                <TokenField bare onToken={connect} />
+                {elsewhere ? (
+                  <Notice
+                    tone="warn"
+                    action={
+                      elsewhere.confirmed ? null : (
+                        <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => setElsewhere({ ...elsewhere, confirmed: true })}>
+                          Connect anyway
+                        </Button>
+                      )
+                    }
+                  >
+                    {elsewhere.confirmed ? (
+                      <>Paste {elsewhere.name}'s token again to connect it.</>
+                    ) : (
+                      <>
+                        {elsewhere.name}'s Interactions Endpoint URL points to <span className="break-all">{elsewhere.url}</span>. Connecting points it at Camel instead, so
+                        its commands come here.
+                      </>
+                    )}
+                  </Notice>
+                ) : null}
+                <TokenField key={elsewhere?.confirmed ? "again" : "first"} bare autoFocus={again || !!elsewhere?.confirmed} onToken={connect} />
                 {SAMPLE_TOKEN ? (
                   <p className="text-xs text-muted-foreground">
                     Mock mode:{" "}
@@ -196,6 +242,9 @@ function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onC
   const client = useQueryClient();
   const [turning, setTurning] = useState(false);
   const [turnedOn, setTurnedOn] = useState(false);
+  // Found (pasted, or picked from before): focus goes to it, so it's read out.
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => card.current?.focus(), []);
   const turnOn = async () => {
     setTurning(true);
     try {
@@ -210,9 +259,11 @@ function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onC
   return (
     <div className="grid gap-2.5">
       <div
+        ref={card}
+        tabIndex={-1}
         data-slot="found-app"
         className={cn(
-          "flex animate-in items-center gap-3.5 rounded-xl border border-success/45 bg-success/8 px-4 py-3.5 duration-250 fade-in slide-in-from-bottom-1.5 max-md:px-3",
+          "flex animate-in items-center gap-3.5 rounded-xl border border-success/45 bg-success/8 px-4 py-3.5 duration-250 outline-none fade-in slide-in-from-bottom-1.5 focus-visible:outline-2 focus-visible:outline-ring max-md:px-3",
           codeGrant && "border-warning/50 bg-warning/8",
         )}
       >
@@ -230,7 +281,7 @@ function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onC
             </span>
             <AppTag />
           </span>
-          {before ? null : <span className="text-[13px] text-muted-foreground">Connected. Nothing else changes until you create your bot.</span>}
+          {before ? null : <span className="text-[13px] text-muted-foreground">Connected. It stays connected if you stop here; you can pick it next time.</span>}
         </div>
         <span className={cn("grid size-7 flex-none place-items-center rounded-full bg-dc-green text-white", codeGrant && "bg-warning text-[#1a1a1e]")}>
           {codeGrant ? <TriangleAlert aria-label="Needs a change" className="size-4" /> : <Check aria-label="Token works" className="size-4" strokeWidth={3} />}

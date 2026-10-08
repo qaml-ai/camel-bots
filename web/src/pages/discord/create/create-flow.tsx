@@ -20,9 +20,12 @@ import {
   STEP_LABEL,
   suggestName,
   suggestPicture,
+  PICTURE_COLORS,
+  type AppPicture,
   type FlowDraft,
   type FlowStep,
 } from "@/lib/create-flow";
+import { emojiPicture } from "@/lib/image";
 import { KICKOFF_KEY } from "@/lib/kickoff";
 import { shortDescription, slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
@@ -49,8 +52,11 @@ export function CreateFlow({ me }: { me: Me }) {
   const apps = useApps(draft.app === "own");
   const appsOff = apps.error instanceof ApiError && apps.error.code === "apps_unavailable";
   const [connected, setConnected] = useState<DiscordApp | null>(null);
-  const ownApp = draft.appId ? (apps.data?.find((candidate) => candidate.id === draft.appId) ?? (connected?.id === draft.appId ? connected : undefined)) : undefined;
-  const found: FoundApp | null = ownApp ? { app: ownApp, before: !!draft.appBefore, codeGrant: !!draft.codeGrant } : null;
+  // The app connected on step 3 stays in the draft when Camel's app is picked instead (for switching back), but only
+  // your own app's path uses it.
+  const appConnected = draft.appId ? (apps.data?.find((candidate) => candidate.id === draft.appId) ?? (connected?.id === draft.appId ? connected : undefined)) : undefined;
+  const ownApp = draft.app === "own" ? appConnected : undefined;
+  const found: FoundApp | null = appConnected ? { app: appConnected, before: !!draft.appBefore, codeGrant: !!draft.codeGrant } : null;
   const clearApp = { appId: undefined, appBefore: undefined, codeGrant: undefined, appName: undefined, appPicture: undefined };
 
   const step = reachableStep(search.step, draft, !!ownApp);
@@ -71,12 +77,19 @@ export function CreateFlow({ me }: { me: Me }) {
   const emoji = draft.emoji ?? suggestPicture(draft.words, usedPictures);
   // Commands always use the cleaned name ("Dicey Bot" → "dicey-bot").
   const command = slugName(name) || suggested;
-  // Your own app's name and picture: changed on "Name your bot", else as Discord has them, else the suggestion.
-  const ownName = draft.appName ?? ownApp?.name ?? appName(command);
-  const ownLook = { emoji, avatarUrl: draft.appPicture?.uri ?? ownApp?.avatarUrl };
+  // Your own app's name and picture: changed on "Name your bot", else as Discord has them, else the suggestion. An app
+  // with no picture yet gets the suggested preset, which goes to Discord at Create like a picked one.
+  const ownName = draft.appName ?? appConnected?.name ?? appName(command);
+  const preset = usePresetPicture(appConnected && !appConnected.avatarUrl && !draft.appPicture ? emoji : null);
+  const ownPicture = draft.appPicture ?? preset ?? undefined;
+  const ownLook = { emoji: ownPicture?.emoji ?? emoji, avatarUrl: ownPicture?.uri ?? appConnected?.avatarUrl };
 
   // A name the server turns down stays put (it isn't swapped for a new suggestion when your bots are read again).
-  const create = useCreate((refusedName) => patch({ name: refusedName }));
+  const create = useCreate(
+    (refusedName) => patch({ name: refusedName }),
+    // Pushed to Discord: the app has them now, so a second try doesn't send them again.
+    () => patch({ appName: undefined, appPicture: undefined }),
+  );
   const ownProblem = appNameProblem(ownName);
   // The server's word on a name it turned down, while that's still the name.
   const refused = create.refused?.name === name ? create.refused : null;
@@ -122,8 +135,8 @@ export function CreateFlow({ me }: { me: Me }) {
       go: () =>
         create.mutate({
           appId: ownApp.id,
-          changes: { name: ownName.trim() !== ownApp.name ? ownName.trim() : undefined, avatar: draft.appPicture?.uri },
-          emoji,
+          changes: { name: ownName.trim() !== ownApp.name ? ownName.trim() : undefined, avatar: ownPicture?.uri },
+          emoji: ownPicture?.emoji ?? emoji,
           words: draft.words.trim(),
         }),
     };
@@ -200,7 +213,7 @@ export function CreateFlow({ me }: { me: Me }) {
         >
           {step === "describe" ? <DescribeStep words={draft.words} onWords={(words) => patch({ words })} onNext={primary.go} /> : null}
           {step === "app" ? (
-            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName} look={ownLook} connected={!!ownApp} kind={kind} me={me} nav={nav} />
+            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName} look={ownLook} connected={!!appConnected} kind={kind} me={me} nav={nav} />
           ) : null}
           {step === "connect" ? (
             <ConnectStep
@@ -211,9 +224,13 @@ export function CreateFlow({ me }: { me: Me }) {
               reads={readsMessages(draft.words)}
               onFound={(next) => {
                 setConnected(next.app);
+                create.clearTooSoon();
                 patch({ ...clearApp, appId: next.app.id, appBefore: next.before, codeGrant: next.codeGrant });
               }}
-              onClear={() => patch(clearApp)}
+              onClear={() => {
+                create.clearTooSoon();
+                patch(clearApp);
+              }}
               onCamel={() => {
                 patch({ app: "camel" });
                 // Back to the choice it came from, rather than the choice again on top of it.
@@ -229,7 +246,7 @@ export function CreateFlow({ me }: { me: Me }) {
               app={ownApp}
               name={ownName}
               onName={(value) => patch({ appName: value })}
-              picture={draft.appPicture}
+              picture={ownPicture}
               onPicture={(value) => patch({ appPicture: value })}
               usedPictures={usedPictures}
               tooSoon={create.tooSoon}
@@ -321,6 +338,11 @@ function useStuck(scroller: RefObject<HTMLDivElement | null>, step: FlowStep) {
   return stuck;
 }
 
+/** A preset picture (an emoji on its colour, drawn as the image Discord takes), for `emoji`; null for none. */
+function usePresetPicture(emoji: string | null): AppPicture | null {
+  return useMemo(() => (emoji ? { emoji, uri: emojiPicture(emoji, PICTURE_COLORS[emoji] ?? "#4f545c") } : null), [emoji]);
+}
+
 /** How long Back and Continue ignore clicks after a step changes. */
 const SETTLE_MS = 400;
 
@@ -340,7 +362,7 @@ type NewBotInput = { emoji: string; words: string } & ({ name: string } | { appI
  * go to Discord first (`PATCH /api/apps/{id}`), and the bot is made under it, named after it; when Discord says a change
  * is too soon, nothing is made, and it says so.
  */
-function useCreate(onRefused: (name: string) => void) {
+function useCreate(onRefused: (name: string) => void, onPushed: () => void) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [refused, setRefused] = useState<Refusal | null>(null);
@@ -352,7 +374,10 @@ function useCreate(onRefused: (name: string) => void) {
       const changes: AppPatch = {};
       if (input.changes.name !== undefined) changes.name = input.changes.name;
       if (input.changes.avatar !== undefined) changes.avatar = input.changes.avatar;
-      if (Object.keys(changes).length) storeApp(client, await api.updateApp(input.appId, changes));
+      if (Object.keys(changes).length) {
+        storeApp(client, await api.updateApp(input.appId, changes));
+        onPushed();
+      }
       return { bot: await api.createBot({ appId: input.appId, description, avatarEmoji: input.emoji }), words: input.words };
     },
     onMutate: () => {
@@ -389,5 +414,5 @@ function useCreate(onRefused: (name: string) => void) {
       setRefused((last) => ({ name, text: error.code === "name_taken" ? `You already have a bot called ${name}.` : errorText(error), count: (last?.count ?? 0) + 1 }));
     },
   });
-  return Object.assign(mutation, { refused, tooSoon });
+  return Object.assign(mutation, { refused, tooSoon, clearTooSoon: () => setTooSoon(null) });
 }
