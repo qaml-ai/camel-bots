@@ -441,7 +441,11 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // A new token must be the same app's.
   const stranger = apps.add({ owner: USERS.ana.id });
   assert.equal((await call(ana, "PUT", `/api/apps/${own.id}/token`, { token: stranger.token })).status, 400);
+  // A token that stopped working, a release meanwhile (its commands can't reach the app), then a new token: they do.
+  await db.query("update discord_apps set status = 'needs_token' where application_id = $1", [own.id]);
+  own.commands = [];
   assert.equal((await call(ana, "PUT", `/api/apps/${own.id}/token`, { token: own.token })).status, 200);
+  assert.deepEqual(own.commands.map(command => command.name), ["add"]);
 
   // It runs a bot, so it can't be disconnected; move the bot back first.
   assert.equal((await call(ana, "DELETE", `/api/apps/${own.id}`)).body.error.code, "attached");

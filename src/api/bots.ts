@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import type { Db } from "../db.ts";
 import type { BotEvent, BotManifest } from "../types.ts";
-import { AppError, AppUnavailable, bindBot, moveBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError, type DiscordAdmin, type DiscordRest, type PgBotDirectory } from "../discord/index.ts";
+import { AppError, AppUnavailable, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError, type DiscordAdmin, type DiscordRest, type PgBotDirectory } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, type CodeExecutor } from "../runtime/index.ts";
 import { typecheck } from "../runtime/typecheck.ts";
 import type { Dispatcher, PreviewResult } from "../app/dispatcher.ts";
@@ -172,6 +172,11 @@ export class Bots {
     catch (error) { throw this.conflict(error); }
     await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
     return this.get(user, bot);
+  }
+
+  /** Register the bot's released commands again where it runs (after its app got a working token back). */
+  async resyncCommands(bot: string) {
+    await releaseBot(this.deps.admin, bot, await this.deps.admin.directory.manifest(bot));
   }
 
   private conflict(error: unknown) {
