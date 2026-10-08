@@ -5,7 +5,7 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { BotEvent } from "../types.ts";
 import {
-  CommandRegistrar, DiscordApps, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, SendLimiter, ThreadMap, bindBot, botCommand, createAppInteractionHandler,
+  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, SendLimiter, ThreadMap, bindBot, botCommand, createAppInteractionHandler,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type TokenVault,
 } from "../discord/index.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
@@ -66,6 +66,8 @@ export interface NodeConfig {
    * it; needs `web` (the apps' interactions endpoint is under its public URL).
    */
   apps?: { vault: TokenVault };
+  /** How the apps' gateway connections reconcile and reconnect (tests use short intervals). */
+  appGateways?: { intervalMs?: number; retryMs?: number; identifyIntervalMs?: number; reconnectBaseMs?: number };
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
   schedulerTickMs?: number;
@@ -222,6 +224,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     gateway.on("fatal", (code: number) => console.error(JSON.stringify({ type: "gateway_fatal", code })));
     await gateway.start();
   }
+  // Bring-your-own apps' connections live with the shared app's shard 0, so exactly one node holds them.
+  let appGateways: AppGateways | undefined;
+  if (apps && config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0)) {
+    appGateways = new AppGateways({ apps, directory, dispatch, threads, ...config.appGateways });
+    appGateways.start();
+  }
   const scheduler = new Scheduler(schedules, event => dispatch(event), config.schedulerTickMs);
   scheduler.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
@@ -238,6 +246,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     clearInterval(prune);
     scheduler.stop();
     gateway?.stop();
+    appGateways?.stop();
   };
   return {
     node: config.node, url, db, directory, dispatcher, versions, scheduler, release,
