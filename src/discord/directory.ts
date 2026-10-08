@@ -78,9 +78,12 @@ export interface BotDirectory {
 }
 
 export class BindingConflict extends Error {
-  constructor(message: string) {
+  /** For a collision in a guild: its name is taken there, its prefix overlaps another's, or the guild is full. */
+  readonly collision: "name" | "prefix" | "full" | undefined;
+  constructor(message: string, collision?: "name" | "prefix" | "full") {
     super(message);
     this.name = "BindingConflict";
+    this.collision = collision;
   }
 }
 
@@ -113,13 +116,13 @@ export function validateProfile(profile: BotProfile): void {
 export function checkCollision(others: BotProfile[], candidate: BotProfile): void {
   validateProfile(candidate);
   const rest = others.filter((b) => b.id !== candidate.id);
-  if (rest.length + 1 > Limits.guildCommands) throw new BindingConflict(`a server can have at most ${Limits.guildCommands} camel bots`);
+  if (rest.length + 1 > Limits.guildCommands) throw new BindingConflict(`a server can have at most ${Limits.guildCommands} camel bots`, "full");
   for (const other of rest) {
-    if (other.name === candidate.name) throw new BindingConflict(`another bot in this server is already called "${candidate.name}"`);
+    if (other.name === candidate.name) throw new BindingConflict(`another bot in this server is already called "${candidate.name}"`, "name");
     if (candidate.prefix && other.prefix) {
       const a = candidate.prefix.toLowerCase();
       const b = other.prefix.toLowerCase();
-      if (a.startsWith(b) || b.startsWith(a)) throw new BindingConflict(`the prefix "${candidate.prefix}" overlaps "${other.name}"'s prefix "${other.prefix}"`);
+      if (a.startsWith(b) || b.startsWith(a)) throw new BindingConflict(`the prefix "${candidate.prefix}" overlaps "${other.name}"'s prefix "${other.prefix}"`, "prefix");
     }
   }
 }

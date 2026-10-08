@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db } from "../db.ts";
 import type { BotEvent, BotManifest, HandlerName } from "../types.ts";
 import {
-  AppError, AppUnavailable, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
+  AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
   RateLimitedError, discordMessage,
   type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
@@ -223,9 +223,11 @@ export class Bots {
       // Under the app all the same when only a sync after the move failed (moving it there again resyncs): it takes the
       // app's name. Nothing changes when it never got there.
       if (app) await this.nameAfterApp(user, bot, app, { keep: false }).catch(rename => console.error(JSON.stringify({ type: "bot_rename_failed", bot, error: (rename as Error).message })));
-      // Back on the camel app its name (its app's) or prefix clashes in one of its servers: say how to get past it.
-      if (!app && error instanceof BindingConflict) {
-        throw new ApiError(409, "conflict", `It can't go back to the camel app: ${error.message}. Rename its Discord app first (its name follows the app's), or take it out of that server, then move it back.`);
+      // Back on the camel app it clashes in one of its servers: say how to get past it. Only its name (its app's) can
+      // change by renaming the app; a prefix overlap or a full server needs it out of that server.
+      if (!app && error instanceof BindingConflict && error.collision) {
+        const fix = error.collision === "name" ? "Rename its Discord app first (its name follows the app's), or take it out of that server" : "Take it out of that server first";
+        throw new ApiError(409, "conflict", `It can't go back to the camel app: ${error.message}. ${fix}, then move it back.`);
       }
       throw this.refused(error);
     }
@@ -327,7 +329,17 @@ export class Bots {
 
   /** As `conflict`, and Discord refusing a bot's commands under its app (a move, a bot made there) is a 502 discord. */
   private refused(error: unknown) {
-    if (error instanceof DiscordApiError || error instanceof RateLimitedError) return new ApiError(502, "discord", `Discord didn't take the bot's commands: ${discordMessage(error)}`);
+    const discord = (cause: unknown) => cause instanceof DiscordApiError || cause instanceof RateLimitedError;
+    if (error instanceof MoveIncomplete && discord(error.cause)) {
+      const what = {
+        servers: "The bot moved, but its commands in its servers couldn't be updated. Move it there again to retry",
+        app: "The bot moved, but its Discord app didn't take its commands. Move it there again to retry",
+        "old app": "The bot moved, with its commands where it is now, but its old Discord app's commands couldn't be removed (they reach no bot)",
+      }[error.step];
+      return new ApiError(502, "discord", `${what}. Discord said: ${discordMessage(error.cause)}`);
+    }
+    if (error instanceof MoveIncomplete) return this.conflict(error.cause);
+    if (discord(error)) return new ApiError(502, "discord", `Discord didn't take the bot's commands: ${discordMessage(error)}`);
     return this.conflict(error);
   }
 

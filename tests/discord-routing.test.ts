@@ -92,6 +92,7 @@ test("a name or a prefix at the start addresses a bot anywhere in the guild", as
   assert.deepEqual(await routeMessage(d, APP_USER, message("hey mochi")), []);
   assert.deepEqual(await routeMessage(d, APP_USER, message("I asked rex earlier")), []);
   assert.deepEqual(await routeMessage(d, APP_USER, message("mochimochi")), []);
+  assert.deepEqual(await routeMessage(d, APP_USER, message("mochiño roll")), [], "a letter of any script continues the word");
   assert.deepEqual(await routeMessage(d, APP_USER, message("say m!roll")), []);
   // Addressed in the other bot's channel: both see it, only one is addressed.
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("mochi?", { channel_id: GAMES }))), ["mochi1*", "rex1"]);

@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import {
   APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, MemoryBotDirectory, NOT_AVAILABLE, NOT_OURS, PgBotDirectory,
-  appCommands, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
+  MoveIncomplete, appCommands, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
 } from "../src/discord/index.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -146,6 +146,44 @@ test("a move whose app sync fails stands, its servers drop it all the same, and 
   const puts = rest.find("PUT", `/applications/${app.id}/commands`).length;
   await moveBot(admin, "mochi", app.id);
   assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, puts);
+});
+
+test("servers without the shared app stop no move; an old app that keeps its commands leaves the move standing", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const sharedRest = new DiscordRest({ token: "shared-token", baseUrl: rest.url });
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: SHARED, apiBase: rest.url });
+  const admin = { directory, registrar: new CommandRegistrar({ rest: sharedRest, applicationId: SHARED, directory }), apps };
+  const [first, second] = [fakes.add({ owner: ANA }), fakes.add({ owner: ANA })];
+  for (const app of [first, second]) await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await moveBot(admin, "mochi", first.id);
+  await releaseBot(admin, "mochi", manifest);
+  // A server where only its own app is: the shared app gets Missing Access for its commands there.
+  const lonely = "100000000000000009";
+  await directory.bind("mochi", lonely, [CHANNEL]);
+  const working = rest.handler;
+  const missing = (req: { path: string }) => req.path.startsWith(`/applications/${SHARED}/guilds/${lonely}/`) ? { status: 403, body: { message: "Missing Access", code: 50001 } } : undefined;
+  rest.handler = async req => missing(req) ?? working(req);
+  try {
+    const moved = await moveBot(admin, "mochi", second.id);
+    assert.deepEqual(moved.map(result => [result.guild, !!result.skipped]), [[lonely, true]]);
+    assert.deepEqual([first.commands.length, second.commands.map(c => c.name)], [0, ["roll", "feedback"]]);
+    // Moved there again (a retry): a resync, which the server doesn't stop either.
+    await moveBot(admin, "mochi", second.id);
+    // Back to the shared app, which isn't in that server, and onto an app again.
+    await moveBot(admin, "mochi", null);
+    assert.equal(second.commands.length, 0);
+    await moveBot(admin, "mochi", first.id);
+    assert.deepEqual(first.commands.map(c => c.name), ["roll", "feedback"]);
+
+    // The old app's commands can't be removed: every other step still happens, and the move stands.
+    rest.handler = async req => missing(req) ?? (req.path === `/applications/${first.id}/commands` ? { status: 400, body: { message: "Nope", code: 0 } } : working(req));
+    await assert.rejects(moveBot(admin, "mochi", second.id), (error: unknown) => error instanceof MoveIncomplete && error.step === "old app" && /Nope/.test(error.message));
+    assert.equal((await directory.bot("mochi"))!.app, second.id);
+    assert.deepEqual(second.commands.map(c => c.name), ["roll", "feedback"]);
+  } finally {
+    rest.handler = working;
+  }
 });
 
 test("an app's interactions are verified with its own key and go to its one bot", async () => {
