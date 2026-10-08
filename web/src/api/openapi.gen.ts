@@ -187,7 +187,7 @@ export interface paths {
         /** The user's bots */
         get: operations["getApiBots"];
         put?: never;
-        /** Create a bot from the template (409 name_taken when the user has a bot by that name) */
+        /** Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 503 apps_unavailable when own apps are off) */
         post: operations["postApiBots"];
         delete?: never;
         options?: never;
@@ -643,9 +643,14 @@ export interface components {
             /** @description ISO 8601 */
             updatedAt: string;
         };
+        /** @description Exactly one of name and appId */
         CreateBot: {
-            name: string;
+            /** @description On the camel app: its name, free among the user's bots */
+            name?: string;
             description: string;
+            avatarEmoji?: string;
+            /** @description Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app */
+            appId?: string;
         };
         UpdateBot: {
             /** @description Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app) */

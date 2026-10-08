@@ -1,6 +1,6 @@
 import type { ChatSnapshot } from "@camelai/run/chat";
 import type {
-  Activity, AppCheck, AppGuild, AppPatch, Bot, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, Page, PreviewRequest, PreviewResult, Version,
+  Activity, AppCheck, AppGuild, AppPatch, Bot, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewRequest, PreviewResult, Version,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -28,7 +28,7 @@ export interface Api {
 
   bots(): Promise<Bot[]>;
   bot(id: string): Promise<Bot>;
-  createBot(input: { name: string; description: string }): Promise<Bot>;
+  createBot(input: NewBot): Promise<Bot>;
   updateBot(id: string, patch: BotPatch): Promise<Bot>;
   deleteBot(id: string): Promise<void>;
 

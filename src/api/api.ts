@@ -318,7 +318,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/apps/{appId}/guilds", summary: "The servers the app's bot is in", response: S.AppGuild.array() },
   { method: "DELETE", path: "/api/apps/{appId}", summary: "Disconnect an app that runs no bot (its commands and endpoint are cleared)", status: 204 },
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
-  { method: "POST", path: "/api/bots", summary: "Create a bot from the template (409 name_taken when the user has a bot by that name)", body: S.CreateBot, response: S.Bot, status: 201 },
+  { method: "POST", path: "/api/bots", summary: "Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 503 apps_unavailable when own apps are off)", body: S.CreateBot, response: S.Bot, status: 201 },
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji, pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },

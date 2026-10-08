@@ -2,7 +2,7 @@ import type { z } from "zod";
 import type { components } from "./openapi.gen";
 import type {
   activitySchema, appCheckSchema, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderSessionSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  meSchema, PreviewRequest, previewResultSchema, versionSchema,
+  meSchema, NewBot, PreviewRequest, previewResultSchema, versionSchema,
 } from "./types";
 
 /**
@@ -35,6 +35,6 @@ export type Contract = [
   Check<Fits<{ token: string }, S["AppToken"]>>,
   Check<Fits<{ appId: string | null }, S["SetBotApp"]>>,
   Check<Fits<PreviewRequest, S["PreviewRequest"]>>,
-  Check<Fits<{ name: string; description: string }, S["CreateBot"]>>,
+  Check<Fits<NewBot, S["CreateBot"]>>,
   Check<Fits<BotPatch, S["UpdateBot"]>>,
 ];

@@ -135,13 +135,37 @@ export class Bots {
     return (await this.list(user, bot))[0];
   }
 
-  /** A bot on Camel's app, named by its owner: the name must be free among their bots. */
-  async create(user: string, input: { name: string; description: string }) {
-    await this.nameFree(user, input.name);
+  /**
+   * A bot from the template: on Camel's app with the name its owner picked (free among their bots), or with `appId`
+   * under one of their own apps from the start (ready, and running no other bot), named after the app. Such a bot is
+   * never on Camel's app, so no server's names constrain it.
+   */
+  async create(user: string, input: { name?: string; description: string; avatarEmoji?: string; appId?: string }) {
+    let name: string;
+    if (input.appId) {
+      const app = await this.apps().owned(user, input.appId).catch(error => { throw this.conflict(error); });
+      if (app.status !== "ready") throw this.conflict(new AppUnavailable(app.applicationId, app.status));
+      if (app.bot) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
+      name = uniqueName(nameFromApp(app.name), await this.otherNames(user));
+    } else {
+      if (input.name === undefined) throw badRequest("Give either name (a bot on the camel app) or appId (a bot under your own Discord app)");
+      await this.nameFree(user, input.name);
+      name = input.name;
+    }
     const bot = `b${randomBytes(8).toString("hex")}`;
-    try { await saveBotProfile(this.deps.admin, { id: bot, name: input.name, description: input.description }); }
+    try { await saveBotProfile(this.deps.admin, { id: bot, name, description: input.description }); }
     catch (error) { throw this.conflict(error); }
-    await this.deps.db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, user]);
+    if (input.appId) {
+      // Undone when that fails. It has no row of its own yet, no server and no release, so it has no commands anywhere
+      // either: forgetting its profile leaves nothing (removeBot would ask Discord again, which may be what failed).
+      try { await moveBot(this.deps.admin, bot, input.appId); }
+      catch (error) {
+        await this.deps.admin.directory.removeBot(bot).catch(cleanup => console.error(JSON.stringify({ type: "bot_create_cleanup_failed", bot, error: (cleanup as Error).message })));
+        throw this.conflict(error);
+      }
+    }
+    await this.deps.db.query(input.avatarEmoji ? "insert into app_bots (bot, owner, avatar_emoji) values ($1, $2, $3)" : "insert into app_bots (bot, owner) values ($1, $2)",
+      [bot, user, ...(input.avatarEmoji ? [input.avatarEmoji] : [])]);
     await this.deps.db.query("insert into bot_files (bot, path, content) values ($1, $2, $3)", [bot, ENTRY, TEMPLATE]);
     await this.deps.onCreate?.(bot, user);
     return this.get(user, bot);
