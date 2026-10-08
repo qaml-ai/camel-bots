@@ -1,8 +1,7 @@
 /**
- * Which UI to show: the current one, or the Discord-style one that's being built behind this switch until it replaces
- * it (designed in the prototype on the prototype/discord-ui branch: web/prototype and docs/discord-ui.md).
- * `?ui=discord` turns it on and `?ui=classic` turns it off; the choice is remembered per browser, so the switch only
- * has to be in the address once.
+ * Which UI to show: the current one, or the Discord-style one (docs/discord-ui.md) that's being built behind this
+ * switch until it replaces it. `?ui=discord` turns it on and `?ui=classic` turns it off; the choice is remembered per
+ * browser, so the switch only has to be in the address once.
  */
 export type Ui = "classic" | "discord";
 

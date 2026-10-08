@@ -12,8 +12,8 @@ export interface StatusLine {
 }
 
 /**
- * A bot's status, as one line beside its name, in the prototype's words. The API's `error` (its latest event failed)
- * shows as live: it's still answering, and the failure shows where its activity does.
+ * A bot's status, as one line beside its name, in the prototype's words (docs/discord-ui.md). The API's `error` (its
+ * latest event failed) shows as live: it's still answering, and the failure shows where its activity does.
  */
 export function statusLine(bot: Pick<Bot, "status" | "bindings" | "releasedVersion" | "draftChanged" | "app">): StatusLine {
   const changes = bot.releasedVersion !== null && bot.draftChanged ? "Unpublished changes" : null;
