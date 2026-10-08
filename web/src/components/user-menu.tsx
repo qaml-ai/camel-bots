@@ -18,7 +18,7 @@ export function UserAvatar({ me, className }: { me: Me; className?: string }) {
 }
 
 export function UserMenu({ me }: { me: Me }) {
-  const { theme, setTheme } = useTheme();
+  const { theme, setTheme, forced } = useTheme();
   const client = useQueryClient();
   const navigate = useNavigate();
   return (
@@ -34,10 +34,12 @@ export function UserMenu({ me }: { me: Me }) {
           <div className="text-xs text-muted-foreground">Signed in with Discord</div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => setTheme(theme === "dark" ? "light" : "dark")}>
-          {theme === "dark" ? <Sun /> : <Moon />}
-          {theme === "dark" ? "Light mode" : "Dark mode"}
-        </DropdownMenuItem>
+        {forced ? null : (
+          <DropdownMenuItem onSelect={() => setTheme(theme === "dark" ? "light" : "dark")}>
+            {theme === "dark" ? <Sun /> : <Moon />}
+            {theme === "dark" ? "Light mode" : "Dark mode"}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           onSelect={async () => {
             await api.signOut();

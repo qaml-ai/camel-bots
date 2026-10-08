@@ -16,6 +16,10 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
 
 A build uses the real API unless `VITE_API=mock`; a real build carries no mock code.
 
+**The Discord-style UI** is being built behind a switch: `?ui=discord` turns it on in this browser (remembered), and
+`?ui=classic` turns it off. It's dark only, with Discord's colours under `.discord` in `src/index.css`. Without the
+switch nothing changes.
+
 ## The API
 
 `src/api/types.ts` holds the zod schemas every response is parsed with. `src/api/openapi.gen.ts` is generated from
