@@ -1,0 +1,401 @@
+/**
+ * Bring-your-own Discord apps: a user makes an application in Discord's developer portal (we can't: it needs a
+ * CAPTCHA), pastes its bot token, and one of their bots then runs under it with its own name, avatar, description,
+ * top-level slash commands and presence, instead of as a personality of the shared camel app.
+ *
+ * Connecting checks the token with Discord (the bot user, the application, its owner or team, its intents), seals the
+ * token (vault.ts), and points the application's Interactions Endpoint URL at `/interactions/<application id>` (Discord
+ * PINGs it right then, so the row, with its public key, exists first). A new token bumps the generation; a 401 at
+ * runtime marks that generation `needs_token`, and the owner pastes a new one.
+ *
+ * `client(app)` hands out the app's REST client, one per app and token generation, so each token keeps its own rate
+ * limits. The row is read on every call: a replaced or revoked token is never used once the row says so.
+ */
+
+import type { Db } from "../db.ts";
+import { transaction } from "../db.ts";
+import type { Snowflake } from "../types.ts";
+import { Intents, isSnowflake } from "./api.ts";
+import { DiscordApiError, DiscordRest, RateLimitedError } from "./rest.ts";
+import type { TokenVault } from "./vault.ts";
+
+/** Application flags (https://discord.com/developers/docs/resources/application#application-object-application-flags). */
+export const AppFlags = {
+  GATEWAY_MESSAGE_CONTENT: 1 << 18,
+  /** The same intent for apps in fewer than 100 servers; the only kind an app may switch on through the API. */
+  GATEWAY_MESSAGE_CONTENT_LIMITED: 1 << 19,
+} as const;
+
+export const MAX_APPS_PER_OWNER = 5;
+/** Discord's limit for avatars and banners is larger; ours keeps a request under the server's 1 MB body limit. */
+export const MAX_IMAGE_BYTES = 700 * 1024;
+
+export type AppStatus = "ready" | "needs_token" | "disabled";
+
+export interface AppRecord {
+  applicationId: Snowflake;
+  owner: string;
+  botUserId: Snowflake;
+  name: string;
+  avatar: string | null;
+  banner: string | null;
+  description: string;
+  publicKey: string;
+  flags: number;
+  generation: number;
+  status: AppStatus;
+  statusDetail: string | null;
+  activity: string | null;
+  /** The bot it serves, or null while it serves none. */
+  bot: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** What a token says about its application, before anything is saved. */
+export interface AppInspection {
+  applicationId: Snowflake;
+  botUserId: Snowflake;
+  /** The bot user's username (what Discord shows for the bot). */
+  name: string;
+  avatar: string | null;
+  banner: string | null;
+  /** The application's name in the developer portal. */
+  appName: string;
+  description: string;
+  publicKey: string;
+  flags: number;
+  /** Discord users who own the application: its owner, or its team's owner and accepted admins and developers. */
+  owners: Snowflake[];
+  /** Whether the Message Content intent is on (either kind). */
+  messageContent: boolean;
+  /** "Requires OAuth2 Code Grant" is on: a plain install link can't add the bot. */
+  requiresCodeGrant: boolean;
+  /** The application's current Interactions Endpoint URL. */
+  interactionsEndpointUrl: string | null;
+  guildCount: number | null;
+}
+
+export type AppErrorCode = "invalid_token" | "not_owner" | "reserved" | "taken" | "limit" | "attached" | "endpoint" | "invalid_image" | "rate_limited" | "discord" | "not_found";
+
+/** A problem to show the app's owner, with its API status. */
+export class AppError extends Error {
+  readonly code: AppErrorCode;
+  readonly status: number;
+  constructor(code: AppErrorCode, status: number, message: string) {
+    super(message);
+    this.name = "AppError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/** The app can't be used now (no token that works, or disabled); its owner sees `statusDetail`. */
+export class AppUnavailable extends Error {
+  constructor(applicationId: Snowflake, status: AppStatus) {
+    super(status === "needs_token" ? `the Discord app ${applicationId} needs a new bot token` : `the Discord app ${applicationId} is ${status.replace("_", " ")}`);
+    this.name = "AppUnavailable";
+  }
+}
+
+/** Gateway intents for an app with these flags: the edge's, without message content unless the app has it. */
+export function appIntents(flags: number): number {
+  const content = (flags & (AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED)) !== 0;
+  return Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | (content ? Intents.MESSAGE_CONTENT : 0);
+}
+
+/** A pasted bot token, trimmed and without a `Bot ` prefix; null when it can't be one. */
+export function normalizeToken(token: string): string | null {
+  const t = token.trim().replace(/^Bot\s+/i, "");
+  return /^[A-Za-z0-9_-]{18,40}\.[A-Za-z0-9_-]{4,12}\.[A-Za-z0-9_-]{20,64}$/.test(t) ? t : null;
+}
+
+/** The most specific thing Discord said about a failed request (its field errors when it has them). */
+export function discordMessage(error: unknown): string {
+  if (error instanceof RateLimitedError) return `Discord is rate limiting this; try again in ${Math.ceil(error.retryAfterMs / 1000)} s`;
+  if (!(error instanceof DiscordApiError)) return error instanceof Error ? error.message : String(error);
+  const body = error.body as { message?: string; errors?: unknown } | null;
+  const field = (node: unknown): string | null => {
+    if (!node || typeof node !== "object") return null;
+    const errors = (node as { _errors?: Array<{ message?: string }> })._errors;
+    if (errors?.[0]?.message) return errors[0].message;
+    for (const child of Object.values(node)) {
+      const found = field(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  return field(body?.errors) ?? body?.message ?? `Discord answered ${error.status}`;
+}
+
+interface RawApplication {
+  id: Snowflake;
+  name: string;
+  description?: string;
+  verify_key: string;
+  flags?: number;
+  bot?: { id: Snowflake };
+  owner?: { id: Snowflake };
+  team?: { owner_user_id: Snowflake; members: Array<{ membership_state: number; role?: string; user: { id: Snowflake } }> } | null;
+  bot_require_code_grant?: boolean;
+  interactions_endpoint_url?: string | null;
+  approximate_guild_count?: number;
+}
+
+interface RawBotUser {
+  id: Snowflake;
+  username: string;
+  avatar?: string | null;
+  banner?: string | null;
+  bot?: boolean;
+}
+
+/** Ask Discord what a bot token belongs to. Throws `AppError` (invalid_token, discord, rate_limited). */
+export async function inspectToken(token: string, options: { apiBase?: string } = {}): Promise<AppInspection> {
+  const clean = normalizeToken(token);
+  if (!clean) throw new AppError("invalid_token", 400, "That doesn't look like a bot token. Copy it from your application's Bot page (Reset Token shows a new one).");
+  const rest = new DiscordRest({ token: clean, ...(options.apiBase ? { baseUrl: options.apiBase } : {}), maxRetries: 1, deadlineMs: 15_000 });
+  let user: RawBotUser, app: RawApplication;
+  try {
+    [user, app] = await Promise.all([rest.get<RawBotUser>("/users/@me"), rest.get<RawApplication>("/applications/@me")]);
+  } catch (error) {
+    if (error instanceof DiscordApiError && error.status === 401) throw new AppError("invalid_token", 400, "Discord doesn't accept this token. It may have been reset: copy a new one from the Bot page.");
+    if (error instanceof RateLimitedError) throw new AppError("rate_limited", 429, discordMessage(error));
+    throw new AppError("discord", 502, `Discord couldn't check the token: ${discordMessage(error)}`);
+  }
+  if (!user.bot || !isSnowflake(app.id) || (app.bot && app.bot.id !== user.id)) throw new AppError("invalid_token", 400, "This token isn't an application's bot token.");
+  const owners = app.team
+    ? [app.team.owner_user_id, ...app.team.members.filter((m) => m.membership_state === 2 && (m.role === "admin" || m.role === "developer")).map((m) => m.user.id)]
+    : app.owner ? [app.owner.id] : [];
+  const flags = app.flags ?? 0;
+  return {
+    applicationId: app.id,
+    botUserId: user.id,
+    name: user.username,
+    avatar: user.avatar ?? null,
+    banner: user.banner ?? null,
+    appName: app.name,
+    description: app.description ?? "",
+    publicKey: app.verify_key,
+    flags,
+    owners: [...new Set(owners)],
+    messageContent: (flags & (AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED)) !== 0,
+    requiresCodeGrant: app.bot_require_code_grant === true,
+    interactionsEndpointUrl: app.interactions_endpoint_url || null,
+    guildCount: app.approximate_guild_count ?? null,
+  };
+}
+
+/** A data URI of a PNG, JPEG, GIF or WebP image of at most MAX_IMAGE_BYTES, as Discord takes avatars and banners. */
+export function checkImage(dataUri: string, field: string): string {
+  const match = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUri);
+  if (!match) throw new AppError("invalid_image", 400, `The ${field} must be a PNG, JPEG, GIF or WebP image`);
+  if (Buffer.byteLength(match[2]!, "base64") > MAX_IMAGE_BYTES) throw new AppError("invalid_image", 400, `The ${field} must be at most ${MAX_IMAGE_BYTES / 1024} KB`);
+  return dataUri;
+}
+
+const COLUMNS = `a.application_id, a.owner, a.bot_user_id, a.name, a.avatar, a.banner, a.description, a.public_key, a.flags, a.token_generation,
+  a.status, a.status_detail, a.activity, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot`;
+
+function record(row: Record<string, any>): AppRecord {
+  return {
+    applicationId: row.application_id, owner: row.owner, botUserId: row.bot_user_id, name: row.name, avatar: row.avatar, banner: row.banner,
+    description: row.description, publicKey: row.public_key, flags: Number(row.flags), generation: row.token_generation, status: row.status,
+    statusDetail: row.status_detail, activity: row.activity, bot: row.bot ?? null, createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+export interface AppClient {
+  applicationId: Snowflake;
+  botUserId: Snowflake;
+  generation: number;
+  rest: DiscordRest;
+}
+
+export interface DiscordAppsOptions {
+  db: Db;
+  vault: TokenVault;
+  /** Where Discord reaches this service: the apps' interactions endpoint is `<publicUrl>/interactions/<application id>`. */
+  publicUrl: string;
+  /** The shared camel app, which can't be connected as someone's own. */
+  sharedApplicationId: Snowflake;
+  apiBase?: string;
+  /** REST clients kept (one per app in use on this node); the least recently used goes past it. */
+  maxClients?: number;
+}
+
+export class DiscordApps {
+  readonly #options: DiscordAppsOptions;
+  readonly #clients = new Map<Snowflake, AppClient>();
+
+  constructor(options: DiscordAppsOptions) {
+    this.#options = options;
+  }
+
+  get db(): Db {
+    return this.#options.db;
+  }
+
+  interactionsUrl(applicationId: Snowflake): string {
+    return new URL(`/interactions/${applicationId}`, this.#options.publicUrl).toString();
+  }
+
+  /** What a token belongs to, and whether `owner` may connect it (throws `AppError` when not). Nothing is saved. */
+  async inspect(owner: string, token: string): Promise<AppInspection> {
+    const found = await inspectToken(token, this.#options.apiBase ? { apiBase: this.#options.apiBase } : {});
+    if (found.applicationId === this.#options.sharedApplicationId) throw new AppError("reserved", 400, "That's the camel app's own token.");
+    if (!found.owners.includes(owner)) {
+      throw new AppError("not_owner", 403, "This application belongs to another Discord account. Sign in with the account that owns it (or is on its team as an admin or developer).");
+    }
+    const { rows } = await this.#options.db.query<{ owner: string }>("select owner from discord_apps where application_id = $1", [found.applicationId]);
+    if (rows[0] && rows[0].owner !== owner) throw new AppError("taken", 409, "Another camel account has connected this application.");
+    return found;
+  }
+
+  /**
+   * Connect an application with its bot token, or give a connected one a new token (`expect`: its id, which the token
+   * must belong to). Its Interactions Endpoint URL is set to ours. Throws `AppError`.
+   */
+  async connect(owner: string, token: string, expect?: Snowflake): Promise<AppRecord> {
+    const found = await this.inspect(owner, token);
+    if (expect && found.applicationId !== expect) throw new AppError("invalid_token", 400, "This token belongs to a different application.");
+    const clean = normalizeToken(token)!;
+    const sealed = await this.#options.vault.seal(found.applicationId, clean);
+    const created = await transaction(this.#options.db, async (sql) => {
+      // One connect per owner at a time, so two can't both pass the limit.
+      await sql.query("select pg_advisory_xact_lock(hashtext('camel-bots-apps:' || $1))", [owner]);
+      const { rows } = await sql.query<{ n: number }>("select count(*)::int as n from discord_apps where owner = $1 and application_id <> $2", [owner, found.applicationId]);
+      const existing = (await sql.query("select owner from discord_apps where application_id = $1 for update", [found.applicationId])).rows[0];
+      if (!existing && rows[0]!.n >= MAX_APPS_PER_OWNER) throw new AppError("limit", 409, `You can connect at most ${MAX_APPS_PER_OWNER} Discord applications.`);
+      if (existing && existing.owner !== owner) throw new AppError("taken", 409, "Another camel account has connected this application.");
+      await sql.query(
+        `insert into discord_apps (application_id, owner, bot_user_id, name, avatar, banner, description, public_key, flags, token, status)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ready')
+         on conflict (application_id) do update set bot_user_id = excluded.bot_user_id, name = excluded.name, avatar = excluded.avatar,
+           banner = excluded.banner, description = excluded.description, public_key = excluded.public_key, flags = excluded.flags,
+           token = excluded.token, token_generation = discord_apps.token_generation + 1, status = 'ready', status_detail = null, updated_at = now()`,
+        [found.applicationId, owner, found.botUserId, found.name, found.avatar, found.banner, found.description, found.publicKey, found.flags, sealed],
+      );
+      return !existing;
+    });
+    // Discord PINGs the endpoint before it takes it: the row (its public key) must exist by now.
+    const endpoint = this.interactionsUrl(found.applicationId);
+    if (found.interactionsEndpointUrl !== endpoint) {
+      try {
+        await this.#rest(clean).patch("/applications/@me", { body: { interactions_endpoint_url: endpoint } });
+      } catch (error) {
+        if (created) await this.#options.db.query("delete from discord_apps where application_id = $1", [found.applicationId]);
+        throw new AppError("endpoint", 502, `Discord didn't take camel's interactions endpoint (${endpoint}): ${discordMessage(error)}`);
+      }
+    }
+    return (await this.get(owner, found.applicationId))!;
+  }
+
+  /** The owner's apps, newest first. */
+  async list(owner: string): Promise<AppRecord[]> {
+    const { rows } = await this.#options.db.query(`select ${COLUMNS} from discord_apps a where a.owner = $1 order by a.created_at desc`, [owner]);
+    return rows.map(record);
+  }
+
+  /** An app of `owner`'s, or null (whether or not it exists). */
+  async get(owner: string, applicationId: Snowflake): Promise<AppRecord | null> {
+    const { rows } = await this.#options.db.query(`select ${COLUMNS} from discord_apps a where a.application_id = $1 and a.owner = $2`, [applicationId, owner]);
+    return rows[0] ? record(rows[0]) : null;
+  }
+
+  /** Any app, for the edge (its public key, status, flags). */
+  async find(applicationId: Snowflake): Promise<AppRecord | null> {
+    if (!isSnowflake(applicationId)) return null;
+    const { rows } = await this.#options.db.query(`select ${COLUMNS} from discord_apps a where a.application_id = $1`, [applicationId]);
+    return rows[0] ? record(rows[0]) : null;
+  }
+
+  /** Every app that should be online (the gateway's list). */
+  async ready(): Promise<AppRecord[]> {
+    const { rows } = await this.#options.db.query(`select ${COLUMNS} from discord_apps a where a.status = 'ready' order by a.application_id`);
+    return rows.map(record);
+  }
+
+  /** The app a bot runs under, or null for the shared camel app. */
+  async appOf(bot: string): Promise<Snowflake | null> {
+    const { rows } = await this.#options.db.query<{ app: string | null }>("select app from discord_bots where bot = $1", [bot]);
+    return rows[0]?.app ?? null;
+  }
+
+  /** The app's REST client for its current token. Throws `AppUnavailable` unless it is ready. */
+  async client(applicationId: Snowflake): Promise<AppClient> {
+    const { rows } = await this.#options.db.query<{ status: AppStatus; token: string; token_generation: number; bot_user_id: string }>(
+      "select status, token, token_generation, bot_user_id from discord_apps where application_id = $1",
+      [applicationId],
+    );
+    const row = rows[0];
+    if (!row) throw new AppUnavailable(applicationId, "disabled");
+    if (row.status !== "ready") throw new AppUnavailable(applicationId, row.status);
+    const held = this.#clients.get(applicationId);
+    if (held && held.generation === row.token_generation) {
+      // Most recently used last, so the oldest goes first when the map is full.
+      this.#clients.delete(applicationId);
+      this.#clients.set(applicationId, held);
+      return held;
+    }
+    const token = await this.#options.vault.open(applicationId, row.token);
+    const generation = row.token_generation;
+    const client: AppClient = {
+      applicationId,
+      botUserId: row.bot_user_id,
+      generation,
+      rest: this.#rest(token, () => {
+        void this.markNeedsToken(applicationId, generation, "Discord stopped accepting the bot token (it was reset or the bot was deleted).").catch((error) =>
+          console.error(JSON.stringify({ type: "app_mark_failed", app: applicationId, error: (error as Error).message })),
+        );
+      }),
+    };
+    this.#clients.delete(applicationId);
+    this.#clients.set(applicationId, client);
+    if (this.#clients.size > (this.#options.maxClients ?? 1000)) this.#clients.delete(this.#clients.keys().next().value!);
+    return client;
+  }
+
+  /** The token of `generation` stopped working. A newer token (a later generation) is left alone. */
+  async markNeedsToken(applicationId: Snowflake, generation: number, detail: string): Promise<boolean> {
+    const { rowCount } = await this.#options.db.query(
+      "update discord_apps set status = 'needs_token', status_detail = $3, updated_at = now() where application_id = $1 and token_generation = $2 and status = 'ready'",
+      [applicationId, generation, detail],
+    );
+    if (rowCount) {
+      this.#clients.delete(applicationId);
+      console.error(JSON.stringify({ type: "app_needs_token", app: applicationId, generation }));
+    }
+    return !!rowCount;
+  }
+
+  /** Record what Discord said of the app's flags (the gateway learns them again after a 4014). */
+  async setFlags(applicationId: Snowflake, flags: number): Promise<void> {
+    await this.#options.db.query("update discord_apps set flags = $2, updated_at = now() where application_id = $1", [applicationId, flags]);
+  }
+
+  /**
+   * Forget an app the owner no longer wants. It must serve no bot. Its interactions endpoint and global commands are
+   * removed when its token still works; the sealed token goes with the row.
+   */
+  async remove(owner: string, applicationId: Snowflake): Promise<void> {
+    const app = await this.get(owner, applicationId);
+    if (!app) throw new AppError("not_found", 404, "No such Discord application");
+    if (app.bot) throw new AppError("attached", 409, "A bot runs under this application: move it back to the camel app first.");
+    if (app.status === "ready") {
+      try {
+        const { rest } = await this.client(applicationId);
+        await rest.put(`/applications/${applicationId}/commands`, { body: [] });
+        await rest.patch("/applications/@me", { body: { interactions_endpoint_url: null } });
+      } catch (error) {
+        console.error(JSON.stringify({ type: "app_cleanup_failed", app: applicationId, error: discordMessage(error) }));
+      }
+    }
+    await this.#options.db.query("delete from discord_apps where application_id = $1 and owner = $2 and not exists (select 1 from discord_bots where app = $1)", [applicationId, owner]);
+    this.#clients.delete(applicationId);
+  }
+
+  #rest(token: string, onUnauthorized?: () => void): DiscordRest {
+    return new DiscordRest({ token, ...(this.#options.apiBase ? { baseUrl: this.#options.apiBase } : {}), ...(onUnauthorized ? { onUnauthorized } : {}) });
+  }
+}

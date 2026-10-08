@@ -2,6 +2,7 @@
 
 export * from "./admin.ts";
 export * from "./api.ts";
+export * from "./apps.ts";
 export * from "./commands.ts";
 export * from "./directory.ts";
 export * from "./gateway.ts";
@@ -14,4 +15,5 @@ export * from "./pg-directory.ts";
 export * from "./rest.ts";
 export * from "./threads.ts";
 export * from "./validate.ts";
+export * from "./vault.ts";
 export * from "./verify.ts";

@@ -195,3 +195,97 @@ let counter = 0n;
 export function snowflake(): string {
   return String(((BigInt(Date.now()) - 1420070400000n) << 22n) + (counter++ % 4096n));
 }
+
+export interface FakeApp {
+  id: string;
+  token: string;
+  botUserId: string;
+  owner: string;
+  team?: { owner_user_id: string; members: Array<{ membership_state: number; role?: string; user: { id: string } }> };
+  username: string;
+  avatar: string | null;
+  banner: string | null;
+  description: string;
+  flags: number;
+  keys: KeyPair;
+  endpoint: string | null;
+  codeGrant: boolean;
+  /** Its global commands, as Discord keeps them. */
+  commands: any[];
+  /** Guilds the bot is in. */
+  guilds: Array<{ id: string; name: string }>;
+}
+
+/**
+ * Bring-your-own Discord applications on a FakeRest: each answers, with its own bot token, GET/PATCH /users/@me and
+ * /applications/@me, its global commands, and /users/@me/guilds. Setting the interactions endpoint PINGs it signed,
+ * as Discord does, when `pingEndpoint` is on, and fails unless it answers PONG. Other requests return undefined (the
+ * FakeRest's own handling).
+ */
+export class FakeApps {
+  readonly apps = new Map<string, FakeApp>();
+  pingEndpoint = false;
+  #next = 0;
+
+  add(partial: Partial<FakeApp> = {}): FakeApp {
+    const n = ++this.#next;
+    const id = partial.id ?? `70000000000000${String(n).padStart(4, "0")}`;
+    const app: FakeApp = {
+      id, token: partial.token ?? `${Buffer.from(id).toString("base64url")}.GaBcDe.${"x".repeat(30)}${n}`, botUserId: id, owner: "300000000000000001",
+      username: `app${n}`, avatar: null, banner: null, description: "", flags: 1 << 19, keys: ed25519(), endpoint: null, codeGrant: false, commands: [], guilds: [],
+      ...partial,
+    };
+    this.apps.set(app.token, app);
+    return app;
+  }
+
+  byId(id: string): FakeApp | undefined {
+    return [...this.apps.values()].find((app) => app.id === id);
+  }
+
+  async handle(req: RecordedRequest): Promise<FakeResponse | undefined> {
+    const auth = String(req.headers.authorization ?? "");
+    const mine = /^\/(users\/@me|applications\/@me|applications\/\d+\/commands)/.test(req.path);
+    const app = auth.startsWith("Bot ") ? this.apps.get(auth.slice(4)) : undefined;
+    if (!app) return mine && auth.startsWith("Bot ") ? { status: 401, body: { message: "401: Unauthorized", code: 0 } } : undefined;
+    const path = req.path.split("?")[0];
+    if (path === "/users/@me" && req.method === "GET") return { body: { id: app.botUserId, username: app.username, avatar: app.avatar, banner: app.banner, bot: true } };
+    if (path === "/users/@me" && req.method === "PATCH") {
+      if (req.body.username !== undefined) app.username = req.body.username;
+      if (req.body.avatar !== undefined) app.avatar = req.body.avatar === null ? null : `a${"0".repeat(31)}`;
+      if (req.body.banner !== undefined) app.banner = req.body.banner === null ? null : `b${"0".repeat(31)}`;
+      return { body: { id: app.botUserId, username: app.username, avatar: app.avatar, banner: app.banner, bot: true } };
+    }
+    if (path === "/users/@me/guilds") return { body: app.guilds };
+    const view = () => ({
+      id: app.id, name: `App ${app.username}`, description: app.description, verify_key: app.keys.publicKeyHex, flags: app.flags, bot: { id: app.botUserId },
+      ...(app.team ? { team: app.team, owner: { id: "0" } } : { owner: { id: app.owner } }), bot_require_code_grant: app.codeGrant, interactions_endpoint_url: app.endpoint,
+      approximate_guild_count: app.guilds.length,
+    });
+    if (path === "/applications/@me" && req.method === "GET") return { body: view() };
+    if (path === "/applications/@me" && req.method === "PATCH") {
+      if ("interactions_endpoint_url" in req.body) {
+        const url = req.body.interactions_endpoint_url;
+        if (url && this.pingEndpoint) {
+          const body = JSON.stringify({ id: snowflake(), application_id: app.id, type: 1, token: "ping", version: 1 });
+          const ok = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...signRequest(app.keys.privateKey, body) }, body })
+            .then(async (response) => response.ok && (await response.json()).type === 1, () => false);
+          if (!ok) return { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { interactions_endpoint_url: { _errors: [{ code: "APPLICATION_INTERACTIONS_ENDPOINT_URL_INVALID", message: `The specified interactions endpoint url could not be verified.` }] } } } };
+        }
+        app.endpoint = url || null;
+      }
+      if (req.body.description !== undefined) app.description = req.body.description;
+      if (req.body.flags !== undefined) app.flags = req.body.flags;
+      return { body: view() };
+    }
+    const commands = /^\/applications\/(\d+)\/commands$/.exec(path);
+    if (commands && commands[1] === app.id) {
+      if (req.method === "GET") return { body: app.commands };
+      if (req.method === "PUT") {
+        app.commands = (req.body as any[]).map((command) => ({ id: app.commands.find((c) => c.name === command.name)?.id ?? snowflake(), application_id: app.id, ...command }));
+        return { body: app.commands };
+      }
+    }
+    return { status: 404, body: { message: "Unknown", code: 0 } };
+  }
+}

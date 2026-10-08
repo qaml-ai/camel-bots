@@ -21,6 +21,8 @@ export interface RestOptions {
   /** Discord's global limit is 50 requests per second per bot token. */
   globalPerSecond?: number;
   userAgent?: string;
+  /** Called when Discord answers 401 to a request made with the bot token: the token no longer works. */
+  onUnauthorized?: () => void;
 }
 
 export interface RequestOptions {
@@ -28,6 +30,8 @@ export interface RequestOptions {
   query?: Record<string, string | number | boolean | undefined>;
   /** Send `Authorization: Bot …`. Interaction webhooks don't need it. */
   auth?: boolean;
+  /** Retries after a 429 or a 5xx, instead of the client's `maxRetries` (0: fail at once, with the wait in the error). */
+  retries?: number;
 }
 
 export class DiscordApiError extends Error {
@@ -109,6 +113,7 @@ export class DiscordRest {
   readonly #maxRetries: number;
   readonly #globalPerSecond: number;
   readonly #userAgent: string;
+  readonly #onUnauthorized: (() => void) | undefined;
   #pending = 0;
   #globalUntil = 0;
   #globalWindow: number[] = [];
@@ -128,6 +133,7 @@ export class DiscordRest {
     this.#maxRetries = options.maxRetries ?? 3;
     this.#globalPerSecond = options.globalPerSecond ?? 50;
     this.#userAgent = options.userAgent ?? "DiscordBot (https://github.com/qaml-ai/camel-bots, 0.1)";
+    this.#onUnauthorized = options.onUnauthorized;
   }
 
   /** Requests queued or in flight. */
@@ -203,6 +209,7 @@ export class DiscordRest {
     const headers: Record<string, string> = { "user-agent": this.#userAgent };
     if (options.auth !== false) headers.authorization = `Bot ${this.#token}`;
     if (options.body !== undefined) headers["content-type"] = "application/json";
+    const maxRetries = options.retries ?? this.#maxRetries;
 
     for (let attempt = 0; ; attempt++) {
       // Interaction webhooks aren't bound by the bot's global limit.
@@ -247,13 +254,14 @@ export class DiscordRest {
           const key = this.#bucketKey(route, major);
           this.#buckets.set(key, { remaining: 0, resetAt: Math.max(this.#buckets.get(key)?.resetAt ?? 0, Date.now() + retryAfterMs) });
         }
-        if (attempt >= this.#maxRetries) throw new RateLimitedError(route, retryAfterMs);
+        if (attempt >= maxRetries) throw new RateLimitedError(route, retryAfterMs);
         continue;
       }
-      if (response.status >= 500 && method !== "POST" && attempt < this.#maxRetries) {
+      if (response.status >= 500 && method !== "POST" && attempt < maxRetries) {
         await this.#waitUntil(Date.now() + 250 * 2 ** attempt, deadline, route);
         continue;
       }
+      if (response.status === 401 && options.auth !== false) this.#onUnauthorized?.();
       if (!response.ok) throw new DiscordApiError(method, route, response.status, body);
       return body as T;
     }
