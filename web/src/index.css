@@ -40,6 +40,15 @@
   --dc-embed: oklch(0.97 0.003 270);
   --dc-input: oklch(0.95 0.004 270);
   --dc-mention: oklch(0.93 0.05 277);
+
+  /* Discord's button colours and text (the Discord-style UI's, below), so its button and tab kinds also work here. */
+  --dc-strong: oklch(0.141 0.005 285.823);
+  --dc-faint: oklch(0.65 0.012 286);
+  --dc-blurple-hover: #4752c4;
+  --dc-green: #248046;
+  --dc-green-hover: #1a6334;
+  --dc-grey-hover: oklch(0.92 0.004 286.32);
+  --dc-red-hover: #a12828;
 }
 
 .dark {
@@ -74,13 +83,17 @@
   --dc-embed: oklch(0.21 0.008 270);
   --dc-input: oklch(0.28 0.008 270);
   --dc-mention: oklch(0.36 0.08 277);
+
+  --dc-strong: oklch(0.985 0 0);
+  --dc-faint: oklch(0.55 0.012 286);
+  --dc-grey-hover: oklch(0.3 0.006 286.033);
 }
 
 /*
  * The Discord-style UI (?ui=discord, src/lib/ui-flag.ts): the Discord colours of the prototype
  * (web/prototype/style.css, docs/discord-ui.md), on <html>
  * beside .dark (dark only), so dialogs and menus get them too. The --dc-* tokens after the preview's
- * are for Discord's own button colours and text, and exist only here.
+ * are Discord's own button colours and text; :root and .dark have stand-ins, so those kinds work outside it too.
  */
 .discord {
   color-scheme: dark;

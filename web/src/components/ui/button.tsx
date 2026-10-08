@@ -3,8 +3,8 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 import { Slot } from "radix-ui"
 
-// Discord's own button kinds, for the Discord-style UI (their colours exist under .discord, in index.css). Disabled, a
-// button turns dark grey with faint text instead of fading its colour.
+// Discord's own button kinds, for the Discord-style UI (Discord's colours under .discord in index.css, with stand-ins
+// in the light and dark themes). Disabled, a button turns dark grey with faint text instead of fading its colour.
 const discordFilled = "text-white disabled:bg-muted disabled:text-dc-faint disabled:opacity-100"
 
 const buttonVariants = cva(
@@ -24,7 +24,8 @@ const buttonVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
         blurple: `bg-brand hover:bg-dc-blurple-hover ${discordFilled}`,
         green: `bg-dc-green hover:bg-dc-green-hover ${discordFilled}`,
-        grey: `bg-secondary hover:bg-dc-grey-hover ${discordFilled}`,
+        // White on Discord's grey; the theme's own text on the light theme's pale grey.
+        grey: `bg-secondary hover:bg-dc-grey-hover ${discordFilled} text-secondary-foreground`,
         danger: `bg-destructive hover:bg-dc-red-hover ${discordFilled}`,
         "text-link":
           "text-foreground underline-offset-4 hover:underline disabled:text-dc-faint disabled:opacity-100",
