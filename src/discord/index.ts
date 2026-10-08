@@ -7,6 +7,7 @@ export * from "./apps.ts";
 export * from "./commands.ts";
 export * from "./directory.ts";
 export * from "./gateway.ts";
+export * from "./gateway-state.ts";
 export * from "./host.ts";
 export * from "./http.ts";
 export * from "./install.ts";

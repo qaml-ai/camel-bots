@@ -24,6 +24,8 @@ export interface AppGatewaysOptions {
   dispatch: (event: MessageEvent) => void | Promise<void>;
   /** Thread parents; the apps' channel and thread events feed it too. */
   threads?: ThreadMap;
+  /** Claims `app:<id>:MESSAGE_CREATE:<message id>` before its bot runs; one already claimed is skipped (gateway-state.ts). */
+  claim?: (key: string) => Promise<boolean>;
   intervalMs?: number;
   /** After a connection fails for good (a fatal close), how long before it is tried again. */
   retryMs?: number;
@@ -136,7 +138,10 @@ export class AppGateways {
         void (async () => {
           const bot = await this.#options.directory.appBot(app.applicationId);
           if (!bot) return;
-          for (const event of await routeAppMessage(this.#options.directory, bot, client.botUserId, data as RawMessage, this.#options.threads, client.rest)) {
+          const events = await routeAppMessage(this.#options.directory, bot, client.botUserId, data as RawMessage, this.#options.threads, client.rest);
+          if (!events.length) return;
+          if (this.#options.claim && !(await this.#options.claim(`app:${app.applicationId}:MESSAGE_CREATE:${(data as RawMessage).id}`))) return;
+          for (const event of events) {
             await Promise.resolve(this.#options.dispatch(event)).catch((error) => this.#error(error));
           }
         })().catch((error) => this.#error(error));
