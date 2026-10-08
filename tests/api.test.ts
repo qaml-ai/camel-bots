@@ -430,6 +430,14 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([refusedRollback.status, refusedRollback.body.error.code], [409, "source_not_recorded"]);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.releasedVersion, 3);
   await db.query("delete from bot_versions where bot = $1 and version = $2", [bot.id, legacy.version]);
+  // A version whose script no longer loads on the runtime as it is now: refused, nothing released.
+  const stale = await node.versions.create(bot.id, "throw new Error('needs an older host')", { commands: [{ name: "add", description: "Add one" }] }, { sources: v1 });
+  const refusedStale = await call(ana, "POST", `/api/bots/${bot.id}/versions/${stale.version}/rollback`);
+  assert.deepEqual([refusedStale.status, refusedStale.body.error.code], [409, "version_incompatible"]);
+  assert.match(refusedStale.body.error.message, /needs an older host/);
+  assert.deepEqual((await db.query("select max(version)::int as v from bot_versions where bot = $1", [bot.id])).rows[0].v, stale.version);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.releasedVersion, 3);
+  await db.query("delete from bot_versions where bot = $1 and version = $2", [bot.id, stale.version]);
 
   // Events and logs.
   const events = (await call(ana, "GET", `/api/bots/${bot.id}/events`)).body;

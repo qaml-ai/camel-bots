@@ -103,6 +103,15 @@ export async function bundleBot(sources: Record<string, string>, entry: string, 
   });
   const script = built.outputFiles[0].text;
   if (Buffer.byteLength(script) > BUNDLE_LIMITS.scriptBytes) throw problem("Too large", `The bundled script is over ${BUNDLE_LIMITS.scriptBytes} bytes`);
+  return { script, manifest: await loadScript(script, options) };
+}
+
+/**
+ * Load a bundled script in the sandbox, as the current runtime runs it (its top level, not a handler): its manifest, or
+ * a BundleError when it does not load, has no handlers, or its manifest is invalid. A rollback checks an old version's
+ * script this way before releasing it again.
+ */
+export async function loadScript(script: string, options: { pool?: CodeExecutor } = {}): Promise<BotManifest> {
   const { result } = await execute({
     script, event: null, handler: null, limits: { ...EVENT_LIMITS.defaults, cpuMs: 1_000, wallMs: 10_000 },
     bridge: { names: [], call: async () => null }, ...(options.pool ? { pool: options.pool } : {}),
@@ -111,5 +120,5 @@ export async function bundleBot(sources: Record<string, string>, entry: string, 
   if (!result.handlers?.length) throw problem("No handlers", "The bot's default export has no handlers: export default { async message(event, ctx) {} }, and command, interaction or schedule");
   const manifest = BotManifestSchema.safeParse(result.manifest ?? {});
   if (!manifest.success) throw new BundleError("Invalid manifest", manifest.error.issues.map(issue => ({ message: `manifest${issue.path.map(part => typeof part === "number" ? `[${part}]` : `.${String(part)}`).join("")}: ${issue.message}` })));
-  return { script, manifest: manifest.data };
+  return manifest.data;
 }

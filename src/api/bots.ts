@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db } from "../db.ts";
 import type { BotEvent, BotManifest } from "../types.ts";
 import { AppError, AppUnavailable, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError, type DiscordAdmin, type DiscordRest, type PgBotDirectory } from "../discord/index.ts";
-import { bundleBot, BundleError, BUNDLE_LIMITS, type CodeExecutor } from "../runtime/index.ts";
+import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, type CodeExecutor } from "../runtime/index.ts";
 import { typecheck } from "../runtime/typecheck.ts";
 import type { Dispatcher, PreviewResult } from "../app/dispatcher.ts";
 import type { Versions } from "../app/versions.ts";
@@ -335,6 +336,15 @@ export class Bots {
     const [target, sources] = await Promise.all([this.deps.versions.get(bot, version), this.deps.versions.sources(bot, version)]);
     if (!target) throw notFound(`No version ${version}`);
     if (!sources) throw new ApiError(409, "source_not_recorded", `Version ${version}'s source was not recorded, so it can't be rolled back to`);
+    // Its script as built then, on the runtime as it is now (whose host API is meant to stay backward compatible): it
+    // must still load, with the manifest it was released with, or nothing is released.
+    try {
+      const manifest = await loadScript(target.script, this.deps.pool ? { pool: this.deps.pool } : {});
+      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
+    } catch (error) {
+      if (!(error instanceof BundleError)) throw error;
+      throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). Ask the builder to bring its code back instead, then publish.`, error.problems);
+    }
     const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: sourceHash(sources), sources, releasedBy: user, rolledBackFrom: version });
     await this.publish(bot, copy.version);
     await this.replaceSaved(bot, sources, null);
