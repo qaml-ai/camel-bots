@@ -1,19 +1,18 @@
 // The web API (src/api) on a real node: Postgres, v8-exec and SQLite, with Discord faked at its HTTP boundary (OAuth,
-// the user's and the app's REST calls) and camelRun faked at its HTTP API and its identity tokens (testRuntime).
+// the user's and the app's REST calls) and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { createServer, type IncomingMessage } from "node:http";
-import type { AddressInfo } from "node:net";
 import { crc32, inflateRawSync } from "node:zlib";
-import { testRuntime } from "@camelai/run/testing";
 import { createNode, type BotsNode } from "../src/app/index.ts";
+import { definitionKey } from "../src/api/builder.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { openapi } from "../scripts/openapi.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
+import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
@@ -50,77 +49,10 @@ function unzip(archive: Buffer): Record<string, string> {
   return files;
 }
 
-/** camelRun's agent and volume API as the SDK calls it, recording what it was asked. */
-async function fakeCamelRun() {
-  const calls: Array<{ method: string; path: string; body: any; headers: IncomingMessage["headers"] }> = [];
-  const agents = new Map<string, { id: string; body: any; mounts: Array<Record<string, unknown>> }>();
-  const volumes = new Map<string, { seq: number; files: Map<string, { content: Buffer; version: number }> }>();
-  const server = createServer(async (req, res) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const raw = Buffer.concat(chunks);
-    const json = String(req.headers["content-type"] ?? "").startsWith("application/json");
-    const body = json && raw.length ? JSON.parse(raw.toString()) : null;
-    calls.push({ method: req.method!, path: req.url!, body, headers: req.headers });
-    const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
-    const path = req.url!.split("?")[0];
-    if (path === "/v1/me") return send(200, { tenant: "test", via: "key", defaultModel: "anthropic/claude-sonnet-5" });
-    if (req.method === "POST" && path === "/v1/definitions") return send(200, { id: "def_builder", revision: 1, createdAt: 0, updatedAt: 0, ...body });
-    if (req.method === "POST" && path === "/v1/agents") {
-      const key = String(req.headers["idempotency-key"]);
-      // A new agent gets a workspace of its own.
-      const agent = agents.get(key) ?? { id: `client_${createHash("sha1").update(key).digest("hex")}`, body, mounts: [{ volumeId: `vol_${createHash("sha1").update(key).digest("hex").slice(0, 24)}`, path: "/workspace", mode: "rw" }] };
-      agent.body = body;
-      agents.set(key, agent);
-      return send(200, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null });
-    }
-    const credentials = /^\/v1\/agents\/([^/]+)\/credentials$/.exec(path);
-    const known = credentials && agents.get(decodeURIComponent(credentials[1]));
-    if (known) return send(200, { id: known.id, token: `agent-token-${known.id}`, expiresAt: null });
-    const deleted = req.method === "DELETE" && /^\/v1\/agents\/([^/]+)$/.exec(path);
-    if (deleted) {
-      // Only an operator (the API key) deletes an agent.
-      if (req.headers.authorization !== "Bearer camelrun-key") return send(401, { error: { code: "unauthorized", message: "an operator's call" } });
-      for (const [key, agent] of agents) if (agent.id === deleted[1]) agents.delete(key);
-      return send(200, { deleted: true });
-    }
-    const mounts = /^\/v1\/agents\/([^/]+)\/mounts$/.exec(path);
-    const mounted = mounts && [...agents.values()].find(agent => agent.id === mounts[1]);
-    if (mounted && req.method === "GET") return send(200, mounted.mounts);
-    if (mounted && req.method === "PUT") return send(200, mounted.mounts = body.mounts);
-    const browser = /^\/v1\/agents\/([^/]+)\/browser-tokens$/.exec(path);
-    if (req.method === "POST" && browser) return send(200, { token: `browser-${browser[1]}`, expiresAt: Date.now() + 900_000, agentId: browser[1], url: "http://camelrun.test" });
-    if (req.method === "POST" && path === "/v1/volumes") {
-      const id = `vol_${randomBytes(12).toString("hex")}`;
-      volumes.set(id, { seq: 0, files: new Map() });
-      return send(200, { id, name: body?.name ?? "", createdAt: Date.now(), seq: 0, files: 0, bytes: 0 });
-    }
-    const [, id, file] = /^\/v1\/volumes\/(vol_[0-9a-f]{24})(?:\/files(\/.*)?)?$/.exec(path) ?? [];
-    const volume = id ? volumes.get(id) : undefined;
-    if (!volume) return send(404, { error: { code: "not_found", message: `fake camelRun has no ${req.method} ${path}` } });
-    const entry = (name: string, value: { content: Buffer; version: number }) => ({ path: name, version: value.version, size: value.content.length, updatedAt: 0, contentType: "text/plain" });
-    if (file === undefined && path.endsWith("/files")) return send(200, { files: [...volume.files].sort(([a], [b]) => a < b ? -1 : 1).map(([name, value]) => entry(name, value)) });
-    if (file === undefined && req.method === "GET") return send(200, { id, name: "", createdAt: 0, seq: volume.seq, files: volume.files.size, bytes: 0 });
-    if (file === undefined && req.method === "DELETE") { volumes.delete(id); return send(200, { deleted: true }); }
-    const name = decodeURIComponent(file!);
-    if (req.method === "PUT") {
-      volume.files.set(name, { content: raw, version: ++volume.seq });
-      return send(200, entry(name, volume.files.get(name)!));
-    }
-    const found = volume.files.get(name);
-    if (!found) return send(404, { error: { code: "not_found", message: `${name} does not exist` } });
-    if (req.method === "DELETE") { volume.files.delete(name); return send(200, { path: name, deleted: true, seq: ++volume.seq }); }
-    res.writeHead(200, { "content-type": "text/plain", "x-file-version": String(found.version) });
-    res.end(found.content);
-  });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  return { calls, agents, volumes, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }) };
-}
-
 test("the web API: sign-in, owners only, drafts, preview isolation, release and rollback, bindings, install, the builder", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const runtime = await testRuntime({ url: camelRun.url });
+  const runtime = camelRun.runtime;
   const v8 = new V8Exec({ prespawn: 2 });
   let node: BotsNode | undefined;
   after(async () => {
@@ -173,7 +105,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   node = await createNode({
     node: "api-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
-    camelRun: { url: camelRun.url, apiKey: "camelrun-key", fetch: (input, init) => new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? runtime.fetch(input, init) : fetch(input, init) },
+    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
     apps: { vault: new LocalTokenVault(randomBytes(32)) },
   });
@@ -236,7 +168,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const agent = camelRun.agents.get(`builder-${bot.id}`)!;
   assert.equal(agent.body.subject, USERS.ana.id);
   assert.deepEqual(agent.body.context, { bot: bot.id });
-  assert.equal(agent.body.definition, "def_builder");
+  assert.equal(agent.body.definition, camelRun.definitions.get(definitionKey(publicUrl))!.id);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
   assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct" }]);
   // It works on the draft with camelRun's file tools, in the bot's own volume at /bot (seeded with the template), and
