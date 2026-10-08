@@ -61,22 +61,26 @@ export class PgBotDirectory implements BotDirectory {
     validateProfile(p);
     await transaction(this.#db, async (sql) => {
       await lockBot(sql, p.id);
-      const existing = (await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [p.id])).rows[0];
-      // A new bot may start under its own app; an existing one keeps the app it has (setApp moves it).
-      const app = existing ? existing.app : p.app ?? null;
+      const app = (await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [p.id])).rows[0]?.app;
       if (!app) await checkGuilds(sql, p);
-      try {
-        await sql.query(
-          `insert into discord_bots (bot, name, description, prefix, app) values ($1, $2, $3, $4, $5)
-           on conflict (bot) do update set name = excluded.name, description = excluded.description, prefix = excluded.prefix, updated_at = now()`,
-          [p.id, p.name, p.description ?? null, p.prefix ?? null, existing ? null : app],
-        );
-      } catch (error) {
-        if ((error as { code?: string }).code === "23505") throw new BindingConflict("that Discord app already serves another bot");
-        if ((error as { code?: string }).code === "23503") throw new BindingConflict("no such Discord app");
-        throw error;
-      }
+      await sql.query(
+        `insert into discord_bots (bot, name, description, prefix) values ($1, $2, $3, $4)
+         on conflict (bot) do update set name = excluded.name, description = excluded.description, prefix = excluded.prefix, updated_at = now()`,
+        [p.id, p.name, p.description ?? null, p.prefix ?? null],
+      );
     });
+  }
+
+  async createBot(p: BotProfile): Promise<void> {
+    validateProfile(p);
+    try {
+      await this.#db.query("insert into discord_bots (bot, name, description, prefix, app) values ($1, $2, $3, $4, $5)", [p.id, p.name, p.description ?? null, p.prefix ?? null, p.app ?? null]);
+    } catch (error) {
+      const { code, constraint } = error as { code?: string; constraint?: string };
+      if (code === "23505") throw new BindingConflict(constraint === "discord_bots_pkey" ? `bot ${p.id} already exists` : "that Discord app already serves another bot");
+      if (code === "23503") throw new BindingConflict("no such Discord app");
+      throw error;
+    }
   }
 
   async setApp(bot: string, app: Snowflake | null): Promise<void> {

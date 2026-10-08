@@ -160,7 +160,8 @@ export class Bots {
       [bot, user, ...(input.avatarEmoji ? [input.avatarEmoji] : [])]);
     await this.deps.db.query("insert into bot_files (bot, path, content) values ($1, $2, $3)", [bot, ENTRY, TEMPLATE]);
     try {
-      await saveBotProfile(this.deps.admin, { id: bot, name, description: input.description, ...(input.appId ? { app: input.appId } : {}) });
+      // A new profile, under its app from the start (no guild or release yet: nothing to check or register).
+      await this.deps.admin.directory.createBot({ id: bot, name, description: input.description, ...(input.appId ? { app: input.appId } : {}) });
       // Under its app, the app's commands become its (none: nothing is released), as a move onto it does.
       if (input.appId) await releaseBot(this.deps.admin, bot, null);
     } catch (error) {
