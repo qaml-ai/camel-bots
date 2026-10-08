@@ -173,9 +173,9 @@ unset op
 
 - **Spend cap: $1,000 per UTC month** (`maxMonthlyCost` in the tenants file, set by Miguel). It counts all the
   tenant's model spend. At the cap, new runs are refused (402) and a running turn stops after its current model
-  response (`stopped: "spend_limit"`). Then bots' `ctx.ai` calls fail: the bot gets an error, currently worded "This bot
-  has used today's AI budget" (src/app/ai.ts reads every `spend_limit` as the bot's daily one). The builder stops
-  answering. Everything else goes on: bot code without `ctx.ai`, slash commands, buttons, schedules, saving and
+  response (`stopped: "spend_limit"`). Then bots' `ctx.ai` calls fail with "AI is unavailable right now: the AI
+  service's spending limit has been reached", and nodes log `ai_spend_limit` with `limit: "service"` (src/app/ai.ts
+  tells it from a bot's daily budget by what the run spent). The builder stops answering. Everything else goes on: bot code without `ctx.ai`, slash commands, buttons, schedules, saving and
   releasing. Raising the cap lets it resume.
 - **Each bot's own daily AI budget**: `AI_DAILY_USD` (`var.app_env`, default $1), per bot per UTC day, enforced here.
 - **Other per-tenant limits** (busy agents, storage, rate limits, run caps, `js_exec` limits) are fields of the
