@@ -12,15 +12,15 @@ import { statusLine } from "@/lib/status";
 import { ago } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { AddToDiscord, type Returned } from "../../bot/add/add-to-discord";
-import { BindingsPanel } from "../../bot/dashboard/bindings-panel";
 import { useLive } from "../../bot/dashboard/use-live";
-import { IdentityDialog } from "../../bot/identity/identity-dialog";
-import { SettingsPanel } from "../../bot/settings-panel";
 import { usePending, useRelease } from "../../bot/use-publish";
-import { VersionsList } from "../../bot/versions-list";
 import { ActivityPanel } from "./activity";
+import { ChannelsPanel } from "./channels";
 import { BotProblems } from "./problems";
+import { SettingsPanel } from "./settings";
+import { SwitchAppDialog } from "./switch-app";
 import { useAppServers } from "./use-app-servers";
+import { VersionsPanel } from "./versions";
 
 type Section = "activity" | "versions" | "channels" | "settings";
 
@@ -143,15 +143,13 @@ function Page({ bot }: { bot: Bot }) {
             <ActivityPanel bot={bot} />
           </TabsContent>
           <TabsContent value="versions">
-            <VersionsList bot={bot} />
+            <VersionsPanel bot={bot} />
           </TabsContent>
           <TabsContent value="channels">
-            <BindingsPanel bot={bot} onAdd={() => setAdding(true)} />
+            <ChannelsPanel bot={bot} onAdd={() => setAdding(true)} />
           </TabsContent>
           <TabsContent value="settings">
-            <div className="rounded-xl border bg-card px-5">
-              <SettingsPanel bot={bot} />
-            </div>
+            <SettingsPanel bot={bot} onSwitchApp={() => setSwitching(true)} />
           </TabsContent>
         </Tabs>
       </main>
@@ -168,7 +166,7 @@ function Page({ bot }: { bot: Bot }) {
           setSection("activity");
         }}
       />
-      <IdentityDialog bot={bot} open={switching} onOpenChange={setSwitching} />
+      <SwitchAppDialog bot={bot} open={switching} onOpenChange={setSwitching} />
     </div>
   );
 }

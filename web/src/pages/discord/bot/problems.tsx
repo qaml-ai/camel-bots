@@ -1,12 +1,13 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, Info, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { api, type Bot } from "@/api";
-import { keys, storeApp, useApp, useUpdateBot } from "@/api/queries";
+import { keys, useApp, useUpdateBot } from "@/api/queries";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { botProblem } from "@/lib/bot-problem";
+import { useNewToken } from "./use-token";
 
 /** A notice's small button, like the prototype's. */
 export const small = "h-7 gap-1.5 px-2.5 text-[13px]";
@@ -98,17 +99,11 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
 
 /** Discord stopped accepting its app's token: a new one, pasted into the private token field right here. */
 function TokenNotice({ bot, appId, app, onSaved, ref }: { bot: Bot; appId: string; app: string; onSaved: () => void; ref: RefObject<HTMLDivElement | null> }) {
-  const client = useQueryClient();
   const [pasting, setPasting] = useState(false);
+  const newToken = useNewToken(appId, app);
   const save = async (token: string) => {
-    // Checked first, so a token for another app says so before anything is saved.
-    const found = await api.checkAppToken(token);
-    if (found.id !== appId) throw new Error(`That token is for ${found.name}, not ${app}. Paste ${app}'s token.`);
-    const saved = await api.replaceAppToken(appId, token);
+    await newToken(token);
     onSaved();
-    storeApp(client, saved);
-    void client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true });
-    void client.invalidateQueries({ queryKey: keys.bots, exact: true });
     setPasting(false);
     toast.success(bot.status === "paused" ? `New token saved. ${bot.name} stays paused until you resume it.` : `New token saved. ${bot.name} is answering again.`);
   };
