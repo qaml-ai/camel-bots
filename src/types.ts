@@ -102,6 +102,32 @@ export interface BotHost {
   log(level: "info" | "warn" | "error", message: string): void;
 }
 
+/**
+ * Why a storage call failed, on the error's `code`; the runtime maps it to `EventOutcome.reason`. Errors without one of
+ * these codes are the bot's own SQL errors, as SQLite reports them (a syntax error, a constraint).
+ * - "quota": a size or count limit (the database's size, a query's rows or bytes, an event's changes);
+ * - "timeout": a statement ran past its deadline;
+ * - "refused": SQL a bot may not run (docs/bot-authoring.md);
+ * - "lost_claim": this node no longer owns the bot, so the event's writes were not kept.
+ */
+export type StorageErrorCode = "quota" | "timeout" | "refused" | "lost_claim";
+
+/**
+ * One bot's storage on the node that owns it. The runtime runs each handler as one event: `beginEvent`, the handler's
+ * `ctx.sql` calls through `sql`, then `commitEvent`, or `abortEvent` when the handler failed. Events take turns.
+ *
+ * `commitEvent` resolves once the event's writes are durable; when it rejects they were not kept, or, if Postgres could
+ * not say, may have been (the event is not retried: at most once). Discord actions, `fetch` and `ai` are not part of
+ * the event: they take effect when made, so a handler whose commit fails may already have replied.
+ */
+export interface BotStorage {
+  sql: BotHost["sql"];
+  beginEvent(): Promise<void>;
+  /** The record's position in the bot's log, or null when the event wrote nothing. */
+  commitEvent(): Promise<{ seq: number | null }>;
+  abortEvent(): void;
+}
+
 /** A bot version's manifest: what the edge registers and the scheduler runs. */
 export interface BotManifest {
   commands?: Array<{

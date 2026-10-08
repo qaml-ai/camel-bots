@@ -5,11 +5,6 @@ import type pg from "pg";
 /** This node's ownership of one bot. Writes only the owner may make are conditional on it (the epoch fences them). */
 export interface Claim { bot: string; session: string; epoch: number }
 
-/** A write under a claim that is no longer current: another node may own the bot now. */
-export class LostClaim extends Error {
-  constructor(bot: string) { super(`This node lost ownership of bot ${bot}`); this.name = "LostClaim"; }
-}
-
 /** The bot is served by another live node. */
 export class NotOwner extends Error {
   readonly owner: string;

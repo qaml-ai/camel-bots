@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
-import { LostClaim, type Claim } from "./ownership.ts";
+import { LostClaim } from "./errors.ts";
+import type { Claim } from "./ownership.ts";
 
 /**
  * One committed event's writes, in the order they happened: a SQLite session changeset for each run of row changes, the

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
-import { QuotaExceeded, SqlRefused, type BotDatabase } from "../src/storage/index.ts";
+import { QuotaExceeded, StatementTimeout, type BotDatabase } from "../src/storage/index.ts";
 import { dump, event, tempDir, testCluster } from "./storage-helpers.ts";
 
 const file = (dir: string, bot: string) => join(dir, `${bot}.sqlite`);
@@ -181,7 +181,7 @@ test("quotas: statement time, database size, result rows and bytes, event size",
 
   await db.beginEvent();
   const started = performance.now();
-  await assert.rejects(db.query("with recursive c(x) as (select 1 union all select x + 1 from c) select count(*) from c", []), (error: Error) => error instanceof QuotaExceeded && /longer than 100 ms/.test(error.message));
+  await assert.rejects(db.query("with recursive c(x) as (select 1 union all select x + 1 from c) select count(*) from c", []), (error: Error) => error instanceof StatementTimeout && /longer than 100 ms/.test(error.message));
   assert.ok(performance.now() - started < 1_000);
   // A read interrupted leaves the transaction open: the event goes on.
   await db.exec("insert into t (v) values ('after a timeout')");
@@ -190,9 +190,9 @@ test("quotas: statement time, database size, result rows and bytes, event size",
   // A write interrupted inside the event's transaction rolls it all back: the event can only abort.
   await db.beginEvent();
   await db.exec("insert into t (v) values ('lost with the event')");
-  await assert.rejects(db.exec("insert into t (v) with recursive c(x) as (select 1 union all select x + 1 from c) select 'x' from c", []), QuotaExceeded);
-  await assert.rejects(db.exec("insert into t (v) values ('more')", []), QuotaExceeded);
-  await assert.rejects(db.commitEvent(), QuotaExceeded);
+  await assert.rejects(db.exec("insert into t (v) with recursive c(x) as (select 1 union all select x + 1 from c) select 'x' from c where x = 0", []), StatementTimeout);
+  await assert.rejects(db.exec("insert into t (v) values ('more')", []), StatementTimeout);
+  await assert.rejects(db.commitEvent(), StatementTimeout);
 
   await event(db, async () => {
     await assert.rejects(db.query("with recursive c(x) as (select 1 union all select x + 1 from c limit 51) select x from c", []), /more than 50 rows/);
@@ -267,4 +267,20 @@ test("a call that arrives while the event commits is refused, and never reaches 
   await takeover("bot");
   assert.equal(dump(file(b.dir, "bot")), dump(file(a.dir, "bot")));
   assert.doesNotMatch(dump(file(b.dir, "bot")), /late/);
+});
+
+test("storage errors carry their code; the bot's own SQL errors carry none of them", async () => {
+  const { a, takeover } = await single({ limits: { statementMs: 50, maxRows: 1 } });
+  const db = await a.store.open("bot");
+  const code = async (call: Promise<unknown>) => { try { await call; } catch (error) { return (error as { code?: string }).code; } return "none"; };
+  await db.beginEvent();
+  assert.equal(await code(db.exec("create table t (v text)")), "refused");
+  assert.equal(await code(db.query("pragma journal_mode")), "refused");
+  assert.equal(await code(db.query("attach ':memory:' as x")), "refused");
+  assert.equal(await code(db.query("select 1 union all select 2")), "quota");
+  assert.equal(await code(db.query("with recursive c(x) as (select 1 union all select x + 1 from c) select count(*) from c")), "timeout");
+  assert.equal(await code(db.query("select * from missing")), "ERR_SQLITE_ERROR");
+  await db.exec("create table t (id integer primary key)");
+  await takeover("bot");
+  assert.equal(await code(db.commitEvent()), "lost_claim");
 });
