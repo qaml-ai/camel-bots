@@ -56,6 +56,8 @@ const node = await createNode({
   // The web app's API, when PUBLIC_URL is set.
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
   ...(vault ? { apps: { vault } } : {}),
+  // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
+  ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url }));
 

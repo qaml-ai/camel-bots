@@ -45,7 +45,11 @@ export async function releaseBot(admin: DiscordAdmin, bot: string, manifest: Bot
   if (!profile) throw new ManifestError([`unknown bot ${bot}`]);
   if (manifest) botCommand(profile, manifest);
   await admin.directory.setManifest(bot, manifest);
-  await syncApp(admin, profile, manifest);
+  // Under its own app, its commands are the app's alone: the shared app's guilds have nothing of it to change.
+  if (profile.app) {
+    await syncApp(admin, profile, manifest);
+    return [];
+  }
   return admin.registrar.registerBot(bot);
 }
 
@@ -70,15 +74,19 @@ export async function moveBot(admin: DiscordAdmin, bot: string, app: Snowflake |
   return admin.registrar.registerBot(bot);
 }
 
-/** Add a bot to a guild (or change its channels there). Throws `BindingConflict` when its name or prefix collides. */
-export async function bindBot(admin: DiscordAdmin, bot: string, guild: Snowflake, channels: Snowflake[]): Promise<SyncResult> {
+/**
+ * Add a bot to a guild (or change its channels there), and sync that guild's shared-app commands (null for a bot under
+ * its own app). Throws `BindingConflict` when its name or prefix collides.
+ */
+export async function bindBot(admin: DiscordAdmin, bot: string, guild: Snowflake, channels: Snowflake[]): Promise<SyncResult | null> {
   await admin.directory.bind(bot, guild, channels);
-  return admin.registrar.syncGuild(guild);
+  return (await admin.directory.bot(bot))?.app ? null : admin.registrar.syncGuild(guild);
 }
 
-export async function unbindBot(admin: DiscordAdmin, bot: string, guild: Snowflake): Promise<SyncResult> {
+/** Returns null for a bot under its own app (its global commands don't depend on its guilds). */
+export async function unbindBot(admin: DiscordAdmin, bot: string, guild: Snowflake): Promise<SyncResult | null> {
   await admin.directory.unbind(bot, guild);
-  return admin.registrar.syncGuild(guild);
+  return (await admin.directory.bot(bot))?.app ? null : admin.registrar.syncGuild(guild);
 }
 
 /** Delete a bot: its bindings go, and its commands leave every guild it was in (or its own app). */
@@ -86,6 +94,7 @@ export async function removeBot(admin: DiscordAdmin, bot: string): Promise<SyncR
   const profile = await admin.directory.bot(bot);
   if (profile?.app) await syncApp(admin, profile, null);
   const guilds = await admin.directory.removeBot(bot);
+  if (profile?.app) return [];
   const results: SyncResult[] = [];
   for (const guild of guilds) results.push(await admin.registrar.syncGuild(guild));
   return results;
