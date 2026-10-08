@@ -4,7 +4,7 @@ import { Download, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { api, type Bot } from "@/api";
-import { errorText, keys, useUpdateBot } from "@/api/queries";
+import { errorText, keys, useAppsAvailable, useUpdateBot } from "@/api/queries";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +34,7 @@ export function SettingsPanel({ bot, onDeleted }: { bot: Bot; onDeleted?: () => 
   const nameId = useId();
   const pauseId = useId();
   const [identity, setIdentity] = useState(false);
+  const ownApps = useAppsAvailable() || !!bot.app;
   const inDiscord = bot.releasedVersion !== null && bot.bindings.length > 0;
   const rename = () => {
     const next = name.trim();
@@ -43,13 +44,13 @@ export function SettingsPanel({ bot, onDeleted }: { bot: Bot; onDeleted?: () => 
 
   return (
     <div className="divide-y">
-      <Row title="Discord app" hint={bot.app ? `Runs as ${bot.app.name}, its own Discord app${bot.app.status !== "ready" ? " (needs a new token)" : ""}.` : "Runs as camel bots. Give it its own name, avatar and commands."}>
+      {ownApps ? <Row title="Discord app" hint={bot.app ? `Runs as ${bot.app.name}, its own Discord app${bot.app.status !== "ready" ? " (needs a new token)" : ""}.` : "Runs as camel bots. Give it its own name, avatar and commands."}>
         <Button variant="outline" className="gap-2" onClick={() => setIdentity(true)}>
           {bot.app?.avatarUrl ? <img src={bot.app.avatarUrl} alt="" className="size-5 rounded-full" /> : null}
           {bot.app ? "Manage" : "Use your own app"}
         </Button>
         <IdentityDialog bot={bot} open={identity} onOpenChange={setIdentity} />
-      </Row>
+      </Row> : null}
       <Row title="Name" hint={bot.app ? "Its name in camel bots, and how people address it in messages." : `Its command in Discord will be /${slugName(name) || bot.name}`} htmlFor={nameId}>
         <Input id={nameId} value={name} maxLength={32} onChange={(event) => setName(event.target.value)} onBlur={rename} onKeyDown={(event) => event.key === "Enter" && rename()} className="sm:w-56" />
       </Row>

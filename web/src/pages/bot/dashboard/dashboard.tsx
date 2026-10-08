@@ -1,5 +1,5 @@
 import type { Bot } from "@/api";
-import { useEvents } from "@/api/queries";
+import { useAppsAvailable, useEvents } from "@/api/queries";
 import { BotAvatar } from "@/components/bot-avatar";
 import { StatusPill } from "@/components/status-pill";
 import { useState } from "react";
@@ -29,6 +29,7 @@ export function Dashboard({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
   const day = events.filter((event) => event.at > Date.now() - 86_400_000);
   const errors = day.filter((event) => !event.ok).length;
   const [section, setSection] = useState("activity");
+  const ownApps = useAppsAvailable() || !!bot.app;
   const median = day.length ? [...day].sort((a, b) => a.wallMs - b.wallMs)[Math.floor(day.length / 2)].wallMs : null;
 
   return (
@@ -63,14 +64,14 @@ export function Dashboard({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
             <TabsTrigger value="logs">Logs</TabsTrigger>
             <TabsTrigger value="versions">Versions</TabsTrigger>
             <TabsTrigger value="channels">Channels</TabsTrigger>
-            <TabsTrigger value="identity">Discord app</TabsTrigger>
+            {ownApps ? <TabsTrigger value="identity">Discord app</TabsTrigger> : null}
             <TabsTrigger value="settings">Settings</TabsTrigger>
           </TabsList>
           <TabsContent value="activity" className="mt-4"><ActivityFeed bot={bot} /></TabsContent>
           <TabsContent value="logs" className="mt-4"><LogsPanel bot={bot} /></TabsContent>
           <TabsContent value="versions" className="mt-4"><VersionsList bot={bot} /></TabsContent>
           <TabsContent value="channels" className="mt-4"><BindingsPanel bot={bot} onAdd={onAdd} /></TabsContent>
-          <TabsContent value="identity" className="mt-4"><IdentityPanel bot={bot} /></TabsContent>
+          {ownApps ? <TabsContent value="identity" className="mt-4"><IdentityPanel bot={bot} /></TabsContent> : null}
           <TabsContent value="settings" className="mt-4"><div className="rounded-xl border bg-card px-5"><SettingsPanel bot={bot} /></div></TabsContent>
         </Tabs>
       </div>

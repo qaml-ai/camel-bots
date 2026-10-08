@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { toast } from "sonner";
 import { errorText } from "@/lib/errors";
 import { api } from "./index";
-import type { AppPatch, Bot, BotPatch, DiscordApp } from "./types";
+import { ApiError, type AppPatch, type Bot, type BotPatch, type DiscordApp } from "./types";
 
 /** Server state: query keys and the hooks the screens use. */
 
@@ -82,7 +82,12 @@ export function useUpdateBot(id: string) {
   });
 }
 
-export const useApps = (enabled = true) => useQuery({ queryKey: keys.apps, queryFn: () => api.apps(), enabled });
+export const useApps = (enabled = true) => useQuery({ queryKey: keys.apps, queryFn: () => api.apps(), enabled, retry: (count, error) => !(error instanceof ApiError && error.code === "apps_unavailable") && count < 2 });
+/** Whether this server offers bring-your-own Discord apps (off until it has a vault for their tokens). */
+export function useAppsAvailable(): boolean {
+  const apps = useApps();
+  return !!apps.data;
+}
 export const useApp = (id: string | null) => useQuery({ queryKey: keys.app(id ?? ""), queryFn: () => api.app(id!), enabled: !!id });
 /** The servers an app's bot is in; `poll` re-asks every few seconds (while waiting for it to be added somewhere). */
 export const useAppGuilds = (id: string | null, poll = false) =>
