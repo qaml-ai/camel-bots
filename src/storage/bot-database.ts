@@ -61,7 +61,7 @@ export class BotDatabase implements BotStorage, BotSql {
   private readonly options: BotDatabaseOptions;
   private readonly compaction: CompactionPolicy;
   private readonly path: string;
-  private readonly slot: WorkerSlot & { lane: number };
+  private readonly slot: WorkerSlot;
   private seq = 0;
   private snapshotSeq = 0;
   private bytesSinceSnapshot = 0;
@@ -81,14 +81,14 @@ export class BotDatabase implements BotStorage, BotSql {
     this.limits = { ...DEFAULT_LIMITS, ...options.limits };
     this.compaction = { ...DEFAULT_COMPACTION, ...options.compaction };
     this.path = join(options.dir, `${options.bot}.sqlite`);
-    this.slot = options.workers.pin(() => this.workerLost());
+    this.slot = options.workers.pin(options.bot, () => this.workerLost());
   }
 
   /** Open a bot this node has just acquired: rebuild its file from the latest snapshot and the log after it. */
   static async open(options: BotDatabaseOptions): Promise<BotDatabase> {
     const database = new BotDatabase(options);
     try { await database.restore(); }
-    catch (error) { database.slot.release(); throw error; }
+    catch (error) { void database.slot.release(); throw error; }
     return database;
   }
 
@@ -99,7 +99,7 @@ export class BotDatabase implements BotStorage, BotSql {
   get position() { return { seq: this.seq, snapshotSeq: this.snapshotSeq }; }
 
   /** Which SQLite worker the bot is pinned to. */
-  get worker() { return this.slot.lane; }
+  get worker() { return this.slot.index; }
 
   /** Read the latest snapshot and the log after it, and have the worker rebuild the file from them (local-db.ts). */
   private async restore() {
@@ -139,6 +139,8 @@ export class BotDatabase implements BotStorage, BotSql {
     this.endTurn = endTurn;
     try {
       this.owned();
+      // A bot whose statements keep hitting their deadline moves to a worker of its own (worker-pool.ts).
+      if (await this.slot.isolate()) this.stale = true;
       if (this.stale) await this.restore();
       this.event = {};
       await this.slot.call("begin");
@@ -265,6 +267,6 @@ export class BotDatabase implements BotStorage, BotSql {
     if (this.closed) return;
     this.closed = true;
     this.finish();
-    this.slot.release();
+    void this.slot.release();
   }
 }
