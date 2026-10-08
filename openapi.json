@@ -728,7 +728,7 @@
     },
     "/api/bots/{id}/files": {
       "get": {
-        "summary": "The draft's files",
+        "summary": "The bot's saved code: its files",
         "operationId": "getApiBotsBy_idFiles",
         "parameters": [
           {
@@ -769,7 +769,7 @@
     },
     "/api/bots/{id}/files/{path}": {
       "get": {
-        "summary": "One draft file (path may contain /)",
+        "summary": "One file of the saved code (path may contain /)",
         "operationId": "getApiBotsBy_idFilesBy_path",
         "parameters": [
           {
@@ -815,7 +815,7 @@
     },
     "/api/bots/{id}/check": {
       "post": {
-        "summary": "Bundle the draft: its manifest or its problems",
+        "summary": "Bundle and typecheck the saved code: its manifest or its problems",
         "operationId": "postApiBotsBy_idCheck",
         "parameters": [
           {
@@ -853,7 +853,7 @@
     },
     "/api/bots/{id}/preview": {
       "post": {
-        "summary": "Run the draft for one event against the bot's preview database; Discord actions are recorded",
+        "summary": "Run the saved code for one event against the bot's preview database; Discord actions are recorded",
         "operationId": "postApiBotsBy_idPreview",
         "parameters": [
           {
@@ -971,7 +971,7 @@
     },
     "/api/bots/{id}/release": {
       "post": {
-        "summary": "Release a version, or a new one from the draft: 422 draft_invalid, with its problems, unless it checks clean (types included)",
+        "summary": "Release a version, or a new one from the saved code: 422 draft_invalid, with its problems, unless it checks clean (types included)",
         "operationId": "postApiBotsBy_idRelease",
         "parameters": [
           {

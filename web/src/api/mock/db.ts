@@ -130,10 +130,11 @@ function seedBot(id: string, name: string, emoji: string, description: string, k
     turns: versions.map((version, index) => ({
       user: index === 0 ? description : `Add a /${version.commands.at(-1)} command`,
       steps: [
-        { name: "read_file", args: { path: "bot.ts" }, result: "ok" },
-        { name: "write_file", args: { path: "bot.ts" }, result: "ok" },
+        { name: "read", args: { path: "/bot/bot.ts" }, result: "ok" },
+        { name: "edit", args: { path: "/bot/bot.ts" }, result: "ok" },
         { name: "check", args: {}, result: JSON.stringify({ ok: true, checks: 3 }) },
         { name: "preview", args: { kind: "command", command: version.commands.at(-1) }, result: JSON.stringify({ ok: true }) },
+        { name: "save", args: {}, result: JSON.stringify({ ok: true, saved: true }) },
       ],
       reply: index === 0
         ? `${name} is ready to try. It has **/${version.commands[0]}** — ${COMMANDS[version.commands[0]].spec.description.toLowerCase()}.\n\nGive it a go on the right.`

@@ -18,7 +18,7 @@ test("sign in, describe a bot, try it, add it to Discord, see it live, roll back
   const builder = page.getByRole("region", { name: "Builder" });
   await expect(builder.getByText(/Roll dice for our D&D group/)).toBeVisible();
   await expect(builder.getByText(/is ready to try/)).toBeVisible({ timeout: 15_000 });
-  await expect(builder.getByRole("button", { name: /Wrote bot.ts · Ran 3 checks · Tried \/roll/ })).toBeVisible();
+  await expect(builder.getByRole("button", { name: /Edited bot.ts · Ran 3 checks · Tried \/roll/ })).toBeVisible();
 
   // Try it: the slash command autocompletes from the draft, and runs.
   const input = page.getByRole("combobox", { name: /Message #try-/ });

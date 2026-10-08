@@ -188,7 +188,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool,
       // A builder agent that could not be made now is made when its chat opens.
       onCreate: async (bot, owner) => { await builder?.ensureAgent(bot, owner).catch(error => console.error(JSON.stringify({ type: "builder_create_failed", bot, error: (error as Error).message }))); },
-      onDelete: async bot => { await builder?.deleteAgent(bot); },
+      onDelete: async bot => { await builder?.remove(bot); },
     });
     builder = new Builder({
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),

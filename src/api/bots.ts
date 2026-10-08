@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
-import type { Db } from "../db.ts";
+import { transaction, type Db } from "../db.ts";
 import type { BotEvent, BotManifest } from "../types.ts";
 import { AppError, AppUnavailable, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError, type DiscordAdmin, type DiscordRest, type PgBotDirectory } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, type CodeExecutor } from "../runtime/index.ts";
@@ -8,6 +8,7 @@ import { typecheck } from "../runtime/typecheck.ts";
 import type { Dispatcher, PreviewResult } from "../app/dispatcher.ts";
 import type { Versions } from "../app/versions.ts";
 import { avatarUrl } from "./apps.ts";
+import type { Draft } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 
 export const ENTRY = "bot.ts";
@@ -75,6 +76,9 @@ export function sourceHash(sources: Record<string, string>): string {
 }
 const DRAFT_HASH = `(select encode(sha256(convert_to(coalesce(string_agg(octet_length(f.path) || ':' || f.path || octet_length(f.content) || ':' || f.content, '' order by f.path collate "C"), ''), 'UTF8')), 'hex')
   from bot_files f where f.bot = b.bot and f.path !~ '\\.md$')`;
+
+/** A draft's code: its files but its notes. */
+const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
 
 /** Every bot operation of the web API and the builder's tools, always for the bot's owner. */
 export class Bots {
@@ -185,7 +189,7 @@ export class Bots {
     return error instanceof BindingConflict || error instanceof ManifestError ? new ApiError(409, "conflict", error.message) : error;
   }
 
-  // Draft files.
+  // The saved code (the builder saves it; the web app reads it).
 
   async files(bot: string) {
     const { rows } = await this.deps.db.query("select path, octet_length(content) as size from bot_files where bot = $1 order by path", [bot]);
@@ -198,25 +202,26 @@ export class Bots {
     return { path, content: rows[0].content as string };
   }
 
-  async writeFile(bot: string, path: string, content: string) {
-    filePath(path);
-    if (Buffer.byteLength(content) > BUNDLE_LIMITS.fileBytes) throw badRequest(`A file is at most ${BUNDLE_LIMITS.fileBytes} bytes`);
-    const { rowCount } = await this.deps.db.query(`
-      insert into bot_files (bot, path, content) select $1, $2, $3 where (select count(*) from bot_files where bot = $1 and path <> $2) < $4
-      on conflict (bot, path) do update set content = excluded.content, updated_at = now()`, [bot, path, content, BUNDLE_LIMITS.files]);
-    if (!rowCount) throw badRequest(`A bot has at most ${BUNDLE_LIMITS.files} files`);
-    await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
-    return { path, size: Buffer.byteLength(content) };
-  }
-
-  async deleteFile(bot: string, path: string) {
-    const { rowCount } = await this.deps.db.query("delete from bot_files where bot = $1 and path = $2", [bot, filePath(path)]);
-    if (!rowCount) throw notFound(`No file ${path}`);
-  }
-
+  /** The saved code's sources (its notes left out). */
   private async sources(bot: string): Promise<Record<string, string>> {
     const { rows } = await this.deps.db.query("select path, content from bot_files where bot = $1 and path !~ '\\.md$'", [bot]);
     return Object.fromEntries(rows.map(row => [row.path, row.content]));
+  }
+
+  /**
+   * Save the builder's draft as the bot's code, when it checks clean (types included): what the web app shows, a
+   * preview of the owner's runs and a release bundles. Otherwise nothing changes, and the problems say why.
+   */
+  async save(bot: string, draft: Draft) {
+    const checked = await this.check(bot, draft);
+    if (!checked.ok) return { ...checked, saved: false };
+    await transaction(this.deps.db, async sql => {
+      await sql.query("delete from bot_files where bot = $1", [bot]);
+      const paths = Object.keys(draft.files);
+      await sql.query("insert into bot_files (bot, path, content) select $1, unnest($2::text[]), unnest($3::text[])", [bot, paths, paths.map(path => draft.files[path])]);
+      await sql.query("update app_bots set saved_seq = $2, saved_at = now(), updated_at = now() where bot = $1", [bot, draft.seq]);
+    });
+    return { ...checked, saved: true, files: Object.keys(draft.files).sort() };
   }
 
   /** Bundle the draft: its script and manifest, or what is wrong. */
@@ -231,21 +236,22 @@ export class Bots {
   }
 
   /**
-   * Bundle and typecheck the draft (against the bot SDK, src/runtime/bot-sdk.d.ts): its manifest when it bundles, and
-   * every problem either finds. Type errors fail the check but not a release or a preview, which only need it to run.
+   * Bundle and typecheck the saved code, or a draft of the builder's (against the bot SDK, src/runtime/bot-sdk.d.ts):
+   * its manifest when it bundles, and every problem either finds. Type errors fail the check but not a preview, which
+   * only needs it to run.
    */
-  async check(bot: string) {
-    const sources = await this.sources(bot);
-    const bundled = await this.bundle(bot, sources);
-    const types = typecheck(sources);
+  async check(bot: string, draft?: Draft) {
+    const sources = draft ? codeOf(draft.files) : await this.sources(bot);
+    const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, sources);
+    const types = bundled.ok ? typecheck(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
-    return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest } : {}), problems };
+    return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest } : {}), problems, ...(draft?.ignored.length ? { ignored: draft.ignored } : {}) };
   }
 
-  /** Run the draft for a synthetic event against the bot's preview database; Discord actions are recorded, not sent. */
-  async preview(user: { id: string; name: string }, bot: string, input: { kind: "message" | "command" | "interaction"; content?: string; command?: string; options?: Record<string, string | number | boolean>; customId?: string; values?: string[] }): Promise<PreviewResult> {
+  /** Run the saved code, or a draft of the builder's, for a synthetic event against the bot's preview database; Discord actions are recorded, not sent. */
+  async preview(user: { id: string; name: string }, bot: string, input: { kind: "message" | "command" | "interaction"; content?: string; command?: string; options?: Record<string, string | number | boolean>; customId?: string; values?: string[] }, draft?: Draft): Promise<PreviewResult> {
     const { previewGeneration } = await this.owned(user.id, bot);
-    const bundled = await this.bundle(bot);
+    const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft && codeOf(draft.files));
     if (!bundled.ok) throw new ApiError(422, "draft_invalid", `The draft does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
     const base = { bot, guild: PREVIEW_GUILD, channel: PREVIEW_CHANNEL, user: { id: user.id, name: user.name }, at: Date.now() };
     const id = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(Math.floor(Math.random() * 4096)));
