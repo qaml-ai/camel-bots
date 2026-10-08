@@ -20,3 +20,21 @@ export async function imageDataUri(file: File, width: number, height: number, ma
   if (bytes(uri) > maxBytes) throw new Error("That image is too large even after shrinking it. Try a smaller one.");
   return uri;
 }
+
+/**
+ * An emoji on a colour, as a square PNG data: URI: a preset picture for a bot's own Discord app, which Discord takes as
+ * an image (and shows round). The emoji is drawn in the device's own emoji font.
+ */
+export function emojiPicture(emoji: string, color: string, size = 256): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = color;
+  context.fillRect(0, 0, size, size);
+  context.font = `${Math.round(size * 0.56)}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(emoji, size / 2, size * 0.54);
+  return canvas.toDataURL("image/png");
+}

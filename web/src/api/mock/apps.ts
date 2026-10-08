@@ -1,7 +1,7 @@
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
 import type { Api } from "../contract";
 import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
-import { countCall, GUILDS, type MockApp, type MockBot, type MockState, save } from "./db";
+import { appPicture, countCall, GUILDS, type MockApp, type MockBot, type MockState, save } from "./db";
 
 /**
  * Bring your own Discord app, imitated: a pasted token stands for an application whose id is the token's first part
@@ -20,8 +20,11 @@ function hash(text: string) {
   return Math.abs(value);
 }
 
-/** What the mock "Discord" says a token is. */
-function lookup(raw: string): { token: string; id: string; name: string } {
+/**
+ * What the mock "Discord" says a token is. A token with "grant" in it is an app with Requires OAuth2 Code Grant on (so
+ * adding it to servers wouldn't work).
+ */
+function lookup(raw: string): { token: string; id: string; name: string; codeGrant: boolean } {
   const token = raw.trim().replace(/^Bot\s+/i, "");
   if (!TOKEN.test(token)) throw new ApiError(400, "invalid_token", "That doesn't look like a bot token. Copy it from your application's Bot page (Reset Token shows a new one).");
   if (/reset/i.test(token)) throw new ApiError(400, "invalid_token", "Discord doesn't accept this token. It may have been reset: copy a new one from the Bot page.");
@@ -32,7 +35,7 @@ function lookup(raw: string): { token: string; id: string; name: string } {
     id = "";
   }
   if (!/^\d{17,20}$/.test(id)) id = `13${String(hash(token.split(".")[0])).padStart(16, "0")}`.slice(0, 18);
-  return { token, id, name: NAMES[hash(id) % NAMES.length] };
+  return { token, id, name: NAMES[hash(id) % NAMES.length], codeGrant: /grant/i.test(token) };
 }
 
 /** A token for a made-up app, for the demo hint and the tests. */
@@ -104,8 +107,8 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       await latency();
       const found = lookup(token);
       const check: AppCheck = {
-        id: found.id, botUserId: found.id, name: found.name, appName: found.name, avatarUrl: null, description: "",
-        messageContent: false, requiresCodeGrant: false, endpointElsewhere: null, guildCount: installs()[found.id]?.length ?? 0,
+        id: found.id, botUserId: found.id, name: found.name, appName: found.name, avatarUrl: appPicture(found.id, found.name), description: "",
+        messageContent: false, requiresCodeGrant: found.codeGrant, endpointElsewhere: null, guildCount: installs()[found.id]?.length ?? 0,
         connected: state.apps.some((entry) => entry.app.id === found.id),
       };
       return check;
@@ -124,7 +127,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       if (state.apps.length >= MAX_APPS) throw new ApiError(409, "limit", `You can connect at most ${MAX_APPS} Discord applications.`);
       const now = Date.now();
       const app: DiscordApp = {
-        id: found.id, botUserId: found.id, name: found.name, avatarUrl: null, bannerUrl: null, description: "", activity: null, status: "ready", statusDetail: null,
+        id: found.id, botUserId: found.id, name: found.name, avatarUrl: appPicture(found.id, found.name), bannerUrl: null, description: "", activity: null, status: "ready", statusDetail: null,
         botId: null, messageContent: false, interactionsUrl: `${window.location.origin}/interactions/${found.id}`,
         installUrl: `https://discord.com/oauth2/authorize?client_id=${found.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
         portalUrl: `https://discord.com/developers/applications/${found.id}/bot`, createdAt: now, updatedAt: now,
