@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import {
   APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, MemoryBotDirectory, NOT_AVAILABLE, NOT_OURS, PgBotDirectory,
-  appCommands, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
+  appCommands, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
 } from "../src/discord/index.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -95,9 +95,11 @@ test("moving a bot to its own app and back moves its commands, and releases go w
   assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback"]);
   assert.equal((await directory.bot("mochi"))!.app, app.id);
 
+  const before = rest.requests.length;
   await releaseBot(admin, "mochi", { commands: [{ name: "hello", description: "Hi" }] });
+  await bindBot(admin, "mochi", GUILD, [CHANNEL, "200000000000000002"]);
   assert.deepEqual(app.commands.map(c => c.name), ["hello"]);
-  assert.deepEqual(shared.get(GUILD), []);
+  assert.equal(rest.requests.slice(before).filter(r => r.headers.authorization === "Bot shared-token").length, 0, "the shared app is not asked anything");
 
   // Another bot can't take the same app.
   await directory.upsertBot({ id: "rex", name: "rex" });

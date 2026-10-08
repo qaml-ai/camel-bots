@@ -143,7 +143,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("PUT", "/api/apps/:app/token", async (request, params, context) => {
     const apps = appsOn(), user = signedIn(context).user.id;
     await apps.owned(user, params.app);
-    return app(await apps.connect(user, (await body(request, S.AppToken)).token, params.app));
+    const record = await apps.connect(user, (await body(request, S.AppToken)).token, params.app);
+    // Releases while it had no working token left its commands behind: bring them up to date now.
+    if (record.bot) await bots.resyncCommands(record.bot);
+    return app(record);
   });
   route("POST", "/api/apps/:app/refresh", async (_request, params, context) => app(await appsOn().refresh(signedIn(context).user.id, params.app)));
   route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await appsOn().enableMessageContent(signedIn(context).user.id, params.app)));

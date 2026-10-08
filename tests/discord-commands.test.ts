@@ -181,7 +181,7 @@ test("admin: bind, release, rename, rollback, unbind and remove keep Discord's c
   const names = () => [...registered.values()].map((c) => c.name).sort();
 
   await saveBotProfile(admin, { id: "mochi1", name: "mochi" });
-  assert.deepEqual((await bindBot(admin, "mochi1", GUILD, [])).created, [], "no release, no command");
+  assert.deepEqual((await bindBot(admin, "mochi1", GUILD, []))!.created, [], "no release, no command");
   await releaseBot(admin, "mochi1", roll);
   assert.deepEqual(names(), ["mochi"]);
 
@@ -200,7 +200,7 @@ test("admin: bind, release, rename, rollback, unbind and remove keep Discord's c
   await releaseBot(admin, "mochi1", null);
   assert.deepEqual(names(), [], "rolled back to no release");
   await releaseBot(admin, "mochi1", roll);
-  assert.deepEqual((await unbindBot(admin, "mochi1", GUILD)).deleted, ["mochiko"]);
+  assert.deepEqual((await unbindBot(admin, "mochi1", GUILD))!.deleted, ["mochiko"]);
   await bindBot(admin, "mochi1", GUILD, []);
   assert.deepEqual(names(), ["mochiko"]);
   assert.deepEqual((await removeBot(admin, "mochi1")).map((r) => r.deleted), [["mochiko"]]);

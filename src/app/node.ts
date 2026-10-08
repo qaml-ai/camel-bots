@@ -66,8 +66,11 @@ export interface NodeConfig {
    * it; needs `web` (the apps' interactions endpoint is under its public URL).
    */
   apps?: { vault: TokenVault };
-  /** How the apps' gateway connections reconcile and reconnect (tests use short intervals). */
-  appGateways?: { intervalMs?: number; retryMs?: number; identifyIntervalMs?: number; reconnectBaseMs?: number };
+  /**
+   * The apps' gateway connections: `run` says whether this node holds them (by default, when it holds the shared app's
+   * shard 0); the rest is how they reconcile and reconnect (tests use short intervals).
+   */
+  appGateways?: { run?: boolean; intervalMs?: number; retryMs?: number; identifyIntervalMs?: number; reconnectBaseMs?: number };
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
   schedulerTickMs?: number;
@@ -231,8 +234,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   }
   // Bring-your-own apps' connections live with the shared app's shard 0, so exactly one node holds them.
   let appGateways: AppGateways | undefined;
-  if (apps && config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0)) {
-    appGateways = new AppGateways({ apps, directory, dispatch, threads, ...config.appGateways });
+  const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
+  if (apps && (runAppGateways ?? (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0)))) {
+    appGateways = new AppGateways({ apps, directory, dispatch, threads, ...appGatewayOptions });
     appGateways.start();
   }
   const scheduler = new Scheduler(schedules, event => dispatch(event), config.schedulerTickMs);
