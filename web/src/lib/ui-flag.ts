@@ -37,3 +37,10 @@ export function currentUi(): Ui {
   }
   return readUi(window.location.search, storage);
 }
+
+let thisPage: Ui | undefined;
+
+/** The UI for this page load, read once: links drop `?ui=` from the address, and blocked storage can't remember it. */
+export function pageUi(): Ui {
+  return (thisPage ??= currentUi());
+}

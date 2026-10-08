@@ -22,6 +22,13 @@ const broken = {
   },
 };
 
+const blockedWindow = (search: string) => ({
+  location: { search },
+  get localStorage(): Storage {
+    throw new Error("SecurityError");
+  },
+});
+
 describe("readUi", () => {
   it("is the current UI unless switched on", () => {
     expect(readUi("", memory())).toBe("classic");
@@ -63,15 +70,24 @@ describe("currentUi", () => {
     expect(currentUi()).toBe("discord");
   });
   it("works when the browser blocks storage", () => {
-    const blocked = (search: string) => ({
-      location: { search },
-      get localStorage(): Storage {
-        throw new Error("SecurityError");
-      },
-    });
-    vi.stubGlobal("window", blocked("?ui=discord"));
+    vi.stubGlobal("window", blockedWindow("?ui=discord"));
     expect(currentUi()).toBe("discord");
-    vi.stubGlobal("window", blocked(""));
+    vi.stubGlobal("window", blockedWindow(""));
     expect(currentUi()).toBe("classic");
+  });
+});
+
+describe("pageUi", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("keeps this page's UI once a link drops ?ui= from the address, even without storage", async () => {
+    const { pageUi } = await import("./ui-flag");
+    vi.stubGlobal("window", blockedWindow("?ui=discord"));
+    expect(pageUi()).toBe("discord");
+    vi.stubGlobal("window", blockedWindow(""));
+    expect(pageUi()).toBe("discord");
   });
 });

@@ -45,9 +45,21 @@ describe("typingMention", () => {
 
 describe("completeMention", () => {
   it("puts the picked name in, with a space and the caret after it", () => {
-    const text = "hey @mo can you";
-    const typed = typingMention(text, 7, names)!;
-    expect(completeMention(text, typed, "mochi")).toEqual({ text: "hey @mochi  can you", caret: 11 });
     expect(completeMention("@q", typingMention("@q", 2, names)!, "quizzy")).toEqual({ text: "@quizzy ", caret: 8 });
+  });
+  it("uses a space that's already there instead of adding another", () => {
+    const text = "hey @mo can you";
+    expect(completeMention(text, typingMention(text, 7, names)!, "mochi")).toEqual({ text: "hey @mochi can you", caret: 11 });
+    expect(completeMention("@mo\tthen", typingMention("@mo\tthen", 3, names)!, "mochi")).toEqual({ text: "@mochi\tthen", caret: 7 });
+  });
+  it("replaces the rest of the word when the caret is inside it", () => {
+    // The caret just after "@mo", "@qu" and "@Dicey B".
+    const text = "hey @mochi can you";
+    expect(completeMention(text, typingMention(text, 7, names)!, "mochi-2")).toEqual({ text: "hey @mochi-2 can you", caret: 13 });
+    expect(completeMention("@quiz", typingMention("@quiz", 3, names)!, "quizzy")).toEqual({ text: "@quizzy ", caret: 8 });
+    expect(completeMention("@Dicey Box ok", typingMention("@Dicey Box ok", 8, names)!, "Dicey Bot")).toEqual({ text: "@Dicey Bot ok", caret: 11 });
+  });
+  it("leaves the caret on its line before a line break", () => {
+    expect(completeMention("@mo\nnext", typingMention("@mo\nnext", 3, names)!, "mochi")).toEqual({ text: "@mochi\nnext", caret: 6 });
   });
 });

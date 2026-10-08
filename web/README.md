@@ -6,7 +6,8 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
 ## Run it
 
 - **Mock mode** (no server): `npm run dev`, then http://localhost:5178. `?mock=new` starts signed out with no bots,
-  `?mock=empty` signed in with none, `?mock=seeded` with three; `?fast` shortens every delay. "Use your own Discord app" offers a sample
+  `?mock=empty` signed in with none, `?mock=seeded` with three, `?mock=needs-token` with a fourth on its own Discord
+  app that needs a new token; `?fast` shortens every delay. "Use your own Discord app" offers a sample
   token in mock mode, and adding that app to a server goes through a pretend Discord page in a new tab.
 - **Against a local node:** `npm run dev:web-api` at the repo root runs the real node (Postgres from `DATABASE_URL`,
   v8-exec, SQLite, the web API) with Discord and camelRun faked at their HTTP edges; sign-in goes through the fake
@@ -18,7 +19,8 @@ A build uses the real API unless `VITE_API=mock`; a real build carries no mock c
 
 **The Discord-style UI** is being built behind a switch: `?ui=discord` turns it on in this browser (remembered), and
 `?ui=classic` turns it off. It's dark only, with Discord's colours under `.discord` in `src/index.css`. Without the
-switch nothing changes.
+switch nothing changes. So far it has its shell (`src/components/discord/`): the rail (camel-builder, your bots, + and
+the account menu) beside each signed-in page, and its own sign-in page; the pages inside are still the current ones.
 
 ## The API
 

@@ -147,9 +147,43 @@ function seedBot(id: string, name: string, emoji: string, description: string, k
   };
 }
 
+/** A picture for an own app's bot, as Discord would serve it. */
+const PEBBLE_PICTURE = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#3b82a0"/><ellipse cx="32" cy="38" rx="20" ry="14" fill="#d9dde3"/><ellipse cx="25" cy="33" rx="7" ry="3.5" fill="#fff" opacity=".7"/></svg>',
+)}`;
+
+/** pebble, on its own Discord app, whose token Discord stopped accepting. */
+function seedPebble(now: number): { bot: MockBot; app: MockApp } {
+  const id = "1300000000000000077";
+  const app: DiscordApp = {
+    id, botUserId: id, name: "Pebble", avatarUrl: PEBBLE_PICTURE, bannerUrl: null, description: "", activity: null,
+    status: "needs_token", statusDetail: "Discord stopped accepting its token. It may have been reset.", botId: "bot_pebble", messageContent: false,
+    interactionsUrl: `${window.location.origin}/interactions/${id}`,
+    installUrl: `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
+    portalUrl: `https://discord.com/developers/applications/${id}/bot`, createdAt: now - 26 * 60 * MIN, updatedAt: now - 60 * MIN,
+  };
+  const bot = seedBot("bot_pebble", "pebble", "🪨", "Runs quick polls for our study group.", "poll", 1, now, {
+    status: "live", releasedVersion: 1,
+    bindings: [{ guildId: GUILDS[2].id, guildName: GUILDS[2].name, channelId: "930000000000000001", channelName: "general" }],
+    app: { id, name: app.name, avatarUrl: app.avatarUrl, status: app.status },
+  });
+  return { bot, app: { app, token: `${btoa(id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] } };
+}
+
+/** `?mock=seeded`: mochi (live), quizzy (paused) and penny (a draft); `?mock=needs-token` adds pebble (above). */
 export function seedState(scenario: string | null): MockState {
   const now = Date.now();
   if (scenario === "empty" || scenario === "new") return { signedIn: scenario === "empty", bots: [], installed: [], seq: 1, apps: [] };
+  const state = seeded(now);
+  if (scenario === "needs-token") {
+    const pebble = seedPebble(now);
+    state.bots.push(pebble.bot);
+    state.apps.push(pebble.app);
+  }
+  return state;
+}
+
+function seeded(now: number): MockState {
   return {
     signedIn: true,
     installed: [],

@@ -47,8 +47,16 @@ export function typingMention(text: string, caret: number, names: readonly strin
   return matches.length ? { query: match[1], start: match.index, end: caret, matches } : null;
 }
 
-/** The text after picking a suggestion: the typed mention becomes "@name ", with the caret after it. */
+/**
+ * The text after picking a suggestion: the typed mention, and the rest of the word when the caret is inside it
+ * (`@mo|chi`), becomes "@name " with the caret after the space. A space already there is used rather than doubled;
+ * before a line break, the caret stays at the end of the line.
+ */
 export function completeMention(text: string, typed: TypedMention, name: string): { text: string; caret: number } {
-  const mention = `@${name} `;
-  return { text: text.slice(0, typed.start) + mention + text.slice(typed.end), caret: typed.start + mention.length };
+  const rest = /^[\p{L}\p{N}_-]*/u.exec(text.slice(typed.end))![0];
+  const after = text.slice(typed.end + rest.length);
+  const mention = `@${name}`;
+  const end = typed.start + mention.length;
+  if (/^\s/.test(after)) return { text: text.slice(0, typed.start) + mention + after, caret: /^[\r\n]/.test(after) ? end : end + 1 };
+  return { text: `${text.slice(0, typed.start)}${mention} ${after}`, caret: end + 1 };
 }
