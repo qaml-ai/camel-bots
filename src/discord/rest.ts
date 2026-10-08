@@ -59,6 +59,14 @@ export class RateLimitedError extends Error {
   }
 }
 
+/** Discord didn't answer within the request's time. */
+export class DiscordTimeoutError extends Error {
+  constructor(route: string, timeoutMs: number) {
+    super(`Discord ${route} timed out after ${timeoutMs} ms`);
+    this.name = "DiscordTimeoutError";
+  }
+}
+
 export class QueueFullError extends Error {
   constructor(max: number) {
     super(`the Discord request queue is full (${max})`);
@@ -230,7 +238,7 @@ export class DiscordRest {
         });
       } catch (error) {
         if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-          throw new Error(`Discord ${route} timed out after ${timeout} ms`);
+          throw new DiscordTimeoutError(route, timeout);
         }
         throw error;
       }

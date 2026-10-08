@@ -5,7 +5,7 @@ import { transaction, type Db } from "../db.ts";
 import type { BotEvent, BotManifest, HandlerName } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  RateLimitedError, discordMessage,
+  DiscordTimeoutError, RateLimitedError, discordMessage,
   type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, type CodeExecutor } from "../runtime/index.ts";
@@ -327,21 +327,26 @@ export class Bots {
     return error instanceof BindingConflict || error instanceof ManifestError ? new ApiError(409, "conflict", error.message) : error;
   }
 
-  /** As `conflict`, and Discord refusing a bot's commands under its app (a move, a bot made there) is a 502 discord. */
+  /**
+   * As `conflict`, and what a move or a create under an app says when Discord (or a step after a move) failed: Discord's own answer, a
+   * timeout, or the commands' problem, and never internal text. A move that stands with a sync after it failed is never
+   * reported as nothing having happened: its message says the bot moved, and whether moving it there again retries.
+   */
   private refused(error: unknown) {
     const discord = (cause: unknown) => cause instanceof DiscordApiError || cause instanceof RateLimitedError;
-    // A move that stands with a sync after it failed, whatever failed (Discord, a timeout, a manifest): never lose that
-    // the bot moved.
+    const why = (cause: unknown) => discord(cause) ? `Discord said: ${discordMessage(cause).replace(/\.$/, "")}`
+      : cause instanceof DiscordTimeoutError ? "Discord didn't answer in time" : "Something went wrong on our side";
     if (error instanceof MoveIncomplete) {
-      const what = {
-        servers: "The bot moved, but its commands in its servers couldn't be updated. Move it there again to retry",
-        app: "The bot moved, but its Discord app didn't take its commands. Move it there again to retry",
+      const moved = {
+        servers: "The bot moved, but its commands in its servers couldn't be updated",
+        app: "The bot moved, but its Discord app didn't take its commands",
         "old app": "The bot moved, with its commands where it is now, but its old Discord app's commands couldn't be removed (they reach no bot)",
       }[error.step];
-      const why = discord(error.cause) ? `Discord said: ${discordMessage(error.cause)}` : `It failed with: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`;
-      return new ApiError(502, "discord", `${what}. ${why}`);
+      // Its commands themselves (its released manifest) are what its app can't take: moving it again won't help.
+      if (error.cause instanceof ManifestError) return new ApiError(422, "manifest_invalid", `${moved}: ${error.cause.message}`);
+      return new ApiError(502, "discord", `${moved}. ${why(error.cause)}.${error.step === "old app" ? "" : " Move it there again to retry."}`);
     }
-    if (discord(error)) return new ApiError(502, "discord", `Discord didn't take the bot's commands: ${discordMessage(error)}`);
+    if (discord(error) || error instanceof DiscordTimeoutError) return new ApiError(502, "discord", `Discord didn't take the bot's commands. ${why(error)}.`);
     return this.conflict(error);
   }
 

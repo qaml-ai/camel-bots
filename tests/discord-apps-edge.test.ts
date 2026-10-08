@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import {
   APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, MemoryBotDirectory, NOT_AVAILABLE, NOT_OURS, PgBotDirectory,
-  MoveIncomplete, appCommands, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
+  DiscordTimeoutError, MoveIncomplete, appCommands, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
 } from "../src/discord/index.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -219,8 +219,26 @@ test("a guild gone is skipped; any other failure syncing the shared app's guilds
     // So is a failure that isn't Discord's answer at all (a guild that never answers).
     await directory.unbind("mochi", denied);
     await directory.bind("mochi", silent, [CHANNEL]);
-    await assert.rejects(moveBot(admin, "mochi", first.id), (error: unknown) => error instanceof MoveIncomplete && error.step === "servers" && /timed out/.test(error.message));
+    await assert.rejects(moveBot(admin, "mochi", first.id), (error: unknown) => error instanceof MoveIncomplete && error.step === "servers" && error.cause instanceof DiscordTimeoutError);
     assert.deepEqual([(await directory.bot("mochi"))!.app, first.commands.length, second.commands.length], [first.id, 2, 0]);
+  } finally {
+    rest.handler = working;
+  }
+});
+
+test("one guild failing to sync keeps no other behind; the first failure is thrown after", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const admin = { directory, registrar: new CommandRegistrar({ rest: new DiscordRest({ token: "shared-token", baseUrl: rest.url, maxRetries: 0 }), applicationId: SHARED, directory }) };
+  // Synced first (guilds go in id order), and refused.
+  const failing = "100000000000000000";
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.bind("mochi", failing, [CHANNEL]);
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  const working = rest.handler;
+  rest.handler = async req => req.path.startsWith(`/applications/${SHARED}/guilds/${failing}/`) ? { status: 403, body: { message: "Missing Permissions", code: 50013 } } : working(req);
+  try {
+    await assert.rejects(releaseBot(admin, "mochi", manifest), /50013/);
+    assert.deepEqual(shared.get(GUILD)!.map(c => c.name), ["mochi"], "the guild after it is synced all the same");
   } finally {
     rest.handler = working;
   }
