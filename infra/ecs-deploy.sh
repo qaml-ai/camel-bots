@@ -7,8 +7,8 @@
 #
 # Each new revision copies its family's latest and swaps only the image, so settings Terraform changed (environment,
 # secrets, cpu/memory) ship with the next deploy. To ship a settings change alone, redeploy the running tag.
-# A service at 0 tasks gets the revision but nothing to wait for. The gateway service stops its old task before
-# starting the new one (never two gateways), so its new task is waited for the same way.
+# A service at 0 tasks gets the revision but nothing to wait for. Both services start the new task before stopping the
+# old one (the gateway's overlap is safe: gateway messages are claimed once in Postgres).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
