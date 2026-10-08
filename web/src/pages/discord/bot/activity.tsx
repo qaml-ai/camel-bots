@@ -1,0 +1,145 @@
+import { useNavigate } from "@tanstack/react-router";
+import { Check, MessageSquare, MousePointerClick, Slash, Timer, TriangleAlert, X } from "lucide-react";
+import { useId, useState } from "react";
+import type { Activity, Bot } from "@/api";
+import { useEvents, useLogs } from "@/api/queries";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { eventLine, fixRequest, problemsLabel } from "@/lib/activity";
+import { handDraft } from "@/lib/builder-draft";
+import { ago, clock } from "@/lib/time";
+import { cn } from "@/lib/utils";
+import { small } from "./problems";
+
+const ICONS: Record<string, typeof Slash> = { command: Slash, message: MessageSquare, interaction: MousePointerClick, schedule: Timer };
+
+/**
+ * What the bot did, newest first, live (docs/discord-ui.md). Problems (failed events) say what failed in plain words,
+ * with "Ask camel-builder to fix" and the technical error behind Details. With any, a chip filters to them; with none,
+ * there's no control at all.
+ */
+export function ActivityPanel({ bot }: { bot: Bot }) {
+  const events = useEvents(bot.id);
+  const navigate = useNavigate();
+  const [only, setOnly] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  if (events.isPending) return <div className="grid gap-2">{[0, 1, 2].map((index) => <Skeleton key={index} className="h-13 rounded-xl" />)}</div>;
+  const items = events.data?.items ?? [];
+  if (!items.length)
+    return (
+      <div className="grid gap-1 rounded-xl border border-dashed border-input p-8 text-center text-sm text-muted-foreground">
+        <b className="font-semibold text-dc-strong">Nothing yet</b>
+        <span>When people use {bot.name} in Discord, it shows up here as it happens.</span>
+      </div>
+    );
+  const problems = items.filter((event) => !event.ok).length;
+  const showing = only && problems > 0;
+  const fix = (event: Activity) => {
+    handDraft(bot.id, fixRequest(bot, event));
+    // TODO: open the new chat with camel-builder once it lands, with "@<name> " and this request in its message box.
+    void navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { tab: "build" } });
+  };
+  return (
+    <section aria-label="Activity" className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
+      {problems > 0 ? (
+        <div>
+          <button
+            type="button"
+            aria-pressed={showing}
+            title={showing ? "Show everything" : "Show only problems"}
+            onClick={() => setOnly(!showing)}
+            className={cn(
+              "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-semibold text-warning transition-colors hover:bg-warning/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+              showing ? "border-warning/60 bg-warning/15" : "border-warning/35 bg-warning/[0.08]",
+            )}
+          >
+            <TriangleAlert aria-hidden className="size-3.5" />
+            {problemsLabel(problems, showing)}
+            {showing ? <X aria-hidden className="size-3.5" /> : null}
+          </button>
+        </div>
+      ) : null}
+      <ol aria-label={showing ? "Problems" : "Everything it did"} aria-live="polite" className="rounded-xl border bg-card">
+        {(showing ? items.filter((event) => !event.ok) : items).map((event) => (
+          <Row key={event.id} bot={bot} event={event} open={open === event.id} onOpen={() => setOpen(open === event.id ? null : event.id)} onFix={() => fix(event)} />
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; open: boolean; onOpen: () => void; onFix: () => void }) {
+  const Icon = ICONS[event.kind] ?? MessageSquare;
+  const line = eventLine(bot, event);
+  const details = useId();
+  return (
+    <li
+      className={cn(
+        // On phones the result and time wrap under the text.
+        "flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3.5 py-2.5 text-sm first:border-t-0 md:flex-nowrap",
+        !event.ok && "shadow-[inset_2px_0_0_var(--warning)]",
+      )}
+    >
+      <span aria-hidden className="grid size-8 flex-none place-items-center rounded-lg bg-muted text-muted-foreground">
+        <Icon className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1 max-md:basis-[calc(100%-44px)]">
+        <p className="[overflow-wrap:anywhere]">
+          {line.who ? <b className="font-semibold text-dc-strong">{line.who} </b> : null}
+          <span className={event.ok ? "text-muted-foreground" : "font-semibold text-dc-strong"}>{line.action}</span>
+          {line.code ? (
+            <>
+              {" "}
+              <code className="font-mono text-[13px] text-foreground">{line.code}</code>
+            </>
+          ) : null}
+          {line.forWhom ? <span className="text-muted-foreground"> for {line.forWhom}</span> : null}
+          {line.where ? <span className="text-muted-foreground"> in {line.where}</span> : null}
+        </p>
+        {event.ok ? null : (
+          <>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
+              <Button variant="grey" className={small} onClick={onFix}>
+                Ask camel-builder to fix
+              </Button>
+              <button type="button" aria-expanded={open} aria-controls={details} onClick={onOpen} className="rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                Details
+              </button>
+            </div>
+            {open ? <Details id={details} bot={bot} event={event} /> : null}
+          </>
+        )}
+      </div>
+      <span className={cn("flex-none", event.ok ? "text-success" : "text-warning")}>
+        {event.ok ? <Check aria-label="Worked" className="size-3.5" /> : <TriangleAlert aria-label="Failed" className="size-3.5" />}
+      </span>
+      <time dateTime={new Date(event.at).toISOString()} title={clock(event.at)} className="flex-none text-right text-[13px] text-muted-foreground max-md:ml-auto md:w-[72px]">
+        {ago(event.at)}
+      </time>
+    </li>
+  );
+}
+
+/** The technical side of a problem: its error, and what the bot logged while handling it. */
+function Details({ id, bot, event }: { id: string; bot: Bot; event: Activity }) {
+  const logs = useLogs(bot.id);
+  const lines = (logs.data?.items ?? []).filter((line) => line.eventId === event.id).reverse();
+  return (
+    <div id={id} className="mt-1.5 grid gap-1.5 rounded-md bg-muted px-2 py-1.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
+      {event.error ? <p className="text-foreground">{event.error}</p> : null}
+      {logs.isPending ? (
+        <p>Loading its logs…</p>
+      ) : lines.length ? (
+        <ol aria-label="Its logs" className="grid gap-0.5">
+          {lines.map((line) => (
+            <li key={line.id} className="whitespace-pre-wrap">
+              <span className="tabular-nums">{clock(line.at)}</span> <span className={cn("uppercase", line.level === "error" ? "text-dc-red-text" : line.level === "warn" ? "text-warning" : "")}>{line.level}</span> {line.message}
+            </li>
+          ))}
+        </ol>
+      ) : event.error ? null : (
+        <p>It didn't log anything.</p>
+      )}
+    </div>
+  );
+}

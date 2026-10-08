@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import type { Binding, BotApp } from "@/api/types";
+import { botProblem } from "./bot-problem";
+
+const channel = (guildId: string, guildName: string, channelName = "general"): Binding => ({ guildId, guildName, channelId: `${guildId}-${channelName}`, channelName });
+const app = (status: BotApp["status"]): BotApp => ({ id: "1300000000000000077", name: "Pebble", avatarUrl: null, status });
+type ProblemBot = Parameters<typeof botProblem>[0];
+const bot = (patch: Partial<ProblemBot> = {}): ProblemBot => ({ status: "live", app: null, bindings: [channel("1", "Dice Goblins")], ...patch });
+
+describe("botProblem", () => {
+  it("is nothing for a bot that's answering", () => {
+    expect(botProblem(bot())).toBeNull();
+    expect(botProblem(bot({ app: app("ready") }), ["1"])).toBeNull();
+    expect(botProblem(bot({ status: "draft", bindings: [] }))).toBeNull();
+  });
+  it("puts its app's token first, then its app being off, then a pause", () => {
+    expect(botProblem(bot({ app: app("needs_token"), status: "paused" }), [])).toEqual({ kind: "token", app: "Pebble" });
+    expect(botProblem(bot({ app: app("disabled"), status: "paused" }), [])).toEqual({ kind: "app_off", app: "Pebble" });
+    expect(botProblem(bot({ status: "paused" }))).toEqual({ kind: "paused" });
+    expect(botProblem(bot({ app: app("ready"), status: "paused" }), [])).toEqual({ kind: "paused" });
+  });
+  it("lists the servers with its channels that its own app isn't in yet, once they're known", () => {
+    const bindings = [channel("1", "Dice Goblins", "tavern"), channel("1", "Dice Goblins", "dice-tower"), channel("2", "Cozy Corner"), channel("3", "Study Hall")];
+    expect(botProblem(bot({ app: app("ready"), bindings }), ["2"])).toEqual({
+      kind: "not_in_server",
+      app: "Pebble",
+      servers: [{ id: "1", name: "Dice Goblins" }, { id: "3", name: "Study Hall" }],
+    });
+    expect(botProblem(bot({ app: app("ready"), bindings }))).toBeNull();
+    // On Camel's app, adding it to a server happens with its channels.
+    expect(botProblem(bot({ bindings }), [])).toBeNull();
+  });
+});
