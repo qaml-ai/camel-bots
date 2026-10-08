@@ -65,6 +65,8 @@ export interface BotsNode {
   crash(): Promise<void>;
 }
 
+const SENT_RETENTION_MS = 30 * 24 * 3600_000;
+
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** One camel-bots node: everything in PLAN.md's architecture that runs in a process. */
@@ -157,10 +159,17 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   }
   const scheduler = new Scheduler(schedules, event => dispatch(event), config.schedulerTickMs);
   scheduler.start();
+  // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
+  const prune = setInterval(() => {
+    void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
+      .catch(error => console.error(JSON.stringify({ type: "prune_sent_failed", error: (error as Error).message })));
+  }, 3600_000);
+  prune.unref();
 
   const closeServer = () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); });
   const stopTaking = () => {
     accepting = false;
+    clearInterval(prune);
     scheduler.stop();
     gateway?.stop();
   };
