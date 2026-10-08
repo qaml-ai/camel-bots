@@ -28,6 +28,7 @@ class Lane {
   /** The bots pinned here, told when the thread dies (their local databases went with it). */
   readonly bots = new Map<string, () => void>();
   private closed = false;
+  private retiring = false;
 
   constructor(index: number) { this.index = index; }
 
@@ -44,7 +45,7 @@ class Lane {
     const died = (error: Error) => {
       if (this.worker !== worker) return;
       this.worker = undefined;
-      if (!this.closed) console.error(JSON.stringify({ type: "sqlite_worker_died", lane: this.index, error: error.message }));
+      if (!this.closed && !this.retiring) console.error(JSON.stringify({ type: "sqlite_worker_died", lane: this.index, error: error.message }));
       for (const waiting of this.pending.values()) waiting.reject(new Error(`The SQLite worker stopped: ${error.message}`));
       this.pending.clear();
       for (const lost of this.bots.values()) lost();
@@ -69,52 +70,139 @@ class Lane {
   /** Stop the thread (tests use it to kill one, as a crash would); the next call starts a new one. */
   async terminate() { await this.worker?.terminate(); }
 
+  /** Stop the thread of a lane with no bots left, quietly; the next call starts a new one. */
+  async retire() {
+    this.retiring = true;
+    try { await this.terminate(); } finally { this.retiring = false; }
+  }
+
   async close() {
     this.closed = true;
     await this.terminate();
   }
 }
 
+/** When a bot counts as noisy: this many statement timeouts within this window. */
+export interface NoisyPolicy { timeouts: number; windowMs: number }
+export const DEFAULT_NOISY: NoisyPolicy = { timeouts: 3, windowMs: 10 * 60_000 };
+
 /** One bot's place on a SQLite worker: its calls, and a handle naming its local database there. */
-export interface WorkerSlot {
-  call<T>(op: string, ...args: unknown[]): Promise<T>;
+export class WorkerSlot {
+  private readonly workers: SqliteWorkers;
+  readonly bot: string;
+  readonly lost: () => void;
+  lane: Lane;
+  handle = randomUUID();
+  /** On a worker of its own. */
+  dedicated = false;
+  /** When its statements timed out, within the noisy window. */
+  timeouts: number[] = [];
+  /** Due to move to a worker of its own (`isolate`). */
+  noisy = false;
+
+  constructor(workers: SqliteWorkers, bot: string, lane: Lane, lost: () => void) {
+    this.workers = workers;
+    this.bot = bot;
+    this.lane = lane;
+    this.lost = lost;
+    lane.bots.set(this.handle, lost);
+  }
+
+  get index() { return this.lane.index; }
+
+  call<T>(op: string, ...args: unknown[]): Promise<T> {
+    return this.lane.call<T>(this.handle, op, ...args).catch(error => {
+      if ((error as { code?: string }).code === "timeout") this.workers.timedOut(this);
+      throw error;
+    });
+  }
+
+  /**
+   * Move to a worker of its own if the bot turned noisy and one is free. Between events only: the bot's local database is
+   * closed on its old worker (awaited, so the two never hold the file at once) and must be restored on the new one.
+   * Says whether it moved.
+   */
+  isolate(): Promise<boolean> { return this.workers.isolate(this); }
+
   /** Leave the worker (closing the local database there). */
-  release(): void;
+  release(): Promise<void> { return this.workers.release(this); }
 }
 
 /**
- * The SQLite worker threads of a node. Each bot's local database lives on one worker, pinned at open (to the one with
- * the fewest bots); every SQLite operation of the bot (statements, commits, restores, snapshots, exports) runs there, so
- * a slow statement stalls only the bots on its worker and never the main thread, where Postgres, Discord and the node's
- * timers run. Workers start on first use.
+ * The SQLite worker threads of a node. Each bot's local database lives on one worker, pinned at open (to the shared one
+ * with the fewest bots); every SQLite operation of the bot (statements, commits, restores, snapshots, exports) runs
+ * there, so a slow statement stalls only the bots on its worker and never the main thread, where Postgres, Discord and
+ * the node's timers run. Workers start on first use.
+ *
+ * A bot whose statements hit their deadline `noisy.timeouts` times within `noisy.windowMs` (default 3 in 10 minutes)
+ * moves, at its next event, to a worker of its own, so it stalls only itself; there are at most `dedicated` such workers
+ * (default 2), started when needed and stopped when their bot leaves.
  */
 export class SqliteWorkers {
-  private readonly lanes: Lane[];
+  private readonly shared: Lane[];
+  private readonly dedicated: Lane[] = [];
+  private readonly maxDedicated: number;
+  private readonly policy: NoisyPolicy;
 
-  constructor(options: { size?: number } = {}) {
+  constructor(options: { size?: number; dedicated?: number; noisy?: Partial<NoisyPolicy> } = {}) {
     const size = options.size ?? Math.max(2, Math.min(availableParallelism(), 8));
-    this.lanes = Array.from({ length: size }, (_, index) => new Lane(index));
+    this.shared = Array.from({ length: size }, (_, index) => new Lane(index));
+    this.maxDedicated = options.dedicated ?? 2;
+    this.policy = { ...DEFAULT_NOISY, ...options.noisy };
   }
 
-  get size() { return this.lanes.length; }
+  get size() { return this.shared.length; }
 
-  /** Pin a bot to a worker; `lost` is called if that worker dies while it is pinned. */
-  pin(lost: () => void): WorkerSlot & { lane: number } {
-    const lane = this.lanes.reduce((best, candidate) => candidate.bots.size < best.bots.size ? candidate : best);
-    const handle = randomUUID();
-    lane.bots.set(handle, lost);
-    return {
-      lane: lane.index,
-      call: (op, ...args) => lane.call(handle, op, ...args),
-      release: () => {
-        if (!lane.bots.delete(handle)) return;
-        void lane.call(handle, "close").catch(() => {});
-      },
-    };
+  /** Pin a bot to a shared worker; `lost` is called if that worker dies while it is pinned. */
+  pin(bot: string, lost: () => void): WorkerSlot {
+    const lane = this.shared.reduce((best, candidate) => candidate.bots.size < best.bots.size ? candidate : best);
+    return new WorkerSlot(this, bot, lane, lost);
+  }
+
+  /** A statement of the slot's bot hit its deadline. */
+  timedOut(slot: WorkerSlot) {
+    if (slot.dedicated) return;
+    const now = Date.now();
+    slot.timeouts = slot.timeouts.filter(at => now - at < this.policy.windowMs);
+    slot.timeouts.push(now);
+    if (slot.timeouts.length >= this.policy.timeouts) slot.noisy = true;
+  }
+
+  async isolate(slot: WorkerSlot): Promise<boolean> {
+    if (!slot.noisy || slot.dedicated) return false;
+    let lane = this.dedicated.find(candidate => !candidate.bots.size);
+    if (!lane && this.dedicated.length < this.maxDedicated) this.dedicated.push(lane = new Lane(this.shared.length + this.dedicated.length));
+    const timeouts = slot.timeouts.length;
+    // Counted afresh either way: full, it is noted once per noisy streak, not at every event.
+    slot.noisy = false;
+    slot.timeouts = [];
+    if (!lane) {
+      console.log(JSON.stringify({ type: "metric", name: "bot_isolation_full", bot: slot.bot, worker: slot.index, timeouts, dedicated: this.maxDedicated }));
+      return false;
+    }
+    const from = slot.index;
+    await this.leave(slot);
+    slot.lane = lane;
+    slot.handle = randomUUID();
+    slot.dedicated = true;
+    lane.bots.set(slot.handle, slot.lost);
+    console.log(JSON.stringify({ type: "metric", name: "bot_isolated", bot: slot.bot, from, to: lane.index, timeouts }));
+    return true;
+  }
+
+  async release(slot: WorkerSlot) {
+    await this.leave(slot);
+    // A worker of its own goes with its bot.
+    if (slot.dedicated && !slot.lane.bots.size) await slot.lane.retire();
+  }
+
+  private async leave(slot: WorkerSlot) {
+    if (!slot.lane.bots.delete(slot.handle)) return;
+    await slot.lane.call(slot.handle, "close").catch(() => {});
   }
 
   /** Kill worker `index`, as a crash would (tests). */
-  terminate(index: number) { return this.lanes[index].terminate(); }
+  terminate(index: number) { return [...this.shared, ...this.dedicated][index].terminate(); }
 
-  async close() { await Promise.all(this.lanes.map(lane => lane.close())); }
+  async close() { await Promise.all([...this.shared, ...this.dedicated].map(lane => lane.close())); }
 }

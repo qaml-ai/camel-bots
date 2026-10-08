@@ -43,11 +43,11 @@ export function tempDir() {
 export interface TestNode { name: string; db: pg.Pool; ownership: Ownership; store: BotStore; dir: string }
 
 /** A cluster of nodes over one schema and one object store, each with its own pool, files and ownership. */
-export async function testCluster(options: { ttlMs?: number; workers?: number; limits?: Partial<StorageLimits>; compaction?: Partial<CompactionPolicy> } = {}) {
+export async function testCluster(options: { ttlMs?: number; workers?: number | ConstructorParameters<typeof SqliteWorkers>[0]; limits?: Partial<StorageLimits>; compaction?: Partial<CompactionPolicy> } = {}) {
   const { pool } = await testDatabase();
   const objects = new MemoryObjectStore();
   // The nodes share the SQLite workers, as nodes in one process may (each bot's database there has a handle of its own).
-  const workers = new SqliteWorkers({ size: options.workers ?? 2 });
+  const workers = new SqliteWorkers(typeof options.workers === "object" ? options.workers : { size: options.workers ?? 2 });
   cleanups.push(() => workers.close());
   const admin = pool();
   const nodes: TestNode[] = [];

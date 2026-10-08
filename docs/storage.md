@@ -34,7 +34,10 @@ tables `migrations/002_storage.sql`.
 Known gaps:
 
 - A deleted bot's last two snapshots stay (the collector keeps every bot's newest two); bot deletion should remove them.
-- Bots pinned to the same worker share it: one's statement running to its 1 s deadline delays the others' SQL there
-  for that long. More workers shrink the odds; bots are not moved between workers once pinned.
+- Bots pinned to the same shared worker share it: one's statement running to its 1 s deadline delays the others' SQL
+  there for that long. A bot that does so 3 times in 10 minutes moves, at its next event, to a worker of its own
+  (restored there from the log), logging a `bot_isolated` metric line; there are at most 2 such workers, and with none
+  free it stays (a `bot_isolation_full` line). A dedicated worker stops when its bot leaves the node; bots never move
+  back to a shared one.
 - A dead node's bots wait for its heartbeat to expire: there is no probing of late peers.
 - Every acquire restores fully; the local file of an earlier ownership is not reused.
