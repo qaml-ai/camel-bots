@@ -6,3 +6,6 @@ data/
 sandbox/v8-exec/target/
 .env*
 native/sqlite-guard/build/
+web/node_modules/
+web/test-results/
+web/playwright-report/

@@ -14,7 +14,8 @@
     "build:v8-exec": "cd sandbox/v8-exec && cargo build --release",
     "build:native": "sh native/sqlite-guard/build.sh",
     "pretest": "npm run build:native",
-    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-concurrency=4 tests/*.test.ts"
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-concurrency=4 tests/*.test.ts",
+    "build:web": "npm --prefix web ci && npm --prefix web run build"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1147.0",
