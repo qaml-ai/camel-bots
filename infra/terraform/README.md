@@ -166,6 +166,19 @@ but the services keep running the old one. To ship the change, deploy the runnin
 The workflow assumes `camel-bots-github-deploy` through the account's existing GitHub OIDC provider. It may do so
 only from the repository's `production` environment (variable `AWS_DEPLOY_ROLE_ARN`), which admits only main.
 
+## Maintenance scripts
+
+The image has `scripts/`. Run one in a nodes task with ECS Exec, where it gets the task's environment, so the
+secrets never leave AWS:
+
+```sh
+task=$(aws ecs list-tasks --region us-west-2 --cluster camel-bots --service-name camel-bots --query 'taskArns[0]' --output text)
+aws ecs execute-command --region us-west-2 --cluster camel-bots --task "$task" --container camel-bots --interactive \
+  --command "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/migrate-drafts.ts --dry-run"
+```
+
+A script must be in the image that is running: one merged after the last deploy is not there yet.
+
 ## Alarms
 
 These go to the SNS topic `camel-bots-alerts`, which emails miguel@camelqa.com. Confirm the subscription from its
