@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Agents, schema, tool, type DefinitionInput, type Mount } from "@camelai/run";
+import { Agents, schema, tool, type DefinitionInput, type Mount, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
+import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
+import { appInstallUrl, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
+import { appView } from "./apps.ts";
 import { Drafts, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
+import * as S from "./schemas.ts";
 
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits),
@@ -32,6 +36,8 @@ export interface BuilderConfig {
    */
   publicAliases?: string[];
   model?: string;
+  /** Bring-your-own Discord apps, for the tools about them; absent when they are off. */
+  apps?: DiscordApps;
 }
 
 /** The chat's route: @camelai/run's agent handler, for the chat client's sends, answers, stops and tokens. */
@@ -48,6 +54,9 @@ const INPUT_EXPIRES_SECONDS = 86_400;
 /** How long a turn at an owner's lock waits for another node's (forOwner), and each camelRun call made under it. */
 const LOCK_WAIT = "5s";
 const LOCKED_CALL_MS = 5_000;
+/** How long a call made again waits for the first attempt's result (once), and when a claim with none is let go. */
+const ONCE_WAIT_MS = 30_000;
+const ONCE_STALE = "5 minutes";
 /**
  * What a tool result carries at most: bots listed and channels per bot, the files and NOTES.md bytes an opened bot
  * shows, problems, versions, a log's characters.
@@ -446,6 +455,84 @@ export class Builder {
     throw new Error(`/bot holds ${open === "other" ? "no draft of this person's bots" : `${open.name}'s draft`}, not ${bot.name}'s: open_bot "${bot.name}" first`);
   }
 
+  /**
+   * Open a bot: its draft (made now if it has none) mounted at /bot and recorded as the open bot, under the owner's
+   * lock (forOwner) for just that. What the agent sees of it: its files, the start of its notes, its status and app.
+   */
+  private async open(owner: string, agent: string, bot: { id: string; name: string }, signal?: AbortSignal) {
+    const volume = await this.drafts.volume(bot.id);
+    // Calls of one step run at once, and the last to mount must be the bot recorded.
+    await this.forOwner(owner, async sql => {
+      // Its turn came after camelRun gave up on the call: nothing is changed for it.
+      if (signal?.aborted) throw new Error("The call was cancelled before the bot was opened");
+      await mountDraft(this.lockedMounts, agent, volume);
+      await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, bot.id]);
+    });
+    const [glance, [listed]] = await Promise.all([this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id)]);
+    return { bot, ...glance, status: listed.status, app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status } };
+  }
+
+  /**
+   * A call that must act once: run `work`, or, when camelRun calls again with the same idempotency key (after a lost
+   * connection, or once the person answered), give the first call's result (builder_calls). The first attempt claims
+   * the key; one that comes while it runs waits for its result (ONCE_WAIT_MS at most). A claim left without a result for
+   * ONCE_STALE (its process died) is taken over. A call that failed leaves no claim, so trying again runs it again. A
+   * call without a stable key from the runtime has nothing to be recognized by, and just runs.
+   */
+  private async once<T>(context: ToolContext, caller: { owner: string; agent: string }, tool: string, work: () => Promise<T>): Promise<T> {
+    if (context.idempotencyKey === context.callId) return work();
+    const { db } = this.config;
+    const key = `${caller.agent}:${context.idempotencyKey}`;
+    const claimed = await db.query(`
+      insert into builder_calls (key, owner, tool) values ($1, $2, $3)
+      on conflict (key) do update set created_at = now()
+        where builder_calls.result is null and builder_calls.created_at < now() - interval '${ONCE_STALE}'
+      returning key`, [key, caller.owner, tool]);
+    if (!claimed.rowCount) {
+      for (const until = Date.now() + ONCE_WAIT_MS; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 250))) {
+        const { rows } = await db.query("select result from builder_calls where key = $1 and owner = $2 and tool = $3", [key, caller.owner, tool]);
+        if (!rows[0]) return this.once(context, caller, tool, work);
+        if (rows[0].result !== null) return rows[0].result as T;
+      }
+      throw new Error("This call is still running from before; wait for it, then look again (list_bots)");
+    }
+    let result: T;
+    try { result = await work(); }
+    catch (error) {
+      await db.query("delete from builder_calls where key = $1 and result is null", [key]).catch(() => {});
+      throw error;
+    }
+    await db.query("update builder_calls set result = $2 where key = $1", [key, JSON.stringify(result)]);
+    return result;
+  }
+
+  /** The owner's own Discord apps, or an error when they are off on this server. */
+  private appsOn(): DiscordApps {
+    if (!this.config.apps) throw new Error("Bring-your-own Discord apps are off on this server");
+    return this.config.apps;
+  }
+
+  /** The owner's Discord app: `app` (its id), or the one `bot` runs under. */
+  private async appFor(owner: string, args: { bot?: string | undefined; app?: string | undefined }): Promise<{ app: AppRecord; bot?: { id: string; name: string } }> {
+    const apps = this.appsOn();
+    if ((args.bot === undefined) === (args.app === undefined)) throw new Error("Pass bot (one under its own Discord app) or app (list_apps), not both");
+    if (args.app !== undefined) {
+      const app = await apps.get(owner, args.app);
+      if (!app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
+      return { app };
+    }
+    const bot = await this.botFor(owner, args.bot!);
+    const id = (await this.config.db.query("select app from discord_bots where bot = $1", [bot.id])).rows[0]?.app as string | null;
+    if (!id) throw new Error(`${bot.name} runs under the camel app, not a Discord app of this person's`);
+    return { app: await apps.owned(owner, id), bot };
+  }
+
+  /** An app as the tools show it. */
+  private appBrief(app: AppRecord) {
+    const view = appView(app, this.appsOn().interactionsUrl(app.applicationId));
+    return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent };
+  }
+
   /** The owner's bot `ref` names, open or not (for what reads no draft). */
   private async ownedBot(identity: RuntimeIdentity | undefined, ref: string) {
     const { owner } = await this.caller(identity);
@@ -479,16 +566,7 @@ export class Builder {
         execute: async (args, context) => {
           const { owner, agent } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
-          const volume = await this.drafts.volume(found.id);
-          // Under the owner's lock: calls of one step run at once, and the last to mount must be the bot recorded.
-          await this.forOwner(owner, async sql => {
-            // Its turn came after camelRun gave up on the call: nothing is changed for it.
-            if (context.signal.aborted) throw new Error("The call was cancelled before the bot was opened");
-            await mountDraft(this.lockedMounts, agent, volume);
-            await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, found.id]);
-          });
-          const [glance, [listed]] = await Promise.all([this.drafts.glance(found.id, OPEN_LIMITS), bots.list(owner, found.id)]);
-          return { bot: found, ...glance, status: listed.status, app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status } };
+          return this.open(owner, agent, found, context.signal);
         },
       }),
       check: tool({
@@ -568,6 +646,141 @@ export class Builder {
           return { bot: found, ...await bots.readVersionFile(found.id, args.version, args.path.replace(/^\/bot\//, "").replace(/^\//, "")) };
         },
       }),
+
+      // Settings: camel-builder changes them itself, and says what it did.
+      create_bot: tool({
+        description: "Make a new bot from the template, and open it. On the camel app give `name` (its slash command: 1-32 lowercase letters, digits, - or _, not one of the person's other bots' names); under one of the person's own Discord apps give `app` instead (list_apps: ready, and running no other bot), and it is named after the app. Then build it as asked.",
+        input: schema.Object({
+          description: schema.String({ description: "What it does, in a sentence (at most 100 characters)" }),
+          name: schema.Optional(schema.String({ description: "On the camel app: its name" })),
+          emoji: schema.Optional(schema.String({ description: "Its emoji, like 🎲" })),
+          app: schema.Optional(schema.String({ description: "Under one of the person's own Discord apps: the app's id" })),
+        }),
+        execute: async (args, context) => {
+          const caller = await this.caller(context.identity);
+          const input = parsed(S.CreateBot, { name: args.name, description: args.description, avatarEmoji: args.emoji, appId: args.app });
+          // Once per call: camelRun calls again with the same key after a lost connection. The bot is made outside the
+          // owner's lock (its Discord calls take a while); only opening it takes the lock.
+          return this.once(context, caller, "create_bot", async () => {
+            const created = await bots.create(caller.owner, input);
+            return { created: true, emoji: created.avatarEmoji, ...await this.open(caller.owner, caller.agent, { id: created.id, name: created.name }) };
+          });
+        },
+      }),
+      update_bot: tool({
+        description: "Change a bot's settings: its name, emoji or description, or pause or resume it. On the camel app `name` is its name (its slash command). Under its own Discord app its name comes from the app's: `name` renames the app on Discord (2-32 characters; Discord allows about two renames an hour), and the bot's name follows.",
+        input: schema.Object({
+          bot,
+          name: schema.Optional(schema.String()),
+          emoji: schema.Optional(schema.String()),
+          description: schema.Optional(schema.String({ description: "What it does, in a sentence (at most 100 characters)" })),
+          paused: schema.Optional(schema.Boolean({ description: "true: it stops answering; false: it answers again" })),
+        }),
+        execute: async (args, context) => {
+          const { owner } = await this.caller(context.identity);
+          const found = await this.botFor(owner, args.bot);
+          const app = (await db.query("select app from discord_bots where bot = $1", [found.id])).rows[0]?.app as string | null;
+          const patch = parsed(S.UpdateBot, { ...(app ? {} : { name: args.name }), description: args.description, avatarEmoji: args.emoji, paused: args.paused });
+          const changed = [...(args.name !== undefined ? ["name"] : []), ...(args.emoji !== undefined ? ["emoji"] : []), ...(args.description !== undefined ? ["description"] : []), ...(args.paused !== undefined ? ["paused"] : [])];
+          if (!changed.length) throw new Error("Nothing to change: pass name, emoji, description or paused");
+          if (app && args.name !== undefined) await bots.updateApp(owner, app, { name: args.name });
+          if (Object.values(patch).some(value => value !== undefined)) await bots.update(owner, found.id, patch);
+          const after = await bots.get(owner, found.id);
+          return {
+            bot: { id: found.id, name: after.name }, changed, ...(after.name !== found.name ? { renamedFrom: found.name } : {}),
+            emoji: after.avatarEmoji, description: after.description, status: after.status, app: after.app && { id: after.app.id, name: after.app.name },
+          };
+        },
+      }),
+      reset_test_data: tool({
+        description: "Start a bot's preview database afresh: later previews begin with no data. Its live data is untouched.",
+        input: schema.Object({ bot }),
+        execute: async (args, context) => {
+          const { owner } = await this.caller(context.identity);
+          const found = await this.botFor(owner, args.bot);
+          await bots.resetPreview(owner, found.id);
+          return { bot: found, reset: true };
+        },
+      }),
+      list_apps: tool({
+        description: "The person's own Discord apps (5 at most): id, name, status (needs_token: Discord stopped taking its bot token, and the person must give it a new one in the app), whether Message Content is on, and the bot it runs",
+        input: schema.Object({}),
+        execute: async (_args, context) => {
+          const { owner } = await this.caller(context.identity);
+          const apps = await this.appsOn().list(owner);
+          const { rows } = await db.query("select bot, name from discord_bots where bot = any($1)", [apps.flatMap(app => app.bot ? [app.bot] : [])]);
+          const names = new Map(rows.map(row => [row.bot as string, row.name as string]));
+          return { apps: apps.map(app => ({ ...this.appBrief(app), bot: app.bot ? { id: app.bot, name: names.get(app.bot) ?? app.bot } : null })) };
+        },
+      }),
+      switch_app: tool({
+        description: "Run a bot under one of the person's own Discord apps (`app`: its id; ready, and running no other bot), where it takes the app's name and its commands become the app's own (/roll), or back under the camel app (`app`: null), where it keeps its name. Its channels stay; needsAdding lists the servers its app still has to be added to, with a link for each to share (back on the camel app, the person adds it from the bot's page).",
+        input: schema.Object({ bot, app: schema.Union([schema.String(), schema.Null()], { description: "An app's id (list_apps), or null for the camel app" }) }),
+        execute: async (args, context) => {
+          const { owner } = await this.caller(context.identity);
+          const found = await this.botFor(owner, args.bot);
+          // Its errors as they are (Discord refusing its commands, an app in use): it changes no mounts, and holds no lock.
+          const after = await bots.move(owner, found.id, args.app);
+          const servers = [...new Map(after.bindings.map(binding => [binding.guildId, binding.guildName])).entries()];
+          let needsAdding: Array<{ guildId: string; guildName: string | null; installUrl: string | null }> | undefined;
+          let unchecked: string | undefined;
+          if (!servers.length) needsAdding = [];
+          else if (args.app) {
+            const app = args.app;
+            const joined = await this.appsOn().botGuilds(owner, app).then(guilds => new Set(guilds.map(guild => guild.id)), (error: Error) => { unchecked = error.message; return null; });
+            if (joined) needsAdding = servers.filter(([id]) => !joined.has(id)).map(([id, name]) => ({ guildId: id, guildName: name, installUrl: appInstallUrl(app, id) }));
+          } else {
+            const { rows } = await db.query("select guild from discord_guilds where guild = any($1) and installed", [servers.map(([id]) => id)]);
+            const installed = new Set(rows.map(row => row.guild as string));
+            needsAdding = servers.filter(([id]) => !installed.has(id)).map(([id, name]) => ({ guildId: id, guildName: name, installUrl: null }));
+          }
+          return {
+            bot: { id: found.id, name: after.name }, ...(after.name !== found.name ? { renamedFrom: found.name } : {}),
+            app: after.app && { id: after.app.id, name: after.app.name, status: after.app.status },
+            ...(needsAdding ? { needsAdding } : { serversUnchecked: `Discord couldn't say which servers the app is in: ${unchecked}` }),
+          };
+        },
+      }),
+      enable_message_content: tool({
+        description: "Switch on the Message Content intent of a bot's own Discord app (or `app`'s), so it can read ordinary messages: needed when the bot has a message handler for more than mentions. Discord lets an app do it itself while it is in fewer than 100 servers. Bots on the camel app have it already.",
+        input: schema.Object({ bot: schema.Optional(bot), app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })) }),
+        execute: async (args, context) => {
+          const { owner } = await this.caller(context.identity);
+          const target = await this.appFor(owner, args);
+          const app = await this.appsOn().enableMessageContent(owner, target.app.applicationId);
+          return { ...(target.bot ? { bot: target.bot } : {}), app: this.appBrief(app) };
+        },
+      }),
+      update_app_profile: tool({
+        description: "Change what Discord shows for a bot's own Discord app (or `app`'s): its About me (`description`, 400 characters at most) and its custom status (`activity`, empty to clear). Its name: update_bot.",
+        input: schema.Object({
+          bot: schema.Optional(bot),
+          app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })),
+          description: schema.Optional(schema.String()),
+          activity: schema.Optional(schema.String()),
+        }),
+        execute: async (args, context) => {
+          const { owner } = await this.caller(context.identity);
+          if (args.description === undefined && args.activity === undefined) throw new Error("Nothing to change: pass description or activity");
+          const target = await this.appFor(owner, { bot: args.bot, app: args.app });
+          const app = await bots.updateApp(owner, target.app.applicationId, {
+            ...(args.description !== undefined ? { description: args.description } : {}), ...(args.activity !== undefined ? { activity: args.activity || null } : {}),
+          });
+          return { ...(target.bot ? { bot: target.bot } : {}), app: { ...this.appBrief(app), description: app.description, activity: app.activity } };
+        },
+      }),
     };
   }
+}
+
+/** The API's names for what the tools call `emoji` and `app`. */
+const ARGUMENT_NAMES: Record<string, string> = { avatarEmoji: "emoji", appId: "app" };
+
+/** Tool arguments checked against the API's schema: the first problem, by the tool's names, as the error the model reads. */
+function parsed<T extends z.ZodType>(shape: T, value: unknown): z.infer<T> {
+  const result = shape.safeParse(value);
+  if (result.success) return result.data;
+  const issue = result.error.issues[0];
+  const path = issue.path.map(part => ARGUMENT_NAMES[String(part)] ?? String(part)).join(".");
+  throw new Error(`${path ? `${path}: ` : ""}${issue.message.replace(/\b(avatarEmoji|appId)\b/g, name => ARGUMENT_NAMES[name])}`);
 }
