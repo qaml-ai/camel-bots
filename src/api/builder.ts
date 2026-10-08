@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Agents, schema, tool, type DefinitionInput } from "@camelai/run";
+import { Agents, schema, tool, type DefinitionInput, type Mount } from "@camelai/run";
 import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
-import { Drafts, mountDraft, mountedDraft, unmountDraft } from "./drafts.ts";
+import { Drafts, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 
@@ -43,13 +43,11 @@ const TOOLS_PATH = "/builder/mcp";
 const APPLY_WINDOW_MS = 120_000;
 /** Production's public URL: its keys are the plain ones. */
 const PRODUCTION_URL = "https://bots.camelai.com";
-/**
- * How long one of the tools may take (preview runs an event). camelRun takes a remote MCP server's timeout from the
- * definition's source: it ignores a tool's own, as it does a tool's executionMode.
- */
-const TOOLS_TIMEOUT_MS = 120_000;
 /** How long a question camel-builder asks waits for an answer (a new message closes it sooner). */
 const INPUT_EXPIRES_SECONDS = 86_400;
+/** How long a turn at an owner's lock waits for another node's (forOwner), and each camelRun call made under it. */
+const LOCK_WAIT = "5s";
+const LOCKED_CALL_MS = 5_000;
 /**
  * What a tool result carries at most: bots listed and channels per bot, the files and NOTES.md bytes an opened bot
  * shows, problems, versions, a log's characters.
@@ -149,6 +147,8 @@ export class Builder {
   private definition?: Promise<{ id: string; revision: number }>;
   private tenant?: Promise<string>;
   private tools?: Promise<(request: Request) => Promise<Response>>;
+  /** Each owner's turn at their lock in this process, by owner (forOwner): the last turn's end. */
+  private readonly ownerQueues = new Map<string, Promise<void>>();
 
   /** /api/builder/chat (and the old /api/bots/:id/builder): @camelai/run's agent handler. */
   readonly chat: AgentHandler;
@@ -232,7 +232,7 @@ export class Builder {
       builtins: ["ask_user"],
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
       ...(this.config.model ? { model: this.config.model } : {}),
-      mcpServers: [{ name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct", timeoutMs: TOOLS_TIMEOUT_MS }],
+      mcpServers: [{ name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct" }],
     };
     const definition = await this.agents.runtime.upsertDefinition(definitionKey(this.config.publicUrl), body);
     // Changed by this call (an unchanged upsert returns it as it was), or by another node starting with the same change
@@ -275,7 +275,7 @@ export class Builder {
     const { session } = await this.agents.runtime.upsertAgent(userAgentKey(this.config.publicUrl, owner), { ...await this.setup(), subject: owner });
     await this.forOwner(owner, async sql => {
       const open = (await sql.query("select b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1", [owner])).rows[0]?.draft_volume;
-      if (open) await mountDraft(this.agents.runtime, session.id, { id: open }, { replace: false });
+      if (open) await mountDraft(this.lockedMounts, session.id, { id: open }, { replace: false });
       await sql.query(`
         insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
         on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now()`, [owner, session.id, setup]);
@@ -287,12 +287,51 @@ export class Builder {
    * `work`, holding the owner's camel-builder lock until it is done: what reads and writes their agent's mounts and its
    * open bot never interleaves. camelRun runs the tool calls of one model step at once (a remote tool's
    * executionMode is not honored), so two open_bot calls can arrive together.
+   *
+   * The lock holds one of the pool's connections (shared with interactions, the web API and the nodes' heartbeats), so
+   * it is kept short and cheap to wait for: callers in this process wait their turn here, in a queue per owner, not in
+   * Postgres (where each would hold a connection); a node's turn waits LOCK_WAIT at most for another node's, then fails
+   * with an error the agent can act on; and what runs under it calls camelRun once each, briefly (lockedMounts).
    */
   private forOwner<T>(owner: string, work: (sql: Sql) => Promise<T>): Promise<T> {
-    return transaction(this.config.db, async sql => {
-      await sql.query("select pg_advisory_xact_lock(hashtext('camel-builder'), hashtext($1))", [owner]);
+    const turn = (this.ownerQueues.get(owner) ?? Promise.resolve()).then(() => transaction(this.config.db, async sql => {
+      await sql.query(`set local lock_timeout = '${LOCK_WAIT}'`);
+      try { await sql.query("select pg_advisory_xact_lock(hashtext('camel-builder'), hashtext($1))", [owner]); }
+      catch (error) {
+        if ((error as { code?: string }).code === "55P03") throw new Error("Another change to this person's bots is under way; try again in a moment");
+        throw error;
+      }
       return work(sql);
-    });
+    }));
+    const done = turn.then(() => undefined, () => undefined);
+    this.ownerQueues.set(owner, done);
+    void done.then(() => { if (this.ownerQueues.get(owner) === done) this.ownerQueues.delete(owner); });
+    return turn;
+  }
+
+  /**
+   * camelRun's mounts routes for what runs under an owner's lock: each call made once, with a short deadline (the SDK's
+   * own retries and waits would hold the lock, and its connection, for up to a minute).
+   */
+  private readonly lockedMounts: MountsApi = {
+    mounts: agentId => this.lockedCall("GET", `/v1/agents/${encodeURIComponent(agentId)}/mounts`) as Promise<Mount[]>,
+    setMounts: (agentId, mounts) => this.lockedCall("PUT", `/v1/agents/${encodeURIComponent(agentId)}/mounts`, { mounts }) as Promise<Mount[]>,
+  };
+
+  private async lockedCall(method: string, path: string, body?: unknown): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await (this.config.camelRun.fetch ?? fetch)(new URL(path, this.config.camelRun.url), {
+        method, signal: AbortSignal.timeout(LOCKED_CALL_MS),
+        headers: { authorization: `Bearer ${this.config.camelRun.apiKey}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+    } catch (error) {
+      throw new Error(`camelRun didn't answer (${(error as Error).name === "TimeoutError" ? `in ${LOCKED_CALL_MS / 1000} s` : (error as Error).message}); try again`);
+    }
+    const value = await response.json().catch(() => null) as { error?: unknown } | null;
+    if (!response.ok) throw new Error(`camelRun refused to change the agent's files (${response.status}${typeof value?.error === "string" ? `: ${value.error}` : ""})`);
+    return value;
   }
 
   /**
@@ -316,16 +355,18 @@ export class Builder {
 
   /**
    * A bot is being deleted: its draft leaves its owner's agent if it is at /bot there (only that draft: another one
-   * stays), then its draft volume goes, and its per-bot builder agent if it still has one. Each is tried; the first
-   * failure is thrown after.
+   * stays), and the open bot recorded becomes whatever is mounted then; then its draft volume goes, and its per-bot
+   * builder agent if it still has one. Each is tried; the first failure is thrown after.
    */
   async remove(bot: string) {
     const failures: unknown[] = [];
     const { rows: [found] } = await this.config.db.query("select b.owner, b.draft_volume, a.agent from app_bots b left join builder_agents a on a.owner = b.owner where b.bot = $1", [bot]);
     if (found?.agent && found.draft_volume) {
       await this.forOwner(found.owner, async sql => {
-        await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [found.owner, bot]);
-        await unmountDraft(this.agents.runtime, found.agent, found.draft_volume);
+        const mounted = await unmountDraft(this.lockedMounts, found.agent, found.draft_volume) ? null : await mountedDraft(this.lockedMounts, found.agent);
+        await sql.query(`
+          update builder_agents set open_bot = (select bot from app_bots where draft_volume = $2 and owner = $1 and bot <> $3), updated_at = now()
+          where owner = $1`, [found.owner, mounted, bot]);
       }).catch(error => failures.push(error));
     }
     const results = await Promise.allSettled([this.deleteAgent(bot), this.drafts.remove(bot)]);
@@ -440,7 +481,7 @@ export class Builder {
           const volume = await this.drafts.volume(found.id);
           // Under the owner's lock: calls of one step run at once, and the last to mount must be the bot recorded.
           await this.forOwner(owner, async sql => {
-            await mountDraft(this.agents.runtime, agent, volume);
+            await mountDraft(this.lockedMounts, agent, volume);
             await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, found.id]);
           });
           const [glance, [listed]] = await Promise.all([this.drafts.glance(found.id, OPEN_LIMITS), bots.list(owner, found.id)]);
@@ -474,6 +515,8 @@ export class Builder {
           customId: schema.Optional(schema.String({ description: "interaction: the component's customId" })),
           values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values" })),
         }),
+        // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
+        timeoutMs: 120_000,
         execute: async ({ bot: ref, ...event }, context) => {
           const { owner, bot: found } = await this.openBot(context.identity, ref);
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);

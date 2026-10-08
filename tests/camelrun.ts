@@ -77,6 +77,10 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const volumes = new Map<string, FakeVolume>();
   /** The agents' own workspace volumes (apart from `volumes`, which holds the ones camel-bots made). */
   const workspaces = new Set<string>();
+  /** How long each request waits before it is answered (none by default): to widen races, or to be slow. */
+  let delayOf: (method: string, path: string, body: any) => number = () => 0;
+  /** How long each answer waits once the request has taken effect (none by default): to reorder what callers see. */
+  let answerDelayOf: (method: string, path: string, body: any) => number = () => 0;
   const agentById = (id: string) => [...agents.values()].find(agent => agent.id === id);
   const definitionView = (definition: FakeDefinition) => ({ ...definition.fields, id: definition.id, revision: definition.revision, createdAt: definition.createdAt, updatedAt: definition.updatedAt });
 
@@ -289,9 +293,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const json = String(req.headers["content-type"] ?? "").startsWith("application/json");
     const body = json && raw.length ? JSON.parse(raw.toString()) : null;
     calls.push({ method: req.method!, path: req.url!, body, text: raw.toString(), headers: req.headers });
+    const wait = delayOf(req.method!, req.url!.split("?")[0], body);
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
     const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     try {
       const answer = await route(req, raw, body);
+      const later = answerDelayOf(req.method!, req.url!.split("?")[0], body);
+      if (later > 0) await new Promise(resolve => setTimeout(resolve, later));
       if (Array.isArray(answer)) return send(...answer);
       res.writeHead(answer.partial ? 206 : 200, { "content-type": "text/plain", "x-file-version": String(answer.version) });
       res.end(answer.content);
@@ -358,6 +366,10 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       agent.inputs.push(asked);
       return asked;
     },
+    /** Let each request take effect `delay(method, path, body)` milliseconds after it came (0: at once). */
+    delay: (delay: (method: string, path: string, body: any) => number) => { delayOf = delay; },
+    /** Answer each request `delay(method, path, body)` milliseconds after it took effect (0: at once). */
+    delayAnswer: (delay: (method: string, path: string, body: any) => number) => { answerDelayOf = delay; },
     /**
      * Whether `text` reached camelRun: in any request camel-bots made to it (path, headers, body), or in any tool call's
      * request or answer through `runtime` (what the model would read).

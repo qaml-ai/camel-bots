@@ -30,6 +30,16 @@ export async function kickoff(chat: Pick<BuilderChat, "send" | "getSnapshot">, b
     // No storage: the person sends the first message.
   }
   if (!ask) return false;
+  // Sent before, though its answer was lost (the server names the bot first, as "@name …"): forgotten, not sent again.
+  const asked = ask;
+  if (chat.getSnapshot().messages.some((entry) => entry.role === "user" && (entry.text === asked || entry.text.endsWith(` ${asked}`)))) {
+    try {
+      storage?.removeItem(KICKOFF_KEY(botId));
+    } catch {
+      // Storage that reads but can't remove: nothing more to do.
+    }
+    return false;
+  }
   let sent: unknown;
   try {
     sent = await chat.send(ask);

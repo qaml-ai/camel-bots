@@ -41,6 +41,15 @@ describe("kickoff", () => {
     }
   });
 
+  it("forgets what was asked, unsent, when the chat has it already (sent before, its answer lost)", async () => {
+    const storage = memory({ [KICKOFF_KEY("b1")]: "Roll dice" });
+    const sent = chat("sent");
+    sent.messages.push({ id: "m1", role: "user", status: "sent", text: "@dicey Roll dice" });
+    expect(await kickoff(sent, "b1", storage)).toBe(false);
+    expect(sent.send).not.toHaveBeenCalled();
+    expect(storage.items.size).toBe(0);
+  });
+
   it("sends nothing for another bot, or without storage", async () => {
     const other = chat("sent");
     expect(await kickoff(other, "b2", memory({ [KICKOFF_KEY("b1")]: "Roll dice" }))).toBe(false);

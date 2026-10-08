@@ -5,6 +5,8 @@ import { filePath } from "./bots.ts";
 
 /** Where a builder agent sees the draft of the bot it works on (its open bot). */
 export const DRAFT_MOUNT = "/bot";
+/** camelRun's routes for an agent's mounts: the SDK's runtime, or calls of one's own (Builder's, under its lock). */
+export type MountsApi = Pick<AgentRuntime, "mounts" | "setMounts">;
 /**
  * Mount a draft volume in a builder agent at /bot, in place of the one there (or, with `replace: false`, only when
  * nothing is), unless it is already: first, so relative paths are the draft's; the agent's other mounts (its own
@@ -12,7 +14,7 @@ export const DRAFT_MOUNT = "/bot";
  * differ from an existing agent's and keeps them when given none. Read, then written: callers keep one agent's mount
  * changes from interleaving (Builder.forOwner).
  */
-export async function mountDraft(runtime: AgentRuntime, agentId: string, volume: { id: string }, { replace = true }: { replace?: boolean } = {}): Promise<boolean> {
+export async function mountDraft(runtime: MountsApi, agentId: string, volume: { id: string }, { replace = true }: { replace?: boolean } = {}): Promise<boolean> {
   const mounts = await runtime.mounts(agentId);
   const current = mounts.find(mount => mount.path === DRAFT_MOUNT);
   if (current && (!replace || (current.volumeId === volume.id && current.mode === "rw"))) return false;
@@ -21,7 +23,7 @@ export async function mountDraft(runtime: AgentRuntime, agentId: string, volume:
 }
 
 /** Take the draft at /bot out of a builder agent, when it is `volumeId`'s; its other mounts stay. */
-export async function unmountDraft(runtime: AgentRuntime, agentId: string, volumeId: string): Promise<boolean> {
+export async function unmountDraft(runtime: MountsApi, agentId: string, volumeId: string): Promise<boolean> {
   const mounts = await runtime.mounts(agentId);
   if (!mounts.some(mount => mount.path === DRAFT_MOUNT && mount.volumeId === volumeId)) return false;
   await runtime.setMounts(agentId, mounts.filter(mount => mount.path !== DRAFT_MOUNT));
@@ -29,7 +31,7 @@ export async function unmountDraft(runtime: AgentRuntime, agentId: string, volum
 }
 
 /** The volume a builder agent has at /bot, as camelRun has it now; null when it has none. */
-export async function mountedDraft(runtime: AgentRuntime, agentId: string): Promise<string | null> {
+export async function mountedDraft(runtime: MountsApi, agentId: string): Promise<string | null> {
   return (await runtime.mounts(agentId)).find(mount => mount.path === DRAFT_MOUNT)?.volumeId ?? null;
 }
 

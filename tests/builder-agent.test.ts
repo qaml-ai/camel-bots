@@ -112,7 +112,7 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   assert.deepEqual(fields, {
     name: "camel-builder", description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
     fileTools: true, builtins: ["ask_user"], humanInput: { expiresInSeconds: 86_400 },
-    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", timeoutMs: 120_000 }],
+    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct" }],
   });
   assert.match(systemPrompt, /^# You are camel-builder/);
   assert.match(systemPrompt, /Every table needs a `PRIMARY KEY`/);
@@ -241,12 +241,24 @@ test("tools refuse per-bot agents, another agent than the user's, and bots the u
 
 test("the open bot is the draft camelRun has at /bot: open_bot calls made at once leave the record and the mount agreeing", async () => {
   const volumes: Record<string, string> = { [counter.id]: (await draftVolume(counter.id))!, [dice.id]: (await draftVolume(dice.id))! };
-  // camelRun runs one model step's tool calls at once, whatever a tool's executionMode says.
-  for (let round = 0; round < 10; round++) {
-    const answers = await Promise.all([tool("open_bot", { bot: counter.id }), tool("open_bot", { bot: dice.id }), tool("open_bot", { bot: "counter-bot" })]);
-    assert.ok(answers.every(answer => !answer.error), JSON.stringify(answers));
-    const open = (await builderRow(USERS.ana.id)).open_bot as string;
-    assert.deepEqual(mountsOf(agentId).map(([path, volume]) => [path, path === "/bot" ? volume === volumes[open] : true]), [["/bot", true], ["/workspace", true]], `round ${round}`);
+  // camelRun runs one model step's tool calls at once, whatever a tool's executionMode says. Here counter's mount takes
+  // effect first but is answered last, and dice's in between: calls not taking turns would record counter while dice's
+  // draft is mounted.
+  const mounting = (method: string, path: string, body: any, volume: string) => method === "PUT" && path.endsWith("/mounts") && body.mounts[0]?.volumeId === volume;
+  camelRun.delay((method, path, body) => mounting(method, path, body, volumes[dice.id]) ? 30 : 0);
+  camelRun.delayAnswer((method, path, body) => mounting(method, path, body, volumes[counter.id]) ? 100 : 0);
+  try {
+    for (let round = 0; round < 3; round++) {
+      // Nothing at /bot to start with, so each call mounts its draft.
+      camelRun.agent(agentId)!.mounts = camelRun.agent(agentId)!.mounts.filter(mount => mount.path !== "/bot");
+      const answers = await Promise.all([tool("open_bot", { bot: counter.id }), tool("open_bot", { bot: dice.id })]);
+      assert.ok(answers.every(answer => !answer.error), JSON.stringify(answers));
+      const open = (await builderRow(USERS.ana.id)).open_bot as string;
+      assert.deepEqual(mountsOf(agentId).map(([path, volume]) => [path, path === "/bot" ? volume === volumes[open] : true]), [["/bot", true], ["/workspace", true]], `round ${round}`);
+    }
+  } finally {
+    camelRun.delay(() => 0);
+    camelRun.delayAnswer(() => 0);
   }
 
   // check, save and preview go by the mount, not the record: a record left saying otherwise changes nothing.
@@ -262,6 +274,38 @@ test("the open bot is the draft camelRun has at /bot: open_bot calls made at onc
   assert.match((await tool("check", { bot: "dice-bot" })).value, /\/bot holds no draft of this person's bots, not dice-bot's/);
   camelRun.agent(agentId)!.mounts = own;
   await db.query("update builder_agents set open_bot = $2 where owner = $1", [USERS.ana.id, dice.id]);
+});
+
+test("the owner's lock is cheap to wait for: waiters hold no connection (other requests go on), another node's turn fails fast", async () => {
+  // A slow camelRun, and five open_bot calls at once: each turn holds the lock (and a connection) about 0.5 s.
+  camelRun.delay((_method, path) => path.endsWith("/mounts") ? 250 : 0);
+  try {
+    let finished = 0;
+    const opening = [counter.id, dice.id, counter.id, dice.id, counter.id].map(bot => tool("open_bot", { bot }).then(answer => { finished++; return answer; }));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    // The node's pool has 4 connections: were the waiters holding one each, this would wait for the turns before it.
+    const started = Date.now();
+    assert.equal((await call(ana, "GET", "/api/bots")).status, 200);
+    const waited = Date.now() - started;
+    assert.ok(finished < 3, `the calls were still taking turns (${finished} done)`);
+    assert.ok(waited < 400, `an unrelated request waited ${waited} ms`);
+    assert.ok((await Promise.all(opening)).every(answer => !answer.error));
+  } finally { camelRun.delay(() => 0); }
+
+  // Another node holding the lock (here, a session of our own): a turn waits 5 s at most, and says why it gave up.
+  const other = await pool().connect();
+  try {
+    await other.query("begin");
+    await other.query("select pg_advisory_xact_lock(hashtext('camel-builder'), hashtext($1))", [USERS.ana.id]);
+    const started = Date.now();
+    const refused = await tool("open_bot", { bot: "dice-bot" });
+    assert.match(refused.value, /Another change to this person's bots is under way; try again in a moment/);
+    assert.ok(Date.now() - started < 8_000);
+  } finally {
+    await other.query("rollback");
+    other.release();
+  }
+  assert.equal((await tool("open_bot", { bot: "dice-bot" })).error, false);
 });
 
 test("results stay small: problems, ignored files, files, versions and log lines past their caps are counted, not sent", async () => {
@@ -298,14 +342,15 @@ test("a deleted bot's draft leaves the agent it is open in; a setup that changed
   assert.match((await tool("check", { bot: "counter-bot" })).value, /No bot is open at \/bot/);
   assert.match((await tool("versions", { bot: dice.id })).value, /No bot/);
 
-  // Deleting a bot whose draft is not at /bot leaves the agent alone, even when the record names it.
+  // Deleting a bot whose draft is not at /bot leaves the agent alone, even when the record names it; the record then
+  // names the bot whose draft is there.
   const other = await create(ana, "other-bot");
   await tool("open_bot", { bot: "other-bot" });
   await tool("open_bot", { bot: "counter-bot" });
   await db.query("update builder_agents set open_bot = $2 where owner = $1", [USERS.ana.id, other.id]);
   assert.equal((await call(ana, "DELETE", `/api/bots/${other.id}`)).status, 204);
   assert.deepEqual(mountsOf(agentId), [["/bot", counterVolume], ["/workspace", mountsOf(agentId)[1][1]]]);
-  assert.equal((await builderRow(USERS.ana.id)).open_bot, null);
+  assert.equal((await builderRow(USERS.ana.id)).open_bot, counter.id);
   await tool("open_bot", { bot: "counter-bot" });
 
   // A new revision of the definition (here, the record of it changed): the agent is upserted again. One with a draft at
