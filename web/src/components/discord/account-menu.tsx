@@ -1,18 +1,11 @@
 import { LogOut } from "lucide-react";
 import type { Me } from "@/api";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { useSignOut } from "@/components/user-menu";
+import { UserAvatar, useSignOut } from "@/components/user-menu";
+import { focusSignInNext } from "@/pages/discord/signed-out";
 
-/** Your Discord picture, or your initial. */
-function Face({ me, className }: { me: Me; className?: string }) {
-  return (
-    <Avatar className={className}>
-      {me.avatarUrl ? <AvatarImage src={me.avatarUrl} alt="" /> : null}
-      <AvatarFallback className="bg-brand text-[0.42em] font-bold text-white">{me.name.slice(0, 1).toUpperCase()}</AvatarFallback>
-    </Avatar>
-  );
-}
+// Your initial, at the size of its avatar (`text-[36px]` on it).
+const initial = "text-[0.42em] font-bold text-white";
 
 /**
  * Your avatar at the bottom of the rail, and the only account-level things: who you're signed in as, and Sign out (all
@@ -26,18 +19,25 @@ export function AccountMenu({ me }: { me: Me }) {
         aria-label={`${me.name}: your account`}
         className="rounded-full transition-shadow outline-none hover:ring-2 hover:ring-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:ring-2 data-[state=open]:ring-input"
       >
-        <Face me={me} className="size-9 text-[36px]" />
+        <UserAvatar me={me} className="size-9 text-[36px]" initialClassName={initial} />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="right" align="end" sideOffset={14} className="min-w-[220px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]">
         <DropdownMenuLabel className="flex items-center gap-2.5 px-2 py-1.5 font-normal">
-          <Face me={me} className="size-8 text-[32px]" />
+          <UserAvatar me={me} className="size-8 text-[32px]" initialClassName={initial} />
           <span className="grid min-w-0">
             <span className="truncate font-semibold text-dc-strong">{me.name}</span>
             <span className="text-xs text-muted-foreground">Signed in with Discord</span>
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
-        <DropdownMenuItem onSelect={() => void signOut()} className="gap-2.5">
+        <DropdownMenuItem
+          onSelect={() => {
+            // The menu and the rail go away: the sign-in page takes focus, not <body>.
+            focusSignInNext();
+            void signOut();
+          }}
+          className="gap-2.5"
+        >
           <LogOut />
           Sign out
         </DropdownMenuItem>

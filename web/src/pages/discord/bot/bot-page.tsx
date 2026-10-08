@@ -1,0 +1,191 @@
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { MessageSquare, Plug, Rocket } from "lucide-react";
+import { useState } from "react";
+import { ApiError, type Bot } from "@/api";
+import { useBot, useCheck, useEvents, useVersions } from "@/api/queries";
+import { BotPicture } from "@/components/discord/bot-picture";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usesInLastDay } from "@/lib/activity";
+import { statusLine } from "@/lib/status";
+import { ago } from "@/lib/time";
+import { cn } from "@/lib/utils";
+import { AddToDiscord, type Returned } from "../../bot/add/add-to-discord";
+import { BindingsPanel } from "../../bot/dashboard/bindings-panel";
+import { useLive } from "../../bot/dashboard/use-live";
+import { IdentityDialog } from "../../bot/identity/identity-dialog";
+import { SettingsPanel } from "../../bot/settings-panel";
+import { usePending, useRelease } from "../../bot/use-publish";
+import { VersionsList } from "../../bot/versions-list";
+import { ActivityPanel } from "./activity";
+import { BotProblems } from "./problems";
+
+type Section = "activity" | "versions" | "channels" | "settings";
+
+/**
+ * A bot's page in the Discord-style UI (docs/discord-ui.md): the page is its dashboard, with no Build | Dashboard tabs.
+ * Who it is and how it's doing, Build and Publish changes, what stops it answering (with the fix), its uses, and its
+ * Activity, Versions, Channels and Settings.
+ */
+export function DiscordBotPage({ botId }: { botId: string }) {
+  const bot = useBot(botId);
+  const navigate = useNavigate();
+  if (bot.isError) {
+    const missing = bot.error instanceof ApiError && bot.error.status === 404;
+    return (
+      <div className="grid min-h-dvh place-items-center p-6 text-center">
+        <div>
+          <h1 className="text-lg font-semibold text-dc-strong">{missing ? "This bot isn't here anymore" : "We couldn't load this bot"}</h1>
+          <Button className="mt-4" variant="grey" size="sm" onClick={() => (missing ? navigate({ to: "/" }) : bot.refetch())}>
+            {missing ? "Back to camel-builder" : "Try again"}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (!bot.data)
+    return (
+      <div aria-busy="true" className="min-h-dvh">
+        <div className="h-[52px] border-b" />
+        <div className="mx-auto flex max-w-[860px] items-center gap-4 px-6 pt-6">
+          <Skeleton className="size-16 rounded-full" />
+          <div className="grid flex-1 gap-2">
+            <Skeleton className="h-7 w-40" />
+            <Skeleton className="h-4 w-64" />
+          </div>
+        </div>
+      </div>
+    );
+  return <Page key={bot.data.id} bot={bot.data} />;
+}
+
+function Page({ bot }: { bot: Bot }) {
+  useLive(bot.id);
+  const search = useSearch({ from: "/bots/$botId" });
+  const navigate = useNavigate({ from: "/bots/$botId" });
+  const events = useEvents(bot.id).data?.items ?? [];
+  const versions = useVersions(bot.id).data ?? [];
+  // Back from Discord's install page: "Add to Discord" opens again, on that server or with what went wrong.
+  const returned: Returned = search.installError ? { error: search.installError } : search.installed && search.guildId ? { guildId: search.guildId } : null;
+  const [adding, setAdding] = useState(!!returned);
+  const [switching, setSwitching] = useState(false);
+  const [section, setSection] = useState<Section>("activity");
+  const status = statusLine(bot);
+  const uses = usesInLastDay(events);
+  // Versions only matter from the second one.
+  const sections: Array<[Section, string]> = [["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["channels", "Channels"], ["settings", "Settings"]];
+  const shown = sections.some(([id]) => id === section) ? section : "activity";
+
+  return (
+    <div className="flex min-h-dvh flex-col">
+      <header className="sticky top-0 z-30 flex h-[52px] flex-none items-center gap-2.5 border-b bg-background pr-3 pl-4">
+        <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-6 text-[24px]" />
+        <h1 className="truncate text-base font-semibold text-dc-strong">{bot.name}</h1>
+      </header>
+      <main className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-6 pt-6 pb-16">
+        <div className="flex flex-wrap items-center gap-4">
+          <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-16 text-[64px]" />
+          <div className="grid min-w-60 flex-1 gap-1">
+            <h2 className="text-2xl font-bold text-dc-strong">{bot.name}</h2>
+            {/* Each part wraps as a whole, spaced apart rather than with "·". */}
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                {status.dot ? <span aria-hidden data-dot={status.dot} className={cn("size-2.5 rounded-full", status.dot === "green" ? "bg-success" : "bg-warning")} /> : null}
+                {status.text}
+              </span>
+              {status.changes ? <span className="rounded-full bg-brand/18 px-2 py-px text-xs font-semibold whitespace-nowrap text-dc-blurple-text">{status.changes}</span> : null}
+              {bot.lastActivityAt ? <span className="whitespace-nowrap">Last used {ago(bot.lastActivityAt)}</span> : null}
+            </p>
+            {bot.description ? <p className="text-sm text-muted-foreground">{bot.description}</p> : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="grey"
+              size="sm"
+              className="px-3.5"
+              title="Opens the chat with camel-builder"
+              aria-label={`Build ${bot.name} in the chat`}
+              // TODO: open the new chat with camel-builder once it lands, with "@<name> " in its message box.
+              onClick={() => navigate({ search: { tab: "build" } })}
+            >
+              <MessageSquare />
+              Build
+            </Button>
+            <PrimaryAction bot={bot} onAdd={() => setAdding(true)} />
+          </div>
+        </div>
+        <BotProblems bot={bot} onSwitchApp={() => setSwitching(true)} />
+        {events.length ? (
+          <div className="grid gap-3 md:grid-cols-3">
+            <div className="grid gap-0.5 rounded-xl border bg-card px-4 py-3">
+              <span className="text-xs text-muted-foreground">Last 24 hours</span>
+              <b className="text-lg font-bold text-dc-strong">
+                {uses} {uses === 1 ? "use" : "uses"}
+              </b>
+            </div>
+          </div>
+        ) : null}
+        <Tabs value={shown} onValueChange={(value) => setSection(value as Section)} className="gap-4">
+          <TabsList variant="underline" aria-label={`${bot.name}'s sections`} className="max-md:gap-0">
+            {sections.map(([id, label]) => (
+              <TabsTrigger key={id} value={id} className="max-md:flex-auto!">
+                {label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value="activity">
+            <ActivityPanel bot={bot} />
+          </TabsContent>
+          <TabsContent value="versions">
+            <VersionsList bot={bot} />
+          </TabsContent>
+          <TabsContent value="channels">
+            <BindingsPanel bot={bot} onAdd={() => setAdding(true)} />
+          </TabsContent>
+          <TabsContent value="settings">
+            <div className="rounded-xl border bg-card px-5">
+              <SettingsPanel bot={bot} />
+            </div>
+          </TabsContent>
+        </Tabs>
+      </main>
+      <AddToDiscord
+        bot={bot}
+        open={adding}
+        returned={returned}
+        onOpenChange={(open) => {
+          setAdding(open);
+          if (!open && (search.installed || search.installError)) void navigate({ search: (prev) => ({ ...prev, installed: undefined, guildId: undefined, installError: undefined }), replace: true });
+        }}
+        onDashboard={() => {
+          setAdding(false);
+          setSection("activity");
+        }}
+      />
+      <IdentityDialog bot={bot} open={switching} onOpenChange={setSwitching} />
+    </div>
+  );
+}
+
+/** Add to Discord until it's there (once it has a command); then Publish changes, when there are some. */
+function PrimaryAction({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
+  const pending = usePending(bot);
+  const release = useRelease(bot);
+  const commands = useCheck(bot.id).data?.manifest?.commands?.length ?? 0;
+  const inDiscord = bot.bindings.length > 0 && bot.releasedVersion !== null;
+  if (!inDiscord)
+    return commands > 0 || bot.releasedVersion !== null ? (
+      <Button variant="blurple" size="sm" className="px-3.5" onClick={onAdd}>
+        <Plug />
+        Add to Discord
+      </Button>
+    ) : null;
+  if (!pending) return null;
+  return (
+    <Button variant="green" size="sm" className="px-3.5" disabled={release.isPending} onClick={() => release.mutate({})}>
+      <Rocket />
+      Publish changes
+    </Button>
+  );
+}

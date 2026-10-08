@@ -49,6 +49,10 @@
   --dc-green-hover: #1a6334;
   --dc-grey-hover: oklch(0.92 0.004 286.32);
   --dc-red-hover: #a12828;
+  --dc-red-text: var(--destructive);
+  --dc-blurple-text: oklch(0.5 0.2 277);
+  --dc-link: oklch(0.52 0.15 245);
+  --dc-field: oklch(1 0 0);
 }
 
 .dark {
@@ -87,6 +91,9 @@
   --dc-strong: oklch(0.985 0 0);
   --dc-faint: oklch(0.55 0.012 286);
   --dc-grey-hover: oklch(0.3 0.006 286.033);
+  --dc-blurple-text: oklch(0.75 0.13 277);
+  --dc-link: oklch(0.72 0.14 240);
+  --dc-field: oklch(0.13 0.004 285.8);
 }
 
 /*
@@ -137,6 +144,11 @@
   --dc-green-hover: #1a6334;
   --dc-grey-hover: #44454c;
   --dc-red-hover: #a12828;
+  --dc-red-text: #f23f42;
+  --dc-blurple-text: #949cf7;
+  --dc-link: #00a8fc;
+  /* The private token field's box. */
+  --dc-field: #0b0b0d;
 }
 
 @theme inline {
@@ -183,6 +195,10 @@
   --color-dc-green-hover: var(--dc-green-hover);
   --color-dc-grey-hover: var(--dc-grey-hover);
   --color-dc-red-hover: var(--dc-red-hover);
+  --color-dc-red-text: var(--dc-red-text);
+  --color-dc-blurple-text: var(--dc-blurple-text);
+  --color-dc-link: var(--dc-link);
+  --color-dc-field: var(--dc-field);
 }
 
 @layer base {
@@ -211,6 +227,12 @@
 .dark .tok-s { color: oklch(0.8 0.13 150); }
 .dark .tok-n { color: oklch(0.8 0.13 60); }
 .dark .tok-f { color: oklch(0.78 0.12 240); }
+
+/* Discord's loading dots (the private token field, while Discord checks a token). */
+@keyframes dc-dots {
+  0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
+  40% { opacity: 1; transform: none; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

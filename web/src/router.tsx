@@ -15,6 +15,11 @@ import { keys } from "@/api/queries";
 // The bot page (builder, preview, dashboard) is most of the app: it loads when first opened.
 const loadBotPage = () => import("@/pages/bot/bot-page");
 const BotPage = lazy(() => loadBotPage().then((module) => ({ default: module.BotPage })));
+// The Discord-style UI's bot page (its dashboard); its builder is still the page above, at ?tab=build.
+const loadDiscordBotPage = () => import("@/pages/discord/bot/bot-page");
+const DiscordBotPage = lazy(() => loadDiscordBotPage().then((module) => ({ default: module.DiscordBotPage })));
+/** Whether this bot page is the Discord-style UI's own, rather than a builder. */
+const discordBotPage = (tab: string | undefined) => pageUi() === "discord" && tab !== "build";
 import { signinErrorText } from "@/lib/errors";
 import { pageUi } from "@/lib/ui-flag";
 import { useNotice } from "@/lib/use-notice";
@@ -74,20 +79,23 @@ export const botRoute = createRoute({
   staticData: { shell: true },
   validateSearch: botSearch,
   // Everything the page needs starts now, side by side, not one after another as it renders: its code, the bot, and
-  // the builder's chat (whose conversation then loads while the rest does). Not for a preload (a hover).
-  loader: ({ params, context, preload }) => {
-    void loadBotPage();
+  // the builder's chat (whose conversation then loads while the rest does). Not for a preload (a hover). The
+  // Discord-style UI's own bot page has no builder chat.
+  loader: ({ params, context, preload, location }) => {
+    const dashboard = discordBotPage((location.search as { tab?: string }).tab);
+    void (dashboard ? loadDiscordBotPage() : loadBotPage());
     if (preload) return;
     void context.queryClient.prefetchQuery({ queryKey: keys.bot(params.botId), queryFn: () => api.bot(params.botId) });
-    startBuilderChat(params.botId);
+    if (!dashboard) startBuilderChat(params.botId);
   },
   component: function Bot() {
     const { botId } = botRoute.useParams();
+    const { tab } = botRoute.useSearch();
     return (
       <RequireMe>
         {(me) => (
           <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
-            <BotPage me={me} botId={botId} />
+            {discordBotPage(tab) ? <DiscordBotPage botId={botId} /> : <BotPage me={me} botId={botId} />}
           </Suspense>
         )}
       </RequireMe>

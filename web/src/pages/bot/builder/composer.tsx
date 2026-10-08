@@ -2,8 +2,9 @@ import { ArrowUp, Square } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
-export function Composer({ busy, disabled, onSend, onStop }: { busy: boolean; disabled: boolean; onSend: (text: string) => void; onStop: () => void }) {
-  const [text, setText] = useState("");
+/** `initial`: a message handed over by the page that opened the builder, there to edit or send. */
+export function Composer({ busy, disabled, initial, onSend, onStop }: { busy: boolean; disabled: boolean; initial?: string; onSend: (text: string) => void; onStop: () => void }) {
+  const [text, setText] = useState(initial ?? "");
   const area = useRef<HTMLTextAreaElement>(null);
   const send = () => {
     const value = text.trim();
@@ -25,6 +26,11 @@ export function Composer({ busy, disabled, onSend, onStop }: { busy: boolean; di
           id="builder-input"
           ref={area}
           rows={2}
+          autoFocus={!!initial}
+          onFocus={(event) => {
+            // A handed-over message: the cursor goes after it.
+            if (initial) event.currentTarget.setSelectionRange(event.currentTarget.value.length, event.currentTarget.value.length);
+          }}
           value={text}
           disabled={disabled}
           onChange={(event) => setText(event.target.value)}

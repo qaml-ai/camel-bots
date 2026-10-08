@@ -1,0 +1,204 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/** The Discord-style UI's bot page (?ui=discord): its header, the notices with their fixes, and Activity. */
+
+const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder and your bots" });
+const hero = (page: Page, name: string) => page.getByRole("heading", { level: 2, name, exact: true });
+const notice = (page: Page, text: string | RegExp) => page.locator("main").getByText(text);
+/** A token the mock "Discord" knows: its first part is the app's id in base64, and "reset" makes Discord refuse it. */
+const token = (appId: string, secret = "mockSecretPartOfTheTokenDoNotU") => `${Buffer.from(appId).toString("base64").replace(/=+$/, "")}.GmOcK1.${secret}`;
+const PEBBLE = "1300000000000000077";
+
+test("the header: who it is, how it's doing, Build, and Publish changes once there are some", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast");
+  await expect(hero(page, "mochi")).toBeVisible();
+  const header = page.locator("main > div").first();
+  await expect(header).toContainText("Live in #dice-tower");
+  await expect(header).toContainText(/Last used/);
+  await expect(header).toContainText("Rolls dice for our D&D group");
+  await expect(header).not.toContainText("Up to date");
+  await expect(header).not.toContainText("Unpublished changes");
+  await expect(page.getByRole("button", { name: "Publish changes" })).toHaveCount(0);
+  // No Build | Dashboard tabs: the page is the dashboard.
+  await expect(page.getByRole("tab")).toHaveText(["Activity", "Versions", "Channels", "Settings"]);
+  await expect(page.getByText("Last 24 hours")).toBeVisible();
+  // 14 seeded, and the mock's live traffic may add some.
+  await expect(page.getByText(/^1\d uses$/)).toBeVisible();
+  await expect(page.getByText(/\d+ ms\b/)).toHaveCount(0);
+
+  // Build opens the builder (for now), where a change makes something to publish.
+  await page.getByRole("button", { name: "Build mochi in the chat" }).click();
+  await expect(page).toHaveURL(/\/bots\/bot_mochi\?tab=build$/);
+  await page.getByLabel("Message the builder").fill("Add a help command");
+  await page.getByLabel("Message the builder").press("Enter");
+  await expect(page.getByRole("button", { name: /Publish changes/ })).toBeVisible({ timeout: 15_000 });
+
+  await rail(page).getByRole("link", { name: /^mochi,/ }).click();
+  await expect(header).toContainText("Unpublished changes");
+  await page.getByRole("button", { name: "Publish changes" }).click();
+  await expect(page.getByText("mochi is updated in Discord")).toBeVisible();
+  await expect(header).not.toContainText("Unpublished changes");
+  await expect(page.getByRole("button", { name: "Publish changes" })).toHaveCount(0);
+});
+
+test("a draft that isn't in Discord yet offers Add to Discord", async ({ page }) => {
+  await page.goto("/bots/bot_penny?ui=discord&mock=seeded&fast");
+  await expect(hero(page, "penny")).toBeVisible();
+  await expect(page.locator("main > div").first()).toContainText("Draft");
+  await page.getByRole("button", { name: "Add to Discord" }).click();
+  await expect(page.getByRole("dialog", { name: "Add penny to Discord" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  // Never used yet: no uses, and nothing to filter.
+  await expect(page.getByText("Last 24 hours")).toHaveCount(0);
+  await expect(page.getByText("Nothing yet")).toBeVisible();
+  await expect(page.getByRole("button", { name: /problem/ })).toHaveCount(0);
+});
+
+test("a token Discord stopped accepting: paste a new one right in the notice", async ({ page }) => {
+  await page.goto("/bots/bot_pebble?ui=discord&mock=problems&fast");
+  await expect(notice(page, "Discord stopped accepting Pebble's token, so it isn't answering. It keeps its channels.")).toBeVisible();
+  await page.getByRole("button", { name: "Paste a new token" }).click();
+  const field = page.getByLabel("Bot token");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("type", "password");
+  await expect(field).toHaveAttribute("autocomplete", "off");
+  await expect(page.getByText("Goes straight to Camel, not into the chat. camel-builder never sees it.")).toBeVisible();
+
+  // Not a token: caught here, never sent, and the field is cleared.
+  await field.fill("my-client-secret");
+  await field.press("Enter");
+  await expect(page.getByText("That's not a bot token.")).toBeVisible();
+  await expect(field).toHaveValue("");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+
+  // Discord says no: checked as soon as it looks like a token, then cleared, ready for the next paste.
+  await field.fill(token(PEBBLE, "resetTheTokenAgainPleaseNow1"));
+  await expect(page.getByText("Discord didn't accept that token.")).toBeVisible();
+  await expect(field).toHaveValue("");
+  await expect(page.getByRole("link", { name: "Bot page" })).toHaveAttribute("href", `https://discord.com/developers/applications/${PEBBLE}/bot`);
+
+  // Another app's token says so, before anything is saved.
+  await field.fill(token("1300000000000000042"));
+  await expect(page.getByText(/That token is for .+, not Pebble\. Paste Pebble's token\./)).toBeVisible();
+
+  // Help, one click away.
+  await page.getByRole("button", { name: "How do I find my token?" }).click();
+  await expect(page.getByText("Click Copy, then paste it above.")).toBeVisible();
+
+  // Pasted: checked with Discord, saved, and the notice goes.
+  await field.fill(token(PEBBLE));
+  await field.dispatchEvent("paste");
+  await expect(page.getByText("New token saved. pebble is answering again.")).toBeVisible();
+  await expect(notice(page, /Discord stopped accepting/)).toHaveCount(0);
+  await expect(page.locator("main > div").first()).toContainText("Live in #general");
+  await expect(rail(page).getByRole("link", { name: /^pebble,/ })).toHaveAccessibleName("pebble, Live in #general");
+  expect(page.url()).not.toContain("mockSecret");
+});
+
+test("Cancel closes the token field", async ({ page }) => {
+  await page.goto("/bots/bot_pebble?ui=discord&mock=problems&fast");
+  await page.getByRole("button", { name: "Paste a new token" }).click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByLabel("Bot token")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Paste a new token" })).toBeVisible();
+});
+
+test("an app that's turned off: Switch app opens its Discord app settings", async ({ page }) => {
+  await page.goto("/bots/bot_juniper?ui=discord&mock=problems&fast");
+  await expect(notice(page, "Its Discord app is turned off, so juniper isn't answering. Switch to another app to keep it going.")).toBeVisible();
+  await page.getByRole("button", { name: "Switch app" }).click();
+  await expect(page.getByRole("dialog", { name: "juniper on Discord" })).toBeVisible();
+});
+
+test("an own app that isn't in the bot's server: Add to server on Discord, and the notice goes once it's there", async ({ page, context }) => {
+  await page.goto("/bots/bot_nimbus?ui=discord&mock=problems&fast");
+  await expect(notice(page, "Nimbus isn't in Dice Goblins yet, so it can't answer there.")).toBeVisible();
+  const add = page.getByRole("link", { name: "Add to server" });
+  await expect(add).toHaveAttribute("href", /app=1300000000000000088.*guildId=900000000000000002/);
+  await expect(add).toHaveAttribute("target", "_blank");
+  const popup = context.waitForEvent("page");
+  await add.click();
+  await expect(page.getByText("Waiting for Discord…")).toBeVisible();
+  const discord = await popup;
+  await discord.getByRole("button", { name: "Authorize" }).click();
+  await expect(notice(page, /isn't in Dice Goblins yet/)).toHaveCount(0, { timeout: 10_000 });
+});
+
+test("paused: Resume", async ({ page }) => {
+  await page.goto("/bots/bot_quizzy?ui=discord&mock=seeded&fast");
+  await expect(notice(page, "quizzy is paused. It ignores messages and commands until you resume it.")).toBeVisible();
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByText("quizzy is answering again")).toBeVisible();
+  await expect(notice(page, /is paused/)).toHaveCount(0);
+  await expect(page.locator("main > div").first()).toContainText("Live in #bot-playground");
+});
+
+test("one notice at a time: a token problem comes before a pause", async ({ page }) => {
+  await page.goto("/bots/bot_pebble?ui=discord&mock=problems&fast");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("switch").click();
+  await expect(page.getByText("pebble is paused", { exact: true })).toBeVisible();
+  await expect(notice(page, /Discord stopped accepting/)).toBeVisible();
+  await expect(notice(page, /ignores messages and commands until you resume it/)).toHaveCount(0);
+});
+
+test("Activity: plain rows, commands as people type them, problems with a filter, details and a fix", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast");
+  // The mock's live traffic may add rows while this runs; they all work.
+  const everything = page.getByRole("list", { name: "Everything it did" });
+  await expect(everything.getByRole("listitem").filter({ hasText: /^kit used \/mochi roll in #dice-tower/ }).first()).toBeVisible();
+  expect(await everything.getByRole("listitem").count()).toBeGreaterThanOrEqual(14);
+
+  const chip = page.getByRole("button", { name: "1 problem" });
+  await expect(chip).toHaveAttribute("aria-pressed", "false");
+  await chip.click();
+  const showing = page.getByRole("button", { name: "Showing 1 problem" });
+  await expect(showing).toHaveAttribute("aria-pressed", "true");
+  const problems = page.getByRole("list", { name: "Problems" }).getByRole("listitem");
+  await expect(problems).toHaveCount(1);
+  await expect(problems.first()).toContainText("Failed on /mochi roll for kit in #dice-tower");
+
+  const details = problems.first().getByRole("button", { name: "Details" });
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await details.click();
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await expect(problems.first()).toContainText("TypeError: Cannot read properties of undefined (reading 'length')");
+  await expect(problems.first().getByRole("list", { name: "Its logs" })).toContainText(/error\s+\/roll failed/i);
+
+  await showing.click();
+  await expect(chip).toHaveAttribute("aria-pressed", "false");
+  expect(await everything.getByRole("listitem").count()).toBeGreaterThanOrEqual(14);
+
+  // Ask camel-builder to fix: the builder opens with the request in its message box.
+  await page.getByRole("button", { name: "Ask camel-builder to fix" }).click();
+  await expect(page).toHaveURL(/\/bots\/bot_mochi\?tab=build$/);
+  await expect(page.getByLabel("Message the builder")).toHaveValue("@mochi the roll command is failing, can you fix it?");
+});
+
+test("Activity on a bot's own app shows its commands at the top level", async ({ page }) => {
+  await page.goto("/bots/bot_nimbus?ui=discord&mock=problems&fast");
+  const everything = page.getByRole("list", { name: "Everything it did" });
+  await expect(everything.getByRole("listitem").filter({ hasText: /^kit used \/ping in #tavern/ }).first()).toBeVisible();
+  await expect(everything).toContainText("Failed on /ping for kit in #tavern");
+  await expect(everything).not.toContainText("/nimbus");
+});
+
+test("Versions, Channels and Settings show the current panels", async ({ page }) => {
+  await page.goto("/bots/bot_quizzy?ui=discord&mock=seeded&fast");
+  await page.getByRole("tab", { name: "Versions" }).click();
+  await expect(page.getByText("Version 3")).toBeVisible();
+  await page.getByRole("tab", { name: "Channels" }).click();
+  await expect(page.getByRole("tabpanel")).toContainText("bot-playground");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await expect(page.getByRole("tabpanel").getByLabel("Name")).toHaveValue("quizzy");
+  // A single version: no Versions tab.
+  await page.goto("/bots/bot_penny?fast");
+  await expect(page.getByRole("tab")).toHaveText(["Activity", "Channels", "Settings"]);
+});
+
+test("without the switch, the bot page is as it was", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await expect(page.getByRole("button", { name: /Up to date/ })).toBeVisible();
+  await expect(page.getByLabel("Message the builder")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Build mochi in the chat" })).toHaveCount(0);
+});

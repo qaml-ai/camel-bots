@@ -59,7 +59,16 @@ describe("completeMention", () => {
     expect(completeMention("@quiz", typingMention("@quiz", 3, names)!, "quizzy")).toEqual({ text: "@quizzy ", caret: 8 });
     expect(completeMention("@Dicey Box ok", typingMention("@Dicey Box ok", 8, names)!, "Dicey Bot")).toEqual({ text: "@Dicey Bot ok", caret: 11 });
   });
-  it("leaves the caret on its line before a line break", () => {
-    expect(completeMention("@mo\nnext", typingMention("@mo\nnext", 3, names)!, "mochi")).toEqual({ text: "@mochi\nnext", caret: 6 });
+  it("adds a space before a line break, and leaves the caret after it, so the suggestions stay closed", () => {
+    const done = completeMention("@mo\nnext", typingMention("@mo\nnext", 3, names)!, "mochi");
+    expect(done).toEqual({ text: "@mochi \nnext", caret: 7 });
+    expect(typingMention(done.text, done.caret, names)).toBeNull();
+    expect(completeMention("@mo\r\nnext", typingMention("@mo\r\nnext", 3, names)!, "mochi")).toEqual({ text: "@mochi \r\nnext", caret: 7 });
+  });
+  it("never leaves the caret where the suggestions would open again", () => {
+    for (const text of ["@mo", "@mo ", "@mo\tx", "@mo\n", "@mochi, hi", "@mo!"]) {
+      const done = completeMention(text, typingMention(text, 3, names)!, "mochi");
+      expect(typingMention(done.text, done.caret, names)).toBeNull();
+    }
   });
 });

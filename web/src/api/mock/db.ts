@@ -152,33 +152,65 @@ const PEBBLE_PICTURE = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#3b82a0"/><ellipse cx="32" cy="38" rx="20" ry="14" fill="#d9dde3"/><ellipse cx="25" cy="33" rx="7" ry="3.5" fill="#fff" opacity=".7"/></svg>',
 )}`;
 
-/** pebble, on its own Discord app, whose token Discord stopped accepting. */
-function seedPebble(now: number): { bot: MockBot; app: MockApp } {
-  const id = "1300000000000000077";
-  const app: DiscordApp = {
-    id, botUserId: id, name: "Pebble", avatarUrl: PEBBLE_PICTURE, bannerUrl: null, description: "", activity: null,
-    status: "needs_token", statusDetail: "Discord stopped accepting its token. It may have been reset.", botId: "bot_pebble", messageContent: false,
-    interactionsUrl: `${window.location.origin}/interactions/${id}`,
-    installUrl: `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
-    portalUrl: `https://discord.com/developers/applications/${id}/bot`, createdAt: now - 26 * 60 * MIN, updatedAt: now - 60 * MIN,
+/** A live bot on its own Discord app, in one channel. Its app is in no server yet (see `installs` in apps.ts). */
+function seedOwnApp(
+  now: number,
+  bot: { id: string; name: string; emoji: string; description: string; kind: Kind },
+  app: { id: string; name: string; picture: string | null; status: DiscordApp["status"]; statusDetail?: string },
+  binding: { guild: Guild; channelId: string; channelName: string },
+): { bot: MockBot; app: MockApp } {
+  const discordApp: DiscordApp = {
+    id: app.id, botUserId: app.id, name: app.name, avatarUrl: app.picture, bannerUrl: null, description: "", activity: null,
+    status: app.status, statusDetail: app.statusDetail ?? null, botId: bot.id, messageContent: false,
+    interactionsUrl: `${window.location.origin}/interactions/${app.id}`,
+    installUrl: `https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
+    portalUrl: `https://discord.com/developers/applications/${app.id}/bot`, createdAt: now - 26 * 60 * MIN, updatedAt: now - 60 * MIN,
   };
-  const bot = seedBot("bot_pebble", "pebble", "🪨", "Runs quick polls for our study group.", "poll", 1, now, {
+  const entry = seedBot(bot.id, bot.name, bot.emoji, bot.description, bot.kind, 1, now, {
     status: "live", releasedVersion: 1,
-    bindings: [{ guildId: GUILDS[2].id, guildName: GUILDS[2].name, channelId: "930000000000000001", channelName: "general" }],
-    app: { id, name: app.name, avatarUrl: app.avatarUrl, status: app.status },
+    bindings: [{ guildId: binding.guild.id, guildName: binding.guild.name, channelId: binding.channelId, channelName: binding.channelName }],
+    app: { id: app.id, name: app.name, avatarUrl: app.picture, status: app.status },
   });
-  return { bot, app: { app, token: `${btoa(id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] } };
+  entry.events = entry.events.map((event) => ({ ...event, channelName: binding.channelName }));
+  return { bot: entry, app: { app: discordApp, token: `${btoa(app.id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] } };
 }
 
-/** `?mock=seeded`: mochi (live), quizzy (paused) and penny (a draft); `?mock=needs-token` adds pebble (above). */
+/** pebble, on its own Discord app, whose token Discord stopped accepting. */
+const seedPebble = (now: number) =>
+  seedOwnApp(
+    now,
+    { id: "bot_pebble", name: "pebble", emoji: "🪨", description: "Runs quick polls for our study group.", kind: "poll" },
+    { id: "1300000000000000077", name: "Pebble", picture: PEBBLE_PICTURE, status: "needs_token", statusDetail: "Discord stopped accepting its token. It may have been reset." },
+    { guild: GUILDS[2], channelId: "930000000000000001", channelName: "general" },
+  );
+
+/**
+ * `?mock=seeded`: mochi (live, with a failed event), quizzy (paused) and penny (a draft). `?mock=needs-token` adds
+ * pebble (above). `?mock=problems` adds pebble, nimbus, whose own app isn't in its server yet, and juniper, whose own
+ * app is turned off.
+ */
 export function seedState(scenario: string | null): MockState {
   const now = Date.now();
   if (scenario === "empty" || scenario === "new") return { signedIn: scenario === "empty", bots: [], installed: [], seq: 1, apps: [] };
   const state = seeded(now);
-  if (scenario === "needs-token") {
-    const pebble = seedPebble(now);
-    state.bots.push(pebble.bot);
-    state.apps.push(pebble.app);
+  const add = ({ bot, app }: { bot: MockBot; app: MockApp }) => {
+    state.bots.push(bot);
+    state.apps.push(app);
+  };
+  if (scenario === "needs-token" || scenario === "problems") add(seedPebble(now));
+  if (scenario === "problems") {
+    add(seedOwnApp(
+      now,
+      { id: "bot_nimbus", name: "nimbus", emoji: "☁️", description: "Says hello and answers pings in the tavern.", kind: "general" },
+      { id: "1300000000000000088", name: "Nimbus", picture: null, status: "ready" },
+      { guild: GUILDS[1], channelId: "920000000000000001", channelName: "tavern" },
+    ));
+    add(seedOwnApp(
+      now,
+      { id: "bot_juniper", name: "juniper", emoji: "🌿", description: "Welcomes people to Cozy Corner.", kind: "welcome" },
+      { id: "1300000000000000099", name: "Juniper", picture: null, status: "disabled", statusDetail: "Discord turned this application off." },
+      { guild: GUILDS[0], channelId: "910000000000000003", channelName: "memes" },
+    ));
   }
   return state;
 }
