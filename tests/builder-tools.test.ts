@@ -224,7 +224,7 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   try { partly = await tool("switch_app", { bot: "dicey-bot", app: diceyApp.id }); }
   finally { trouble.refuseCommands = false; }
   assert.deepEqual([partly.error, partly.value.app?.id], [false, diceyApp.id]);
-  assert.match(partly.value.incomplete, /The bot moved, but its Discord app didn't take its commands. Move it there again to retry/);
+  assert.equal(partly.value.incomplete, "The bot moved, but its Discord app didn't take its commands. Discord said: Invalid Form Body. Move it there again to retry.");
   assert.equal((await tool("switch_app", { bot: "dicey-bot", app: diceyApp.id })).value.incomplete, undefined);
   assert.equal((await tool("switch_app", { bot: "dicey-bot", app: null })).value.app, null);
   assert.match((await tool("switch_app", { bot: "dicey-bot", app: "not-an-id" })).value, /^Error: app: a Discord id/);
