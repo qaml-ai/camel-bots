@@ -56,7 +56,7 @@
 
   let kvTable = false;
   const kvReady = async () => {
-    if (!kvTable) await sql.exec("create table if not exists kv (key text primary key, value text not null)");
+    if (!kvTable) await sql.exec("create table if not exists kv (key text primary key not null, value text not null)");
     kvTable = true;
   };
   const key = value => {
