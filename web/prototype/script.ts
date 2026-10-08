@@ -1028,8 +1028,8 @@ export function renameBot(st: State, botId: string, name: string) {
 /* ---------- own Discord bots and the private token card ---------- */
 
 export const fakeAppId = () =>
-  "14" +
-  Array.from({ length: 17 }, () => Math.floor(Math.random() * 10)).join("");
+  "9000000000000" +
+  Array.from({ length: 5 }, () => Math.floor(Math.random() * 10)).join("");
 const FAKE_NAMES = ["Sparky", "Nimbus", "Pixel", "Comet"];
 
 export function applyLook(
