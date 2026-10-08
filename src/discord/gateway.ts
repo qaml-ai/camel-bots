@@ -16,6 +16,7 @@ import type { BotDirectory } from "./directory.ts";
 import { routeMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
 import type { DiscordRest } from "./rest.ts";
+import type { GatewaySession, GatewaySessionStore } from "./gateway-state.ts";
 
 export const GatewayOp = { DISPATCH: 0, HEARTBEAT: 1, IDENTIFY: 2, PRESENCE_UPDATE: 3, RESUME: 6, RECONNECT: 7, INVALID_SESSION: 9, HELLO: 10, HEARTBEAT_ACK: 11 } as const;
 
@@ -71,9 +72,11 @@ export interface ShardOptions {
   reconnectBaseMs?: number;
   /**
    * How long a connection may go without HELLO after connecting, or without READY/RESUMED after identifying or
-   * resuming, before it is dropped and retried (default 30 s).
+   * resuming, before it is dropped and retried (default 10 s).
    */
   handshakeTimeoutMs?: number;
+  /** A session handed off by another process (gateway-state.ts): the first connection resumes it. */
+  resume?: GatewaySession | null;
   /** Sent with IDENTIFY; Discord's default (online, no activity) without it. */
   presence?: Presence;
 }
@@ -84,6 +87,7 @@ export interface ShardOptions {
  */
 export class Shard extends EventEmitter {
   readonly id: number;
+  readonly total: number;
   readonly #options: ShardOptions;
   #ws: WebSocket | null = null;
   #seq: number | null = null;
@@ -99,8 +103,14 @@ export class Shard extends EventEmitter {
   constructor(options: ShardOptions) {
     super();
     this.id = options.id;
+    this.total = options.total;
     this.#options = options;
     this.#presence = options.presence;
+    if (options.resume) {
+      this.#sessionId = options.resume.sessionId;
+      this.#seq = options.resume.seq;
+      this.#resumeUrl = options.resume.resumeUrl;
+    }
   }
 
   /** Change what the bot shows: now when connected, and on every later IDENTIFY. */
@@ -142,6 +152,24 @@ export class Shard extends EventEmitter {
     ws.addEventListener("error", () => {
       // A close event follows.
     });
+  }
+
+  /**
+   * Close for good but keep the session resumable (a 4000 close, not 1000), and return it for another process to resume:
+   * Discord replays what it sends in between. Payloads after this are ignored, so `seq` is the last one handled.
+   * Null when there is no session yet.
+   */
+  handoff(): GatewaySession | null {
+    const session = this.#canResume() && this.#resumeUrl ? { sessionId: this.#sessionId!, seq: this.#seq!, resumeUrl: this.#resumeUrl } : null;
+    this.#stopped = true;
+    this.#stopHeartbeat();
+    this.#clearHandshake();
+    const ws = this.#ws;
+    this.#ws = null;
+    try {
+      ws?.close(RECONNECT_CLOSE);
+    } catch {}
+    return session;
   }
 
   /** Close for good (ends the session). */
@@ -260,7 +288,7 @@ export class Shard extends EventEmitter {
       if (this.#ws !== ws || this.#stopped) return;
       this.emit("stalled");
       this.#reconnect(this.#canResume());
-    }, this.#options.handshakeTimeoutMs ?? 30_000);
+    }, this.#options.handshakeTimeoutMs ?? 10_000);
   }
 
   #clearHandshake(): void {
@@ -335,6 +363,12 @@ export interface GatewayOptions {
   reconnectBaseMs?: number;
   handshakeTimeoutMs?: number;
   presence?: Presence;
+  /** Where shards hand their sessions off on drain and take them on start (both need `sessionKey`). */
+  sessions?: GatewaySessionStore;
+  /** Names this connection's sessions in `sessions` ("shared" for the camel app). */
+  sessionKey?: string;
+  /** A handed-off session older than this is not resumed (default 2 minutes); the shard identifies. */
+  sessionMaxAgeMs?: number;
 }
 
 /** All of this process's shards. Re-emits shard events with the shard id appended. */
@@ -357,7 +391,10 @@ export class Gateway extends EventEmitter {
     const identify = new IdentifyQueue(info.session_start_limit.max_concurrency || 1, this.#options.identifyIntervalMs ?? 5000);
     for (const id of ids) {
       if (id < 0 || id >= total) throw new Error(`shard ${id} is outside 0..${total - 1}`);
-      const shard = new Shard({ id, total, token: this.#options.token, intents: this.#options.intents, url: info.url, identify, reconnectBaseMs: this.#options.reconnectBaseMs, handshakeTimeoutMs: this.#options.handshakeTimeoutMs, ...(this.#options.presence ? { presence: this.#options.presence } : {}) });
+      const { sessions, sessionKey } = this.#options;
+      const resume = sessions && sessionKey ? await sessions.take(sessionKey, id, total, this.#options.sessionMaxAgeMs ?? 120_000) : null;
+      if (resume) this.emit("resuming", id);
+      const shard = new Shard({ resume, id, total, token: this.#options.token, intents: this.#options.intents, url: info.url, identify, reconnectBaseMs: this.#options.reconnectBaseMs, handshakeTimeoutMs: this.#options.handshakeTimeoutMs, ...(this.#options.presence ? { presence: this.#options.presence } : {}) });
       for (const event of ["dispatch", "ready", "resumed", "reconnecting", "fatal", "closed", "stalled"]) {
         shard.on(event, (...args: unknown[]) => this.emit(event, ...args, id));
       }
@@ -368,6 +405,15 @@ export class Gateway extends EventEmitter {
 
   stop(): void {
     for (const shard of this.shards) shard.stop();
+  }
+
+  /** Close every shard resumably and save its session for the next process to start it (see Shard.handoff). */
+  async handoff(): Promise<void> {
+    const { sessions, sessionKey } = this.#options;
+    await Promise.all(this.shards.map(async (shard) => {
+      const session = shard.handoff();
+      if (session && sessions && sessionKey) await sessions.save(sessionKey, shard.id, shard.total, session);
+    }));
   }
 
   setPresence(presence: Presence): void {
@@ -389,9 +435,17 @@ export function gatewayHandler(options: {
   dispatch: (event: MessageEvent) => void | Promise<void>;
   /** Thread parents, fed from these dispatches; share it with the hosts so they see threads as bound too. */
   threads?: ThreadMap;
+  /**
+   * The app's bot user id when no READY gave it: a session resumed from another process gets RESUMED instead
+   * (GET /users/@me).
+   */
+  self?: () => Promise<Snowflake>;
+  /** Claims `MESSAGE_CREATE:<message id>` before its bots run; a message already claimed is skipped (gateway-state.ts). */
+  claim?: (key: string) => Promise<boolean>;
   onError?: (error: unknown) => void;
 }) {
   let appUserId: Snowflake | null = null;
+  let looking: Promise<Snowflake> | null = null;
   const onError = options.onError ?? ((error) => console.error("discord gateway:", error));
   return (type: string, data: unknown): Promise<void> => {
     options.threads?.observe(type, data);
@@ -401,8 +455,15 @@ export function gatewayHandler(options: {
           appUserId = (data as { user: { id: Snowflake } }).user.id;
           return;
         case "MESSAGE_CREATE": {
+          if (!appUserId && options.self) {
+            looking ??= options.self().finally(() => (looking = null));
+            appUserId = await looking;
+          }
           if (!appUserId) return;
-          for (const event of await routeMessage(options.directory, appUserId, data as RawMessage, options.threads)) {
+          const events = await routeMessage(options.directory, appUserId, data as RawMessage, options.threads);
+          // Only messages some bot takes are claimed, so other traffic costs no write.
+          if (!events.length || (options.claim && !(await options.claim(`MESSAGE_CREATE:${(data as RawMessage).id}`)))) return;
+          for (const event of events) {
             await Promise.resolve(options.dispatch(event)).catch(onError);
           }
           return;

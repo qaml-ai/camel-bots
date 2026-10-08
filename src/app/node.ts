@@ -5,7 +5,7 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { BotEvent } from "../types.ts";
 import {
-  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, SendLimiter, ThreadMap, bindBot, botCommand, createAppInteractionHandler,
+  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ThreadMap, bindBot, botCommand, createAppInteractionHandler,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type TokenVault,
 } from "../discord/index.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
@@ -219,11 +219,25 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const url = config.internalUrl ?? `http://${reachable}:${port}`;
   await db.query("insert into app_nodes (node, url) values ($1, $2) on conflict (node) do update set url = excluded.url, updated_at = now()", [config.node, url]);
 
+  // Sessions handed off between nodes on drain, and claims that run each gateway message once (gateway-state.ts).
+  const gatewayState = new PgGatewayState(db);
+  // Gateway dispatches still being handled: a drain waits for them, so the session it hands off is past all of them.
+  const handling = new Set<Promise<void>>();
   let gateway: Gateway | undefined;
   if (config.discord.gateway !== false) {
     const shards = config.discord.gateway ?? {};
-    gateway = new Gateway({ token: config.discord.token, intents: EDGE_INTENTS, rest, ...shards });
-    gateway.on("dispatch", gatewayHandler({ directory, dispatch, threads }));
+    gateway = new Gateway({ token: config.discord.token, intents: EDGE_INTENTS, rest, sessions: gatewayState, sessionKey: "shared", ...shards });
+    const handle = gatewayHandler({
+      directory, dispatch, threads,
+      self: () => rest.get<{ id: string }>("/users/@me").then(user => user.id),
+      claim: key => gatewayState.claim(`shared:${key}`),
+    });
+    gateway.on("dispatch", (type: string, data: unknown) => {
+      const done = handle(type, data);
+      handling.add(done);
+      void done.finally(() => handling.delete(done));
+    });
+    gateway.on("resuming", (shard: number) => console.log(JSON.stringify({ type: "gateway_resuming", shard })));
     gateway.on("fatal", (code: number) => console.error(JSON.stringify({ type: "gateway_fatal", code })));
     // One line per connection change (rare), so whether the shared app's gateway is connected is visible in the logs.
     gateway.on("ready", (_data: unknown, shard: number) => console.log(JSON.stringify({ type: "gateway_ready", shard })));
@@ -236,7 +250,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let appGateways: AppGateways | undefined;
   const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
   if (apps && (runAppGateways ?? (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0)))) {
-    appGateways = new AppGateways({ apps, directory, dispatch, threads, ...appGatewayOptions });
+    appGateways = new AppGateways({ apps, directory, dispatch, threads, claim: key => gatewayState.claim(key), ...appGatewayOptions });
     appGateways.start();
   }
   const scheduler = new Scheduler(schedules, event => dispatch(event), config.schedulerTickMs);
@@ -245,6 +259,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const prune = setInterval(() => {
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
       .catch(error => console.error(JSON.stringify({ type: "prune_sent_failed", error: (error as Error).message })));
+    void gatewayState.prune(24 * 3600_000)
+      .catch(error => console.error(JSON.stringify({ type: "prune_gateway_events_failed", error: (error as Error).message })));
   }, 3600_000);
   prune.unref();
 
@@ -254,13 +270,15 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     accepting = false;
     clearInterval(prune);
     scheduler.stop();
-    gateway?.stop();
     appGateways?.stop();
   };
   return {
     node: config.node, url, db, directory, dispatcher, versions, scheduler, release,
     async drain() {
       stopTaking();
+      // Resumable, so the next node to start the shared app's shards resumes them and misses nothing.
+      await gateway?.handoff().catch(error => console.error(JSON.stringify({ type: "gateway_handoff_failed", error: (error as Error).message })));
+      await Promise.allSettled([...handling]);
       await Promise.allSettled([...dispatcher.running]);
       await closeServer();
       // Snapshots first, so the next owner of each bot replays little.
@@ -271,6 +289,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     },
     async crash() {
       stopTaking();
+      gateway?.stop();
       ownership.stop();
       await closeServer();
       if (!config.pool) (pool as V8Exec).close();

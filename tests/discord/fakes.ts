@@ -75,6 +75,8 @@ export interface GatewayConnection {
   received: any[];
   /** Send a payload to the client. */
   send(payload: unknown): void;
+  /** The close code once the client closed it. */
+  closeCode?: number;
 }
 
 /**
@@ -83,7 +85,7 @@ export interface GatewayConnection {
  */
 export class FakeGateway {
   readonly connections: GatewayConnection[] = [];
-  readonly sessions = new Map<string, { shard: [number, number]; seq: number }>();
+  readonly sessions = new Map<string, { shard: [number, number]; seq: number; log: Array<{ s: number; t: string; d: unknown }> }>();
   heartbeatInterval = 50;
   ackHeartbeats = true;
   /** Off: connections get no HELLO (a handshake that never completes). */
@@ -106,6 +108,10 @@ export class FakeGateway {
     this.#wss.on("connection", (ws, req) => {
       const conn: GatewayConnection = { ws, path: req.url ?? "/", received: [], send: (p) => ws.send(JSON.stringify(p)) };
       this.connections.push(conn);
+      ws.on("close", (code) => {
+        conn.closeCode = code;
+        this.#wake();
+      });
       let session: string | null = null;
       ws.on("message", (raw) => {
         const payload = JSON.parse(raw.toString());
@@ -113,7 +119,7 @@ export class FakeGateway {
         if (payload.op === 1 && this.ackHeartbeats) conn.send({ op: 11 });
         if (payload.op === 2 && this.answerIdentify) {
           session = `session-${this.#nextSession++}`;
-          this.sessions.set(session, { shard: payload.d.shard, seq: 0 });
+          this.sessions.set(session, { shard: payload.d.shard, seq: 0, log: [] });
           this.#live.set(session, conn);
           this.dispatch(conn, session, "READY", { session_id: session, resume_gateway_url: `${this.url}/resume`, user: { id: "999000000000000001", username: "camel", bot: true }, guilds: [] });
         }
@@ -122,6 +128,8 @@ export class FakeGateway {
           if (!known) return conn.send({ op: 9, d: false });
           session = payload.d.session_id;
           this.#live.set(session!, conn);
+          // As Discord: everything after the sequence the client last saw, again, then anything held for it.
+          for (const m of known.log.filter((m) => m.s > (payload.d.seq ?? 0))) conn.send({ op: 0, t: m.t, s: m.s, d: m.d });
           for (const m of this.missed.splice(0)) this.dispatch(conn, session!, m.t, m.d);
           this.dispatch(conn, session!, "RESUMED", null);
         }
@@ -143,6 +151,21 @@ export class FakeGateway {
     else this.missed.push({ t, d });
   }
 
+  /**
+   * Send a dispatch to every session, as Discord sends a shard's events to each session open for it: live ones get it
+   * now, ones between connections when they resume.
+   */
+  broadcast(t: string, d: unknown): void {
+    for (const session of this.sessions.keys()) {
+      const conn = this.#live.get(session);
+      if (conn && conn.ws.readyState === conn.ws.OPEN && conn.closeCode === undefined) this.dispatch(conn, session, t, d);
+      else {
+        const s = this.sessions.get(session)!;
+        s.log.push({ s: ++s.seq, t, d });
+      }
+    }
+  }
+
   /** The session a connection identified or last resumed on. */
   sessionOf(conn: GatewayConnection): string | undefined {
     return [...this.#live].find(([, live]) => live === conn)?.[0];
@@ -151,6 +174,7 @@ export class FakeGateway {
   dispatch(conn: GatewayConnection, session: string, t: string, d: unknown): void {
     const s = this.sessions.get(session)!;
     s.seq++;
+    s.log.push({ s: s.seq, t, d });
     conn.send({ op: 0, t, s: s.seq, d });
   }
 
