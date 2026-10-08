@@ -322,7 +322,7 @@ export class Builder {
     let response: Response;
     try {
       response = await (this.config.camelRun.fetch ?? fetch)(new URL(path, this.config.camelRun.url), {
-        method, signal: AbortSignal.timeout(LOCKED_CALL_MS),
+        method, signal: AbortSignal.timeout(LOCKED_CALL_MS), redirect: "manual",
         headers: { authorization: `Bearer ${this.config.camelRun.apiKey}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       });
@@ -330,7 +330,8 @@ export class Builder {
       throw new Error(`camelRun didn't answer (${(error as Error).name === "TimeoutError" ? `in ${LOCKED_CALL_MS / 1000} s` : (error as Error).message}); try again`);
     }
     const value = await response.json().catch(() => null) as { error?: unknown } | null;
-    if (!response.ok) throw new Error(`camelRun refused to change the agent's files (${response.status}${typeof value?.error === "string" ? `: ${value.error}` : ""})`);
+    // A redirect is never followed (the API key goes nowhere else), and is no answer.
+    if (!response.ok) throw new Error(`camelRun refused to ${method === "GET" ? "read" : "change"} the agent's files (${response.status}${typeof value?.error === "string" ? `: ${value.error}` : ""})`);
     return value;
   }
 
@@ -481,6 +482,8 @@ export class Builder {
           const volume = await this.drafts.volume(found.id);
           // Under the owner's lock: calls of one step run at once, and the last to mount must be the bot recorded.
           await this.forOwner(owner, async sql => {
+            // Its turn came after camelRun gave up on the call: nothing is changed for it.
+            if (context.signal.aborted) throw new Error("The call was cancelled before the bot was opened");
             await mountDraft(this.lockedMounts, agent, volume);
             await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, found.id]);
           });

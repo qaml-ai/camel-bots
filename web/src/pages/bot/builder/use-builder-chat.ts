@@ -48,8 +48,8 @@ export function useBuilderChat(bot: Bot) {
   useEffect(() => {
     if (!chat || kicked.current === chat || !snapshot.loaded || !snapshot.connected || snapshot.status === "connecting" || snapshot.status === "error") return;
     kicked.current = chat;
-    void kickoff(chat, bot.id, sessionStore());
-  }, [chat, snapshot.loaded, snapshot.connected, snapshot.status, bot.id]);
+    void kickoff(chat, { id: bot.id, name: bot.name }, sessionStore());
+  }, [chat, snapshot.loaded, snapshot.connected, snapshot.status, bot.id, bot.name]);
 
   // Refetch the draft when a write finishes or a turn ends.
   const seen = useRef(new Set<string>());
