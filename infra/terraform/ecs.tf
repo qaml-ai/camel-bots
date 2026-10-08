@@ -228,7 +228,8 @@ resource "aws_ecs_service" "app" {
   deployment_minimum_healthy_percent = each.key == "gateway" ? 0 : 100
   deployment_maximum_percent         = each.key == "gateway" ? 100 : 200
   health_check_grace_period_seconds  = 60
-  availability_zone_rebalancing      = "ENABLED"
+  # ECS refuses AZ rebalancing with maximumPercent <= 100, which the gateway needs (never two tasks at once).
+  availability_zone_rebalancing = each.key == "gateway" ? "DISABLED" : "ENABLED"
 
   deployment_circuit_breaker {
     enable   = true
