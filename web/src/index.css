@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* The design prototype in web/prototype isn't part of the app: keep its class names out of the CSS. */
+@source not "../prototype";
 
 @custom-variant dark (&:is(.dark *));
 
