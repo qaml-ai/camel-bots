@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import type { BotManifest } from "../src/types.ts";
 import { CommandRegistrar, ManifestError, botCommand, manifestProblems } from "../src/discord/commands.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
+import { bindBot, releaseBot, removeBot, saveBotProfile, unbindBot } from "../src/discord/admin.ts";
+import { BotManifestSchema } from "../src/runtime/bundle.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest } from "./discord/fakes.ts";
 
@@ -145,4 +147,63 @@ test("a bot without a release or commands has no command", async () => {
   const registrar = new CommandRegistrar({ rest: new DiscordRest({ token: "t", baseUrl: fake.url }), applicationId: APP, directory: d });
   const result = await registrar.syncGuild(GUILD);
   assert.deepEqual([result.created, result.errors], [[], []]);
+});
+
+test("manifest modals and ephemeral flags are checked against Discord's limits", () => {
+  const withModal = (modal: unknown, extra: object = {}) => manifestProblems({ commands: [{ name: "c", description: "d", modal: modal as never, ...extra }] }).join("; ");
+  assert.equal(withModal({ title: "Form", fields: [{ id: "a", label: "A" }] }), "");
+  assert.equal(withModal({ title: "Form", fields: [{ id: "a", label: "A", style: "paragraph", required: false, placeholder: "p", min: 0, max: 4000 }] }), "");
+  assert.match(withModal({ title: "x".repeat(46), fields: [{ id: "a", label: "A" }] }), /title must be 1-45/);
+  assert.match(withModal({ title: "F", fields: [] }), /1-5 fields/);
+  assert.match(withModal({ title: "F", fields: Array.from({ length: 6 }, (_, i) => ({ id: `f${i}`, label: "L" })) }), /1-5 fields/);
+  assert.match(withModal({ title: "F", fields: [{ id: "a", label: "A" }, { id: "a", label: "B" }] }), /used twice/);
+  assert.match(withModal({ title: "F", fields: [{ id: "a b", label: "A" }] }), /the id must be/);
+  assert.match(withModal({ title: "F", fields: [{ id: "a", label: "x".repeat(46) }] }), /label must be 1-45/);
+  assert.match(withModal({ title: "F", fields: [{ id: "a", label: "A", style: "long" }] }), /short or paragraph/);
+  assert.match(withModal({ title: "F", fields: [{ id: "a", label: "A", min: 10, max: 5 }] }), /max must be/);
+  assert.match(withModal({ title: "F", fields: [{ id: "a", label: "A", max: 4001 }] }), /max must be/);
+  assert.match(withModal({ title: "F", fields: [{ id: "a", label: "A" }] }, { options: [{ name: "o", description: "d", type: "string" }] }), /a command with a modal has no options/);
+  assert.match(manifestProblems({ commands: [{ name: "c", description: "d", ephemeral: "yes" as never }] }).join(), /ephemeral must be a boolean/);
+  assert.deepEqual(manifestProblems({ commands: [{ name: "würfeln", description: "d" }] }), [], "lowercase letters of any script, as Discord and the runtime allow");
+});
+
+test("the runtime's manifest schema takes the same ephemeral and modal shapes", () => {
+  const ok = { commands: [{ name: "feedback", description: "d", ephemeral: true, modal: { title: "F", fields: [{ id: "text", label: "Text", style: "paragraph" as const }] } }] };
+  assert.equal(BotManifestSchema.safeParse(ok).success, true);
+  assert.equal(BotManifestSchema.safeParse({ commands: [{ ...ok.commands[0], options: [{ name: "o", description: "d", type: "string" }] }] }).success, false);
+  assert.equal(BotManifestSchema.safeParse({ commands: [{ ...ok.commands[0], modal: { title: "F", fields: [] } }] }).success, false);
+  assert.equal(BotManifestSchema.safeParse({ commands: [{ ...ok.commands[0], modal: { title: "F", fields: [{ id: "a", label: "A", extra: 1 }] } }] }).success, false);
+});
+
+test("admin: bind, release, rename, rollback, unbind and remove keep Discord's commands in step", async () => {
+  const directory = new MemoryBotDirectory();
+  const admin = { directory, registrar: new CommandRegistrar({ rest: new DiscordRest({ token: "t", baseUrl: fake.url }), applicationId: APP, directory }) };
+  const names = () => [...registered.values()].map((c) => c.name).sort();
+
+  await saveBotProfile(admin, { id: "mochi1", name: "mochi" });
+  assert.deepEqual((await bindBot(admin, "mochi1", GUILD, [])).created, [], "no release, no command");
+  await releaseBot(admin, "mochi1", roll);
+  assert.deepEqual(names(), ["mochi"]);
+
+  await saveBotProfile(admin, { id: "mochi1", name: "mochiko" });
+  assert.deepEqual(names(), ["mochiko"], "a rename renames the command");
+
+  await releaseBot(admin, "mochi1", { commands: [{ name: "count", description: "Count" }] });
+  const command = [...registered.values()][0];
+  assert.deepEqual(command.options.map((o: { name: string }) => o.name), ["count"]);
+
+  // A manifest Discord can't take is refused before it is saved.
+  const huge: BotManifest = { commands: Array.from({ length: 25 }, (_, i) => ({ name: `c${i}`, description: "d".repeat(100), options: Array.from({ length: 3 }, (_, j) => ({ name: `o${j}`, description: "x".repeat(100), type: "string" as const })) })) };
+  await assert.rejects(releaseBot(admin, "mochi1", huge), ManifestError);
+  assert.deepEqual((await directory.manifest("mochi1"))!.commands!.map((c) => c.name), ["count"]);
+
+  await releaseBot(admin, "mochi1", null);
+  assert.deepEqual(names(), [], "rolled back to no release");
+  await releaseBot(admin, "mochi1", roll);
+  assert.deepEqual((await unbindBot(admin, "mochi1", GUILD)).deleted, ["mochiko"]);
+  await bindBot(admin, "mochi1", GUILD, []);
+  assert.deepEqual(names(), ["mochiko"]);
+  assert.deepEqual((await removeBot(admin, "mochi1")).map((r) => r.deleted), [["mochiko"]]);
+  assert.deepEqual(names(), []);
+  await assert.rejects(releaseBot(admin, "mochi1", roll), /unknown bot/);
 });

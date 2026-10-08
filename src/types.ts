@@ -26,17 +26,18 @@ export interface CommandEvent extends EventBase {
   name: string;
   options: Record<string, string | number | boolean>;
   /** The interaction this answers (the edge acknowledges it; `ctx.reply` completes it). */
-  interaction: { id: Snowflake; token: string };
+  /** `ephemeral`: the edge deferred privately (the command is `ephemeral` in the manifest), so replies are private. */
+  interaction: { id: Snowflake; token: string; ephemeral?: boolean };
 }
 
 export interface InteractionEvent extends EventBase {
   kind: "interaction";
-  /** The bot's own id, without the namespace the host adds. */
+  /** The bot's own id, without the namespace the host adds; for a manifest modal's submit, its command's name. */
   customId: string;
   values?: string[];
   /** A modal's fields. */
   fields?: Record<string, string>;
-  interaction: { id: Snowflake; token: string };
+  interaction: { id: Snowflake; token: string; ephemeral?: boolean };
   message?: { id: Snowflake };
 }
 
@@ -103,9 +104,25 @@ export interface BotHost {
 
 /** A bot version's manifest: what the edge registers and the scheduler runs. */
 export interface BotManifest {
-  commands?: Array<{ name: string; description: string; options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel"; required?: boolean; choices?: Array<{ name: string; value: string | number }> }> }>;
+  commands?: Array<{
+    name: string;
+    description: string;
+    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel"; required?: boolean; choices?: Array<{ name: string; value: string | number }> }>;
+    /** Answer privately: only the user who ran the command sees the replies. */
+    ephemeral?: boolean;
+    /**
+     * Open this form instead of running the bot (a command with a modal has no options). Its submit is an
+     * `InteractionEvent` with `customId` the command's name and `fields` by field id.
+     */
+    modal?: BotModal;
+  }>;
   /** Declarative schedules, each running the `schedule` handler with its name: a cron string or an interval in ms. `ctx.schedule` sets dynamic ones. */
   schedules?: Array<{ name: string; every: string | number }>;
+}
+
+export interface BotModal {
+  title: string;
+  fields: Array<{ id: string; label: string; style?: "short" | "paragraph"; required?: boolean; placeholder?: string; min?: number; max?: number }>;
 }
 
 /** An immutable bot version. */

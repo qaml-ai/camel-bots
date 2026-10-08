@@ -37,11 +37,15 @@ export const ResponseType = {
   CHANNEL_MESSAGE_WITH_SOURCE: 4,
   DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE: 5,
   DEFERRED_UPDATE_MESSAGE: 6,
+  MODAL: 9,
 } as const;
 
 export const OptionType = { SUB_COMMAND: 1, SUB_COMMAND_GROUP: 2, STRING: 3, INTEGER: 4, BOOLEAN: 5, USER: 6, CHANNEL: 7, ROLE: 8, MENTIONABLE: 9, NUMBER: 10, ATTACHMENT: 11 } as const;
 
 export const ComponentType = { ACTION_ROW: 1, BUTTON: 2, STRING_SELECT: 3, TEXT_INPUT: 4, LABEL: 18 } as const;
+
+/** Channel types that are threads (their messages carry the thread's id, not the channel's). */
+export const THREAD_TYPES = new Set([10, 11, 12]);
 
 export const ButtonStyle = { primary: 1, secondary: 2, success: 3, danger: 4, link: 5 } as const;
 
@@ -79,6 +83,11 @@ export const Limits = {
   choiceValue: 100,
   /** Every name, description and value of a command, its subcommands, options and choices, added up. */
   commandTotal: 8000,
+  modalTitle: 45,
+  modalFields: 5,
+  modalLabel: 45,
+  textInputPlaceholder: 100,
+  textInputValue: 4000,
 } as const;
 
 /** Discord's epoch, for the time inside a snowflake. */

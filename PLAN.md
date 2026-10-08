@@ -82,8 +82,10 @@ Each bot has one SQLite file, written by one node at a time:
 
 - **Shared camel app:** gateway sharding for MESSAGE_CREATE (guild messages need the message-content intent for the bots'
   own channels, otherwise mentions only), and HTTP interactions (signature-verified) for commands, buttons and modals.
-  Every interaction is acked at once with a deferral; the bot's `ctx.reply` then edits or follows up through the
-  interaction webhook.
+  Every interaction is acked at once with a deferral (private for a command the manifest marks `ephemeral`); the bot's
+  `ctx.reply` then edits or follows up through the interaction webhook. A command with a manifest `modal` (title and up
+  to 5 text fields, no options) is answered with the form itself, without running the bot; the submit is the bot's
+  `InteractionEvent` (`customId` = the command, `fields` by id).
 - **Intents:** GUILDS (install tracking), GUILD_MESSAGES, DIRECT_MESSAGES and MESSAGE_CONTENT. Message content is
   privileged: it must be switched on in the developer portal (identifying without it closes the gateway with 4014), and
   past 100 servers the app must be verified and approved for it, with a use case Discord accepts ("bots users add to
@@ -91,11 +93,17 @@ Each bot has one SQLite file, written by one node at a time:
   app, so bound channels and name/prefix addressing stop working, and bots fall back to commands, @mentions, replies to
   their messages and DMs. Apply for it before ~75 servers.
 - **Binding and routing:** a bot is bound to guild(s) and channel(s). All bots share one Discord user, so a guild message
-  goes to every bot bound to its channel, and to a bot it addresses: its prefix at the start (`m!roll`), its name as a
-  word (`mochi, roll`) or a reply to that bot's message (a ledger records which bot sent each message). A bare @camel
-  mention goes to the channel's only bot, or the guild's only bot. DMs go to the bot whose command or component the user
-  used last. Messages from bots and webhooks are ignored. Names and prefixes can't collide in a guild (`checkCollision`);
-  `camel`, `help` and `settings` are reserved. Threads under a bound channel aren't bound yet.
+  goes to every bot bound to its channel (a thread counts as its parent channel: a thread-to-parent map from the
+  gateway's channel and thread events, with a REST lookup for unknown channels), and to a bot it addresses: its prefix
+  or its name at the start (`m!roll`, `mochi, roll`, `Mochi roll`, also after an @mention), or a reply to that bot's
+  message (a ledger records which bot sent each message). A bare @camel mention goes to the channel's only bot, or the
+  guild's only bot. DMs go to the bot whose command or component the user used last. Messages from bots and webhooks
+  are ignored. Names and prefixes can't collide in a guild (`checkCollision`, under Postgres advisory locks);
+  `camel`, `help` and `settings` are reserved.
+- **Directory:** Postgres (`discord_*` tables, `migrations/001_discord.sql`): bots' Discord profiles and released
+  manifests, bindings, the sent-message ledger (pruned after 30 days), DM affinity and installs. The app layer changes
+  bots through `src/discord/admin.ts` (`saveBotProfile`, `releaseBot` for releases and rollbacks, `bindBot`, `unbindBot`,
+  `removeBot`), which also re-registers the affected guilds' commands.
 - **Commands:** one top-level guild command per bot, named after it, with its manifest commands as subcommands
   (`/mochi roll sides:20`). That fits Discord's limits: 100 guild commands per app per guild (so 100 bots per guild), 25
   commands per bot, 25 options per command, 25 choices per option, and 8000 characters for a bot's names, descriptions

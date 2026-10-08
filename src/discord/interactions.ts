@@ -2,16 +2,18 @@
  * The HTTP interactions endpoint: verify Discord's Ed25519 signature, answer PING, and turn slash commands, buttons,
  * selects and modal submits into `CommandEvent`s and `InteractionEvent`s for the right bot.
  *
- * Discord wants an answer within 3 s, so the response is always an immediate deferral (a "thinking…" for commands, a
- * silent ack for components) and the bot's handler runs after it; `ctx.reply` then edits or follows up through the
- * interaction webhook (see host.ts). Routing gets a small time budget: when it is done in time, unroutable interactions
- * get a precise ephemeral answer; when it isn't, the ack goes out anyway and routing finishes behind it.
+ * Discord wants an answer within 3 s, so the response is an immediate deferral (a "thinking…" for commands, private when
+ * the manifest says `ephemeral`; a silent ack for components) and the bot's handler runs after it; `ctx.reply` then
+ * edits or follows up through the interaction webhook (see host.ts). A command with a manifest `modal` is answered with
+ * the modal instead, without running the bot; its submit is the bot's event. Routing gets a small time budget: when it
+ * is done in time, unroutable interactions get a precise ephemeral answer; when it isn't, the ack goes out anyway (a
+ * public deferral) and routing finishes behind it.
  */
 
 import type { KeyObject } from "node:crypto";
 import type { CommandEvent, InteractionEvent, Snowflake } from "../types.ts";
 import { InteractionType, MessageFlags, ResponseType, displayName, snowflakeTime, type RawComponent, type RawInteraction } from "./api.ts";
-import { readSubcommand } from "./commands.ts";
+import { modalResponse, parseModalCustomId, readSubcommand } from "./commands.ts";
 import type { BotDirectory } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
 import { parseCustomId } from "./validate.ts";
@@ -33,20 +35,23 @@ export interface InteractionsOptions {
 
 type Routed =
   | { ok: true; event: CommandEvent | InteractionEvent }
+  | { ok: true; modal: ReturnType<typeof modalResponse> }
   | { ok: false; message: string };
 
 export const NOT_AVAILABLE = "This command isn't available here any more.";
 export const NOT_OURS = "This button doesn't belong to a camel bot.";
+export const TOO_SLOW = "That took too long to open. Try the command again.";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const ephemeral = (content: string) => json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content, flags: MessageFlags.EPHEMERAL } });
 
 /** The ack for an interaction of this type, sent before its bot runs. */
-function deferral(interaction: RawInteraction): Response {
-  if (interaction.type === InteractionType.APPLICATION_COMMAND) return json({ type: ResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+function deferral(interaction: RawInteraction, ephemeral = false): Response {
   // A component (or a modal opened from one) acks without changing its message; replies are follow-ups.
-  if (interaction.type === InteractionType.MESSAGE_COMPONENT || interaction.message) return json({ type: ResponseType.DEFERRED_UPDATE_MESSAGE });
-  return json({ type: ResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE });
+  if (interaction.type === InteractionType.MESSAGE_COMPONENT || (interaction.type === InteractionType.MODAL_SUBMIT && interaction.message)) {
+    return json({ type: ResponseType.DEFERRED_UPDATE_MESSAGE });
+  }
+  return json({ type: ResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, ...(ephemeral ? { data: { flags: MessageFlags.EPHEMERAL } } : {}) });
 }
 
 export function createInteractionHandler(options: InteractionsOptions): (request: Request) => Promise<Response> {
@@ -61,14 +66,19 @@ export function createInteractionHandler(options: InteractionsOptions): (request
       .catch(onError);
   };
 
-  /** When routing finished after the ack: run the bot, or tell the user through the interaction webhook. */
+  /** When routing finished after the (public) ack: run the bot, or tell the user through the interaction webhook. */
   const late = (interaction: RawInteraction, routed: Routed) => {
-    if (routed.ok) return dispatch(routed.event);
+    if (routed.ok && "event" in routed) {
+      routed.event.interaction.ephemeral = false;
+      return dispatch(routed.event);
+    }
+    // A modal can only be the first response, which has gone out.
+    const message = routed.ok ? TOO_SLOW : routed.message;
     const hook = `/webhooks/${options.applicationId}/${interaction.token}`;
     const send =
-      interaction.type === InteractionType.APPLICATION_COMMAND
-        ? options.rest.patch(`${hook}/messages/@original`, { auth: false, body: { content: routed.message, allowed_mentions: { parse: [] } } })
-        : options.rest.post(hook, { auth: false, body: { content: routed.message, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } } });
+      interaction.type === InteractionType.MESSAGE_COMPONENT || interaction.message
+        ? options.rest.post(hook, { auth: false, body: { content: message, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } } })
+        : options.rest.patch(`${hook}/messages/@original`, { auth: false, body: { content: message, allowed_mentions: { parse: [] } } });
     send.catch(onError);
   };
 
@@ -105,8 +115,9 @@ export function createInteractionHandler(options: InteractionsOptions): (request
       return deferral(interaction);
     }
     if (!outcome.ok) return ephemeral(outcome.message);
+    if ("modal" in outcome) return json(outcome.modal);
     dispatch(outcome.event);
-    return deferral(interaction);
+    return deferral(interaction, outcome.event.interaction.ephemeral);
   };
 }
 
@@ -131,8 +142,27 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     const bot = bots.find((b) => b.bot.name === interaction.data!.name)?.bot;
     const sub = readSubcommand(interaction.data.options);
     if (!bot || !sub) return { ok: false, message: NOT_AVAILABLE };
+    const command = (await directory.manifest(bot.id))?.commands?.find((c) => c.name === sub.name);
     await directory.setDmBot(rawUser.id, bot.id);
-    const event: CommandEvent = { kind: "command", bot: bot.id, ...base, name: sub.name, options: sub.options };
+    if (command?.modal) return { ok: true, modal: modalResponse(bot.id, command.name, command.modal) };
+    const event: CommandEvent = { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, name: sub.name, options: sub.options };
+    return { ok: true, event };
+  }
+
+  const modal = interaction.type === InteractionType.MODAL_SUBMIT ? parseModalCustomId(interaction.data?.custom_id ?? "") : null;
+  if (modal) {
+    const bot = await directory.bot(modal.bot);
+    if (!bot || (guild && !(await directory.guildBots(guild)).some((b) => b.bot.id === bot.id))) return { ok: false, message: NOT_AVAILABLE };
+    const command = (await directory.manifest(bot.id))?.commands?.find((c) => c.name === modal.command);
+    await directory.setDmBot(rawUser.id, bot.id);
+    const event: InteractionEvent = {
+      kind: "interaction",
+      bot: bot.id,
+      ...base,
+      interaction: { ...base.interaction, ephemeral: command?.ephemeral === true },
+      customId: modal.command,
+      fields: modalFields(bot.id, interaction.data?.components ?? []),
+    };
     return { ok: true, event };
   }
 

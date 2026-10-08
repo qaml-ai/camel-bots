@@ -6,7 +6,7 @@ import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
 import { nodeListener } from "../src/discord/http.ts";
-import { NOT_AVAILABLE, NOT_OURS, createInteractionHandler } from "../src/discord/interactions.ts";
+import { NOT_AVAILABLE, NOT_OURS, TOO_SLOW, createInteractionHandler } from "../src/discord/interactions.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 
@@ -24,6 +24,14 @@ await directory.upsertBot({ id: "rex1", name: "rex" });
 await directory.upsertBot({ id: "away1", name: "away" });
 await directory.bind("mochi1", GUILD, [CHANNEL]);
 await directory.bind("rex1", GUILD, []);
+await directory.setManifest("mochi1", {
+  commands: [
+    { name: "roll", description: "Roll" },
+    { name: "whisper", description: "Private", ephemeral: true },
+    { name: "feedback", description: "Tell us", modal: { title: "Feedback", fields: [{ id: "text", label: "What's up?", style: "paragraph", max: 500 }, { id: "mood", label: "Mood", required: false, placeholder: "happy" }] } },
+    { name: "secretform", description: "Private form", ephemeral: true, modal: { title: "Secret", fields: [{ id: "x", label: "X" }] } },
+  ],
+});
 
 let dispatched: Array<CommandEvent | InteractionEvent> = [];
 let dispatchImpl: (e: CommandEvent | InteractionEvent) => void | Promise<void> = (e) => {
@@ -128,7 +136,7 @@ test("a slash command round-trip: deferred ack, CommandEvent, reply edits the or
       channel: CHANNEL,
       user: { id: USER.id, name: "Ana" },
       at: undefined,
-      interaction: { id: interaction.id, token: interaction.token },
+      interaction: { id: interaction.id, token: interaction.token, ephemeral: false },
       name: "roll",
       options: { sides: 20, who: "300000000000000009" },
     },
@@ -286,4 +294,87 @@ test("slow routing that then fails tells the user through the interaction webhoo
   await until(() => fake.requests.length === 1, 5000);
   assert.equal(fake.requests[0]!.path, `/webhooks/${APP}/${interaction.token}/messages/@original`);
   assert.equal(fake.requests[0]!.body.content, NOT_AVAILABLE);
+});
+
+test("an ephemeral command defers privately, and every reply stays private", async () => {
+  const ack = await post(command("mochi", "whisper"));
+  assert.deepEqual(ack.body, { type: 5, data: { flags: 64 } });
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as CommandEvent;
+  assert.equal(event.interaction.ephemeral, true);
+  const h = host(event);
+  await h.reply(event, "only you");
+  await h.reply(event, { content: "still only you", ephemeral: false });
+  assert.deepEqual(
+    fake.requests.map((r) => `${r.method} ${r.path}`),
+    [`PATCH /webhooks/${APP}/${event.interaction.token}/messages/@original`, `POST /webhooks/${APP}/${event.interaction.token}`],
+  );
+  assert.equal(fake.requests[0]!.body.flags, undefined, "an edit keeps the deferral's privacy");
+  assert.equal(fake.requests[1]!.body.flags, 64);
+});
+
+test("a modal command opens its form without running the bot; the submit is the bot's event", async () => {
+  const ack = await post(command("mochi", "feedback"));
+  assert.deepEqual(ack.body, {
+    type: 9,
+    data: {
+      custom_id: "m:mochi1:feedback",
+      title: "Feedback",
+      components: [
+        { type: 18, label: "What's up?", component: { type: 4, custom_id: "text", style: 2, required: true, max_length: 500 } },
+        { type: 18, label: "Mood", component: { type: 4, custom_id: "mood", style: 1, required: false, placeholder: "happy" } },
+      ],
+    },
+  });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(dispatched.length, 0);
+
+  const submit = {
+    ...component("m:mochi1:feedback"),
+    type: 5,
+    message: undefined,
+    data: { custom_id: "m:mochi1:feedback", components: [{ type: 18, component: { type: 4, custom_id: "text", value: "love it" } }, { type: 18, component: { type: 4, custom_id: "mood", value: "" } }] },
+  };
+  assert.deepEqual((await post(submit)).body, { type: 5 });
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as InteractionEvent;
+  assert.deepEqual([event.bot, event.customId, event.fields, event.interaction.ephemeral], ["mochi1", "feedback", { text: "love it", mood: "" }, false]);
+  await host(event).reply(event, "thanks!");
+  assert.equal(`${fake.requests[0]!.method} ${fake.requests[0]!.path}`, `PATCH /webhooks/${APP}/${submit.token}/messages/@original`);
+});
+
+test("an ephemeral modal command's submit defers privately", async () => {
+  assert.equal((await post(command("mochi", "secretform"))).body.type, 9);
+  const submit = { ...component("m:mochi1:secretform"), type: 5, message: undefined, data: { custom_id: "m:mochi1:secretform", components: [] } };
+  assert.deepEqual((await post(submit)).body, { type: 5, data: { flags: 64 } });
+  await until(() => dispatched.length === 1);
+  assert.equal((dispatched[0] as InteractionEvent).interaction.ephemeral, true);
+});
+
+test("modal submits for a bot that isn't in the guild, or ids no bot can produce, are refused", async () => {
+  const modal = (customId: string) => ({ ...component(customId), type: 5, message: undefined, data: { custom_id: customId, components: [] } });
+  assert.equal((await post(modal("m:away1:feedback"))).body.data.content, NOT_AVAILABLE);
+  assert.equal((await post(modal("m:nobody:feedback"))).body.data.content, NOT_AVAILABLE);
+  // A bot's own component ids are always `b:`-namespaced, so it can't make an `m:` id that reaches another bot.
+  const event = { kind: "interaction", bot: "rex1", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: Date.now(), customId: "x", interaction: { id: "1", token: "tok" } } as InteractionEvent;
+  await host(event).send(CHANNEL, { components: [{ type: "row", components: [{ type: "button", customId: "m:mochi1:feedback", label: "x" }] }] });
+  assert.equal(fake.requests.at(-1)!.body.components[0].components[0].custom_id, "b:rex1:m:mochi1:feedback");
+  assert.equal(dispatched.length, 0);
+});
+
+test("slow routing for a modal command: too late to open it, so the user is told to try again", async () => {
+  slowDirectoryMs = 400;
+  const interaction = command("mochi", "feedback");
+  assert.deepEqual((await post(interaction)).body, { type: 5 });
+  await until(() => fake.requests.length === 1, 5000);
+  assert.equal(fake.requests[0]!.path, `/webhooks/${APP}/${interaction.token}/messages/@original`);
+  assert.equal(fake.requests[0]!.body.content, TOO_SLOW);
+  assert.equal(dispatched.length, 0);
+});
+
+test("slow routing for an ephemeral command: the late (public) deferral is what the event says", async () => {
+  slowDirectoryMs = 400;
+  assert.deepEqual((await post(command("mochi", "whisper"))).body, { type: 5 });
+  await until(() => dispatched.length === 1, 5000);
+  assert.equal((dispatched[0] as CommandEvent).interaction.ephemeral, false);
 });

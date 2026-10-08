@@ -24,7 +24,20 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       required: z.boolean().optional(),
       choices: z.array(z.strictObject({ name: z.string().min(1).max(100), value: z.union([z.string().max(100), z.number()]) })).max(25).optional(),
     })).max(25).optional(),
-  })).max(25).refine(unique, "command names must be unique").optional(),
+    ephemeral: z.boolean().optional(),
+    modal: z.strictObject({
+      title: z.string().min(1).max(45),
+      fields: z.array(z.strictObject({
+        id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/, "letters, digits, - and _, at most 40"),
+        label: z.string().min(1).max(45),
+        style: z.enum(["short", "paragraph"]).optional(),
+        required: z.boolean().optional(),
+        placeholder: z.string().max(100).optional(),
+        min: z.number().int().min(0).max(4000).optional(),
+        max: z.number().int().min(1).max(4000).optional(),
+      })).min(1).max(5).refine(fields => new Set(fields.map(field => field.id)).size === fields.length, "field ids must be unique"),
+    }).optional(),
+  }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options")).max(25).refine(unique, "command names must be unique").optional(),
   schedules: z.array(z.strictObject({
     name: z.string().min(1).max(64),
     every: z.union([

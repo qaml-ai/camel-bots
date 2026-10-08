@@ -1,9 +1,9 @@
 /**
  * MESSAGE_CREATE → the `MessageEvent`s of the bots that should see it. All bots share one Discord user, so a guild
  * message reaches:
- * - every bot bound to its channel;
- * - a bot it addresses: its prefix at the start (`m!roll`), its name as a word (`mochi, roll a die`), or a reply to a
- *   message that bot sent;
+ * - every bot bound to its channel (a thread counts as its parent channel, see threads.ts);
+ * - a bot it addresses: its prefix or its name at the start (`m!roll`, `mochi, roll a die`, `Mochi roll`, also after an
+ *   @mention), or a reply to a message that bot sent;
  * - for a bare @mention of the shared app user, the channel's only bound bot, or else the guild's only bot.
  * A DM goes to the bot the user last used a command or component of (`BotDirectory.dmBot`), or the bot whose message it
  * replies to. Messages by bots and webhooks are ignored, so bots can't loop each other.
@@ -12,15 +12,18 @@
 import type { MessageEvent, Snowflake } from "../types.ts";
 import { displayName, snowflakeTime, type RawMessage } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
+import type { ThreadMap } from "./threads.ts";
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Whether a message starts with the bot's prefix or name (after any leading @mentions). */
 export function addresses(bot: BotProfile, content: string): boolean {
-  if (bot.prefix && content.toLowerCase().startsWith(bot.prefix.toLowerCase())) return true;
-  return new RegExp(`(^|[^a-z0-9_-])${escape(bot.name)}($|[^a-z0-9_-])`, "i").test(content);
+  const text = content.replace(/^\s*(<@!?\d+>\s*)*/, "");
+  if (bot.prefix && text.toLowerCase().startsWith(bot.prefix.toLowerCase())) return true;
+  return new RegExp(`^${escape(bot.name)}($|[^a-z0-9_-])`, "i").test(text);
 }
 
-export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage): Promise<MessageEvent[]> {
+export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap): Promise<MessageEvent[]> {
   if (message.author.bot || message.webhook_id) return [];
   const replyTo = message.message_reference?.message_id;
   const repliedBot = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
@@ -43,11 +46,15 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   if (bots.length === 0) return [];
   const appMentioned =
     (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
-  const inChannel = bots.filter((b) => b.channels.includes(message.channel_id));
+  // A message in a thread is in its parent channel too; only look the parent up when a binding could depend on it.
+  const direct = bots.some((b) => b.channels.includes(message.channel_id));
+  const parent = !direct && threads && bots.some((b) => b.channels.length) ? await threads.parentOf(message.channel_id) : null;
+  const where = (channels: Snowflake[]) => channels.includes(message.channel_id) || (parent !== null && channels.includes(parent));
+  const inChannel = bots.filter((b) => where(b.channels));
   const events: MessageEvent[] = [];
   for (const { bot, channels } of bots) {
     const addressed = repliedBot === bot.id || addresses(bot, message.content);
-    const bound = channels.includes(message.channel_id);
+    const bound = where(channels);
     const mentioned = appMentioned && ((inChannel.length === 1 && bound) || (inChannel.length === 0 && bots.length === 1));
     if (addressed || bound || mentioned) events.push(event(bot.id, addressed || mentioned));
   }

@@ -1,11 +1,12 @@
 /**
  * Where the edge looks up which bot an event belongs to: bots' names and prefixes, their guild and channel bindings,
- * released manifests, which bot sent a message, and DM affinity. The real implementation lives in Postgres; the
- * in-memory one here is for tests and local runs. Both use `checkCollision`, so bots in one guild never collide.
+ * released manifests, which bot sent a message, and DM affinity. The real implementation is in Postgres
+ * (pg-directory.ts); the in-memory one here is for tests and local runs. Both use `checkCollision`, so bots in one guild
+ * never collide. The app layer changes bots through admin.ts, which also keeps Discord's commands in step.
  */
 
 import type { BotManifest, Snowflake } from "../types.ts";
-import { Limits } from "./api.ts";
+import { Limits, isSnowflake } from "./api.ts";
 import { BOT_ID } from "./validate.ts";
 
 export interface BotProfile {
@@ -26,6 +27,12 @@ export interface GuildBot {
 }
 
 export interface BotDirectory {
+  /** Add or change a bot's profile; a new name or prefix is checked against every guild it is in. */
+  upsertBot(profile: BotProfile): Promise<void>;
+  /** Forget a bot and its bindings; returns the guilds it was in. */
+  removeBot(bot: string): Promise<Snowflake[]>;
+  /** The released version's manifest (null: no release). */
+  setManifest(bot: string, manifest: BotManifest | null): Promise<void>;
   bot(id: string): Promise<BotProfile | null>;
   guildBots(guild: Snowflake): Promise<GuildBot[]>;
   botGuilds(bot: string): Promise<Snowflake[]>;
@@ -57,6 +64,12 @@ export class BindingConflict extends Error {
 export const BOT_NAME = /^[a-z0-9_-]{1,32}$/;
 export const RESERVED_NAMES = new Set(["camel", "help", "settings"]);
 const PREFIX = /^[^\s]{1,10}$/;
+
+export function validateChannels(channels: Snowflake[]): Snowflake[] {
+  if (!Array.isArray(channels) || !channels.every(isSnowflake)) throw new BindingConflict("channels must be Discord channel ids");
+  if (channels.length > 500) throw new BindingConflict("at most 500 channels per guild");
+  return [...new Set(channels)];
+}
 
 export function validateProfile(profile: BotProfile): void {
   if (!BOT_ID.test(profile.id)) throw new BindingConflict(`bot id "${profile.id}" must match ${BOT_ID}`);
@@ -102,7 +115,6 @@ export class MemoryBotDirectory implements BotDirectory {
     this.#maxSent = maxSent;
   }
 
-  /** Add or change a bot; a rename or new prefix is checked against every guild it is in. */
   async upsertBot(profile: BotProfile): Promise<void> {
     validateProfile(profile);
     for (const bots of this.#bindings.values()) {
@@ -111,7 +123,16 @@ export class MemoryBotDirectory implements BotDirectory {
     this.#bots.set(profile.id, { ...profile });
   }
 
+  async removeBot(bot: string): Promise<Snowflake[]> {
+    const guilds = await this.botGuilds(bot);
+    for (const guild of guilds) await this.unbind(bot, guild);
+    this.#bots.delete(bot);
+    this.#manifests.delete(bot);
+    return guilds;
+  }
+
   async setManifest(bot: string, manifest: BotManifest | null): Promise<void> {
+    if (!this.#bots.has(bot)) throw new BindingConflict(`unknown bot ${bot}`);
     if (manifest) this.#manifests.set(bot, manifest);
     else this.#manifests.delete(bot);
   }
@@ -142,7 +163,7 @@ export class MemoryBotDirectory implements BotDirectory {
     if (!profile) throw new BindingConflict(`unknown bot ${bot}`);
     const bots = this.#bindings.get(guild) ?? new Map<string, Snowflake[]>();
     checkCollision([...bots.keys()].map((id) => this.#bots.get(id)!), profile);
-    bots.set(bot, [...new Set(channels)]);
+    bots.set(bot, validateChannels(channels));
     this.#bindings.set(guild, bots);
   }
 
@@ -153,6 +174,7 @@ export class MemoryBotDirectory implements BotDirectory {
   }
 
   async recordSent(bot: string, channel: Snowflake, message: Snowflake): Promise<void> {
+    if (this.#sent.has(`${channel}/${message}`)) return;
     this.#sent.set(`${channel}/${message}`, bot);
     if (this.#sent.size > this.#maxSent) this.#sent.delete(this.#sent.keys().next().value!);
   }

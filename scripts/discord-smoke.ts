@@ -22,6 +22,7 @@ import { EDGE_INTENTS } from "../src/discord/api.ts";
 import { CommandRegistrar } from "../src/discord/commands.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { Gateway, gatewayHandler } from "../src/discord/gateway.ts";
+import { ThreadMap } from "../src/discord/threads.ts";
 import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
 import { nodeListener } from "../src/discord/http.ts";
 import { installUrl } from "../src/discord/install.ts";
@@ -53,9 +54,12 @@ await directory.setManifest("smoke", {
   commands: [
     { name: "ping", description: "Answer with pong" },
     { name: "roll", description: "Roll a die", options: [{ name: "sides", description: "Sides", type: "integer", required: true, choices: [{ name: "d6", value: 6 }, { name: "d20", value: 20 }] }] },
+    { name: "whisper", description: "Answer privately", ephemeral: true },
+    { name: "form", description: "Open a form", modal: { title: "Smoke form", fields: [{ id: "text", label: "Say something", style: "paragraph" }] } },
   ],
 });
 const registrar = new CommandRegistrar({ rest, applicationId: app, directory });
+const threads = new ThreadMap({ rest });
 
 let gateway: Gateway | null = null;
 let server: ReturnType<typeof createServer> | null = null;
@@ -92,8 +96,9 @@ try {
       rest,
       dispatch: async (event: CommandEvent | InteractionEvent) => {
         console.log("interaction event:", event.kind, event.kind === "command" ? event.name : event.customId);
-        const h = new DiscordBotHost({ rest, applicationId: app, directory, limiter, event });
-        await h.reply(event, event.kind === "command" ? `pong (${JSON.stringify(event.options)})` : { content: "pressed", ephemeral: true });
+        const h = new DiscordBotHost({ rest, applicationId: app, directory, limiter, event, threads });
+        const text = event.kind === "command" ? `pong (${JSON.stringify(event.options)})` : event.fields ? `form: ${JSON.stringify(event.fields)}` : "pressed";
+        await h.reply(event, event.kind === "interaction" && !event.fields ? { content: text, ephemeral: true } : text);
         await h.finalize({ ok: true });
       },
     });
@@ -102,7 +107,7 @@ try {
     console.log(`listening on :${port}; point the app's Interactions Endpoint URL here through a tunnel, then use /smoke ping and the button`);
   }
 
-  step("gateway: say \"smoke hi\" in the channel within 60 s");
+  step("gateway: say \"smoke hi\" in the channel (or a thread of it) within 60 s");
   const seen = new Promise<MessageEvent>((resolve) => {
     gateway = new Gateway({ token, intents: EDGE_INTENTS, rest, totalShards: 1 });
     gateway.on("fatal", (code: number) => console.error(`gateway closed fatally (${code}); is the Message Content intent enabled for the app?`));
@@ -110,6 +115,7 @@ try {
       "dispatch",
       gatewayHandler({
         directory,
+        threads,
         dispatch: (event) => {
           if (event.bot === "smoke") resolve(event);
         },
@@ -120,11 +126,11 @@ try {
   const event = await Promise.race([seen, new Promise<null>((r) => setTimeout(r, 60_000, null))]);
   if (!event) throw new Error("no routed message within 60 s");
   console.log(`routed: "${event.message.content}" from ${event.user.name} (mentionsBot=${event.message.mentionsBot})`);
-  const reply = new DiscordBotHost({ rest, applicationId: app, directory, limiter, event });
+  const reply = new DiscordBotHost({ rest, applicationId: app, directory, limiter, event, threads });
   await reply.reply(event, "hi from the smoke test");
 
   if (server) {
-    console.log("interactions: try /smoke ping and the Press button now; waiting 60 s");
+    console.log("interactions: try /smoke ping, /smoke whisper, /smoke form and the Press button now; waiting 60 s");
     await new Promise((r) => setTimeout(r, 60_000));
   }
   step("ok");

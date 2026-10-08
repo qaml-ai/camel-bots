@@ -1,5 +1,6 @@
 /** The Discord edge for the shared camel app (see PLAN.md, section 3). */
 
+export * from "./admin.ts";
 export * from "./api.ts";
 export * from "./commands.ts";
 export * from "./directory.ts";
@@ -9,6 +10,8 @@ export * from "./http.ts";
 export * from "./install.ts";
 export * from "./interactions.ts";
 export * from "./messages.ts";
+export * from "./pg-directory.ts";
 export * from "./rest.ts";
+export * from "./threads.ts";
 export * from "./validate.ts";
 export * from "./verify.ts";
