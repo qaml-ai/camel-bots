@@ -198,7 +198,6 @@ export type Card =
       discordBotId?: string;
       busy?: boolean;
       error?: boolean;
-      hint?: boolean;
       result?: string;
     };
 export type CardState = "open" | "done" | "cancelled";

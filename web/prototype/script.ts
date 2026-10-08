@@ -1191,7 +1191,7 @@ export function tokenAccepted(
 export function askForToken(
   s: State,
   t: TokenTarget,
-  opts: { intro?: string; hint?: boolean } = {},
+  opts: { intro?: string } = {},
 ): Step[] {
   const open = [...s.chat]
     .reverse()
@@ -1200,25 +1200,15 @@ export function askForToken(
         i.kind === "card" &&
         i.state === "open" &&
         i.card.type === "token" &&
-        (opts.hint ||
-          (i.card.purpose === t.purpose &&
-            i.card.botId === t.botId &&
-            i.card.discordBotId === t.discordBotId)),
+        i.card.purpose === t.purpose &&
+        i.card.botId === t.botId &&
+        i.card.discordBotId === t.discordBotId,
     );
   const focus = (st: State, id: string): State => ({
     ...st,
     view: { kind: "home" },
     tokenFocus: { id, tick: Date.now() },
   });
-  if (open && opts.hint)
-    return [
-      step(0, (st) =>
-        focus(
-          patchCardData(st, open.id, { hint: true, error: false }),
-          open.id,
-        ),
-      ),
-    ];
   if (open)
     return [
       think(),
@@ -1238,27 +1228,19 @@ export function askForToken(
         `You've connected ${MAX_DISCORD_BOTS} Discord apps, the most one account can have. To free one up, open a bot's Settings, click **Change** next to its Discord app, and disconnect one you don't use.`,
       ),
     );
-  const item = card({ type: "token", ...t, hint: opts.hint });
+  const item = card({ type: "token", ...t });
   const name = s.discordBots.find((d) => d.id === t.discordBotId)?.name;
-  const intro = opts.hint
-    ? undefined
-    : (opts.intro ??
-      {
-        new: `Paste <@${t.botId}>'s Discord bot token in the private box:`,
-        switch: `Paste the token of <@${t.botId}>'s new Discord bot in the private box:`,
-        replace: `Paste a new token for **${name}** in the private box:`,
-        add: "Paste your Discord bot's token in the private box:",
-      }[t.purpose]);
+  const intro =
+    opts.intro ??
+    {
+      new: `Paste <@${t.botId}>'s Discord bot token in the private box:`,
+      switch: `Paste the token of <@${t.botId}>'s new Discord bot in the private box:`,
+      replace: `Paste a new token for **${name}** in the private box:`,
+      add: "Paste your Discord bot's token in the private box:",
+    }[t.purpose];
   const post = (st: State) =>
-    focus(
-      push(
-        { ...st, builderTyping: false },
-        ...(intro ? [say(intro)] : []),
-        item,
-      ),
-      item.id,
-    );
-  return opts.hint ? [step(0, post)] : [think(), step(900, post)];
+    focus(push({ ...st, builderTyping: false }, say(intro), item), item.id);
+  return [think(), step(900, post)];
 }
 function tokenFollowUp(st: State, t: TokenTarget, d: DiscordBot): ChatItem[] {
   if ((t.purpose === "new" || t.purpose === "switch") && t.botId)
@@ -1321,9 +1303,7 @@ export function cardAction(
       );
     };
     return [
-      step(0, (st) =>
-        patchCardData(st, itemId, { busy: true, error: false, hint: false }),
-      ),
+      step(0, (st) => patchCardData(st, itemId, { busy: true, error: false })),
       step(1300, accept),
       ...(ok
         ? [

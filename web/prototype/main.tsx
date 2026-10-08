@@ -128,8 +128,7 @@ type Actions = {
   modal: (m: Modal) => void;
   connect: (bot: Bot, cardId?: string) => void;
   test: (botId: string, input: TestInput) => void;
-  askToken: (t: TokenTarget, hint?: boolean) => void;
-  tokenPasted: () => void;
+  askToken: (t: TokenTarget) => void;
   // The create flow ("+", and a brand-new user's first screen).
   startNew: (patch?: Partial<Draft>) => void;
   draft: (patch: Partial<Draft>) => void;
@@ -332,21 +331,9 @@ function App() {
       }));
     },
     test: (botId, input) => play(testTurn(s, botId, input), "pg:" + botId),
-    askToken: (t, hint) => {
+    askToken: (t) => {
       setS((st) => ({ ...st, view: { kind: "home" }, modal: null }));
-      play(askForToken(s, t, { hint }), "card");
-    },
-    tokenPasted: () => {
-      const bot = s.focus ? findBot(s, s.focus) : undefined;
-      const broken = bot && needsToken(s, bot);
-      actions.askToken(
-        bot && !bot.app && !bot.channels.length
-          ? { purpose: "new", botId: bot.id }
-          : bot && broken
-            ? { purpose: "replace", botId: bot.id, discordBotId: broken.id }
-            : { purpose: "add" },
-        true,
-      );
+      play(askForToken(s, t), "card");
     },
     startNew: (patch) =>
       setS((st) => ({
@@ -836,8 +823,7 @@ function Seg<K extends string>({
 }
 
 function PrototypeStrip({ onReset }: { onReset: (s: Settings) => void }) {
-  const { s, set, compose, openBot, tryBot, modal, tokenPasted, startNew } =
-    useApp();
+  const { s, set, compose, openBot, tryBot, modal, startNew } = useApp();
   const [open, setOpen] = useState(false);
   const settings = s.settings;
   const change = (patch: Partial<Settings>) =>
@@ -930,10 +916,6 @@ function PrototypeStrip({ onReset }: { onReset: (s: Settings) => void }) {
   pages.push({
     label: "Camel's app or your own? (the comparison)",
     go: () => modal({ kind: "compare" }),
-  });
-  pages.push({
-    label: "Paste a token into the message box (simulated)",
-    go: tokenPasted,
   });
   return (
     <div className="proto-strip">
@@ -1226,7 +1208,7 @@ function Composer({
   caretAt?: number | null;
   glowTick?: number;
 }) {
-  const { s, tokenPasted } = useApp();
+  const { s } = useApp();
   const ta = useRef<HTMLTextAreaElement>(null);
   const boxEl = useRef<HTMLDivElement>(null);
   // A soft blurple glow for about a second, so you see where to type.
@@ -1338,12 +1320,6 @@ function Composer({
               setCaret(e.target.selectionStart);
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-            onPaste={(e) => {
-              // A token never goes into a message: the private card instead.
-              if (!looksLikeToken(e.clipboardData.getData("text"))) return;
-              e.preventDefault();
-              tokenPasted();
-            }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
               if (open) {
@@ -2130,12 +2106,6 @@ function TokenCard({
     <>
       <div className="embed token-card" style={accent("#5865f2")}>
         <div className="embed-title">{title}</div>
-        {card.hint && (
-          <div className="embed-desc">
-            That looked like a bot token, so it wasn't sent to the chat. Paste
-            it here instead.
-          </div>
-        )}
         <SecureTokenField
           busy={card.busy}
           error={card.error}
