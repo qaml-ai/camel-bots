@@ -69,13 +69,18 @@ export interface ShardOptions {
   identify: IdentifyQueue;
   /** First reconnect delay; doubles per failed attempt up to 30 s. */
   reconnectBaseMs?: number;
+  /**
+   * How long a connection may go without HELLO after connecting, or without READY/RESUMED after identifying or
+   * resuming, before it is dropped and retried (default 30 s).
+   */
+  handshakeTimeoutMs?: number;
   /** Sent with IDENTIFY; Discord's default (online, no activity) without it. */
   presence?: Presence;
 }
 
 /**
  * One gateway connection. Events: `dispatch` (type, data), `ready`, `resumed`, `reconnecting` (resume?), `fatal`
- * (close code), `closed` (code).
+ * (close code), `closed` (code), `stalled` (a handshake step timed out; a reconnect follows).
  */
 export class Shard extends EventEmitter {
   readonly id: number;
@@ -89,6 +94,7 @@ export class Shard extends EventEmitter {
   #stopped = false;
   #attempts = 0;
   #presence: Presence | undefined;
+  #handshake: NodeJS.Timeout | null = null;
 
   constructor(options: ShardOptions) {
     super();
@@ -119,6 +125,7 @@ export class Shard extends EventEmitter {
     url.searchParams.set("encoding", "json");
     const ws = new WebSocket(url);
     this.#ws = ws;
+    this.#armHandshake(ws);
     ws.addEventListener("message", (e) => {
       if (this.#ws !== ws) return;
       let payload: Payload;
@@ -141,6 +148,7 @@ export class Shard extends EventEmitter {
   stop(): void {
     this.#stopped = true;
     this.#stopHeartbeat();
+    this.#clearHandshake();
     const ws = this.#ws;
     this.#ws = null;
     try {
@@ -160,6 +168,7 @@ export class Shard extends EventEmitter {
     if (typeof payload.s === "number") this.#seq = payload.s;
     switch (payload.op) {
       case GatewayOp.HELLO: {
+        this.#clearHandshake();
         const interval = (payload.d as { heartbeat_interval: number }).heartbeat_interval;
         this.#startHeartbeat(interval);
         void this.#authenticate();
@@ -184,6 +193,7 @@ export class Shard extends EventEmitter {
         return;
       case GatewayOp.DISPATCH: {
         this.#attempts = 0;
+        if (payload.t === "READY" || payload.t === "RESUMED") this.#clearHandshake();
         if (payload.t === "READY") {
           const d = payload.d as { session_id: string; resume_gateway_url: string };
           this.#sessionId = d.session_id;
@@ -199,11 +209,13 @@ export class Shard extends EventEmitter {
   async #authenticate(): Promise<void> {
     const ws = this.#ws;
     if (this.#canResume()) {
+      this.#armHandshake(ws);
       this.#send({ op: GatewayOp.RESUME, d: { token: this.#options.token, session_id: this.#sessionId, seq: this.#seq } });
       return;
     }
     await this.#options.identify.wait(this.id);
     if (this.#ws !== ws) return;
+    this.#armHandshake(ws);
     this.#send({
       op: GatewayOp.IDENTIFY,
       d: {
@@ -235,6 +247,27 @@ export class Shard extends EventEmitter {
     }, interval * Math.random());
   }
 
+  /**
+   * Drop `ws` and retry unless the next handshake step (HELLO, then READY or RESUMED) comes in time. Without this a
+   * connection that never completes its handshake, and so never starts heartbeating, would leave the shard
+   * disconnected for good with nothing to notice (seen in production: no socket, no retries, no events).
+   */
+  #armHandshake(ws: WebSocket | null): void {
+    if (!ws) return;
+    this.#clearHandshake();
+    this.#handshake = setTimeout(() => {
+      this.#handshake = null;
+      if (this.#ws !== ws || this.#stopped) return;
+      this.emit("stalled");
+      this.#reconnect(this.#canResume());
+    }, this.#options.handshakeTimeoutMs ?? 30_000);
+  }
+
+  #clearHandshake(): void {
+    if (this.#handshake) clearTimeout(this.#handshake);
+    this.#handshake = null;
+  }
+
   #stopHeartbeat(): void {
     if (this.#heartbeat) {
       clearTimeout(this.#heartbeat);
@@ -248,6 +281,7 @@ export class Shard extends EventEmitter {
     const ws = this.#ws;
     this.#ws = null;
     this.#stopHeartbeat();
+    this.#clearHandshake();
     try {
       ws?.close(RECONNECT_CLOSE);
     } catch {}
@@ -261,6 +295,7 @@ export class Shard extends EventEmitter {
   #onClose(code: number): void {
     this.#ws = null;
     this.#stopHeartbeat();
+    this.#clearHandshake();
     this.emit("closed", code);
     if (this.#stopped) return;
     if (FATAL_CLOSE_CODES.has(code)) {
@@ -298,6 +333,7 @@ export interface GatewayOptions {
   shardIds?: number[];
   identifyIntervalMs?: number;
   reconnectBaseMs?: number;
+  handshakeTimeoutMs?: number;
   presence?: Presence;
 }
 
@@ -321,8 +357,8 @@ export class Gateway extends EventEmitter {
     const identify = new IdentifyQueue(info.session_start_limit.max_concurrency || 1, this.#options.identifyIntervalMs ?? 5000);
     for (const id of ids) {
       if (id < 0 || id >= total) throw new Error(`shard ${id} is outside 0..${total - 1}`);
-      const shard = new Shard({ id, total, token: this.#options.token, intents: this.#options.intents, url: info.url, identify, reconnectBaseMs: this.#options.reconnectBaseMs, ...(this.#options.presence ? { presence: this.#options.presence } : {}) });
-      for (const event of ["dispatch", "ready", "resumed", "reconnecting", "fatal", "closed"]) {
+      const shard = new Shard({ id, total, token: this.#options.token, intents: this.#options.intents, url: info.url, identify, reconnectBaseMs: this.#options.reconnectBaseMs, handshakeTimeoutMs: this.#options.handshakeTimeoutMs, ...(this.#options.presence ? { presence: this.#options.presence } : {}) });
+      for (const event of ["dispatch", "ready", "resumed", "reconnecting", "fatal", "closed", "stalled"]) {
         shard.on(event, (...args: unknown[]) => this.emit(event, ...args, id));
       }
       this.shards.push(shard);
