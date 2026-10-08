@@ -8,10 +8,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
+import { APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, moveBot } from "../src/discord/index.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+import { FakeApps, FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -183,4 +185,93 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   await post(b, show);
   await until(() => edits(show.token).length === 1, 15_000);
   assert.equal(edits(show.token)[0].body.content, "The count is **4**.");
+});
+
+// Bring your own Discord app: the counter moves to its owner's own application. Connecting it points the app's
+// interactions endpoint at the node (the fake Discord PINGs it, as Discord does); its commands become the app's global
+// commands; a command and a button come to /interactions/<app> and are answered through that app's webhooks; the
+// schedule's post goes out with the app's own token; and once Discord stops accepting that token, the app needs a new one.
+test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, async () => {
+  const rest = await new FakeRest().start();
+  const camelRun = await fakeCamelRun();
+  const apps = new FakeApps();
+  apps.pingEndpoint = true;
+  rest.handler = req => {
+    if (req.method === "GET" && /\/guilds\/\d+\/commands$/.test(req.path)) return { body: [] };
+    return apps.handle(req);
+  };
+  const { pool } = await testDatabase();
+  const v8 = new V8Exec({ prespawn: 1 });
+  const vault = new LocalTokenVault(randomBytes(32));
+  const node = await createNode({
+    node: "byo-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
+    web: { publicUrl: "https://bots.example.com", clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters" },
+    apps: { vault },
+    schedulerTickMs: 50,
+  });
+  after(async () => {
+    await node.crash().catch(() => {});
+    v8.close();
+    await Promise.all([rest.stop(), camelRun.close()]);
+  });
+
+  // The owner connects their app. Discord checks the endpoint with a signed PING, which the node answers.
+  await node.db.query("insert into users (id, name) values ($1, 'Ana')", [USER.id]);
+  const own = apps.add({ owner: USER.id, username: "Counter Deluxe" });
+  const connector = new DiscordApps({ db: node.db, vault, publicUrl: node.url, sharedApplicationId: APP, apiBase: rest.url });
+  await connector.connect(USER.id, own.token);
+  assert.equal(own.endpoint, `${node.url}/interactions/${own.id}`);
+
+  const files = { "bot.ts": readFileSync(new URL("../examples/counter-bot/bot.ts", import.meta.url), "utf8") };
+  const { script, manifest } = await bundleBot(files, "bot.ts", { pool: v8 });
+  await node.directory.upsertBot({ id: "counter", name: "counter", description: "Counts" });
+  await node.directory.bind("counter", GUILD, [CHANNEL]);
+  const admin = { directory: node.directory, registrar: new CommandRegistrar({ rest: new DiscordRest({ token: "bot-token", baseUrl: rest.url }), applicationId: APP, directory: node.directory }), apps: connector };
+  await moveBot(admin, "counter", own.id);
+  await node.release("counter", (await node.versions.create("counter", script, manifest)).version);
+  assert.deepEqual(own.commands.map(command => command.name), ["add", "show"], "top-level global commands of the app");
+  assert.equal(rest.find("POST", new RegExp(`/applications/${APP}/guilds/`)).length, 0, "nothing under the shared app");
+
+  const post = async (interaction: object) => {
+    const body = JSON.stringify(interaction);
+    const response = await fetch(`${node.url}/interactions/${own.id}`, { method: "POST", headers: { "content-type": "application/json", ...signRequest(own.keys.privateKey, body) }, body });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const base = () => ({ id: snowflake(), application_id: own.id, token: `token-${snowflake()}`, guild_id: GUILD, channel_id: CHANNEL, member: { user: USER } });
+  const edits = (token: string) => rest.find("PATCH", `/webhooks/${own.id}/${token}/messages/@original`);
+
+  const add = { ...base(), type: 2, data: { id: "600000000000000002", name: "add", type: 1, options: [{ name: "amount", type: 4, value: 2 }] } };
+  assert.deepEqual(await post(add), { type: 5 });
+  await until(() => edits(add.token).length === 1, 15_000);
+  assert.equal(edits(add.token)[0].body.content, "The count is **2**.");
+  assert.equal(edits(add.token)[0].body.components[0].components[0].custom_id, "b:counter:add-one");
+
+  const click = { ...base(), type: 3, message: { id: snowflake() }, data: { custom_id: "b:counter:add-one", component_type: 2 } };
+  assert.deepEqual(await post(click), { type: 6 });
+  await until(() => edits(click.token).length === 1, 15_000);
+  assert.equal(edits(click.token)[0].body.content, "The count is **3**.");
+
+  // The schedule posts with the app's own token.
+  await node.db.query("update bot_schedules set next_at = now() where bot = 'counter' and name = 'daily'");
+  await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
+  const daily = rest.find("POST", `/channels/${CHANNEL}/messages`)[0];
+  assert.equal(daily.body.content, "Daily count: **3**.");
+  assert.equal(daily.headers.authorization, `Bot ${own.token}`);
+
+  // The owner resets the token in the portal: the next post gets a 401, and the app needs a new token.
+  apps.apps.delete(own.token);
+  rest.handler = req => {
+    if (req.method === "POST" && req.path === `/channels/${CHANNEL}/messages`) return req.headers.authorization === `Bot ${own.token}` ? { status: 401, body: { message: "401: Unauthorized", code: 0 } } : undefined;
+    return apps.handle(req);
+  };
+  await node.db.query("update bot_schedules set next_at = now() where bot = 'counter' and name = 'daily'");
+  await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 2, 15_000);
+  for (let i = 0; i < 100 && (await connector.find(own.id))!.status === "ready"; i++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal((await connector.find(own.id))!.status, "needs_token");
+  // Its users are told plainly; the bot doesn't run.
+  const later = await post({ ...base(), type: 2, data: { id: "600000000000000002", name: "show", type: 1 } });
+  assert.equal(later.data.content, APP_NOT_READY);
 });

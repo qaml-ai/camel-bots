@@ -45,14 +45,17 @@ export class ThreadMap {
     } else this.#set(raw.id, null);
   }
 
-  /** The parent of a thread, or null for a channel that isn't one (or that we can't see). */
-  async parentOf(channel: Snowflake): Promise<Snowflake | null> {
+  /**
+   * The parent of a thread, or null for a channel that isn't one (or that we can't see). `rest` looks unknown channels
+   * up with another app's token (a bring-your-own app sees servers the shared app may not be in).
+   */
+  async parentOf(channel: Snowflake, rest: DiscordRest | null = this.#rest): Promise<Snowflake | null> {
     const known = this.#parents.get(channel);
     if (known !== undefined) return known;
-    if (!this.#rest) return null;
+    if (!rest) return null;
     const pending = this.#lookups.get(channel);
     if (pending) return pending;
-    const lookup = this.#rest
+    const lookup = rest
       .get<RawChannel>(`/channels/${channel}`)
       .then((raw) => {
         this.#channel(raw);

@@ -278,7 +278,7 @@ export class Bots {
   /** Bind the bot to a channel of a guild the user manages, where the app is. */
   async bind(bot: string, guild: string, channel: string) {
     const info = await this.channel(guild, channel);
-    const current = (await this.deps.admin.directory.guildBots(guild)).find(entry => entry.bot.id === bot)?.channels ?? [];
+    const current = await this.deps.admin.directory.channels(bot, guild);
     try { await bindBot(this.deps.admin, bot, guild, [...new Set([...current, channel])]); }
     catch (error) { throw this.conflict(error); }
     await this.deps.db.query(`
@@ -288,7 +288,7 @@ export class Bots {
   }
 
   async unbind(bot: string, guild: string, channel: string) {
-    const current = (await this.deps.admin.directory.guildBots(guild)).find(entry => entry.bot.id === bot)?.channels;
+    const current = await this.deps.admin.directory.channels(bot, guild);
     if (!current?.includes(channel)) throw notFound("The bot is not in that channel");
     const rest = current.filter(entry => entry !== channel);
     if (rest.length) await bindBot(this.deps.admin, bot, guild, rest);
