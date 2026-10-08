@@ -17,7 +17,9 @@ export AWS_REGION=$REGION
 cd "$here/terraform"
 
 [[ "$(aws sts get-caller-identity --query Account --output text)" == "$ACCOUNT_ID" ]] || { echo "AWS credentials are not for $ACCOUNT_ID." >&2; exit 1; }
-[[ -n "${CLOUDFLARE_API_TOKEN:-}" ]] || { echo "Set CLOUDFLARE_API_TOKEN (DNS edit on camelai.com)." >&2; exit 1; }
+# Cloudflare's tokens are 40 characters; reject an empty or pasted placeholder before planning.
+[[ -n "${CLOUDFLARE_API_TOKEN:-}" && ${#CLOUDFLARE_API_TOKEN} -ge 20 && $CLOUDFLARE_API_TOKEN =~ ^[A-Za-z0-9_-]+$ ]] \
+  || { echo "Set CLOUDFLARE_API_TOKEN to a Cloudflare API token with DNS edit on camelai.com (not a placeholder)." >&2; exit 1; }
 
 work=$(mktemp -d -t camel-bots-apply.XXXXXX)
 trap 'rm -rf "$work"' EXIT
@@ -38,7 +40,7 @@ if ! diff -q "$tfvars.orig" "$tfvars" >/dev/null; then echo "    prod.tfvars cha
 echo "==> tofu init"; tofu init -input=false >/dev/null
 plan=$work/plan
 echo "==> tofu plan"
-tofu plan -input=false -lock-timeout=60s -var-file="$tfvars" -out="$plan" >"$work/plan.log" || { cat "$work/plan.log"; exit 1; }
+tofu plan -input=false -lock-timeout=60s -var-file="$tfvars" -out="$plan" >"$work/plan.log" 2>&1 || { cat "$work/plan.log"; exit 1; }
 tofu show -json "$plan" > "$plan.json"
 jq -r '.resource_changes[] | select(.change.actions != ["no-op"] and .change.actions != ["read"]) | "\(.change.actions | join("+"))\t\(.address)"' "$plan.json" | LC_ALL=C sort > "$plan.changes"
 echo; echo "==> Changes"

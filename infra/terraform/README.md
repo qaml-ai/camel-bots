@@ -38,7 +38,9 @@ The script:
 1. fetches production's settings from `s3://camelai-terraform-state-904534089871/camel-bots/prod.tfvars`, and applies
    any `<variable>=<value>` arguments to them;
 2. plans and lists every resource change;
-3. refuses a plan that deletes or replaces anything, unless `ALLOW_DESTROY` names each such address;
+3. refuses a plan that deletes or replaces anything, unless `ALLOW_DESTROY` names each such address. Changing
+   `image_tag`, the environment or CPU/memory replaces the task definitions, which only registers new revisions:
+   `ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]'`;
 4. refuses `node_count` or `gateway_count` above 0 while any secret has no value;
 5. applies the saved plan only after you type `apply` (`CONFIRM=apply` when not at a terminal), and only then saves
    the changed `prod.tfvars`.
