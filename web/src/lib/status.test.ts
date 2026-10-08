@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import type { BotApp, Binding } from "@/api/types";
+import { statusLine } from "./status";
+
+const channel = (name: string): Binding => ({ guildId: "900000000000000001", guildName: "Dice Goblins", channelId: "910000000000000001", channelName: name });
+const pebble = (status: BotApp["status"]): BotApp => ({ id: "1300000000000000001", name: "Pebble", avatarUrl: null, status });
+type StatusBot = Parameters<typeof statusLine>[0];
+const bot = (patch: Partial<StatusBot> = {}): StatusBot => ({
+  status: "live",
+  bindings: [channel("dice-tower")],
+  releasedVersion: 2,
+  draftChanged: false,
+  app: null,
+  ...patch,
+});
+
+describe("statusLine", () => {
+  it("says where a live bot is, with a green dot", () => {
+    expect(statusLine(bot())).toEqual({ text: "Live in #dice-tower", dot: "green", changes: null });
+    expect(statusLine(bot({ bindings: [channel("dice-tower"), channel("general"), channel("tavern")] })).text).toBe("Live in #dice-tower +2");
+    expect(statusLine(bot({ bindings: [] })).text).toBe("Live");
+  });
+  it("shows a bot whose latest event failed as live: it's still answering", () => {
+    expect(statusLine(bot({ status: "error" }))).toEqual({ text: "Live in #dice-tower", dot: "green", changes: null });
+  });
+  it("has no dot when paused or a draft", () => {
+    expect(statusLine(bot({ status: "paused" }))).toEqual({ text: "Paused", dot: null, changes: null });
+    expect(statusLine(bot({ status: "draft", releasedVersion: null, draftChanged: true, bindings: [] }))).toEqual({ text: "Draft", dot: null, changes: null });
+  });
+  it("mentions unpublished changes only when a published bot's draft changed", () => {
+    expect(statusLine(bot({ draftChanged: true })).changes).toBe("Unpublished changes");
+    expect(statusLine(bot({ status: "paused", draftChanged: true })).changes).toBe("Unpublished changes");
+    // The API says a never-published draft has changed; there's nothing in Discord to differ from.
+    expect(statusLine(bot({ status: "draft", releasedVersion: null, draftChanged: true })).changes).toBeNull();
+  });
+  it("turns yellow when its own app needs a new token, or is turned off", () => {
+    expect(statusLine(bot({ app: pebble("needs_token") }))).toEqual({ text: "Needs a new token", dot: "yellow", changes: null });
+    expect(statusLine(bot({ app: pebble("needs_token"), status: "paused", draftChanged: true }))).toEqual({ text: "Needs a new token", dot: "yellow", changes: "Unpublished changes" });
+    expect(statusLine(bot({ app: pebble("disabled") }))).toEqual({ text: "Discord app turned off", dot: "yellow", changes: null });
+    expect(statusLine(bot({ app: pebble("ready") }))).toEqual({ text: "Live in #dice-tower", dot: "green", changes: null });
+  });
+});
