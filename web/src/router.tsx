@@ -1,11 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, Link, Outlet } from "@tanstack/react-router";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { z } from "zod";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { DiscordLayout } from "@/components/discord/shell";
 import { RequireMe } from "@/pages/require-me";
-import { Landing } from "@/pages/landing";
 import { Home } from "@/pages/home/home";
 import { Describe } from "@/pages/describe";
 import { api } from "@/api";
@@ -16,12 +16,18 @@ import { keys } from "@/api/queries";
 const loadBotPage = () => import("@/pages/bot/bot-page");
 const BotPage = lazy(() => loadBotPage().then((module) => ({ default: module.BotPage })));
 import { signinErrorText } from "@/lib/errors";
+import { pageUi } from "@/lib/ui-flag";
 import { useNotice } from "@/lib/use-notice";
+
+/** With the Discord-style UI on, signed-in pages show inside its shell (components/discord/shell.tsx). */
+const Layout = ({ children }: { children: ReactNode }) => (pageUi() === "discord" ? <DiscordLayout>{children}</DiscordLayout> : children);
 
 const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: () => (
     <TooltipProvider delayDuration={300}>
-      <Outlet />
+      <Layout>
+        <Outlet />
+      </Layout>
       <Toaster position="bottom-right" />
     </TooltipProvider>
   ),
@@ -39,15 +45,21 @@ const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
 const index = createRoute({
   getParentRoute: () => root,
   path: "/",
+  staticData: { shell: true },
   validateSearch: z.object({ signinError: z.string().optional(), installError: z.string().optional() }),
   component: function Index() {
     const search = index.useSearch();
     useNotice(search.installError ? `Adding camel bots to a server didn't finish: ${search.installError}` : null);
     const notice = search.signinError ? signinErrorText(search.signinError) : undefined;
-    return <RequireMe signedOut={<Landing notice={notice} />}>{(me) => <Home me={me} />}</RequireMe>;
+    return <RequireMe notice={notice}>{(me) => <Home me={me} />}</RequireMe>;
   },
 });
-const create = createRoute({ getParentRoute: () => root, path: "/new", component: () => <RequireMe>{(me) => <Describe me={me} />}</RequireMe> });
+const create = createRoute({
+  getParentRoute: () => root,
+  path: "/new",
+  staticData: { shell: true },
+  component: () => <RequireMe>{(me) => <Describe me={me} />}</RequireMe>,
+});
 
 const botSearch = z.object({
   tab: z.enum(["build", "dashboard"]).optional().catch(undefined),
@@ -59,6 +71,7 @@ const botSearch = z.object({
 export const botRoute = createRoute({
   getParentRoute: () => root,
   path: "/bots/$botId",
+  staticData: { shell: true },
   validateSearch: botSearch,
   // Everything the page needs starts now, side by side, not one after another as it renders: its code, the bot, and
   // the builder's chat (whose conversation then loads while the rest does). Not for a preload (a hover).
@@ -136,5 +149,9 @@ export const router = createRouter({
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;
+  }
+  interface StaticDataRouteOption {
+    /** A signed-in page: with the Discord-style UI on, it shows inside the shell, beside the rail. */
+    shell?: boolean;
   }
 }

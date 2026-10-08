@@ -17,10 +17,21 @@ export function UserAvatar({ me, className }: { me: Me; className?: string }) {
   );
 }
 
-export function UserMenu({ me }: { me: Me }) {
-  const { theme, setTheme, forced } = useTheme();
+/** Sign out, forget the signed-in person and their bots, and go back to the start. */
+export function useSignOut() {
   const client = useQueryClient();
   const navigate = useNavigate();
+  return async () => {
+    await api.signOut();
+    client.setQueryData(keys.me, null);
+    client.removeQueries({ queryKey: keys.bots });
+    void navigate({ to: "/" });
+  };
+}
+
+export function UserMenu({ me }: { me: Me }) {
+  const { theme, setTheme, forced } = useTheme();
+  const signOut = useSignOut();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -40,14 +51,7 @@ export function UserMenu({ me }: { me: Me }) {
             {theme === "dark" ? "Light mode" : "Dark mode"}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem
-          onSelect={async () => {
-            await api.signOut();
-            client.setQueryData(keys.me, null);
-            client.removeQueries({ queryKey: keys.bots });
-            void navigate({ to: "/" });
-          }}
-        >
+        <DropdownMenuItem onSelect={() => void signOut()}>
           <LogOut />
           Sign out
         </DropdownMenuItem>

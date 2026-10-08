@@ -7,13 +7,17 @@ import { createRoot } from "react-dom/client";
 import { toast } from "sonner";
 import { ApiError } from "@/api";
 import { ThemeProvider } from "@/lib/theme";
-import { currentUi } from "@/lib/ui-flag";
+import { pageUi } from "@/lib/ui-flag";
 import { router } from "./router";
 
 // The Discord-style UI, behind a switch while it's built (?ui=discord): its colours apply under `.discord`, and it's
-// dark only. On <html>, so dialogs and menus (portalled to <body>) get them too.
-const discord = currentUi() === "discord";
-if (discord) document.documentElement.classList.add("discord", "dark");
+// dark only. On <html>, so dialogs and menus (portalled to <body>) get them too (index.html adds them before the first
+// paint). It's called Camel.
+const discord = pageUi() === "discord";
+if (discord) {
+  document.documentElement.classList.add("discord", "dark");
+  document.title = "Camel";
+}
 
 // A session that ended (401 anywhere): back to the landing page, with a word about why.
 const signedOut = (error: unknown) => {

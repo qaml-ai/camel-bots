@@ -1,0 +1,117 @@
+import { Link, useMatchRoute } from "@tanstack/react-router";
+import { Plus } from "lucide-react";
+import type { FocusEvent, ReactElement } from "react";
+import type { Me } from "@/api";
+import { useBots } from "@/api/queries";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { railBot, type RailBot } from "@/lib/rail";
+import type { StatusDot } from "@/lib/status";
+import { cn } from "@/lib/utils";
+import { AccountMenu } from "./account-menu";
+import { CamelMark } from "./camel-mark";
+
+// An icon's page is open at exactly its address, whatever the query string says (?tab=dashboard, ?installed=1): for
+// its link's own aria-current, and for its pill.
+const exact = { exact: true, includeSearch: false } as const;
+const onPage = { includeSearch: false } as const;
+
+// A round icon that rounds off into a square on hover and while its page is open, as in Discord's server list.
+const icon =
+  "grid size-11 place-items-center overflow-hidden rounded-full bg-muted text-foreground transition-[border-radius,background-color,color] duration-150 outline-none group-hover/item:rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+/**
+ * The one side nav (docs/discord-ui.md): camel-builder at the top, your bots, + for a new bot, and your avatar (the
+ * account menu) at the bottom. Only the middle scrolls.
+ */
+export function Rail({ me, className }: { me: Me; className?: string }) {
+  const bots = useBots();
+  const match = useMatchRoute();
+  const home = !!match({ to: "/", ...onPage });
+  const making = !!match({ to: "/new", ...onPage });
+  return (
+    <nav aria-label="camel-builder and your bots" className={cn("flex w-[72px] flex-none flex-col bg-background", className)}>
+      <div className="flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto py-3 [scrollbar-width:none]">
+        <RailItem tip="camel-builder" sub="Make and change your bots" active={home}>
+          <Link
+            to="/"
+            activeOptions={exact}
+            aria-label="camel-builder, make and change your bots"
+            className={cn(icon, home ? "rounded-[14px] bg-white text-black" : "text-white group-hover/item:bg-white group-hover/item:text-black")}
+          >
+            <CamelMark className="size-7" />
+          </Link>
+        </RailItem>
+        <div aria-hidden className="h-0.5 w-8 flex-none rounded-full bg-input" />
+        {bots.isPending ? <div aria-hidden className="size-11 flex-none animate-pulse rounded-full bg-muted" /> : null}
+        {bots.data?.map((bot) => <BotItem key={bot.id} bot={railBot(bot)} active={!!match({ to: "/bots/$botId", params: { botId: bot.id }, ...onPage })} />)}
+        <RailItem tip="Make a new bot" active={making}>
+          <Link
+            to="/new"
+            activeOptions={exact}
+            aria-label="Make a new bot"
+            className={cn(icon, making ? "rounded-[14px] bg-success text-white" : "text-success group-hover/item:bg-success group-hover/item:text-white")}
+          >
+            <Plus className="size-[22px]" />
+          </Link>
+        </RailItem>
+      </div>
+      <div className="flex flex-none flex-col items-center pt-2.5 pb-3.5">
+        <AccountMenu me={me} />
+      </div>
+    </nav>
+  );
+}
+
+function BotItem({ bot, active }: { bot: RailBot; active: boolean }) {
+  return (
+    <RailItem tip={bot.name} sub={bot.status} active={active} dot={bot.dot}>
+      <Link to="/bots/$botId" params={{ botId: bot.id }} activeOptions={exact} aria-label={bot.label} className={cn(icon, active && "rounded-[14px]")}>
+        {bot.picture ? <img src={bot.picture} alt="" className="size-full object-cover" /> : <span className="text-[22px] leading-none">{bot.emoji}</span>}
+      </Link>
+    </RailItem>
+  );
+}
+
+// Tooltips show on mouse hover and on keyboard focus, never after a tap: a tap focuses the link too (after the pointer
+// is up, so the tooltip's own check misses it), and on a phone that would leave the tooltip on screen.
+const keyboardOnly = (event: FocusEvent<HTMLElement>) => {
+  if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
+};
+
+/** One rail icon: the pill on its left edge (short on hover, tall while its page is open), its tooltip and status dot. */
+function RailItem({ tip, sub, active, dot, children }: { tip: string; sub?: string; active: boolean; dot?: StatusDot | null; children: ReactElement }) {
+  return (
+    <div data-slot="rail-item" className="group/item relative flex w-[72px] flex-none justify-center">
+      <span
+        data-slot="rail-pill"
+        aria-hidden
+        className={cn(
+          "absolute top-1/2 left-0 w-1 -translate-y-1/2 rounded-r-[4px] bg-dc-strong transition-all duration-150",
+          active ? "h-10 scale-100" : "h-2 scale-0 group-hover/item:h-5 group-hover/item:scale-100",
+        )}
+      />
+      <Tooltip delayDuration={0} disableHoverableContent>
+        <TooltipTrigger asChild onFocus={keyboardOnly}>
+          {children}
+        </TooltipTrigger>
+        <TooltipContent
+          side="right"
+          sideOffset={18}
+          arrow={false}
+          className="flex flex-col rounded-md border border-input bg-popover px-3 py-[7px] text-sm font-semibold whitespace-nowrap text-dc-strong shadow-[0_8px_24px_rgb(0_0_0/0.5)]"
+        >
+          {tip}
+          {sub ? <span className="text-xs font-normal text-muted-foreground">{sub}</span> : null}
+        </TooltipContent>
+      </Tooltip>
+      {dot ? (
+        <span
+          data-slot="status-dot"
+          data-dot={dot}
+          aria-hidden
+          className={cn("pointer-events-none absolute right-2.5 -bottom-[3px] size-3.5 rounded-full border-[3px] border-background", dot === "green" ? "bg-success" : "bg-warning")}
+        />
+      ) : null}
+    </div>
+  );
+}
