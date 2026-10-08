@@ -1,0 +1,80 @@
+// The builder's definition reaching live agents when it changes, and its tools accepting identity tokens for every
+// URL the app answers at (src/api/builder.ts). camelRun faked at its HTTP API; tokens signed by the SDK's testRuntime.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { testRuntime } from "@camelai/run/testing";
+import { Builder } from "../src/api/builder.ts";
+
+/** camelRun's definitions API: the upsert answers `definition` (as stored), PATCHes are recorded. */
+async function fakeCamelRun() {
+  const patches: Array<{ path: string; body: any }> = [];
+  let definition = { id: "def_builder", revision: 1, createdAt: 0, updatedAt: 0 };
+  const server = createServer(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const body = text ? JSON.parse(text) : null;
+    const send = (value: unknown) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
+    const path = req.url!.split("?")[0];
+    if (path === "/v1/me") return send({ tenant: "test", via: "key" });
+    if (req.method === "POST" && path === "/v1/definitions") return send({ ...body, ...definition });
+    if (req.method === "PATCH" && path === `/v1/definitions/${definition.id}`) {
+      patches.push({ path, body });
+      return send({ ...definition, applied: [{ agent: "agent_1", requestId: "r1", status: "updated" }] });
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    patches,
+    set: (next: Partial<typeof definition>) => { definition = { ...definition, ...next }; },
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }),
+  };
+}
+
+const camelRun = await fakeCamelRun();
+after(() => camelRun.close());
+
+const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch } = {}) => new Builder({
+  db: null as never, auth: null as never,
+  // Every bot belongs to someone else: a call that gets past the token check is answered with that error.
+  bots: { owned: async () => { throw new Error("not yours"); } } as never,
+  camelRun: { url: camelRun.url, apiKey: "camelrun-key", ...(options.fetch ? { fetch: options.fetch } : {}) },
+  publicUrl: "https://bots.camelai.com",
+  ...(options.publicAliases ? { publicAliases: options.publicAliases } : {}),
+});
+
+test("a definition this upsert changed (a new revision) is applied to live agents; an unchanged one is not", async () => {
+  camelRun.set({ revision: 1, updatedAt: Date.now() });
+  await builder().definitionId();
+  assert.equal(camelRun.patches.length, 0, "a first revision has no agents on an older one");
+
+  camelRun.set({ revision: 3, updatedAt: Date.now() - 3600_000 });
+  await builder().definitionId();
+  assert.equal(camelRun.patches.length, 0, "unchanged: its last update is old");
+
+  camelRun.set({ revision: 4, updatedAt: Date.now() });
+  const id = await builder().definitionId();
+  assert.equal(id, "def_builder");
+  assert.deepEqual(camelRun.patches, [{ path: "/v1/definitions/def_builder", body: { revision: 4, apply: "all" } }]);
+});
+
+test("the tools accept identity tokens for the public URL and its aliases, and no other", async () => {
+  const runtime = await testRuntime({ url: camelRun.url });
+  const fetchVia = ((input: RequestInfo | URL, init?: RequestInit) =>
+    new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? runtime.fetch(input as never, init) : fetch(input, init)) as typeof fetch;
+  const handler = await builder({ publicAliases: ["https://bots-next.camelai.com"], fetch: fetchVia }).toolServer();
+  const call = async (audience: string) => {
+    const request = await runtime.request(audience, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_files", arguments: {} } }, { subject: "u1", context: { bot: "b1" } });
+    // Served at the same path whatever name the token was for (the ALB answers every name).
+    return handler(new Request("https://bots.camelai.com/builder/mcp", { method: "POST", headers: request.headers, body: await request.text() }));
+  };
+  for (const audience of ["https://bots.camelai.com/builder/mcp", "https://bots-next.camelai.com/builder/mcp"]) {
+    const response = await call(audience);
+    assert.equal(response.status, 200, audience);
+    assert.match(await response.text(), /no longer belongs/, `${audience}: past the token check, refused for the bot`);
+  }
+  assert.equal((await call("https://elsewhere.example/builder/mcp")).status, 401);
+});

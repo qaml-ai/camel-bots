@@ -23,12 +23,19 @@ export interface BuilderConfig {
   camelRun: { url: string; apiKey: string; fetch?: typeof globalThis.fetch };
   /** Where camelRun reaches this app's tools: `<publicUrl>/builder/mcp`. */
   publicUrl: string;
+  /**
+   * Other URLs the app answers at (https://bots-next.camelai.com): the tools also accept identity tokens for
+   * `<alias>/builder/mcp`, which an agent still on an older revision of the definition carries.
+   */
+  publicAliases?: string[];
   model?: string;
 }
 
 /** A bot's builder agent: one per bot, made from the builder definition, acting for the bot's owner. */
 export const agentKey = (bot: string) => `builder-${bot}`;
 const TOOLS_PATH = "/builder/mcp";
+/** How recent a definition's update must be for this process to apply it to live agents (see definitionId). */
+const APPLY_WINDOW_MS = 120_000;
 
 /**
  * The builder: a camelRun agent per bot, whose tools (the bot's draft files, check, preview, logs) this app serves over
@@ -71,9 +78,18 @@ export class Builder {
     });
   }
 
-  /** The builder definition's id, made or updated once per process. */
+  /**
+   * The builder definition's id, made or updated once per process. When this upsert changed it (a new revision: the
+   * prompt, model or tools' URL changed), it is applied to the live builder agents too, which otherwise stay on the
+   * revision they were made from.
+   */
   definitionId(): Promise<string> {
-    return this.definition ??= this.agents.runtime.upsertDefinition("camel-bots-builder", {
+    return this.definition ??= this.upsertDefinition().catch(error => { this.definition = undefined; throw error; });
+  }
+
+  private async upsertDefinition(): Promise<string> {
+    const started = Date.now();
+    const definition = await this.agents.runtime.upsertDefinition("camel-bots-builder", {
       name: "camel-bots builder",
       description: "Builds one camel-bots Discord bot with its owner",
       systemPrompt: BUILDER_INSTRUCTIONS,
@@ -81,7 +97,15 @@ export class Builder {
       fileTools: false,
       ...(this.config.model ? { model: this.config.model } : {}),
       mcpServers: [{ name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct" }],
-    }).then(definition => definition.id).catch(error => { this.definition = undefined; throw error; });
+    });
+    // Changed by this call (an unchanged upsert returns it as it was), or by another node starting with the same change
+    // moments ago: applying twice is harmless. `revision` makes it apply only that revision, not a newer one.
+    if (definition.revision > 1 && definition.updatedAt >= started - APPLY_WINDOW_MS) {
+      const applied = await this.agents.runtime.updateDefinition(definition.id, { revision: definition.revision, apply: "all" });
+      const failed = (applied.applied ?? []).filter(result => result.status === "failed");
+      console.log(JSON.stringify({ type: "builder_definition_applied", revision: definition.revision, agents: applied.applied?.length ?? 0, failed: failed.length }));
+    }
+    return definition.id;
   }
 
   // The same here and in the chat handler, so neither reconfigures the agent the other made.
@@ -119,7 +143,8 @@ export class Builder {
     return this.tools ??= (async () => {
       const tenant = await (this.tenant ??= this.agents.runtime.me().then(me => me.tenant));
       return serveTools(this.toolset(), {
-        runtime: this.config.camelRun.url, tenant, audience: new URL(TOOLS_PATH, this.config.publicUrl).toString(),
+        runtime: this.config.camelRun.url, tenant,
+        audience: [this.config.publicUrl, ...(this.config.publicAliases ?? [])].map(base => new URL(TOOLS_PATH, base).toString()),
         ...(this.config.camelRun.fetch ? { fetch: this.config.camelRun.fetch } : {}),
       });
     })().catch(error => { this.tools = undefined; throw error; });
