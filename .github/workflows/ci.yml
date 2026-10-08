@@ -22,6 +22,7 @@ jobs:
       - run: chmod +x sandbox/v8-exec/target/release/v8-exec
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libsqlite3-dev
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
