@@ -63,7 +63,7 @@ export interface BotsDeps {
   /** The app's REST client (its bot token): channels of guilds. */
   rest: DiscordRest;
   pool?: CodeExecutor;
-  /** Called after a bot is created and before it is deleted (the builder's agent). */
+  /** Called after a bot is created, and before it is deleted (its draft leaves camel-builder, and its volume goes). */
   onCreate?(bot: string, owner: string): Promise<void>;
   onDelete?(bot: string): Promise<void>;
   /** After a rollback reset the saved code to `files`: make the builder's draft the same (src/api/drafts.ts). */

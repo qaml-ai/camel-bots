@@ -1,6 +1,7 @@
 import { ArrowUp, Square } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { MAX_MESSAGE } from "@/lib/kickoff";
 
 /** `initial`: a message handed over by the page that opened the builder, there to edit or send. */
 export function Composer({ busy, disabled, initial, onSend, onStop }: { busy: boolean; disabled: boolean; initial?: string; onSend: (text: string) => void; onStop: () => void }) {
@@ -32,6 +33,7 @@ export function Composer({ busy, disabled, initial, onSend, onStop }: { busy: bo
             if (initial) event.currentTarget.setSelectionRange(event.currentTarget.value.length, event.currentTarget.value.length);
           }}
           value={text}
+          maxLength={MAX_MESSAGE}
           disabled={disabled}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {

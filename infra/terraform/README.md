@@ -135,8 +135,8 @@ them before that.
 
 ## camelRun tenant
 
-The app's AI runs on camelRun (https://run.camelai.com): bots' `ctx.ai` replies (stateless runs), and the builder (an
-agent per bot, its definition, its draft volume). All of it lives in one camelRun tenant per environment.
+The app's AI runs on camelRun (https://run.camelai.com): bots' `ctx.ai` replies (stateless runs), and camel-builder (an
+agent per user, its definition, each bot's draft volume). All of it lives in one camelRun tenant per environment.
 
 - **Production: tenant `camel-bots`**, made on 2026-10-08 with camelRun's `infra/tenant.sh` (in `~/agent-runtime`). It is
   in camelRun's tenants file with no `billing`, so it is unbilled: model calls use the platform's keys and are recorded
@@ -193,15 +193,23 @@ infra/tenant.sh set-limit camel-bots <n|default>      # busy agents across the f
 
 Changes take effect within a minute, with no restart; running agents are unaffected.
 
-### The builder definition, per environment
+### camel-builder's definition and agents, per environment
 
-The builder's camelRun definition is keyed by environment (`definitionKey` in `src/api/builder.ts`):
-`camel-bots-builder` exactly when `PUBLIC_URL` is `https://bots.camelai.com`, and `camel-bots-builder-<host>` for any
-other URL (a tunnel, `localhost`). A node upserts its own definition, and applies a new revision to live agents only
-when its tools' URL is the node's own public URL or an alias (it logs `builder_definition_apply_refused` otherwise).
-Production and development can't collide twice over: they are in different tenants, and their definitions would
-differ by key even in the same one. (On 2026-10-08, before both guards, a dev node in the shared tenant pointed
-production's builders at its tunnel.)
+camel-builder's camelRun keys are per environment (`src/api/builder.ts`):
+- **The definition** (`definitionKey`): `camel-builder` exactly when `PUBLIC_URL` is `https://bots.camelai.com`, and
+  `camel-builder-<host>` for any other URL (a tunnel, `localhost`).
+- **Each user's agent** (`userAgentKey`): `camel-builder-<user id>` in production, and
+  `camel-builder-<8 hex of sha256(host)>-<user id>` elsewhere.
+
+A node upserts its own definition, and applies a new revision to live agents only when its tools' URL is the node's
+own public URL or an alias (it logs `builder_definition_apply_refused` otherwise). Environments are meant to be in
+different tenants (above), but a node pointed at the same tenant as another still never shares its definition or its
+users' agents: the keys differ. (On 2026-10-08, before these guards, a dev node in a shared tenant pointed production's
+builders at its tunnel.)
+
+The per-bot builders from before (definition `camel-bots-builder` or `camel-bots-builder-<host>`, agents
+`builder-<bot id>`) are no longer used, and a cleanup script is to delete them. Dev tunnels also leave
+`camel-builder-<hash>-<user id>` agents and `camel-builder-<host>` definitions behind in their tenant.
 
 ## Scaling up
 
