@@ -181,7 +181,7 @@ test("client: one REST client per token generation; a 401 marks only the generat
   // The current one's does; then the app is unavailable until a new token.
   fakes.apps.delete(app.token);
   await assert.rejects(second.rest.get("/users/@me"), { status: 401 });
-  await new Promise(resolve => setTimeout(resolve, 50));
+  for (let i = 0; i < 200 && (await d.find(app.id))!.status === "ready"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   const marked = (await d.find(app.id))!;
   assert.equal(marked.status, "needs_token");
   assert.match(marked.statusDetail!, /stopped accepting/);
