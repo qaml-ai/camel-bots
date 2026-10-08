@@ -10,6 +10,16 @@
       try {
         if (localStorage.getItem("camel-bots:theme") === "light") document.documentElement.classList.remove("dark");
       } catch {}
+      // The Discord-style UI's switch (src/lib/ui-flag.ts, which also remembers it), dark only: its look from the
+      // first paint, not once the app has loaded.
+      try {
+        var ui = new URLSearchParams(location.search).get("ui");
+        var saved = null;
+        try {
+          saved = localStorage.getItem("camel-bots:ui");
+        } catch {}
+        if (ui === "discord" || (ui !== "classic" && saved === "discord")) document.documentElement.classList.add("discord", "dark");
+      } catch {}
     </script>
   </head>
   <body>
