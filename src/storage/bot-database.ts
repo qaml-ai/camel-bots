@@ -371,13 +371,15 @@ export class BotDatabase implements BotStorage, BotSql {
     this.cut(event);
     this.connection.trusted(db => db.exec("savepoint schema_change"));
     let done = false;
+    const before = this.schemaVersion.get()?.schema_version;
     try {
       const result = this.bounded(event, () => run(this.connection.db.prepare(sql)));
       const problem = this.connection.trusted(keylessTable);
       if (problem) throw new SqlRefused(problem);
       this.connection.trusted(db => db.exec("release schema_change"));
       done = true;
-      event.steps.push({ type: "schema", sql });
+      // One that changed nothing (`create table if not exists`, which ctx.kv runs in each event using it) is not logged.
+      if (this.schemaVersion.get()?.schema_version !== before) event.steps.push({ type: "schema", sql });
       return result;
     } catch (error) {
       if (!done && !event.broken && this.connection.db.isTransaction) this.connection.trusted(db => db.exec("rollback to schema_change; release schema_change"));

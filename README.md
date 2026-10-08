@@ -12,3 +12,54 @@ An event runs in a fresh v8-exec process; the pool keeps two started ahead (AGEN
 `ctx.kv.set` and a `ctx.reply` (tests/runtime.test.ts) takes p50 6.7 ms and p95 11.1 ms on CI (Linux x86_64, seccomp on,
 test files running alongside), and p50 1.4 ms and p95 2.5 ms on an M-series Mac (no seccomp). Without a process started
 ahead it is p50 4.5–5.2 ms on the Mac. A ~220 KB script takes about 8.5 ms at p50.
+
+## Run locally
+
+A node is one process (`src/app/main.ts`): Discord's interactions endpoint and gateway shards, the bots' SQLite
+databases (durable in Postgres, snapshotted to S3 or a folder), v8-exec for their code, and the scheduler. Every node
+runs the same code; a bot's events go to the node that owns it.
+
+You need Node 22.12+, Postgres 16, a C compiler (the SQLite guard, `npm run build:native`) and Rust (`npm run
+build:v8-exec`).
+
+```sh
+npm ci && npm run build:native && npm run build:v8-exec
+docker run -d --name camel-bots-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16-alpine
+export DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres
+export INTERNAL_SECRET=$(openssl rand -hex 24)
+export DISCORD_TOKEN=... DISCORD_APPLICATION_ID=... DISCORD_PUBLIC_KEY=... CAMELRUN_API_KEY=...
+npm start
+```
+
+| Variable | |
+|---|---|
+| `DATABASE_URL` | Postgres; the node creates its tables on start. |
+| `INTERNAL_SECRET` | Shared by every node: they forward events to each other with it, and `npm run release` uses it. |
+| `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY` | The shared camel app, from the developer portal. |
+| `DISCORD_SHARDS` | `all` (default), `none`, or `<ids>/<total>` (`0,1/4`). Give each shard to exactly one node. |
+| `CAMELRUN_API_KEY` | For `ctx.ai`; `CAMELRUN_URL` (default https://run.camelai.com), `AI_DAILY_USD` per bot (default 1). |
+| `PORT`, `HOST` | The node's server (default `0.0.0.0:8080`): `POST /interactions`, `/internal/*`, `/healthz`. |
+| `INTERNAL_URL` | How other nodes reach this one (default `http://<hostname>:<port>`). |
+| `NODE_NAME` | Its name in the cluster (default the hostname). |
+| `DATA_DIR` | Bots' local files (default `./data`); snapshots go to `S3_BUCKET` (`S3_PREFIX`) or `$DATA_DIR/objects`. |
+
+Release a bot from a folder: it is bundled, stored as a new version and released through the node at `NODE_URL`
+(default `http://127.0.0.1:8080`), which registers its commands and schedules.
+
+```sh
+npm run release -- examples/counter-bot --bot counter --guild <guild id> --channel <channel id>
+```
+
+`--guild` and `--channel` bind the bot there first (and `--name` sets the slash command it gets, `/counter`).
+
+SIGTERM drains a node: it stops taking work, finishes running events, snapshots and releases its bots, and leaves.
+
+### Against a real test guild
+
+1. In the [developer portal](https://discord.com/developers/applications), make an application with a bot user; turn
+   on the Message Content intent; copy its token, application id and public key.
+2. Expose the node over https (for example `cloudflared tunnel --url http://localhost:8080`) and set the
+   application's Interactions Endpoint URL to `https://<tunnel>/interactions`. Discord checks it with a signed PING.
+3. Install the app in your test server: `https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot+applications.commands&permissions=274877992000`.
+4. Release the counter with `--guild` and `--channel` as above, then try `/counter add`, the +1 button, and
+   `@<app> hello` in that channel.

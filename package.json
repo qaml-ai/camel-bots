@@ -8,6 +8,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
+    "start": "node --experimental-strip-types --disable-warning=ExperimentalWarning src/app/main.ts",
+    "release": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/release.ts",
     "build:v8-exec": "cd sandbox/v8-exec && cargo build --release",
     "build:native": "sh native/sqlite-guard/build.sh",
     "pretest": "npm run build:native",

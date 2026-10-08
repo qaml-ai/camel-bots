@@ -1,0 +1,173 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { isIP, type LookupFunction } from "node:net";
+import { HostError } from "../discord/index.ts";
+
+/**
+ * `ctx.fetch`'s outbound policy (camelRun's src/outbound.ts, small): https only, to the public internet. The host name
+ * is resolved here, every address it resolves to is checked, and the connection goes to the checked address (the
+ * request's `lookup` returns it), so DNS rebinding cannot swap in an internal one. No redirects are followed (a 3xx is
+ * the bot's to read), each request has a deadline and a response size cap, and each bot a rate.
+ */
+export interface OutboundPolicy {
+  /** http:// as well (tests and development only). */
+  allowHttp?: boolean;
+  /** Ranges reachable despite the built-in blocks, e.g. 127.0.0.1/32 for a test server. */
+  allow?: string[];
+  /** Resolves host names; the system resolver by default. */
+  resolve?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+  maxRequestBytes?: number;
+  /** Requests per bot per minute, on this node. */
+  perMinute?: number;
+}
+
+// Loopback, unspecified, private, CGNAT, link-local (the cloud metadata endpoints), protocol assignments,
+// documentation, benchmarking, 6to4 relay, multicast and reserved; for IPv6 also unique local, site-local and Teredo.
+const BLOCKED_V4 = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24",
+  "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4"];
+const BLOCKED_V6 = ["::/96", "64:ff9b:1::/48", "100::/64", "2001::/32", "2001:db8::/32", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8"];
+
+type Cidr = { bytes: Uint8Array; prefix: number };
+
+/** An address as bytes: 4 for IPv4, 16 for IPv6; undefined when it is neither. */
+export function addressBytes(address: string): Uint8Array | undefined {
+  const version = isIP(address);
+  if (version === 4) return Uint8Array.from(address.split(".").map(Number));
+  if (version !== 6) return undefined;
+  let text = address.toLowerCase().split("%")[0];
+  let tail: number[] = [];
+  const dotted = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (dotted) {
+    const v4 = dotted[2].split(".").map(Number);
+    tail = [(v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]];
+    text = dotted[1].endsWith("::") ? dotted[1] : dotted[1].slice(0, -1);
+  }
+  const halves = text.split("::");
+  const groups = (part: string | undefined) => part ? part.split(":").map(group => parseInt(group, 16)) : [];
+  const left = groups(halves[0]), right = groups(halves[1]);
+  const zeros = halves.length > 1 ? 8 - tail.length - left.length - right.length : 0;
+  const all = [...left, ...Array(Math.max(0, zeros)).fill(0), ...right, ...tail];
+  if (all.length !== 8) return undefined;
+  const bytes = new Uint8Array(16);
+  all.forEach((group, index) => { bytes[index * 2] = group >> 8; bytes[index * 2 + 1] = group & 0xff; });
+  return bytes;
+}
+
+function cidr(text: string): Cidr {
+  const [address, bits] = text.trim().split("/");
+  const bytes = addressBytes(address);
+  const prefix = bits === undefined ? (bytes?.length ?? 0) * 8 : Number(bits);
+  if (!bytes || !Number.isInteger(prefix) || prefix < 0 || prefix > bytes.length * 8) throw new Error(`Invalid CIDR ${text}`);
+  return { bytes, prefix };
+}
+
+function within(bytes: Uint8Array, range: Cidr) {
+  if (bytes.length !== range.bytes.length) return false;
+  for (let bit = 0; bit < range.prefix; bit += 8) {
+    const mask = range.prefix - bit >= 8 ? 0xff : (0xff << (8 - (range.prefix - bit))) & 0xff;
+    if ((bytes[bit / 8] & mask) !== (range.bytes[bit / 8] & mask)) return false;
+  }
+  return true;
+}
+
+const BUILT_IN = [...BLOCKED_V4, ...BLOCKED_V6].map(cidr);
+const MAPPED = cidr("::ffff:0:0/96"), NAT64 = cidr("64:ff9b::/96"), SIX_TO_FOUR = cidr("2002::/16");
+const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+
+export class Outbound {
+  private readonly allowHttp: boolean;
+  private readonly allow: Cidr[];
+  private readonly resolve: NonNullable<OutboundPolicy["resolve"]>;
+  private readonly timeoutMs: number;
+  private readonly maxResponseBytes: number;
+  private readonly maxRequestBytes: number;
+  private readonly perMinute: number;
+  private readonly recent = new Map<string, number[]>();
+
+  constructor(policy: OutboundPolicy = {}) {
+    this.allowHttp = !!policy.allowHttp;
+    this.allow = (policy.allow ?? []).map(cidr);
+    this.resolve = policy.resolve ?? (hostname => dnsLookup(hostname, { all: true, verbatim: true }));
+    this.timeoutMs = policy.timeoutMs ?? 10_000;
+    this.maxResponseBytes = policy.maxResponseBytes ?? 1024 * 1024;
+    this.maxRequestBytes = policy.maxRequestBytes ?? 1024 * 1024;
+    this.perMinute = policy.perMinute ?? 60;
+  }
+
+  /** Why `address` may not be reached, or undefined when it may. */
+  blocked(address: string): string | undefined {
+    const bytes = addressBytes(address);
+    if (!bytes) return "not an IP address";
+    if (this.allow.some(range => within(bytes, range))) return undefined;
+    if (BUILT_IN.some(range => within(bytes, range))) return "a private, local or reserved address";
+    // An IPv6 address that carries an IPv4 one (mapped, NAT64, 6to4) reaches that.
+    const inner = bytes.length === 16 && (within(bytes, MAPPED) || within(bytes, NAT64)) ? bytes.slice(12) : bytes.length === 16 && within(bytes, SIX_TO_FOUR) ? bytes.slice(2, 6) : undefined;
+    return inner ? this.blocked(inner.join(".")) : undefined;
+  }
+
+  private take(bot: string) {
+    const now = Date.now();
+    const recent = (this.recent.get(bot) ?? []).filter(at => at > now - 60_000);
+    if (recent.length >= this.perMinute) throw new HostError(`fetch is limited to ${this.perMinute} requests a minute per bot`);
+    recent.push(now);
+    this.recent.set(bot, recent);
+    if (this.recent.size > 10_000) for (const [key, times] of this.recent) if (!times.some(at => at > now - 60_000)) this.recent.delete(key);
+  }
+
+  /** BotHost.fetch for `bot`. Refusals and failures are HostErrors: the bot's to catch. */
+  async fetch(bot: string, input: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+    let url: URL;
+    try { url = new URL(input); } catch { throw new HostError(`Invalid URL: ${String(input).slice(0, 200)}`); }
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && this.allowHttp)) throw new HostError(`Only https:// URLs are allowed, not ${url.protocol}//`);
+    if (url.username || url.password) throw new HostError("URLs may not carry credentials");
+    const method = (init.method ?? "GET").toUpperCase();
+    if (!METHODS.has(method)) throw new HostError(`fetch takes ${[...METHODS].join(", ")}`);
+    const body = init.body === undefined ? undefined : Buffer.from(init.body);
+    if (body && body.byteLength > this.maxRequestBytes) throw new HostError(`A request body is at most ${this.maxRequestBytes} bytes`);
+    this.take(bot);
+    const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
+    let addresses: Array<{ address: string; family: number }>;
+    if (isIP(host)) addresses = [{ address: host, family: isIP(host) }];
+    else {
+      try { addresses = await this.resolve(host); } catch { throw new HostError(`${host} does not resolve`); }
+      if (!addresses.length) throw new HostError(`${host} does not resolve`);
+    }
+    for (const { address } of addresses) {
+      const reason = this.blocked(address);
+      if (reason) throw new HostError(`${host} ${isIP(host) ? "is" : `resolves to ${address},`} ${reason}`);
+    }
+    // The connection goes to the address checked above, whatever the name resolves to by then.
+    const pinned = addresses[0];
+    const lookup: LookupFunction = (_hostname, options, callback) => {
+      if (options.all) (callback as (error: null, addresses: Array<{ address: string; family: number }>) => void)(null, [pinned]);
+      else callback(null, pinned.address, pinned.family);
+    };
+    const headers: Record<string, string> = { ...init.headers, ...(body ? { "content-length": String(body.byteLength) } : {}) };
+    return new Promise((resolve, reject) => {
+      const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, { method, headers, lookup, timeout: this.timeoutMs }, (response: IncomingMessage) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        response.on("data", (chunk: Buffer) => {
+          size += chunk.byteLength;
+          if (size > this.maxResponseBytes) return request.destroy(new HostError(`The response is over ${this.maxResponseBytes} bytes`));
+          chunks.push(chunk);
+        });
+        response.on("end", () => {
+          clearTimeout(deadline);
+          const flat: Record<string, string> = {};
+          for (const [name, value] of Object.entries(response.headers)) if (value !== undefined) flat[name] = Array.isArray(value) ? value.join(", ") : value;
+          resolve({ status: response.statusCode ?? 0, headers: flat, body: Buffer.concat(chunks).toString("utf8") });
+        });
+        response.on("error", error => request.destroy(error));
+      });
+      // The whole exchange, not only idle time: a slow trickle ends too.
+      const deadline = setTimeout(() => request.destroy(new HostError(`No complete response within ${this.timeoutMs} ms`)), this.timeoutMs);
+      request.on("timeout", () => request.destroy(new HostError(`No response within ${this.timeoutMs} ms`)));
+      request.on("error", error => { clearTimeout(deadline); reject(error instanceof HostError ? error : new HostError(`fetch failed: ${error.message}`)); });
+      request.end(body);
+    });
+  }
+}
