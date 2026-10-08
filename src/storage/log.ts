@@ -95,15 +95,15 @@ export async function readLog(db: pg.Pool, bot: string): Promise<{ snapshot?: Sn
 /**
  * Record a snapshot that covers the log through `snapshot.seq` and delete the rows it covers, in one short transaction
  * that holds the claim's ownership row FOR SHARE (LostClaim once it is not current). The snapshot must already be in
- * object storage. Says whether it was recorded (not when one as recent already was) and the key of the one it replaced.
+ * object storage. Says whether it was recorded (not when one as recent already was).
  */
-export async function recordSnapshot(db: pg.Pool, claim: Claim, snapshot: Snapshot): Promise<{ recorded: boolean; replaced?: string }> {
+export async function recordSnapshot(db: pg.Pool, claim: Claim, snapshot: Snapshot): Promise<{ recorded: boolean }> {
   const client = await db.connect();
   try {
     await client.query("begin");
     const { rowCount } = await client.query("select 1 from bot_owners where bot = $1 and session = $2 and epoch = $3 for share", [claim.bot, claim.session, claim.epoch]);
     if (!rowCount) throw new LostClaim(claim.bot);
-    const { rows: [previous] } = await client.query("select key, seq from bot_snapshots where bot = $1 for update", [claim.bot]);
+    const { rows: [previous] } = await client.query("select seq from bot_snapshots where bot = $1 for update", [claim.bot]);
     if (previous && Number(previous.seq) >= snapshot.seq) { await client.query("rollback"); return { recorded: false }; }
     await client.query(`
       insert into bot_snapshots (bot, seq, key, sha256, hash, bytes) values ($1, $2, $3, $4, $5, $6)
@@ -111,7 +111,7 @@ export async function recordSnapshot(db: pg.Pool, claim: Claim, snapshot: Snapsh
         bytes = excluded.bytes, created_at = now()`, [claim.bot, snapshot.seq, snapshot.key, snapshot.sha256, snapshot.hash, snapshot.bytes]);
     await client.query("delete from bot_log where bot = $1 and seq <= $2", [claim.bot, snapshot.seq]);
     await client.query("commit");
-    return { recorded: true, replaced: previous && previous.key !== snapshot.key ? previous.key : undefined };
+    return { recorded: true };
   } catch (error) {
     await client.query("rollback").catch(() => {});
     throw error;

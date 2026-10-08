@@ -110,8 +110,8 @@ test("compaction and restore are equivalent to never compacting, and restoring t
   assert.equal(db.position.snapshotSeq, 17);
   const { rows } = await admin.query("select seq from bot_log order by seq");
   assert.deepEqual(rows.map(row => Number(row.seq)), [18, 19, 20, 21]);
-  // The snapshot it replaced is gone; one object remains.
-  assert.deepEqual([...objects.objects.keys()], ["snapshots/bot/17-1.sqlite.gz"]);
+  // The snapshot it replaced stays for the collector (snapshot-gc.ts).
+  assert.deepEqual([...objects.objects.keys()].sort(), ["snapshots/bot/17-1.sqlite.gz", "snapshots/bot/9-1.sqlite.gz"]);
   const local = dump(file(a.dir, "bot"));
   const copy = await takeover("bot");
   assert.equal(dump(file(b.dir, "bot")), local);

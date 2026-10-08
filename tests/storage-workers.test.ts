@@ -42,10 +42,12 @@ test("a bot's slow statement stalls neither the main thread nor a bot on another
     // ...while the other bot's events went on, and the main thread's timers stayed on time.
     latencies.sort((x, y) => x - y);
     const median = latencies[Math.floor(latencies.length / 2)], worst = latencies.at(-1)!;
+    // Locally: ~2000 events, median ~0.5 ms, worst under 10 ms, timers under 2 ms late. A stall would cost the whole second;
+    // the bounds leave room for a busy CI runner (two cores, other test files running, the slow statement spinning one).
     assert.ok(latencies.length >= 20, `only ${latencies.length} events of the other bot ran meanwhile`);
     assert.ok(median < 10, `the other bot's median event took ${median.toFixed(1)} ms`);
-    assert.ok(worst < 50, `the other bot's slowest event took ${worst.toFixed(1)} ms`);
-    assert.ok(lag < 25, `a main-thread timer ran ${lag.toFixed(1)} ms late`);
+    assert.ok(worst < 250, `the other bot's slowest event took ${worst.toFixed(1)} ms`);
+    assert.ok(lag < 100, `a main-thread timer ran ${lag.toFixed(1)} ms late`);
   } finally { clearInterval(timer); }
 });
 

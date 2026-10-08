@@ -14,7 +14,11 @@ tables `migrations/002_storage.sql`.
   before its next event, so the database stays consistent either way.
 - **Snapshots.** Compaction uploads a gzipped `VACUUM INTO` copy to `snapshots/<bot>/<seq>-<epoch>.sqlite.gz`, then, in
   one short fenced transaction, records it in `bot_snapshots` and deletes the log records it covers. It runs after
-  1000 records or 32 MB of them, and when a bot is released.
+  1000 records or 32 MB of them, and when a bot is released. The snapshot it supersedes stays for the collector.
+- **Snapshot GC** (`snapshot-gc.ts`). Every hour, the node holding the `gc:snapshots` lease (an ownership row like a
+  bot's) deletes snapshot objects `bot_snapshots` does not name: superseded ones, and uploads of owners fenced before
+  recording them. It deletes only objects older than 24 h, keeps each bot's newest two (by log position, then epoch)
+  and never the referenced one, and logs a `snapshot_gc` metric line per run.
 - **Restore.** Each acquire rebuilds the file from the latest snapshot (checked against its sha256) and the records
   after it (gap-free, each continuing a sha256 hash chain), in a temporary file swapped in at the end.
 - **SQLite runs off the main thread.** Each bot's local database lives on one of the node's SQLite worker threads
@@ -29,9 +33,7 @@ tables `migrations/002_storage.sql`.
 
 Known gaps:
 
-- **Orphan snapshots.** A compaction whose fenced transaction fails (its node lost the bot) leaves its upload in object
-  storage, unreferenced. A background job will delete objects under `snapshots/` that `bot_snapshots` does not name
-  (not built yet; low priority, the objects are small and rare).
+- A deleted bot's last two snapshots stay (the collector keeps every bot's newest two); bot deletion should remove them.
 - Bots pinned to the same worker share it: one's statement running to its 1 s deadline delays the others' SQL there
   for that long. More workers shrink the odds; bots are not moved between workers once pinned.
 - A dead node's bots wait for its heartbeat to expire: there is no probing of late peers.
