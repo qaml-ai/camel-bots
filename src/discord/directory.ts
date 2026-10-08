@@ -19,8 +19,9 @@ export interface BotProfile {
   /** An optional message prefix (`m!roll`). */
   prefix?: string;
   /**
-   * The bring-your-own Discord app it runs under (apps.ts), or absent for the shared camel app. Set with `setApp`;
-   * `upsertBot` leaves it as it is. Only shared bots share guilds' commands, names and prefixes, so only they collide.
+   * The bring-your-own Discord app it runs under (apps.ts), or absent for the shared camel app. Set with `setApp`, or
+   * by `createBot` for a new bot (which then never is the shared app's); `upsertBot` leaves it as it is. Only shared
+   * bots share guilds' commands, names and prefixes, so only they collide.
    */
   app?: Snowflake;
 }
@@ -32,8 +33,16 @@ export interface GuildBot {
 }
 
 export interface BotDirectory {
-  /** Add or change a bot's profile (not its app); a shared bot's new name or prefix is checked against every guild it is in. */
+  /**
+   * Add or change a bot's profile (not its app: a new one starts on the shared app); a shared bot's new name or prefix
+   * is checked against every guild it is in. A save racing a delete may add the bot again, but never under an app.
+   */
   upsertBot(profile: BotProfile): Promise<void>;
+  /**
+   * Add a new bot, which is in no guild yet: under `profile.app` from the start when it has one (one app serves one
+   * bot). Throws `BindingConflict` for an app that serves another bot, or an id that exists.
+   */
+  createBot(profile: BotProfile): Promise<void>;
   /**
    * Move a bot to a bring-your-own app (one app serves one bot) or back to the shared app (null), where its name and
    * prefix are checked against every guild it is in. Throws `BindingConflict`.
@@ -135,6 +144,14 @@ export class MemoryBotDirectory implements BotDirectory {
     const { app: _, ...fields } = profile;
     const app = this.#bots.get(profile.id)?.app;
     if (!app) this.#checkGuilds({ ...fields });
+    this.#bots.set(profile.id, { ...fields, ...(app ? { app } : {}) });
+  }
+
+  async createBot(profile: BotProfile): Promise<void> {
+    validateProfile(profile);
+    if (this.#bots.has(profile.id)) throw new BindingConflict(`bot ${profile.id} already exists`);
+    if (profile.app && [...this.#bots.values()].some((b) => b.app === profile.app)) throw new BindingConflict("that Discord app already serves another bot");
+    const { app, ...fields } = profile;
     this.#bots.set(profile.id, { ...fields, ...(app ? { app } : {}) });
   }
 

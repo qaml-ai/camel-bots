@@ -140,6 +140,23 @@ for (const [label, make, skipped] of implementations) {
     await d.setApp(a, null);
     assert.equal((await d.bot(a))!.app, undefined);
     assert.deepEqual((await d.guildBots(guild)).map((g) => g.bot.id).sort(), [a, b].sort());
+
+    // A new bot can start under its own app (createBot), never the shared app's; one app still serves one bot, and an
+    // id is created once.
+    await d.createBot({ id: `${a}x`, name: name("pip"), app: second });
+    assert.deepEqual(await d.bot(`${a}x`), { id: `${a}x`, name: name("pip"), app: second });
+    await assert.rejects(d.createBot({ id: `${b}x`, name: name("pop"), app: second }), /already serves another bot/);
+    assert.equal(await d.bot(`${b}x`), null);
+    await assert.rejects(d.createBot({ id: `${a}x`, name: name("pip") }), /already exists/);
+    // A profile save never moves a bot. One racing a delete (read before it, saved after) adds the bot back on the
+    // shared app: its app stays free.
+    await d.upsertBot({ id: b, name: name("rex"), app: second });
+    assert.equal((await d.bot(b))!.app, undefined);
+    const read = (await d.bot(`${a}x`))!;
+    await d.removeBot(`${a}x`);
+    await d.upsertBot({ ...read, description: "Saved late" });
+    assert.equal((await d.bot(`${a}x`))!.app, undefined);
+    assert.equal(await d.appBot(second), null);
   });
 
   test(`${label}: the sent-message record, DM affinity and installs`, { skip: skipped }, async () => {

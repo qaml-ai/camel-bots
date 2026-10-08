@@ -71,6 +71,18 @@ export class PgBotDirectory implements BotDirectory {
     });
   }
 
+  async createBot(p: BotProfile): Promise<void> {
+    validateProfile(p);
+    try {
+      await this.#db.query("insert into discord_bots (bot, name, description, prefix, app) values ($1, $2, $3, $4, $5)", [p.id, p.name, p.description ?? null, p.prefix ?? null, p.app ?? null]);
+    } catch (error) {
+      const { code, constraint } = error as { code?: string; constraint?: string };
+      if (code === "23505") throw new BindingConflict(constraint === "discord_bots_pkey" ? `bot ${p.id} already exists` : "that Discord app already serves another bot");
+      if (code === "23503") throw new BindingConflict("no such Discord app");
+      throw error;
+    }
+  }
+
   async setApp(bot: string, app: Snowflake | null): Promise<void> {
     await transaction(this.#db, async (sql) => {
       await lockBot(sql, bot);

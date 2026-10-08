@@ -47,7 +47,13 @@ export const Bot = z.object({
 const botName = z.string().trim().min(1).max(32).transform(name => name.toLowerCase().replace(/\s+/g, "-"))
   .pipe(z.string().regex(/^[a-z0-9_-]{1,32}$/, "1-32 letters, digits, - or _"));
 
-export const CreateBot = z.object({ name: botName, description: z.string().trim().min(1).max(100) }).meta({ id: "CreateBot" });
+export const CreateBot = z.object({
+  name: botName.optional().describe("On the camel app: its name, free among the user's bots"),
+  description: z.string().trim().min(1).max(100),
+  avatarEmoji: z.string().min(1).max(16).optional(),
+  appId: snowflake.optional().describe("Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app"),
+}).refine(input => (input.name === undefined) !== (input.appId === undefined), "Give either name (a bot on the camel app) or appId (a bot under your own Discord app)")
+  .meta({ id: "CreateBot", description: "Exactly one of name and appId" });
 export const UpdateBot = z.object({
   name: botName.optional().describe("Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app)"), description: z.string().trim().min(1).max(100).optional(),
   avatarEmoji: z.string().min(1).max(16).optional(), paused: z.boolean().optional(),

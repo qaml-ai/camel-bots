@@ -598,10 +598,13 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(ana, "GET", "/api/me")).status, 401);
 });
 
-test("bot names: unique among an owner's bots; under its own app a bot takes the app's name and follows it", { timeout: 60_000 }, async t => {
+/**
+ * A node with the web API and bring-your-own apps (unless `apps` is false), Discord and camelRun faked, and two
+ * signed-in users. Nothing on it runs bot code: no v8-exec process starts, so tests on it run without v8-exec too.
+ */
+async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean } = {}) {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  // Nothing here runs bot code: no v8-exec process starts, so this runs without v8-exec too.
   const v8 = new V8Exec({ prespawn: 0 });
   let node: BotsNode | undefined;
   t.after(async () => {
@@ -624,18 +627,17 @@ test("bot names: unique among an owner's bots; under its own app a bot takes the
   const { pool } = await testDatabase();
   const publicUrl = "https://bots.example";
   node = await createNode({
-    node: "names-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "apps-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: "camelrun-key" },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
-    apps: { vault: new LocalTokenVault(randomBytes(32)) },
+    ...(options.apps === false ? {} : { apps: { vault: new LocalTokenVault(randomBytes(32)) } }),
   });
   const base = node.url;
   const signIn = async (user: keyof typeof USERS) => {
     const state = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
     return (await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
   };
-  const [ana, bo] = [await signIn("ana"), await signIn("bo")];
   const call = async (cookie: string, method: string, path: string, json?: unknown) => {
     const response = await fetch(`${base}${path}`, {
       method, headers: { cookie, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },
@@ -648,8 +650,15 @@ test("bot names: unique among an owner's bots; under its own app a bot takes the
     assert.equal(created.status, 201, JSON.stringify(created.body));
     return created.body.id as string;
   };
+  return { node, discord, apps, db: pool(), call, create, ana: await signIn("ana"), bo: await signIn("bo") };
+}
+
+/** An API answer's status and error code. */
+const code = (answer: { status: number; body: any }) => [answer.status, answer.body?.error?.code];
+
+test("bot names: unique among an owner's bots; under its own app a bot takes the app's name and follows it", { timeout: 60_000 }, async t => {
+  const { apps, call, create, ana, bo } = await appsNode(t);
   const named = async (cookie: string, bot: string) => (await call(cookie, "GET", `/api/bots/${bot}`)).body.name;
-  const code = (answer: { status: number; body: any }) => [answer.status, answer.body?.error?.code];
   const bind = async (cookie: string, bot: string) => assert.equal((await call(cookie, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
 
   // On Camel's app the owner names a bot: unique among their own bots (never numbered for them), not across owners.
@@ -714,4 +723,75 @@ test("bot names: unique among an owner's bots; under its own app a bot takes the
   const back = await call(ana, "PUT", `/api/bots/${dice}/app`, { appId: null });
   assert.deepEqual([back.status, back.body.name, back.body.app], [200, "dicey-bot", null]);
   assert.equal((await call(ana, "PATCH", `/api/bots/${dice}`, { name: "dicey" })).body.name, "dicey");
+});
+
+test("a bot created under its own app: named after it, there from the start, never on the camel app", { timeout: 60_000 }, async t => {
+  const { node, discord, apps, db, call, create, ana, bo } = await appsNode(t);
+  const pebble = apps.add({ username: "Pebble" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: pebble.token })).status, 200);
+  const make = (cookie: string, json: Record<string, unknown>) => call(cookie, "POST", "/api/bots", { description: "Skips stones", ...json });
+
+  // Exactly one of a name (on the camel app) and an app.
+  for (const json of [{}, { name: "rocky", appId: pebble.id }, { appId: "pebble" }]) assert.deepEqual(code(await make(ana, json)), [400, "invalid_request"], JSON.stringify(json));
+  // Only the user's own apps, with a working token, and running no other bot.
+  assert.deepEqual(code(await make(bo, { appId: pebble.id })), [404, "not_found"]);
+  assert.deepEqual(code(await make(ana, { appId: "700000000000009999" })), [404, "not_found"]);
+  await db.query("update discord_apps set status = 'needs_token' where application_id = $1", [pebble.id]);
+  assert.deepEqual(code(await make(ana, { appId: pebble.id })), [409, "app_unavailable"]);
+  await db.query("update discord_apps set status = 'ready' where application_id = $1", [pebble.id]);
+  const bots = async () => (await call(ana, "GET", "/api/bots")).body.map((bot: { name: string }) => bot.name).sort();
+  assert.deepEqual(await bots(), []);
+
+  // When Discord won't take the app's commands for it: 502, and nothing of it is left (no row, no files, no profile),
+  // with the app free. A move onto the app is refused the same way.
+  const rows = async () => (await db.query("select (select count(*) from app_bots)::int as bots, (select count(*) from bot_files)::int as files, (select count(*) from discord_bots)::int as profiles")).rows[0];
+  const working = discord.handler;
+  discord.handler = async req => req.path === `/applications/${pebble.id}/commands` ? { status: 400, body: { message: "Nope", code: 0 } } : working(req);
+  const refused = await make(ana, { appId: pebble.id });
+  assert.deepEqual(code(refused), [502, "discord"]);
+  assert.match(refused.body.error.message, /Nope/);
+  assert.deepEqual(await rows(), { bots: 0, files: 0, profiles: 0 });
+  assert.equal((await call(ana, "GET", `/api/apps/${pebble.id}`)).body.botId, null);
+  const rocky = await create(ana, "rocky");
+  assert.deepEqual(code(await call(ana, "PUT", `/api/bots/${rocky}/app`, { appId: pebble.id })), [502, "discord"]);
+  discord.handler = working;
+  assert.equal((await call(ana, "PUT", `/api/bots/${rocky}/app`, { appId: null })).status, 200);
+  assert.equal((await call(ana, "DELETE", `/api/bots/${rocky}`)).status, 204);
+  assert.deepEqual(await bots(), []);
+
+  // Named after the app (numbered when the user has a bot by that name), with its emoji. Every version of its profile
+  // (a trigger logs them) is under the app: it never is the camel app's, which never registers anything for it.
+  await create(ana, "pebble");
+  await db.query("create table profile_log (bot text, app text)");
+  await db.query("create function log_profile() returns trigger language plpgsql as $$ begin insert into profile_log values (new.bot, new.app); return new; end $$");
+  await db.query("create trigger log_profile after insert or update on discord_bots for each row execute function log_profile()");
+  const before = discord.requests.length;
+  const created = await make(ana, { appId: pebble.id, avatarEmoji: "🪨" });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.deepEqual({ ...created.body, id: undefined, updatedAt: undefined }, {
+    id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", status: "draft", releasedVersion: null, draftChanged: true,
+    lastActivityAt: null, bindings: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready" }, updatedAt: undefined,
+  });
+  const logged = (await db.query("select app from profile_log where bot = $1", [created.body.id])).rows.map(row => row.app);
+  assert.ok(logged.length > 0 && logged.every(app => app === pebble.id), JSON.stringify(logged));
+  assert.deepEqual(discord.requests.slice(before).filter(request => request.path.startsWith(`/applications/${APP}/`)), []);
+  assert.equal((await node.directory.bot(created.body.id))!.app, pebble.id);
+  assert.equal((await call(ana, "GET", `/api/apps/${pebble.id}`)).body.botId, created.body.id);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${created.body.id}/files`)).body.map((file: { path: string }) => file.path), ["bot.ts"]);
+  // An app runs one bot, even when two are made for it at once.
+  assert.deepEqual(code(await make(ana, { appId: pebble.id })), [409, "conflict"]);
+  const twin = apps.add({ username: "Twin" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: twin.token })).status, 200);
+  const both = await Promise.all([make(ana, { appId: twin.id }), make(ana, { appId: twin.id })]);
+  assert.deepEqual(both.map(code).sort(), [[201, undefined], [409, "conflict"]]);
+  assert.equal((await db.query("select count(*)::int as n from discord_bots where app = $1", [twin.id])).rows[0].n, 1);
+  // A bot on the camel app can be given its emoji when it is made too.
+  assert.equal((await make(ana, { name: "pip", avatarEmoji: "🪨" })).body.avatarEmoji, "🪨");
+  assert.deepEqual(await bots(), ["pebble", "pebble-2", "pip", "twin"]);
+  assert.deepEqual(await rows(), { bots: 4, files: 4, profiles: 4 });
+
+  // Without bring-your-own apps on the server: 503, and bots on the camel app as before.
+  const off = await appsNode(t, { apps: false });
+  assert.deepEqual(code(await off.call(off.ana, "POST", "/api/bots", { appId: pebble.id, description: "x" })), [503, "apps_unavailable"]);
+  await off.create(off.ana, "mochi");
 });

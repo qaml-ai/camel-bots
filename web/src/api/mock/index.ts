@@ -1,4 +1,4 @@
-import { suggestIdentity } from "@/lib/naming";
+import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import type { Api } from "../contract";
 import { ApiError, type Activity, type Bot, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
 import { mockApps } from "./apps";
@@ -122,19 +122,25 @@ export const mockApi: Api = {
     await latency();
     return clone(find(id).bot);
   },
-  async createBot({ name, description }) {
+  async createBot({ name: picked, description, avatarEmoji, appId }) {
     await latency();
+    // With appId, under that app from the start and named after it (numbered when taken), as the server does.
+    const app = appId ? await apps.app(appId) : null;
+    if (app && app.status !== "ready") throw new ApiError(409, "app_unavailable", "That Discord application needs a new bot token first");
+    if (app?.botId) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
+    const names = state.bots.map((entry) => entry.bot.name);
+    const name = app ? uniqueName(nameFromApp(app.name), names) : picked ?? "";
     if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "invalid_request", "name: 1-32 letters, digits, - or _");
-    if (state.bots.some((entry) => entry.bot.name === name)) throw new ApiError(409, "conflict", `You already have a bot called ${name}`);
+    if (names.includes(name)) throw new ApiError(409, "name_taken", `You already have a bot called ${name}`);
     const id = `bot_${(state.seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const { emoji } = suggestIdentity(description);
     const entry: MockBot = {
-      bot: { id, name, description, avatarEmoji: emoji, status: "draft", releasedVersion: null, bindings: [], updatedAt: Date.now(), draftChanged: false, lastActivityAt: null, app: null },
+      bot: { id, name, description, avatarEmoji: avatarEmoji ?? suggestIdentity(description).emoji, status: "draft", releasedVersion: null, bindings: [], updatedAt: Date.now(), draftChanged: false, lastActivityAt: null, app: null },
       kind: kindOf(description), commands: [], files: sourceFor(name, []), versions: [], testData: {}, events: [], logs: [], turns: [],
     };
     state.bots.push(entry);
     save(state);
-    return clone(entry.bot);
+    if (app) await apps.setBotApp(id, app.id);
+    return clone(find(id).bot);
   },
   async updateBot(id, patch) {
     await latency();

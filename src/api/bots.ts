@@ -4,7 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db } from "../db.ts";
 import type { BotEvent, BotManifest, HandlerName } from "../types.ts";
 import {
-  AppError, AppUnavailable, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError,
+  AppError, AppUnavailable, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
+  RateLimitedError, discordMessage,
   type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, type CodeExecutor } from "../runtime/index.ts";
@@ -135,14 +136,42 @@ export class Bots {
     return (await this.list(user, bot))[0];
   }
 
-  /** A bot on Camel's app, named by its owner: the name must be free among their bots. */
-  async create(user: string, input: { name: string; description: string }) {
-    await this.nameFree(user, input.name);
+  /**
+   * A bot from the template: on Camel's app with the name its owner picked (free among their bots), or with `appId`
+   * under one of their own apps from the start (ready, and running no other bot), named after the app. Such a bot is
+   * never on Camel's app: its profile is made under the app, so no server's names constrain it.
+   */
+  async create(user: string, input: { name?: string; description: string; avatarEmoji?: string; appId?: string }) {
+    let name: string;
+    if (input.appId) {
+      const app = await this.apps().owned(user, input.appId).catch(error => { throw this.conflict(error); });
+      if (app.status !== "ready") throw this.conflict(new AppUnavailable(app.applicationId, app.status));
+      if (app.bot) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
+      name = uniqueName(nameFromApp(app.name), await this.otherNames(user));
+    } else {
+      if (input.name === undefined) throw badRequest("Give either name (a bot on the camel app) or appId (a bot under your own Discord app)");
+      await this.nameFree(user, input.name);
+      name = input.name;
+    }
     const bot = `b${randomBytes(8).toString("hex")}`;
-    try { await saveBotProfile(this.deps.admin, { id: bot, name: input.name, description: input.description }); }
-    catch (error) { throw this.conflict(error); }
-    await this.deps.db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, user]);
+    // Its own row first: should anything after fail for good, the bot is its owner's to see and delete, and no profile
+    // holds an app without an owner.
+    await this.deps.db.query(input.avatarEmoji ? "insert into app_bots (bot, owner, avatar_emoji) values ($1, $2, $3)" : "insert into app_bots (bot, owner) values ($1, $2)",
+      [bot, user, ...(input.avatarEmoji ? [input.avatarEmoji] : [])]);
     await this.deps.db.query("insert into bot_files (bot, path, content) values ($1, $2, $3)", [bot, ENTRY, TEMPLATE]);
+    try {
+      // A new profile, under its app from the start (no guild or release yet: nothing to check or register).
+      await this.deps.admin.directory.createBot({ id: bot, name, description: input.description, ...(input.appId ? { app: input.appId } : {}) });
+      // Under its app, the app's commands become its (none: nothing is released), as a move onto it does.
+      if (input.appId) await releaseBot(this.deps.admin, bot, null);
+    } catch (error) {
+      // Undone. It has no server and no release, so it has no commands anywhere: its profile and row are all there is
+      // (removeBot would ask Discord again, which may be what failed). The row's files go with it.
+      await this.deps.admin.directory.removeBot(bot)
+        .then(() => this.deps.db.query("delete from app_bots where bot = $1", [bot]))
+        .catch(cleanup => console.error(JSON.stringify({ type: "bot_create_cleanup_failed", bot, error: (cleanup as Error).message })));
+      throw this.refused(error);
+    }
     await this.deps.onCreate?.(bot, user);
     return this.get(user, bot);
   }
@@ -191,7 +220,7 @@ export class Bots {
       if (record.bot && record.bot !== bot) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
     }
     try { await moveBot(this.deps.admin, bot, app); }
-    catch (error) { throw this.conflict(error); }
+    catch (error) { throw this.refused(error); }
     // Renamed once it is under the app, where no guild's other bots constrain its name.
     if (record) await this.nameAfterApp(user, bot, record.name, { keep: false });
     await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
@@ -271,6 +300,12 @@ export class Bots {
     if (error instanceof AppError) return new ApiError(error.status, error.code, error.message);
     if (error instanceof AppUnavailable) return new ApiError(409, "app_unavailable", "That Discord application needs a new bot token first");
     return error instanceof BindingConflict || error instanceof ManifestError ? new ApiError(409, "conflict", error.message) : error;
+  }
+
+  /** As `conflict`, and Discord refusing a bot's commands under its app (a move, a bot made there) is a 502 discord. */
+  private refused(error: unknown) {
+    if (error instanceof DiscordApiError || error instanceof RateLimitedError) return new ApiError(502, "discord", `Discord didn't take the bot's commands: ${discordMessage(error)}`);
+    return this.conflict(error);
   }
 
   // The saved code (the builder saves it; the web app reads it).

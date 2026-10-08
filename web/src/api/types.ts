@@ -252,6 +252,8 @@ export const builderSessionSchema = z.object({ agentId: z.string(), token: z.str
 export type BuilderSession = z.infer<typeof builderSessionSchema>;
 
 export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji">> & { paused?: boolean };
+/** A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). */
+export type NewBot = { description: string; avatarEmoji?: string } & ({ name: string; appId?: never } | { appId: string; name?: never });
 
 /** A failed call, with words a person can read. */
 export class ApiError extends Error {
