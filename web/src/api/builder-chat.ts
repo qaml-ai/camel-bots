@@ -62,7 +62,10 @@ export function builderChat(options: AgentChatOptions): BuilderChat {
         unsubscribe();
       };
     },
-    send: (text) => chat.send(text),
+    send: (text, options) => chat.send(text, options),
+    answer: (input, value) => chat.answer(input, value),
+    decline: (input) => chat.decline(input),
+    loadOlder: () => chat.loadOlder(),
     stop: () => chat.stop(),
     destroy() {
       listeners.clear();

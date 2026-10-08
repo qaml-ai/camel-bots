@@ -117,6 +117,10 @@ export function mockBuilder(entry: () => MockBot, commit: (change: { commands: s
       if (busy) return;
       void turn(text);
     },
+    // The classic builder never waits on the person.
+    answer: async () => {},
+    decline: async () => {},
+    loadOlder: async () => false,
     async stop() {
       stopped = true;
     },

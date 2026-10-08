@@ -39,3 +39,31 @@ it("sums a turn up by what it changed and tried", () => {
   const camelRun = [tool("grep", { pattern: "roll" }), tool("read", { path: "/bot/bot.ts" }), tool("edit", { path: "/bot/bot.ts" }), tool("save", {}, "done", '{"ok":true}')];
   expect(stepsSummary(camelRun)).toBe("Edited bot.ts · Saved");
 });
+
+it("reads camel-builder's own tools, which reach the chat as bot__<tool> with the bot named", () => {
+  expect(stepLabel(tool("bot__save", { bot: "mochi" }, "done", '{"bot":{"id":"b1","name":"mochi"},"ok":true}'))).toBe("Saved");
+  expect(stepLabel(tool("bot__save", { bot: "mochi" }, "done", '{"bot":{"id":"b1","name":"mochi"},"ok":false,"problems":[{"message":"x"}]}'))).toBe("Found 1 problem");
+  expect(stepLabel(tool("bot__check", { bot: "mochi" }, "done", '{"bot":{"id":"b1","name":"mochi"},"ok":true,"checks":3}'))).toBe("Ran 3 checks");
+  expect(stepLabel(tool("bot__preview", { bot: "mochi", kind: "command", command: "roll" }))).toBe("Tried /roll");
+  expect(stepLabel(tool("bot__open_bot", { bot: "@mochi" }))).toBe("Opened mochi");
+  expect(stepLabel(tool("bot__open_bot", { bot: "b0123456789abcdef" }, "running"))).toBe("Opening the bot");
+  expect(stepLabel(tool("bot__list_bots", {}))).toBe("Looked at your bots");
+  expect(stepLabel(tool("bot__publish_bot", { bot: "b0123456789abcdef" }, "input_required"))).toBe("Waiting for you to publish");
+  expect(stepLabel(tool("bot__publish_bot", { bot: "b0123456789abcdef" }))).toBe("Published");
+  expect(stepLabel(tool("bot__request_bot_token", { bot: "mochi" }, "input_required"))).toBe("Asking for a bot token");
+  expect(stepLabel(tool("ask_user", { questions: [] }, "input_required"))).toBe("Asking you");
+  const turn = [tool("bot__open_bot", { bot: "mochi" }), tool("read", { path: "/bot/bot.ts" }), tool("edit", { path: "/bot/bot.ts" }), tool("bot__check", { bot: "mochi" }, "done", '{"checks":3}'), tool("bot__save", { bot: "mochi" }, "done", '{"ok":true}')];
+  expect(stepsSummary(turn)).toBe("Edited bot.ts · Ran 3 checks · Saved");
+});
+
+it("says it in plain words, with no file names, and the bot's own command, for the Discord-style chat", () => {
+  const words = { plain: true, command: (name: string) => `/mochi ${name}` };
+  expect(stepLabel(tool("read", { path: "/bot/bot.ts" }), words)).toBe("Read its code");
+  expect(stepLabel(tool("read", { path: "/bot/bot.ts" }, "running"), words)).toBe("Reading its code");
+  expect(stepLabel(tool("edit", { path: "/bot/bot.ts" }), words)).toBe("Changed its code");
+  expect(stepLabel(tool("write", { path: "/bot/helpers.ts" }, "running"), words)).toBe("Changing its code");
+  expect(stepLabel(tool("grep", { pattern: "roll" }), words)).toBe("Searched its code");
+  expect(stepLabel(tool("bot__preview", { bot: "mochi", command: "roll" }), words)).toBe("Tried /mochi roll");
+  const turn = [tool("read", { path: "/bot/bot.ts" }), tool("edit", { path: "/bot/bot.ts" }), tool("bot__check", { bot: "mochi" }, "done", '{"checks":3}'), tool("bot__preview", { bot: "mochi", command: "roll" })];
+  expect(stepsSummary(turn, words)).toBe("Changed its code · Ran 3 checks · Tried /mochi roll");
+});
