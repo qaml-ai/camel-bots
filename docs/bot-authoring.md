@@ -33,6 +33,23 @@ Await each call before the next one (or use `transaction`); calls run one at a t
   the message stays sent. Write first, then reply, when the reply announces a write ("Saved!").
 - An event whose save fails is not run again; the user can repeat the command.
 
+## Schedules and alarms
+
+- A schedule (the manifest's, or `ctx.schedule.every`) and an alarm (`ctx.schedule.at`) each run the `schedule`
+  handler as an event, on whichever node owns the bot. Their names are one namespace per bot: setting a name replaces
+  the schedule or alarm that had it (a manifest schedule changes only with a release), and `ctx.schedule.cancel`
+  removes either.
+- A repeating schedule fires at most once per time. An alarm fires once: the node that runs it deletes it as the event
+  starts, and only the claim that still holds it may, so two nodes never both run it, and one cancelled or replaced
+  in the meantime does not run. An alarm whose event could not reach its node (a deploy, a node lost) is claimed
+  again 30 s later, up to 10 times.
+- A handler that fails is not run again, for either kind; neither runs while the bot is paused (an alarm is retried
+  as above, then dropped).
+- One due while the service was down fires when it is back, late: the event's `scheduledAt` is when it was due and
+  `firedAt` when it ran. A repeating schedule fires once for all the times it missed.
+- Limits: 25 repeating schedules of the bot's own and 200 pending alarms; an alarm 1 s to a year ahead; `data` 4 KB
+  of JSON.
+
 ## Rules for your SQL
 
 Each call takes one statement. These are refused, with a message saying why:

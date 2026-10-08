@@ -27,9 +27,12 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Awaited<ReturnType<Host.BotHost["ai"]>>, Awaited<ReturnType<Sdk.Ctx["ai"]>>>,
       Same<Awaited<ReturnType<Host.BotHost["sql"]["exec"]>>, Awaited<ReturnType<Sdk.Sql["exec"]>>>,
       Same<Parameters<Host.BotHost["schedule"]["every"]>, Parameters<Sdk.Ctx["schedule"]["every"]>>,
+      // A Date crosses as its ISO string.
+      Same<Parameters<Host.BotHost["schedule"]["at"]>, [string, Exclude<Parameters<Sdk.Ctx["schedule"]["at"]>[1], Date>, Sdk.Json?]>,
+      Same<Host.Json, Sdk.Json>,
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
-    ] = [true, true, true, true, true, true, true, true, true, true, false];`;
+    ] = [true, true, true, true, true, true, true, true, true, true, true, true, false];`;
   const host = ts.createCompilerHost({});
   const read = host.readFile.bind(host);
   host.readFile = name => name === probe ? source : read(name);

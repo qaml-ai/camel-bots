@@ -55,7 +55,7 @@ test("reply only answers the event being handled", async () => {
   await assert.rejects(host(event).reply(forged, "x"), refused(/event being handled/));
   await assert.rejects(host(event).reply({ ...event, kind: "command" } as unknown as BotEvent, "x"), refused(/event being handled/));
   await assert.rejects(host(event).reply(event, { content: "x", ephemeral: true }), refused(/ephemeral is only/));
-  const schedule: ScheduleEvent = { kind: "schedule", bot: "mochi1", name: "tick", guild: null, channel: null, user: null, at: Date.now() };
+  const schedule: ScheduleEvent = { kind: "schedule", bot: "mochi1", name: "tick", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() };
   await assert.rejects(host(schedule).reply(schedule, "x"), refused(/nothing to reply to/));
   assert.equal(fake.requests.length, 0);
 });
@@ -66,7 +66,7 @@ test("send: bound channels and the event's channel only", async () => {
   await h.send(EVENT_CHANNEL, "here");
   await assert.rejects(h.send(ELSEWHERE, "nope"), refused(/channels it is added to/));
   await assert.rejects(h.send("../../users/@me" as string, "nope"), refused(/channel id/));
-  const schedule: ScheduleEvent = { kind: "schedule", bot: "mochi1", name: "tick", guild: null, channel: null, user: null, at: Date.now() };
+  const schedule: ScheduleEvent = { kind: "schedule", bot: "mochi1", name: "tick", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() };
   await host(schedule).send(BOUND, "scheduled");
   assert.deepEqual(fake.requests.map((r) => r.path), [`/channels/${BOUND}/messages`, `/channels/${EVENT_CHANNEL}/messages`, `/channels/${BOUND}/messages`]);
 });

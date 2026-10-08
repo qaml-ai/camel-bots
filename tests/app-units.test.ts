@@ -8,7 +8,8 @@ import { commitReason } from "../src/app/dispatcher.ts";
 import { nextCron, parseCron } from "../src/app/cron.ts";
 import { Outbound } from "../src/app/outbound.ts";
 import { migrate } from "../src/db.ts";
-import { Schedules } from "../src/app/schedules.ts";
+import { alarmTime, SCHEDULE_LIMITS, scheduleData, Scheduler, Schedules } from "../src/app/schedules.ts";
+import type { ScheduleEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const at = (iso: string) => new Date(iso);
@@ -115,6 +116,167 @@ test("schedules: manifest ones sync on release, bots set their own, and due ones
   assert.equal(third.length, 6);
   assert.deepEqual(await schedules.claimDue(100), []);
   assert.ok(third.every(event => event.kind === "schedule" && event.bot === "b" && event.channel === null));
+});
+
+test("alarms: when (a delay, a Date's ISO string or an ISO time) and data, checked", () => {
+  const now = Date.parse("2026-10-08T12:00:00Z");
+  assert.equal(alarmTime(1_000, now).toISOString(), "2026-10-08T12:00:01.000Z");
+  assert.equal(alarmTime(90_000.4, now).toISOString(), "2026-10-08T12:01:30.000Z");
+  assert.equal(alarmTime("2026-10-08T12:00:00.500Z", now).toISOString(), "2026-10-08T12:00:00.500Z");
+  assert.equal(alarmTime("2026-10-09T09:00:00+02:00", now).toISOString(), "2026-10-09T07:00:00.000Z");
+  assert.equal(alarmTime(SCHEDULE_LIMITS.maxDelayMs, now).getTime(), now + SCHEDULE_LIMITS.maxDelayMs);
+  const refused = (when: unknown, pattern: RegExp) => assert.throws(() => alarmTime(when, now), pattern);
+  refused(999, /1000 ms at least/);
+  refused(-5_000, /1000 ms at least/);
+  refused(Number.NaN, /1000 ms at least/);
+  // An epoch time passed as a number is far more than a year: the error says to pass a time.
+  refused(now + 60_000, /a year .* at most; for a time, pass a Date/);
+  refused("2026-10-08T11:59:59Z", /has passed/);
+  refused("2026-10-08T12:00:00Z", /has passed/);
+  refused("2027-10-09T12:00:00Z", /within a year/);
+  refused("tomorrow", /not an ISO-8601 time/);
+  refused("2026-13-01T00:00:00Z", /not an ISO-8601 time/);
+  refused("10/09/2026", /not an ISO-8601 time/);
+  refused(null, /a Date, an ISO-8601 string or a delay/);
+  assert.equal(scheduleData(undefined), null);
+  assert.equal(scheduleData(null), null);
+  assert.equal(scheduleData({ a: [1, "b"] }), '{"a":[1,"b"]}');
+  assert.equal(scheduleData("x".repeat(4_094))?.length, 4_096);
+  assert.throws(() => scheduleData("x".repeat(4_095)), /4096 bytes/);
+  // Bytes, not characters.
+  assert.throws(() => scheduleData("é".repeat(2_048)), /4096 bytes/);
+});
+
+test("alarms: set, replaced and cancelled by name beside schedules, 200 at most, claimed once and run only by the claim that holds them", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await migrate(db);
+  const schedules = new Schedules(db);
+  const row = async (name: string) => (await db.query("select source, cron, interval_ms, data, fire_at, next_at, claim, attempts from bot_schedules where bot = 'b' and name = $1", [name])).rows[0];
+  const set: Date[] = [];
+  schedules.onSet = at => set.push(at);
+
+  await schedules.sync("b", { schedules: [{ name: "daily", every: "0 9 * * *" }] });
+  const before = Date.now();
+  await schedules.at("b", "remind", 60_000, { note: "tea" });
+  const remind = await row("remind");
+  assert.equal(remind.source, "alarm");
+  assert.deepEqual(remind.data, { note: "tea" });
+  assert.ok(Math.abs(remind.fire_at.getTime() - (before + 60_000)) < 1_000);
+  assert.deepEqual(remind.next_at, remind.fire_at);
+  assert.deepEqual(set, [remind.fire_at]);
+  // A name is one thing: an alarm replaces a dynamic schedule and the other way round; a manifest's is the manifest's.
+  await schedules.every("b", "remind", 120_000, { room: 2 });
+  assert.equal((await row("remind")).source, "dynamic");
+  assert.deepEqual((await row("remind")).data, { room: 2 });
+  assert.equal((await row("remind")).fire_at, null);
+  const iso = new Date(Date.now() + 30 * 24 * 3600_000).toISOString();
+  await schedules.at("b", "remind", iso);
+  assert.deepEqual([(await row("remind")).source, (await row("remind")).data, (await row("remind")).fire_at.toISOString()], ["alarm", null, iso]);
+  await assert.rejects(schedules.at("b", "daily", 5_000), /manifest/);
+  await assert.rejects(schedules.at("b", "", 5_000), /1-64 characters/);
+  await assert.rejects(schedules.at("b", "x", 5_000, { big: "x".repeat(5_000) }), /4096 bytes/);
+  await schedules.cancel("b", "remind");
+  assert.equal(await row("remind"), undefined);
+  // A manifest schedule takes the name over from an alarm.
+  await schedules.at("b", "weekly", 5_000, { a: 1 });
+  await schedules.sync("b", { schedules: [{ name: "daily", every: "0 9 * * *" }, { name: "weekly", every: "0 9 * * 1" }] });
+  assert.deepEqual([(await row("weekly")).source, (await row("weekly")).data, (await row("weekly")).fire_at], ["manifest", null, null]);
+
+  // 200 alarms, apart from the 25 schedules: the 201st is refused, replacing one is not, and one gone makes room.
+  for (let i = 0; i < 25; i++) await schedules.every("b", `s${i}`, 60_000);
+  for (let i = 0; i < SCHEDULE_LIMITS.alarmsPerBot; i++) await schedules.at("b", `a${i}`, 3_600_000 + i);
+  await assert.rejects(schedules.at("b", "a-too-many", 5_000), /at most 200 alarms/);
+  await assert.rejects(schedules.every("b", "s-too-many", 60_000), /at most 25 schedules/);
+  await schedules.at("b", "a0", 7_200_000);
+  await schedules.cancel("b", "a1");
+  await schedules.at("b", "a-too-many", 5_000);
+  // Another bot has its own 200.
+  await schedules.at("other", "a0", 5_000);
+
+  // Due: two nodes claim at once, and each alarm goes to one of them, with a claim token and a lease.
+  await db.query("update bot_schedules set next_at = now() - interval '1 second', fire_at = now() - interval '1 second' where source = 'alarm'");
+  const [first, second] = await Promise.all([schedules.claimDue(120), schedules.claimDue(120)]);
+  const alarms = [...first, ...second].filter(event => event.once);
+  assert.equal(alarms.length, 201);
+  assert.equal(new Set(alarms.map(event => `${event.bot}/${event.name}`)).size, 201);
+  assert.ok(alarms.every(event => event.claim && event.scheduledAt < event.firedAt && event.at === event.firedAt));
+  assert.deepEqual(await schedules.claimDue(500), []);
+  const a0 = alarms.find(event => event.bot === "b" && event.name === "a0")!;
+  assert.equal((await row("a0")).claim, a0.claim);
+  assert.equal((await row("a0")).attempts, 1);
+  assert.ok((await row("a0")).next_at.getTime() > Date.now() + SCHEDULE_LIMITS.alarmLeaseMs - 5_000);
+
+  // The owner runs a claim that still holds its alarm, deleting it; that claim again, or a forged one, runs nothing.
+  assert.equal(await schedules.take({ ...a0, claim: "forged" }), false);
+  assert.equal(await schedules.take(a0), true);
+  assert.equal(await schedules.take(a0), false);
+  assert.equal(await row("a0"), undefined);
+  // Cancelled or replaced while in flight: the claim no longer holds it.
+  const a2 = alarms.find(event => event.bot === "b" && event.name === "a2")!, a3 = alarms.find(event => event.bot === "b" && event.name === "a3")!;
+  await schedules.cancel("b", "a2");
+  await schedules.at("b", "a3", 60_000);
+  assert.equal(await schedules.take(a2), false);
+  assert.equal(await schedules.take(a3), false);
+  assert.equal((await row("a3")).claim, null);
+  // A repeating schedule's event needs no take.
+  assert.equal(await schedules.take({ kind: "schedule", bot: "b", name: "s0", at: 0, scheduledAt: 0, firedAt: 0, guild: null, channel: null, user: null }), true);
+
+  // A claim whose event never reached the owner lapses: the alarm is claimed again with a new token, and the old
+  // claim, arriving late, runs nothing. After its last attempt it is dropped.
+  const a4 = alarms.find(event => event.bot === "b" && event.name === "a4")!;
+  await db.query("update bot_schedules set next_at = now() where bot = 'b' and name = 'a4'");
+  const [again] = await schedules.claimDue(10);
+  assert.equal(again.name, "a4");
+  assert.notEqual(again.claim, a4.claim);
+  assert.equal(again.scheduledAt, a4.scheduledAt);
+  assert.equal(await schedules.take(a4), false);
+  for (let attempt = 2; attempt < SCHEDULE_LIMITS.alarmAttempts; attempt++) {
+    await db.query("update bot_schedules set next_at = now() where bot = 'b' and name = 'a4'");
+    assert.equal((await schedules.claimDue(10)).length, 1);
+  }
+  await db.query("update bot_schedules set next_at = now() where bot = 'b' and name = 'a4'");
+  assert.deepEqual(await schedules.claimDue(10), []);
+  assert.equal(await row("a4"), undefined);
+});
+
+test("scheduler: an alarm set on this node wakes it, to fire within its second; one missed while no scheduler ran fires late when one starts", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await migrate(db);
+  const schedules = new Schedules(db);
+  const fired: Array<ScheduleEvent & { seen: number }> = [];
+  const dispatch = async (event: ScheduleEvent) => { fired.push({ ...event, seen: Date.now() }); await schedules.take(event); };
+  // A long tick: only the wake makes it on time.
+  const scheduler = new Scheduler(schedules, dispatch, 60_000);
+  scheduler.start();
+  try {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const set = Date.now();
+    await schedules.at("b", "soon", 1_200, { n: 1 });
+    await schedules.at("b", "sooner", new Date(set + 1_000).toISOString());
+    for (let i = 0; i < 300 && fired.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(fired.map(event => [event.name, event.data]), [["sooner", undefined], ["soon", { n: 1 }]]);
+    for (const event of fired) {
+      assert.ok(event.seen >= event.scheduledAt - 50, `${event.name} fired early`);
+      assert.ok(event.seen - event.scheduledAt < 500, `${event.name} fired ${event.seen - event.scheduledAt} ms late`);
+    }
+    assert.equal((await db.query("select count(*)::int as n from bot_schedules")).rows[0].n, 0);
+  } finally { scheduler.stop(); }
+
+  // Due while nothing ran (a deploy, an outage): the next scheduler to start fires it at once, late, saying when it was due.
+  await schedules.at("b", "missed", 1_000, { why: "outage" });
+  await new Promise(resolve => setTimeout(resolve, 1_500));
+  fired.length = 0;
+  const restarted = new Scheduler(new Schedules(db), dispatch, 60_000);
+  restarted.start();
+  try {
+    for (let i = 0; i < 100 && !fired.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(fired.length, 1);
+    assert.equal(fired[0].name, "missed");
+    assert.deepEqual(fired[0].data, { why: "outage" });
+    assert.ok(fired[0].firedAt - fired[0].scheduledAt >= 400, "the event says it is late");
+  } finally { restarted.stop(); }
 });
 
 test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily spend cap per bot", async () => {

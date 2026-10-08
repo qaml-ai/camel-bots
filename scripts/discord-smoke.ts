@@ -76,7 +76,7 @@ try {
   if (again.created.length || again.updated.length || again.deleted.length) throw new Error("re-registration wasn't a no-op");
 
   step("send, edit, react");
-  const schedule: ScheduleEvent = { kind: "schedule", bot: "smoke", name: "smoke", guild: null, channel: null, user: null, at: Date.now() };
+  const schedule: ScheduleEvent = { kind: "schedule", bot: "smoke", name: "smoke", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() };
   const host = new DiscordBotHost({ rest, applicationId: app, directory, limiter, event: schedule });
   const { id } = await host.send(channel, {
     content: "camel-bots smoke test",

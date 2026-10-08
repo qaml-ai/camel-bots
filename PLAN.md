@@ -36,7 +36,7 @@ export default {
   async message(event, ctx) {},          // a message the bot should see (mention, its channels, DMs)
   async command(event, ctx) {},          // a slash command of this bot: event.name, event.options
   async interaction(event, ctx) {},      // a button, select or modal of this bot: event.customId, event.values
-  async schedule(event, ctx) {},         // a schedule the bot set: event.name
+  async schedule(event, ctx) {},         // a schedule or alarm the bot set: event.name, event.data
 };
 ```
 
@@ -49,7 +49,8 @@ export default {
 - `ctx.fetch(url, init)`: through the outbound policy (no private ranges, a size and time cap, an optional allowlist).
 - `ctx.ai(prompt | { messages, model?, system?, json? })`: a camelRun stateless run (`client.run()`), billed to the bot's
   owner, under a per-bot spend limit.
-- `ctx.schedule.every(name, cron | ms)`, `ctx.schedule.cancel(name)`.
+- `ctx.schedule.every(name, cron | ms, data?)`, `ctx.schedule.at(name, delay | Date | ISO, data?)` (a one-time alarm),
+  `ctx.schedule.cancel(name)`.
 - `ctx.log(...)`: into the bot's logs, which the UI shows.
 - `event` always has `bot`, `guild`, `channel`, `user` (id, name), `at`.
 

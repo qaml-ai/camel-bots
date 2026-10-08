@@ -166,12 +166,18 @@ export class Dispatcher {
     const version = await versions.released(event.bot);
     if (!version) return { ran: false, reason: "the bot has no released version" };
     const discord = await this.discordHost(event);
+    // An alarm runs only for the claim that still holds it, which this deletes: once, whichever node claimed it.
+    if (event.kind === "schedule" && !(await schedules.take(event))) return { ran: false, reason: "the alarm was cancelled, replaced or claimed again" };
     const host: BotHost = {
       discord,
       sql: database.sql,
       fetch: (url, init) => outbound.fetch(event.bot, url, init),
       ai: request => ai.run(event.bot, request),
-      schedule: { every: (name, spec) => schedules.every(event.bot, name, spec), cancel: name => schedules.cancel(event.bot, name) },
+      schedule: {
+        every: (name, spec, data) => schedules.every(event.bot, name, spec, data),
+        at: (name, when, data) => schedules.at(event.bot, name, when, data),
+        cancel: name => schedules.cancel(event.bot, name),
+      },
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
     };
@@ -206,7 +212,7 @@ export class Dispatcher {
       fetch: (url, init) => outbound.fetch(bot, url, init),
       ai: req => ai.run(bot, req),
       // A preview sets no schedules: they would fire the live bot.
-      schedule: { every: async () => {}, cancel: async () => {} },
+      schedule: { every: async () => {}, at: async () => {}, cancel: async () => {} },
       log: () => {},
     };
     const version: BotVersion = { bot, version: 0, script: request.script, manifest: request.manifest, createdAt: Date.now() };

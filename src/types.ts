@@ -47,16 +47,27 @@ export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "gui
   guild: null;
   channel: null;
   user: null;
+  /** A one-time alarm (`ctx.schedule.at`), deleted as it runs. */
+  once?: true;
+  /** Epoch ms: the time it was due, and when it was claimed to run (later when it was missed, as while no node ran). */
+  scheduledAt: number;
+  firedAt: number;
+  /** The JSON it was set with. */
+  data?: Json;
+  /** An alarm's claim, which the owner must still find on it to run it (Schedules.take); bots never see it. */
+  claim?: string;
 }
+
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent;
 
 /**
- * An event as a bot's handler gets it: without the interaction's token. Bots never hold it (it would let them answer
- * Discord around the host); `ctx.reply` completes the interaction through the host.
+ * An event as a bot's handler gets it: without the interaction's token, or an alarm's claim. Bots never hold the token
+ * (it would let them answer Discord around the host); `ctx.reply` completes the interaction through the host.
  */
 export type BotVisibleEvent = WithoutToken<BotEvent>;
-type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction"> & { interaction: { id: Snowflake } } : E;
+type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction"> & { interaction: { id: Snowflake } } : E extends ScheduleEvent ? Omit<E, "claim"> : E;
 export type HandlerName = "message" | "command" | "interaction" | "schedule";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = { message: "message", command: "command", interaction: "interaction", schedule: "schedule" };
 
@@ -98,7 +109,8 @@ export interface BotHost {
   };
   fetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
   ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean }): Promise<{ text: string; json?: unknown }>;
-  schedule: { every(name: string, spec: string | number): Promise<void>; cancel(name: string): Promise<void> };
+  /** `at`'s `when` is a delay in ms or an ISO-8601 time; `data` is JSON. */
+  schedule: { every(name: string, spec: string | number, data?: Json): Promise<void>; at(name: string, when: string | number, data?: Json): Promise<void>; cancel(name: string): Promise<void> };
   log(level: "info" | "warn" | "error", message: string): void;
 }
 

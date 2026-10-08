@@ -123,7 +123,9 @@
     },
     ai: request => call("ai", typeof request === "string" ? { prompt: request } : request),
     schedule: Object.freeze({
-      every: (name, spec) => call("schedule_every", { name, spec }),
+      every: (name, spec, data) => call("schedule_every", { name, spec, data }),
+      // A Date crosses as its ISO string (an invalid one throws here).
+      at: (name, when, data) => call("schedule_at", { name, when: when instanceof Date ? when.toISOString() : when, data }),
       cancel: name => call("schedule_cancel", { name }),
     }),
     log: (...values) => log("info", values),

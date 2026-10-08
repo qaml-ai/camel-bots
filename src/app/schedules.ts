@@ -1,9 +1,18 @@
+import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { BotManifest, ScheduleEvent } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 import { nextCron, parseCron } from "./cron.ts";
 
-export const SCHEDULE_LIMITS = Object.freeze({ dynamicPerBot: 25, minIntervalMs: 60_000, maxIntervalMs: 31 * 24 * 3600_000, nameLength: 64 });
+export const SCHEDULE_LIMITS = Object.freeze({
+  dynamicPerBot: 25, minIntervalMs: 60_000, maxIntervalMs: 31 * 24 * 3600_000, nameLength: 64,
+  /** One-time alarms (`at`): pending ones per bot, apart from the repeating ones; how near and how far ahead. */
+  alarmsPerBot: 200, minDelayMs: 1_000, maxDelayMs: 365 * 24 * 3600_000,
+  /** `data`'s JSON, in bytes. */
+  dataBytes: 4_096,
+  /** A claimed alarm the owner has not taken yet is claimable again after this, up to `alarmAttempts` claims in all. */
+  alarmLeaseMs: 30_000, alarmAttempts: 10,
+});
 
 type Spec = { cron: string; intervalMs: null } | { cron: null; intervalMs: number };
 
@@ -17,15 +26,64 @@ function spec(every: unknown): Spec {
   throw new HostError(`A schedule runs on a cron string or every ${SCHEDULE_LIMITS.minIntervalMs} to ${SCHEDULE_LIMITS.maxIntervalMs} ms`);
 }
 
+/**
+ * When an alarm fires: `when` is a delay in ms (1 second to a year) or a time (an ISO-8601 string; the SDK sends a Date
+ * as one) after `now` and within a year of it.
+ */
+export function alarmTime(when: unknown, now = Date.now()): Date {
+  const { minDelayMs, maxDelayMs } = SCHEDULE_LIMITS;
+  if (typeof when === "number") {
+    if (!Number.isFinite(when) || when < minDelayMs) throw new HostError(`An alarm's delay is ${minDelayMs} ms at least`);
+    if (when > maxDelayMs) throw new HostError(`An alarm's delay is a year (${maxDelayMs} ms) at most; for a time, pass a Date or an ISO string`);
+    return new Date(now + Math.round(when));
+  }
+  if (typeof when !== "string") throw new HostError("An alarm's time is a Date, an ISO-8601 string or a delay in ms");
+  const time = Date.parse(when);
+  if (!/^\d{4}-\d\d-\d\dT/.test(when) || Number.isNaN(time)) throw new HostError(`"${when.slice(0, 64)}" is not an ISO-8601 time`);
+  if (time <= now) throw new HostError(`An alarm's time is in the future: ${when} has passed`);
+  if (time > now + maxDelayMs) throw new HostError(`An alarm's time is within a year: ${when} is further`);
+  return new Date(time);
+}
+
+/** `data` as the JSON stored with a schedule or alarm (4 KB at most), or null without any. */
+export function scheduleData(data: unknown): string | null {
+  if (data === undefined || data === null) return null;
+  let json: string | undefined;
+  try { json = JSON.stringify(data); } catch {}
+  if (json === undefined) throw new HostError("A schedule's data is JSON");
+  if (Buffer.byteLength(json) > SCHEDULE_LIMITS.dataBytes) throw new HostError(`A schedule's data is ${SCHEDULE_LIMITS.dataBytes} bytes of JSON at most`);
+  return json;
+}
+
+function checkName(name: unknown): asserts name is string {
+  if (typeof name !== "string" || !name || name.length > SCHEDULE_LIMITS.nameLength) throw new HostError(`A schedule's name is 1-${SCHEDULE_LIMITS.nameLength} characters`);
+}
+
+/** The schedules and alarms one claim takes at most. */
+const CLAIM_BATCH = 50;
+
 const next = (schedule: Spec, after = new Date()) => schedule.cron !== null ? nextCron(parseCron(schedule.cron), after) : new Date(after.getTime() + schedule.intervalMs);
 
 /**
- * `bot_schedules`: a released manifest's schedules (synced on release) and those a bot sets with `ctx.schedule`. Every
- * node runs `Scheduler`, which claims due rows with `for update skip locked`, moves each to its next time in the same
- * transaction and dispatches its ScheduleEvent: a schedule fires at most once per time, even if its node then dies.
+ * `bot_schedules`: a released manifest's schedules (synced on release), those a bot sets with `ctx.schedule.every`, and
+ * its one-time alarms (`ctx.schedule.at`). They share one namespace of names per bot: setting a name replaces what had
+ * it (but a manifest's, which only a release changes), and `cancel` removes either kind.
+ *
+ * Every node runs `Scheduler`, which claims due rows with `for update skip locked`. A repeating schedule moves to its
+ * next time in the claim's transaction and its ScheduleEvent is dispatched: it fires at most once per time, even if
+ * its node then dies, and a handler that fails is not run again for that time.
+ *
+ * An alarm runs once. Its claim marks it with a token and a lease and dispatches it; the owner, about to run the event,
+ * deletes the row only if it still holds that token (`take`), so of any claims made only one runs, and an alarm cancelled
+ * or replaced meanwhile does not. When the event never reached its owner (forwarding failed, a node draining), the lease
+ * lapses and the alarm is claimed again, up to `alarmAttempts` times; it is then dropped. As with a repeating schedule,
+ * a handler that ran and failed is not retried. Alarms due while no node ran fire when one is back, late: the event
+ * carries both `scheduledAt` and `firedAt`.
  */
 export class Schedules {
   private readonly db: pg.Pool;
+  /** Told the time of each schedule or alarm set here, so this node's scheduler wakes for it (Scheduler). */
+  onSet?: (at: Date) => void;
   constructor(db: pg.Pool) { this.db = db; }
 
   /** Make the bot's manifest schedules the release's: new ones start, changed ones restart, gone ones stop. */
@@ -39,63 +97,123 @@ export class Schedules {
       if (want && row.source === "manifest" && want.cron === row.cron && want.intervalMs === (row.interval_ms === null ? null : Number(row.interval_ms))) wanted.delete(row.name);
     }
     for (const [name, schedule] of wanted) {
-      // A manifest schedule takes its name over from a dynamic one.
+      // A manifest schedule takes its name over from a dynamic one or an alarm.
       await client.query(`
         insert into bot_schedules (bot, name, source, cron, interval_ms, next_at) values ($1, $2, 'manifest', $3, $4, $5)
-        on conflict (bot, name) do update set source = 'manifest', cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at`,
+        on conflict (bot, name) do update set source = 'manifest', cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at,
+          data = null, fire_at = null, claim = null, attempts = 0`,
         [bot, name, schedule.cron, schedule.intervalMs, next(schedule)]);
     }
   }
 
-  /** `ctx.schedule.every`: set or change one of the bot's own schedules. */
-  async every(bot: string, name: unknown, every: unknown) {
-    if (typeof name !== "string" || !name || name.length > SCHEDULE_LIMITS.nameLength) throw new HostError(`A schedule's name is 1-${SCHEDULE_LIMITS.nameLength} characters`);
-    const schedule = spec(every);
-    const { rows } = await this.db.query(`
-      insert into bot_schedules (bot, name, source, cron, interval_ms, next_at)
-      select $1, $2, 'dynamic', $3, $4, $5 where (select count(*) from bot_schedules where bot = $1 and source = 'dynamic' and name <> $2) < $6
-      on conflict (bot, name) do update set cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at
-        where bot_schedules.source = 'dynamic'
-      returning 1`, [bot, name, schedule.cron, schedule.intervalMs, next(schedule), SCHEDULE_LIMITS.dynamicPerBot]);
-    if (rows.length) return;
-    const manifest = await this.db.query("select 1 from bot_schedules where bot = $1 and name = $2 and source = 'manifest'", [bot, name]);
-    throw new HostError(manifest.rowCount ? `"${name}" is a schedule of the bot's manifest: change it there` : `A bot can set at most ${SCHEDULE_LIMITS.dynamicPerBot} schedules of its own`);
+  /** `ctx.schedule.every`: set or change one of the bot's own repeating schedules. */
+  async every(bot: string, name: unknown, every: unknown, data?: unknown) {
+    checkName(name);
+    const schedule = spec(every), json = scheduleData(data), at = next(schedule);
+    await this.set(bot, name, "dynamic", [schedule.cron, schedule.intervalMs, at, json, null], SCHEDULE_LIMITS.dynamicPerBot,
+      `A bot can set at most ${SCHEDULE_LIMITS.dynamicPerBot} schedules of its own`);
+    this.onSet?.(at);
   }
 
+  /** `ctx.schedule.at`: set (or move) a one-time alarm. */
+  async at(bot: string, name: unknown, when: unknown, data?: unknown) {
+    checkName(name);
+    const at = alarmTime(when), json = scheduleData(data);
+    await this.set(bot, name, "alarm", [null, null, at, json, at], SCHEDULE_LIMITS.alarmsPerBot,
+      `A bot can have at most ${SCHEDULE_LIMITS.alarmsPerBot} alarms pending`);
+    this.onSet?.(at);
+  }
+
+  /** Insert or replace a dynamic schedule or an alarm, within `limit` of its kind (not counting the one it replaces). */
+  private async set(bot: string, name: string, source: "dynamic" | "alarm", values: [string | null, number | null, Date, string | null, Date | null], limit: number, full: string) {
+    const { rows } = await this.db.query(`
+      insert into bot_schedules (bot, name, source, cron, interval_ms, next_at, data, fire_at)
+      select $1, $2, $3, $4, $5, $6, $7, $8 where (select count(*) from bot_schedules where bot = $1 and source = $3 and name <> $2) < $9
+      on conflict (bot, name) do update set source = excluded.source, cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at,
+        data = excluded.data, fire_at = excluded.fire_at, claim = null, attempts = 0
+        where bot_schedules.source <> 'manifest'
+      returning 1`, [bot, name, source, ...values, limit]);
+    if (rows.length) return;
+    const manifest = await this.db.query("select 1 from bot_schedules where bot = $1 and name = $2 and source = 'manifest'", [bot, name]);
+    throw new HostError(manifest.rowCount ? `"${name}" is a schedule of the bot's manifest: change it there` : full);
+  }
+
+  /** `ctx.schedule.cancel`: remove one of the bot's own schedules or alarms; a name it has none of is fine. */
   async cancel(bot: string, name: unknown) {
     if (typeof name !== "string") throw new HostError("A schedule's name is a string");
-    const { rowCount } = await this.db.query("delete from bot_schedules where bot = $1 and name = $2 and source = 'dynamic'", [bot, name]);
+    const { rowCount } = await this.db.query("delete from bot_schedules where bot = $1 and name = $2 and source <> 'manifest'", [bot, name]);
     if (!rowCount) {
       const manifest = await this.db.query("select 1 from bot_schedules where bot = $1 and name = $2", [bot, name]);
       if (manifest.rowCount) throw new HostError(`"${name}" is a schedule of the bot's manifest: remove it there`);
     }
   }
 
-  /** Claim up to `limit` due schedules, each moved to its next time: the events to dispatch. */
-  async claimDue(limit = 50): Promise<ScheduleEvent[]> {
+  /**
+   * Claim up to `limit` due schedules and alarms: the events to dispatch. A repeating schedule moves to its next time;
+   * an alarm gets a claim token and a lease (or, out of attempts, is dropped).
+   */
+  async claimDue(limit = CLAIM_BATCH): Promise<ScheduleEvent[]> {
     const client = await this.db.connect();
     try {
       await client.query("begin");
       const { rows } = await client.query(`
-        select bot, name, cron, interval_ms from bot_schedules where next_at <= now() order by next_at limit $1 for update skip locked`, [limit]);
+        select bot, name, source, cron, interval_ms, next_at, data, fire_at, attempts from bot_schedules where next_at <= now() order by next_at limit $1 for update skip locked`, [limit]);
       const now = new Date();
+      const events: ScheduleEvent[] = [];
       for (const row of rows) {
-        const schedule: Spec = row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
-        await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2", [row.bot, row.name, next(schedule, now)]);
+        const base = { kind: "schedule", bot: row.bot, name: row.name, at: now.getTime(), firedAt: now.getTime(), guild: null, channel: null, user: null, ...(row.data !== null ? { data: row.data } : {}) } as const;
+        if (row.source !== "alarm") {
+          const schedule: Spec = row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
+          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2", [row.bot, row.name, next(schedule, now)]);
+          events.push({ ...base, scheduledAt: (row.next_at as Date).getTime() });
+        } else if (row.attempts >= SCHEDULE_LIMITS.alarmAttempts) {
+          await client.query("delete from bot_schedules where bot = $1 and name = $2", [row.bot, row.name]);
+          console.error(JSON.stringify({ type: "alarm_dropped", bot: row.bot, name: row.name, attempts: row.attempts, scheduledAt: (row.fire_at as Date).toISOString() }));
+        } else {
+          const claim = randomUUID();
+          await client.query("update bot_schedules set claim = $3, next_at = $4, attempts = attempts + 1 where bot = $1 and name = $2",
+            [row.bot, row.name, claim, new Date(now.getTime() + SCHEDULE_LIMITS.alarmLeaseMs)]);
+          events.push({ ...base, once: true, scheduledAt: (row.fire_at as Date).getTime(), claim });
+        }
       }
       await client.query("commit");
-      return rows.map(row => ({ kind: "schedule", bot: row.bot, name: row.name, at: now.getTime(), guild: null, channel: null, user: null }));
+      return events;
     } catch (error) {
       await client.query("rollback").catch(() => {});
       throw error;
     } finally { client.release(); }
   }
+
+  /**
+   * On the owner, about to run a claimed alarm: delete it if `claim` is still its claim. False when it is not (cancelled,
+   * replaced, run already, or claimed again since): the event must not run.
+   */
+  async take(event: ScheduleEvent): Promise<boolean> {
+    if (!event.once) return true;
+    const { rowCount } = await this.db.query("delete from bot_schedules where bot = $1 and name = $2 and source = 'alarm' and claim = $3", [event.bot, event.name, event.claim ?? null]);
+    return rowCount === 1;
+  }
+
+  /** How long until the next schedule or alarm is due, in ms (0 when one is), by the database's clock; null when none is set. */
+  async nextDueMs(): Promise<number | null> {
+    const { rows } = await this.db.query("select greatest(0, extract(epoch from min(next_at) - now()) * 1000)::float8 as ms from bot_schedules");
+    return rows[0].ms;
+  }
 }
 
-/** Every node's loop over `Schedules.claimDue`, dispatching what it claims. */
+/**
+ * Every node's loop over `Schedules.claimDue`, dispatching what it claims. It sleeps until the next due time (by the
+ * table, `tickMs` at most), and a schedule or alarm set on this node wakes it at its time: alarms fire within a few
+ * milliseconds of theirs, with no timer per bot.
+ */
 export class Scheduler {
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = true;
+  private running = false;
+  /** When the timer is set for (epoch ms), or Infinity with none set. */
+  private armedAt = Infinity;
+  /** The earliest time set on this node while a tick was running, which that tick's look at the table may have missed. */
+  private requested = Infinity;
   private readonly schedules: Schedules;
   private readonly dispatch: (event: ScheduleEvent) => Promise<unknown>;
   private readonly tickMs: number;
@@ -104,31 +222,63 @@ export class Scheduler {
     this.schedules = schedules;
     this.dispatch = dispatch;
     this.tickMs = tickMs;
+    schedules.onSet = at => this.wake(at.getTime());
   }
 
   start() {
     this.stopped = false;
-    this.schedule();
+    this.arm(Date.now());
   }
 
-  private schedule() {
-    if (this.stopped) return;
-    this.timer = setTimeout(() => void this.tick().finally(() => this.schedule()), this.tickMs);
+  /** Run a tick at `at` (or sooner, if one is set for sooner). */
+  wake(at: number) {
+    this.requested = Math.min(this.requested, at);
+    if (!this.running) this.arm(at);
+  }
+
+  private arm(at: number) {
+    if (this.stopped || at >= this.armedAt) return;
+    clearTimeout(this.timer);
+    this.armedAt = at;
+    this.timer = setTimeout(() => void this.run(), Math.max(0, at - Date.now()));
     this.timer.unref();
   }
 
-  async tick() {
+  private async run() {
+    this.armedAt = Infinity;
+    this.requested = Infinity;
+    this.running = true;
+    let next = Date.now() + this.tickMs;
     try {
-      for (const event of await this.schedules.claimDue()) {
-        void this.dispatch(event).catch(error => console.error(JSON.stringify({ type: "schedule_dispatch_failed", bot: event.bot, name: event.name, error: (error as Error).message })));
-      }
+      const claimed = await this.tick();
+      // A full batch: more may be due. Due with nothing claimed is another node's claim, about to commit.
+      const due = claimed >= CLAIM_BATCH ? 0 : await this.schedules.nextDueMs();
+      if (due !== null) next = Math.min(next, Date.now() + Math.max(due, claimed ? 0 : 50));
     } catch (error) {
       console.error(JSON.stringify({ type: "scheduler_tick_failed", error: (error as Error).message }));
+    } finally {
+      this.running = false;
+      this.arm(Math.min(next, this.requested));
+    }
+  }
+
+  /** Claim what is due and dispatch it; the number of events claimed. */
+  async tick(): Promise<number> {
+    try {
+      const events = await this.schedules.claimDue();
+      for (const event of events) {
+        void this.dispatch(event).catch(error => console.error(JSON.stringify({ type: "schedule_dispatch_failed", bot: event.bot, name: event.name, error: (error as Error).message })));
+      }
+      return events.length;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "scheduler_tick_failed", error: (error as Error).message }));
+      return 0;
     }
   }
 
   stop() {
     this.stopped = true;
     clearTimeout(this.timer);
+    this.armedAt = Infinity;
   }
 }

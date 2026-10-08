@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, type BotEvent, type BotHost, type BotVisibleEvent, type BotVersion, type EventOutcome, type HandlerName, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, type BotEvent, type BotHost, type BotVisibleEvent, type BotVersion, type EventOutcome, type HandlerName, type Json, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { errorText } from "./rpc.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 
@@ -28,9 +28,11 @@ function eventLimits(limits: Partial<EventLimits> = {}): EventLimits {
   return resolved;
 }
 
-/** The bot's view of an event: without the interaction's token, which would let it answer Discord around the host. */
+/** The bot's view of an event: without the interaction's token, which would let it answer Discord around the host, or an alarm's claim. */
 function visible(event: BotEvent): BotVisibleEvent {
-  return "interaction" in event ? { ...event, interaction: { id: event.interaction.id } } : event;
+  if ("interaction" in event) return { ...event, interaction: { id: event.interaction.id } };
+  if (event.kind === "schedule") { const { claim: _, ...rest } = event; return rest; }
+  return event;
 }
 
 /**
@@ -110,7 +112,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 }
 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
-export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_cancel"] as const;
+export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -186,7 +188,11 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
     },
     schedule_every: args => {
       if (typeof args.spec !== "string" && typeof args.spec !== "number") throw new TypeError("spec must be a cron string or milliseconds");
-      return host.schedule.every(string(args.name, "name"), args.spec);
+      return host.schedule.every(string(args.name, "name"), args.spec, args.data as Json | undefined);
+    },
+    schedule_at: args => {
+      if (typeof args.when !== "string" && typeof args.when !== "number") throw new TypeError("when must be a Date, an ISO-8601 string or a delay in ms");
+      return host.schedule.at(string(args.name, "name"), args.when, args.data as Json | undefined);
     },
     schedule_cancel: args => host.schedule.cancel(string(args.name, "name")),
   };

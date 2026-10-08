@@ -45,7 +45,7 @@ declare module "camel-bots" {
     message?: { id: Snowflake };
   }
 
-  /** One of the bot's schedules firing. */
+  /** One of the bot's schedules firing, or one of its alarms (`ctx.schedule.at`, then `once` is true). */
   export interface ScheduleEvent {
     kind: "schedule";
     bot: string;
@@ -54,6 +54,13 @@ declare module "camel-bots" {
     guild: null;
     channel: null;
     user: null;
+    /** A one-time alarm: it is gone once this runs (set it again to repeat it). */
+    once?: true;
+    /** Epoch ms: when it was due, and when it fired (later than due when it was missed, as during an outage). */
+    scheduledAt: number;
+    firedAt: number;
+    /** The JSON passed to `at` or `every`. */
+    data?: Json;
   }
 
   export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent;
@@ -140,8 +147,21 @@ declare module "camel-bots" {
     fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<FetchResponse>;
     /** A language model's answer, billed to the bot's owner within a daily budget. */
     ai(request: string | AiRequest): Promise<{ text: string; json?: unknown }>;
-    /** Schedules the bot sets itself: a five-field cron string in UTC, or an interval of at least 60000 ms. */
-    schedule: { every(name: string, every: string | number): Promise<void>; cancel(name: string): Promise<void> };
+    /**
+     * Schedules and alarms the bot sets itself, each running the `schedule` handler with its name. Schedules and alarms
+     * share names: setting a name replaces what had it (but a manifest schedule's), and `cancel` removes either.
+     */
+    schedule: {
+      /** Repeat: a five-field cron string in UTC, or an interval of 60000 ms to 31 days; 25 at most. `data`: JSON, 4 KB at most, as `event.data`. */
+      every(name: string, every: string | number, data?: Json): Promise<void>;
+      /**
+       * Fire once (a reminder, a timeout): at a Date or ISO-8601 time, or after a delay in ms; 1 s to a year ahead, to
+       * the second; 200 pending at most. The event has `once: true` and `data`. A handler that fails is not retried.
+       */
+      at(name: string, when: Date | string | number, data?: Json): Promise<void>;
+      /** Stop a schedule or alarm; a name with none is fine. */
+      cancel(name: string): Promise<void>;
+    };
     /** Into the bot's logs. */
     log(...values: unknown[]): void;
   }

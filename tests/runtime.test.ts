@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bundleBot, runEvent, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { PRELUDE } from "../src/runtime/run.ts";
-import type { BotEvent, BotHost, BotVersion, SqlRow } from "../src/types.ts";
+import type { BotEvent, BotHost, BotVersion, ScheduleEvent, SqlRow } from "../src/types.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 // As the runtime's own pool, two processes started ahead; none when skipping (without the binary, spawning it fails,
@@ -20,7 +20,7 @@ const events = {
   message: { ...base, kind: "message", message: { id: "m1", content: "hi <@b1>", mentionsBot: true } },
   command: { ...base, kind: "command", name: "roll", options: { sides: 6 }, interaction: { id: "i1", token: "secret-token" } },
   interaction: { ...base, kind: "interaction", customId: "again", values: ["x"], interaction: { id: "i2", token: "secret-token" }, message: { id: "m2" } },
-  schedule: { bot: "b1", at: 0, kind: "schedule", name: "daily", guild: null, channel: null, user: null },
+  schedule: { bot: "b1", at: 0, kind: "schedule", name: "daily", guild: null, channel: null, user: null, scheduledAt: 0, firedAt: 0 },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -49,7 +49,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
     },
     fetch: async (url, init) => (record("fetch", url, init), { status: 201, headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }),
     ai: overrides.ai ?? (async request => (record("ai", request), { text: `echo: ${request.prompt}` })),
-    schedule: { every: async (name, spec) => record("every", name, spec), cancel: async name => record("cancel", name) },
+    schedule: { every: async (name, spec, data) => record("every", name, spec, data), at: async (name, when, data) => record("at", name, when, data), cancel: async name => record("cancel", name) },
     log: (level, message) => { logs.push(`${level}: ${message}`); },
   };
   return { host, db, calls, logs };
@@ -104,6 +104,18 @@ test("each handler kind runs for its event, and a missing handler is a no-op", {
   ]);
 });
 
+test("an alarm's event: once, both times and its data, without the host's claim", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default { async schedule(event, ctx) { ctx.log(JSON.stringify(event)); } };
+  `);
+  const { host } = fakeHost();
+  const alarm: ScheduleEvent = { ...events.schedule, name: "remind", once: true, scheduledAt: 1_000, firedAt: 2_000, data: { who: "ana", n: [1, 2] }, claim: "secret-claim" };
+  const outcome = await run(bot, alarm, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const { claim: _, ...seen } = alarm;
+  assert.deepEqual(JSON.parse(outcome.logs[0].message), seen);
+});
+
 test("ctx calls round-trip through the host", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export default {
@@ -114,6 +126,10 @@ test("ctx calls round-trip through the host", { skip, timeout: 30_000 }, async (
         const response = await ctx.fetch("https://example.com/x", { method: "POST", headers: { a: "b" }, body: "{}" });
         const ai = await ctx.ai("ping");
         await ctx.schedule.every("tick", 60000);
+        await ctx.schedule.every("tock", "0 9 * * *", { room: 1 });
+        await ctx.schedule.at("remind", new Date(Date.UTC(2030, 0, 2, 3, 4, 5)), { note: "hi" });
+        await ctx.schedule.at("later", "2030-01-02T03:04:05Z");
+        await ctx.schedule.at("soon", 5000);
         await ctx.schedule.cancel("tick");
         await ctx.sql.exec("create table t (id integer primary key, name text, data blob, big integer)");
         const inserted = await ctx.sql.exec("insert into t (name, data, big) values (?, ?, ?)", "x", new Uint8Array([1, 2, 255]), 2n ** 40n);
@@ -133,7 +149,11 @@ test("ctx calls round-trip through the host", { skip, timeout: 30_000 }, async (
     ["react", "c1", "m1", "👍"],
     ["fetch", "https://example.com/x", { method: "POST", headers: { a: "b" }, body: "{}" }],
     ["ai", { prompt: "ping" }],
-    ["every", "tick", 60000],
+    ["every", "tick", 60000, undefined],
+    ["every", "tock", "0 9 * * *", { room: 1 }],
+    ["at", "remind", "2030-01-02T03:04:05.000Z", { note: "hi" }],
+    ["at", "later", "2030-01-02T03:04:05Z", undefined],
+    ["at", "soon", 5000, undefined],
     ["cancel", "tick"],
     ["reply", "message", "s1 201 true https://example.com/x echo: ping 1"],
   ]);

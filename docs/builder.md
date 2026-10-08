@@ -33,7 +33,7 @@ is ambiguous, ask.
 ## The bot module
 
 One ES module, `bot.ts`, in TypeScript, which may import the bot's other files (relative imports only; no npm
-packages, no Node or browser APIs: no `setTimeout`, `process` or `document`). Its types come from `"camel-bots"` (in
+packages, no Node or browser APIs: no `setTimeout`, `process` or `document`; to act later, use `ctx.schedule.at`). Its types come from `"camel-bots"` (in
 full at the end): import them with `import type`, and type the manifest and the handlers with `satisfies`, so every
 event and `ctx` is typed and `check` catches mistakes:
 
@@ -53,7 +53,7 @@ export default {
   async message(event, ctx) {},     // a message the bot sees: in its channels, or one that mentions or names it, or a DM
   async command(event, ctx) {},     // one of its slash commands: event.name, event.options
   async interaction(event, ctx) {}, // a button, select or modal of its own: event.customId, event.values, event.fields
-  async schedule(event, ctx) {},    // a schedule: event.name
+  async schedule(event, ctx) {},    // a schedule or alarm: event.name, event.data
 } satisfies Bot;
 ```
 
@@ -62,7 +62,7 @@ Name a query's row shape: `await ctx.sql.query<{ user: string; points: number }>
 
 Every handler is optional and async. Every event has `bot`, `guild`, `channel`, `user` (`{ id, name }`) and `at`
 (ms). A message event has `message: { id, content, mentionsBot, replyTo? }`. A schedule has no guild, channel or
-user. Option types: string, integer, number, boolean, user, channel; up to 25 commands, 25 options each, 25 choices
+user; it has `scheduledAt` and `firedAt` (ms), `data` when it was set with some, and `once: true` for an alarm. Option types: string, integer, number, boolean, user, channel; up to 25 commands, 25 options each, 25 choices
 each. Command and option names are 1-32 lowercase letters, digits, `-` or `_`; descriptions 1-100 characters.
 
 Each event runs on its own in a fresh sandbox: nothing in memory survives between events. Keep state in `ctx.sql` or
@@ -87,7 +87,30 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   `{ status, ok, headers, body, text(), json() }`.
 - `ctx.ai(prompt)` or `ctx.ai({ prompt | messages, system, model, json })`: a language model's answer,
   `{ text, json? }` (`json: true` asks for a JSON object). Billed to the bot's owner, within a daily budget.
-- `ctx.schedule.every(name, cron | ms)`, `ctx.schedule.cancel(name)`: schedules the bot sets itself.
+- `ctx.schedule.at(name, when, data?)`: run the `schedule` handler once, later: for reminders, timeouts and
+  follow-ups. `when` is a delay in ms, a `Date` or an ISO-8601 string, 1 s to a year ahead (a past time is refused),
+  precise to the second. `data` (JSON, 4 KB at most) comes back as `event.data`, so the handler knows whom to remind
+  and where. Setting a name again moves that alarm; `ctx.schedule.cancel(name)` stops it (cancel a timeout once it
+  is no longer needed). An alarm runs once and is then gone; one missed while the service was down runs late, as soon
+  as it is back. 200 pending at most. Use a name per thing it is for: `remind:${event.user.id}:${id}`.
+- `ctx.schedule.every(name, cron | ms, data?)`: a repeating schedule the bot sets itself (25 at most). Schedules
+  and alarms share names: either replaces the other, and `cancel` stops either (not the manifest's).
+- A handler for either that throws is not run again for that time: write what it must not lose before it acts.
+
+  ```ts
+  async command(event, ctx) {
+    if (event.name === "remind") {
+      const minutes = Number(event.options.minutes);
+      await ctx.schedule.at(`remind:${event.interaction.id}`, minutes * 60_000,
+        { channel: event.channel, user: event.user.id, text: String(event.options.text) });
+      await ctx.reply(`I'll remind you in ${minutes} min.`);
+    }
+  },
+  async schedule(event, ctx) {
+    const data = event.data as { channel: string; user: string; text: string } | undefined;
+    if (event.once && data) await ctx.discord.send(data.channel, `<@${data.user}> reminder: ${data.text}`);
+  },
+  ```
 - `ctx.log(...values)` (and `console.log/warn/error`): into the bot's logs, which its owner sees.
 
 Discord's limits, which the host checks: content 2000 characters; 10 embeds, a title 256, a description 4096, 25

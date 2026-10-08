@@ -18,7 +18,8 @@ Production runs on ECS Fargate at https://bots.camelai.com: [infra/terraform/REA
 ## Run locally
 
 A node is one process (`src/app/main.ts`): Discord's interactions endpoint and gateway shards, the bots' SQLite
-databases (durable in Postgres, snapshotted to S3 or a folder), v8-exec for their code, and the scheduler. Every node
+databases (durable in Postgres, snapshotted to S3 or a folder), v8-exec for their code, and the scheduler (bots'
+schedules and one-time alarms, claimed in Postgres: docs/bot-authoring.md). Every node
 runs the same code; a bot's events go to the node that owns it.
 
 You need Node 22.12+, Postgres 16, a C compiler (the SQLite guard, `npm run build:native`) and Rust (`npm run

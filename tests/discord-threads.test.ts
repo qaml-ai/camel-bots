@@ -74,7 +74,7 @@ test("a gateway message in a thread under a bound channel reaches the bot, which
   assert.deepEqual(events.map((e) => [e.bot, e.channel]), [["mochi1", T1]]);
   assert.equal(fake.requests.length, 0);
 
-  const schedule = { kind: "schedule", bot: "mochi1", name: "tick", guild: null, channel: null, user: null, at: Date.now() } as const;
+  const schedule = { kind: "schedule", bot: "mochi1", name: "tick", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() } as const;
   const host = new DiscordBotHost({ rest, applicationId: "500000000000000001", directory, limiter: new SendLimiter(), event: schedule, threads });
   await host.send(T1, "into the thread");
   threads.observe("THREAD_CREATE", { id: T2, type: 11, parent_id: OTHER });
