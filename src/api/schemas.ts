@@ -24,6 +24,11 @@ export const Binding = z.object({ guildId: snowflake, guildName: z.string().null
 
 export const BotStatus = z.enum(["draft", "live", "paused", "error"]);
 
+export const AppStatus = z.enum(["ready", "needs_token", "disabled"]);
+export const BotApp = z.object({
+  id: snowflake, name: z.string(), avatarUrl: z.string().nullable(), status: AppStatus,
+}).meta({ id: "BotApp" });
+
 export const Bot = z.object({
   id: z.string(), name: z.string(), description: z.string(), avatarEmoji: z.string(),
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
@@ -31,6 +36,7 @@ export const Bot = z.object({
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
   lastActivityAt: z.string().nullable().describe("ISO 8601: its latest event"),
   bindings: z.array(Binding),
+  app: BotApp.nullable().describe("The bot's own Discord app, or null under the shared camel app"),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
 
@@ -104,5 +110,37 @@ export const BuilderSession = z.object({
   expiresAt: z.number().describe("Unix ms"),
   endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
 }).meta({ id: "BuilderSession" });
+
+export const DiscordApp = z.object({
+  id: snowflake.describe("The application id"), botUserId: snowflake,
+  name: z.string().describe("The bot user's name on Discord"), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
+  description: z.string().describe("The application's description (its About me)"),
+  activity: z.string().nullable().describe("Its custom status on Discord"),
+  status: AppStatus.describe("needs_token: Discord stopped accepting its token; paste a new one"),
+  statusDetail: z.string().nullable(),
+  botId: z.string().nullable().describe("The bot it serves"),
+  messageContent: z.boolean().describe("Whether the Message Content intent is on"),
+  interactionsUrl: z.string().describe("Its Interactions Endpoint URL, which camel set"),
+  installUrl: z.string().describe("Adds its bot to a server"),
+  portalUrl: z.string().describe("Its Bot page in Discord's developer portal"),
+  createdAt: z.string(), updatedAt: z.string(),
+}).meta({ id: "DiscordApp" });
+
+export const AppCheck = z.object({
+  id: snowflake, botUserId: snowflake, name: z.string(), appName: z.string(), avatarUrl: z.string().nullable(), description: z.string(),
+  messageContent: z.boolean(), requiresCodeGrant: z.boolean().describe("Its bot can't be added with a plain link until Requires OAuth2 Code Grant is off"),
+  endpointElsewhere: z.string().nullable().describe("Its Interactions Endpoint URL, when it points somewhere else (connecting replaces it)"),
+  guildCount: z.number().int().nullable(), connected: z.boolean().describe("Already connected (this replaces its token)"),
+}).meta({ id: "AppCheck" });
+
+const botToken = z.string().trim().min(1).max(200);
+export const AppToken = z.object({ token: botToken }).meta({ id: "AppToken" });
+const image = z.string().max(1_000_000).nullable();
+export const UpdateApp = z.object({
+  name: z.string().trim().min(2).max(32).optional(), avatar: image.optional().describe("A data: URI (PNG, JPEG, GIF or WebP), or null"),
+  banner: image.optional(), description: z.string().max(400).optional(), activity: z.string().max(128).nullable().optional(),
+}).meta({ id: "UpdateApp" });
+export const AppGuild = z.object({ id: snowflake, name: z.string() }).meta({ id: "AppGuild" });
+export const SetBotApp = z.object({ appId: snowflake.nullable().describe("null: back to the shared camel app") }).meta({ id: "SetBotApp" });
 
 export const Ok = z.object({ ok: z.literal(true) });

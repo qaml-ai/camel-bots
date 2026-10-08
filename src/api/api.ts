@@ -1,5 +1,6 @@
 import type { z } from "zod";
-import { completeInstall, installUrl, readInstallRedirect, type PgBotDirectory } from "../discord/index.ts";
+import { AppError, completeInstall, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
+import { appView, checkView } from "./apps.ts";
 import type { Auth, Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
 import type { Builder } from "./builder.ts";
@@ -12,6 +13,8 @@ export interface ApiConfig {
   /** Absent when camelRun is not configured: the builder's routes answer 503. */
   builder?: Builder;
   directory: PgBotDirectory;
+  /** Bring-your-own Discord apps; absent when they are off (their routes answer 503). */
+  apps?: DiscordApps;
   publicUrl: string;
   discord: { clientId: string; clientSecret: string; apiBase?: string };
 }
@@ -59,6 +62,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   const ok = (schema: z.ZodType, value: unknown, status = 200) => json(schema.parse(value), status);
+  const appsOn = () => {
+    if (!config.apps) throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord apps are not configured on this server");
+    return config.apps;
+  };
+  const app = (record: Parameters<typeof appView>[0]) => ok(S.DiscordApp, appView(record, appsOn().interactionsUrl(record.applicationId)));
 
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
@@ -110,9 +118,39 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
     return json(result);
   });
-  route("GET", "/api/guilds/:guild/channels", async (_request, params, context) => {
-    await managedGuild(signedIn(context), params.guild);
-    return json(await bots.channels(params.guild));
+  route("GET", "/api/guilds/:guild/channels", async (request, params, context) => {
+    const session = signedIn(context);
+    // ?bot: as that bot's own Discord app sees them, when it has one.
+    const bot = new URL(request.url).searchParams.get("bot");
+    if (bot) await bots.owned(session.user.id, bot);
+    await managedGuild(session, params.guild);
+    return json(await bots.channels(params.guild, bot ?? undefined));
+  });
+
+  // Bring-your-own Discord apps: the signed-in user's own applications (tokens go in, never out).
+  route("GET", "/api/apps", async (_request, _params, context) => {
+    const apps = appsOn();
+    return json((await apps.list(signedIn(context).user.id)).map(record => appView(record, apps.interactionsUrl(record.applicationId))));
+  });
+  route("POST", "/api/apps/check", async (request, _params, context) => {
+    const apps = appsOn(), user = signedIn(context).user.id;
+    const found = await apps.inspect(user, (await body(request, S.AppToken)).token);
+    return ok(S.AppCheck, checkView(found, apps.interactionsUrl(found.applicationId), !!(await apps.get(user, found.applicationId))));
+  });
+  route("POST", "/api/apps", async (request, _params, context) => app(await appsOn().connect(signedIn(context).user.id, (await body(request, S.AppToken)).token)));
+  route("GET", "/api/apps/:app", async (_request, params, context) => app(await appsOn().owned(signedIn(context).user.id, params.app)));
+  route("PATCH", "/api/apps/:app", async (request, params, context) => app(await appsOn().updateProfile(signedIn(context).user.id, params.app, await body(request, S.UpdateApp))));
+  route("PUT", "/api/apps/:app/token", async (request, params, context) => {
+    const apps = appsOn(), user = signedIn(context).user.id;
+    await apps.owned(user, params.app);
+    return app(await apps.connect(user, (await body(request, S.AppToken)).token, params.app));
+  });
+  route("POST", "/api/apps/:app/refresh", async (_request, params, context) => app(await appsOn().refresh(signedIn(context).user.id, params.app)));
+  route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await appsOn().enableMessageContent(signedIn(context).user.id, params.app)));
+  route("GET", "/api/apps/:app/guilds", async (_request, params, context) => json(await appsOn().botGuilds(signedIn(context).user.id, params.app)));
+  route("DELETE", "/api/apps/:app", async (_request, params, context) => {
+    await appsOn().remove(signedIn(context).user.id, params.app);
+    return new Response(null, { status: 204 });
   });
 
   // Bots.
@@ -124,6 +162,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     await bots.remove(signedIn(context).user.id, params.id);
     return new Response(null, { status: 204 });
   });
+
+  route("PUT", "/api/bots/:id/app", async (request, params, context) =>
+    ok(S.Bot, await bots.move(signedIn(context).user.id, params.id, (await body(request, S.SetBotApp)).appId)));
 
   route("GET", "/api/bots/:id/files", async (_request, params, context) => json(await bots.files((await owned(context, params)).bot)));
   route("GET", "/api/bots/:id/files/*path", async (_request, params, context) => ok(S.FileContent, await bots.readFile((await owned(context, params)).bot, params.path)));
@@ -246,6 +287,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return await found.route.handler(request, found.params, context);
     } catch (error) {
       if (error instanceof ApiError) return errorResponse(error);
+      if (error instanceof AppError) return errorResponse(new ApiError(error.status, error.code, error.message));
       console.error(JSON.stringify({ type: "api_error", method: request.method, path, error: (error as Error).message }));
       return errorResponse(new ApiError(500, "internal", "Something went wrong"));
     }
@@ -256,12 +298,23 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },
-  { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", response: S.Channel.array() },
+  { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
+  { method: "GET", path: "/api/apps", summary: "The user's own Discord apps", response: S.DiscordApp.array() },
+  { method: "POST", path: "/api/apps/check", summary: "What a bot token belongs to, and what connecting it would change (nothing is saved)", body: S.AppToken, response: S.AppCheck },
+  { method: "POST", path: "/api/apps", summary: "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5)", body: S.AppToken, response: S.DiscordApp },
+  { method: "GET", path: "/api/apps/{appId}", summary: "One app", response: S.DiscordApp },
+  { method: "PATCH", path: "/api/apps/{appId}", summary: "Change its bot's name, avatar, banner, description or custom status on Discord", body: S.UpdateApp, response: S.DiscordApp },
+  { method: "PUT", path: "/api/apps/{appId}/token", summary: "Give the app a new bot token (after a reset in the developer portal)", body: S.AppToken, response: S.DiscordApp },
+  { method: "POST", path: "/api/apps/{appId}/refresh", summary: "Read the app's profile and intents from Discord again", response: S.DiscordApp },
+  { method: "POST", path: "/api/apps/{appId}/message-content", summary: "Switch the Message Content intent on (apps in fewer than 100 servers)", response: S.DiscordApp },
+  { method: "GET", path: "/api/apps/{appId}/guilds", summary: "The servers the app's bot is in", response: S.AppGuild.array() },
+  { method: "DELETE", path: "/api/apps/{appId}", summary: "Disconnect an app that runs no bot (its commands and endpoint are cleared)", status: 204 },
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
   { method: "POST", path: "/api/bots", summary: "Create a bot from the template, with its builder agent", body: S.CreateBot, response: S.Bot, status: 201 },
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji, pause or resume", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
+  { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The draft's files", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One draft file (path may contain /)", response: S.FileContent },
   { method: "PUT", path: "/api/bots/{id}/files/{path}", summary: "Write one draft file", body: S.PutFile, response: S.FileEntry },

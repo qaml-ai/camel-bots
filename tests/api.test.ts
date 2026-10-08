@@ -2,7 +2,7 @@
 // the user's and the app's REST calls) and camelRun faked at its HTTP API and its identity tokens (testRuntime).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -12,7 +12,8 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { openapi } from "../scripts/openapi.ts";
-import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
+import { LocalTokenVault } from "../src/discord/index.ts";
+import { FakeApps, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -73,7 +74,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // Discord: OAuth (codes name the user), the user's own calls (tokens name the user), and the app's.
   const verifiers = new Map<string, string>();
   const challenges = new Map<string, string>();
-  discord.handler = req => {
+  const apps = new FakeApps();
+  let failProfile = false;
+  discord.handler = async req => {
+    if (failProfile && req.method === "PATCH" && req.path === "/users/@me") return { status: 429, headers: { "retry-after": "1800" }, body: { message: "You are being rate limited.", retry_after: 1800, global: false } };
+    const app = await apps.handle(req);
+    if (app) return app;
     if (req.method === "POST" && req.path === "/oauth2/token") {
       const form = new URLSearchParams(req.body);
       if (form.get("grant_type") === "authorization_code" && form.get("code")!.startsWith("install-")) {
@@ -111,6 +117,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: "camelrun-key", fetch: (input, init) => new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? runtime.fetch(input, init) : fetch(input, init) },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+    apps: { vault: new LocalTokenVault(randomBytes(32)) },
   });
   const base = node.url;
 
@@ -167,7 +174,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const created = await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" });
   assert.equal(created.status, 201);
   const bot = created.body;
-  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, bindings: [], updatedAt: undefined });
+  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, bindings: [], app: null, updatedAt: undefined });
   const agent = camelRun.agents.get(`builder-${bot.id}`)!;
   assert.equal(agent.body.subject, USERS.ana.id);
   assert.deepEqual(agent.body.context, { bot: bot.id });
@@ -375,6 +382,74 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const foreign = await runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_files", arguments: {} } }, { subject: USERS.ana.id, context: { bot: bot.id }, tenant: "someone-else" });
   assert.equal((await mcp(foreign)).status, 401);
   assert.equal((await mcp(new Request(tools, { method: "POST", body: "{}" }))).status, 401);
+
+  // Bring your own Discord app: check a token (nothing saved), connect it (camel becomes its interactions endpoint; the
+  // token never comes back), run the bot under it (its commands move), edit what Discord shows, then move back and
+  // disconnect.
+  const own = apps.add({ owner: USERS.ana.id, username: "Counter Deluxe", flags: 0, endpoint: "https://elsewhere.example/i", guilds: [{ id: GUILD, name: "Test server" }] });
+  const checked = await call(ana, "POST", "/api/apps/check", { token: ` Bot ${own.token} ` });
+  assert.equal(checked.status, 200, JSON.stringify(checked.body));
+  assert.deepEqual({ ...checked.body, appName: undefined }, {
+    id: own.id, botUserId: own.botUserId, name: "Counter Deluxe", appName: undefined, avatarUrl: null, description: "", messageContent: false,
+    requiresCodeGrant: false, endpointElsewhere: "https://elsewhere.example/i", guildCount: 1, connected: false,
+  });
+  assert.equal(await db.query("select 1 from discord_apps").then(result => result.rowCount), 0, "a check saves nothing");
+  assert.equal((await call(bo, "POST", "/api/apps/check", { token: own.token })).body.error.code, "not_owner");
+  assert.equal((await call(ana, "POST", "/api/apps/check", { token: "nope" })).body.error.code, "invalid_token");
+  const connected = await call(ana, "POST", "/api/apps", { token: own.token });
+  assert.equal(connected.status, 200, JSON.stringify(connected.body));
+  assert.ok(!JSON.stringify(connected.body).includes(own.token), "the token never comes back");
+  assert.equal(connected.body.interactionsUrl, `${publicUrl}/interactions/${own.id}`);
+  assert.equal(own.endpoint, `${publicUrl}/interactions/${own.id}`);
+  assert.equal(connected.body.status, "ready");
+  assert.equal(connected.body.botId, null);
+  const invite = new URL(connected.body.installUrl);
+  assert.deepEqual([invite.searchParams.get("client_id"), invite.searchParams.get("scope"), invite.searchParams.get("integration_type")], [own.id, "bot applications.commands", "0"]);
+  assert.deepEqual((await call(ana, "GET", "/api/apps")).body.map((entry: { id: string }) => entry.id), [own.id]);
+  assert.deepEqual((await call(bo, "GET", "/api/apps")).body, []);
+  assert.equal((await call(bo, "GET", `/api/apps/${own.id}`)).status, 404);
+  assert.equal((await call(bo, "PUT", `/api/bots/${bot.id}/app`, { appId: own.id })).status, 404);
+
+  const moved = await call(ana, "PUT", `/api/bots/${bot.id}/app`, { appId: own.id });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.deepEqual(moved.body.app, { id: own.id, name: "Counter Deluxe", avatarUrl: null, status: "ready" });
+  assert.deepEqual(own.commands.map(command => command.name), ["add"]);
+  assert.equal((await call(ana, "GET", `/api/apps/${own.id}`)).body.botId, bot.id);
+  // Its channels and servers, as its own app sees them.
+  const before = discord.requests.length;
+  assert.equal((await call(ana, "GET", `/api/guilds/${GUILD}/channels?bot=${bot.id}`)).body.length, 2);
+  assert.equal(discord.requests.slice(before).find(request => request.path === `/guilds/${GUILD}/channels`)!.headers.authorization, `Bot ${own.token}`);
+  assert.equal((await call(bo, "GET", `/api/guilds/${GUILD}/channels?bot=${bot.id}`)).status, 404);
+  assert.deepEqual((await call(ana, "GET", `/api/apps/${own.id}/guilds`)).body, [{ id: GUILD, name: "Test server" }]);
+
+  // What Discord shows: name, description, custom status; Discord's limit on name changes comes back plainly.
+  const edited = await call(ana, "PATCH", `/api/apps/${own.id}`, { name: "Counter Max", description: "Counts things", activity: "Counting sheep" });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.deepEqual([edited.body.name, edited.body.description, edited.body.activity], ["Counter Max", "Counts things", "Counting sheep"]);
+  assert.deepEqual([own.username, own.description], ["Counter Max", "Counts things"]);
+  const avatar = await call(ana, "PATCH", `/api/apps/${own.id}`, { avatar: "data:image/png;base64,iVBORw0KGgo=" });
+  assert.match(avatar.body.avatarUrl, new RegExp(`/avatars/${own.botUserId}/a0+\.png`));
+  assert.equal((await call(ana, "PATCH", `/api/apps/${own.id}`, { avatar: "https://example.com/a.png" })).body.error.code, "invalid_image");
+  failProfile = true;
+  const limited = await call(ana, "PATCH", `/api/apps/${own.id}`, { name: "Counter Ultra" });
+  failProfile = false;
+  assert.equal(limited.status, 429);
+  assert.match(limited.body.error.message, /twice an hour\). Try again in 30 minutes/);
+  assert.equal((await call(ana, "POST", `/api/apps/${own.id}/message-content`)).body.messageContent, true);
+  assert.equal(own.flags & (1 << 19), 1 << 19);
+
+  // A new token must be the same app's.
+  const stranger = apps.add({ owner: USERS.ana.id });
+  assert.equal((await call(ana, "PUT", `/api/apps/${own.id}/token`, { token: stranger.token })).status, 400);
+  assert.equal((await call(ana, "PUT", `/api/apps/${own.id}/token`, { token: own.token })).status, 200);
+
+  // It runs a bot, so it can't be disconnected; move the bot back first.
+  assert.equal((await call(ana, "DELETE", `/api/apps/${own.id}`)).body.error.code, "attached");
+  const movedBack = await call(ana, "PUT", `/api/bots/${bot.id}/app`, { appId: null });
+  assert.equal(movedBack.body.app, null);
+  assert.deepEqual(own.commands, []);
+  assert.equal((await call(ana, "DELETE", `/api/apps/${own.id}`)).status, 204);
+  assert.deepEqual((await call(ana, "GET", "/api/apps")).body, []);
 
   // Pause, then delete.
   assert.equal((await call(ana, "PATCH", `/api/bots/${bot.id}`, { paused: true, avatarEmoji: "🧮" })).body.status, "paused");

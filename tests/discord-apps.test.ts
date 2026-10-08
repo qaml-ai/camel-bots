@@ -211,3 +211,27 @@ test("remove: only an app that serves no bot; its commands and endpoint are clea
   assert.deepEqual(app.commands, []);
   assert.equal(app.endpoint, null);
 });
+
+test("refresh reads the portal's changes; a refused intent switch says what to do instead", { skip }, async () => {
+  const app = fakes.add({ owner: ANA, flags: 0 });
+  const d = apps();
+  await d.connect(ANA, app.token);
+  app.username = "renamed";
+  app.flags = 1 << 18;
+  const refreshed = await d.refresh(ANA, app.id);
+  assert.equal(refreshed.name, "renamed");
+  assert.equal(refreshed.flags, 1 << 18);
+  await assert.rejects(d.refresh(BO, app.id), (error: AppError) => error.code === "not_found");
+
+  app.flags = 0;
+  const handler = rest.handler;
+  rest.handler = req => req.method === "PATCH" && req.path === "/applications/@me"
+    ? { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { flags: { _errors: [{ code: "X", message: "Cannot update flags" }] } } } }
+    : handler(req);
+  try {
+    await assert.rejects(d.enableMessageContent(ANA, app.id), (error: AppError) => /Cannot update flags.*Bot page/.test(error.message));
+  } finally { rest.handler = handler; }
+  assert.equal((await d.enableMessageContent(ANA, app.id)).flags, 1 << 19);
+  await pg!.db.query("update discord_apps set status = 'needs_token'");
+  await assert.rejects(d.updateProfile(ANA, app.id, { name: "x2" }), /needs a new bot token/);
+});

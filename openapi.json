@@ -77,6 +77,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "bot",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "As this bot's own Discord app sees them"
           }
         ],
         "responses": {
@@ -88,6 +97,389 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/Channel"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps": {
+      "get": {
+        "summary": "The user's own Discord apps",
+        "operationId": "getApiApps",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DiscordApp"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5)",
+        "operationId": "postApiApps",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppToken"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordApp"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/check": {
+      "post": {
+        "summary": "What a bot token belongs to, and what connecting it would change (nothing is saved)",
+        "operationId": "postApiAppsCheck",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppToken"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppCheck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{appId}": {
+      "get": {
+        "summary": "One app",
+        "operationId": "getApiAppsBy_appId",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordApp"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change its bot's name, avatar, banner, description or custom status on Discord",
+        "operationId": "patchApiAppsBy_appId",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateApp"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordApp"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Disconnect an app that runs no bot (its commands and endpoint are cleared)",
+        "operationId": "deleteApiAppsBy_appId",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{appId}/token": {
+      "put": {
+        "summary": "Give the app a new bot token (after a reset in the developer portal)",
+        "operationId": "putApiAppsBy_appIdToken",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppToken"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordApp"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{appId}/refresh": {
+      "post": {
+        "summary": "Read the app's profile and intents from Discord again",
+        "operationId": "postApiAppsBy_appIdRefresh",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordApp"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{appId}/message-content": {
+      "post": {
+        "summary": "Switch the Message Content intent on (apps in fewer than 100 servers)",
+        "operationId": "postApiAppsBy_appIdMessagecontent",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordApp"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{appId}/guilds": {
+      "get": {
+        "summary": "The servers the app's bot is in",
+        "operationId": "getApiAppsBy_appIdGuilds",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AppGuild"
                   }
                 }
               }
@@ -272,6 +664,54 @@
         "responses": {
           "204": {
             "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/app": {
+      "put": {
+        "summary": "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it",
+        "operationId": "putApiBotsBy_idApp",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBotApp"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bot"
+                }
+              }
+            }
           },
           "default": {
             "description": "An error",
@@ -1218,6 +1658,36 @@
           "channelName"
         ]
       },
+      "BotApp": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "needs_token",
+              "disabled"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "avatarUrl",
+          "status"
+        ]
+      },
       "Bot": {
         "type": "object",
         "properties": {
@@ -1264,6 +1734,15 @@
               "$ref": "#/components/schemas/Binding"
             }
           },
+          "app": {
+            "nullable": true,
+            "description": "The bot's own Discord app, or null under the shared camel app",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BotApp"
+              }
+            ]
+          },
           "updatedAt": {
             "type": "string",
             "description": "ISO 8601"
@@ -1279,6 +1758,7 @@
           "draftChanged",
           "lastActivityAt",
           "bindings",
+          "app",
           "updatedAt"
         ]
       },
@@ -1857,6 +2337,233 @@
           "token",
           "expiresAt",
           "endpoint"
+        ]
+      },
+      "DiscordApp": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$",
+            "description": "The application id"
+          },
+          "botUserId": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "name": {
+            "type": "string",
+            "description": "The bot user's name on Discord"
+          },
+          "avatarUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "bannerUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "The application's description (its About me)"
+          },
+          "activity": {
+            "nullable": true,
+            "description": "Its custom status on Discord",
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "needs_token",
+              "disabled"
+            ],
+            "description": "needs_token: Discord stopped accepting its token; paste a new one"
+          },
+          "statusDetail": {
+            "nullable": true,
+            "type": "string"
+          },
+          "botId": {
+            "nullable": true,
+            "description": "The bot it serves",
+            "type": "string"
+          },
+          "messageContent": {
+            "type": "boolean",
+            "description": "Whether the Message Content intent is on"
+          },
+          "interactionsUrl": {
+            "type": "string",
+            "description": "Its Interactions Endpoint URL, which camel set"
+          },
+          "installUrl": {
+            "type": "string",
+            "description": "Adds its bot to a server"
+          },
+          "portalUrl": {
+            "type": "string",
+            "description": "Its Bot page in Discord's developer portal"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "botUserId",
+          "name",
+          "avatarUrl",
+          "bannerUrl",
+          "description",
+          "activity",
+          "status",
+          "statusDetail",
+          "botId",
+          "messageContent",
+          "interactionsUrl",
+          "installUrl",
+          "portalUrl",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "AppCheck": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "botUserId": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "appName": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "messageContent": {
+            "type": "boolean"
+          },
+          "requiresCodeGrant": {
+            "type": "boolean",
+            "description": "Its bot can't be added with a plain link until Requires OAuth2 Code Grant is off"
+          },
+          "endpointElsewhere": {
+            "nullable": true,
+            "description": "Its Interactions Endpoint URL, when it points somewhere else (connecting replaces it)",
+            "type": "string"
+          },
+          "guildCount": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "Already connected (this replaces its token)"
+          }
+        },
+        "required": [
+          "id",
+          "botUserId",
+          "name",
+          "appName",
+          "avatarUrl",
+          "description",
+          "messageContent",
+          "requiresCodeGrant",
+          "endpointElsewhere",
+          "guildCount",
+          "connected"
+        ]
+      },
+      "AppToken": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
+      "UpdateApp": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 32
+          },
+          "avatar": {
+            "description": "A data: URI (PNG, JPEG, GIF or WebP), or null",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 1000000
+          },
+          "banner": {
+            "nullable": true,
+            "type": "string",
+            "maxLength": 1000000
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "activity": {
+            "nullable": true,
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      },
+      "AppGuild": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "SetBotApp": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "nullable": true,
+            "description": "null: back to the shared camel app",
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          }
+        },
+        "required": [
+          "appId"
         ]
       }
     }
