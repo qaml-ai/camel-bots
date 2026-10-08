@@ -27,6 +27,8 @@ locals {
     S3_BUCKET  = aws_s3_bucket.snapshots.id
     S3_PREFIX  = local.snapshot_prefix
     AWS_REGION = var.region
+    # Seals bring-your-own Discord apps' bot tokens (kms.tf).
+    TOKEN_KMS_KEY_ID = aws_kms_key.app_tokens.arn
     # INTERNAL_URL is not set: each node takes its task's private IPv4 from the ECS metadata endpoint at startup
     # (src/app/main.ts), and peers reach it there on app_port (the task security group admits itself).
   })
@@ -101,7 +103,7 @@ resource "aws_iam_role_policy" "task_execution_secrets" {
   })
 }
 
-# Used by the node: snapshots in S3, and ECS Exec.
+# Used by the node: snapshots in S3, BYO apps' tokens in KMS, and ECS Exec.
 resource "aws_iam_role" "task" {
   name               = "${var.name}-task"
   description        = "camel-bots ECS task"
@@ -113,7 +115,7 @@ resource "aws_iam_role_policy" "task" {
   role = aws_iam_role.task.name
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat(local.snapshot_statements, [
+    Statement = concat(local.snapshot_statements, local.app_token_statements, [
       {
         Sid    = "EcsExec"
         Effect = "Allow"
