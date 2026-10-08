@@ -11,10 +11,18 @@ import { CHANNELS, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersio
 
 const state = load();
 /**
- * `?mockBots=slow|fail|flaky` (this page load): your bots' list takes a few seconds, or fails, as a slow or broken
- * server's would, or fails only its first three asks.
+ * `?mockBots=slow|fail` (this page load): your bots' list takes a few seconds, or fails, as a slow or broken server's
+ * would. Failing, it works again once sessionStorage has `camel-bots:mock:bots-back` (a test's way of fixing the
+ * server, to try again).
  */
 const botsMode = new URLSearchParams(window.location.search).get("mockBots");
+const botsBack = () => {
+  try {
+    return window.sessionStorage.getItem("camel-bots:mock:bots-back") === "1";
+  } catch {
+    return false;
+  }
+};
 const latency = () => new Promise((resolve) => setTimeout(resolve, fast() ? 30 : 180 + Math.random() * 220));
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -93,8 +101,6 @@ function simulateTraffic(entry: MockBot) {
 
 const apps = mockApps(state, latency, find);
 
-/** `?mockBots=flaky`: the bots list fails its first three asks (the first, and the app's two retries), then works. */
-let flakyBots = botsMode === "flaky" ? 3 : 0;
 
 export const mockApi: Api = {
   ...apps,
@@ -128,11 +134,7 @@ export const mockApi: Api = {
 
   async bots() {
     await latency();
-    if (botsMode === "fail") throw new ApiError(500, "internal", "Listing the bots failed");
-    if (flakyBots > 0) {
-      flakyBots--;
-      throw new ApiError(503, "unavailable", "The bots list isn't available right now.");
-    }
+    if (botsMode === "fail" && !botsBack()) throw new ApiError(500, "internal", "Listing the bots failed");
     if (botsMode === "slow") await new Promise((resolve) => setTimeout(resolve, 2500));
     return state.bots.map((entry) => clone(entry.bot)).sort((a, b) => b.updatedAt - a.updatedAt);
   },

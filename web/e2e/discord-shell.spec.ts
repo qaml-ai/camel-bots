@@ -141,11 +141,13 @@ test("back from adding to a server, the bot's page opens Add to Discord inside t
 });
 
 test("when your bots don't load, the rail says so and tries again", async ({ page }) => {
-  // The mock's bots list fails its first three asks (the app's own two retries included).
-  await page.goto("/?ui=discord&mock=seeded&fast&fail=bots");
+  // The mock's bots list fails (after the app's own two retries) until the pretend server is back. (On a bot's page:
+  // the home page asks again for itself.)
+  await page.goto("/bots/bot_penny?ui=discord&mock=seeded&fast&mockBots=fail");
   const retry = rail(page).getByRole("button", { name: "Your bots didn't load. Try again" });
   await expect(retry).toBeVisible({ timeout: 10_000 });
   await expect(icon(page, /^mochi,/)).toHaveCount(0);
+  await page.evaluate(() => window.sessionStorage.setItem("camel-bots:mock:bots-back", "1"));
   await retry.click();
   await expect(icon(page, /^mochi,/)).toBeVisible();
   await expect(retry).toHaveCount(0);
