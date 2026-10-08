@@ -303,11 +303,11 @@ test("cold event latency (a fresh v8-exec process per event)", { skip, timeout: 
   const bot = await version(`export default { async message(event, ctx) { await ctx.kv.set("seen", event.message.id); await ctx.reply("ok"); } };`);
   const { host } = fakeHost();
   const times: number[] = [];
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 40; i++) {
     const started = performance.now();
     assert.equal((await run(bot, events.message, host)).ok, true);
     times.push(performance.now() - started);
   }
   times.sort((a, b) => a - b);
-  t.diagnostic(`cold event: p50 ${times[10].toFixed(1)} ms, p90 ${times[18].toFixed(1)} ms, min ${times[0].toFixed(1)} ms`);
+  t.diagnostic(`cold event: p50 ${times[20].toFixed(1)} ms, p95 ${times[38].toFixed(1)} ms, min ${times[0].toFixed(1)} ms`);
 });

@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { transform } from "esbuild";
 import { HANDLER_OF, type BotEvent, type BotHost, type BotVersion, type EventOutcome, type HandlerName, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { errorText } from "./rpc.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
@@ -40,11 +39,6 @@ function visible(event: BotEvent) {
  */
 const literal = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
-/** The bundle (an ES module) as a script that sets `__bot` to its exports, as the prelude loads it. */
-async function script(bundle: string) {
-  return (await transform(bundle, { loader: "js", format: "iife", globalName: "__bot", target: "es2023", logLevel: "silent" })).code;
-}
-
 type Log = EventOutcome["logs"][number];
 type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: string[] } | { ok: false; error: { message: string; stack: string } };
 
@@ -54,8 +48,7 @@ export async function execute(options: {
   bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const source = await script(options.bundle);
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, source, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }].map(literal).join(", ")});`;
+  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.bundle, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }].map(literal).join(", ")});`;
   let logs = 0;
   const run: CodeResult = await executeCode({
     code, bridge: options.bridge, timeoutMs: limits.wallMs, cpuMs: limits.cpuMs, maxOutputCharacters: limits.logCharacters + RESULT_CHARACTERS,
@@ -109,8 +102,6 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     if (/CPU limit exceeded|SIGXCPU/.test(message)) return outcome({ ok: false, reason: "cpu", error: `CPU limit exceeded: the handler used over ${limits.cpuMs} ms of CPU`, cpuMs: limits.cpuMs });
     if (/memory limit exceeded/i.test(message)) return outcome({ ok: false, reason: "memory", error: "Memory limit exceeded: the handler used over 128 MB of heap" });
     if (/timed out/.test(message)) return outcome({ ok: false, reason: "wall", error: `Time limit exceeded: the event took over ${limits.wallMs} ms${message.match(/ while .* still running/)?.[0] ?? ""}` });
-    // A bundle esbuild cannot read is the bot's; anything else is the runtime's.
-    if ((error as { errors?: unknown })?.errors) return outcome({ ok: false, reason: "code", error: `The bundle does not load: ${message.slice(0, 2000)}` });
     return outcome({ ok: false, reason: "host", error: message.slice(0, 2000) });
   } finally {
     // A handler stopped mid-transaction (a limit, or a forgotten commit) leaves nothing half done.
