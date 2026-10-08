@@ -11,6 +11,15 @@ const PORTAL = "https://discord.com/developers/applications";
 
 type Problem = { kind: "rejected" } | { kind: "not_token" } | { kind: "other"; text: string };
 
+/**
+ * With a mouse, dots without a password field where the browser can draw them (Chrome, Edge, Safari): a password field
+ * that goes away after a request reads to their password managers as a sign-in, so they'd offer to save the token as a
+ * password. On touch screens it stays a password field: a phone's keyboard may learn what's typed in a text field.
+ * Elsewhere, too, it's a password field, which still hides it.
+ */
+const MASKED =
+  typeof window !== "undefined" && typeof CSS !== "undefined" && CSS.supports("-webkit-text-security", "disc") && window.matchMedia("(pointer: fine)").matches;
+
 /** Discord's loading dots. */
 function Dots() {
   return (
@@ -96,9 +105,12 @@ export function TokenField({
 
   const button = !!submitLabel;
   // Too narrow for the button inside (a card on a phone): the field takes the whole width and the button goes under
-  // it, like Discord's mobile Add Friend screen.
+  // it, like Discord's mobile Add Friend screen. Red stays red while it's focused.
   const narrow = button
-    ? "@max-[300px]:h-11 @max-[300px]:basis-full @max-[300px]:rounded-md @max-[300px]:border @max-[300px]:bg-dc-field @max-[300px]:px-3 @max-[300px]:focus:border-brand"
+    ? cn(
+        "@max-[300px]:h-11 @max-[300px]:basis-full @max-[300px]:rounded-md @max-[300px]:border @max-[300px]:bg-dc-field @max-[300px]:px-3",
+        problem ? "@max-[300px]:border-dc-red-text @max-[300px]:focus:border-dc-red-text" : "@max-[300px]:focus:border-brand",
+      )
     : "";
   const bot = (
     <a href={appId ? `${PORTAL}/${appId}/bot` : PORTAL} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">
@@ -110,14 +122,14 @@ export function TokenField({
       <div className={cn("flex min-w-0 items-center gap-2", button && "@max-[300px]:flex-wrap")}>
         <div
           className={cn(
-            "flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border bg-dc-field pr-1.5 pl-3 transition-colors focus-within:border-brand",
-            problem ? "border-dc-red-text" : "border-input",
+            "flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border bg-dc-field pr-1.5 pl-3 transition-colors",
+            problem ? "border-dc-red-text focus-within:border-dc-red-text" : "border-input focus-within:border-brand",
             button && "@max-[300px]:contents",
           )}
         >
           <input
             ref={input}
-            type="password"
+            type={MASKED ? "text" : "password"}
             aria-label="Bot token"
             aria-invalid={!!problem}
             aria-describedby={statusId}
@@ -152,8 +164,8 @@ export function TokenField({
             }}
             className={cn(
               "h-full min-w-0 flex-1 border-0 border-input bg-transparent text-base tracking-[0.04em] text-dc-strong outline-none placeholder:tracking-normal placeholder:text-muted-foreground read-only:text-muted-foreground",
+              MASKED && "[-webkit-text-security:disc]",
               narrow,
-              problem && "@max-[300px]:border-dc-red-text",
             )}
           />
           {button ? (
