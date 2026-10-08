@@ -252,3 +252,19 @@ test("events take turns, and SQL outside an event is refused", async () => {
   // A read-only event writes no record.
   assert.deepEqual(await event(db, () => db.query("select count(*) as n from t", [])), { result: [{ n: 3 }], seq: null });
 });
+
+test("a call that arrives while the event commits is refused, and never reaches the log", async () => {
+  const { a, b, takeover } = await single();
+  const db = await a.store.open("bot");
+  await event(db, () => db.exec("create table kv (key text primary key not null, value text not null)"));
+  await db.beginEvent();
+  await db.exec("insert into kv values ('a', '1')");
+  const committing = db.commitEvent();
+  await assert.rejects(db.exec("insert into kv values ('late', '1')"), /still running \(the event is committing\)/);
+  await assert.rejects(db.begin(), /still running/);
+  await assert.rejects(db.commitEvent(), /already committing/);
+  assert.deepEqual(await committing, { seq: 2 });
+  await takeover("bot");
+  assert.equal(dump(file(b.dir, "bot")), dump(file(a.dir, "bot")));
+  assert.doesNotMatch(dump(file(b.dir, "bot")), /late/);
+});

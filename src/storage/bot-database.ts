@@ -57,6 +57,8 @@ interface EventState {
   transaction?: { mark: number };
   /** Set once SQLite rolled the event's transaction back by itself (an interrupt, a full disk): it can only abort. */
   broken?: Error;
+  /** What is running for the event now (a statement, or the commit's append): nothing else may start meanwhile. */
+  busy?: "statement" | "commit";
 }
 
 export interface BotDatabaseOptions {
@@ -204,6 +206,8 @@ export class BotDatabase implements Pick<BotHost["sql"], "exec" | "query" | "beg
   async commitEvent(): Promise<{ seq: number | null }> {
     const event = this.event;
     if (!event) throw new Error("No event is open");
+    if (event.busy) throw new Error(`The event cannot commit while ${event.busy === "commit" ? "it is already committing" : "a statement runs"}`);
+    event.busy = "commit";
     try {
       if (event.broken) throw event.broken;
       // A transaction the handler left open is rolled back, as closing a connection would.
@@ -236,9 +240,9 @@ export class BotDatabase implements Pick<BotHost["sql"], "exec" | "query" | "beg
     }
   }
 
-  /** Roll the event back. */
+  /** Roll the event back (not once its commit has begun: that ends it either way). */
   abortEvent(): void {
-    if (this.event) this.end(this.event);
+    if (this.event && this.event.busy !== "commit") this.end(this.event);
   }
 
   private end(event: EventState) {
@@ -259,6 +263,9 @@ export class BotDatabase implements Pick<BotHost["sql"], "exec" | "query" | "beg
   private current(): EventState {
     if (!this.event) throw new Error("No event is open: SQL runs only inside a handler");
     if (this.event.broken) throw this.event.broken;
+    // The runtime sends one call at a time per event; one that arrives anyway must not run inside another, or slip into
+    // the transaction after its record was cut (it would commit locally without being logged).
+    if (this.event.busy) throw new Error(`Another SQL call of this event is still running (${this.event.busy === "commit" ? "the event is committing" : "a statement"}): await each call before the next`);
     return this.event;
   }
 
@@ -334,6 +341,12 @@ export class BotDatabase implements Pick<BotHost["sql"], "exec" | "query" | "beg
 
   private statement<T>(sql: string, params: SqlValue[], run: (statement: StatementSync) => T): T {
     const event = this.current();
+    event.busy = "statement";
+    try { return this.unguarded(event, sql, params, run); }
+    finally { event.busy = undefined; }
+  }
+
+  private unguarded<T>(event: EventState, sql: string, params: SqlValue[], run: (statement: StatementSync) => T): T {
     if (typeof sql !== "string") throw new SqlRefused("SQL must be a string");
     if (!Array.isArray(params) || !params.every(value => value === null || typeof value === "string" || typeof value === "number" || typeof value === "bigint" || value instanceof Uint8Array)) {
       throw new SqlRefused("Parameters must be strings, numbers, bigints, null or bytes");
