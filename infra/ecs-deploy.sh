@@ -70,8 +70,9 @@ deadline=$((SECONDS + 1800))
 for service in "${SERVICES[@]}"; do
   arn=${revision[$service]}
   while :; do
-    read -r deployment primary rollout desired <<<"$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" \
-      --query 'services[0].deployments[?status==`PRIMARY`] | [0].[id,taskDefinition,rolloutState,desiredCount]' --output text)"
+    # The service's desired count, not the new deployment's: ECS starts a deployment at 0 and raises it.
+    read -r desired deployment primary rollout <<<"$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" \
+      --query 'services[0].[desiredCount, deployments[?status==`PRIMARY`] | [0].[id,taskDefinition,rolloutState]][]' --output text | tr '\n' ' ')"
     [[ "$primary" == "$arn" ]] || { echo "$service rolled back: the primary deployment is $primary (circuit breaker)" >&2; exit 1; }
     [[ "$rollout" != FAILED ]] || { echo "$service rollout failed" >&2; exit 1; }
     if ((desired == 0)); then echo "$service: 0 tasks, nothing to wait for"; break; fi
@@ -93,6 +94,11 @@ for service in "${SERVICES[@]}"; do
 done
 echo "deployed: $image"
 
-# Through Cloudflare to the ALB: the ALB admits only Cloudflare's addresses (infra/terraform/alb.tf).
-running=$(aws ecs describe-services --cluster "$CLUSTER" --services "${SERVICES[@]}" --query 'sum(services[].desiredCount)' --output text)
-if ((running > 0)); then echo "==> https://$HOSTNAME/healthz"; curl -fsS "https://$HOSTNAME/healthz" && echo; fi
+# Every target in the group healthy (the gate), then each public name through Cloudflare (informational: a name's DNS
+# may point elsewhere, as bots.camelai.com did before the cutover).
+unhealthy=$(aws elbv2 describe-target-health --target-group-arn "$tg" \
+  --query 'TargetHealthDescriptions[?TargetHealth.State!=`healthy` && TargetHealth.State!=`draining`].[Target.Id,TargetHealth.State]' --output text)
+[[ -z "$unhealthy" ]] || { echo "targets not healthy:"; echo "$unhealthy"; exit 1; } >&2
+for host in "${HOSTNAMES[@]}"; do
+  echo "https://$host/healthz: $(curl -sS -m 10 -o /dev/null -w '%{http_code}' "https://$host/healthz" || echo unreachable)"
+done
