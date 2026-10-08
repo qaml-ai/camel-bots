@@ -103,6 +103,22 @@ test("a zombie connection (no heartbeat ack) is dropped and resumed", async () =
   assert.ok(gw.connections[1]!.received.some((p) => p.op === 6));
 });
 
+test("a connection that never gets HELLO, or READY after identifying, is dropped and retried", async () => {
+  gw.sendHello = false;
+  const { gateway, dispatches, ready } = start({ shardIds: [0], totalShards: 1, handshakeTimeoutMs: 150 });
+  let stalls = 0;
+  gateway.on("stalled", () => stalls++);
+  await ready;
+  await gw.until(() => gw.connections.length === 2, 3000);
+  assert.equal(stalls, 1);
+  gw.sendHello = true;
+  gw.answerIdentify = false;
+  await gw.until(() => stalls === 2 && gw.connections.some((c) => c.received.some((p) => p.op === 2)), 3000);
+  gw.answerIdentify = true;
+  await gw.until(() => dispatches.some((d) => d.t === "READY"), 3000);
+  assert.ok(gw.connections.length >= 3);
+});
+
 test("op 7 (reconnect) resumes; op 9 (invalid session, resumable) resumes", async () => {
   const { gateway, dispatches, ready } = start({ shardIds: [0], totalShards: 1 });
   await ready;

@@ -222,6 +222,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     gateway = new Gateway({ token: config.discord.token, intents: EDGE_INTENTS, rest, ...shards });
     gateway.on("dispatch", gatewayHandler({ directory, dispatch, threads }));
     gateway.on("fatal", (code: number) => console.error(JSON.stringify({ type: "gateway_fatal", code })));
+    // One line per connection change (rare), so whether the shared app's gateway is connected is visible in the logs.
+    gateway.on("ready", (_data: unknown, shard: number) => console.log(JSON.stringify({ type: "gateway_ready", shard })));
+    gateway.on("resumed", (shard: number) => console.log(JSON.stringify({ type: "gateway_resumed", shard })));
+    gateway.on("closed", (code: number, shard: number) => console.log(JSON.stringify({ type: "gateway_closed", shard, code })));
+    gateway.on("stalled", (shard: number) => console.error(JSON.stringify({ type: "gateway_stalled", shard })));
     await gateway.start();
   }
   // Bring-your-own apps' connections live with the shared app's shard 0, so exactly one node holds them.

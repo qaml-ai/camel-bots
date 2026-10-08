@@ -86,6 +86,10 @@ export class FakeGateway {
   readonly sessions = new Map<string, { shard: [number, number]; seq: number }>();
   heartbeatInterval = 50;
   ackHeartbeats = true;
+  /** Off: connections get no HELLO (a handshake that never completes). */
+  sendHello = true;
+  /** Off: IDENTIFY gets no READY. */
+  answerIdentify = true;
   /** Dispatches replayed to a resuming session before RESUMED. */
   missed: Array<{ t: string; d: unknown }> = [];
   #wss!: WebSocketServer;
@@ -107,7 +111,7 @@ export class FakeGateway {
         const payload = JSON.parse(raw.toString());
         conn.received.push(payload);
         if (payload.op === 1 && this.ackHeartbeats) conn.send({ op: 11 });
-        if (payload.op === 2) {
+        if (payload.op === 2 && this.answerIdentify) {
           session = `session-${this.#nextSession++}`;
           this.sessions.set(session, { shard: payload.d.shard, seq: 0 });
           this.#live.set(session, conn);
@@ -123,7 +127,7 @@ export class FakeGateway {
         }
         this.#wake();
       });
-      conn.send({ op: 10, d: { heartbeat_interval: this.heartbeatInterval } });
+      if (this.sendHello) conn.send({ op: 10, d: { heartbeat_interval: this.heartbeatInterval } });
       this.#wake();
     });
     return this;
