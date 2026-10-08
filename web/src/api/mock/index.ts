@@ -6,7 +6,7 @@ import { mockBuilder } from "./builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
 import { CHANNELS, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
 
-/** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token` picks a starting state. */
+/** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
 const state = load();
 const latency = () => new Promise((resolve) => setTimeout(resolve, fast() ? 30 : 180 + Math.random() * 220));
@@ -73,7 +73,8 @@ function recordActivity(entry: MockBot, event: Activity, log: LogLine) {
 
 const PEOPLE = [{ id: "300000000000000001", name: "kit" }, { id: "300000000000000002", name: "ozzie" }, { id: "300000000000000003", name: "marlowe" }];
 function simulateTraffic(entry: MockBot) {
-  if (statusOf(entry) === "paused" || !entry.bot.bindings.length) return;
+  // A bot whose own app isn't working doesn't answer anyone.
+  if (statusOf(entry) === "paused" || !entry.bot.bindings.length || (entry.bot.app && entry.bot.app.status !== "ready")) return;
   const user = PEOPLE[Math.floor(Math.random() * PEOPLE.length)];
   const commands = entry.versions.find((version) => version.version === entry.bot.releasedVersion)?.commands ?? entry.commands;
   const name = commands[Math.floor(Math.random() * commands.length)] ?? "help";
