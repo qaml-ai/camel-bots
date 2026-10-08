@@ -132,9 +132,12 @@ Each bot has one SQLite file, written by one node at a time:
   and versions, and change settings: create a bot, rename, describe, pause it, move it between the camel app and the
   user's own Discord apps, and what those apps show (`builder_calls` keeps a create to once per call). Every call names
   its bot, and is checked against the agent's user each time. Publishing, rolling back and deleting are the user's
-  click, never automatic: in the app, or approving camel-builder's call in the chat. The per-bot agents it replaced
-  are deleted by `scripts/drop-bot-builders.ts` (`src/api/legacy-builders.ts`; how to run it:
-  infra/terraform/README.md).
+  click, never automatic: in the app, or approving camel-builder's call in the chat. A bot token it needs (a new app,
+  or a reset one) it asks for with `request_bot_token`: its call waits on a url input for `/connect/<id>`
+  (`builder_token_requests`), the chat's card sends the pasted token to `POST /api/builder/token-requests/<id>`, which
+  connects it and answers the input as the user, and the call goes on without it. The token reaches neither camelRun
+  nor the model. The per-bot agents it replaced are deleted by `scripts/drop-bot-builders.ts`
+  (`src/api/legacy-builders.ts`; how to run it: infra/terraform/README.md).
 - **Web** (React, shadcn/ui, Tailwind, Inter/zinc, TanStack Query, a router):
   1. sign in with Discord (guilds come with it);
   2. describe;

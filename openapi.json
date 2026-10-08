@@ -1582,6 +1582,90 @@
         }
       }
     },
+    "/api/builder/token-requests/{requestId}": {
+      "get": {
+        "summary": "A bot token camel-builder asked the user for (request_bot_token: its url input's page is /connect/{requestId}): what it is for, and whether it is still open. The user's own only (404 otherwise)",
+        "operationId": "getApiBuilderTokenrequestsBy_requestId",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenRequest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add the token camel-builder asked for: the app is connected (or given it), and camel-builder's question is answered as the user, without the token (answered false: accept it from the chat). 409 request_closed when a token was added already, it expired, or camel-builder no longer waits on it; connect errors as POST /api/apps, and the request stays open",
+        "operationId": "postApiBuilderTokenrequestsBy_requestId",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppToken"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenAdded"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/builder/session": {
       "post": {
         "summary": "Deprecated: the user's camel-builder session, through the bot's own chat route (/api/bots/{id}/builder), which names the bot in each message",
@@ -2735,6 +2819,102 @@
         },
         "required": [
           "appId"
+        ]
+      },
+      "TokenRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "connect",
+              "replace"
+            ],
+            "description": "connect: a new Discord app; replace: a new token for `app`"
+          },
+          "bot": {
+            "nullable": true,
+            "description": "The bot it is for, when camel-builder named one",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "app": {
+            "nullable": true,
+            "description": "replace: the app; connect: the app connected, once it is",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{15,21}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "needs_token",
+                  "disabled"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "status"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "done",
+              "expired"
+            ],
+            "description": "done: a token was added; a pending one can still be closed in the chat (a newer message closes it)"
+          },
+          "expiresAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "purpose",
+          "bot",
+          "app",
+          "state",
+          "expiresAt"
+        ]
+      },
+      "TokenAdded": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/DiscordApp"
+          },
+          "answered": {
+            "type": "boolean",
+            "description": "Whether camel-builder was told; when false, accept its input from the chat"
+          }
+        },
+        "required": [
+          "app",
+          "answered"
         ]
       }
     }

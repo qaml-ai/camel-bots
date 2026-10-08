@@ -164,4 +164,17 @@ export const UpdateApp = z.object({
 export const AppGuild = z.object({ id: snowflake, name: z.string() }).meta({ id: "AppGuild" });
 export const SetBotApp = z.object({ appId: snowflake.nullable().describe("null: back to the shared camel app") }).meta({ id: "SetBotApp" });
 
+export const TokenRequest = z.object({
+  id: z.string(),
+  purpose: z.enum(["connect", "replace"]).describe("connect: a new Discord app; replace: a new token for `app`"),
+  bot: z.object({ id: z.string(), name: z.string() }).nullable().describe("The bot it is for, when camel-builder named one"),
+  app: z.object({ id: snowflake, name: z.string(), status: AppStatus }).nullable().describe("replace: the app; connect: the app connected, once it is"),
+  state: z.enum(["pending", "done", "expired"]).describe("done: a token was added; a pending one can still be closed in the chat (a newer message closes it)"),
+  expiresAt: z.string(),
+}).meta({ id: "TokenRequest" });
+export const TokenAdded = z.object({
+  app: DiscordApp,
+  answered: z.boolean().describe("Whether camel-builder was told; when false, accept its input from the chat"),
+}).meta({ id: "TokenAdded" });
+
 export const Ok = z.object({ ok: z.literal(true) });
