@@ -1272,7 +1272,9 @@ function tokenFollowUp(st: State, t: TokenTarget, d: DiscordBot): ChatItem[] {
   if (t.purpose === "replace" && user)
     return [
       say(
-        `That token works. <@${user.id}> is answering again in ${whereText(user)}.`,
+        user.status === "paused"
+          ? `That token works. <@${user.id}> stays paused until you resume it.`
+          : `That token works. <@${user.id}> is answering again in ${whereText(user)}.`,
       ),
     ];
   if (t.purpose === "replace")
@@ -1314,7 +1316,8 @@ export function cardAction(
       const r = tokenAccepted(st, c);
       return push(
         patchCardData(r.st, itemId, { busy: false, result: r.d.id }, "done"),
-        ev("connect", tokenEvent(c, r.d)),
+        // You pasted it: camel-builder never handles the token.
+        ev("connect", tokenEvent(c, r.d), "you"),
       );
     };
     return [

@@ -1827,30 +1827,45 @@ const Busy = ({ children }: { children: ReactNode }) => (
   </Btn>
 );
 
-// A private field for a Discord bot token. The value is never kept in
-// state, and it's cleared after each check. `auto`: checked as it's pasted,
-// shortly after typing stops (when it looks like a token), or on Enter, with
-// no button of its own; `submitRef` lets the page's Continue check it.
+// Discord's loading dots, for a button or field that's busy.
+const BusyDots = () => (
+  <span className="tf-dots" aria-hidden="true">
+    <i />
+    <i />
+    <i />
+  </span>
+);
+
+// A private field for a Discord bot token, shaped like Discord's Add Friend
+// box. The value is never kept in state: it's checked as it's pasted, on
+// Enter, with the button inside the field (`submitLabel`), or shortly after
+// typing stops when it looks like a token, and cleared after each check.
+// Text that isn't a token is caught here and never sent. `submitRef` lets
+// the page's Continue check it too.
 function SecureTokenField({
   busy,
   error,
-  hint,
   focusKey,
+  autoFocus,
   bare,
-  auto,
-  submitLabel = "Connect",
+  appId,
+  submitLabel,
   submitRef,
   onTyped,
   onSubmit,
   onCancel,
 }: {
   busy?: boolean;
+  // Discord didn't accept the last token.
   error?: boolean;
-  hint?: boolean;
   focusKey?: number;
-  // Inside a checklist that already explains where tokens come from.
+  autoFocus?: boolean;
+  // Inside steps that already say where the token is: no help link, and a
+  // line that says pasting is enough (there's no button).
   bare?: boolean;
-  auto?: boolean;
+  // The app it's for, when known: errors link straight to its Bot page.
+  appId?: string;
+  // The button inside the field ("Connect", "Save"); none without it.
   submitLabel?: string;
   submitRef?: { current: (() => boolean) | null };
   onTyped?: (has: boolean) => void;
@@ -1863,64 +1878,99 @@ function SecureTokenField({
   const field = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const [hasText, setHasText] = useState(false);
+  // "Not a token" is caught here; a "no" from Discord comes in `error`.
+  // Either one goes away as soon as you type or paste again.
+  const [notToken, setNotToken] = useState(false);
+  const [edited, setEdited] = useState(false);
   const wasBusy = useRef(false);
   useEffect(() => {
     if (!focusKey) return;
     box.current?.scrollIntoView({ block: "center" });
     field.current?.focus();
   }, [focusKey]);
-  // Auto: keep the dots while checking, then clear them.
+  // Keep the dots while checking, then clear them, ready for the next paste.
   useEffect(() => {
     if (wasBusy.current && !busy && field.current) {
       field.current.value = "";
       setHasText(false);
       onTyped?.(false);
+      if (error) field.current.focus();
     }
     wasBusy.current = !!busy;
   }, [busy]);
-  const submit = () => {
+  const submit = (sample?: boolean) => {
     const el = field.current;
     clearTimeout(pause.current);
     if (!el || !el.value.trim() || busy) return false;
-    if (!auto) {
+    setEdited(false);
+    if (!sample && !looksLikeToken(el.value)) {
       el.value = "";
       setHasText(false);
+      onTyped?.(false);
+      setNotToken(true);
+      el.focus();
+      return false;
     }
+    setNotToken(false);
     onSubmit();
     return true;
   };
-  if (submitRef) submitRef.current = submit;
+  if (submitRef) submitRef.current = () => submit();
+  // Demo mode: a stand-in that's checked like a pasted token.
+  const sample = () => {
+    const el = field.current;
+    if (!el || busy) return;
+    el.value = "demo-sample-not-a-real-token";
+    setHasText(true);
+    onTyped?.(true);
+    submit(true);
+  };
+  const problem = edited
+    ? null
+    : notToken
+      ? "not_token"
+      : error && !busy
+        ? "rejected"
+        : null;
+  const botPage = (
+    <a
+      href={appId ? editInDiscord(appId) : PORTAL}
+      target="_blank"
+      rel="noreferrer"
+    >
+      Bot page
+    </a>
+  );
   return (
-    <div className="private-form" ref={box}>
-      <div className="pf-head">
-        <Icon name="lock" size={14} /> Kept secret. camel-builder never sees it.
-      </div>
-      {!bare && (
-        <p className="pf-hint">
-          In the{" "}
-          <a href={PORTAL} target="_blank" rel="noreferrer">
-            Discord Developer Portal
-          </a>
-          , open your app, go to <strong>Bot</strong> and click{" "}
-          <strong>Reset Token</strong>. Paste it here.
-        </p>
-      )}
-      {hint && (
-        <p className="pf-paste">
-          <Icon name="info" size={14} /> Tokens go here so they never end up in
-          the chat. Paste it again.
-        </p>
-      )}
-      <div className="key-row">
-        <span className="key-field">
+    <div
+      className={
+        "token-field" +
+        (problem ? " error" : "") +
+        (bare ? " bare" : "") +
+        (submitLabel ? " has-btn" : "")
+      }
+      ref={box}
+    >
+      <div className="tf-row">
+        <div className="tf-box">
           <input
             ref={field}
             type="password"
-            placeholder="Paste your bot token"
+            placeholder={
+              problem === "rejected" || appId
+                ? "Paste a new token"
+                : "Paste your bot token"
+            }
             aria-label="Bot token"
+            aria-invalid={!!problem}
             autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
             spellCheck={false}
+            autoFocus={autoFocus}
             data-private="true"
+            data-1p-ignore=""
+            data-lpignore="true"
             readOnly={busy}
             aria-busy={busy}
             enterKeyHint="go"
@@ -1928,48 +1978,106 @@ function SecureTokenField({
               const v = e.currentTarget.value.trim();
               setHasText(!!v);
               onTyped?.(!!v);
+              setEdited(true);
+              setNotToken(false);
               clearTimeout(pause.current);
-              if (auto && looksLikeToken(v))
-                pause.current = window.setTimeout(submit, 300);
+              if (looksLikeToken(v))
+                pause.current = window.setTimeout(() => submit(), 300);
             }}
-            onPaste={() => auto && window.setTimeout(submit, 0)}
+            onPaste={() => window.setTimeout(() => submit(), 0)}
             onKeyDown={(e) => e.key === "Enter" && submit()}
           />
-          {auto && busy && (
-            <span className="key-busy" role="status">
-              <span className="spinner dark" />
-              <span className="sr-only">Checking with Discord</span>
-            </span>
+          {submitLabel ? (
+            <Btn
+              kind="primary"
+              className={"tf-go" + (busy ? " busy" : "")}
+              disabled={!busy && !hasText}
+              aria-disabled={busy || undefined}
+              onClick={() => submit()}
+            >
+              {busy ? (
+                <>
+                  <BusyDots />
+                  <span className="sr-only">Checking</span>
+                </>
+              ) : (
+                submitLabel
+              )}
+            </Btn>
+          ) : (
+            busy && (
+              <span className="tf-busy">
+                <BusyDots />
+              </span>
+            )
           )}
-        </span>
-        {!auto && (
-          <Btn kind="primary" disabled={!hasText || busy} onClick={submit}>
-            {busy ? (
-              <>
-                <span className="spinner" /> Checking…
-              </>
-            ) : (
-              submitLabel
-            )}
-          </Btn>
-        )}
-        {onCancel && !busy && (
-          <Btn kind="link" onClick={onCancel}>
-            Not now
+        </div>
+        {onCancel && (
+          <Btn
+            kind="link"
+            className="tf-cancel"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            Cancel
           </Btn>
         )}
       </div>
-      {auto && busy ? (
-        <p className="field-note">Checking with Discord…</p>
-      ) : error ? (
-        <p className="field-error">
-          Discord didn't accept that token. Copy it again from the Developer
-          Portal, or reset it and paste the new one.
-        </p>
-      ) : null}
-      {s.settings.demo && !auto && (
+      <p className={"tf-status" + (problem ? " error" : "")} aria-live="polite">
+        {busy ? (
+          "Checking with Discord…"
+        ) : problem === "rejected" ? (
+          <>
+            Discord didn't accept that token. Reset it on your app's {botPage}{" "}
+            and paste the new one.
+          </>
+        ) : problem === "not_token" ? (
+          <>
+            That's not a bot token. Find it on your app's {botPage}: click Reset
+            Token, then Copy.
+          </>
+        ) : bare ? (
+          "It's checked with Discord as soon as you paste it."
+        ) : null}
+      </p>
+      {!bare && (
+        <More label="How do I find my token?">
+          <ol className="tf-steps">
+            <li>
+              Open the{" "}
+              <a href={PORTAL} target="_blank" rel="noreferrer">
+                Discord Developer Portal
+                <Icon name="external" size={12} />
+              </a>{" "}
+              and pick your app.
+            </li>
+            <li>
+              Click <strong>Bot</strong> in the side menu, then{" "}
+              <strong>Reset Token</strong>.
+            </li>
+            <li>
+              Click <strong>Copy</strong>, then paste it above.
+            </li>
+          </ol>
+          <p className="tf-note">
+            Discord shows each token only once, so Reset Token makes a new one
+            and the old one stops working. It may ask for your password first.
+          </p>
+        </More>
+      )}
+      <p className="tf-private">
+        <Icon name="lock" size={12} />
+        <span>
+          Goes straight to Camel, not into the chat.{" "}
+          <span className="nb">camel-builder</span> never sees it.
+        </span>
+      </p>
+      {s.settings.demo && (
         <p className="pf-demo">
-          Demo mode: nothing you paste is saved or sent.
+          Demo mode: nothing you paste is saved or sent.{" "}
+          <button className="link-btn" disabled={busy} onClick={sample}>
+            Use a sample token
+          </button>
         </p>
       )}
     </div>
@@ -1997,32 +2105,52 @@ function TokenCard({
         : "Connect your Discord app";
   if (state === "cancelled")
     return <Resolved tone="muted">No token added</Resolved>;
-  return (
-    <div className="embed token-card" style={accent("#23a55a")}>
-      <div className="embed-title">{title}</div>
-      {state === "done" && result ? (
-        <div className="da-head">
-          <BotAvatar bot={result} size={40} />
-          <div>
-            <div className="app-title">
-              <strong>Connected as {result.name}</strong> <AppTag />
-            </div>
-            <div className="muted small">
-              Name and picture read from Discord
-            </div>
-          </div>
+  // Done: only that it was received, never the token.
+  if (state === "done" && result)
+    return (
+      <div className="embed thumb token-card" style={accent("#23a55a")}>
+        <div className="embed-title">
+          {card.purpose === "replace" ? "Connected again" : "Connected"}:{" "}
+          {result.name} <AppTag />
         </div>
-      ) : (
+        <div className="embed-desc">Name and picture read from Discord.</div>
+        <p className="tf-private">
+          <Icon name="lock" size={12} />
+          <span>
+            Token saved privately. <span className="nb">camel-builder</span>{" "}
+            never saw it.
+          </span>
+        </p>
+        <span className="embed-thumb">
+          <BotAvatar bot={result} size={48} />
+        </span>
+      </div>
+    );
+  return (
+    <>
+      <div className="embed token-card" style={accent("#5865f2")}>
+        <div className="embed-title">{title}</div>
+        {card.hint && (
+          <div className="embed-desc">
+            That looked like a bot token, so it wasn't sent to the chat. Paste
+            it here instead.
+          </div>
+        )}
         <SecureTokenField
           busy={card.busy}
           error={card.error}
-          hint={card.hint}
+          appId={target?.appId}
+          submitLabel="Connect"
           focusKey={s.tokenFocus?.id === itemId ? s.tokenFocus.tick : undefined}
           onSubmit={() => app.card(itemId, "submit")}
-          onCancel={() => app.card(itemId, "cancel")}
         />
-      )}
-    </div>
+      </div>
+      <div className="components">
+        <Btn disabled={card.busy} onClick={() => app.card(itemId, "cancel")}>
+          Not now
+        </Btn>
+      </div>
+    </>
   );
 }
 
@@ -3420,9 +3548,11 @@ function useReplaceToken(d: DiscordBot | undefined) {
       );
       setOpen(false);
       toast(
-        user
-          ? `New token saved. ${user.name} is answering again.`
-          : `New token saved. ${d.name} is ready to use.`,
+        user?.status === "paused"
+          ? `New token saved. ${user.name} stays paused until you resume it.`
+          : user
+            ? `New token saved. ${user.name} is answering again.`
+            : `New token saved. ${d.name} is ready to use.`,
       );
     });
   };
@@ -3436,7 +3566,9 @@ function useReplaceToken(d: DiscordBot | undefined) {
       <SecureTokenField
         busy={busy}
         error={error}
-        submitLabel="Save token"
+        appId={d?.appId}
+        submitLabel="Save"
+        autoFocus
         onSubmit={submit}
         onCancel={open ? () => setOpen(false) : undefined}
       />
@@ -5318,7 +5450,6 @@ function ConnectStep({
             ) : (
               <SecureTokenField
                 bare
-                auto
                 busy={busy}
                 error={draft.checkFailed}
                 submitRef={submit}

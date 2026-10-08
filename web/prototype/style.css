@@ -1438,53 +1438,10 @@ a.btn {
 .channel-row .talk {
   margin-left: auto;
 }
-.private-form {
-  display: grid;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 10px;
-  border: 1px solid rgba(35, 165, 90, 0.4);
-  background: #0e1410;
-}
-.pf-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: #57d38c;
-  font-size: 13px;
-  font-weight: 600;
-}
-.pf-hint {
-  margin: 0;
-  font-size: 14px;
-}
-.pf-hint a {
-  color: var(--link);
-}
-.pf-paste {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: rgba(88, 101, 242, 0.15);
-  color: var(--text-strong);
-  font-size: 13px;
-}
-.pf-paste .icon {
-  margin-top: 2px;
-}
 .pf-demo {
   margin: 0;
   color: var(--yellow);
   font-size: 12px;
-}
-.private-form p {
-  margin: 0;
-}
-.token-card .private-form {
-  margin-top: 4px;
 }
 .chip {
   margin-left: auto;
@@ -1518,26 +1475,232 @@ a.btn {
 .confirm-box .ov-actions-row {
   margin-top: 6px;
 }
-.private-form .field-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-}
-.private-form .field-note .icon {
-  margin-top: 3px;
-}
-.key-row {
-  display: flex;
+/* The private token field: Discord's Add Friend box, its button inside. */
+.token-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
+  container-type: inline-size;
 }
-.key-row input {
+.token-field p {
+  margin: 0;
+}
+.token-card .token-field {
+  margin-top: 4px;
+}
+.tf-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tf-box {
   flex: 1;
   min-width: 0;
-  height: 32px;
-  padding: 0 10px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 12px;
   border-radius: 8px;
   border: 1px solid var(--border-strong);
   background: #0b0b0d;
+  transition: border-color 0.15s;
+}
+.tf-box:focus-within {
+  border-color: var(--blurple);
+}
+.token-field.error .tf-box {
+  border-color: var(--red-text);
+}
+.tf-box input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text-strong);
+  font-size: 16px;
+  letter-spacing: 0.04em;
+}
+.tf-box input::placeholder {
+  color: var(--muted);
+  letter-spacing: 0;
+}
+.tf-box input[readonly] {
+  color: var(--muted);
+}
+.tf-go {
+  flex: none;
+  min-width: 80px;
+  border-radius: 6px;
+}
+.tf-go.busy {
+  cursor: default;
+}
+/* Too narrow for the button inside (a card on a phone): the field takes the
+   whole width and the button goes under it, like Discord's mobile Add
+   Friend screen. */
+@container (max-width: 300px) {
+  .has-btn .tf-row {
+    flex-wrap: wrap;
+  }
+  .has-btn .tf-box {
+    display: contents;
+  }
+  .has-btn .tf-box input {
+    flex: 1 0 100%;
+    height: 44px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: #0b0b0d;
+    transition: border-color 0.15s;
+  }
+  .has-btn .tf-box input:focus {
+    border-color: var(--blurple);
+  }
+  .token-field.has-btn.error .tf-box input {
+    border-color: var(--red-text);
+  }
+  .has-btn .tf-go {
+    border-radius: 8px;
+  }
+}
+/* Disabled: grey, like the other disabled buttons. Busy keeps its colour. */
+.token-field .btn:disabled {
+  opacity: 1;
+}
+.token-field .tf-go:disabled {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--faint);
+}
+.token-field .tf-cancel:disabled {
+  color: var(--faint);
+  text-decoration: none;
+}
+.tf-busy {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.tf-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+.tf-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: tf-pulse 1.4s ease-in-out infinite both;
+}
+.tf-dots i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.tf-dots i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes tf-pulse {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.8);
+  }
+  40% {
+    opacity: 1;
+    transform: none;
+  }
+}
+.tf-status {
+  color: var(--muted);
+  font-size: 14px;
+}
+.tf-status:empty {
+  display: none;
+}
+.tf-status.error {
+  color: var(--red-text);
+}
+.tf-status a {
+  color: var(--link);
+}
+/* In the steps the line is always there, so nothing below it moves (two
+   lines on phones, where the messages wrap). */
+.token-field.bare .tf-status {
+  min-height: 1.375em;
+}
+@media (max-width: 760px) {
+  .token-field.bare .tf-status {
+    min-height: 2.75em;
+  }
+}
+.token-field .more-body {
+  gap: 6px;
+  margin-top: 6px;
+  padding: 0;
+  background: none;
+}
+.tf-steps {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 20px;
+}
+.tf-steps a {
+  color: var(--link);
+}
+.tf-steps a .icon {
+  margin-left: 3px;
+  vertical-align: -1px;
+}
+.token-field .tf-note {
+  color: var(--muted);
+  font-size: 13px;
+}
+/* Like Discord's "Only you can see this". */
+.tf-private {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.tf-private .icon {
+  margin-top: 2px;
+}
+.nb {
+  white-space: nowrap;
+}
+.token-field .pf-demo .link-btn {
+  margin-left: 2px;
+  font-size: 12px;
+}
+/* Connected: an embed with the app's picture as its thumbnail. */
+.embed.thumb {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+}
+.embed.thumb > :not(.embed-thumb) {
+  grid-column: 1;
+}
+.embed-thumb {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  align-self: start;
+  margin-top: 2px;
+}
+.embed-title .app-tag {
+  margin-left: 4px;
 }
 .signed-out {
   flex: 1;
@@ -2329,15 +2492,15 @@ a.btn {
   padding-left: 0;
 }
 /* Disabled buttons look disabled (not a faded colour). */
-.settings-list .btn:disabled:not(.private-form .btn),
-.modal .btn:disabled:not(.private-form .btn),
-.flow .btn:disabled:not(.private-form .btn) {
+.settings-list .btn:disabled:not(.token-field .btn),
+.modal .btn:disabled:not(.token-field .btn),
+.flow .btn:disabled:not(.token-field .btn) {
   opacity: 1;
   background: var(--bg-raised);
   color: var(--faint);
 }
-.modal .btn.link:disabled:not(.private-form .btn),
-.flow .btn.link:disabled:not(.private-form .btn) {
+.modal .btn.link:disabled:not(.token-field .btn),
+.flow .btn.link:disabled:not(.token-field .btn) {
   background: none;
 }
 .app-title .chip {
@@ -2357,7 +2520,7 @@ a.menu-item {
   font-size: 13px;
 }
 /* problems above a dashboard's tabs, with their fix */
-.notice > .private-form,
+.notice > .token-field,
 .notice > .pf-demo {
   flex-basis: 100%;
 }
@@ -2376,11 +2539,11 @@ a.menu-item {
 .app-choice .choice-name {
   flex-wrap: wrap;
 }
-/* Overflow only: the token field keeps its own look. */
-.app-choice > .private-form,
-.notice > .private-form {
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
+/* Its token field lines up with the row's text, like Disconnect. */
+@media (min-width: 761px) {
+  .app-choice > .token-field {
+    padding-left: 64px;
+  }
 }
 /* Disconnect: a quiet button under the picked unused app. */
 .choice-extra {
@@ -3141,9 +3304,6 @@ a.menu-item {
   gap: 3px;
   color: var(--link);
 }
-.check-body .private-form {
-  margin: 0;
-}
 .more-btn {
   display: inline-flex;
   align-items: center;
@@ -3174,23 +3334,6 @@ a.menu-item {
   justify-self: start;
   margin: 4px 0 0;
   font-size: 14px;
-}
-.key-field {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  display: flex;
-}
-.key-field input {
-  flex: 1;
-  min-width: 0;
-}
-.key-busy {
-  position: absolute;
-  top: 50%;
-  right: 10px;
-  display: flex;
-  transform: translateY(-50%);
 }
 .found-area {
   display: grid;
