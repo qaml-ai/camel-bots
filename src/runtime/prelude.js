@@ -1,0 +1,163 @@
+// The runtime's side of an event, inside the sandbox (run.ts sends it with the event): it loads the bot's bundle,
+// builds `ctx` over the bridge's tools (the host's side is `bridge` in run.ts), calls the handler and returns what
+// happened. Without a handler name it returns the bundle's manifest and handlers instead (bundleBot).
+//
+// It has no less-than sign anywhere: v8-exec runs code with one through its TypeScript stripper first, and this is
+// plain JavaScript (tests/runtime.test.ts checks). Globals here are v8-exec's: `tools`, `text` and the built-ins.
+(async function (event, source, handlerName, limits) {
+  "use strict";
+  // Every call the bot makes, so the handler's end can wait for those it did not await (v8-exec fails an execution
+  // that returns with calls in flight, and a forgotten `await ctx.reply(...)` is an easy mistake).
+  const calls = [];
+  const call = (name, args) => {
+    const promise = tools[name](args);
+    calls.push(promise);
+    return promise;
+  };
+
+  // SQL values cross the bridge as JSON: bytes and bigints are tagged.
+  const encode = value => typeof value === "bigint" ? { $bigint: String(value) }
+    : value instanceof Uint8Array ? { $bytes: value.toBase64() }
+    : value instanceof ArrayBuffer ? { $bytes: new Uint8Array(value).toBase64() }
+    : value === undefined ? null : value;
+  const decode = value => value !== null && typeof value === "object"
+    ? (typeof value.$bigint === "string" ? BigInt(value.$bigint) : Uint8Array.fromBase64(value.$bytes))
+    : value;
+  const decodeRow = row => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, decode(value)]));
+
+  let logs = 0;
+  let logRoom = limits.logCharacters;
+  let logsCut = false;
+  const show = value => {
+    if (typeof value === "string") return value;
+    if (value instanceof Error) return value.stack || String(value);
+    try { return JSON.stringify(value, (_, inner) => typeof inner === "bigint" ? String(inner) : inner) ?? String(value); }
+    catch { return String(value); }
+  };
+  // Logs go out as they are made (v8-exec's output events), so those before a CPU or wall limit are kept.
+  const log = (level, values) => {
+    if (logsCut) return;
+    let message = values.map(show).join(" ");
+    if (message.length > limits.logLength) message = message.slice(0, limits.logLength) + "…";
+    // Counted as sent, escapes included: the output budget is the logs' room plus what the result needs.
+    const line = JSON.stringify({ level, message });
+    if (logs >= limits.logs || line.length > logRoom) {
+      logsCut = true;
+      return text(JSON.stringify({ level: "warn", message: "Log limit reached: later logs of this event were dropped" }));
+    }
+    logs++;
+    logRoom -= line.length;
+    text(line);
+  };
+  const console = Object.freeze({
+    log: (...values) => log("info", values), info: (...values) => log("info", values), debug: (...values) => log("info", values),
+    warn: (...values) => log("warn", values), error: (...values) => log("error", values),
+  });
+
+  let kvTable = false;
+  const kvReady = async () => {
+    if (!kvTable) await sql.exec("create table if not exists kv (key text primary key, value text not null)");
+    kvTable = true;
+  };
+  const key = value => {
+    if (typeof value !== "string") throw new TypeError("kv keys are strings");
+    return value;
+  };
+  const sql = Object.freeze({
+    exec: (statement, ...params) => call("sql_exec", { sql: statement, params: params.map(encode) }),
+    query: async (statement, ...params) => (await call("sql_query", { sql: statement, params: params.map(encode) })).map(decodeRow),
+    transaction: async fn => {
+      await call("sql_begin", {});
+      let result;
+      try { result = await fn(sql); }
+      catch (error) {
+        // The kv table may have been created in it.
+        kvTable = false;
+        await call("sql_rollback", {}).catch(() => {});
+        throw error;
+      }
+      await call("sql_commit", {});
+      return result;
+    },
+  });
+  const kv = Object.freeze({
+    get: async name => {
+      await kvReady();
+      const [row] = await sql.query("select value from kv where key = ?", key(name));
+      return row ? JSON.parse(row.value) : undefined;
+    },
+    set: async (name, value) => {
+      const json = JSON.stringify(value);
+      if (json === undefined) throw new TypeError("kv values are JSON: use kv.delete to remove a key");
+      await kvReady();
+      await sql.exec("insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", key(name), json);
+    },
+    delete: async name => {
+      await kvReady();
+      await sql.exec("delete from kv where key = ?", key(name));
+    },
+    list: async (prefix = "", limit = 1000) => {
+      await kvReady();
+      const rows = await sql.query("select key, value from kv where key >= ?1 and substr(key, 1, length(?1)) = ?1 order by key limit ?2", key(prefix), limit);
+      return rows.map(row => ({ key: row.key, value: JSON.parse(row.value) }));
+    },
+  });
+
+  const ctx = Object.freeze({
+    reply: message => call("reply", { message }),
+    discord: Object.freeze({
+      send: (channel, message) => call("discord_send", { channel, message }),
+      edit: (messageId, message, channel) => call("discord_edit", { messageId, message, channel }),
+      react: (emoji, messageId, channel) => call("discord_react", { emoji, messageId, channel }),
+    }),
+    sql,
+    kv,
+    fetch: async (url, init = {}) => {
+      const response = await call("fetch", { url: String(url), init: { method: init.method, headers: init.headers, body: init.body } });
+      return Object.freeze({
+        ...response,
+        ok: response.status >= 200 && 300 > response.status,
+        text: async () => response.body,
+        json: async () => JSON.parse(response.body),
+      });
+    },
+    ai: request => call("ai", typeof request === "string" ? { prompt: request } : request),
+    schedule: Object.freeze({
+      every: (name, spec) => call("schedule_every", { name, spec }),
+      cancel: name => call("schedule_cancel", { name }),
+    }),
+    log: (...values) => log("info", values),
+  });
+
+  // Only the bot's frames: the prelude's and v8-exec's say nothing to its author.
+  const failure = error => {
+    const message = error instanceof Error ? `${error.name}: ${error.message}` : show(error);
+    const stack = error instanceof Error && typeof error.stack === "string"
+      ? error.stack.split("\n").filter(line => line.includes("bot.js")).slice(0, 10).join("\n") : "";
+    return { ok: false, error: { message: message.slice(0, 2000), stack: stack.slice(0, 4000) } };
+  };
+  // Calls still settling, including any made while waiting for others.
+  const settle = async () => {
+    for (let settled = 0; calls.length > settled;) {
+      const batch = calls.slice(settled);
+      settled = calls.length;
+      await Promise.allSettled(batch);
+    }
+  };
+
+  let outcome = { ok: true, handled: false };
+  try {
+    // The bundle is a script that sets `__bot` to the module's exports (run.ts); its top level runs here too.
+    const bot = new Function("console", `${source}\nreturn __bot;\n//# sourceURL=bot.js`)(console);
+    const handlers = bot.default ?? {};
+    if (handlerName === null) {
+      const names = typeof handlers === "object" ? Object.keys(handlers).filter(name => typeof handlers[name] === "function") : [];
+      outcome = { ok: true, manifest: bot.manifest ?? null, handlers: names };
+    } else if (typeof handlers[handlerName] === "function") {
+      outcome.handled = true;
+      await handlers[handlerName](event, ctx);
+    }
+  } catch (error) { outcome = failure(error); }
+  await settle();
+  return outcome;
+})

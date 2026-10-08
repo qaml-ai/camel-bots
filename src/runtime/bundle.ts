@@ -1,0 +1,81 @@
+import { posix } from "node:path";
+import { build, type Plugin } from "esbuild";
+import { z } from "zod";
+import type { BotManifest } from "../types.ts";
+import { type CodeExecutor } from "./codemode.ts";
+import { errorText } from "./rpc.ts";
+import { EVENT_LIMITS, execute } from "./run.ts";
+
+export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, bundleBytes: 512 * 1024 });
+
+const name = z.string().regex(/^[-_\p{Ll}\p{N}]{1,32}$/u, "lowercase letters, digits, - and _, at most 32");
+const description = z.string().min(1).max(100);
+
+/** BotManifest as Discord takes it: command and option names and descriptions, and at most 25 of each list. */
+export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
+  commands: z.array(z.strictObject({
+    name,
+    description,
+    options: z.array(z.strictObject({
+      name,
+      description,
+      type: z.enum(["string", "integer", "number", "boolean", "user", "channel"]),
+      required: z.boolean().optional(),
+      choices: z.array(z.strictObject({ name: z.string().min(1).max(100), value: z.union([z.string().max(100), z.number()]) })).max(25).optional(),
+    })).max(25).optional(),
+  })).max(25).refine(commands => new Set(commands.map(command => command.name)).size === commands.length, "command names must be unique").optional(),
+});
+
+/** The bot's own files and nothing else: imports are relative, and resolve to one of them. */
+function files(sources: Record<string, string>): Plugin {
+  const extensions = ["", ".ts", ".js", ".mts", ".mjs", ".json", "/index.ts", "/index.js"];
+  return {
+    name: "bot-files",
+    setup(build) {
+      build.onResolve({ filter: /.*/ }, args => {
+        const base = args.kind === "entry-point" ? "/" : posix.dirname(args.importer);
+        if (args.kind !== "entry-point" && !args.path.startsWith(".")) return { errors: [{ text: `Cannot import "${args.path}": a bot imports only its own files` }] };
+        const path = posix.join(base, args.path).slice(1);
+        const found = extensions.map(extension => path + extension).find(candidate => Object.hasOwn(sources, candidate));
+        if (found === undefined) return { errors: [{ text: `Cannot find "${args.path}" among the bot's files` }] };
+        return { path: `/${found}`, namespace: "bot" };
+      });
+      build.onLoad({ filter: /.*/, namespace: "bot" }, args => {
+        const path = args.path.slice(1);
+        const loader = path.endsWith(".json") ? "json" : /\.m?js$/.test(path) ? "js" : "ts";
+        return { contents: sources[path], loader };
+      });
+    },
+  };
+}
+
+/**
+ * Bundle a bot's files (TypeScript or JavaScript, `entry` among them) to one ES module, and read its manifest
+ * (`export const manifest = {...}`) by loading it in the sandbox: its top level is the bot's code, never run here.
+ * Throws with what is wrong: a build error, a module that does not load, or an invalid manifest.
+ */
+export async function bundleBot(sources: Record<string, string>, entry: string, options: { pool?: CodeExecutor } = {}): Promise<{ bundle: string; manifest: BotManifest }> {
+  const paths = Object.keys(sources);
+  if (paths.length > BUNDLE_LIMITS.files) throw new Error(`A bot has at most ${BUNDLE_LIMITS.files} files`);
+  for (const path of paths) {
+    if (typeof sources[path] !== "string" || Buffer.byteLength(sources[path]) > BUNDLE_LIMITS.fileBytes) throw new Error(`${path} is not text of at most ${BUNDLE_LIMITS.fileBytes} bytes`);
+  }
+  if (!Object.hasOwn(sources, entry)) throw new Error(`The entry ${entry} is not among the bot's files`);
+  const built = await build({
+    entryPoints: [entry], bundle: true, write: false, format: "esm", platform: "neutral", target: "es2023",
+    plugins: [files(sources)], logLevel: "silent", legalComments: "none", charset: "utf8",
+  }).catch((error: { errors?: { text: string; location?: { file: string; line: number } | null }[] }) => {
+    throw new Error(`The bot does not build:\n${(error.errors ?? []).slice(0, 10).map(({ text, location }) => location ? `${location.file.replace(/^bot:\//, "")}:${location.line}: ${text}` : text).join("\n")}`);
+  });
+  const bundle = built.outputFiles[0].text;
+  if (Buffer.byteLength(bundle) > BUNDLE_LIMITS.bundleBytes) throw new Error(`The bundle is over ${BUNDLE_LIMITS.bundleBytes} bytes`);
+  const { result } = await execute({
+    bundle, event: null, handler: null, limits: { ...EVENT_LIMITS.defaults, cpuMs: 1_000, wallMs: 10_000 },
+    bridge: { names: [], call: async () => null }, ...(options.pool ? { pool: options.pool } : {}),
+  }).catch(error => { throw new Error(`The bot does not load: ${errorText(error)}`); });
+  if (!result.ok) throw new Error(`The bot does not load: ${result.error.message}${result.error.stack ? `\n${result.error.stack}` : ""}`);
+  if (!result.handlers?.length) throw new Error("The bot's default export has no handlers: export default { async message(event, ctx) {} }, and command, interaction or schedule");
+  const manifest = BotManifestSchema.safeParse(result.manifest ?? {});
+  if (!manifest.success) throw new Error(`Invalid manifest: ${z.prettifyError(manifest.error)}`);
+  return { bundle, manifest: manifest.data };
+}

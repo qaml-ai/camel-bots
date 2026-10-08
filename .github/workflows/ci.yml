@@ -4,6 +4,8 @@ on:
   pull_request:
 jobs:
   test:
+    # Bot code runs on v8-exec (src/runtime), built once by the v8-exec job; its tests fail without it on CI.
+    needs: v8-exec
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -15,8 +17,38 @@ jobs:
       TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: v8-exec, path: sandbox/v8-exec/target/release }
+      - run: chmod +x sandbox/v8-exec/target/release/v8-exec
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+  v8-exec:
+    # The sandbox for bot code (sandbox/v8-exec, vendored from qaml-ai/run), built as camelRun's CI builds it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The binary itself, keyed by everything it is built from: a hit skips cargo altogether.
+      - id: binary
+        uses: actions/cache@v4
+        with:
+          path: sandbox/v8-exec/target/release/v8-exec
+          key: v8-exec-binary-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('sandbox/v8-exec/Cargo.lock', 'sandbox/v8-exec/Cargo.toml', 'sandbox/v8-exec/rust-toolchain.toml', 'sandbox/v8-exec/src/**') }}
+      # The toolchain is sandbox/v8-exec/rust-toolchain.toml's; rusty_v8's prebuilt V8 library is cached with the target dir.
+      - if: steps.binary.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            sandbox/v8-exec/target
+          key: v8-exec-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('sandbox/v8-exec/Cargo.lock', 'sandbox/v8-exec/rust-toolchain.toml') }}
+      - if: steps.binary.outputs.cache-hit != 'true'
+        run: cd sandbox/v8-exec && cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v8-exec
+          path: sandbox/v8-exec/target/release/v8-exec
+          retention-days: 1
+          if-no-files-found: error

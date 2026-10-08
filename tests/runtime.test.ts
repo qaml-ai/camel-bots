@@ -1,0 +1,313 @@
+// The bot runtime (src/runtime) on the real v8-exec, with a fake host over an in-memory node:sqlite database. Needs the
+// binary (npm run build:v8-exec); CI builds it, and fails rather than skips without it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
+import { bundleBot, runEvent, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { PRELUDE } from "../src/runtime/run.ts";
+import type { BotEvent, BotHost, BotVersion, SqlRow } from "../src/types.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const pool = new V8Exec();
+test.after(() => pool.close());
+
+const base = { bot: "b1", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, at: 0 };
+const events = {
+  message: { ...base, kind: "message", message: { id: "m1", content: "hi <@b1>", mentionsBot: true } },
+  command: { ...base, kind: "command", name: "roll", options: { sides: 6 }, interaction: { id: "i1", token: "secret-token" } },
+  interaction: { ...base, kind: "interaction", customId: "again", values: ["x"], interaction: { id: "i2", token: "secret-token" }, message: { id: "m2" } },
+  schedule: { bot: "b1", at: 0, kind: "schedule", name: "daily", guild: null, channel: null, user: null },
+} satisfies Record<BotEvent["kind"], BotEvent>;
+
+/** A host that records every call, over a real in-memory SQLite database. */
+function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHost["ai"] } = {}) {
+  const db = new DatabaseSync(":memory:");
+  const calls: unknown[][] = [];
+  const logs: string[] = [];
+  const record = (...call: unknown[]) => { calls.push(call); };
+  const host: BotHost = {
+    discord: {
+      reply: async (event, message) => (record("reply", event.kind, message), { id: "r1" }),
+      send: async (channel, message) => (record("send", channel, message), { id: "s1" }),
+      edit: async (channel, id, message) => record("edit", channel, id, message),
+      react: async (channel, id, emoji) => record("react", channel, id, emoji),
+      ...overrides.discord,
+    },
+    sql: {
+      exec: async (sql, params) => {
+        const { changes, lastInsertRowid } = db.prepare(sql).run(...params);
+        return { changes: Number(changes), lastInsertRowid: Number(lastInsertRowid) };
+      },
+      query: async (sql, params) => db.prepare(sql).all(...params) as SqlRow[],
+      begin: async () => { record("begin"); db.exec("begin"); },
+      commit: async () => { record("commit"); db.exec("commit"); },
+      rollback: async () => { record("rollback"); db.exec("rollback"); },
+    },
+    fetch: async (url, init) => (record("fetch", url, init), { status: 201, headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }),
+    ai: overrides.ai ?? (async request => (record("ai", request), { text: `echo: ${request.prompt}` })),
+    schedule: { every: async (name, spec) => record("every", name, spec), cancel: async name => record("cancel", name) },
+    log: (level, message) => { logs.push(`${level}: ${message}`); },
+  };
+  return { host, db, calls, logs };
+}
+
+async function version(source: string, files: Record<string, string> = {}): Promise<BotVersion> {
+  const { bundle, manifest } = await bundleBot({ "bot.ts": source, ...files }, "bot.ts", { pool });
+  return { bot: "b1", version: 1, bundle, manifest, createdAt: 0 };
+}
+const run = (bot: BotVersion, event: BotEvent, host: BotHost, limits?: Parameters<typeof runEvent>[0]["limits"]) => runEvent({ version: bot, event, host, pool, ...(limits ? { limits } : {}) });
+
+test("the prelude has no less-than sign, so v8-exec never runs it through its TypeScript stripper", () => {
+  assert.ok(!PRELUDE.includes("<"));
+});
+
+test("a bundle with a manifest round-trips; imports reach only the bot's files", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    import { greet } from "./lib/greet";
+    export const manifest = { commands: [{ name: "roll", description: "Roll a die", options: [{ name: "sides", description: "Sides", type: "integer" }] }] };
+    export default { async command(event: { name: string }, ctx: any) { await ctx.reply(greet(event.name)); } };
+  `, { "lib/greet.ts": "export const greet = (name: string): string => `ran ${name}`;" });
+  assert.deepEqual(bot.manifest, { commands: [{ name: "roll", description: "Roll a die", options: [{ name: "sides", description: "Sides", type: "integer" }] }] });
+  const { host, calls } = fakeHost();
+  assert.equal((await run(bot, events.command, host)).ok, true);
+  assert.deepEqual(calls, [["reply", "command", "ran roll"]]);
+
+  await assert.rejects(bundleBot({ "bot.ts": `import fs from "node:fs"; export default { message() { fs; } };` }, "bot.ts", { pool }), /imports only its own files/);
+  await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { commands: [{ name: "Bad Name", description: "" }] }; export default { message() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
+  await assert.rejects(bundleBot({ "bot.ts": `export default { message() {`, }, "bot.ts", { pool }), /does not build/);
+  await assert.rejects(bundleBot({ "bot.ts": `throw new Error("top level"); export default { message() {} };` }, "bot.ts", { pool }), /does not load: Error: top level/);
+  await assert.rejects(bundleBot({ "bot.ts": `export default {};` }, "bot.ts", { pool }), /no handlers/);
+});
+
+test("each handler kind runs for its event, and a missing handler is a no-op", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) { await ctx.reply("message " + event.message.content); },
+      async command(event, ctx) { await ctx.reply({ content: "command " + event.name + " " + event.options.sides + " " + JSON.stringify(event.interaction), ephemeral: true }); },
+      async interaction(event, ctx) { await ctx.reply("interaction " + event.customId + " " + event.values.join()); },
+    };
+  `);
+  const { host, calls } = fakeHost();
+  for (const event of Object.values(events)) assert.equal((await run(bot, event, host)).ok, true, event.kind);
+  // The interaction's token never reaches the bot.
+  assert.deepEqual(calls, [
+    ["reply", "message", "message hi <@b1>"],
+    ["reply", "command", { content: `command roll 6 {"id":"i1"}`, ephemeral: true }],
+    ["reply", "interaction", "interaction again x"],
+  ]);
+});
+
+test("ctx calls round-trip through the host", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const sent = await ctx.discord.send("c2", { content: "hello", embeds: [{ title: "t" }] });
+        await ctx.discord.edit(sent.id, "edited");
+        await ctx.discord.react("👍");
+        const response = await ctx.fetch("https://example.com/x", { method: "POST", headers: { a: "b" }, body: "{}" });
+        const ai = await ctx.ai("ping");
+        await ctx.schedule.every("tick", 60000);
+        await ctx.schedule.cancel("tick");
+        await ctx.sql.exec("create table t (id integer primary key, name text, data blob, big integer)");
+        const inserted = await ctx.sql.exec("insert into t (name, data, big) values (?, ?, ?)", "x", new Uint8Array([1, 2, 255]), 2n ** 40n);
+        const [row] = await ctx.sql.query("select * from t where id = ?", inserted.lastInsertRowid);
+        ctx.log("row", row.name, row.data instanceof Uint8Array ? [...row.data] : row.data, row.big);
+        console.warn("careful");
+        await ctx.reply([sent.id, response.status, response.ok, (await response.json()).url, ai.text, inserted.changes].join(" "));
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [
+    ["send", "c2", { content: "hello", embeds: [{ title: "t" }] }],
+    ["edit", "c1", "s1", "edited"],
+    ["react", "c1", "m1", "👍"],
+    ["fetch", "https://example.com/x", { method: "POST", headers: { a: "b" }, body: "{}" }],
+    ["ai", { prompt: "ping" }],
+    ["every", "tick", 60000],
+    ["cancel", "tick"],
+    ["reply", "message", "s1 201 true https://example.com/x echo: ping 1"],
+  ]);
+  assert.deepEqual(outcome.logs.map(({ level, message }) => [level, message]), [["info", "row x [1,2,255] 1099511627776"], ["warn", "careful"]]);
+  assert.deepEqual(logs, ["info: row x [1,2,255] 1099511627776", "warn: careful"]);
+  assert.ok(typeof outcome.cpuMs === "number" && outcome.wallMs >= 0);
+});
+
+test("a transaction commits, and rolls back when its function throws", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        await ctx.sql.exec("create table if not exists n (v integer)");
+        await ctx.sql.transaction(async tx => { await tx.exec("insert into n values (1)"); });
+        try {
+          await ctx.sql.transaction(async tx => { await tx.exec("insert into n values (2)"); throw new Error("no"); });
+        } catch (error) { ctx.log("caught", error.message); }
+        const rows = await ctx.sql.query("select v from n");
+        await ctx.reply(rows.map(row => row.v).join());
+      },
+    };
+  `);
+  const { host, calls } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [["begin"], ["commit"], ["begin"], ["rollback"], ["reply", "message", "1"]]);
+  assert.equal(outcome.logs[0].message, "caught no");
+});
+
+test("a handler stopped mid-transaction is rolled back", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        await ctx.sql.exec("create table n (v integer)");
+        await ctx.sql.transaction(async tx => { await tx.exec("insert into n values (1)"); for (;;) {} });
+      },
+    };
+  `);
+  const { host, db } = fakeHost();
+  const outcome = await run(bot, events.message, host, { cpuMs: 200 });
+  assert.equal(outcome.reason, "cpu");
+  assert.deepEqual({ ...db.prepare("select count(*) as n from n").get() }, { n: 0 });
+});
+
+test("kv: get, set, delete and list over the bot's database, with JSON values", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const before = await ctx.kv.get("count");
+        await ctx.kv.set("count", (before ?? 0) + 1);
+        await ctx.kv.set("user:1", { name: "ada", tags: ["a"] });
+        await ctx.kv.set("user:2", "bob");
+        await ctx.kv.set("other", true);
+        await ctx.kv.delete("user:2");
+        await ctx.reply(JSON.stringify({ before: before ?? null, count: await ctx.kv.get("count"), users: await ctx.kv.list("user:"), missing: await ctx.kv.get("nope") ?? null }));
+      },
+    };
+  `);
+  const { host, calls, db } = fakeHost();
+  assert.equal((await run(bot, events.message, host)).ok, true);
+  assert.equal((await run(bot, events.message, host)).ok, true);
+  assert.deepEqual(calls.map(call => JSON.parse(call[2] as string)), [
+    { before: null, count: 1, users: [{ key: "user:1", value: { name: "ada", tags: ["a"] } }], missing: null },
+    { before: 1, count: 2, users: [{ key: "user:1", value: { name: "ada", tags: ["a"] } }], missing: null },
+  ]);
+  assert.deepEqual({ ...db.prepare("select value from kv where key = 'count'").get() }, { value: "2" });
+});
+
+test("CPU: an infinite loop is killed at the budget, and its process is gone", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) { ctx.log("spinning"); for (;;) {} } };`);
+  const { host } = fakeHost();
+  const started = performance.now();
+  const outcome = await run(bot, events.message, host, { cpuMs: 300 });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.reason, "cpu");
+  assert.match(outcome.error!, /CPU limit exceeded/);
+  assert.equal(outcome.cpuMs, 300);
+  // Logs made before the limit are kept.
+  assert.deepEqual(outcome.logs.map(log => log.message), ["spinning"]);
+  assert.ok(performance.now() - started < 3_000, `${Math.round(performance.now() - started)} ms`);
+  assert.equal(pool.running, 0);
+  // Killed at once; its exit is reported a moment later.
+  for (let i = 0; i < 100 && pool.pids.size; i++) await sleep(10);
+  assert.equal(pool.pids.size, 0);
+});
+
+test("wall: a handler waiting past its time ends, naming the call it waited on", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) { await ctx.ai("slow"); },
+      async command(event, ctx) { await new Promise(() => {}); },
+    };
+  `);
+  const { host } = fakeHost({ ai: () => new Promise(() => {}) });
+  const outcome = await run(bot, events.message, host, { wallMs: 400 });
+  assert.equal(outcome.reason, "wall");
+  assert.match(outcome.error!, /over 400 ms while ai was still running/);
+  assert.ok(outcome.wallMs >= 400 && outcome.wallMs < 2_000, `${outcome.wallMs} ms`);
+  assert.equal((await run(bot, events.command, host, { wallMs: 300 })).reason, "wall");
+  assert.equal(pool.running, 0);
+});
+
+test("memory: a handler past the heap limit ends with reason memory", { skip, timeout: 60_000 }, async () => {
+  const bot = await version(`export default { async message() { const keep = []; for (;;) keep.push(new Array(1e6).fill(Math.random())); } };`);
+  const outcome = await run(bot, events.message, fakeHost().host, { cpuMs: 10_000 });
+  assert.equal(outcome.reason, "memory", outcome.error);
+});
+
+test("bot code cannot reach the network, the filesystem or the process", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const probes = {
+          globals: ["fetch", "process", "require", "XMLHttpRequest", "WebSocket", "Deno", "Bun", "WebAssembly", "SharedArrayBuffer"].filter(name => typeof globalThis[name] !== "undefined"),
+          import: await (async () => import(["node", "fs"].join(":")))().then(() => "imported", error => error.message),
+          fs: await globalThis.fs.readFile("/etc/passwd", "utf8").then(() => "read", error => error.message),
+          tool: await globalThis.tools.search("anything").then(() => "searched", error => error.message),
+        };
+        await ctx.reply(JSON.stringify(probes));
+      },
+    };
+  `);
+  const { host, calls } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(JSON.parse(calls[0][2] as string), { globals: [], import: "Module imports are disabled in codemode", fs: "Unknown tool", tool: "Unknown tool" });
+});
+
+test("errors: bot errors come back with message and stack; host errors are the bot's to catch", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    function explode() { throw new TypeError("bad input"); }
+    export default {
+      async message(event, ctx) {
+        try { await ctx.discord.send("c9", "x"); } catch (error) { ctx.log("caught:", error.message); }
+        explode();
+      },
+      async command(event, ctx) { await ctx.discord.send("c9", "x"); },
+      async interaction(event, ctx) { throw "not an error"; },
+    };
+  `);
+  const { host } = fakeHost({ discord: { send: async () => { throw new Error("Missing access to c9"); } } });
+  const failed = await run(bot, events.message, host);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.reason, "code");
+  assert.match(failed.error!, /^TypeError: bad input\n\s+at explode \(bot\.js:\d+:\d+\)/);
+  assert.doesNotMatch(failed.error!, /codemode\.js/);
+  assert.deepEqual(failed.logs.map(log => log.message), ["caught: Missing access to c9"]);
+  const uncaught = await run(bot, events.command, host);
+  assert.equal(uncaught.reason, "code");
+  assert.match(uncaught.error!, /^Error: Missing access to c9/);
+  assert.equal((await run(bot, events.interaction, host)).error, "not an error");
+});
+
+test("calls a handler did not await still reach the host before the event ends", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) { ctx.reply("one"); ctx.discord.react("✅"); } };`);
+  const { host, calls } = fakeHost();
+  assert.equal((await run(bot, events.message, host)).ok, true);
+  assert.deepEqual(calls, [["reply", "message", "one"], ["react", "c1", "m1", "✅"]]);
+});
+
+test("logs are capped by count and size", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) { for (let i = 0; i < 50; i++) ctx.log("line", i, "x".repeat(10000)); } };`);
+  const outcome = await run(bot, events.message, fakeHost().host, { logs: 3 });
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.logs.length, 4);
+  assert.ok(outcome.logs.slice(0, 3).every(log => log.message.length === 4001 && log.message.endsWith("…")));
+  assert.match(outcome.logs[3].message, /Log limit reached/);
+  await assert.rejects(run(bot, events.message, fakeHost().host, { cpuMs: 20_000 }), /cpuMs must be 1..10000/);
+});
+
+test("cold event latency (a fresh v8-exec process per event)", { skip, timeout: 60_000 }, async t => {
+  const bot = await version(`export default { async message(event, ctx) { await ctx.kv.set("seen", event.message.id); await ctx.reply("ok"); } };`);
+  const { host } = fakeHost();
+  const times: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    const started = performance.now();
+    assert.equal((await run(bot, events.message, host)).ok, true);
+    times.push(performance.now() - started);
+  }
+  times.sort((a, b) => a - b);
+  t.diagnostic(`cold event: p50 ${times[10].toFixed(1)} ms, p90 ${times[18].toFixed(1)} ms, min ${times[0].toFixed(1)} ms`);
+});
