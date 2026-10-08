@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db } from "../db.ts";
-import type { BotEvent, BotManifest } from "../types.ts";
+import type { BotEvent, BotManifest, HandlerName } from "../types.ts";
 import { AppError, AppUnavailable, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError, type DiscordAdmin, type DiscordRest, type PgBotDirectory } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, type CodeExecutor } from "../runtime/index.ts";
 import { typecheck } from "../runtime/typecheck.ts";
@@ -238,11 +238,10 @@ export class Bots {
     return { ...checked, saved: true, files: Object.keys(draft.files).sort() };
   }
 
-  /** Bundle the draft: its script and manifest, or what is wrong. */
-  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest } | { ok: false; problems: BundleError["problems"] }> {
+  /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
+  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest; handlers: HandlerName[] } | { ok: false; problems: BundleError["problems"] }> {
     try {
-      const { script, manifest } = await bundleBot(sources ?? await this.sources(bot), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {});
-      return { ok: true, script, manifest };
+      return { ok: true, ...await bundleBot(sources ?? await this.sources(bot), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {}) };
     } catch (error) {
       if (error instanceof BundleError) return { ok: false, problems: error.problems };
       throw error;
@@ -251,15 +250,15 @@ export class Bots {
 
   /**
    * Bundle and typecheck the saved code, or a draft of the builder's (against the bot SDK, src/runtime/bot-sdk.d.ts):
-   * its manifest when it bundles, and every problem either finds. Type errors fail the check but not a preview, which
-   * only needs it to run.
+   * its manifest and handlers when it bundles, and every problem either finds. Type errors fail the check but not a
+   * preview, which only needs it to run.
    */
   async check(bot: string, draft?: Draft) {
     const sources = draft ? codeOf(draft.files) : await this.sources(bot);
     const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, sources);
     const types = bundled.ok ? typecheck(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
-    return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest } : {}), problems, ...(draft?.ignored.length ? { ignored: draft.ignored } : {}) };
+    return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems, ...(draft?.ignored.length ? { ignored: draft.ignored } : {}) };
   }
 
   /** Run the saved code, or a draft of the builder's, for a synthetic event against the bot's preview database; Discord actions are recorded, not sent. */
@@ -339,7 +338,7 @@ export class Bots {
     // Its script as built then, on the runtime as it is now (whose host API is meant to stay backward compatible): it
     // must still load, with the manifest it was released with, or nothing is released.
     try {
-      const manifest = await loadScript(target.script, this.deps.pool ? { pool: this.deps.pool } : {});
+      const { manifest } = await loadScript(target.script, this.deps.pool ? { pool: this.deps.pool } : {});
       if (!isDeepStrictEqual(JSON.parse(JSON.stringify(manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
     } catch (error) {
       if (!(error instanceof BundleError)) throw error;

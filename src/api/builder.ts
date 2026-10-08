@@ -222,7 +222,7 @@ export class Builder {
     const identityOf = (context: { identity?: { subject: string; context: Record<string, unknown> } }) => this.botOf(context.identity);
     return {
       check: tool({
-        description: "Bundle and typecheck the draft (/bot): its manifest, or the problems (file, line, message) that stop it from building, loading or typechecking",
+        description: "Bundle and typecheck the draft (/bot): its manifest and handlers, or the problems (file, line, message) that stop it from building, loading or typechecking",
         input: schema.Object({}),
         execute: async (_args, context) => {
           const bot = await identityOf(context);

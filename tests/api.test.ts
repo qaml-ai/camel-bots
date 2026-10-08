@@ -250,8 +250,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.match(definition.systemPrompt, /You build Discord bots for camel-bots/);
   assert.match(definition.systemPrompt, /Every table needs a `PRIMARY KEY`/);
   assert.equal((await call(ana, "POST", "/api/bots", { name: "Bad Name!", description: "x" })).status, 400);
-  // The template bundles and typechecks against the bot SDK.
-  assert.deepEqual((await call(ana, "POST", `/api/bots/${bot.id}/check`)).body, { ok: true, manifest: { commands: [{ name: "hello", description: "Say hello" }] }, problems: [] });
+  // The template bundles and typechecks against the bot SDK; it answers messages and its command.
+  assert.deepEqual((await call(ana, "POST", `/api/bots/${bot.id}/check`)).body, { ok: true, manifest: { commands: [{ name: "hello", description: "Say hello" }] }, handlers: ["message", "command"], problems: [] });
 
   // Nobody else sees or touches it: every route answers 404, as for a bot that does not exist.
   assert.deepEqual((await call(bo, "GET", "/api/bots")).body, []);
@@ -288,12 +288,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // The web app only reads the code: the builder writes it.
   assert.equal((await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source })).status, 405);
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/files/bot.ts`)).status, 405);
-  assert.deepEqual((await call(ana, "POST", `/api/bots/${bot.id}/check`)).body, { ok: true, manifest: { commands: [{ name: "add", description: "Add one" }] }, problems: [] });
+  assert.deepEqual((await call(ana, "POST", `/api/bots/${bot.id}/check`)).body, { ok: true, manifest: { commands: [{ name: "add", description: "Add one" }] }, handlers: ["command"], problems: [] });
   // Untyped handlers still bundle; their type errors are reported with file and line.
   await write("bot.ts", source.replace("} satisfies Bot;", "};"));
   const untyped = (await call(ana, "POST", `/api/bots/${bot.id}/check`)).body;
   assert.equal(untyped.ok, false);
-  assert.deepEqual(untyped.manifest, { commands: [{ name: "add", description: "Add one" }] });
+  assert.deepEqual([untyped.manifest, untyped.handlers], [{ commands: [{ name: "add", description: "Add one" }] }, ["command"]]);
   assert.deepEqual(untyped.problems[0], { file: "bot.ts", line: 5, message: "Parameter 'event' implicitly has an 'any' type." });
   // Type errors block a release (with the problems), not a preview.
   const refused = await call(ana, "POST", `/api/bots/${bot.id}/release`, {});
@@ -308,7 +308,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await write("broken.ts", "export const x = (;");
   await write("bot.ts", `import "./broken";\n${source}`);
   const broken = (await call(ana, "POST", `/api/bots/${bot.id}/check`)).body;
-  assert.equal(broken.ok, false);
+  assert.deepEqual([broken.ok, broken.manifest, broken.handlers], [false, undefined, undefined]);
   assert.equal(broken.problems[0].file, "broken.ts");
   assert.equal(broken.problems[0].line, 1);
   await remove("broken.ts");
@@ -540,7 +540,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   edit("scratch.txt", "not part of the bot");
   edit("NOTES.md", "ideas");
   const draftChecked = (await tool("check", {})).value;
-  assert.deepEqual([draftChecked.ok, draftChecked.ignored], [true, ["scratch.txt"]]);
+  assert.deepEqual([draftChecked.ok, draftChecked.handlers, draftChecked.ignored], [true, ["command"], ["scratch.txt"]]);
   // A preview runs the draft; the owner's preview runs the saved code.
   assert.equal((await tool("preview", { kind: "command", command: "add" })).value.actions[0].message.content, "hi 2");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "add" })).body.actions[0].message.content, "count 3");

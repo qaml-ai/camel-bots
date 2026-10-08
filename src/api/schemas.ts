@@ -57,7 +57,12 @@ export const ManifestSchema = z.object({
   commands: z.array(z.record(z.string(), z.unknown())).optional(),
   schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),
 }).loose().meta({ id: "Manifest" });
-export const CheckResult = z.object({ ok: z.boolean(), manifest: ManifestSchema.optional(), problems: z.array(Problem) }).meta({ id: "CheckResult" });
+export const CheckResult = z.object({
+  ok: z.boolean(), manifest: ManifestSchema.optional(),
+  handlers: z.array(z.enum(["message", "command", "interaction", "schedule"])).optional()
+    .describe("When it bundles: which handlers its default export has, in the order listed. A `message` handler reads ordinary messages, whose text needs the app's Message Content intent"),
+  problems: z.array(Problem),
+}).meta({ id: "CheckResult" });
 
 export const PreviewRequest = z.object({
   kind: z.enum(["message", "command", "interaction"]),

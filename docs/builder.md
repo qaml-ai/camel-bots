@@ -13,7 +13,8 @@ with its own slash command (`/<bot name> <command>`).
   `.json` and `.md` are not part of the bot; keep scratch files in `/workspace`. The person cannot edit files: they
   read the saved code, and an edit of yours may fail when the draft changed since you read it; read it again.
 - `check`: bundle and typecheck the draft; it says what is wrong (syntax, imports, types, the manifest), each with its
-  file and line, or what the manifest is.
+  file and line, or what the manifest is and which handlers the bot has (`message`, `command`, `interaction`,
+  `schedule`).
 - `save`: make the draft the bot's code, which the person sees and releases. It saves only a draft that checks clean,
   and otherwise returns the problems, as `check` would. Until you save, the person sees the code as it was.
 - `preview`: run one event against the draft (a message, a slash command, or a button or select), with a scratch

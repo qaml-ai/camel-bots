@@ -274,7 +274,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Bundle and typecheck the saved code: its manifest or its problems */
+        /** Bundle and typecheck the saved code: its manifest and handlers, or its problems */
         post: operations["postApiBotsBy_idCheck"];
         delete?: never;
         options?: never;
@@ -640,6 +640,8 @@ export interface components {
         CheckResult: {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
+            /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler reads ordinary messages, whose text needs the app's Message Content intent */
+            handlers?: ("message" | "command" | "interaction" | "schedule")[];
             problems: components["schemas"]["Problem"][];
         };
         PreviewRequest: {

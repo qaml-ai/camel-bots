@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { bundleBot, runEvent, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { PRELUDE } from "../src/runtime/run.ts";
 import type { BotEvent, BotHost, BotVersion, ScheduleEvent, SqlRow } from "../src/types.ts";
 
@@ -84,6 +84,19 @@ test("a bundle with a manifest round-trips; imports reach only the bot's files",
   await assert.rejects(bundleBot({ "bot.ts": `export default { message() {`, }, "bot.ts", { pool }), /does not build/);
   await assert.rejects(bundleBot({ "bot.ts": `throw new Error("top level"); export default { message() {} };` }, "bot.ts", { pool }), /does not load:\nError: top level/);
   await assert.rejects(bundleBot({ "bot.ts": `export default {};` }, "bot.ts", { pool }), /no handlers/);
+});
+
+test("a bundle names its handlers: the runtime's own, in their order", { skip, timeout: 30_000 }, async () => {
+  const bundled = await bundleBot({ "bot.ts": `
+    const helper = () => 1;
+    export default { helper, async schedule() {}, label: "not a function", async message() {}, async interaction() {} };
+  ` }, "bot.ts", { pool });
+  assert.deepEqual(bundled.handlers, ["message", "interaction", "schedule"]);
+  // Loading the script again (as a rollback does) reads the same.
+  assert.deepEqual(await loadScript(bundled.script, { pool }), { manifest: {}, handlers: ["message", "interaction", "schedule"] });
+  assert.deepEqual((await bundleBot({ "bot.ts": `export default { async command() {} };` }, "bot.ts", { pool })).handlers, ["command"]);
+  // Functions the runtime never calls are not handlers.
+  await assert.rejects(bundleBot({ "bot.ts": `export default { helper() {}, messages() {} };` }, "bot.ts", { pool }), /no handlers/);
 });
 
 test("each handler kind runs for its event, and a missing handler is a no-op", { skip, timeout: 30_000 }, async () => {
