@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { after } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import pg from "pg";
-import { BotStore, MemoryObjectStore, migrateStorage, Ownership, type CompactionPolicy, type StorageLimits } from "../src/storage/index.ts";
+import { migrate } from "../src/db.ts";
+import { BotStore, MemoryObjectStore, Ownership, type CompactionPolicy, type StorageLimits } from "../src/storage/index.ts";
 
 /** CI's Postgres service; locally, camelRun's agent-runtime-pg container works. */
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://postgres:test@127.0.0.1:55432/postgres";
@@ -13,7 +14,7 @@ export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://po
 const cleanups: Array<() => Promise<void> | void> = [];
 after(async () => { for (const cleanup of cleanups.reverse()) await cleanup(); });
 
-/** A fresh schema with the storage tables, so test files running in parallel never share rows. */
+/** A fresh schema with every migration applied, so test files running in parallel never share rows. */
 export async function testDatabase() {
   const admin = new pg.Client({ connectionString: TEST_DATABASE_URL, connectionTimeoutMillis: 5_000 });
   try { await admin.connect(); }
@@ -24,7 +25,7 @@ export async function testDatabase() {
   url.searchParams.set("options", `-c search_path=${schema}`);
   const pools: pg.Pool[] = [];
   const pool = () => { const created = new pg.Pool({ connectionString: url.toString(), max: 4 }); pools.push(created); return created; };
-  await migrateStorage(pool());
+  await migrate(pool());
   cleanups.push(async () => {
     for (const created of pools) await created.end().catch(() => {});
     await admin.query(`drop schema ${schema} cascade`);
