@@ -77,13 +77,14 @@ export class Builder {
       name: "camel-bots builder",
       description: "Builds one camel-bots Discord bot with its owner",
       systemPrompt: BUILDER_INSTRUCTIONS,
+      // The bot's files are its own tools' (bot_files); a workspace of the runtime's would only confuse the model.
+      fileTools: false,
       ...(this.config.model ? { model: this.config.model } : {}),
       mcpServers: [{ name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct" }],
     }).then(definition => definition.id).catch(error => { this.definition = undefined; throw error; });
   }
 
-  // The same here and in the chat handler, so neither reconfigures the agent the other made. (The handler sets no
-  // fileTools, so the agent keeps the runtime's file tools beside the bot's: its instructions point it at the bot's.)
+  // The same here and in the chat handler, so neither reconfigures the agent the other made.
   private setup(bot: string, owner: string) {
     return this.definitionId().then(definition => ({ definition, subject: owner, context: { bot }, name: `builder for ${bot}` }));
   }

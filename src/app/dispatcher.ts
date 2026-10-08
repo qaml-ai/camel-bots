@@ -7,7 +7,7 @@ import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome } from ".
 import { DiscordBotHost, type BotDirectory, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
-import type { CamelRunAi } from "./ai.ts";
+import type { Ai } from "./ai.ts";
 import type { Outbound } from "./outbound.ts";
 import { RecordingDiscordHost, type PreviewAction } from "./preview.ts";
 import type { Schedules } from "./schedules.ts";
@@ -27,7 +27,7 @@ export interface DispatcherOptions {
   versions: Versions;
   schedules: Schedules;
   outbound: Outbound;
-  ai: CamelRunAi;
+  ai: Ai;
   discord: { rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; threads?: ThreadMap };
   internalSecret: string;
   pool?: CodeExecutor;
