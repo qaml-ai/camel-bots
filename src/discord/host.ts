@@ -104,7 +104,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!isSnowflake(channel)) throw new HostError("channel must be a Discord channel id");
     if (channel === this.#event.channel) return channel;
     if (await this.#directory.isBoundChannel(this.#bot, channel)) return channel;
-    const parent = await this.#threads?.parentOf(channel);
+    const parent = await this.#threads?.parentOf(channel, this.#rest);
     if (parent && (await this.#directory.isBoundChannel(this.#bot, parent))) return channel;
     throw new HostError("this bot can only use the channels it is added to");
   }

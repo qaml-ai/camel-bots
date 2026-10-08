@@ -5,8 +5,8 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { BotEvent } from "../types.ts";
 import {
-  CommandRegistrar, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, SendLimiter, ThreadMap, bindBot, botCommand, createInteractionHandler, gatewayHandler,
-  nodeListener, releaseBot, saveBotProfile, type BotDirectory,
+  CommandRegistrar, DiscordApps, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, SendLimiter, ThreadMap, bindBot, botCommand, createAppInteractionHandler,
+  createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type TokenVault,
 } from "../discord/index.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
@@ -61,6 +61,11 @@ export interface NodeConfig {
     /** The built web app (`npm run build:web`), served at /: dist/web by default. */
     staticDir?: string;
   };
+  /**
+   * Bring-your-own Discord apps (src/discord/apps.ts): bots under their owners' own Discord applications. Off without
+   * it; needs `web` (the apps' interactions endpoint is under its public URL).
+   */
+  apps?: { vault: TokenVault };
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
   schedulerTickMs?: number;
@@ -102,7 +107,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const directory = config.directory ?? new PgBotDirectory(db);
   const rest = new DiscordRest({ token: config.discord.token, ...(config.discord.apiBase ? { baseUrl: config.discord.apiBase } : {}) });
   const registrar = new CommandRegistrar({ rest, applicationId: config.discord.applicationId, directory });
-  const admin = { directory, registrar };
+  if (config.apps && !config.web) throw new Error("Bring-your-own Discord apps need the web API (its public URL)");
+  const apps = config.apps && config.web
+    ? new DiscordApps({ db, vault: config.apps.vault, publicUrl: config.web.publicUrl, sharedApplicationId: config.discord.applicationId, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) })
+    : undefined;
+  const admin = { directory, registrar, ...(apps ? { apps } : {}) };
   // Fed by this node's gateway shards; a channel it has not seen is looked up over REST.
   const threads = new ThreadMap({ rest });
   const versions = new Versions(db);
@@ -112,7 +121,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,
     outbound: new Outbound(config.outbound),
     ai: new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd: config.camelRun.dailyUsd ?? 1, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}) }),
-    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), threads },
+    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), threads, ...(apps ? { apps } : {}) },
   });
   const dispatch = (event: BotEvent) => dispatcher.dispatch(event).then(result => {
     if (!result.ran) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
@@ -133,6 +142,13 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   };
 
   const interactions = createInteractionHandler({ publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch });
+  const appInteractions = apps && createAppInteractionHandler({
+    directory, rest, dispatch,
+    app: async id => {
+      const app = await apps.find(id);
+      return app && { publicKey: app.publicKey, ready: app.status === "ready", bot: await directory.appBot(id) };
+    },
+  });
   let accepting = true;
   const internal = async (request: Request, path: string): Promise<Response> => {
     if (!sameSecret(request.headers.get(INTERNAL_SECRET_HEADER), config.internalSecret)) return new Response("forbidden", { status: 403 });
@@ -162,7 +178,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const auth = new Auth({ db, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     let builder: Builder | undefined;
     const bots = new Bots({
-      db, admin: { directory, registrar }, versions, dispatcher, release, rest, pool,
+      db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool,
       // A builder agent that could not be made now is made when its chat opens.
       onCreate: async (bot, owner) => { await builder?.ensureAgent(bot, owner).catch(error => console.error(JSON.stringify({ type: "builder_create_failed", bot, error: (error as Error).message }))); },
       onDelete: async bot => { await builder?.deleteAgent(bot); },
@@ -181,6 +197,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     if (answered) return answered;
     if (path === "/healthz") return new Response(accepting ? "ok" : "draining", { status: accepting ? 200 : 503 });
     if (path === "/interactions") return accepting ? interactions(request) : new Response("draining", { status: 503 });
+    if (appInteractions && path.startsWith("/interactions/")) return accepting ? appInteractions(request, path.slice("/interactions/".length)) : new Response("draining", { status: 503 });
     if (path.startsWith("/internal/") && request.method === "POST") {
       try { return await internal(request, path); }
       catch (error) { return json({ error: (error as Error).message }, 500); }

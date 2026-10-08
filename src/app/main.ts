@@ -3,6 +3,7 @@
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { S3Client } from "@aws-sdk/client-s3";
+import { vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { createNode } from "./node.ts";
 
@@ -35,6 +36,8 @@ async function ecsInternalUrl(port: number) {
 const dir = resolve(env.DATA_DIR ?? "data");
 const port = Number(env.PORT ?? 8080);
 const internalUrl = env.INTERNAL_URL || await ecsInternalUrl(port);
+// Bring-your-own Discord apps, when there is a vault for their tokens and the web API.
+const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
   database: required("DATABASE_URL"),
@@ -52,6 +55,7 @@ const node = await createNode({
   camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: Number(env.AI_DAILY_USD ?? 1), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}) },
   // The web app's API, when PUBLIC_URL is set.
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
+  ...(vault ? { apps: { vault } } : {}),
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url }));
 

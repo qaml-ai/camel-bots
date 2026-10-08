@@ -18,6 +18,11 @@ export interface BotProfile {
   description?: string;
   /** An optional message prefix (`m!roll`). */
   prefix?: string;
+  /**
+   * The bring-your-own Discord app it runs under (apps.ts), or absent for the shared camel app. Set with `setApp`;
+   * `upsertBot` leaves it as it is. Only shared bots share guilds' commands, names and prefixes, so only they collide.
+   */
+  app?: Snowflake;
 }
 
 export interface GuildBot {
@@ -27,14 +32,24 @@ export interface GuildBot {
 }
 
 export interface BotDirectory {
-  /** Add or change a bot's profile; a new name or prefix is checked against every guild it is in. */
+  /** Add or change a bot's profile (not its app); a shared bot's new name or prefix is checked against every guild it is in. */
   upsertBot(profile: BotProfile): Promise<void>;
+  /**
+   * Move a bot to a bring-your-own app (one app serves one bot) or back to the shared app (null), where its name and
+   * prefix are checked against every guild it is in. Throws `BindingConflict`.
+   */
+  setApp(bot: string, app: Snowflake | null): Promise<void>;
+  /** The bot a bring-your-own app serves. */
+  appBot(app: Snowflake): Promise<BotProfile | null>;
   /** Forget a bot and its bindings; returns the guilds it was in. */
   removeBot(bot: string): Promise<Snowflake[]>;
   /** The released version's manifest (null: no release). */
   setManifest(bot: string, manifest: BotManifest | null): Promise<void>;
   bot(id: string): Promise<BotProfile | null>;
+  /** The shared app's bots bound in a guild (bots under their own app are not among them). */
   guildBots(guild: Snowflake): Promise<GuildBot[]>;
+  /** A bot's channels in a guild (empty when it isn't bound there), whichever app it runs under. */
+  channels(bot: string, guild: Snowflake): Promise<Snowflake[]>;
   botGuilds(bot: string): Promise<Snowflake[]>;
   isBoundChannel(bot: string, channel: Snowflake): Promise<boolean>;
   /** The manifest of the bot's released version, or null when it has none. */
@@ -117,10 +132,33 @@ export class MemoryBotDirectory implements BotDirectory {
 
   async upsertBot(profile: BotProfile): Promise<void> {
     validateProfile(profile);
+    const { app: _, ...fields } = profile;
+    const app = this.#bots.get(profile.id)?.app;
+    if (!app) this.#checkGuilds({ ...fields });
+    this.#bots.set(profile.id, { ...fields, ...(app ? { app } : {}) });
+  }
+
+  #checkGuilds(profile: BotProfile): void {
     for (const bots of this.#bindings.values()) {
-      if (bots.has(profile.id)) checkCollision([...bots.keys()].map((id) => this.#bots.get(id)!), profile);
+      if (bots.has(profile.id)) checkCollision([...bots.keys()].map((id) => this.#bots.get(id)!).filter((b) => !b.app), profile);
     }
-    this.#bots.set(profile.id, { ...profile });
+  }
+
+  async setApp(bot: string, app: Snowflake | null): Promise<void> {
+    const profile = this.#bots.get(bot);
+    if (!profile) throw new BindingConflict(`unknown bot ${bot}`);
+    const { app: _, ...fields } = profile;
+    if (app && [...this.#bots.values()].some((b) => b.app === app && b.id !== bot)) throw new BindingConflict("that Discord app already serves another bot");
+    if (!app) this.#checkGuilds(fields);
+    this.#bots.set(bot, { ...fields, ...(app ? { app } : {}) });
+  }
+
+  async appBot(app: Snowflake) {
+    return [...this.#bots.values()].find((b) => b.app === app) ?? null;
+  }
+
+  async channels(bot: string, guild: Snowflake): Promise<Snowflake[]> {
+    return [...(this.#bindings.get(guild)?.get(bot) ?? [])];
   }
 
   async removeBot(bot: string): Promise<Snowflake[]> {
@@ -142,7 +180,7 @@ export class MemoryBotDirectory implements BotDirectory {
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
-    return [...(this.#bindings.get(guild) ?? [])].map(([id, channels]) => ({ bot: this.#bots.get(id)!, channels: [...channels] }));
+    return [...(this.#bindings.get(guild) ?? [])].filter(([id]) => !this.#bots.get(id)!.app).map(([id, channels]) => ({ bot: this.#bots.get(id)!, channels: [...channels] }));
   }
 
   async botGuilds(bot: string): Promise<Snowflake[]> {
@@ -162,7 +200,8 @@ export class MemoryBotDirectory implements BotDirectory {
     const profile = this.#bots.get(bot);
     if (!profile) throw new BindingConflict(`unknown bot ${bot}`);
     const bots = this.#bindings.get(guild) ?? new Map<string, Snowflake[]>();
-    checkCollision([...bots.keys()].map((id) => this.#bots.get(id)!), profile);
+    if (profile.app) validateProfile(profile);
+    else checkCollision([...bots.keys()].map((id) => this.#bots.get(id)!).filter((b) => !b.app), profile);
     bots.set(bot, validateChannels(channels));
     this.#bindings.set(guild, bots);
   }

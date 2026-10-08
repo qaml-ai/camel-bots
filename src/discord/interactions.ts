@@ -8,13 +8,16 @@
  * the modal instead, without running the bot; its submit is the bot's event. Routing gets a small time budget: when it
  * is done in time, unroutable interactions get a precise ephemeral answer; when it isn't, the ack goes out anyway (a
  * public deferral) and routing finishes behind it.
+ *
+ * Bring-your-own apps (apps.ts) have an endpoint each, `/interactions/<application id>`, verified with their own public
+ * key; their commands are top-level and everything that comes there is their one bot's (`routeApp`).
  */
 
 import type { KeyObject } from "node:crypto";
 import type { CommandEvent, InteractionEvent, Snowflake } from "../types.ts";
-import { InteractionType, MessageFlags, ResponseType, displayName, snowflakeTime, type RawComponent, type RawInteraction } from "./api.ts";
-import { modalResponse, parseModalCustomId, readSubcommand } from "./commands.ts";
-import type { BotDirectory } from "./directory.ts";
+import { InteractionType, MessageFlags, ResponseType, displayName, isSnowflake, snowflakeTime, type RawComponent, type RawInteraction } from "./api.ts";
+import { modalResponse, parseModalCustomId, readSubcommand, readTopLevel } from "./commands.ts";
+import type { BotDirectory, BotProfile } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
 import { parseCustomId } from "./validate.ts";
 import { interactionPublicKey, verifyInteraction } from "./verify.ts";
@@ -56,6 +59,46 @@ function deferral(interaction: RawInteraction, ephemeral = false): Response {
 
 export function createInteractionHandler(options: InteractionsOptions): (request: Request) => Promise<Response> {
   const key: KeyObject = interactionPublicKey(options.publicKey);
+  const respond = responder(options);
+  return (request) => respond(request, { key, applicationId: options.applicationId, route: (interaction) => route(options.directory, interaction) });
+}
+
+export interface AppInteractionsOptions extends Omit<InteractionsOptions, "publicKey" | "applicationId"> {
+  /** A bring-your-own app's public key, status and bot by its application id (null: none such). */
+  app: (applicationId: Snowflake) => Promise<{ publicKey: string; ready: boolean; bot: BotProfile | null } | null>;
+}
+
+export const APP_NOT_READY = "This bot's Discord app needs its owner's attention. Try again later.";
+
+/**
+ * The interactions endpoint of bring-your-own apps, `/interactions/<application id>`: each verified with its own app's
+ * public key and routed to the one bot it serves. PINGs are answered whatever the app's status (Discord sends one when
+ * the endpoint is set).
+ */
+export function createAppInteractionHandler(options: AppInteractionsOptions): (request: Request, applicationId: string) => Promise<Response> {
+  const respond = responder(options);
+  return async (request, applicationId) => {
+    const app = isSnowflake(applicationId) ? await options.app(applicationId) : null;
+    if (!app) return new Response("unknown application", { status: 404 });
+    let key: KeyObject;
+    try {
+      key = interactionPublicKey(app.publicKey);
+    } catch {
+      return new Response("unknown application", { status: 404 });
+    }
+    return respond(request, {
+      key,
+      applicationId,
+      route: async (interaction) => {
+        if (!app.ready || !app.bot) return { ok: false, message: APP_NOT_READY };
+        return routeApp(options.directory, app.bot, interaction);
+      },
+    });
+  };
+}
+
+/** Verify, answer PING, route within the time budget, and ack: shared by the shared app's endpoint and the apps'. */
+function responder(options: Omit<InteractionsOptions, "publicKey" | "applicationId">) {
   const budget = options.routeBudgetMs ?? 1500;
   const maxBody = options.maxBodyBytes ?? 1 << 20;
   const onError = options.onError ?? ((error) => console.error("discord interaction:", error));
@@ -67,14 +110,14 @@ export function createInteractionHandler(options: InteractionsOptions): (request
   };
 
   /** When routing finished after the (public) ack: run the bot, or tell the user through the interaction webhook. */
-  const late = (interaction: RawInteraction, routed: Routed) => {
+  const late = (applicationId: Snowflake, interaction: RawInteraction, routed: Routed) => {
     if (routed.ok && "event" in routed) {
       routed.event.interaction.ephemeral = false;
       return dispatch(routed.event);
     }
     // A modal can only be the first response, which has gone out.
     const message = routed.ok ? TOO_SLOW : routed.message;
-    const hook = `/webhooks/${options.applicationId}/${interaction.token}`;
+    const hook = `/webhooks/${applicationId}/${interaction.token}`;
     const send =
       interaction.type === InteractionType.MESSAGE_COMPONENT || interaction.message
         ? options.rest.post(hook, { auth: false, body: { content: message, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } } })
@@ -82,13 +125,13 @@ export function createInteractionHandler(options: InteractionsOptions): (request
     send.catch(onError);
   };
 
-  return async (request: Request): Promise<Response> => {
+  return async (request: Request, target: { key: KeyObject; applicationId: Snowflake; route: (interaction: RawInteraction) => Promise<Routed> }): Promise<Response> => {
     if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
     const length = Number(request.headers.get("content-length") ?? 0);
     if (length > maxBody) return new Response("too large", { status: 413 });
     const body = await request.text();
     if (Buffer.byteLength(body) > maxBody) return new Response("too large", { status: 413 });
-    if (!verifyInteraction(key, request.headers.get("x-signature-ed25519"), request.headers.get("x-signature-timestamp"), body)) {
+    if (!verifyInteraction(target.key, request.headers.get("x-signature-ed25519"), request.headers.get("x-signature-timestamp"), body)) {
       return new Response("invalid request signature", { status: 401 });
     }
     let interaction: RawInteraction;
@@ -103,7 +146,7 @@ export function createInteractionHandler(options: InteractionsOptions): (request
       return new Response("unsupported interaction type", { status: 400 });
     }
 
-    const routing = route(options.directory, interaction).catch((error): Routed => {
+    const routing = target.route(interaction).catch((error): Routed => {
       onError(error);
       return { ok: false, message: "Something went wrong. Try again in a moment." };
     });
@@ -111,7 +154,7 @@ export function createInteractionHandler(options: InteractionsOptions): (request
     const outcome = await Promise.race([routing, new Promise<null>((resolve) => (timer = setTimeout(resolve, budget, null)))]);
     clearTimeout(timer);
     if (outcome === null) {
-      void routing.then((routed) => late(interaction, routed));
+      void routing.then((routed) => late(target.applicationId, interaction, routed));
       return deferral(interaction);
     }
     if (!outcome.ok) return ephemeral(outcome.message);
@@ -121,19 +164,65 @@ export function createInteractionHandler(options: InteractionsOptions): (request
   };
 }
 
-/** Which bot an interaction is for, as the event its handler gets. */
-export async function route(directory: BotDirectory, interaction: RawInteraction): Promise<Routed> {
+/** What every event of an interaction carries; null when it has no user or channel. */
+function eventBase(interaction: RawInteraction) {
   const rawUser = interaction.member?.user ?? interaction.user;
   const channel = interaction.channel_id ?? interaction.channel?.id;
-  if (!rawUser || !channel) return { ok: false, message: NOT_AVAILABLE };
-  const guild = interaction.guild_id ?? null;
-  const base = {
-    guild,
+  if (!rawUser || !channel) return null;
+  return {
+    guild: interaction.guild_id ?? null,
     channel,
     user: { id: rawUser.id, name: displayName(rawUser, interaction.member) },
     at: snowflakeTime(interaction.id),
     interaction: { id: interaction.id, token: interaction.token },
   };
+}
+
+/**
+ * Which part of a bring-your-own app's bot an interaction is for. Its commands are top-level (`/roll`), and every
+ * component and modal of the app must be its bot's: nothing else can have made them.
+ */
+export async function routeApp(directory: BotDirectory, bot: BotProfile, interaction: RawInteraction): Promise<Routed> {
+  const base = eventBase(interaction);
+  if (!base) return { ok: false, message: NOT_AVAILABLE };
+  if (interaction.type === InteractionType.APPLICATION_COMMAND) {
+    const read = readTopLevel(interaction.data?.name, interaction.data?.options);
+    const command = read && (await directory.manifest(bot.id))?.commands?.find((c) => c.name === read.name);
+    if (!read || !command) return { ok: false, message: NOT_AVAILABLE };
+    if (command.modal) return { ok: true, modal: modalResponse(bot.id, command.name, command.modal) };
+    return { ok: true, event: { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command.ephemeral === true }, name: read.name, options: read.options } };
+  }
+  const modal = interaction.type === InteractionType.MODAL_SUBMIT ? parseModalCustomId(interaction.data?.custom_id ?? "") : null;
+  if (modal) {
+    if (modal.bot !== bot.id) return { ok: false, message: NOT_OURS };
+    const command = (await directory.manifest(bot.id))?.commands?.find((c) => c.name === modal.command);
+    return {
+      ok: true,
+      event: { kind: "interaction", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: modal.command, fields: modalFields(bot.id, interaction.data?.components ?? []) },
+    };
+  }
+  const parsed = parseCustomId(interaction.data?.custom_id ?? "");
+  if (!parsed || parsed.bot !== bot.id) return { ok: false, message: NOT_OURS };
+  return {
+    ok: true,
+    event: {
+      kind: "interaction",
+      bot: bot.id,
+      ...base,
+      customId: parsed.id,
+      ...(interaction.data?.values ? { values: interaction.data.values.map(String) } : {}),
+      ...(interaction.type === InteractionType.MODAL_SUBMIT ? { fields: modalFields(bot.id, interaction.data?.components ?? []) } : {}),
+      ...(interaction.message ? { message: { id: interaction.message.id } } : {}),
+    },
+  };
+}
+
+/** Which bot of the shared app an interaction is for, as the event its handler gets. */
+export async function route(directory: BotDirectory, interaction: RawInteraction): Promise<Routed> {
+  const base = eventBase(interaction);
+  if (!base) return { ok: false, message: NOT_AVAILABLE };
+  const rawUser = (interaction.member?.user ?? interaction.user)!;
+  const { guild, channel } = base;
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
     // Bot commands are guild commands, so they never come from DMs.

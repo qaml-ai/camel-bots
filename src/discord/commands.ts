@@ -203,6 +203,56 @@ export function botCommand(profile: BotProfile, manifest: BotManifest): CommandD
   return def;
 }
 
+/**
+ * A bring-your-own app's commands: the manifest's commands, top-level (`/roll sides:20`, not `/mochi roll`), as global
+ * commands used in servers only, like the shared app's guild commands. Throws `ManifestError`.
+ */
+export function appCommands(profile: BotProfile, manifest: BotManifest): AppCommandDef[] {
+  // The same checks as the shared app's single command, so a bot that moves between them fits both.
+  botCommand(profile, manifest);
+  return (manifest.commands ?? []).map((c) => ({
+    type: 1,
+    name: c.name,
+    description: c.description,
+    options: [...(c.options ?? [])].sort((a, b) => Number(!!b.required) - Number(!!a.required)).map(optionDef),
+    contexts: [0],
+    integration_types: [0],
+  }));
+}
+
+export interface AppCommandDef extends CommandDef {
+  /** Where it can be used: 0, servers. */
+  contexts: number[];
+  /** How it is installed: 0, to a server. */
+  integration_types: number[];
+}
+
+/**
+ * Make a bring-your-own app's global commands match its bot's released manifest (null: none). Nothing is sent when they
+ * already match; otherwise one bulk overwrite, which keeps the ids of commands that stay.
+ */
+export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflake, profile: BotProfile, manifest: BotManifest | null): Promise<{ changed: boolean }> {
+  const desired = manifest ? appCommands(profile, manifest) : [];
+  const path = `/applications/${applicationId}/commands`;
+  const existing = (await rest.get<RawApplicationCommand[]>(path)) ?? [];
+  const key = (defs: Array<{ name: string; description: string; options?: RawCommandOptionDef[]; type?: number; contexts?: number[] | null }>) =>
+    JSON.stringify(defs.map((d) => [d.type ?? 1, JSON.stringify(d.contexts ?? null), canonical(d)]).sort());
+  if (key(existing) === key(desired)) return { changed: false };
+  await rest.put(path, { body: desired });
+  return { changed: true };
+}
+
+/** A bring-your-own app's command and its options from an interaction's data, in the shape `CommandEvent` carries. */
+export function readTopLevel(name: string | undefined, options: Array<{ name: string; type: number; value?: unknown }> | undefined): { name: string; options: Record<string, string | number | boolean> } | null {
+  if (!name) return null;
+  const values: Record<string, string | number | boolean> = {};
+  for (const o of options ?? []) {
+    if (o.type === OptionType.SUB_COMMAND || o.type === OptionType.SUB_COMMAND_GROUP) return null;
+    if (typeof o.value === "string" || typeof o.value === "number" || typeof o.value === "boolean") values[o.name] = o.value;
+  }
+  return { name, options: values };
+}
+
 /** The fields that matter for a diff, in a stable shape, so Discord's defaults and extra fields don't look like changes. */
 function canonical(def: { name: string; description: string; options?: RawCommandOptionDef[] }): string {
   const options = (os: RawCommandOptionDef[] | undefined): unknown =>

@@ -19,6 +19,17 @@ const ids = () => {
   return { a: `a${k}`, b: `b${k}`, name: (s: string) => `${s}${k}`, guild: `1000000000000${k.padStart(5, "0")}`, other: `1100000000000${k.padStart(5, "0")}` };
 };
 
+let apps = 0;
+/** A bring-your-own app's id: a real row for Postgres (bots reference it), any id for the in-memory directory. */
+async function makeApp(label: string): Promise<string> {
+  const id = `7100000000000${String(++apps).padStart(5, "0")}`;
+  if (label === "postgres") {
+    await pg!.db.query("insert into users (id, name) values ('300000000000000001', 'Ana') on conflict do nothing");
+    await pg!.db.query("insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status) values ($1, '300000000000000001', $1, 'app', 'k', 't', 'ready')", [id]);
+  }
+  return id;
+}
+
 const implementations: Array<[string, () => BotDirectory, string | false]> = [
   ["memory", () => new MemoryBotDirectory(), false],
   ["postgres", () => new PgBotDirectory(pg!.db), skip],
@@ -98,6 +109,37 @@ for (const [label, make, skipped] of implementations) {
     assert.equal(await d.bot(a), null);
     assert.deepEqual(await d.guildBots(guild), []);
     assert.equal(await d.isBoundChannel(a, C1), false);
+  });
+
+  test(`${label}: a bot under its own app leaves the shared app's guild lists and never collides there`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, b, name, guild } = ids();
+    const app = await makeApp(label);
+    const second = await makeApp(label);
+    await d.upsertBot({ id: a, name: name("mochi"), prefix: "m!" });
+    await d.upsertBot({ id: b, name: name("rex") });
+    await d.bind(a, guild, [C1]);
+    await d.setApp(a, app);
+    assert.equal((await d.bot(a))!.app, app);
+    assert.equal((await d.appBot(app))!.id, a);
+    assert.equal(await d.appBot(second), null);
+    assert.deepEqual(await d.guildBots(guild), [], "the shared app's routing and commands don't see it");
+    assert.deepEqual(await d.channels(a, guild), [C1]);
+    assert.equal(await d.isBoundChannel(a, C1), true);
+    // A shared bot may take its name and prefix in that guild.
+    await d.upsertBot({ id: b, name: name("mochi"), prefix: "m!x" });
+    await d.bind(b, guild, [C2]);
+    // A profile change keeps the app; one app serves one bot.
+    await d.upsertBot({ id: a, name: name("mochi"), description: "The cat" });
+    assert.equal((await d.bot(a))!.app, app);
+    await assert.rejects(d.setApp(b, app), /already serves another bot/);
+    // Back to the shared app: refused while its name collides there, then fine.
+    await assert.rejects(d.setApp(a, null), /already called/);
+    assert.equal((await d.bot(a))!.app, app, "a refused move changes nothing");
+    await d.upsertBot({ id: b, name: name("rex") });
+    await d.setApp(a, null);
+    assert.equal((await d.bot(a))!.app, undefined);
+    assert.deepEqual((await d.guildBots(guild)).map((g) => g.bot.id).sort(), [a, b].sort());
   });
 
   test(`${label}: the sent-message record, DM affinity and installs`, { skip: skipped }, async () => {

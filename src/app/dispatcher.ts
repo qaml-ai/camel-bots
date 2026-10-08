@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome } from "../types.ts";
-import { DiscordBotHost, type BotDirectory, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, type BotDirectory, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import type { Ai } from "./ai.ts";
@@ -28,7 +28,8 @@ export interface DispatcherOptions {
   schedules: Schedules;
   outbound: Outbound;
   ai: Ai;
-  discord: { rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; threads?: ThreadMap };
+  /** `apps`: bring-your-own apps, whose bots act with their own app's token and webhooks. */
+  discord: { rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; threads?: ThreadMap; apps?: DiscordApps };
   internalSecret: string;
   pool?: CodeExecutor;
 }
@@ -142,12 +143,20 @@ export class Dispatcher {
   /** An event that never ran: say so in the log, and to the user when it is an interaction waiting on "thinking…". */
   private async failed(event: BotEvent, reason: string): Promise<Dispatched> {
     console.error(JSON.stringify({ type: "event_not_run", bot: event.bot, kind: event.kind, reason }));
-    await this.discordHost(event).finalize({ ok: false }).catch(() => {});
+    // Interaction webhooks need no token, only the app the interaction came to.
+    const app = await this.options.discord.directory.bot(event.bot).then(profile => profile?.app, () => undefined);
+    await new DiscordBotHost({ ...this.options.discord, ...(app ? { applicationId: app } : {}), event }).finalize({ ok: false }).catch(() => {});
     return { ran: false, reason };
   }
 
-  private discordHost(event: BotEvent) {
-    return new DiscordBotHost({ ...this.options.discord, event });
+  /** The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't be used). */
+  private async discordHost(event: BotEvent) {
+    const { directory, apps } = this.options.discord;
+    const app = (await directory.bot(event.bot))?.app;
+    if (!app) return new DiscordBotHost({ ...this.options.discord, event });
+    if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
+    const client = await apps.client(app);
+    return new DiscordBotHost({ ...this.options.discord, rest: client.rest, applicationId: app, event });
   }
 
   private async runHere(event: BotEvent): Promise<Dispatched> {
@@ -156,7 +165,7 @@ export class Dispatcher {
     // Read again here: a release may have landed since routing, and the owner runs what is current.
     const version = await versions.released(event.bot);
     if (!version) return { ran: false, reason: "the bot has no released version" };
-    const discord = this.discordHost(event);
+    const discord = await this.discordHost(event);
     const host: BotHost = {
       discord,
       sql: database.sql,

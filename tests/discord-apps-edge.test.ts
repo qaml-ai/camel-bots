@@ -1,0 +1,169 @@
+// The Discord edge for bring-your-own apps: their bots' top-level global commands, moving a bot between the shared app
+// and its own, and the per-app interactions endpoint (verified with each app's key, routed to its one bot).
+import { test, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import type { CommandEvent, InteractionEvent } from "../src/types.ts";
+import {
+  APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, MemoryBotDirectory, NOT_AVAILABLE, NOT_OURS, PgBotDirectory,
+  appCommands, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
+} from "../src/discord/index.ts";
+import { FakeApps, FakeRest, ed25519, signRequest, snowflake } from "./discord/fakes.ts";
+import { testDatabase } from "./discord/pg.ts";
+
+const SHARED = "500000000000000001";
+const ANA = "300000000000000001";
+const GUILD = "100000000000000001";
+const CHANNEL = "200000000000000001";
+const USER = { id: ANA, username: "ana", global_name: "Ana" };
+
+const pg = await testDatabase();
+const skip = pg ? false : "TEST_DATABASE_URL is not set";
+const rest = await new FakeRest().start();
+const fakes = new FakeApps();
+/** The shared app's guild commands, by guild. */
+const shared = new Map<string, any[]>();
+rest.handler = async req => {
+  const guild = /^\/applications\/\d+\/guilds\/(\d+)\/commands(?:\/(\d+))?$/.exec(req.path);
+  if (guild && req.headers.authorization === "Bot shared-token") {
+    const list = shared.get(guild[1]) ?? [];
+    shared.set(guild[1], list);
+    if (req.method === "GET") return { body: list };
+    if (req.method === "POST") { const command = { ...req.body, id: rest.nextId() }; list.push(command); return { body: command }; }
+    if (req.method === "DELETE") { list.splice(list.findIndex(c => c.id === guild[2]), 1); return { status: 204 }; }
+    if (req.method === "PATCH") { Object.assign(list.find(c => c.id === guild[2]), req.body); return { body: {} }; }
+  }
+  return fakes.handle(req);
+};
+after(async () => { await rest.stop(); await pg?.close(); });
+beforeEach(async () => {
+  rest.requests.length = 0;
+  shared.clear();
+  if (!pg) return;
+  await pg.db.query("delete from discord_bots");
+  await pg.db.query("delete from discord_apps");
+  await pg.db.query("insert into users (id, name) values ($1, 'Ana') on conflict do nothing", [ANA]);
+});
+
+const manifest = {
+  commands: [
+    { name: "roll", description: "Roll a die", options: [{ name: "note", description: "A note", type: "string" as const }, { name: "sides", description: "Sides", type: "integer" as const, required: true }] },
+    { name: "feedback", description: "Tell us", modal: { title: "Feedback", fields: [{ id: "text", label: "What's up?" }] } },
+  ],
+};
+
+test("a bring-your-own app's commands are the manifest's, top-level, for servers only", () => {
+  const defs = appCommands({ id: "mochi", name: "mochi" }, manifest);
+  assert.deepEqual(defs.map(def => [def.name, def.contexts, def.integration_types, def.options.map(option => option.name)]), [
+    ["roll", [0], [0], ["sides", "note"]],
+    ["feedback", [0], [0], []],
+  ]);
+  assert.throws(() => appCommands({ id: "mochi", name: "mochi" }, { commands: [{ name: "Bad Name", description: "x" }] }), /lowercase/);
+});
+
+test("syncing an app's commands overwrites them only when they differ", async () => {
+  const app = fakes.add();
+  const appRest = new DiscordRest({ token: app.token, baseUrl: rest.url });
+  const profile: BotProfile = { id: "mochi", name: "mochi", app: app.id };
+  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: true });
+  assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback"]);
+  const ids = app.commands.map(c => c.id);
+  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: false });
+  assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 1);
+  await syncAppCommands(appRest, app.id, profile, { commands: [manifest.commands[0]!, { name: "hello", description: "Hi" }] });
+  assert.deepEqual(app.commands.map(c => c.name), ["roll", "hello"]);
+  assert.equal(app.commands[0].id, ids[0], "a command that stays keeps its id");
+  await syncAppCommands(appRest, app.id, profile, null);
+  assert.deepEqual(app.commands, []);
+});
+
+test("moving a bot to its own app and back moves its commands, and releases go where it is", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const sharedRest = new DiscordRest({ token: "shared-token", baseUrl: rest.url });
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: SHARED, apiBase: rest.url });
+  const admin = { directory, registrar: new CommandRegistrar({ rest: sharedRest, applicationId: SHARED, directory }), apps };
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+
+  await directory.upsertBot({ id: "mochi", name: "mochi", description: "A cat" });
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  await releaseBot(admin, "mochi", manifest);
+  assert.deepEqual(shared.get(GUILD)!.map(c => [c.name, c.options.map((o: any) => o.name)]), [["mochi", ["roll", "feedback"]]]);
+
+  await moveBot(admin, "mochi", app.id);
+  assert.deepEqual(shared.get(GUILD), [], "its command left the shared app's guild");
+  assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback"]);
+  assert.equal((await directory.bot("mochi"))!.app, app.id);
+
+  await releaseBot(admin, "mochi", { commands: [{ name: "hello", description: "Hi" }] });
+  assert.deepEqual(app.commands.map(c => c.name), ["hello"]);
+  assert.deepEqual(shared.get(GUILD), []);
+
+  // Another bot can't take the same app.
+  await directory.upsertBot({ id: "rex", name: "rex" });
+  await assert.rejects(moveBot(admin, "rex", app.id), /already serves another bot/);
+
+  await moveBot(admin, "mochi", null);
+  assert.deepEqual(app.commands, [], "its commands left its app");
+  assert.deepEqual(shared.get(GUILD)!.map(c => c.name), ["mochi"]);
+
+  // A bot deleted under its own app takes its commands with it; the app stays, serving nothing.
+  await moveBot(admin, "mochi", app.id);
+  await removeBot(admin, "mochi");
+  assert.deepEqual(app.commands, []);
+  assert.equal((await apps.find(app.id))!.bot, null);
+
+  // An app whose token stopped working can't take a bot.
+  await directory.upsertBot({ id: "kit", name: "kit" });
+  await pg!.db.query("update discord_apps set status = 'needs_token'");
+  await assert.rejects(moveBot(admin, "kit", app.id), /needs a new bot token/);
+  assert.equal((await directory.bot("kit"))!.app, undefined);
+});
+
+test("an app's interactions are verified with its own key and go to its one bot", async () => {
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setManifest("mochi", { commands: [...manifest.commands, { name: "secret", description: "Shh", ephemeral: true }] });
+  const app = { id: "700000000000000101", keys: ed25519() };
+  await directory.setApp("mochi", app.id);
+  let ready = true;
+  const dispatched: Array<CommandEvent | InteractionEvent> = [];
+  const handle = createAppInteractionHandler({
+    directory, rest: new DiscordRest({ token: "shared-token", baseUrl: rest.url }), dispatch: event => { dispatched.push(event); }, onError: () => {},
+    app: async id => id === app.id ? { publicKey: app.keys.publicKeyHex, ready, bot: await directory.appBot(id) } : null,
+  });
+  const post = async (interaction: object, keys = app.keys, id = app.id) => {
+    const body = JSON.stringify(interaction);
+    const response = await handle(new Request(`http://node/interactions/${id}`, { method: "POST", body, headers: { "content-type": "application/json", ...signRequest(keys.privateKey, body) } }), id);
+    return { status: response.status, body: response.headers.get("content-type")?.includes("json") ? await response.json() : await response.text() };
+  };
+  const base = () => ({ id: snowflake(), application_id: app.id, token: `tok-${snowflake()}`, guild_id: GUILD, channel_id: CHANNEL, member: { user: USER } });
+
+  assert.deepEqual(await post({ ...base(), type: 1 }), { status: 200, body: { type: 1 } });
+  assert.equal((await post({ ...base(), type: 1 }, ed25519())).status, 401, "another key's signature");
+  assert.equal((await post({ ...base(), type: 1 }, app.keys, "700000000000000999")).status, 404, "an app we don't know");
+
+  // A top-level command, with its options.
+  const roll = { ...base(), type: 2, data: { id: "1", name: "roll", type: 1, options: [{ name: "sides", type: 4, value: 20 }] } };
+  assert.deepEqual(await post(roll), { status: 200, body: { type: 5 } });
+  assert.deepEqual(dispatched.map(e => [e.kind, e.bot, (e as CommandEvent).name, (e as CommandEvent).options]), [["command", "mochi", "roll", { sides: 20 }]]);
+  assert.deepEqual((await post({ ...base(), type: 2, data: { id: "1", name: "secret", type: 1 } })).body, { type: 5, data: { flags: 64 } });
+  assert.equal((await post({ ...base(), type: 2, data: { id: "1", name: "gone", type: 1 } })).body.data.content, NOT_AVAILABLE);
+  // Its modal command opens the form; the form's submit is the bot's.
+  const opened = await post({ ...base(), type: 2, data: { id: "1", name: "feedback", type: 1 } });
+  assert.equal(opened.body.type, 9);
+  assert.equal(opened.body.data.custom_id, "m:mochi:feedback");
+  await post({ ...base(), type: 5, data: { custom_id: "m:mochi:feedback", components: [{ type: 18, component: { type: 4, custom_id: "text", value: "Great" } }] } });
+  assert.deepEqual((dispatched.at(-1) as InteractionEvent).fields, { text: "Great" });
+  // Its buttons; another bot's custom ids never route through this app.
+  await post({ ...base(), type: 3, message: { id: snowflake() }, data: { custom_id: "b:mochi:add-one", component_type: 2 } });
+  assert.equal((dispatched.at(-1) as InteractionEvent).customId, "add-one");
+  assert.equal((await post({ ...base(), type: 3, message: { id: snowflake() }, data: { custom_id: "b:rex:add-one", component_type: 2 } })).body.data.content, NOT_OURS);
+  assert.equal(dispatched.length, 4);
+
+  // An app that needs its owner still answers PING, and tells users plainly.
+  ready = false;
+  assert.deepEqual((await post({ ...base(), type: 1 })).body, { type: 1 });
+  assert.equal((await post(roll)).body.data.content, APP_NOT_READY);
+  assert.equal(dispatched.length, 4);
+});

@@ -132,6 +132,15 @@ Each bot has one SQLite file, written by one node at a time:
   4. Add to Discord, with one redirect, returning to "Live in #channel" and an "Open in Discord" link;
   5. bot home: status, activity and logs, versions with rollback, the chat, settings, code (read-only by default).
 
+**Bring your own Discord app** (src/discord/apps.ts): a bot can run under its owner's own Discord application, with
+its own name, avatar, description, presence and top-level slash commands. The owner makes the application in the
+developer portal and pastes its bot token; we check it (`/users/@me`, `/applications/@me`: the signed-in user must own
+the application or be an admin or developer on its team), seal it (KMS, `discord_apps`), and point its Interactions
+Endpoint URL at `/interactions/<application id>`. One app serves one bot (at most 5 apps per owner). Its commands are
+the manifest's commands as the app's global commands (`/roll`, not `/mochi roll`); its bot's Discord actions use the
+app's token, with that token's own rate limits; a 401 marks the app `needs_token`. A bot moves between the shared app
+and its own app (its commands move with it); under its own app it never collides with the shared app's bots.
+
 Gateway shards are assigned to nodes statically for now (`DISCORD_SHARDS`). In milestone 4 they become leased like bots:
 the same ownership table with actor `shard:<n>`, so a dead node's shards move to a live one.
 

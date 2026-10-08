@@ -14,13 +14,17 @@ interface BotRow {
   name: string;
   description: string | null;
   prefix: string | null;
+  app: string | null;
 }
 
 const LOCK_BOT = 0x6273; // "bs"
 const LOCK_GUILD = 0x6267; // "bg"
 
 function profile(row: BotRow): BotProfile {
-  return { id: row.bot, name: row.name, ...(row.description !== null ? { description: row.description } : {}), ...(row.prefix !== null ? { prefix: row.prefix } : {}) };
+  return {
+    id: row.bot, name: row.name, ...(row.description !== null ? { description: row.description } : {}), ...(row.prefix !== null ? { prefix: row.prefix } : {}),
+    ...(row.app ? { app: row.app } : {}),
+  };
 }
 
 async function lockBot(sql: Sql, bot: string) {
@@ -31,9 +35,19 @@ async function lockGuilds(sql: Sql, guilds: Snowflake[]) {
   for (const guild of [...new Set(guilds)].sort()) await sql.query("select pg_advisory_xact_lock($1, hashtext($2))", [LOCK_GUILD, guild]);
 }
 
+const BOT_COLUMNS = "b.bot, b.name, b.description, b.prefix, b.app";
+
+/** The shared app's bots in a guild: the ones a shared bot's name and prefix must not collide with. */
 async function guildProfiles(sql: Sql | Db, guild: Snowflake): Promise<BotProfile[]> {
-  const { rows } = await sql.query<BotRow>("select b.bot, b.name, b.description, b.prefix from discord_bindings g join discord_bots b using (bot) where g.guild = $1", [guild]);
+  const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bindings g join discord_bots b using (bot) where g.guild = $1 and b.app is null`, [guild]);
   return rows.map(profile);
+}
+
+/** Check a shared bot against every guild it is bound to (with its bot lock held). */
+async function checkGuilds(sql: Sql, p: BotProfile): Promise<void> {
+  const guilds = (await sql.query<{ guild: string }>("select guild from discord_bindings where bot = $1", [p.id])).rows.map((r) => r.guild);
+  await lockGuilds(sql, guilds);
+  for (const guild of guilds) checkCollision(await guildProfiles(sql, guild), p);
 }
 
 export class PgBotDirectory implements BotDirectory {
@@ -47,15 +61,40 @@ export class PgBotDirectory implements BotDirectory {
     validateProfile(p);
     await transaction(this.#db, async (sql) => {
       await lockBot(sql, p.id);
-      const guilds = (await sql.query<{ guild: string }>("select guild from discord_bindings where bot = $1", [p.id])).rows.map((r) => r.guild);
-      await lockGuilds(sql, guilds);
-      for (const guild of guilds) checkCollision(await guildProfiles(sql, guild), p);
+      const app = (await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [p.id])).rows[0]?.app;
+      if (!app) await checkGuilds(sql, p);
       await sql.query(
         `insert into discord_bots (bot, name, description, prefix) values ($1, $2, $3, $4)
          on conflict (bot) do update set name = excluded.name, description = excluded.description, prefix = excluded.prefix, updated_at = now()`,
         [p.id, p.name, p.description ?? null, p.prefix ?? null],
       );
     });
+  }
+
+  async setApp(bot: string, app: Snowflake | null): Promise<void> {
+    await transaction(this.#db, async (sql) => {
+      await lockBot(sql, bot);
+      const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
+      if (!rows[0]) throw new BindingConflict(`unknown bot ${bot}`);
+      if (!app) await checkGuilds(sql, { ...profile(rows[0]), app: undefined });
+      try {
+        await sql.query("update discord_bots set app = $2, updated_at = now() where bot = $1", [bot, app]);
+      } catch (error) {
+        if ((error as { code?: string }).code === "23505") throw new BindingConflict("that Discord app already serves another bot");
+        if ((error as { code?: string }).code === "23503") throw new BindingConflict("no such Discord app");
+        throw error;
+      }
+    });
+  }
+
+  async appBot(app: Snowflake): Promise<BotProfile | null> {
+    const { rows } = await this.#db.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.app = $1`, [app]);
+    return rows[0] ? profile(rows[0]) : null;
+  }
+
+  async channels(bot: string, guild: Snowflake): Promise<Snowflake[]> {
+    const { rows } = await this.#db.query<{ channels: string[] }>("select channels from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
+    return rows[0]?.channels ?? [];
   }
 
   async removeBot(bot: string): Promise<Snowflake[]> {
@@ -73,13 +112,13 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async bot(id: string): Promise<BotProfile | null> {
-    const { rows } = await this.#db.query<BotRow>("select bot, name, description, prefix from discord_bots where bot = $1", [id]);
+    const { rows } = await this.#db.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [id]);
     return rows[0] ? profile(rows[0]) : null;
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
     const { rows } = await this.#db.query<BotRow & { channels: string[] }>(
-      "select b.bot, b.name, b.description, b.prefix, g.channels from discord_bindings g join discord_bots b using (bot) where g.guild = $1 order by b.bot",
+      `select ${BOT_COLUMNS}, g.channels from discord_bindings g join discord_bots b using (bot) where g.guild = $1 and b.app is null order by b.bot`,
       [guild],
     );
     return rows.map((row) => ({ bot: profile(row), channels: row.channels }));
@@ -105,9 +144,10 @@ export class PgBotDirectory implements BotDirectory {
     await transaction(this.#db, async (sql) => {
       await lockBot(sql, bot);
       await lockGuilds(sql, [guild]);
-      const { rows } = await sql.query<BotRow>("select bot, name, description, prefix from discord_bots where bot = $1", [bot]);
+      const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
       if (!rows[0]) throw new BindingConflict(`unknown bot ${bot}`);
-      checkCollision(await guildProfiles(sql, guild), profile(rows[0]));
+      if (rows[0].app) validateProfile(profile(rows[0]));
+      else checkCollision(await guildProfiles(sql, guild), profile(rows[0]));
       await sql.query(
         "insert into discord_bindings (guild, bot, channels) values ($1, $2, $3) on conflict (guild, bot) do update set channels = excluded.channels",
         [guild, bot, unique],
