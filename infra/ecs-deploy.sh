@@ -73,7 +73,17 @@ for service in "${SERVICES[@]}"; do
     # The service's desired count, not the new deployment's: ECS starts a deployment at 0 and raises it.
     read -r desired deployment primary rollout <<<"$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" \
       --query 'services[0].[desiredCount, deployments[?status==`PRIMARY`] | [0].[id,taskDefinition,rolloutState]][]' --output text | tr '\n' ' ')"
-    [[ "$primary" == "$arn" ]] || { echo "$service rolled back: the primary deployment is $primary (circuit breaker)" >&2; exit 1; }
+    if [[ "$primary" != "$arn" ]]; then
+      # Same family: a higher revision is a newer deploy that replaced this one (another run of this script, or the
+      # Deploy workflow), which its own run waits for; a lower one is the circuit breaker rolling back.
+      if ((${primary##*:} > ${arn##*:})); then
+        echo "$service: superseded by a newer deployment ($primary), whose deploy waits for it; not waiting for ${arn##*/}" >&2
+        superseded=1
+        break
+      fi
+      echo "$service rolled back to $primary (circuit breaker): ${arn##*/} did not become healthy" >&2
+      exit 1
+    fi
     [[ "$rollout" != FAILED ]] || { echo "$service rollout failed" >&2; exit 1; }
     if ((desired == 0)); then echo "$service: 0 tasks, nothing to wait for"; break; fi
     tasks=$(aws ecs list-tasks --cluster "$CLUSTER" --started-by "$deployment" --desired-status RUNNING --query taskArns --output text)
@@ -92,7 +102,7 @@ for service in "${SERVICES[@]}"; do
     sleep 15
   done
 done
-echo "deployed: $image"
+if [[ -n "${superseded:-}" ]]; then echo "superseded: a newer deployment took over before $image was waited for"; else echo "deployed: $image"; fi
 
 # Every target in the group healthy (the gate), then each public name through Cloudflare (informational: a name's DNS
 # may point elsewhere, as bots.camelai.com did before the cutover).
