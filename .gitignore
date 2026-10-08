@@ -1,9 +1,7 @@
 node_modules/
 dist/
-.data/
+data/
+*.sqlite
+*.sqlite-*
+sandbox/v8-exec/target/
 .env*
-!.env.example
-test-results/
-playwright-report/
-
-.runner-build/

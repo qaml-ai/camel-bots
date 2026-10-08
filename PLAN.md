@@ -1,0 +1,121 @@
+# camel-bots: the rebuild
+
+camel-bots is the first application built on camelRun: describe a Discord bot, try it, and it is in your server. It is a
+service of its own, focused on a great Discord experience. It uses camelRun for AI (runs, agents, billing) and for the
+builder agent. The previous Codex build is archived as branch `legacy-codex` and tag `legacy-codex-main`; nothing here
+depends on it.
+
+Decisions (Miguel, 2026-10-07):
+- **Identity:** one shared camel Discord app first (one-click install; each user's bot is a personality with its own commands
+  under it). Bring-your-own Discord app (pasted token) comes later, for a custom name, avatar and commands.
+- **Capabilities:** bot code is async and can use AI, fetch (through an outbound policy) and storage by default.
+- **Storage:** a real SQLite database per bot.
+- **Old deploy:** bots.camelai.com stays up, unchanged, until cutover. Then its data is exported, its one bot owner is told,
+  and it is torn down with Miguel's approval.
+
+## Architecture
+
+```
+Discord ──gateway + HTTP interactions──► edge ──route by bot──► owner node of that bot
+                                                                   │
+                                     ┌─────────────────────────────┤
+                                     ▼                             ▼
+                            v8-exec process per event       bot's SQLite (local file)
+                            (bot code, sandboxed)            changesets → Postgres tail → S3 segments
+                                     │ ctx.* calls over the bridge
+                                     ▼
+                            host: discord actions, sql, kv, fetch (policy), ai (camelRun run)
+```
+
+### 1. Bot code (`src/runtime/`)
+
+A bot is an ES module bundled to one script. Handlers are optional and async:
+
+```ts
+export default {
+  async message(event, ctx) {},          // a message the bot should see (mention, its channels, DMs)
+  async command(event, ctx) {},          // a slash command of this bot: event.name, event.options
+  async interaction(event, ctx) {},      // a button, select or modal of this bot: event.customId, event.values
+  async schedule(event, ctx) {},         // a schedule the bot set: event.name
+};
+```
+
+`ctx` (every method is async and crosses the bridge to the host; nothing else reaches the outside):
+- `ctx.reply(content | { content, embeds, components, ephemeral })`, `ctx.discord.send(channelId, msg)`,
+  `ctx.discord.react(emoji)`, `ctx.discord.edit(messageId, msg)`, plus a small allowlisted set more. Shapes are validated
+  (embeds, buttons; component custom ids are namespaced to the bot by the host).
+- `ctx.sql.exec(sql, ...params)`, `ctx.sql.query(sql, ...params) → rows`, `ctx.sql.transaction(async tx => …)`: the bot's
+  own SQLite. `ctx.kv.get/set/delete/list(prefix)`: a helper over a `kv` table in the same database.
+- `ctx.fetch(url, init)`: through the outbound policy (no private ranges, a size and time cap, an optional allowlist).
+- `ctx.ai(prompt | { messages, model?, system?, json? })`: a camelRun stateless run (`client.run()`), billed to the bot's
+  owner, under a per-bot spend limit.
+- `ctx.schedule.every(name, cron | ms)`, `ctx.schedule.cancel(name)`.
+- `ctx.log(...)`: into the bot's logs, which the UI shows.
+- `event` always has `bot`, `guild`, `channel`, `user` (id, name), `at`.
+
+Execution: each event runs in a fresh **v8-exec** process, vendored from qaml-ai/run (`sandbox/`: the Rust V8 embedder,
+`launcher.c`, the seccomp allowlist; `src/runtime/v8-exec.ts` and the bridge). That gives a CPU budget per event (default
+2 s, max 10 s), a heap cap, and no network or filesystem. `ctx.*` calls are the tools of camelRun's code-mode bridge. The
+host calls `bot[handler](event, ctx)` on the bundled module. Wall time per event is capped (default 30 s), because `ctx.ai`
+and `ctx.fetch` are async.
+
+Releases: a bot version is an immutable bundle plus its manifest (`{ commands: [...], schedules: [...] }`, validated). A
+release points the bot at a version; a rollback points it at an earlier one. Tests run a version against synthetic events
+with a scratch SQLite copy, never the live database.
+
+### 2. Storage (`src/storage/`)
+
+Each bot has one SQLite file, written by one node at a time:
+- **Ownership:** a Postgres lease per bot (`bot_owners`: bot, node, session, epoch), with node heartbeats and fencing by
+  epoch: camelRun's actor-ownership pattern (`~/agent-runtime/src/ownership.ts`), reimplemented small. The edge routes a
+  bot's events to its owner; any node can take a bot whose owner is gone.
+- **Durability:** a handler's writes go through a SQLite session. After the handler's transaction commits locally, its
+  changeset is appended to Postgres (`bot_log`: bot, seq, epoch-fenced, bytes) before the event is acknowledged (before any
+  Discord reply). Periodically, compaction writes a snapshot (`VACUUM INTO`, gzipped) to S3, then deletes the log rows it
+  covers (S3 first, then a short transaction).
+- **Restore:** a new owner downloads the latest snapshot and applies the changesets after it, in order.
+- **Quotas:** a maximum database size per bot (default 100 MB), a statement timeout through the bridge, and a row and byte
+  cap per query result.
+- **Export:** owners can download a consistent copy (`VACUUM INTO`).
+
+### 3. Discord edge (`src/discord/`)
+
+- **Shared camel app:** gateway sharding for MESSAGE_CREATE (guild messages need the message-content intent for the bots'
+  own channels, otherwise mentions only), and HTTP interactions (signature-verified) for commands, buttons and modals.
+- **Binding:** a bot is bound to guild(s) and channel(s). Messages in its channels, mentions of its name and DMs started
+  from its commands route to it.
+- **Commands:** each bot's manifest commands are registered as guild commands, prefixed or grouped so bots don't collide
+  in a guild (e.g. `/mochi roll`). Re-registration happens on release.
+- **Rate limits:** a REST client with global and per-route buckets, a bounded queue, and per-bot send limits.
+- Install and verification: one OAuth redirect (bot + applications.commands + identify/guilds), then pick the channel.
+
+### 4. Builder and app (`src/app/`, `web/`)
+
+- **Builder:** a camelRun agent per bot, with tools to read and write the bot's source files, run tests (synthetic events
+  through the same runtime), and propose a release. Publishing is the user's click, never automatic.
+- **Web** (React, shadcn/ui, Tailwind, Inter/zinc, TanStack Query, a router):
+  1. sign in with Discord (guilds come with it);
+  2. describe;
+  3. build and try: chat with streamed steps beside a live Discord-style preview where you message the bot as yourself;
+  4. Add to Discord, with one redirect, returning to "Live in #channel" and an "Open in Discord" link;
+  5. bot home: status, activity and logs, versions with rollback, the chat, settings, code (read-only by default).
+
+### 5. Infra (`infra/`)
+
+Terraform beside camelRun (same account and region): ECS Fargate service(s) from an ECR image built in CI, Postgres
+(its own database on camelRun's RDS instance, or a small instance of its own), an S3 bucket, Secrets Manager, CloudWatch
+logs and alarms, and an ALB behind Cloudflare that only accepts Cloudflare's ranges. Deploys go through GitHub Actions
+OIDC, as in camelRun.
+
+## Milestones
+
+1. **Runtime + storage + edge, end to end:** a hand-written bot (a counter with a slash command, a button, an AI reply)
+   running in a test guild from a local node, with SQLite durability and restore tested (kill the owner; another node
+   takes over; nothing lost).
+2. **Builder + releases:** describe a bot, test it, release it, roll it back.
+3. **Web app:** the five screens.
+4. **Infra + cutover:** terraform, CI deploy, then migrate the old deployment's one bot and tear the old one down with
+   approval.
+
+Every PR is small and tested with real things: real SQLite, a real Postgres (docker), the real v8-exec. Discord is faked
+at the HTTP and gateway boundary in tests, and a test guild is used for the end-to-end check.

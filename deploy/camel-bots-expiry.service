@@ -1,6 +1,0 @@
-[Unit]
-Description=End approved Camel Bots preview and terminate disposable instance
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/systemctl stop camel-bots-web.service camel-bots-runner.service
-ExecStart=/usr/sbin/shutdown -h now
