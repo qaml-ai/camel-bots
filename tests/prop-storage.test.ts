@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
 import type pg from "pg";
-import { BotStore, LostClaim, MemoryObjectStore, Ownership, type BotDatabase } from "../src/storage/index.ts";
+import { BotStore, LostClaim, MemoryObjectStore, Ownership, SqliteWorkers, type BotDatabase } from "../src/storage/index.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 /**
@@ -110,6 +110,7 @@ interface Node { name: string; db: pg.Pool; ownership: Ownership; store: BotStor
 test("storage: restored databases equal the reference model over random events, crashes, takeovers and compactions", async () => {
   const { pool, schema } = await testDatabase();
   const admin = pool();
+  const workers = new SqliteWorkers({ size: 2 });
   let run = 0;
   const errors = console.error;
   console.error = () => {};
@@ -123,7 +124,7 @@ test("storage: restored databases equal the reference model over random events, 
         const db = pool();
         const created = { name: `http://${schema}-${run}-${++made}`, db, ownership: new Ownership(db, { node: `http://${schema}-${run}-${made}` }), store: undefined as unknown as BotStore };
         await created.ownership.start();
-        created.store = new BotStore({ db, objects, ownership: created.ownership, dir: tempDir(), compaction: { records: 4 } });
+        created.store = new BotStore({ db, objects, ownership: created.ownership, dir: tempDir(), workers, compaction: { records: 4 } });
         nodes.push(created);
         return created;
       };
@@ -205,5 +206,8 @@ test("storage: restored databases equal the reference model over random events, 
         }
       }
     }), { numRuns: Number(process.env.PROP_RUNS ?? 25), includeErrorInReport: true });
-  } finally { console.error = errors; }
+  } finally {
+    console.error = errors;
+    await workers.close();
+  }
 });
