@@ -17,18 +17,34 @@ import type { ThreadMap } from "./threads.ts";
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** A message's text as names are matched in it: NFC, after any leading @mentions. */
+const textOf = (content: string) => content.normalize("NFC").replace(/^\s*(<@!?\d+>\s*)*/, "");
+const prefixed = (bot: BotProfile, text: string) => !!bot.prefix && text.toLowerCase().startsWith(bot.prefix.toLowerCase());
+/** After a name: a comma or a colon (as in Latin, CJK or Arabic text), or nothing else. */
+const SEPARATED = "\\s*([,:\u3001\uFF0C\uFF1A\u060C]|$)";
+/** The handle a bot under its own app gets from an app name with nothing Latin in it ("ナビ"): no one's name. */
+const FALLBACK_HANDLE = "bot";
+
 /**
- * Whether a message starts with the bot's prefix or name (after any leading @mentions), whatever its case: the name
- * as a word of its own ("mochi roll", "mochi, roll", not "mochiko"). A bot under its own app also answers to the app's
- * name on Discord (`appName`) as people type it, followed by a comma, a colon or nothing else ("Dicey Bot, roll",
- * "Dicey Bot: roll"), so that a short or common one ("The") doesn't catch ordinary messages. Compared as NFC.
+ * Whether a message to the shared app starts with a bot's prefix or name (after any leading @mentions), whatever its
+ * case: the name as a word of its own ("mochi roll", "mochi, roll", not "mochiko"). Compared as NFC.
  */
-export function addresses(bot: BotProfile, content: string, appName?: string): boolean {
-  const text = content.normalize("NFC").replace(/^\s*(<@!?\d+>\s*)*/, "");
-  if (bot.prefix && text.toLowerCase().startsWith(bot.prefix.toLowerCase())) return true;
-  if (new RegExp(`^${escape(bot.name)}($|[^\\p{L}\\p{N}\\p{M}_-])`, "iu").test(text)) return true;
-  const name = appName?.normalize("NFC").trim();
-  return !!name && new RegExp(`^${escape(name)}\\s*([,:]|$)`, "iu").test(text);
+export function addresses(bot: BotProfile, content: string): boolean {
+  const text = textOf(content);
+  return prefixed(bot, text) || new RegExp(`^${escape(bot.name)}($|[^\\p{L}\\p{N}\\p{M}_-])`, "iu").test(text);
+}
+
+/**
+ * Whether a message to a bring-your-own app addresses its bot by prefix or by name: its handle, or the app's name on
+ * Discord (`appName`) as people type it, whatever the case, followed by a comma, a colon or nothing else ("Dicey Bot,
+ * roll", "dicey-bot: roll", "Pebble"). The separator keeps a common word ("The", "Pebble") from catching ordinary
+ * messages ("the cat sat", "pebble is cute"); the fallback handle `bot` is never a name. Compared as NFC.
+ */
+export function addressesOwnBot(bot: BotProfile, content: string, appName?: string): boolean {
+  const text = textOf(content);
+  if (prefixed(bot, text)) return true;
+  const names = [bot.name === FALLBACK_HANDLE ? "" : bot.name, appName?.normalize("NFC").trim() ?? ""].filter(Boolean);
+  return names.some(name => new RegExp(`^${escape(name)}${SEPARATED}`, "iu").test(text));
 }
 
 export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap): Promise<MessageEvent[]> {
@@ -72,8 +88,8 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
 /**
  * MESSAGE_CREATE on a bring-your-own app's gateway → its one bot's event. The app has its own Discord user, so the bot
  * sees every message in its bound channels (and their threads), messages that @mention it, reply to it or address it
- * by name (its own, or `appName`, the app's on Discord) or prefix, and every DM to it. `rest` is the app's, for looking
- * a thread's parent up.
+ * by prefix or by name (its handle, or `appName`, the app's on Discord, followed by a comma, a colon or nothing:
+ * `addressesOwnBot`), and every DM to it. `rest` is the app's, for looking a thread's parent up.
  */
 export async function routeAppMessage(
   directory: BotDirectory,
@@ -99,7 +115,7 @@ export async function routeAppMessage(
   const mentioned =
     (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
   const replied = message.referenced_message?.author?.id === appUserId;
-  const addressed = mentioned || replied || addresses(bot, message.content, appName);
+  const addressed = mentioned || replied || addressesOwnBot(bot, message.content, appName);
   if (addressed) return [event(true)];
   const channels = await directory.channels(bot.id, message.guild_id);
   if (!channels.length) return [];

@@ -186,6 +186,46 @@ test("servers without the shared app stop no move; an old app that keeps its com
   }
 });
 
+test("a guild gone is skipped; any other failure syncing the shared app's guilds still lets the move's other steps run", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  // Short timeouts, for a guild that never answers.
+  const sharedRest = new DiscordRest({ token: "shared-token", baseUrl: rest.url, timeoutMs: 300, deadlineMs: 2_000, maxRetries: 0 });
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: SHARED, apiBase: rest.url });
+  const admin = { directory, registrar: new CommandRegistrar({ rest: sharedRest, applicationId: SHARED, directory }), apps };
+  const [first, second] = [fakes.add({ owner: ANA }), fakes.add({ owner: ANA })];
+  for (const app of [first, second]) await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await releaseBot(admin, "mochi", manifest);
+  const [gone, denied, silent] = ["100000000000000011", "100000000000000012", "100000000000000013"];
+  const working = rest.handler;
+  rest.handler = async req => {
+    const guild = new RegExp(`^/applications/${SHARED}/guilds/(\\d+)/`).exec(req.path)?.[1];
+    if (guild === gone) return { status: 404, body: { message: "Unknown Guild", code: 10004 } };
+    if (guild === denied) return { status: 403, body: { message: "Missing Permissions", code: 50013 } };
+    if (guild === silent) return { hang: true };
+    return working(req);
+  };
+  try {
+    // A guild that no longer exists: skipped, like one the shared app isn't in.
+    await directory.bind("mochi", gone, [CHANNEL]);
+    const moved = await moveBot(admin, "mochi", first.id);
+    assert.deepEqual(moved.map(result => [result.guild, !!result.skipped]), [[gone, true]]);
+    assert.deepEqual(first.commands.map(c => c.name), ["roll", "feedback"]);
+    // Another 403 (not Missing Access) is a failure, but the move stands and its apps are synced all the same.
+    await directory.bind("mochi", denied, [CHANNEL]);
+    await assert.rejects(moveBot(admin, "mochi", second.id), (error: unknown) => error instanceof MoveIncomplete && error.step === "servers" && /50013/.test(error.message));
+    assert.equal((await directory.bot("mochi"))!.app, second.id);
+    assert.deepEqual([first.commands.length, second.commands.map(c => c.name)], [0, ["roll", "feedback"]]);
+    // So is a failure that isn't Discord's answer at all (a guild that never answers).
+    await directory.unbind("mochi", denied);
+    await directory.bind("mochi", silent, [CHANNEL]);
+    await assert.rejects(moveBot(admin, "mochi", first.id), (error: unknown) => error instanceof MoveIncomplete && error.step === "servers" && /timed out/.test(error.message));
+    assert.deepEqual([(await directory.bot("mochi"))!.app, first.commands.length, second.commands.length], [first.id, 2, 0]);
+  } finally {
+    rest.handler = working;
+  }
+});
+
 test("an app's interactions are verified with its own key and go to its one bot", async () => {
   const directory = new MemoryBotDirectory();
   await directory.upsertBot({ id: "mochi", name: "mochi" });
