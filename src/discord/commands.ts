@@ -293,10 +293,17 @@ export class CommandRegistrar {
     this.#directory = options.directory;
   }
 
-  /** On a release (or rollback) of a bot: sync every guild it is bound to. */
+  /**
+   * On a release (or rollback, rename, move) of a bot: sync every guild it is bound to. Each is tried, so one that fails
+   * doesn't keep the others behind; the first failure is thrown after.
+   */
   async registerBot(bot: string): Promise<SyncResult[]> {
     const results: SyncResult[] = [];
-    for (const guild of await this.#directory.botGuilds(bot)) results.push(await this.syncGuild(guild, bot));
+    const failures: unknown[] = [];
+    for (const guild of await this.#directory.botGuilds(bot)) {
+      try { results.push(await this.syncGuild(guild, bot)); } catch (error) { failures.push(error); }
+    }
+    if (failures.length) throw failures[0];
     return results;
   }
 

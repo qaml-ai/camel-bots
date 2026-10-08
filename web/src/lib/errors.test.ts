@@ -17,6 +17,8 @@ it("turns every server code into words people can act on", () => {
     [500, "internal", /on our side/],
   ];
   for (const [status, code, copy] of cases) expect(errorText(new ApiError(status, code, "name: too long"))).toMatch(copy);
+  // Discord's refusals are 502s whose message says what happened, not "on our side".
+  expect(errorText(new ApiError(502, "discord", "The bot moved, but its Discord app didn't take its commands. Discord said: Nope."))).toMatch(/^The bot moved/);
   expect(errorText(new TypeError("Failed to fetch"))).toMatch(/couldn't reach/);
   expect(signinErrorText("access_denied")).toMatch(/cancelled/);
   expect(signinErrorText("state_mismatch")).toMatch(/didn't finish/);

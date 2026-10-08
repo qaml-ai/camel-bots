@@ -14,6 +14,8 @@ const COPY: Record<string, (message: string) => string> = {
   apps_unavailable: () => "Using your own Discord app isn't switched on here yet.",
   app_unavailable: () => "That Discord app needs a new bot token first.",
   builder_unavailable: () => "The builder is taking a short break. Try again in a minute.",
+  // Discord refused or didn't answer: the server's message says what happened (a move that stands: "The bot moved…").
+  discord: (message) => message,
 };
 
 export function errorText(error: unknown): string {
