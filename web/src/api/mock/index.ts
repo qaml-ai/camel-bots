@@ -6,7 +6,7 @@ import { mockBuilder } from "./builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
 import { CHANNELS, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
 
-/** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded` picks a starting state. */
+/** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token` picks a starting state. */
 
 const state = load();
 const latency = () => new Promise((resolve) => setTimeout(resolve, fast() ? 30 : 180 + Math.random() * 220));
