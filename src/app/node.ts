@@ -19,6 +19,7 @@ import { createApi } from "../api/api.ts";
 import { Auth } from "../api/auth.ts";
 import { Bots } from "../api/bots.ts";
 import { Builder } from "../api/builder.ts";
+import { serveWeb } from "./static.ts";
 
 export interface NodeConfig {
   /** This node's name in the cluster (ownership, events). */
@@ -57,6 +58,8 @@ export interface NodeConfig {
     sessionSecret: string;
     /** Discord's site, for the authorize page (tests use a fake). */
     oauthBase?: string;
+    /** The built web app (`npm run build:web`), served at /: dist/web by default. */
+    staticDir?: string;
   };
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
@@ -151,7 +154,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     return new Response("not found", { status: 404 });
   };
   let api: ((request: Request) => Promise<Response | null>) | undefined;
+  let web: ((request: Request) => Promise<Response | null>) | undefined;
   if (config.web) {
+    web = serveWeb(config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname);
     if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
     const auth = new Auth({ db, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     let builder: Builder | undefined;
@@ -179,6 +184,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       try { return await internal(request, path); }
       catch (error) { return json({ error: (error as Error).message }, 500); }
     }
+    const page = web && await web(request);
+    if (page) return page;
     return new Response("not found", { status: 404 });
   };
   const server: Server = createServer(nodeListener(handler));
