@@ -10,8 +10,9 @@ import { PRELUDE } from "../src/runtime/run.ts";
 import type { BotEvent, BotHost, BotVersion, SqlRow } from "../src/types.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-// As the runtime's own pool (v8Settings): two processes started ahead.
-const pool = new V8Exec({ prespawn: 2 });
+// As the runtime's own pool, two processes started ahead; none when skipping (without the binary, spawning it fails,
+// and has killed whole local runs).
+const pool = new V8Exec({ prespawn: skip ? 0 : 2 });
 test.after(() => pool.close());
 
 const base = { bot: "b1", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, at: 0 };
