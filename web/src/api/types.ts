@@ -1,0 +1,202 @@
+import { z } from "zod";
+
+/** The API's shapes. The real client parses every response with these; the mock produces them. */
+
+/** The server sends times as ISO 8601; the app uses epoch ms. */
+const time = z.union([z.string(), z.number()]).transform((value) => (typeof value === "number" ? value : Date.parse(value)));
+
+export const meSchema = z.object({ id: z.string(), name: z.string(), avatarUrl: z.string().nullable().optional() });
+export type Me = z.infer<typeof meSchema>;
+
+export const guildSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  iconUrl: z.string().nullable().optional(),
+  canManage: z.boolean(),
+  botInstalled: z.boolean(),
+});
+export type Guild = z.infer<typeof guildSchema>;
+
+export const channelSchema = z.object({ id: z.string(), name: z.string(), category: z.string().nullable().optional() });
+export type Channel = z.infer<typeof channelSchema>;
+
+export const bindingSchema = z.object({
+  guildId: z.string(),
+  guildName: z.string().nullable().transform((name) => name ?? "your server"),
+  channelId: z.string(),
+  channelName: z.string().nullable().transform((name) => name ?? "a channel"),
+});
+export type Binding = z.output<typeof bindingSchema>;
+
+export const botStatusSchema = z.enum(["draft", "live", "paused", "error"]);
+export type BotStatus = z.infer<typeof botStatusSchema>;
+
+export const botSchema = z.object({
+  id: z.string(),
+  /** Also its slash command in Discord (`/mochi`): lowercase letters, digits, - and _. */
+  name: z.string(),
+  description: z.string(),
+  avatarEmoji: z.string(),
+  status: botStatusSchema,
+  releasedVersion: z.number().nullable(),
+  bindings: z.array(bindingSchema),
+  updatedAt: time,
+  /** Optional (asked of the API): the draft has changes the live version doesn't. */
+  draftChanged: z.boolean().optional(),
+  /** Optional (asked of the API): when it last handled an event. */
+  lastActivityAt: time.nullable().optional(),
+});
+export type Bot = z.output<typeof botSchema>;
+
+export const botFileSchema = z.object({ path: z.string(), size: z.number() });
+export type BotFile = z.infer<typeof botFileSchema>;
+export const fileContentSchema = z.object({ path: z.string(), content: z.string() });
+
+const optionSchema = z.object({
+  name: z.string(),
+  description: z.string().catch(""),
+  type: z.enum(["string", "integer", "number", "boolean", "user", "channel"]).catch("string"),
+  required: z.boolean().optional().catch(undefined),
+  choices: z.array(z.object({ name: z.string(), value: z.union([z.string(), z.number()]) })).optional().catch(undefined),
+});
+const commandSchema = z.object({ name: z.string(), description: z.string().catch(""), options: z.array(optionSchema).optional().catch(undefined) });
+/** The draft's manifest. Commands the app can't read are skipped rather than failing the whole check. */
+export const manifestSchema = z.object({
+  commands: z.array(z.unknown()).optional().transform((commands) => commands?.flatMap((command) => {
+    const parsed = commandSchema.safeParse(command);
+    return parsed.success ? [parsed.data] : [];
+  })),
+});
+export type Manifest = z.output<typeof manifestSchema>;
+export type CommandSpec = z.output<typeof commandSchema>;
+
+export const checkSchema = z.object({
+  ok: z.boolean(),
+  manifest: manifestSchema.optional(),
+  problems: z.array(z.object({ file: z.string().optional(), line: z.number().optional(), message: z.string() })),
+});
+export type CheckResult = z.output<typeof checkSchema>;
+
+const buttonSchema = z.object({
+  type: z.literal("button"),
+  customId: z.string().optional(),
+  url: z.string().optional(),
+  label: z.string(),
+  style: z.enum(["primary", "secondary", "success", "danger", "link"]).optional(),
+  emoji: z.string().optional(),
+  disabled: z.boolean().optional(),
+});
+const selectSchema = z.object({
+  type: z.literal("select"),
+  customId: z.string(),
+  placeholder: z.string().optional(),
+  options: z.array(z.object({ label: z.string(), value: z.string(), description: z.string().optional() })),
+  min: z.number().optional(),
+  max: z.number().optional(),
+});
+export const outgoingMessageSchema = z.object({
+  content: z.string().optional(),
+  embeds: z.array(z.object({
+    title: z.string().optional(),
+    description: z.string().optional(),
+    url: z.string().optional(),
+    color: z.number().optional(),
+    fields: z.array(z.object({ name: z.string(), value: z.string(), inline: z.boolean().optional() })).optional(),
+    footer: z.object({ text: z.string() }).optional(),
+    image: z.object({ url: z.string() }).optional(),
+    thumbnail: z.object({ url: z.string() }).optional(),
+  })).optional(),
+  components: z.array(z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema])) })).optional(),
+  ephemeral: z.boolean().optional(),
+});
+export type OutgoingMessage = z.infer<typeof outgoingMessageSchema>;
+export type MessageButton = z.infer<typeof buttonSchema>;
+export type MessageSelect = z.infer<typeof selectSchema>;
+
+export const outcomeSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().optional(),
+  reason: z.string().optional(),
+  cpuMs: z.number().optional(),
+  wallMs: z.number(),
+  logs: z.array(z.object({ level: z.enum(["info", "warn", "error"]), message: z.string(), at: z.number() })),
+});
+export type EventOutcome = z.infer<typeof outcomeSchema>;
+
+export const previewActionSchema = z.object({
+  type: z.enum(["reply", "send", "edit", "react"]),
+  /** As Discord would get it; anything the preview can't draw becomes a note instead. */
+  message: z.unknown().optional().transform((message): OutgoingMessage | undefined => {
+    if (message === undefined) return undefined;
+    const parsed = outgoingMessageSchema.safeParse(message);
+    return parsed.success ? parsed.data : { content: "(a message the preview can't show yet)" };
+  }),
+  id: z.string().optional(),
+  messageId: z.string().optional(),
+  emoji: z.string().optional(),
+  channel: z.string().optional(),
+});
+export type PreviewAction = Omit<z.output<typeof previewActionSchema>, "message"> & { message?: OutgoingMessage };
+
+export const previewResultSchema = z.object({ outcome: outcomeSchema, actions: z.array(previewActionSchema) });
+export type PreviewResult = { outcome: EventOutcome; actions: PreviewAction[] };
+
+export type PreviewRequest =
+  | { kind: "message"; content: string }
+  | { kind: "command"; command: string; options: Record<string, string | number | boolean> }
+  | { kind: "interaction"; customId: string; values?: string[] };
+
+export const versionSchema = z.object({
+  version: z.number(),
+  createdAt: time,
+  released: z.boolean(),
+  manifest: z.object({ commands: z.array(z.string()), schedules: z.array(z.string()).optional() }),
+});
+export type Version = z.output<typeof versionSchema>;
+
+/** An event the bot handled. `name`, `user` and `channelName` are asked of the API and optional. */
+export const activitySchema = z.object({
+  id: z.string(),
+  version: z.number().nullable().optional(),
+  kind: z.string(),
+  ok: z.boolean(),
+  reason: z.string().nullable().optional(),
+  error: z.string().nullable().optional(),
+  wallMs: z.number(),
+  cpuMs: z.number().nullable().optional(),
+  at: time,
+  name: z.string().nullable().optional(),
+  user: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+  channelName: z.string().nullable().optional(),
+});
+export type Activity = z.output<typeof activitySchema>;
+
+export const logSchema = z.object({
+  id: z.string(),
+  eventId: z.string().nullable().optional(),
+  level: z.string().transform((level) => (level === "warn" || level === "error" ? level : "info")),
+  message: z.string(),
+  at: time,
+});
+export type LogLine = z.output<typeof logSchema>;
+
+export const pageSchema = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), nextCursor: z.string().nullable() });
+export type Page<T> = { items: T[]; nextCursor: string | null };
+
+export type LiveMessage = { type: "event"; event: Activity } | { type: "log"; log: LogLine };
+
+export const builderSessionSchema = z.object({ agentId: z.string(), token: z.string(), expiresAt: z.number(), endpoint: z.string() });
+export type BuilderSession = z.infer<typeof builderSessionSchema>;
+
+export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji">> & { paused?: boolean };
+
+/** A failed call, with words a person can read. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}

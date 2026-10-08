@@ -1,0 +1,272 @@
+import { suggestIdentity } from "@/lib/naming";
+import type { Api } from "../contract";
+import { ApiError, type Activity, type Bot, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
+import { mockBuilder } from "./builder";
+import { COMMANDS, runInteraction, type RunContext } from "./commands";
+import { CHANNELS, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
+
+/** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded` picks a starting state. */
+
+const state = load();
+const latency = () => new Promise((resolve) => setTimeout(resolve, fast() ? 30 : 180 + Math.random() * 220));
+const clone = <T>(value: T): T => structuredClone(value);
+
+function find(id: string): MockBot {
+  const entry = state.bots.find((candidate) => candidate.bot.id === id);
+  if (!entry) throw new ApiError(404, "not_found", "That bot doesn't exist anymore.");
+  return entry;
+}
+function touch(entry: MockBot) {
+  entry.bot.updatedAt = Date.now();
+  const live = entry.versions.find((version) => version.version === entry.bot.releasedVersion);
+  entry.bot.draftChanged = !!live && live.commands.join() !== entry.commands.join();
+  save(state);
+}
+/** As the server says it: paused by its owner, draft until released, error when its latest event failed, else live. */
+function statusOf(entry: MockBot): Bot["status"] {
+  if (entry.bot.status === "paused") return "paused";
+  if (entry.bot.releasedVersion === null) return "draft";
+  return entry.events[0]?.ok === false ? "error" : "live";
+}
+function versionView(entry: MockBot, version: MockVersion): Version {
+  return { version: version.version, createdAt: version.createdAt, released: version.version === entry.bot.releasedVersion, manifest: { commands: [...version.commands], schedules: [] } };
+}
+
+const subscribers = new Map<string, Set<(message: LiveMessage) => void>>();
+function publish(id: string, message: LiveMessage) {
+  for (const listener of subscribers.get(id) ?? []) listener(message);
+}
+
+function runPreview(entry: MockBot, run: (ctx: RunContext) => PreviewAction[]): PreviewResult {
+  const logs: PreviewResult["outcome"]["logs"] = [];
+  const started = performance.now();
+  const ctx: RunContext = { user: { id: ME.id, name: ME.name }, botName: entry.bot.name, options: {}, data: entry.testData, log: (level, message) => logs.push({ level, message, at: Date.now() }) };
+  try {
+    const actions = run(ctx);
+    save(state);
+    return { outcome: { ok: true, wallMs: Math.round(12 + Math.random() * 40 + performance.now() - started), cpuMs: 3, logs }, actions };
+  } catch (error) {
+    const message = `${(error as Error).name}: ${(error as Error).message}`;
+    logs.push({ level: "error", message: `${message}\n    at command (bot.ts:9:31)\n    at async handle (bot.ts:1:1)`, at: Date.now() });
+    return { outcome: { ok: false, error: message, reason: "code", wallMs: 21, cpuMs: 2, logs }, actions: [] };
+  }
+}
+
+function recordActivity(entry: MockBot, event: Activity, log: LogLine) {
+  entry.events.unshift(event);
+  entry.logs.unshift(log);
+  entry.bot.lastActivityAt = event.at;
+  save(state);
+  publish(entry.bot.id, { type: "event", event });
+  publish(entry.bot.id, { type: "log", log });
+}
+
+const PEOPLE = [{ id: "300000000000000001", name: "kit" }, { id: "300000000000000002", name: "ozzie" }, { id: "300000000000000003", name: "marlowe" }];
+function simulateTraffic(entry: MockBot) {
+  if (statusOf(entry) === "paused" || !entry.bot.bindings.length) return;
+  const user = PEOPLE[Math.floor(Math.random() * PEOPLE.length)];
+  const commands = entry.versions.find((version) => version.version === entry.bot.releasedVersion)?.commands ?? entry.commands;
+  const name = commands[Math.floor(Math.random() * commands.length)] ?? "help";
+  const at = Date.now();
+  const id = `${entry.bot.id}-ev-${at}`;
+  recordActivity(entry, { id, at, version: entry.bot.releasedVersion, kind: "command", name, user, channelName: entry.bot.bindings[0]?.channelName ?? "general", ok: true, wallMs: 15 + Math.round(Math.random() * 90) }, { id: `${id}-log`, at, level: "info", message: `/${name} by ${user.name}`, eventId: id });
+}
+
+export const mockApi: Api = {
+  mode: "mock",
+  async me() {
+    await latency();
+    return state.signedIn ? clone(ME) : null;
+  },
+  signIn() {
+    state.signedIn = true;
+    save(state);
+    window.location.assign("/");
+  },
+  async signOut() {
+    await latency();
+    state.signedIn = false;
+    save(state);
+  },
+  async guilds() {
+    await latency();
+    return GUILDS.map((guild) => ({ ...guild, botInstalled: guild.botInstalled || state.installed.includes(guild.id) }));
+  },
+  async channels(guildId) {
+    await latency();
+    return clone(CHANNELS[guildId] ?? []);
+  },
+
+  async bots() {
+    await latency();
+    return state.bots.map((entry) => clone(entry.bot)).sort((a, b) => b.updatedAt - a.updatedAt);
+  },
+  async bot(id) {
+    await latency();
+    return clone(find(id).bot);
+  },
+  async createBot({ name, description }) {
+    await latency();
+    if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new ApiError(400, "invalid_request", "name: 1-32 letters, digits, - or _");
+    if (state.bots.some((entry) => entry.bot.name === name)) throw new ApiError(409, "conflict", `You already have a bot called ${name}`);
+    const id = `bot_${(state.seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const { emoji } = suggestIdentity(description);
+    const entry: MockBot = {
+      bot: { id, name, description, avatarEmoji: emoji, status: "draft", releasedVersion: null, bindings: [], updatedAt: Date.now(), draftChanged: false, lastActivityAt: null },
+      kind: kindOf(description), commands: [], files: sourceFor(name, []), versions: [], testData: {}, events: [], logs: [], turns: [],
+    };
+    state.bots.push(entry);
+    save(state);
+    return clone(entry.bot);
+  },
+  async updateBot(id, patch) {
+    await latency();
+    const entry = find(id);
+    const { paused, ...rest } = patch;
+    if (rest.name !== undefined) rest.name = rest.name.trim().toLowerCase().replace(/\s+/g, "-");
+    if (rest.name !== undefined && !/^[a-z0-9_-]{1,32}$/.test(rest.name)) throw new ApiError(400, "invalid_request", "name: 1-32 letters, digits, - or _");
+    Object.assign(entry.bot, rest);
+    if (paused !== undefined) entry.bot.status = paused ? "paused" : "draft";
+    entry.bot.status = statusOf(entry);
+    touch(entry);
+    return clone(entry.bot);
+  },
+  async deleteBot(id) {
+    await latency();
+    state.bots = state.bots.filter((entry) => entry.bot.id !== id);
+    save(state);
+  },
+
+  async files(id) {
+    await latency();
+    return Object.entries(find(id).files).map(([path, content]) => ({ path, size: new Blob([content]).size }));
+  },
+  async file(id, path) {
+    await latency();
+    const content = find(id).files[path];
+    if (content === undefined) throw new ApiError(404, "not_found", `There's no ${path}.`);
+    return content;
+  },
+  async saveFile(id, path, content) {
+    await latency();
+    const entry = find(id);
+    entry.files[path] = content;
+    touch(entry);
+  },
+  async check(id) {
+    await latency();
+    const entry = find(id);
+    return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)) } };
+  },
+
+  async preview(id, request) {
+    await latency();
+    const entry = find(id);
+    if (!entry.commands.length && request.kind !== "message") throw new ApiError(422, "draft_invalid", "The draft does not build yet: the builder is still writing it.");
+    if (request.kind === "command") {
+      const command = entry.commands.includes(request.command) ? COMMANDS[request.command] : undefined;
+      if (!command) return { outcome: { ok: false, error: `${entry.bot.name} doesn't have /${request.command} yet.`, reason: "code", wallMs: 4, logs: [] }, actions: [] };
+      return runPreview(entry, (ctx) => command.run({ ...ctx, options: request.options }));
+    }
+    if (request.kind === "interaction") return runPreview(entry, (ctx) => runInteraction(request.customId, ctx));
+    // In the preview every message reaches the bot, as if it mentioned it.
+    const greeting = entry.kind === "welcome" && /\b(hi|hello|hey)\b/i.test(request.content);
+    return runPreview(entry, (ctx) => {
+      if (greeting) return [{ type: "react", emoji: "👋" }, { type: "reply", message: { content: `Welcome aboard, **${ctx.user.name}**! 🎉` } }];
+      return [{ type: "reply", message: { content: `Hi ${ctx.user.name}! Type **/** to see what I can do.` } }];
+    });
+  },
+  async resetPreview(id) {
+    await latency();
+    find(id).testData = {};
+    save(state);
+  },
+
+  async versions(id) {
+    await latency();
+    const entry = find(id);
+    return entry.versions.map((version) => versionView(entry, version)).reverse();
+  },
+  async release(id, version) {
+    await latency();
+    const entry = find(id);
+    let target = entry.versions.find((candidate) => candidate.version === version);
+    if (version !== undefined && !target) throw new ApiError(404, "not_found", `There's no version ${version}.`);
+    if (!target) {
+      if (!entry.commands.length) throw new ApiError(422, "draft_invalid", "Your bot has no commands yet. Ask the builder to make some.");
+      target = { version: (entry.versions.at(-1)?.version ?? 0) + 1, createdAt: Date.now(), commands: [...entry.commands], files: { ...entry.files } };
+      entry.versions.push(target);
+    }
+    entry.bot.releasedVersion = target.version;
+    entry.bot.status = statusOf(entry);
+    touch(entry);
+    return versionView(entry, target);
+  },
+  async rollback(id, version) {
+    return this.release(id, version);
+  },
+
+  async installUrl(id, guildId) {
+    await latency();
+    return `/mock-discord/install?bot=${encodeURIComponent(id)}&guildId=${encodeURIComponent(guildId)}`;
+  },
+  async bind(id, guildId, channelId) {
+    await latency();
+    const entry = find(id);
+    const guild = GUILDS.find((candidate) => candidate.id === guildId);
+    const channel = CHANNELS[guildId]?.find((candidate) => candidate.id === channelId);
+    if (!guild || !channel) throw new ApiError(404, "not_found", "That channel isn't there anymore.");
+    if (!entry.bot.bindings.some((binding) => binding.channelId === channelId)) {
+      entry.bot.bindings.push({ guildId, guildName: guild.name, channelId, channelName: channel.name });
+    }
+    entry.bot.status = statusOf(entry);
+    touch(entry);
+    return clone(entry.bot);
+  },
+  async unbind(id, _guildId, channelId) {
+    await latency();
+    const entry = find(id);
+    entry.bot.bindings = entry.bot.bindings.filter((binding) => binding.channelId !== channelId);
+    touch(entry);
+  },
+
+  async events(id) {
+    await latency();
+    return { items: clone(find(id).events.slice(0, 50)), nextCursor: null };
+  },
+  async logs(id) {
+    await latency();
+    return { items: clone(find(id).logs.slice(0, 100)), nextCursor: null };
+  },
+  live(id, onMessage) {
+    const set = subscribers.get(id) ?? new Set();
+    set.add(onMessage);
+    subscribers.set(id, set);
+    const timer = window.setInterval(() => {
+      const entry = state.bots.find((candidate) => candidate.bot.id === id);
+      if (entry && Math.random() < 0.6) simulateTraffic(entry);
+    }, 5000);
+    return () => {
+      set.delete(onMessage);
+      window.clearInterval(timer);
+    };
+  },
+  exportUrl: (id) => `data:application/json,${encodeURIComponent(JSON.stringify({ bot: id, testData: find(id).testData }))}`,
+
+  async builder(id) {
+    await latency();
+    return mockBuilder(() => find(id), ({ commands, turn }) => {
+      const entry = find(id);
+      entry.commands = commands;
+      entry.files = sourceFor(entry.bot.name, commands);
+      entry.turns.push(turn);
+      touch(entry);
+    });
+  },
+};
+
+/** The fake Discord install page calls this when you "authorize". */
+export function mockInstall(guildId: string) {
+  if (!state.installed.includes(guildId)) state.installed.push(guildId);
+  save(state);
+}

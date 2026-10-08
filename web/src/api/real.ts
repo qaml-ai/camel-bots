@@ -1,0 +1,115 @@
+import { createAgentChat } from "@camelai/run/chat";
+import type { z } from "zod";
+import type { Api, BuilderChat } from "./contract";
+import {
+  activitySchema, ApiError, botFileSchema, botSchema, builderSessionSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  meSchema, pageSchema, previewResultSchema, versionSchema,
+} from "./types";
+
+const enc = encodeURIComponent;
+
+async function request(method: string, path: string, body?: unknown): Promise<Response> {
+  const headers: Record<string, string> = {};
+  if (method !== "GET") headers["X-Requested-With"] = "camel-bots";
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!response.ok) {
+    const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string } };
+    const error = typeof value.error === "object" ? value.error : { message: value.error };
+    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.");
+  }
+  return response;
+}
+
+async function json<T extends z.ZodType>(schema: T, method: string, path: string, body?: unknown): Promise<z.infer<T>> {
+  const response = await request(method, path, body);
+  return schema.parse(await response.json());
+}
+
+const bots = botSchema.array();
+
+export const realApi: Api = {
+  mode: "real",
+  async me() {
+    try {
+      return await json(meSchema, "GET", "/api/me");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return null;
+      throw error;
+    }
+  },
+  signIn() {
+    window.location.assign("/auth/discord");
+  },
+  async signOut() {
+    await request("POST", "/auth/logout");
+  },
+  guilds: () => json(guildSchema.array(), "GET", "/api/guilds"),
+  channels: (guildId) => json(channelSchema.array(), "GET", `/api/guilds/${enc(guildId)}/channels`),
+
+  bots: () => json(bots, "GET", "/api/bots"),
+  bot: (id) => json(botSchema, "GET", `/api/bots/${enc(id)}`),
+  createBot: (input) => json(botSchema, "POST", "/api/bots", input),
+  updateBot: (id, patch) => json(botSchema, "PATCH", `/api/bots/${enc(id)}`, patch),
+  async deleteBot(id) {
+    await request("DELETE", `/api/bots/${enc(id)}`);
+  },
+
+  files: (id) => json(botFileSchema.array(), "GET", `/api/bots/${enc(id)}/files`),
+  async file(id, path) {
+    return (await json(fileContentSchema, "GET", `/api/bots/${enc(id)}/files/${path.split("/").map(enc).join("/")}`)).content;
+  },
+  async saveFile(id, path, content) {
+    await request("PUT", `/api/bots/${enc(id)}/files/${path.split("/").map(enc).join("/")}`, { content });
+  },
+  check: (id) => json(checkSchema, "POST", `/api/bots/${enc(id)}/check`, {}),
+
+  preview: (id, body) => json(previewResultSchema, "POST", `/api/bots/${enc(id)}/preview`, body),
+  async resetPreview(id) {
+    await request("DELETE", `/api/bots/${enc(id)}/preview`);
+  },
+
+  versions: (id) => json(versionSchema.array(), "GET", `/api/bots/${enc(id)}/versions`),
+  release: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/release`, version === undefined ? {} : { version }),
+  rollback: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/rollback`, { version }),
+
+  async installUrl(id, guildId) {
+    const response = await request("GET", `/api/bots/${enc(id)}/install?guildId=${enc(guildId)}`);
+    return ((await response.json()) as { url: string }).url;
+  },
+  bind: (id, guildId, channelId) => json(botSchema, "POST", `/api/bots/${enc(id)}/bindings`, { guildId, channelId }),
+  async unbind(id, guildId, channelId) {
+    await request("DELETE", `/api/bots/${enc(id)}/bindings/${enc(guildId)}/${enc(channelId)}`);
+  },
+
+  events: (id, cursor) => json(pageSchema(activitySchema), "GET", `/api/bots/${enc(id)}/events${cursor ? `?cursor=${enc(cursor)}` : ""}`),
+  logs: (id, cursor) => json(pageSchema(logSchema), "GET", `/api/bots/${enc(id)}/logs${cursor ? `?cursor=${enc(cursor)}` : ""}`),
+  live(id, onMessage) {
+    // The server ends the stream after a while; EventSource reconnects by itself.
+    const source = new EventSource(`/api/bots/${enc(id)}/live`);
+    const read = <T>(schema: z.ZodType<T>, data: string): T | null => {
+      try {
+        return schema.parse(JSON.parse(data));
+      } catch {
+        return null;
+      }
+    };
+    source.addEventListener("event", (frame) => {
+      const event = read(activitySchema, frame.data);
+      if (event) onMessage({ type: "event", event });
+    });
+    source.addEventListener("log", (frame) => {
+      const log = read(logSchema, frame.data);
+      if (log) onMessage({ type: "log", log });
+    });
+    return () => source.close();
+  },
+  exportUrl: (id) => `/api/bots/${enc(id)}/export`,
+
+  async builder(id): Promise<BuilderChat> {
+    // The session names the agent handler for the bot's builder; the chat client mints its own short-lived browser
+    // tokens through it (with our session cookie) and streams from camelRun directly.
+    const session = await json(builderSessionSchema, "POST", `/api/bots/${enc(id)}/builder/session`, {});
+    return createAgentChat({ endpoint: session.endpoint, headers: { "X-Requested-With": "camel-bots" } });
+  },
+};
