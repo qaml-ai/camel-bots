@@ -54,6 +54,8 @@ export interface NodeConfig {
   web?: {
     /** Where browsers (and camelRun, for the builder's tools) reach the app: https://bots.camelai.com. */
     publicUrl: string;
+    /** Other URLs it answers at (https://bots-next.camelai.com); the builder's tools accept tokens for them too. */
+    publicAliases?: string[];
     clientSecret: string;
     sessionSecret: string;
     /** Discord's site, for the authorize page (tests use a fake). */
@@ -189,7 +191,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       onDelete: async bot => { await builder?.deleteAgent(bot); },
     });
     builder = new Builder({
-      db, bots, auth, publicUrl: config.web.publicUrl,
+      db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
     });

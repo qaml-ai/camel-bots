@@ -27,9 +27,11 @@ locals {
 
   app_environment = merge(var.app_env, {
     PUBLIC_URL = "https://${var.hostname}"
-    S3_BUCKET  = aws_s3_bucket.snapshots.id
-    S3_PREFIX  = local.snapshot_prefix
-    AWS_REGION = var.region
+    # The builder's tools accept agents' identity tokens for these too (an agent on an older definition revision).
+    PUBLIC_ALIASES = join(",", [for alias in var.aliases : "https://${alias}"])
+    S3_BUCKET      = aws_s3_bucket.snapshots.id
+    S3_PREFIX      = local.snapshot_prefix
+    AWS_REGION     = var.region
     # Seals bring-your-own Discord apps' bot tokens (kms.tf).
     TOKEN_KMS_KEY_ID = aws_kms_key.app_tokens.arn
     # INTERNAL_URL is not set: each node takes its task's private IPv4 from the ECS metadata endpoint at startup
