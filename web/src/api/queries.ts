@@ -29,7 +29,7 @@ export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.me()
 export const useGuilds = (enabled = true) => useQuery({ queryKey: keys.guilds, queryFn: () => api.guilds(), enabled });
 export const useChannels = (guildId: string | null, botId?: string) =>
   useQuery({ queryKey: keys.channels(guildId ?? "", botId), queryFn: () => api.channels(guildId!, botId), enabled: !!guildId, retry: false });
-export const useBots = () => useQuery({ queryKey: keys.bots, queryFn: () => api.bots() });
+export const useBots = (enabled = true) => useQuery({ queryKey: keys.bots, queryFn: () => api.bots(), enabled });
 export function useBot(id: string) {
   const client = useQueryClient();
   return useQuery({
