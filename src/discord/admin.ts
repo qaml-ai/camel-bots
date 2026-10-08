@@ -113,13 +113,13 @@ export async function moveBot(admin: DiscordAdmin, bot: string, app: Snowflake |
  */
 export async function bindBot(admin: DiscordAdmin, bot: string, guild: Snowflake, channels: Snowflake[]): Promise<SyncResult | null> {
   await admin.directory.bind(bot, guild, channels);
-  return (await admin.directory.bot(bot))?.app ? null : admin.registrar.syncGuild(guild);
+  return (await admin.directory.bot(bot))?.app ? null : admin.registrar.syncGuild(guild, bot);
 }
 
 /** Returns null for a bot under its own app (its global commands don't depend on its guilds). */
 export async function unbindBot(admin: DiscordAdmin, bot: string, guild: Snowflake): Promise<SyncResult | null> {
   await admin.directory.unbind(bot, guild);
-  return (await admin.directory.bot(bot))?.app ? null : admin.registrar.syncGuild(guild);
+  return (await admin.directory.bot(bot))?.app ? null : admin.registrar.syncGuild(guild, bot);
 }
 
 /** Delete a bot: its bindings go, and its commands leave every guild it was in (or its own app). */
@@ -129,6 +129,6 @@ export async function removeBot(admin: DiscordAdmin, bot: string): Promise<SyncR
   const guilds = await admin.directory.removeBot(bot);
   if (profile?.app) return [];
   const results: SyncResult[] = [];
-  for (const guild of guilds) results.push(await admin.registrar.syncGuild(guild));
+  for (const guild of guilds) results.push(await admin.registrar.syncGuild(guild, bot));
   return results;
 }

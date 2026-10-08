@@ -330,15 +330,17 @@ export class Bots {
   /** As `conflict`, and Discord refusing a bot's commands under its app (a move, a bot made there) is a 502 discord. */
   private refused(error: unknown) {
     const discord = (cause: unknown) => cause instanceof DiscordApiError || cause instanceof RateLimitedError;
-    if (error instanceof MoveIncomplete && discord(error.cause)) {
+    // A move that stands with a sync after it failed, whatever failed (Discord, a timeout, a manifest): never lose that
+    // the bot moved.
+    if (error instanceof MoveIncomplete) {
       const what = {
         servers: "The bot moved, but its commands in its servers couldn't be updated. Move it there again to retry",
         app: "The bot moved, but its Discord app didn't take its commands. Move it there again to retry",
         "old app": "The bot moved, with its commands where it is now, but its old Discord app's commands couldn't be removed (they reach no bot)",
       }[error.step];
-      return new ApiError(502, "discord", `${what}. Discord said: ${discordMessage(error.cause)}`);
+      const why = discord(error.cause) ? `Discord said: ${discordMessage(error.cause)}` : `It failed with: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`;
+      return new ApiError(502, "discord", `${what}. ${why}`);
     }
-    if (error instanceof MoveIncomplete) return this.conflict(error.cause);
     if (discord(error)) return new ApiError(502, "discord", `Discord didn't take the bot's commands: ${discordMessage(error)}`);
     return this.conflict(error);
   }

@@ -793,6 +793,13 @@ test("a bot created under its own app: named after it, there from the start, nev
   assert.deepEqual([retried.status, retried.body.name, pebble.commands.map(command => command.name)], [200, "pebble", ["roll"]]);
   assert.equal((await call(ana, "PUT", `/api/bots/${rocky}/app`, { appId: null })).status, 200);
   assert.deepEqual(pebble.commands, []);
+  // A step after the move failing for a reason that isn't Discord's (a released manifest its app can't take) is a 502
+  // all the same, which says that the bot moved.
+  await node.directory.setManifest(rocky, { commands: [{ name: "Bad Name", description: "Roll a die" }] });
+  const unsynced = await call(ana, "PUT", `/api/bots/${rocky}/app`, { appId: pebble.id });
+  assert.deepEqual(code(unsynced), [502, "discord"]);
+  assert.match(unsynced.body.error.message, /^The bot moved, but its Discord app didn't take its commands\. .*It failed with: .*lowercase/);
+  assert.equal((await call(ana, "GET", `/api/bots/${rocky}`)).body.app?.id, pebble.id);
   assert.equal((await call(ana, "DELETE", `/api/bots/${rocky}`)).status, 204);
   assert.deepEqual(await bots(), []);
 

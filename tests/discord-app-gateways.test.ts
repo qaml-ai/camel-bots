@@ -54,24 +54,34 @@ test("an app's messages: its bound channels and their threads, mentions, replies
   assert.deepEqual(await seen({ channel_id: CHANNEL, webhook_id: "1" }), [], "never webhooks");
   const threads = { parentOf: async (channel: string) => channel === THREAD ? CHANNEL : null };
   assert.deepEqual(await seen({ channel_id: THREAD }, threads), [false], "a thread of a bound channel");
-  // It answers to its app's name on Discord too, as people type it, in any case, before a comma, a colon or nothing
-  // else; its own name keeps its rules (a word of its own), and its prefix still works.
-  const called = async (content: string, appName = "Dicey Bot") => (await routeAppMessage(directory, bot, appUser, message({ content }) as any, undefined, undefined, appName)).map(e => e.message.mentionsBot);
-  for (const content of ["Dicey Bot, roll", "dicey bot: roll", "DICEY BOT", "Dicey Bot , roll", "<@300000000000000009> Dicey Bot: roll", "mochi, roll", "mochi roll", "m!roll"]) {
+  // It answers to its handle and to its app's name on Discord as people type them, in any case, before a comma or a
+  // colon (Latin, CJK or Arabic) or nothing else; its prefix still works.
+  const called = async (content: string, appName = "Dicey Bot", as = bot) => (await routeAppMessage(directory, as, appUser, message({ content }) as any, undefined, undefined, appName)).map(e => e.message.mentionsBot);
+  for (const content of ["Dicey Bot, roll", "dicey bot: roll", "DICEY BOT", "Dicey Bot , roll", "<@300000000000000009> Dicey Bot: roll", "mochi, roll", "Mochi: roll", "mochi", "m!roll"]) {
     assert.deepEqual(await called(content), [true], content);
   }
-  for (const content of ["dicey bot roll", "Dicey Botany", "Dicey, roll", "roll for Dicey Bot", "Dicey_Bot, roll", "mochiko", "mochié roll", "mochi_2"]) {
+  for (const content of ["mochi roll", "dicey bot roll", "Dicey Botany", "Dicey, roll", "roll for Dicey Bot", "Dicey_Bot, roll", "mochiko, roll", "mochi_2"]) {
     assert.deepEqual(await called(content), [], content);
   }
-  // A short or common name doesn't catch ordinary messages.
-  assert.deepEqual(await called("the cat sat", "The"), []);
-  assert.deepEqual(await called("The, roll", "The"), [true]);
+  // A common word as its name doesn't catch ordinary messages, as its app's name or as the handle made from it.
+  const named = async (handle: string) => {
+    await directory.upsertBot({ id: handle, name: handle });
+    return (await directory.bot(handle))!;
+  };
+  const [the, pebble, fallback] = [await named("the"), await named("pebble"), await named("bot")];
+  for (const content of ["the cat sat", "The cat sat"]) assert.deepEqual(await called(content, "The", the), [], content);
+  for (const content of ["The, roll", "the: roll", "the"]) assert.deepEqual(await called(content, "The", the), [true], content);
+  assert.deepEqual(await called("pebble is cute", "Pebble", pebble), []);
+  assert.deepEqual(await called("Pebble, roll", "Pebble", pebble), [true]);
+  // The handle an app name with nothing Latin in it gets (bot) is no one's name: only the app's name addresses it.
+  for (const content of ["bot is broken again", "bot, roll", "bot"]) assert.deepEqual(await called(content, "ナビ", fallback), [], content);
+  for (const content of ["ナビ、設定", "ナビ，設定", "ナビ：設定", "ナビ: 設定"]) assert.deepEqual(await called(content, "ナビ", fallback), [true], content);
   // Names in any script, as words: "Бот" isn't the start of "Ботаника", nor "ナビ" of "ナビゲーション"; NFD and NFC are one.
-  for (const [content, appName] of [["Бот, привет", "Бот"], ["ナビ: 設定", "ナビ"], ["Café, hi", "Café"], ["café: hi", "Café"]]) {
-    assert.deepEqual(await called(content!, appName), [true], content);
+  for (const [content, appName] of [["Бот, привет", "Бот"], ["مساعد، مرحبا", "مساعد"], ["Café, hi", "Café"], ["café: hi", "Café"]]) {
+    assert.deepEqual(await called(content!, appName, fallback), [true], content);
   }
-  for (const [content, appName] of [["Ботаника интересна", "Бот"], ["Ботаника, да", "Бот"], ["ナビゲーションの設定", "ナビ"], ["Cafés, hi", "Café"]]) {
-    assert.deepEqual(await called(content!, appName), [], content);
+  for (const [content, appName] of [["Ботаника интересна", "Бот"], ["Ботаника, да", "Бот"], ["ナビゲーションの設定", "ナビ"], ["Cafés, hi", "Café"], ["مساعدة، مرحبا", "مساعد"]]) {
+    assert.deepEqual(await called(content!, appName, fallback), [], content);
   }
   const event = (await route({ channel_id: CHANNEL }))[0]!;
   assert.deepEqual({ ...event, at: 0, message: { ...event.message, id: "" } }, {

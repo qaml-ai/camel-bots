@@ -296,13 +296,16 @@ export class CommandRegistrar {
   /** On a release (or rollback) of a bot: sync every guild it is bound to. */
   async registerBot(bot: string): Promise<SyncResult[]> {
     const results: SyncResult[] = [];
-    for (const guild of await this.#directory.botGuilds(bot)) results.push(await this.syncGuild(guild));
+    for (const guild of await this.#directory.botGuilds(bot)) results.push(await this.syncGuild(guild, bot));
     return results;
   }
 
-  /** Make a guild's registered commands match its bound bots' released manifests. One sync per guild at a time. */
-  syncGuild(guild: Snowflake): Promise<SyncResult> {
-    const run = (this.#locks.get(guild) ?? Promise.resolve()).catch(() => undefined).then(() => this.#sync(guild));
+  /**
+   * Make a guild's registered commands match its bound bots' released manifests (`bot`: the one that asked, for the
+   * log). One sync per guild at a time.
+   */
+  syncGuild(guild: Snowflake, bot?: string): Promise<SyncResult> {
+    const run = (this.#locks.get(guild) ?? Promise.resolve()).catch(() => undefined).then(() => this.#sync(guild, bot));
     this.#locks.set(guild, run);
     void run.finally(() => {
       if (this.#locks.get(guild) === run) this.#locks.delete(guild);
@@ -310,7 +313,7 @@ export class CommandRegistrar {
     return run;
   }
 
-  async #sync(guild: Snowflake): Promise<SyncResult> {
+  async #sync(guild: Snowflake, bot?: string): Promise<SyncResult> {
     const result: SyncResult = { guild, created: [], updated: [], deleted: [], unchanged: [], errors: [] };
     const desired = new Map<string, CommandDef>();
     const keep = new Set<string>();
@@ -329,9 +332,11 @@ export class CommandRegistrar {
     try {
       existing = (await this.#rest.get<RawApplicationCommand[]>(base)) ?? [];
     } catch (error) {
-      // The shared app is not in that guild (any more): there are no commands of its there to change. A bot under its
-      // own app can be bound in a guild the shared app has left, or never joined.
-      if (!(error instanceof DiscordApiError) || !(error.status === 403 || (error.status === 404 && error.code === 10004))) throw error;
+      // The shared app is not in that guild (any more): Missing Access, or no such guild. There are no commands of its
+      // there to change; a bot under its own app can be bound in a guild the shared app has left, or never joined.
+      // TODO: show "camel isn't in this server" on such bindings, from discord_guilds.installed.
+      if (!(error instanceof DiscordApiError) || !((error.status === 403 && error.code === 50001) || (error.status === 404 && error.code === 10004))) throw error;
+      console.log(JSON.stringify({ type: "guild_sync_skipped", guild, bot: bot ?? null, status: error.status, code: error.code }));
       return { ...result, skipped: error.message };
     }
     const byName = new Map(existing.map((c) => [c.name, c]));
