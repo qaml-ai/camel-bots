@@ -27,6 +27,8 @@ test("phone: a new token from the notice, the button under the field", async ({ 
   await page.goto("/bots/bot_pebble?ui=discord&mock=problems&fast");
   await page.getByRole("button", { name: "Paste a new token" }).tap();
   const field = page.getByLabel("Bot token");
+  // On a touch screen it's a password field, so the keyboard doesn't learn what's typed.
+  await expect(field).toHaveAttribute("type", "password");
   const save = page.getByRole("button", { name: "Save" });
   // Too narrow for the button inside: it goes under the field.
   expect((await save.boundingBox())!.y).toBeGreaterThan((await field.boundingBox())!.y + 30);
