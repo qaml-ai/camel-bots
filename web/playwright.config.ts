@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const port = 5179;
+// E2E_PORT lets several checkouts run the suite at once; each must use its own dev server.
+const port = Number(process.env.E2E_PORT ?? 5179);
 
 /** End-to-end tests against mock mode (no server, no Discord). */
 export default defineConfig({
