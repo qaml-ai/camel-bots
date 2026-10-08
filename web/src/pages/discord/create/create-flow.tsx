@@ -1,20 +1,36 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
-import { api, ApiError, type Bot, type Me } from "@/api";
-import { errorText, keys, useBots } from "@/api/queries";
+import { api, ApiError, type AppPatch, type Bot, type DiscordApp, type Me } from "@/api";
+import { errorText, keys, storeApp, useApps, useBots } from "@/api/queries";
 import { CamelMark } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
-import { appName, flowSteps, KINDS, kindOf, nameFix, nameProblem, reachableStep, STEP_LABEL, suggestName, suggestPicture, type FlowDraft, type FlowStep } from "@/lib/create-flow";
+import {
+  appName,
+  appNameProblem,
+  flowSteps,
+  KINDS,
+  kindOf,
+  nameFix,
+  nameProblem,
+  reachableStep,
+  readsMessages,
+  STEP_LABEL,
+  suggestName,
+  suggestPicture,
+  type FlowDraft,
+  type FlowStep,
+} from "@/lib/create-flow";
 import { KICKOFF_KEY } from "@/lib/kickoff";
 import { shortDescription, slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
 import { AppStep } from "./app-step";
-import { ConnectStep } from "./connect-step";
+import { ConnectStep, type FoundApp } from "./connect-step";
 import { DescribeStep } from "./describe-step";
 import { NameStep } from "./name-step";
+import { OwnNameStep, type TooSoon } from "./own-name-step";
 
 /**
  * Making a bot in the Discord-style UI (docs/discord-ui.md): one stepped flow for brand-new users and for +, with
@@ -28,7 +44,16 @@ export function CreateFlow({ me }: { me: Me }) {
   const [draft, setDraft] = useState<FlowDraft>({ words: "", app: "camel" });
   const patch = (change: Partial<FlowDraft>) => setDraft((current) => ({ ...current, ...change }));
 
-  const step = reachableStep(search.step, draft);
+  // Your own app: your connected apps (once it's picked), and the one found on "Connect your Discord app". It's the
+  // list's copy when there is one (it follows Turn it on), else the one just connected.
+  const apps = useApps(draft.app === "own");
+  const appsOff = apps.error instanceof ApiError && apps.error.code === "apps_unavailable";
+  const [connected, setConnected] = useState<DiscordApp | null>(null);
+  const ownApp = draft.appId ? (apps.data?.find((candidate) => candidate.id === draft.appId) ?? (connected?.id === draft.appId ? connected : undefined)) : undefined;
+  const found: FoundApp | null = ownApp ? { app: ownApp, before: !!draft.appBefore, codeGrant: !!draft.codeGrant } : null;
+  const clearApp = { appId: undefined, appBefore: undefined, codeGrant: undefined, appName: undefined, appPicture: undefined };
+
+  const step = reachableStep(search.step, draft, !!ownApp);
   const steps = flowSteps(draft.app);
   const at = steps.indexOf(step);
   const go = useCallback((to: FlowStep, replace = false) => void navigate({ search: { step: to === "describe" ? undefined : to }, replace }), [navigate]);
@@ -46,9 +71,13 @@ export function CreateFlow({ me }: { me: Me }) {
   const emoji = draft.emoji ?? suggestPicture(draft.words, usedPictures);
   // Commands always use the cleaned name ("Dicey Bot" → "dicey-bot").
   const command = slugName(name) || suggested;
+  // Your own app's name and picture: changed on "Name your bot", else as Discord has them, else the suggestion.
+  const ownName = draft.appName ?? ownApp?.name ?? appName(command);
+  const ownLook = { emoji, avatarUrl: draft.appPicture?.uri ?? ownApp?.avatarUrl };
 
   // A name the server turns down stays put (it isn't swapped for a new suggestion when your bots are read again).
   const create = useCreate((refusedName) => patch({ name: refusedName }));
+  const ownProblem = appNameProblem(ownName);
   // The server's word on a name it turned down, while that's still the name.
   const refused = create.refused?.name === name ? create.refused : null;
   const problem = nameProblem(name, yourNames) ?? refused?.text ?? null;
@@ -67,11 +96,37 @@ export function CreateFlow({ me }: { me: Me }) {
     action();
   };
 
-  const next = () => at < steps.length - 1 && go(steps[at + 1]);
+  // Where Continue came from, so "Use Camel's app instead" can go back to the choice rather than add it again.
+  const arrived = useRef<{ to: FlowStep; from: FlowStep } | null>(null);
+  const next = () => {
+    if (at >= steps.length - 1) return;
+    arrived.current = { to: steps[at + 1], from: step };
+    go(steps[at + 1]);
+  };
+  const router = useRouter();
   let primary: { label: ReactNode; disabled?: boolean; go: () => void };
   if (step === "describe") primary = { label: "Continue", disabled: !draft.words.trim(), go: next };
   else if (step === "app") primary = { label: "Continue", go: next };
-  else if (step === "connect") primary = { label: "Continue", disabled: true, go: next };
+  else if (step === "connect") primary = { label: found?.codeGrant ? "Continue anyway" : "Continue", disabled: !found, go: next };
+  else if (ownApp)
+    primary = {
+      label: create.isPending ? (
+        <>
+          <Loader2 className="animate-spin" />
+          <span className="truncate">Creating {ownName.trim()}…</span>
+        </>
+      ) : (
+        <span className="truncate">Create {ownName.trim() || ownApp.name}</span>
+      ),
+      disabled: !!ownProblem || create.isPending,
+      go: () =>
+        create.mutate({
+          appId: ownApp.id,
+          changes: { name: ownName.trim() !== ownApp.name ? ownName.trim() : undefined, avatar: draft.appPicture?.uri },
+          emoji,
+          words: draft.words.trim(),
+        }),
+    };
   else
     primary = {
       label: create.isPending ? (
@@ -145,17 +200,44 @@ export function CreateFlow({ me }: { me: Me }) {
         >
           {step === "describe" ? <DescribeStep words={draft.words} onWords={(words) => patch({ words })} onNext={primary.go} /> : null}
           {step === "app" ? (
-            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={appName(command)} look={{ emoji }} kind={kind} me={me} nav={nav} />
+            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName} look={ownLook} connected={!!ownApp} kind={kind} me={me} nav={nav} />
           ) : null}
           {step === "connect" ? (
             <ConnectStep
+              appName={appName(command)}
+              found={found}
+              apps={apps.data}
+              appsOff={appsOff}
+              reads={readsMessages(draft.words)}
+              onFound={(next) => {
+                setConnected(next.app);
+                patch({ ...clearApp, appId: next.app.id, appBefore: next.before, codeGrant: next.codeGrant });
+              }}
+              onClear={() => patch(clearApp)}
               onCamel={() => {
                 patch({ app: "camel" });
-                go("app", true);
+                // Back to the choice it came from, rather than the choice again on top of it.
+                if (arrived.current?.to === "connect" && arrived.current.from === "app") {
+                  arrived.current = null;
+                  router.history.back();
+                } else go("app", true);
               }}
             />
           ) : null}
-          {step === "name" ? (
+          {step === "name" && ownApp ? (
+            <OwnNameStep
+              app={ownApp}
+              name={ownName}
+              onName={(value) => patch({ appName: value })}
+              picture={draft.appPicture}
+              onPicture={(value) => patch({ appPicture: value })}
+              usedPictures={usedPictures}
+              tooSoon={create.tooSoon}
+              kind={kind}
+              onEnter={() => !primary.disabled && primary.go()}
+            />
+          ) : null}
+          {step === "name" && !ownApp ? (
             <NameStep
               me={me}
               name={name}
@@ -249,20 +331,34 @@ export interface Refusal {
   count: number;
 }
 
+/** What Create makes: a bot on Camel's app with its name, or one under your own app, with changes to its profile. */
+type NewBotInput = { emoji: string; words: string } & ({ name: string } | { appId: string; changes: { name?: string; avatar?: string } });
+
 /**
- * "Create <name>" on Camel's app: makes the bot, then opens it with the build kicked off. A name the server turns down
- * (409: one you have already, or one Camel keeps) shows under the name.
+ * "Create <name>": makes the bot, then opens it with the build kicked off. On Camel's app, a name the server turns down
+ * (409: one you have already, or one Camel keeps) shows under the name. On your own app, changes to its name and picture
+ * go to Discord first (`PATCH /api/apps/{id}`), and the bot is made under it, named after it; when Discord says a change
+ * is too soon, nothing is made, and it says so.
  */
 function useCreate(onRefused: (name: string) => void) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [refused, setRefused] = useState<Refusal | null>(null);
+  const [tooSoon, setTooSoon] = useState<TooSoon | null>(null);
   const mutation = useMutation({
-    mutationFn: async ({ name, emoji, words }: { name: string; emoji: string; words: string }) => ({
-      bot: await api.createBot({ name, description: shortDescription(words), avatarEmoji: emoji }),
-      words,
-    }),
-    onMutate: () => setRefused(null),
+    mutationFn: async (input: NewBotInput) => {
+      const description = shortDescription(input.words);
+      if ("name" in input) return { bot: await api.createBot({ name: input.name, description, avatarEmoji: input.emoji }), words: input.words };
+      const changes: AppPatch = {};
+      if (input.changes.name !== undefined) changes.name = input.changes.name;
+      if (input.changes.avatar !== undefined) changes.avatar = input.changes.avatar;
+      if (Object.keys(changes).length) storeApp(client, await api.updateApp(input.appId, changes));
+      return { bot: await api.createBot({ appId: input.appId, description, avatarEmoji: input.emoji }), words: input.words };
+    },
+    onMutate: () => {
+      setRefused(null);
+      setTooSoon(null);
+    },
     onSuccess: async ({ bot, words }) => {
       // TODO: the new camel-builder chat (one per user) will start the build there. Until then, the bot's own builder
       // starts on what was asked (all of it, not the short description), once, as the classic UI does.
@@ -277,8 +373,15 @@ function useCreate(onRefused: (name: string) => void) {
       // Only after leaving, so the flow never shows its own name as taken.
       client.setQueryData<Bot[]>(keys.bots, (list) => list && [bot, ...list.filter((other) => other.id !== bot.id)]);
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+      if (bot.app) void client.invalidateQueries({ queryKey: keys.apps });
     },
-    onError: (error, { name }) => {
+    onError: (error, input) => {
+      if (!("name" in input)) {
+        // Discord limits how often a bot's profile changes: say so, with a way to keep what it has.
+        if (error instanceof ApiError && error.status === 429) return void setTooSoon({ text: errorText(error), name: input.changes.name !== undefined, picture: input.changes.avatar !== undefined });
+        return void toast.error(errorText(error));
+      }
+      const name = input.name;
       if (!(error instanceof ApiError && error.status === 409)) return void toast.error(errorText(error));
       // Your bots changed since the flow read them (another tab, say): read them again.
       onRefused(name);
@@ -286,5 +389,5 @@ function useCreate(onRefused: (name: string) => void) {
       setRefused((last) => ({ name, text: error.code === "name_taken" ? `You already have a bot called ${name}.` : errorText(error), count: (last?.count ?? 0) + 1 }));
     },
   });
-  return Object.assign(mutation, { refused });
+  return Object.assign(mutation, { refused, tooSoon });
 }

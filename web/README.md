@@ -8,7 +8,8 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
 - **Mock mode** (no server): `npm run dev`, then http://localhost:5178. `?mock=new` starts signed out with no bots,
   `?mock=empty` signed in with none, `?mock=seeded` with three, `?mock=needs-token` with a fourth on its own Discord
   app that needs a new token, `?mock=problems` with that one and two more own-app bots, one whose app isn't in its
-  server yet and one whose app is turned off; `?fast` shortens every delay, and `?mockBots=slow` or `=fail` makes the list
+  server yet and one whose app is turned off, `?mock=free-app` with a Discord app connected before and running no bot,
+  `?mock=apps-full` with five (the most); `?fast` shortens every delay, and `?mockBots=slow` or `=fail` makes the list
   of your bots slow or fail. "Use your own Discord app" offers a sample
   token in mock mode, and adding that app to a server goes through a pretend Discord page in a new tab.
 - **Against a local node:** `npm run dev:web-api` at the repo root runs the real node (Postgres from `DATABASE_URL`,
@@ -27,7 +28,7 @@ is its dashboard, with the private token field (`src/components/discord/token-fi
 (`src/pages/discord/create/`, `/new?step=`), which **+** opens and where someone with no bots yet lands
 (`?mock=empty`). The bot page's Build button opens the current builder (`?tab=build`) for now; the other pages inside
 are still the current ones. In mock mode, a bot token for an own app is its id in base64, `.GmOcK1.`, then any 20 or
-more letters (with "reset" in them, Discord refuses it).
+more letters (with "reset" in them, Discord refuses it; with "grant", its app has Requires OAuth2 Code Grant on).
 
 ## The API
 

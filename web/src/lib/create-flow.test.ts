@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flowSteps, freePictures, kindOf, nameFix, nameProblem, PICTURES, reachableStep, suggestName, suggestPicture } from "./create-flow";
+import { appNameProblem, flowSteps, freePictures, kindOf, nameFix, nameProblem, PICTURE_COLORS, PICTURES, reachableStep, readsMessages, suggestName, suggestPicture } from "./create-flow";
 
 describe("the steps", () => {
   it("are 3 on Camel's app and 4 on your own app", () => {
@@ -84,5 +84,26 @@ describe("pictures", () => {
     expect(suggestPicture("Roll dice", ["🎲", "🧠", "👋"])).toBe("💡");
     expect(suggestPicture("Something else", [])).toBe("🤖");
     expect(suggestPicture("Roll dice", PICTURES)).toBe("🎲");
+  });
+});
+
+describe("your own app", () => {
+  it("takes a name by Discord's rule: 2 to 32 characters, any case or spaces", () => {
+    expect(appNameProblem("Trivia Pal")).toBeNull();
+    expect(appNameProblem("  Q  ")).toBe("Use at least 2 characters.");
+    expect(appNameProblem("x".repeat(33))).toBe("Use 32 characters or fewer.");
+  });
+
+  it("needs Message Content only for a bot that reads ordinary messages", () => {
+    expect(readsMessages("Roll dice for our D&D group")).toBe(false);
+    expect(readsMessages("Post a trivia question when asked")).toBe(false);
+    expect(readsMessages("Post a trivia question, and chat with people")).toBe(true);
+    expect(readsMessages("Reply whenever someone says good morning")).toBe(true);
+    // A bot of no kind the flow knows: it may well read messages.
+    expect(readsMessages("Keep our server tidy")).toBe(true);
+  });
+
+  it("has a colour for every preset, for the picture Discord gets", () => {
+    for (const emoji of PICTURES) expect(PICTURE_COLORS[emoji]).toMatch(/^#[0-9a-f]{6}$/);
   });
 });

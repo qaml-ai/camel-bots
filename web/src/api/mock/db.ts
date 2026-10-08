@@ -175,6 +175,28 @@ function seedOwnApp(
   return { bot: entry, app: { app: discordApp, token: `${btoa(app.id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] } };
 }
 
+const COLORS = ["#3b82a0", "#c0392b", "#8e44ad", "#16a085", "#d35400", "#2c3e50"];
+/** The picture Discord has for a made-up app: its initial on a colour. */
+export function appPicture(id: string, name: string) {
+  let hash = 0;
+  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  return `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${COLORS[Math.abs(hash) % COLORS.length]}"/><text x="32" y="43" font-family="sans-serif" font-size="30" font-weight="700" fill="#fff" text-anchor="middle">${name.slice(0, 1)}</text></svg>`,
+  )}`;
+}
+
+/** A Discord app connected before, running no bot. */
+function freeApp(now: number, id: string, name: string, status: DiscordApp["status"] = "ready"): MockApp {
+  const app: DiscordApp = {
+    id, botUserId: id, name, avatarUrl: appPicture(id, name), bannerUrl: null, description: "", activity: null, status,
+    statusDetail: status === "needs_token" ? "Discord stopped accepting its token. It may have been reset." : null, botId: null, messageContent: false,
+    interactionsUrl: `${window.location.origin}/interactions/${id}`,
+    installUrl: `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
+    portalUrl: `https://discord.com/developers/applications/${id}/bot`, createdAt: now - 3 * 24 * 60 * MIN, updatedAt: now - 2 * 24 * 60 * MIN,
+  };
+  return { app, token: `${btoa(id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] };
+}
+
 /** pebble, on its own Discord app, whose token Discord stopped accepting. */
 const seedPebble = (now: number) =>
   seedOwnApp(
@@ -198,6 +220,17 @@ export function seedState(scenario: string | null): MockState {
     state.apps.push(app);
   };
   if (scenario === "needs-token" || scenario === "problems") add(seedPebble(now));
+  // Discord apps you connected before that run no bot: one (`free-app`), or five, the most there can be (`apps-full`).
+  if (scenario === "free-app") state.apps.push(freeApp(now, "1300000000000000101", "Marble"));
+  if (scenario === "apps-full") {
+    state.apps.push(
+      freeApp(now, "1300000000000000101", "Marble"),
+      freeApp(now, "1300000000000000102", "Lantern"),
+      freeApp(now, "1300000000000000103", "Tinsel"),
+      freeApp(now, "1300000000000000104", "Pinecone"),
+      freeApp(now, "1300000000000000105", "Clockwork", "needs_token"),
+    );
+  }
   if (scenario === "problems") {
     add(seedOwnApp(
       now,
