@@ -2,7 +2,7 @@ import type { ToolPart } from "@camelai/run/chat";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Bot, BuilderChat, BuilderSnapshot } from "@/api";
-import { takeBuilderChat } from "@/api/builder-start";
+import { releaseBuilderChat, takeBuilderChat } from "@/api/builder-start";
 import { errorText, invalidateDraft } from "@/api/queries";
 import { KICKOFF_KEY } from "@/pages/home/describe-box";
 
@@ -35,6 +35,7 @@ export function useBuilderChat(bot: Bot) {
     );
     return () => {
       alive = false;
+      releaseBuilderChat(bot.id);
       made?.destroy();
     };
   }, [bot.id, attempt]);
