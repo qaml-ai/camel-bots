@@ -86,6 +86,7 @@ test("a server without the app goes through the install redirect and comes back 
   await expect(dialog.getByRole("combobox", { name: "Server" })).toContainText("Study Hall");
   await dialog.getByRole("combobox", { name: "Channel" }).click();
   await page.getByRole("option", { name: /homework-help/ }).click();
+  await expect(dialog.getByRole("status")).toContainText("camel bots is in Study Hall now");
   await dialog.getByRole("button", { name: "Add penny to #homework-help" }).click();
   await expect(dialog.getByRole("heading", { name: "👋 penny is live in #homework-help" })).toBeVisible();
 });
@@ -125,4 +126,30 @@ test("code viewer is read-only until edit is on", async ({ page }) => {
   await expect(dialog.getByRole("textbox")).toHaveCount(0);
   await dialog.getByRole("switch", { name: "Edit" }).click();
   await expect(dialog.getByRole("textbox", { name: "Edit bot.ts" })).toBeVisible();
+});
+
+test("the preview is honest: replies come from the camel app; the bot's name is only in our chrome", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await expect(page.getByText(/Talking to 🎲 mochi/)).toBeVisible();
+  const input = page.getByRole("combobox", { name: /Message #try-/ });
+  await expect(page.getByText(/Try \/roll/)).toBeVisible();
+  await input.fill("/mochi roll sides:6");
+  await input.press("Enter");
+  const reply = page.getByRole("log").getByRole("article", { name: "camel" });
+  await expect(reply).toContainText("APP");
+  await expect(reply).toContainText(/rolled a d6/);
+  await expect(page.getByRole("log").getByText("used /mochi roll")).toBeVisible();
+});
+
+test("redirect states: a failed sign-in, a cancelled install", async ({ page }) => {
+  await page.goto("/?mock=new&fast&signinError=access_denied");
+  await expect(page.getByRole("alert")).toHaveText("You cancelled on Discord. Sign in whenever you're ready.");
+
+  await page.goto("/bots/bot_penny?mock=seeded&fast");
+  await page.getByRole("button", { name: "Add to Discord" }).click();
+  await page.getByRole("combobox", { name: "Server" }).click();
+  await page.getByRole("option", { name: /Study Hall/ }).click();
+  await page.getByRole("button", { name: "Install in Study Hall" }).click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("didn't finish: You cancelled on Discord");
 });

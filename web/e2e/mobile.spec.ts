@@ -28,7 +28,9 @@ test("mobile: describe, chat and try it as tabs, add to Discord", async ({ page 
   await page.getByRole("button", { name: /to #tavern/ }).click();
   await expect(page.getByRole("heading", { name: /is live in #tavern/ })).toBeVisible();
   await page.getByRole("button", { name: "Back to builder" }).click();
-  await page.getByRole("button", { name: "Dashboard" }).click();
+  // One segmented control on a phone: Chat · Try it · Dashboard.
+  await expect(page.getByRole("tablist")).toHaveCount(1);
+  await page.getByRole("tab", { name: "Dashboard" }).click();
   await expect(page.getByRole("tab", { name: "Activity" })).toBeVisible();
   await noSideScroll(page);
 });

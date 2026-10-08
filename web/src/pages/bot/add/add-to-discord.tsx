@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api, type Bot, type Channel, type Guild } from "@/api";
+import { api, ApiError, type Bot, type Channel, type Guild } from "@/api";
 import { errorText, keys, storeBot, useChannels, useGuilds } from "@/api/queries";
 import { BotAvatar } from "@/components/bot-avatar";
 import { DiscordIcon } from "@/components/discord-icon";
@@ -12,11 +12,14 @@ import { usePending } from "../use-publish";
 import { ChannelPicker, GuildPicker } from "./pickers";
 import { Success } from "./success";
 
+/** What Discord's install page sent back: the server it was added to, or why it wasn't. */
+export type Returned = { guildId: string } | { error: string } | null;
+
 /** Pick a server, pick a channel, confirm: releases the newest version and binds it in one go. */
-export function AddToDiscord({ bot, open, initialGuild, onOpenChange, onDashboard }: {
+export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }: {
   bot: Bot;
   open: boolean;
-  initialGuild: string | null;
+  returned: Returned;
   onOpenChange: (open: boolean) => void;
   onDashboard: () => void;
 }) {
@@ -29,9 +32,10 @@ export function AddToDiscord({ bot, open, initialGuild, onOpenChange, onDashboar
   const client = useQueryClient();
 
   // Back from installing the app: that server is picked already.
+  const installedIn = returned && "guildId" in returned ? returned.guildId : null;
   useEffect(() => {
-    if (open && initialGuild && !guild && guilds.data) setGuild(guilds.data.find((candidate) => candidate.id === initialGuild) ?? null);
-  }, [open, initialGuild, guild, guilds.data]);
+    if (open && installedIn && !guild && guilds.data) setGuild(guilds.data.find((candidate) => candidate.id === installedIn) ?? null);
+  }, [open, installedIn, guild, guilds.data]);
   useEffect(() => {
     if (!open) {
       setDone(null);
@@ -56,7 +60,11 @@ export function AddToDiscord({ bot, open, initialGuild, onOpenChange, onDashboar
       void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
       setDone(picked);
     },
-    onError: (error) => toast.error(errorText(error)),
+    onError: (error) => {
+      // The app left that server since the list was loaded: show its Install button again.
+      if (error instanceof ApiError && error.code === "app_not_installed") void client.invalidateQueries({ queryKey: keys.guilds });
+      toast.error(errorText(error));
+    },
   });
 
   const taken = new Set(bot.bindings.map((binding) => binding.channelId));
@@ -77,6 +85,16 @@ export function AddToDiscord({ bot, open, initialGuild, onOpenChange, onDashboar
               <DialogTitle>{bot.bindings.length ? `Add ${bot.name} to another channel` : `Add ${bot.name} to Discord`}</DialogTitle>
               <DialogDescription>Pick where it should live. You can add more channels later.</DialogDescription>
             </DialogHeader>
+            {returned && "error" in returned ? (
+              <p role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">
+                Adding camel bots to that server didn't finish: {returned.error}. Pick the server and try again.
+              </p>
+            ) : null}
+            {installedIn && guild?.id === installedIn && guild.botInstalled ? (
+              <p role="status" className="rounded-xl border border-success/30 bg-success/10 px-3 py-2.5 text-sm">
+                camel bots is in <strong>{guild.name}</strong> now. Pick a channel for {bot.name}.
+              </p>
+            ) : null}
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <label htmlFor="pick-server" className="text-sm font-medium">Server</label>

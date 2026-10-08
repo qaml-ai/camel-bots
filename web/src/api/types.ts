@@ -17,7 +17,8 @@ export const guildSchema = z.object({
 });
 export type Guild = z.infer<typeof guildSchema>;
 
-export const channelSchema = z.object({ id: z.string(), name: z.string(), category: z.string().nullable().optional() });
+/** In Discord's order: uncategorized first, then by category. */
+export const channelSchema = z.object({ id: z.string(), name: z.string(), category: z.string().nullable() });
 export type Channel = z.infer<typeof channelSchema>;
 
 export const bindingSchema = z.object({
@@ -41,10 +42,10 @@ export const botSchema = z.object({
   releasedVersion: z.number().nullable(),
   bindings: z.array(bindingSchema),
   updatedAt: time,
-  /** Optional (asked of the API): the draft has changes the live version doesn't. */
-  draftChanged: z.boolean().optional(),
-  /** Optional (asked of the API): when it last handled an event. */
-  lastActivityAt: time.nullable().optional(),
+  /** The draft differs from the released version (true when nothing is released). */
+  draftChanged: z.boolean(),
+  /** When it last handled an event. */
+  lastActivityAt: time.nullable(),
 });
 export type Bot = z.output<typeof botSchema>;
 
@@ -154,7 +155,7 @@ export const versionSchema = z.object({
 });
 export type Version = z.output<typeof versionSchema>;
 
-/** An event the bot handled. `name`, `user` and `channelName` are asked of the API and optional. */
+/** An event the bot handled. */
 export const activitySchema = z.object({
   id: z.string(),
   version: z.number().nullable().optional(),
@@ -165,9 +166,12 @@ export const activitySchema = z.object({
   wallMs: z.number(),
   cpuMs: z.number().nullable().optional(),
   at: time,
-  name: z.string().nullable().optional(),
-  user: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
-  channelName: z.string().nullable().optional(),
+  /** A command's name or a component's customId; null for messages and schedules. */
+  name: z.string().nullable(),
+  /** Null for schedules. */
+  user: z.object({ id: z.string(), name: z.string() }).nullable(),
+  /** Null until the bot is bound to that channel. */
+  channelName: z.string().nullable(),
 });
 export type Activity = z.output<typeof activitySchema>;
 

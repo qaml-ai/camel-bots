@@ -2,11 +2,11 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
 import { ApiError, type Me } from "@/api";
 import { useBot } from "@/api/queries";
-import { useNotice } from "@/lib/use-notice";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AddToDiscord } from "./add/add-to-discord";
-import { BuilderView } from "./builder/builder-view";
+import { AddToDiscord, type Returned } from "./add/add-to-discord";
+import { BuilderView, type MobileView } from "./builder/builder-view";
+import { useWide } from "@/lib/use-wide";
 import { CodeDialog } from "./code-dialog";
 import { Dashboard } from "./dashboard/dashboard";
 import { SettingsDialog } from "./settings-dialog";
@@ -17,10 +17,12 @@ export function BotPage({ me, botId }: { me: Me; botId: string }) {
   const bot = useBot(botId);
   const search = useSearch({ from: "/bots/$botId" });
   const navigate = useNavigate({ from: "/bots/$botId" });
-  const back = search.installed ? (search.guildId ?? null) : null;
-  const [adding, setAdding] = useState(!!back);
-  useNotice(search.installError ? `Adding camel bots to that server didn't finish: ${search.installError}` : null);
+  // Back from Discord's install page: "Add to Discord" opens again, on that server or with what went wrong.
+  const returned: Returned = search.installError ? { error: search.installError } : search.installed && search.guildId ? { guildId: search.guildId } : null;
+  const [adding, setAdding] = useState(!!returned);
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [pane, setPane] = useState<"chat" | "try">("chat");
+  const wide = useWide();
 
   if (bot.isError) {
     const missing = bot.error instanceof ApiError && bot.error.status === 404;
@@ -51,15 +53,22 @@ export function BotPage({ me, botId }: { me: Me; botId: string }) {
   const live = bot.data.bindings.length > 0 && bot.data.releasedVersion !== null;
   const tab: Tab = live ? (search.tab ?? "build") : "build";
   const setTab = (next: Tab) => navigate({ search: (prev) => ({ ...prev, tab: next === "build" ? undefined : next }), replace: true });
+  // On a phone, Dashboard is the third segment beside Chat and Try it.
+  const view: MobileView = tab === "dashboard" ? "dashboard" : pane;
+  const setView = (next: MobileView) => {
+    if (next !== "dashboard") setPane(next);
+    setTab(next === "dashboard" ? "dashboard" : "build");
+  };
+  const dashboard = <Dashboard bot={bot.data} onAdd={() => setAdding(true)} />;
 
   return (
     <div className="flex h-dvh flex-col">
       <TopBar bot={bot.data} tab={tab} onTab={setTab} onAdd={() => setAdding(true)} onPanel={setPanel} />
-      {tab === "build" ? <BuilderView bot={bot.data} me={me} /> : <Dashboard bot={bot.data} onAdd={() => setAdding(true)} />}
+      {tab === "dashboard" && wide ? dashboard : <BuilderView bot={bot.data} me={me} view={view} onView={setView} dashboard={live ? dashboard : undefined} />}
       <AddToDiscord
         bot={bot.data}
         open={adding}
-        initialGuild={back}
+        returned={returned}
         onOpenChange={(open) => {
           setAdding(open);
           if (!open && (search.installed || search.installError)) void navigate({ search: (prev) => ({ ...prev, installed: undefined, guildId: undefined, installError: undefined }), replace: true });

@@ -18,8 +18,8 @@ export default defineConfig(({ command }) => {
     build: { outDir: path.resolve(import.meta.dirname, "../dist/web"), emptyOutDir: true },
     server: {
       port: 5178,
-      // Against a local node: VITE_API=real npm run dev (the node on :8787 or API_TARGET).
-      proxy: api === "real" ? Object.fromEntries(["/api", "/auth"].map((prefix) => [prefix, { target: process.env.API_TARGET ?? "http://localhost:8787", changeOrigin: false }])) : undefined,
+      // Against a local node (see README.md): VITE_API=real npm run dev, the node on :8080 (or API_TARGET).
+      proxy: api === "real" ? Object.fromEntries(["/api", "/auth"].map((prefix) => [prefix, { target: process.env.API_TARGET ?? "http://localhost:8080", changeOrigin: false }])) : undefined,
     },
     test: { include: ["src/**/*.test.ts"] },
   };

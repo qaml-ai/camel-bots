@@ -41,8 +41,8 @@ export function SettingsPanel({ bot, onDeleted }: { bot: Bot; onDeleted?: () => 
 
   return (
     <div className="divide-y">
-      <Row title="Name" hint={`It's also its command in Discord: /${slugName(name) || bot.name}`} htmlFor={nameId}>
-        <Input id={nameId} value={name} maxLength={32} onChange={(event) => setName(slugName(event.target.value.replace(/ /g, "-")))} onBlur={rename} onKeyDown={(event) => event.key === "Enter" && rename()} className="sm:w-56" />
+      <Row title="Name" hint={`Its command in Discord will be /${slugName(name) || bot.name}`} htmlFor={nameId}>
+        <Input id={nameId} value={name} maxLength={32} onChange={(event) => setName(event.target.value)} onBlur={rename} onKeyDown={(event) => event.key === "Enter" && rename()} className="sm:w-56" />
       </Row>
       <Row title="Emoji" hint="Its face, wherever it shows.">
         <Popover>

@@ -10,7 +10,7 @@ const enc = encodeURIComponent;
 
 async function request(method: string, path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = {};
-  if (method !== "GET") headers["X-Requested-With"] = "camel-bots";
+  if (method !== "GET") headers["X-Requested-With"] = "fetch";
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body) });
   if (!response.ok) {
@@ -110,6 +110,6 @@ export const realApi: Api = {
     // The session names the agent handler for the bot's builder; the chat client mints its own short-lived browser
     // tokens through it (with our session cookie) and streams from camelRun directly.
     const session = await json(builderSessionSchema, "POST", `/api/bots/${enc(id)}/builder/session`, {});
-    return createAgentChat({ endpoint: session.endpoint, headers: { "X-Requested-With": "camel-bots" } });
+    return createAgentChat({ endpoint: session.endpoint, headers: { "X-Requested-With": "fetch" } });
   },
 };
