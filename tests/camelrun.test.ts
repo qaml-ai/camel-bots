@@ -30,6 +30,17 @@ test("definitions: an upsert by key, a new revision only when it changes, every 
   await assert.rejects(runtime.upsertDefinition("fake-def", { systemPrompt: "x" } as never), refusal(400));
 });
 
+test("definitions list the live agents made from them", async () => {
+  const definition = await runtime.upsertDefinition("fake-made", { name: "m", systemPrompt: "You help." });
+  const { session } = await runtime.upsertAgent("fake-made-agent", { definition: definition.id, subject: "u1" });
+  const made = async () => (await (await api(`/v1/definitions/${definition.id}/agents`)).json()).map((agent: { id: string }) => agent.id);
+  assert.deepEqual(await made(), [session.id]);
+  assert.equal((await api(`/v1/agents/${session.id}`, "DELETE")).status, 200);
+  assert.deepEqual(await made(), []);
+  await runtime.deleteDefinition(definition.id);
+  assert.equal((await api(`/v1/definitions/${definition.id}/agents`)).status, 404);
+});
+
 test("agents: keyed, with a workspace; their routes take ids (credentials keys too); what an upsert can't change; mounts", async () => {
   const { session } = await runtime.upsertAgent("fake-agent", { subject: "u1", context: { builder: "user" }, name: "a" });
   assert.equal((await runtime.agentCredentials("fake-agent")).id, session.id);
