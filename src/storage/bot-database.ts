@@ -5,12 +5,15 @@ import { promisify } from "node:util";
 import { gunzip as gunzipCallback, gzip as gzipCallback } from "node:zlib";
 import { constants, DatabaseSync, type Session, type StatementSync } from "node:sqlite";
 import type pg from "pg";
-import type { BotHost, SqlRow, SqlValue } from "../types.ts";
+import type { BotHost, BotStorage, SqlRow, SqlValue } from "../types.ts";
+import { LostClaim, QuotaExceeded, SqlRefused, StatementTimeout } from "./errors.ts";
 import { GuardedConnection } from "./guard.ts";
 import { appendRecord, chain, decodeRecord, encodeRecord, GENESIS, readLog, recordSnapshot, type Step } from "./log.ts";
 import type { ObjectStore } from "./object-store.ts";
-import { LostClaim, type Claim, type Ownership } from "./ownership.ts";
-import { classify, SqlRefused } from "./sql-text.ts";
+import type { Claim, Ownership } from "./ownership.ts";
+import { classify } from "./sql-text.ts";
+
+type BotSql = BotHost["sql"];
 
 const gzip = promisify(gzipCallback);
 const gunzip = promisify(gunzipCallback);
@@ -38,11 +41,6 @@ export const DEFAULT_LIMITS: StorageLimits = {
 /** When a snapshot is taken by itself, after a commit: this many records, or bytes of them, since the last. */
 export interface CompactionPolicy { records: number; bytes: number }
 export const DEFAULT_COMPACTION: CompactionPolicy = { records: 1_000, bytes: 32 * 1024 * 1024 };
-
-/** A limit a statement or event ran into; its message is for the bot's author. */
-export class QuotaExceeded extends Error {
-  constructor(message: string) { super(message); this.name = "QuotaExceeded"; }
-}
 
 /** A bot id names files and object keys, so it is kept plain. */
 const BOT_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -85,7 +83,7 @@ export interface BotDatabaseOptions {
  * The local file is only a cache: every acquire rebuilds it from the latest snapshot and the log after it (`open`), and
  * after a failed append it is rebuilt again before the next event, since that append may yet have landed.
  */
-export class BotDatabase implements Pick<BotHost["sql"], "exec" | "query" | "begin" | "commit" | "rollback"> {
+export class BotDatabase implements BotStorage, BotSql {
   readonly bot: string;
   readonly limits: StorageLimits;
   readonly claim: Claim;
@@ -123,6 +121,9 @@ export class BotDatabase implements Pick<BotHost["sql"], "exec" | "query" | "beg
     await database.restore();
     return database;
   }
+
+  /** BotHost["sql"] for the event's handler: this database's own statement methods. */
+  get sql(): BotSql { return this; }
 
   /** The log position the local file reflects. */
   get position() { return { seq: this.seq, snapshotSeq: this.snapshotSeq }; }
@@ -498,7 +499,7 @@ function keylessTable(db: DatabaseSync): string | undefined {
 
 function translate(error: unknown, limits: StorageLimits): Error {
   const message = (error as Error)?.message ?? String(error);
-  if (/^interrupted$/.test(message)) return new QuotaExceeded(`The statement ran longer than ${limits.statementMs} ms`);
+  if (/^interrupted$/.test(message)) return new StatementTimeout(`The statement ran longer than ${limits.statementMs} ms`);
   if (/database or disk is full/.test(message)) return new QuotaExceeded(`The database is full (${limits.maxBytes} bytes at most)`);
   if (/not authorized|authorization denied/.test(message)) return new SqlRefused(`Not allowed: ${message}`);
   return error instanceof Error ? error : new Error(message);

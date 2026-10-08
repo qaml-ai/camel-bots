@@ -7,10 +7,7 @@
 
 export type StatementKind = "schema" | "other";
 
-/** Thrown for SQL a bot may not run; its message is for the bot's author. */
-export class SqlRefused extends Error {
-  constructor(message: string) { super(message); this.name = "SqlRefused"; }
-}
+import { SqlRefused } from "./errors.ts";
 
 /** The statement's words outside strings, quoted names and comments, upper-cased, with `(`, `)` and `;` as words. */
 function words(sql: string): string[] {

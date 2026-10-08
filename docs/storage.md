@@ -1,0 +1,29 @@
+# Bot storage: how it works and where it stops
+
+For operators and contributors; bot authors want [bot-authoring.md](bot-authoring.md). The code is `src/storage/`, its
+tables `migrations/002_storage.sql`.
+
+- **One writer per bot.** A node owns a bot through a lease in `bot_owners` (session and epoch) while its heartbeat in
+  `nodes` is live; any node takes a bot whose owner's heartbeat expired (default TTL 30 s). Every write the owner makes
+  to Postgres is conditional on its epoch, so a node taken for dead cannot write once a successor has the bot.
+- **Durable before acknowledged.** An event's writes (SQLite session changesets, schema changes as SQL, AUTOINCREMENT
+  counters) become one record in `bot_log`, appended before the local commit. When `commitEvent` resolves they are in
+  Postgres; the local file only ever holds what the log has.
+- **At most once.** When an append fails without a clear outcome (a connection lost after Postgres committed), the
+  event fails and is not retried, though its writes may have been kept. The node rebuilds the bot's file from the log
+  before its next event, so the database stays consistent either way.
+- **Snapshots.** Compaction uploads a gzipped `VACUUM INTO` copy to `snapshots/<bot>/<seq>-<epoch>.sqlite.gz`, then, in
+  one short fenced transaction, records it in `bot_snapshots` and deletes the log records it covers. It runs after
+  1000 records or 32 MB of them, and when a bot is released.
+- **Restore.** Each acquire rebuilds the file from the latest snapshot (checked against its sha256) and the records
+  after it (gap-free, each continuing a sha256 hash chain), in a temporary file swapped in at the end.
+- **Limits** are enforced in SQLite itself: the size cap through `max_page_count`, the statement deadline and the
+  authorizer through `native/sqlite-guard` (Node 22's node:sqlite exposes neither a progress handler nor an authorizer).
+
+Known gaps:
+
+- **Orphan snapshots.** A compaction whose fenced transaction fails (its node lost the bot) leaves its upload in object
+  storage, unreferenced. A background job will delete objects under `snapshots/` that `bot_snapshots` does not name
+  (not built yet; low priority, the objects are small and rare).
+- A dead node's bots wait for its heartbeat to expire: there is no probing of late peers.
+- Every acquire restores fully; the local file of an earlier ownership is not reused.
