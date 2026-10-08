@@ -1,4 +1,4 @@
-import type { Activity, Bot } from "@/api/types";
+import type { Activity, Bot, LogLine } from "@/api/types";
 import { commandText } from "./commands";
 
 type ActivityBot = Pick<Bot, "name" | "app">;
@@ -32,6 +32,20 @@ export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name
   if (event.kind === "interaction") return { who, action: event.name ? "clicked" : "clicked a button", code: event.name ?? null, forWhom: null, where };
   if (event.kind === "schedule") return { who: null, action: "Ran on schedule", code: event.name ?? null, forWhom: null, where };
   return { who, action: who ? "sent a message" : "A message", code: null, forWhom: null, where };
+}
+
+/** A row as one sentence, for screen readers as it arrives: "kit used /mochi roll in #dice-tower". */
+export function eventText(bot: ActivityBot, event: Pick<Activity, "kind" | "name" | "ok" | "user" | "channelName">): string {
+  const line = eventLine(bot, event);
+  return [line.who, line.action, line.code, line.forWhom && `for ${line.forWhom}`, line.where && `in ${line.where}`].filter(Boolean).join(" ");
+}
+
+/**
+ * Whether a page of logs (newest first) reaches back before an event, so older pages can't hold its lines: a bot logs
+ * while it handles an event, never before it (with a minute's leeway for clocks).
+ */
+export function reachesBefore(page: readonly Pick<LogLine, "at">[], at: number): boolean {
+  return page.some((line) => line.at < at - 60_000);
 }
 
 /**

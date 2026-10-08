@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Activity, BotApp } from "@/api/types";
-import { eventLine, eventSubject, fixRequest, problemsLabel, usesInLastDay } from "./activity";
+import { eventLine, eventSubject, eventText, fixRequest, problemsLabel, reachesBefore, usesInLastDay } from "./activity";
 
 const mochi = { name: "mochi", app: null };
 const pebble: BotApp = { id: "1300000000000000077", name: "Pebble", avatarUrl: null, status: "ready" };
@@ -67,5 +67,22 @@ describe("problemsLabel", () => {
     expect(problemsLabel(1, false)).toBe("1 problem");
     expect(problemsLabel(2, false)).toBe("2 problems");
     expect(problemsLabel(2, true)).toBe("Showing 2 problems");
+  });
+});
+
+describe("eventText", () => {
+  it("reads a row as one sentence", () => {
+    expect(eventText(mochi, event())).toBe("kit used /mochi roll in #dice-tower");
+    expect(eventText(own, event({ ok: false }))).toBe("Failed on /roll for kit in #dice-tower");
+    expect(eventText(mochi, event({ kind: "schedule", name: "daily", user: null, channelName: null }))).toBe("Ran on schedule daily");
+  });
+});
+
+describe("reachesBefore", () => {
+  it("is true once a page of logs goes back past the event", () => {
+    const at = Date.parse("2026-10-08T12:00:00Z");
+    expect(reachesBefore([{ at: at + 5 }, { at: at - 30_000 }], at)).toBe(false);
+    expect(reachesBefore([{ at: at + 5 }, { at: at - 61_000 }], at)).toBe(true);
+    expect(reachesBefore([], at)).toBe(false);
   });
 });

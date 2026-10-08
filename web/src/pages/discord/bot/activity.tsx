@@ -1,11 +1,12 @@
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, MessageSquare, MousePointerClick, Slash, Timer, TriangleAlert, X } from "lucide-react";
-import { useId, useState } from "react";
-import type { Activity, Bot } from "@/api";
-import { useEvents, useLogs } from "@/api/queries";
+import { useEffect, useId, useRef, useState } from "react";
+import { api, type Activity, type Bot, type LogLine } from "@/api";
+import { keys, useEvents } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { eventLine, fixRequest, problemsLabel } from "@/lib/activity";
+import { eventLine, eventText, fixRequest, problemsLabel, reachesBefore } from "@/lib/activity";
 import { handDraft } from "@/lib/builder-draft";
 import { ago, clock } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -23,13 +24,21 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
   const navigate = useNavigate();
   const [only, setOnly] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  if (events.isPending) return <div className="grid gap-2">{[0, 1, 2].map((index) => <Skeleton key={index} className="h-13 rounded-xl" />)}</div>;
   const items = events.data?.items ?? [];
+  const arrived = useArrivals(bot, items, !events.isPending);
+  // New rows are said once, in their own line; the list itself isn't read out again.
+  const said = (
+    <p role="status" className="sr-only">
+      {arrived}
+    </p>
+  );
+  if (events.isPending) return <div className="grid gap-2">{[0, 1, 2].map((index) => <Skeleton key={index} className="h-13 rounded-xl" />)}</div>;
   if (!items.length)
     return (
       <div className="grid gap-1 rounded-xl border border-dashed border-input p-8 text-center text-sm text-muted-foreground">
         <b className="font-semibold text-dc-strong">Nothing yet</b>
         <span>When people use {bot.name} in Discord, it shows up here as it happens.</span>
+        {said}
       </div>
     );
   const problems = items.filter((event) => !event.ok).length;
@@ -59,13 +68,38 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
           </button>
         </div>
       ) : null}
-      <ol aria-label={showing ? "Problems" : "Everything it did"} aria-live="polite" className="rounded-xl border bg-card">
+      <ol aria-label={showing ? "Problems" : "Everything it did"} className="rounded-xl border bg-card">
         {(showing ? items.filter((event) => !event.ok) : items).map((event) => (
           <Row key={event.id} bot={bot} event={event} open={open === event.id} onOpen={() => setOpen(open === event.id ? null : event.id)} onFix={() => fix(event)} />
         ))}
       </ol>
+      {said}
     </section>
   );
+}
+
+/** What arrived since the panel showed, live, as words for screen readers: the newest row, or how many came. */
+function useArrivals(bot: Bot, items: Activity[], loaded: boolean): string {
+  const seen = useRef<string | null | undefined>(undefined);
+  const [said, setSaid] = useState("");
+  const newest = items[0]?.id ?? null;
+  const latest = useRef({ bot, items });
+  latest.current = { bot, items };
+  useEffect(() => {
+    if (!loaded) return;
+    // The rows it opened with aren't news.
+    if (seen.current === undefined) {
+      seen.current = newest;
+      return;
+    }
+    if (newest === seen.current) return;
+    const { bot, items } = latest.current;
+    const fresh = seen.current === null ? items.length : items.findIndex((event) => event.id === seen.current);
+    seen.current = newest;
+    if (fresh === 1) setSaid(eventText(bot, items[0]));
+    else if (fresh > 1) setSaid(`${fresh} new, the latest: ${eventText(bot, items[0])}`);
+  }, [newest, loaded]);
+  return said;
 }
 
 function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; open: boolean; onOpen: () => void; onFix: () => void }) {
@@ -102,7 +136,7 @@ function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; o
               <Button variant="grey" className={small} onClick={onFix}>
                 Ask camel-builder to fix
               </Button>
-              <button type="button" aria-expanded={open} aria-controls={details} onClick={onOpen} className="rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+              <button type="button" aria-expanded={open} aria-controls={open ? details : undefined} onClick={onOpen} className="rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
                 Details
               </button>
             </div>
@@ -113,7 +147,7 @@ function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; o
       <span className={cn("flex-none", event.ok ? "text-success" : "text-warning")}>
         {event.ok ? <Check aria-label="Worked" className="size-3.5" /> : <TriangleAlert aria-label="Failed" className="size-3.5" />}
       </span>
-      <time dateTime={new Date(event.at).toISOString()} title={clock(event.at)} className="flex-none text-right text-[13px] text-muted-foreground max-md:ml-auto md:w-[72px]">
+      <time dateTime={new Date(event.at).toISOString()} title={clock(event.at)} className="flex-none text-right text-[13px] whitespace-nowrap text-muted-foreground max-md:ml-auto md:min-w-[72px]">
         {ago(event.at)}
       </time>
     </li>
@@ -122,13 +156,15 @@ function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; o
 
 /** The technical side of a problem: its error, and what the bot logged while handling it. */
 function Details({ id, bot, event }: { id: string; bot: Bot; event: Activity }) {
-  const logs = useLogs(bot.id);
-  const lines = (logs.data?.items ?? []).filter((line) => line.eventId === event.id).reverse();
+  const logs = useQuery({ queryKey: [...keys.logs(bot.id), "event", event.id], queryFn: () => logsFor(bot.id, event), staleTime: 60_000 });
+  const lines = logs.data ?? [];
   return (
     <div id={id} className="mt-1.5 grid gap-1.5 rounded-md bg-muted px-2 py-1.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
       {event.error ? <p className="text-foreground">{event.error}</p> : null}
       {logs.isPending ? (
         <p>Loading its logs…</p>
+      ) : logs.isError ? (
+        <p>Its logs didn't load.</p>
       ) : lines.length ? (
         <ol aria-label="Its logs" className="grid gap-0.5">
           {lines.map((line) => (
@@ -137,9 +173,27 @@ function Details({ id, bot, event }: { id: string; bot: Bot; event: Activity }) 
             </li>
           ))}
         </ol>
-      ) : event.error ? null : (
-        <p>It didn't log anything.</p>
+      ) : (
+        <p>No logs found in recent history.</p>
       )}
     </div>
   );
+}
+
+const LOG_PAGES = 10;
+
+/**
+ * An event's log lines, oldest first. The API has no filter by event, so its pages (newest first) are read back until
+ * one reaches before the event, as far as `LOG_PAGES`; a bot keeps only its recent logs anyway.
+ */
+async function logsFor(botId: string, event: Activity): Promise<LogLine[]> {
+  const lines: LogLine[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < LOG_PAGES; page++) {
+    const { items, nextCursor } = await api.logs(botId, cursor);
+    lines.push(...items.filter((line) => line.eventId === event.id));
+    if (!nextCursor || reachesBefore(items, event.at)) break;
+    cursor = nextCursor;
+  }
+  return lines.reverse();
 }
