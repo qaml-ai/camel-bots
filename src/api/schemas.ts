@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HANDLERS } from "../types.ts";
 
 /**
  * The web API's shapes: requests are checked against these, and openapi.json is generated from them
@@ -30,7 +31,9 @@ export const BotApp = z.object({
 }).meta({ id: "BotApp" });
 
 export const Bot = z.object({
-  id: z.string(), name: z.string(), description: z.string(), avatarEmoji: z.string(),
+  id: z.string(),
+  name: z.string().describe("Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there)"),
+  description: z.string(), avatarEmoji: z.string(),
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
   releasedVersion: z.number().int().nullable(),
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
@@ -46,7 +49,7 @@ const botName = z.string().trim().min(1).max(32).transform(name => name.toLowerC
 
 export const CreateBot = z.object({ name: botName, description: z.string().trim().min(1).max(100) }).meta({ id: "CreateBot" });
 export const UpdateBot = z.object({
-  name: botName.optional(), description: z.string().trim().min(1).max(100).optional(),
+  name: botName.optional().describe("Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app)"), description: z.string().trim().min(1).max(100).optional(),
   avatarEmoji: z.string().min(1).max(16).optional(), paused: z.boolean().optional(),
 }).meta({ id: "UpdateBot" });
 
@@ -59,8 +62,8 @@ export const ManifestSchema = z.object({
 }).loose().meta({ id: "Manifest" });
 export const CheckResult = z.object({
   ok: z.boolean(), manifest: ManifestSchema.optional(),
-  handlers: z.array(z.enum(["message", "command", "interaction", "schedule"])).optional()
-    .describe("When it bundles: which handlers its default export has, in the order listed. A `message` handler reads ordinary messages, whose text needs the app's Message Content intent"),
+  handlers: z.array(z.enum(HANDLERS)).optional()
+    .describe("When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot"),
   problems: z.array(Problem),
 }).meta({ id: "CheckResult" });
 

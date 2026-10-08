@@ -3,7 +3,10 @@ import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db } from "../db.ts";
 import type { BotEvent, BotManifest, HandlerName } from "../types.ts";
-import { AppError, AppUnavailable, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError, type DiscordAdmin, type DiscordRest, type PgBotDirectory } from "../discord/index.ts";
+import {
+  AppError, AppUnavailable, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError,
+  type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
+} from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, type CodeExecutor } from "../runtime/index.ts";
 import { typecheck } from "../runtime/typecheck.ts";
 import type { Dispatcher, PreviewResult } from "../app/dispatcher.ts";
@@ -11,6 +14,7 @@ import type { Versions } from "../app/versions.ts";
 import { avatarUrl } from "./apps.ts";
 import type { Draft } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
+import { isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 
 export const ENTRY = "bot.ts";
@@ -131,7 +135,9 @@ export class Bots {
     return (await this.list(user, bot))[0];
   }
 
+  /** A bot on Camel's app, named by its owner: the name must be free among their bots. */
   async create(user: string, input: { name: string; description: string }) {
+    await this.nameFree(user, input.name);
     const bot = `b${randomBytes(8).toString("hex")}`;
     try { await saveBotProfile(this.deps.admin, { id: bot, name: input.name, description: input.description }); }
     catch (error) { throw this.conflict(error); }
@@ -141,11 +147,16 @@ export class Bots {
     return this.get(user, bot);
   }
 
+  /** A new name only for a bot on Camel's app (free among the owner's bots): under its own app, it has the app's. */
   async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; paused?: boolean }) {
     await this.owned(user, bot);
     if (input.name !== undefined || input.description !== undefined) {
-      const current = await this.deps.admin.directory.bot(bot);
-      try { await saveBotProfile(this.deps.admin, { ...current!, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) }); }
+      const current = (await this.deps.admin.directory.bot(bot))!;
+      if (input.name !== undefined && input.name !== current.name) {
+        if (current.app) throw new ApiError(409, "name_from_app", `${current.name} runs under its own Discord app, so its name comes from the app's. Rename the app instead.`);
+        await this.nameFree(user, input.name, bot);
+      }
+      try { await saveBotProfile(this.deps.admin, { ...current, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) }); }
       catch (error) { throw this.conflict(error); }
     }
     await this.deps.db.query(`
@@ -168,16 +179,21 @@ export class Bots {
     await this.deps.db.query("delete from app_bots where bot = $1", [bot]);
   }
 
-  /** Run the bot under one of its owner's own Discord apps, or back under the shared camel app (null). */
+  /**
+   * Run the bot under one of its owner's own Discord apps, where it takes the app's name, or back under the shared camel
+   * app (null), where it keeps the name it has.
+   */
   async move(user: string, bot: string, app: string | null) {
     await this.owned(user, bot);
+    let record: AppRecord | undefined;
     if (app) {
-      if (!this.deps.admin.apps) throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord apps are not configured on this server");
-      const record = await this.deps.admin.apps.owned(user, app).catch(error => { throw this.conflict(error); });
+      record = await this.apps().owned(user, app).catch(error => { throw this.conflict(error); });
       if (record.bot && record.bot !== bot) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
     }
     try { await moveBot(this.deps.admin, bot, app); }
     catch (error) { throw this.conflict(error); }
+    // Renamed once it is under the app, where no guild's other bots constrain its name.
+    if (record) await this.nameAfterApp(user, bot, record.name, { keep: false });
     await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
     return this.get(user, bot);
   }
@@ -185,6 +201,70 @@ export class Bots {
   /** Register the bot's released commands again where it runs (after its app got a working token back). */
   async resyncCommands(bot: string) {
     await releaseBot(this.deps.admin, bot, await this.deps.admin.directory.manifest(bot));
+  }
+
+  // Names: a bot's name is unique among its owner's bots, and under its own app it is made from the app's name.
+
+  /** 409 name_taken when another of the owner's bots (not `except`) is called `name`. */
+  private async nameFree(user: string, name: string, except?: string) {
+    if ((await this.otherNames(user, except)).includes(name)) throw new ApiError(409, "name_taken", `You already have a bot called ${name}. Pick another name.`);
+  }
+
+  private async otherNames(user: string, except?: string): Promise<string[]> {
+    const { rows } = await this.deps.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.owner = $1 and b.bot is distinct from $2", [user, except ?? null]);
+    return rows.map(row => row.name);
+  }
+
+  /**
+   * Name a bot under its own app after the app (`nameFromApp`, numbered when another of the owner's bots has that
+   * name). With `keep`, a name already made from it (`base` or `base-2`, …) stays. Returns its old name when it changed.
+   */
+  private async nameAfterApp(user: string, bot: string, appName: string, { keep }: { keep: boolean }): Promise<string | null> {
+    const base = nameFromApp(appName);
+    const current = (await this.deps.admin.directory.bot(bot))!;
+    if (keep && isNameFrom(current.name, base)) return null;
+    const name = uniqueName(base, await this.otherNames(user, bot));
+    if (name === current.name) return null;
+    try { await saveBotProfile(this.deps.admin, { ...current, name }); }
+    catch (error) { throw this.conflict(error); }
+    return current.name;
+  }
+
+  // The owner's own Discord apps, where a change touches the bot one runs: the bot follows its app's name.
+
+  private apps() {
+    if (!this.deps.admin.apps) throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord apps are not configured on this server");
+    return this.deps.admin.apps;
+  }
+
+  /** After its name may have changed on Discord: the bot the app runs, if any, follows it. */
+  private async appNamed(user: string, record: AppRecord): Promise<AppRecord> {
+    if (record.bot) await this.nameAfterApp(user, record.bot, record.name, { keep: true });
+    return record;
+  }
+
+  /** Connect an app with its bot token (or connect it again, reading its name from Discord). */
+  async connectApp(user: string, token: string) {
+    return this.appNamed(user, await this.apps().connect(user, token));
+  }
+
+  /** Give a connected app a new token: commands released meanwhile reach it now. */
+  async replaceAppToken(user: string, app: string, token: string) {
+    const apps = this.apps();
+    await apps.owned(user, app);
+    const record = await apps.connect(user, token, app);
+    if (record.bot) await this.resyncCommands(record.bot);
+    return this.appNamed(user, record);
+  }
+
+  /** Change what Discord shows for the app: its name, avatar, banner, description or custom status. */
+  async updateApp(user: string, app: string, input: AppProfileInput) {
+    return this.appNamed(user, await this.apps().updateProfile(user, app, input));
+  }
+
+  /** Read the app's profile and intents from Discord again. */
+  async refreshApp(user: string, app: string) {
+    return this.appNamed(user, await this.apps().refresh(user, app));
   }
 
   private conflict(error: unknown) {

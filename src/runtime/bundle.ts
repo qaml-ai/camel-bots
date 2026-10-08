@@ -1,14 +1,12 @@
 import { posix } from "node:path";
 import { build, type Plugin } from "esbuild";
 import { z } from "zod";
-import { HANDLER_OF, type BotManifest, type HandlerName } from "../types.ts";
+import { HANDLERS, type BotManifest, type HandlerName } from "../types.ts";
 import { type CodeExecutor } from "./codemode.ts";
 import { errorText } from "./rpc.ts";
 import { EVENT_LIMITS, execute } from "./run.ts";
 
 export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, scriptBytes: 512 * 1024 });
-/** The handlers the runtime calls, in this order. */
-const HANDLERS = Object.values(HANDLER_OF);
 
 const name = z.string().regex(/^[-_\p{Ll}\p{N}]{1,32}$/u, "lowercase letters, digits, - and _, at most 32");
 const description = z.string().min(1).max(100);
@@ -121,9 +119,14 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
     bridge: { names: [], call: async () => null }, ...(options.pool ? { pool: options.pool } : {}),
   }).catch(error => { throw problem("The bot does not load", errorText(error)); });
   if (!result.ok) throw problem("The bot does not load", `${result.error.message}${result.error.stack ? `\n${result.error.stack}` : ""}`);
-  // Its other functions are the bot's own business: the runtime never calls them.
-  const handlers = HANDLERS.filter(name => result.handlers?.includes(name));
-  if (!handlers.length) throw problem("No handlers", "The bot's default export has no handlers: export default { async message(event, ctx) {} }, and command, interaction or schedule");
+  // Its other functions are the bot's own business: the runtime never calls them. (Lists, whatever the sandbox returned.)
+  const listed: unknown[] = Array.isArray(result.handlers) ? result.handlers : [];
+  const handlers = HANDLERS.filter(name => listed.includes(name));
+  if (!handlers.length) {
+    const others = (Array.isArray(result.others) ? result.others : []).filter((name): name is string => typeof name === "string").map(name => `\`${name.slice(0, 40)}\``);
+    const found = others.length ? ` (it has ${others.join(", ")}, which ${others.length === 1 ? "is not a handler" : "are not handlers"})` : "";
+    throw problem("No handlers", `The bot's default export has no handlers: export default { async message(event, ctx) {} }, and command, interaction or schedule${found}`);
+  }
   const manifest = BotManifestSchema.safeParse(result.manifest ?? {});
   if (!manifest.success) throw new BundleError("Invalid manifest", manifest.error.issues.map(issue => ({ message: `manifest${issue.path.map(part => typeof part === "number" ? `[${part}]` : `.${String(part)}`).join("")}: ${issue.message}` })));
   return { manifest: manifest.data, handlers };

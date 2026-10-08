@@ -95,8 +95,16 @@ test("a bundle names its handlers: the runtime's own, in their order", { skip, t
   // Loading the script again (as a rollback does) reads the same.
   assert.deepEqual(await loadScript(bundled.script, { pool }), { manifest: {}, handlers: ["message", "interaction", "schedule"] });
   assert.deepEqual((await bundleBot({ "bot.ts": `export default { async command() {} };` }, "bot.ts", { pool })).handlers, ["command"]);
-  // Functions the runtime never calls are not handlers.
-  await assert.rejects(bundleBot({ "bot.ts": `export default { helper() {}, messages() {} };` }, "bot.ts", { pool }), /no handlers/);
+  // Inherited methods count, as an event finds them.
+  const dice = await bundleBot({ "bot.ts": `class Dice { async command(event, ctx) { await ctx.reply("rolled"); } } export default new Dice();` }, "bot.ts", { pool });
+  assert.deepEqual(dice.handlers, ["command"]);
+  const { host, calls } = fakeHost();
+  assert.equal((await run({ bot: "b1", version: 1, script: dice.script, manifest: dice.manifest, createdAt: 0 }, events.command, host)).ok, true);
+  assert.deepEqual(calls, [["reply", "command", "rolled"]]);
+  // Functions the runtime never calls are not handlers, and the error names them.
+  await assert.rejects(bundleBot({ "bot.ts": `export default { helper() {}, messages() {} };` }, "bot.ts", { pool }), /no handlers.*\(it has `helper`, `messages`, which are not handlers\)/s);
+  await assert.rejects(bundleBot({ "bot.ts": `export default { messsage() {} };` }, "bot.ts", { pool }), /\(it has `messsage`, which is not a handler\)/);
+  await assert.rejects(bundleBot({ "bot.ts": `export default { label: "x" };` }, "bot.ts", { pool }), /or schedule$/);
 });
 
 test("each handler kind runs for its event, and a missing handler is a no-op", { skip, timeout: 30_000 }, async () => {

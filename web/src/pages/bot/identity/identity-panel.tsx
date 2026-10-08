@@ -142,7 +142,7 @@ function AppEditor({ bot, app }: { bot: Bot; app: DiscordApp }) {
           <div className="space-y-1.5">
             <Label htmlFor={ids.name}>Name</Label>
             <Input id={ids.name} value={draft.name} minLength={2} maxLength={32} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-            <p className="text-xs text-muted-foreground">Discord allows about two name changes an hour. {bot.name} keeps its name in camel bots.</p>
+            <p className="text-xs text-muted-foreground">Discord allows about two name changes an hour. Its name in camel bots follows this one.</p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor={ids.status}>Custom status</Label>

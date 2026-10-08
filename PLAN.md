@@ -143,6 +143,12 @@ the manifest's commands as the app's global commands (`/roll`, not `/mochi roll`
 app's token, with that token's own rate limits; a 401 marks the app `needs_token`. A bot moves between the shared app
 and its own app (its commands move with it); under its own app it never collides with the shared app's bots.
 
+A bot has one name, its handle, unique among its owner's bots (`src/api/names.ts`, enforced in `Bots`; existing
+duplicates stay). On the shared app the owner picks it (409 `name_taken` when another of their bots has it). Under its
+own app it is made from the app's name ("Dicey Bot" is `dicey-bot`, numbered `dicey-bot-2` when taken) and follows it:
+when the app's name changes (an edit, a refresh, a new token), the bot is renamed unless its name is already made from
+the new one; renaming the bot itself is refused (409 `name_from_app`). Back on the shared app it keeps its name.
+
 Gateway shards are assigned to nodes statically for now (`DISCORD_SHARDS`). In milestone 4 they become leased like bots:
 the same ownership table with actor `shard:<n>`, so a dead node's shards move to a live one.
 
