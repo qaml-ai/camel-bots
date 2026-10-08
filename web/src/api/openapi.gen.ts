@@ -189,7 +189,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Release a version, or a new one bundled from the draft */
+        /** Release a version, or a new one from the draft: 422 draft_invalid, with its problems, unless it checks clean (types included) */
         post: operations["postApiBotsBy_idRelease"];
         delete?: never;
         options?: never;
@@ -354,10 +354,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Problem: {
+            file?: string;
+            line?: number;
+            message: string;
+        };
         Error: {
             error: {
                 code: string;
                 message: string;
+                /** @description draft_invalid: what check found */
+                problems?: components["schemas"]["Problem"][];
             };
         };
         Me: {
@@ -376,6 +383,8 @@ export interface components {
         Channel: {
             id: string;
             name: string;
+            /** @description Its category's name */
+            category: string | null;
         };
         Binding: {
             guildId: string;
@@ -394,6 +403,10 @@ export interface components {
              */
             status: "draft" | "live" | "paused" | "error";
             releasedVersion: number | null;
+            /** @description The draft differs from the released version (true when nothing is released) */
+            draftChanged: boolean;
+            /** @description ISO 8601: its latest event */
+            lastActivityAt: string | null;
             bindings: components["schemas"]["Binding"][];
             /** @description ISO 8601 */
             updatedAt: string;
@@ -418,11 +431,6 @@ export interface components {
         };
         PutFile: {
             content: string;
-        };
-        Problem: {
-            file?: string;
-            line?: number;
-            message: string;
         };
         Manifest: {
             commands?: {
@@ -518,6 +526,15 @@ export interface components {
             wallMs: number;
             cpuMs: number | null;
             at: string;
+            /** @description A command's name or a component's customId; null for messages and schedules */
+            name: string | null;
+            /** @description Who did it; null for schedules */
+            user: {
+                id: string;
+                name: string;
+            } | null;
+            /** @description Where, when it is a channel the bot is in */
+            channelName: string | null;
         };
         BotLog: {
             id: string;

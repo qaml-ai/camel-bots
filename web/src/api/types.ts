@@ -41,9 +41,9 @@ export const botSchema = z.object({
   releasedVersion: z.number().nullable(),
   bindings: z.array(bindingSchema),
   updatedAt: time,
-  /** Optional (asked of the API): the draft has changes the live version doesn't. */
+  /** The draft differs from the released version (true when nothing is released). */
   draftChanged: z.boolean().optional(),
-  /** Optional (asked of the API): when it last handled an event. */
+  /** When it last handled an event. */
   lastActivityAt: time.nullable().optional(),
 });
 export type Bot = z.output<typeof botSchema>;
@@ -154,7 +154,7 @@ export const versionSchema = z.object({
 });
 export type Version = z.output<typeof versionSchema>;
 
-/** An event the bot handled. `name`, `user` and `channelName` are asked of the API and optional. */
+/** An event the bot handled. */
 export const activitySchema = z.object({
   id: z.string(),
   version: z.number().nullable().optional(),
