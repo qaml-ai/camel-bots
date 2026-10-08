@@ -52,7 +52,7 @@ export function storeBot(client: QueryClient, bot: Bot) {
   client.setQueryData<Bot[]>(keys.bots, (bots) => bots?.map((candidate) => (candidate.id === bot.id ? bot : candidate)));
 }
 
-/** The draft changed (the builder wrote files, or you edited one): refetch what depends on it. */
+/** The draft changed (the builder saved): refetch what depends on it. */
 export function invalidateDraft(client: QueryClient, id: string) {
   void client.invalidateQueries({ queryKey: keys.bot(id) });
   void client.invalidateQueries({ queryKey: keys.bots, exact: true });

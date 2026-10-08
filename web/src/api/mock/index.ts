@@ -155,12 +155,6 @@ export const mockApi: Api = {
     if (content === undefined) throw new ApiError(404, "not_found", `There's no ${path}.`);
     return content;
   },
-  async saveFile(id, path, content) {
-    await latency();
-    const entry = find(id);
-    entry.files[path] = content;
-    touch(entry);
-  },
   async check(id) {
     await latency();
     const entry = find(id);

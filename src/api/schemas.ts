@@ -52,7 +52,6 @@ export const UpdateBot = z.object({
 
 export const FileEntry = z.object({ path: z.string(), size: z.number().int() }).meta({ id: "FileEntry" });
 export const FileContent = z.object({ path: z.string(), content: z.string() }).meta({ id: "FileContent" });
-export const PutFile = z.object({ content: z.string() }).meta({ id: "PutFile" });
 
 export const ManifestSchema = z.object({
   commands: z.array(z.record(z.string(), z.unknown())).optional(),

@@ -192,7 +192,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual((await call(bo, "GET", "/api/bots")).body, []);
   for (const [method, path, json] of [
     ["GET", `/api/bots/${bot.id}`], ["PATCH", `/api/bots/${bot.id}`, { paused: true }], ["DELETE", `/api/bots/${bot.id}`],
-    ["GET", `/api/bots/${bot.id}/files`], ["GET", `/api/bots/${bot.id}/files/bot.ts`], ["PUT", `/api/bots/${bot.id}/files/x.ts`, { content: "" }],
+    ["GET", `/api/bots/${bot.id}/files`], ["GET", `/api/bots/${bot.id}/files/bot.ts`],
     ["POST", `/api/bots/${bot.id}/check`], ["POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "hi" }], ["DELETE", `/api/bots/${bot.id}/preview`],
     ["GET", `/api/bots/${bot.id}/versions`], ["POST", `/api/bots/${bot.id}/release`, {}], ["POST", `/api/bots/${bot.id}/rollback`, { version: 1 }],
     ["GET", `/api/bots/${bot.id}/install`], ["POST", `/api/bots/${bot.id}/bindings`, { guildId: OTHER_GUILD, channelId: CHANNEL }],
@@ -202,7 +202,10 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     assert.equal(answer.status, 404, `${method} ${path}`);
   }
 
-  // Drafts: write a counter, check it.
+  // Drafts (the builder's to write): a counter, checked.
+  const write = (path: string, content: string) => db.query(
+    "insert into bot_files (bot, path, content) values ($1, $2, $3) on conflict (bot, path) do update set content = excluded.content", [bot.id, path, content]);
+  const remove = (path: string) => db.query("delete from bot_files where bot = $1 and path = $2", [bot.id, path]);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["bot.ts"]);
   const source = `
     import type { Bot, Manifest } from "camel-bots";
@@ -214,12 +217,13 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
         await ctx.reply({ content: "count " + count, components: [{ type: "row", components: [{ type: "button", customId: "again", label: "Again" }] }] });
       },
     } satisfies Bot;`;
-  assert.equal((await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source })).status, 200);
-  assert.equal((await call(ana, "PUT", `/api/bots/${bot.id}/files/../x.ts`, { content: "" })).status, 404);
-  assert.equal((await call(ana, "PUT", `/api/bots/${bot.id}/files/a%2F..%2Fb.ts`, { content: "" })).status, 400);
+  await write("bot.ts", source);
+  // The web app only reads the code: the builder writes it.
+  assert.equal((await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source })).status, 405);
+  assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/files/bot.ts`)).status, 405);
   assert.deepEqual((await call(ana, "POST", `/api/bots/${bot.id}/check`)).body, { ok: true, manifest: { commands: [{ name: "add", description: "Add one" }] }, problems: [] });
   // Untyped handlers still bundle; their type errors are reported with file and line.
-  await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source.replace("} satisfies Bot;", "};") });
+  await write("bot.ts", source.replace("} satisfies Bot;", "};"));
   const untyped = (await call(ana, "POST", `/api/bots/${bot.id}/check`)).body;
   assert.equal(untyped.ok, false);
   assert.deepEqual(untyped.manifest, { commands: [{ name: "add", description: "Add one" }] });
@@ -233,15 +237,15 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // (A message: this bot has no message handler, so the preview database stays as it is.)
   const untypedPreview = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "hi" })).body;
   assert.deepEqual([untypedPreview.outcome.ok, untypedPreview.actions], [true, []]);
-  await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source });
-  await call(ana, "PUT", `/api/bots/${bot.id}/files/broken.ts`, { content: "export const x = (;" });
-  await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: `import "./broken";\n${source}` });
+  await write("bot.ts", source);
+  await write("broken.ts", "export const x = (;");
+  await write("bot.ts", `import "./broken";\n${source}`);
   const broken = (await call(ana, "POST", `/api/bots/${bot.id}/check`)).body;
   assert.equal(broken.ok, false);
   assert.equal(broken.problems[0].file, "broken.ts");
   assert.equal(broken.problems[0].line, 1);
-  await call(ana, "DELETE", `/api/bots/${bot.id}/files/broken.ts`);
-  await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source });
+  await remove("broken.ts");
+  await write("bot.ts", source);
 
   // Preview: the draft runs against its own database; its Discord actions are recorded.
   const preview = async () => (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "add" })).body;
@@ -259,13 +263,13 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const afterRelease = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
   assert.deepEqual([afterRelease.status, afterRelease.draftChanged, afterRelease.lastActivityAt], ["live", false, null]);
   // Notes are not part of a release; code is.
-  await call(ana, "PUT", `/api/bots/${bot.id}/files/NOTES.md`, { content: "ideas" });
+  await write("NOTES.md", "ideas");
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, false);
-  await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: `${source}\n// later` });
+  await write("bot.ts", `${source}\n// later`);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, true);
-  await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source });
+  await write("bot.ts", source);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, false);
-  await call(ana, "DELETE", `/api/bots/${bot.id}/files/NOTES.md`);
+  await remove("NOTES.md");
   const live = async () => {
     const event: CommandEvent = { kind: "command", bot: bot.id, guild: GUILD, channel: CHANNEL, user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), name: "add", options: {}, interaction: { id: snowflake(), token: `t-${snowflake()}` } };
     const result = await node!.dispatcher.dispatch(event);
@@ -287,12 +291,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(Buffer.from(exported.subarray(0, 15)).toString(), "SQLite format 3");
 
   // A second version, then a rollback to the first.
-  await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source.replace(`"add", description: "Add one"`, `"add", description: "Add one" }, { name: "show", description: "Show"`) });
+  await write("bot.ts", source.replace(`"add", description: "Add one"`, `"add", description: "Add one" }, { name: "show", description: "Show"`));
   // The draft's hash agrees with Postgres's however its text is spelled (bytes, not UTF-16 units).
-  await call(ana, "PUT", `/api/bots/${bot.id}/files/lib/unicode.ts`, { content: "export const party = \"🎉 é ü 中\";" });
+  await write("lib/unicode.ts", "export const party = \"🎉 é ü 中\";");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/release`, {})).body.version, 2);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, false);
-  await call(ana, "DELETE", `/api/bots/${bot.id}/files/lib/unicode.ts`);
+  await remove("lib/unicode.ts");
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body.map((entry: { version: number; released: boolean; manifest: unknown }) => [entry.version, entry.released, entry.manifest]),
     [[2, true, { commands: ["add", "show"], schedules: [] }], [1, false, { commands: ["add"], schedules: [] }]]);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/rollback`, { version: 1 })).body.released, true);

@@ -257,11 +257,9 @@ export interface paths {
         };
         /** One draft file (path may contain /) */
         get: operations["getApiBotsBy_idFilesBy_path"];
-        /** Write one draft file */
-        put: operations["putApiBotsBy_idFilesBy_path"];
+        put?: never;
         post?: never;
-        /** Delete one draft file */
-        delete: operations["deleteApiBotsBy_idFilesBy_path"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -575,9 +573,6 @@ export interface components {
         };
         FileContent: {
             path: string;
-            content: string;
-        };
-        PutFile: {
             content: string;
         };
         Manifest: {
@@ -1440,72 +1435,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FileContent"];
                 };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    putApiBotsBy_idFilesBy_path: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                path: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutFile"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileEntry"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    deleteApiBotsBy_idFilesBy_path: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                path: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description An error */
             default: {

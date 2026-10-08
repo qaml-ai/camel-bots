@@ -171,14 +171,6 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   route("GET", "/api/bots/:id/files", async (_request, params, context) => json(await bots.files((await owned(context, params)).bot)));
   route("GET", "/api/bots/:id/files/*path", async (_request, params, context) => ok(S.FileContent, await bots.readFile((await owned(context, params)).bot, params.path)));
-  route("PUT", "/api/bots/:id/files/*path", async (request, params, context) => {
-    const { bot } = await owned(context, params);
-    return ok(S.FileEntry, await bots.writeFile(bot, params.path, (await body(request, S.PutFile)).content));
-  });
-  route("DELETE", "/api/bots/:id/files/*path", async (_request, params, context) => {
-    await bots.deleteFile((await owned(context, params)).bot, params.path);
-    return new Response(null, { status: 204 });
-  });
 
   route("POST", "/api/bots/:id/check", async (_request, params, context) => ok(S.CheckResult, await bots.check((await owned(context, params)).bot)));
   route("POST", "/api/bots/:id/preview", async (request, params, context) => {
@@ -320,8 +312,6 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The draft's files", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One draft file (path may contain /)", response: S.FileContent },
-  { method: "PUT", path: "/api/bots/{id}/files/{path}", summary: "Write one draft file", body: S.PutFile, response: S.FileEntry },
-  { method: "DELETE", path: "/api/bots/{id}/files/{path}", summary: "Delete one draft file", status: 204 },
   { method: "POST", path: "/api/bots/{id}/check", summary: "Bundle the draft: its manifest or its problems", response: S.CheckResult },
   { method: "POST", path: "/api/bots/{id}/preview", summary: "Run the draft for one event against the bot's preview database; Discord actions are recorded", body: S.PreviewRequest, response: S.PreviewResult },
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
