@@ -157,6 +157,35 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
   } finally { server.close(); }
 });
 
+test("ai: a spend limit says which: the bot's daily budget, or camelRun's own (the tenant's monthly cap)", async () => {
+  // Each create answers the next scripted response: a run stopped at a spend limit having spent `cost`, or a 402.
+  const replies: Array<{ status: number; body: unknown }> = [];
+  const stopped = (cost: number) => ({ status: 200, body: { id: "run_x", status: "failed", text: "", error: { code: "spend_limit", message: "The run reached its spend limit" }, usage: { costUsd: cost }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } });
+  const server = await serve(async (req, res) => {
+    for await (const _ of req);
+    const reply = replies.shift()!;
+    res.writeHead(reply.status, { "content-type": "application/json" });
+    res.end(JSON.stringify(reply.body));
+  });
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
+    // Stopped having spent its whole budget: the bot's daily one.
+    replies.push(stopped(1));
+    await assert.rejects(ai.run("d", { prompt: "hi" }), /used today's AI budget/);
+    // Stopped well short of it: the service's.
+    replies.push(stopped(0.01));
+    await assert.rejects(ai.run("s", { prompt: "hi" }), (e: Error) => /AI service's spending limit/.test(e.message) && !/today/.test(e.message));
+    // Refused outright (402: the tenant at its cap): the service's.
+    replies.push({ status: 402, body: { error: { code: "payment_required", message: "This tenant has reached its monthly spend limit of $1000.00" } } });
+    await assert.rejects(ai.run("t", { prompt: "hi" }), /AI service's spending limit/);
+  } finally { console.error = errors; server.close(); }
+});
+
 test("a failed commit's reason: what the bot's writes ran into is code, losing the bot is host", () => {
   const failed = (code?: string) => Object.assign(new Error("x"), code ? { code } : {});
   assert.deepEqual(["quota", "timeout", "refused", "ERR_SQLITE_ERROR", "lost_claim", undefined].map(code => commitReason(failed(code))), ["code", "code", "code", "code", "host", "host"]);
