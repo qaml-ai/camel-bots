@@ -93,6 +93,26 @@ export async function readLog(db: pg.Pool, bot: string): Promise<{ snapshot?: Sn
 }
 
 /**
+ * Delete everything Postgres holds for a bot (its log, its snapshot record, its ownership row), in one transaction
+ * that first locks the claim's ownership row (LostClaim once it is not current). Its snapshot objects are the caller's.
+ */
+export async function destroyLog(db: pg.Pool, claim: Claim) {
+  const client = await db.connect();
+  try {
+    await client.query("begin");
+    const { rowCount } = await client.query("select 1 from bot_owners where bot = $1 and session = $2 and epoch = $3 for update", [claim.bot, claim.session, claim.epoch]);
+    if (!rowCount) throw new LostClaim(claim.bot);
+    await client.query("delete from bot_log where bot = $1", [claim.bot]);
+    await client.query("delete from bot_snapshots where bot = $1", [claim.bot]);
+    await client.query("delete from bot_owners where bot = $1", [claim.bot]);
+    await client.query("commit");
+  } catch (error) {
+    await client.query("rollback").catch(() => {});
+    throw error;
+  } finally { client.release(); }
+}
+
+/**
  * Record a snapshot that covers the log through `snapshot.seq` and delete the rows it covers, in one short transaction
  * that holds the claim's ownership row FOR SHARE (LostClaim once it is not current). The snapshot must already be in
  * object storage. Says whether it was recorded (not when one as recent already was).

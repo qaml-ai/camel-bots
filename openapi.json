@@ -622,7 +622,7 @@
     },
     "/api/bots/{id}/release": {
       "post": {
-        "summary": "Release a version, or a new one bundled from the draft",
+        "summary": "Release a version, or a new one from the draft: 422 draft_invalid, with its problems, unless it checks clean (types included)",
         "operationId": "postApiBotsBy_idRelease",
         "parameters": [
           {
@@ -1070,6 +1070,25 @@
   },
   "components": {
     "schemas": {
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
       "Error": {
         "type": "object",
         "properties": {
@@ -1081,6 +1100,13 @@
               },
               "message": {
                 "type": "string"
+              },
+              "problems": {
+                "description": "draft_invalid: what check found",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Problem"
+                }
               }
             },
             "required": [
@@ -1152,11 +1178,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "category": {
+            "nullable": true,
+            "description": "Its category's name",
+            "type": "string"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "category"
         ]
       },
       "Binding": {
@@ -1217,6 +1249,15 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "draftChanged": {
+            "type": "boolean",
+            "description": "The draft differs from the released version (true when nothing is released)"
+          },
+          "lastActivityAt": {
+            "nullable": true,
+            "description": "ISO 8601: its latest event",
+            "type": "string"
+          },
           "bindings": {
             "type": "array",
             "items": {
@@ -1235,6 +1276,8 @@
           "avatarEmoji",
           "status",
           "releasedVersion",
+          "draftChanged",
+          "lastActivityAt",
           "bindings",
           "updatedAt"
         ]
@@ -1322,25 +1365,6 @@
         },
         "required": [
           "content"
-        ]
-      },
-      "Problem": {
-        "type": "object",
-        "properties": {
-          "file": {
-            "type": "string"
-          },
-          "line": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "message"
         ]
       },
       "Manifest": {
@@ -1696,6 +1720,33 @@
           },
           "at": {
             "type": "string"
+          },
+          "name": {
+            "nullable": true,
+            "description": "A command's name or a component's customId; null for messages and schedules",
+            "type": "string"
+          },
+          "user": {
+            "nullable": true,
+            "description": "Who did it; null for schedules",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "channelName": {
+            "nullable": true,
+            "description": "Where, when it is a channel the bot is in",
+            "type": "string"
           }
         },
         "required": [
@@ -1707,7 +1758,10 @@
           "error",
           "wallMs",
           "cpuMs",
-          "at"
+          "at",
+          "name",
+          "user",
+          "channelName"
         ]
       },
       "BotLog": {

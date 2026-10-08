@@ -6,12 +6,12 @@ export class Versions {
   private readonly db: pg.Pool;
   constructor(db: pg.Pool) { this.db = db; }
 
-  /** Store a new version (the next number for the bot). */
-  async create(bot: string, script: string, manifest: BotManifest): Promise<BotVersion> {
+  /** Store a new version (the next number for the bot), with the hash of the sources it was bundled from when known. */
+  async create(bot: string, script: string, manifest: BotManifest, sourceHash?: string): Promise<BotVersion> {
     const { rows } = await this.db.query(`
-      insert into bot_versions (bot, version, script, manifest)
-      values ($1, (select coalesce(max(version), 0) + 1 from bot_versions where bot = $1), $2, $3)
-      returning version, extract(epoch from created_at) * 1000 as created_at`, [bot, script, JSON.stringify(manifest)]);
+      insert into bot_versions (bot, version, script, manifest, source_hash)
+      values ($1, (select coalesce(max(version), 0) + 1 from bot_versions where bot = $1), $2, $3, $4)
+      returning version, extract(epoch from created_at) * 1000 as created_at`, [bot, script, JSON.stringify(manifest), sourceHash ?? null]);
     return { bot, version: rows[0].version, script, manifest, createdAt: Math.round(Number(rows[0].created_at)) };
   }
 

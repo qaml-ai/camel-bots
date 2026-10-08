@@ -6,7 +6,10 @@ import { z } from "zod";
  */
 const snowflake = z.string().regex(/^\d{15,21}$/, "a Discord id");
 
-export const ApiErrorBody = z.object({ error: z.object({ code: z.string(), message: z.string() }) }).meta({ id: "Error" });
+export const Problem = z.object({ file: z.string().optional(), line: z.number().int().optional(), message: z.string() }).meta({ id: "Problem" });
+export const ApiErrorBody = z.object({
+  error: z.object({ code: z.string(), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found") }),
+}).meta({ id: "Error" });
 
 export const Me = z.object({ id: z.string(), name: z.string(), avatarUrl: z.string().nullable() }).meta({ id: "Me" });
 
@@ -15,7 +18,7 @@ export const Guild = z.object({
   canManage: z.boolean(), botInstalled: z.boolean().describe("Whether the camel app is in this server"),
 }).meta({ id: "Guild" });
 
-export const Channel = z.object({ id: snowflake, name: z.string() }).meta({ id: "Channel" });
+export const Channel = z.object({ id: snowflake, name: z.string(), category: z.string().nullable().describe("Its category's name") }).meta({ id: "Channel" });
 
 export const Binding = z.object({ guildId: snowflake, guildName: z.string().nullable(), channelId: snowflake, channelName: z.string().nullable() }).meta({ id: "Binding" });
 
@@ -25,6 +28,8 @@ export const Bot = z.object({
   id: z.string(), name: z.string(), description: z.string(), avatarEmoji: z.string(),
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
   releasedVersion: z.number().int().nullable(),
+  draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
+  lastActivityAt: z.string().nullable().describe("ISO 8601: its latest event"),
   bindings: z.array(Binding),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
@@ -43,7 +48,6 @@ export const FileEntry = z.object({ path: z.string(), size: z.number().int() }).
 export const FileContent = z.object({ path: z.string(), content: z.string() }).meta({ id: "FileContent" });
 export const PutFile = z.object({ content: z.string() }).meta({ id: "PutFile" });
 
-export const Problem = z.object({ file: z.string().optional(), line: z.number().int().optional(), message: z.string() }).meta({ id: "Problem" });
 export const ManifestSchema = z.object({
   commands: z.array(z.record(z.string(), z.unknown())).optional(),
   schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),
@@ -84,6 +88,9 @@ export const CreateBinding = z.object({ guildId: snowflake, channelId: snowflake
 export const BotEventRow = z.object({
   id: z.string(), version: z.number().int(), kind: z.string(), ok: z.boolean(), reason: z.string().nullable(), error: z.string().nullable(),
   wallMs: z.number(), cpuMs: z.number().nullable(), at: z.string(),
+  name: z.string().nullable().describe("A command's name or a component's customId; null for messages and schedules"),
+  user: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who did it; null for schedules"),
+  channelName: z.string().nullable().describe("Where, when it is a channel the bot is in"),
 }).meta({ id: "BotEvent" });
 export const BotLogRow = z.object({ id: z.string(), eventId: z.string(), level: z.string(), message: z.string(), at: z.string() }).meta({ id: "BotLog" });
 const page = <T extends z.ZodType>(item: T, id: string) => z.object({

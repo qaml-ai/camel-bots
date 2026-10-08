@@ -17,7 +17,7 @@ export interface CompactionPolicy { records: number; bytes: number }
 export const DEFAULT_COMPACTION: CompactionPolicy = { records: 1_000, bytes: 32 * 1024 * 1024 };
 
 /** A bot id names files and object keys, so it is kept plain. */
-const BOT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+export const BOT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 interface EventState {
   /** What is running for the event now (a statement, or the commit): nothing else may start meanwhile. */
@@ -263,10 +263,10 @@ export class BotDatabase implements BotStorage, BotSql {
   }
 
   /** Stop serving: an open event is rolled back, and the local database leaves its worker. */
-  close() {
-    if (this.closed) return;
+  close(): Promise<void> {
+    if (this.closed) return Promise.resolve();
     this.closed = true;
     this.finish();
-    void this.slot.release();
+    return this.slot.release();
   }
 }

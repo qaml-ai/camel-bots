@@ -91,12 +91,20 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
         { id: OTHER_GUILD, name: "Elsewhere", icon: "i", owner: false, permissions: String(1 << 5) },
       ] };
     }
-    if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: CHANNEL, name: "general", type: 0, position: 1 }, { id: "200000000000000009", name: "Voice", type: 2 }] };
+    if (req.path === `/guilds/${GUILD}/channels`) {
+      return { body: [
+        { id: "200000000000000010", name: "Bots", type: 4, position: 0 },
+        { id: "200000000000000011", name: "commands", type: 0, position: 0, parent_id: "200000000000000010" },
+        { id: CHANNEL, name: "general", type: 0, position: 1 },
+        { id: "200000000000000009", name: "Voice", type: 2 },
+      ] };
+    }
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     return undefined;
   };
 
   const { pool } = await testDatabase();
+  const db = pool();
   const publicUrl = "https://bots.example";
   node = await createNode({
     node: "api-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
@@ -159,7 +167,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const created = await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" });
   assert.equal(created.status, 201);
   const bot = created.body;
-  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, bindings: [], updatedAt: undefined });
+  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, bindings: [], updatedAt: undefined });
   const agent = camelRun.agents.get(`builder-${bot.id}`)!;
   assert.equal(agent.body.subject, USERS.ana.id);
   assert.deepEqual(agent.body.context, { bot: bot.id });
@@ -208,6 +216,15 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(untyped.ok, false);
   assert.deepEqual(untyped.manifest, { commands: [{ name: "add", description: "Add one" }] });
   assert.deepEqual(untyped.problems[0], { file: "bot.ts", line: 5, message: "Parameter 'event' implicitly has an 'any' type." });
+  // Type errors block a release (with the problems), not a preview.
+  const refused = await call(ana, "POST", `/api/bots/${bot.id}/release`, {});
+  assert.equal(refused.status, 422);
+  assert.equal(refused.body.error.code, "draft_invalid");
+  assert.deepEqual(refused.body.error.problems, untyped.problems);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body, []);
+  // (A message: this bot has no message handler, so the preview database stays as it is.)
+  const untypedPreview = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "hi" })).body;
+  assert.deepEqual([untypedPreview.outcome.ok, untypedPreview.actions], [true, []]);
   await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source });
   await call(ana, "PUT", `/api/bots/${bot.id}/files/broken.ts`, { content: "export const x = (;" });
   await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: `import "./broken";\n${source}` });
@@ -231,7 +248,16 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // Release: a new version from the draft; the live bot has its own database, which the preview never touched.
   const released = await call(ana, "POST", `/api/bots/${bot.id}/release`, {});
   assert.deepEqual(released.body, { version: 1, createdAt: released.body.createdAt, released: true, manifest: { commands: ["add"], schedules: [] } });
-  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.status, "live");
+  const afterRelease = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
+  assert.deepEqual([afterRelease.status, afterRelease.draftChanged, afterRelease.lastActivityAt], ["live", false, null]);
+  // Notes are not part of a release; code is.
+  await call(ana, "PUT", `/api/bots/${bot.id}/files/NOTES.md`, { content: "ideas" });
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, false);
+  await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: `${source}\n// later` });
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, true);
+  await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source });
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, false);
+  await call(ana, "DELETE", `/api/bots/${bot.id}/files/NOTES.md`);
   const live = async () => {
     const event: CommandEvent = { kind: "command", bot: bot.id, guild: GUILD, channel: CHANNEL, user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), name: "add", options: {}, interaction: { id: snowflake(), token: `t-${snowflake()}` } };
     const result = await node!.dispatcher.dispatch(event);
@@ -241,8 +267,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(await live(), "count 1");
   assert.equal((await preview()).actions[0].message.content, "count 3");
   assert.equal(await live(), "count 2");
-  // A reset starts the preview database afresh, and leaves the live one alone.
+  // A reset starts the preview database afresh, and leaves the live one alone; the old generation's storage is deleted.
+  const stores = async () => (await db.query("select bot from bot_owners where bot like $1 order by bot", [`${bot.id}%`])).rows.map(row => row.bot);
+  assert.deepEqual(await stores(), [bot.id, `${bot.id}--preview-1`]);
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/preview`)).status, 204);
+  assert.deepEqual(await stores(), [bot.id]);
+  assert.equal((await db.query("select count(*)::int as n from bot_log where bot = $1", [`${bot.id}--preview-1`])).rows[0].n, 0);
   assert.equal((await preview()).actions[0].message.content, "count 1");
   assert.equal(await live(), "count 3");
   const exported = (await call(ana, "GET", `/api/bots/${bot.id}/export`)).body as Uint8Array;
@@ -250,7 +280,11 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
 
   // A second version, then a rollback to the first.
   await call(ana, "PUT", `/api/bots/${bot.id}/files/bot.ts`, { content: source.replace(`"add", description: "Add one"`, `"add", description: "Add one" }, { name: "show", description: "Show"`) });
+  // The draft's hash agrees with Postgres's however its text is spelled (bytes, not UTF-16 units).
+  await call(ana, "PUT", `/api/bots/${bot.id}/files/lib/unicode.ts`, { content: "export const party = \"🎉 é ü 中\";" });
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/release`, {})).body.version, 2);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, false);
+  await call(ana, "DELETE", `/api/bots/${bot.id}/files/lib/unicode.ts`);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body.map((entry: { version: number; released: boolean; manifest: unknown }) => [entry.version, entry.released, entry.manifest]),
     [[2, true, { commands: ["add", "show"], schedules: [] }], [1, false, { commands: ["add"], schedules: [] }]]);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/rollback`, { version: 1 })).body.released, true);
@@ -261,6 +295,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const events = (await call(ana, "GET", `/api/bots/${bot.id}/events`)).body;
   assert.equal(events.items.length, 3);
   assert.deepEqual(events.items.map((event: { kind: string; ok: boolean }) => [event.kind, event.ok]), [["command", true], ["command", true], ["command", true]]);
+  // What each was for, who did it, and where (the channel is not one the bot is in yet, so it has no name here).
+  assert.deepEqual([events.items[0].name, events.items[0].user, events.items[0].channelName], ["add", { id: USERS.ana.id, name: "Ana" }, null]);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.lastActivityAt, events.items[0].at);
   assert.equal(events.nextCursor, null);
 
   // Live: new events and logs stream as they are recorded.
@@ -287,11 +324,16 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(camelRun.agents.get(`builder-${bot.id}`)!.body.subject, USERS.ana.id);
 
   // Bindings: a channel of a guild the user manages; channels come from the app's view of the guild.
-  assert.deepEqual((await call(ana, "GET", `/api/guilds/${GUILD}/channels`)).body, [{ id: CHANNEL, name: "general" }]);
+  assert.deepEqual((await call(ana, "GET", `/api/guilds/${GUILD}/channels`)).body, [
+    { id: CHANNEL, name: "general", category: null },
+    { id: "200000000000000011", name: "commands", category: "Bots" },
+  ]);
   assert.equal((await call(bo, "GET", `/api/guilds/${GUILD}/channels`)).status, 403);
   const bound = await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL });
   assert.equal(bound.status, 201, JSON.stringify(bound.body));
   assert.deepEqual(bound.body.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: CHANNEL, channelName: "general" }]);
+  // Now the channel has a name, events there show it.
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/events`)).body.items[0].channelName, "general");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: "200000000000000009" })).status, 400);
   assert.ok(discord.find("POST", `/applications/${APP}/guilds/${GUILD}/commands`).some(request => request.body.name === "counter-bot"));
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/bindings/${GUILD}/${CHANNEL}`)).status, 204);
@@ -339,6 +381,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual(paused, { ran: false, reason: "the bot is paused" });
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}`)).status, 204);
   assert.deepEqual((await call(ana, "GET", "/api/bots")).body, []);
+  // Its live and preview databases went with it.
+  assert.deepEqual(await stores(), []);
+  assert.equal((await db.query("select count(*)::int as n from bot_log where bot like $1", [`${bot.id}%`])).rows[0].n, 0);
   assert.equal((await call(ana, "POST", "/auth/logout")).status, 204);
   assert.equal((await call(ana, "GET", "/api/me")).status, 401);
 });

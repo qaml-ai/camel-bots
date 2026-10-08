@@ -91,6 +91,11 @@ export class Dispatcher {
     return this.onOwner(request.store, hops, () => this.previewHere(request), "/internal/preview", request, response => response.json() as Promise<PreviewResult>);
   }
 
+  /** Delete a store's storage for good (BotStore.destroy), on its owner: a live bot's, or a preview generation's. */
+  destroy(id: string, hops = 0): Promise<void> {
+    return this.onOwner(id, hops, () => this.options.store.destroy(id), "/internal/destroy", { id }, async () => undefined);
+  }
+
   /** A consistent copy of a bot's live database, read on its owner. */
   exportDatabase(bot: string, hops = 0): Promise<ArrayBuffer> {
     return this.onOwner(bot, hops, async () => {
@@ -214,8 +219,10 @@ export class Dispatcher {
   private async record(version: BotVersion, event: BotEvent, outcome: EventOutcome) {
     const { db, node } = this.options;
     const { rows } = await db.query(`
-      insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-      [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node]);
+      insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel)
+      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
+      [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
+        event.kind === "command" ? event.name : event.kind === "interaction" ? event.customId : null, event.user?.id ?? null, event.user?.name ?? null, event.channel]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;
     await db.query(`

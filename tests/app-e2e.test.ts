@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -57,9 +58,11 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
     v8.close();
     await Promise.all([rest.stop(), gateway.stop(), camelRun.close()]);
   });
+  const dirs = new Map<string, string>();
   const start = async (name: string, withGateway: boolean) => {
+    dirs.set(name, tempDir());
     const node = await createNode({
-      node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
+      node: name, database: pool(), dir: dirs.get(name)!, objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
       camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
       schedulerTickMs: 50,
@@ -122,14 +125,21 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   assert.deepEqual((await events(2)).map(event => event.node), ["node-a", "node-a"]);
 
   // A mention, through node A's gateway shard: the reply is ctx.ai's.
-  const connection = gateway.connections[0];
+  // To the session wherever it is: on a busy runner a heartbeat ack can come late (they are 50 ms apart here), and the
+  // shard then resumes on a new connection; a dispatch on the old one would be lost. A missed ack is made to happen
+  // here, so the mention comes after a resume every time.
   const session = [...gateway.sessions.keys()][0];
+  const connections = gateway.connections.length;
+  gateway.ackHeartbeats = false;
+  await gateway.until(() => gateway.connections.length > connections);
+  gateway.ackHeartbeats = true;
   const mention = { id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: USER, content: `<@${APP_USER}> how high can you count?`, mentions: [{ id: APP_USER, username: "camel", bot: true }] };
-  gateway.dispatch(connection, session, "MESSAGE_CREATE", mention);
+  gateway.dispatchTo(session, "MESSAGE_CREATE", mention);
   await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
   const answered = rest.find("POST", `/channels/${CHANNEL}/messages`)[0].body;
   assert.equal(answered.content, "Counting is my favorite thing!");
   assert.equal(answered.message_reference.message_id, mention.id);
+  assert.ok(gateway.connections.at(-1)!.received.some(payload => payload.op === 6), "the shard resumed");
   assert.equal(camelRun.runs.length, 1);
   assert.equal(camelRun.runs[0].headers.authorization, "Bearer camelrun-key");
   assert.equal(camelRun.runs[0].body.codeMode, false);
@@ -143,6 +153,18 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   assert.equal(rest.find("POST", `/channels/${CHANNEL}/messages`)[1].body.content, "Daily count: **3**.");
   const next = (await a.db.query("select next_at from bot_schedules where bot = 'counter' and name = 'daily'")).rows[0].next_at as Date;
   assert.ok(next.getTime() > Date.now() && next.getUTCHours() === 9 && next.getUTCMinutes() === 0);
+
+  // A preview database on node A, destroyed from node B: B forwards the destroy to A, which deletes its file too.
+  const store = "counter--preview-0";
+  const previewed = await a.dispatcher.preview({ bot: "counter", store, script, manifest, event: { kind: "command", bot: "counter", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "ana" }, at: Date.now(), name: "add", options: { amount: 2 }, interaction: { id: snowflake(), token: "preview" } } });
+  assert.ok(previewed.outcome.ok, JSON.stringify(previewed));
+  const owned = async () => (await a.db.query("select node from bot_owners where bot = $1", [store])).rows.map(row => row.node);
+  assert.deepEqual(await owned(), ["node-a"]);
+  assert.ok(existsSync(join(dirs.get("node-a")!, `${store}.sqlite`)));
+  await b.dispatcher.destroy(store);
+  assert.deepEqual(await owned(), []);
+  assert.equal((await a.db.query("select count(*)::int as n from bot_log where bot = $1", [store])).rows[0].n, 0);
+  assert.ok(!existsSync(join(dirs.get("node-a")!, `${store}.sqlite`)));
 
   // Node A dies holding the bot (its heartbeat lapses, as it would after its TTL). Node B takes the next event and
   // restores the bot's database from the log: nothing is lost.

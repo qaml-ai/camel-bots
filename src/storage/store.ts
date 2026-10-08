@@ -1,8 +1,10 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import type pg from "pg";
-import { BotDatabase, type CompactionPolicy, type StorageLimits } from "./bot-database.ts";
+import { BOT_ID, BotDatabase, type CompactionPolicy, type StorageLimits } from "./bot-database.ts";
+import { destroyLog } from "./log.ts";
 import type { ObjectStore } from "./object-store.ts";
-import { NotOwner, type Ownership, type Route } from "./ownership.ts";
+import { NotOwner, type Claim, type Ownership, type Route } from "./ownership.ts";
 import { SqliteWorkers } from "./worker-pool.ts";
 
 export interface BotStoreOptions {
@@ -70,6 +72,37 @@ export class BotStore {
     if (options.compact !== false) await database.compact().catch(error => console.error(JSON.stringify({ type: "bot_compaction_failed", bot, error: (error as Error).message })));
     database.close();
     await this.options.ownership.release(database.claim);
+  }
+
+  /**
+   * Delete a bot's storage for good: close it here, delete its local file, its log, its snapshot record and ownership
+   * row (one transaction under its claim), then its snapshot objects. It runs on the bot's owner: it takes the bot when
+   * this node does not hold it and no live node does, and throws NotOwner (naming the owner, to forward to) when another
+   * live node does. Idempotent: destroying a bot that has nothing left succeeds. Opening it afterwards starts it empty.
+   *
+   * Snapshot objects whose deletion fails, or that a fenced owner uploads afterwards, belong to no bot in `bot_owners`,
+   * so snapshot GC deletes them after its grace period.
+   */
+  async destroy(bot: string): Promise<void> {
+    if (!BOT_ID.test(bot)) throw new Error(`Bad bot id: ${bot}`);
+    const { ownership, db, objects, dir } = this.options;
+    const opening = this.bots.get(bot);
+    this.bots.delete(bot);
+    const database = await opening?.catch(() => undefined);
+    let claim: Claim | undefined = database && ownership.holds(database.claim) ? database.claim : undefined;
+    await database?.close();
+    if (!claim) {
+      const taken = await ownership.acquire(bot);
+      if ("owner" in taken) throw new NotOwner(bot, taken.owner);
+      claim = taken.claim;
+    }
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) await rm(join(dir, `${bot}.sqlite${suffix}`), { force: true });
+    await destroyLog(db, claim);
+    // Its row is gone: this forgets the claim.
+    await ownership.release(claim);
+    const keys: string[] = [];
+    for await (const object of objects.list(`snapshots/${bot}/`)) keys.push(object.key);
+    for (const key of keys) await objects.delete(key);
   }
 
   private drop(bot: string, database: BotDatabase | undefined) {
