@@ -3,7 +3,7 @@ import { Agents, schema, tool } from "@camelai/run";
 import { createAgentHandler, serveTools, type AgentHandler } from "@camelai/run/server";
 import type { Db } from "../db.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
-import { DRAFT_MOUNT, Drafts } from "./drafts.ts";
+import { Drafts, mountDraft } from "./drafts.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 
@@ -122,16 +122,11 @@ export class Builder {
   /**
    * Make (or bring up to date) a bot's builder agent, with the bot's draft volume mounted at /bot. The runtime's own
    * call, not `agents.upsert`, which would also connect to the agent's events: this process serves no tools over that
-   * connection, and holds none. The mounts are set after: an upsert refuses mounts that differ from an existing
-   * agent's, and keeps the agent's own workspace only when it is given none.
+   * connection, and holds none.
    */
   async ensureAgent(bot: string, owner: string): Promise<string> {
     const [{ session }, volume] = await Promise.all([this.agents.runtime.upsertAgent(agentKey(bot), await this.setup(bot, owner)), this.drafts.volume(bot)]);
-    const mounts = await this.agents.runtime.mounts(session.id);
-    if (!mounts.some(mount => mount.path === DRAFT_MOUNT && mount.volumeId === volume.id && mount.mode === "rw")) {
-      // First, so relative paths are the draft's; the workspace keeps the runtime's uploads and scratch.
-      await this.agents.runtime.setMounts(session.id, [{ volumeId: volume.id, path: DRAFT_MOUNT, mode: "rw" }, ...mounts.filter(mount => mount.path !== DRAFT_MOUNT)]);
-    }
+    await mountDraft(this.agents.runtime, session.id, volume);
     return session.id;
   }
 
