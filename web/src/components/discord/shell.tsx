@@ -1,6 +1,6 @@
 import { useMatches, useMatchRoute } from "@tanstack/react-router";
 import { createContext, useContext, type ReactNode } from "react";
-import { useMe } from "@/api/queries";
+import { useBots, useMe } from "@/api/queries";
 import { cn } from "@/lib/utils";
 import { Rail } from "./rail";
 
@@ -20,17 +20,19 @@ export const useInShell = () => useContext(InShell);
 export function DiscordLayout({ children }: { children: ReactNode }) {
   const me = useMe();
   const shell = useMatches({ select: (matches) => matches.some((match) => match.staticData.shell) });
-  // On phones the create flow is a full-screen sheet, without the rail.
-  const making = !!useMatchRoute()({ to: "/new", includeSearch: false });
   const on = !!me.data && shell;
+  // On phones the create flow is a full-screen sheet, without the rail. With no bots yet, it has no rail anywhere.
+  const making = !!useMatchRoute()({ to: "/new", includeSearch: false });
+  const bots = useBots(on);
+  const aside = making && (bots.data?.length === 0 ? "hidden" : "max-md:hidden");
   return (
     <InShell.Provider value={on}>
       <div className={on ? "flex min-h-dvh" : "contents"}>
-        {on ? <Rail me={me.data!} className={cn("sticky top-0 h-dvh self-start", making && "max-md:hidden")} /> : null}
+        {on ? <Rail me={me.data!} className={cn("sticky top-0 h-dvh self-start", aside)} /> : null}
         <div className={on ? "min-w-0 flex-1" : "contents"}>{children}</div>
         {/* The page's edge beside the rail, as in Discord: a hairline down its left and along its top, rounded where
             they meet. Drawn over the page, so it takes no room and stays put while the page scrolls. */}
-        {on ? <div aria-hidden className={cn("pointer-events-none fixed inset-y-0 right-0 left-[72px] z-40 rounded-tl-[12px] border-t border-l", making && "max-md:hidden")} /> : null}
+        {on ? <div aria-hidden className={cn("pointer-events-none fixed inset-y-0 right-0 left-[72px] z-40 rounded-tl-[12px] border-t border-l", aside)} /> : null}
       </div>
     </InShell.Provider>
   );

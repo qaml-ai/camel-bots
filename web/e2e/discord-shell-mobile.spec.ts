@@ -43,6 +43,6 @@ test("phone: the rail works by tap, leaves no tooltip behind, and steps aside wh
   await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
   await expect(rail(page)).toBeHidden();
   await noSideScroll(page);
-  await page.getByRole("link", { name: "Your bots" }).tap();
+  await page.getByRole("link", { name: "Close" }).tap();
   await expect(rail(page)).toBeVisible();
 });

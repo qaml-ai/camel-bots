@@ -21,11 +21,12 @@ A build uses the real API unless `VITE_API=mock`; a real build carries no mock c
 **The Discord-style UI** is being built behind a switch: `?ui=discord` turns it on in this browser (remembered), and
 `?ui=classic` turns it off. It's dark only, with Discord's colours under `.discord` in `src/index.css`. Without the
 switch nothing changes. So far it has its shell (`src/components/discord/`): the rail (camel-builder, your bots, + and
-the account menu) beside each signed-in page, and its own sign-in page; and a bot's page (`src/pages/discord/bot/`),
-which is its dashboard, with the private token field (`src/components/discord/token-field.tsx`). Its Build button opens
-the current builder (`?tab=build`) for now; the other pages inside are still the current ones. In mock mode, a bot
-token for an own app is its id in base64, `.GmOcK1.`, then any 20 or more letters (with "reset" in them, Discord
-refuses it).
+the account menu) beside each signed-in page, and its own sign-in page; a bot's page (`src/pages/discord/bot/`), which
+is its dashboard, with the private token field (`src/components/discord/token-field.tsx`); and the create flow
+(`src/pages/discord/create/`, `/new?step=`), which **+** opens and where someone with no bots yet lands
+(`?mock=empty`). The bot page's Build button opens the current builder (`?tab=build`) for now; the other pages inside
+are still the current ones. In mock mode, a bot token for an own app is its id in base64, `.GmOcK1.`, then any 20 or
+more letters (with "reset" in them, Discord refuses it).
 
 ## The API
 

@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { flowSteps, freePictures, kindOf, nameFix, nameProblem, PICTURES, reachableStep, suggestName, suggestPicture } from "./create-flow";
+
+describe("the steps", () => {
+  it("are 3 on Camel's app and 4 on your own app", () => {
+    expect(flowSteps("camel")).toEqual(["describe", "app", "name"]);
+    expect(flowSteps("own")).toEqual(["describe", "app", "connect", "name"]);
+  });
+
+  it("never land past what's filled in", () => {
+    const empty = { words: "", app: "camel" } as const;
+    const described = { words: "Roll dice", app: "camel" } as const;
+    expect(reachableStep(undefined, described)).toBe("describe");
+    expect(reachableStep("name", empty)).toBe("describe");
+    expect(reachableStep("app", { ...empty, words: "   " })).toBe("describe");
+    expect(reachableStep("app", described)).toBe("app");
+    expect(reachableStep("name", described)).toBe("name");
+    // Camel's app has no connect step: back to the choice.
+    expect(reachableStep("connect", described)).toBe("app");
+    // Your own app: naming waits for a connected app.
+    expect(reachableStep("connect", { ...described, app: "own" })).toBe("connect");
+    expect(reachableStep("name", { ...described, app: "own" })).toBe("connect");
+    expect(reachableStep("name", { ...described, app: "own" }, true)).toBe("name");
+  });
+});
+
+describe("names on Camel's app", () => {
+  const mine = ["mochi", "quizzy", "penny"];
+
+  it("say what's wrong in plain words, only when something is", () => {
+    expect(nameProblem("brainy", mine)).toBeNull();
+    expect(nameProblem("dice_bot-2", mine)).toBeNull();
+    expect(nameProblem("", mine)).toBe("Give it a name.");
+    expect(nameProblem("x".repeat(33), mine)).toBe("Use 32 characters or fewer.");
+    expect(nameProblem("Brainy", mine)).toMatch(/lowercase/);
+    expect(nameProblem("dice bot", mine)).toMatch(/no spaces/);
+    expect(nameProblem("camel", mine)).toMatch(/saved for Camel/);
+    expect(nameProblem("help", mine)).toMatch(/saved for Camel/);
+    expect(nameProblem("quizzy", mine)).toBe("You already have a bot called quizzy.");
+  });
+
+  it("offer a fix that works", () => {
+    expect(nameFix("Brainy Bot!", mine)).toBe("brainy-bot");
+    expect(nameFix("Mochi", mine)).toBe("mochi-2");
+    expect(nameFix("quizzy", mine)).toBe("quizzy-2");
+    expect(nameFix("camel", mine)).toBe("camel-bot");
+    expect(nameFix("!!!", mine)).toBeNull();
+    expect(nameFix("brainy", mine)).toBeNull();
+    for (const name of ["Brainy Bot!", "Mochi", "quizzy", "camel", "x".repeat(40)]) expect(nameProblem(nameFix(name, mine)!, mine)).toBeNull();
+    // Numbered names still fit in 32.
+    const long = "a".repeat(32);
+    expect(nameFix(long, [long])).toBe(`${"a".repeat(30)}-2`);
+  });
+
+  it("are suggested from what it should do, avoiding your bots' names", () => {
+    expect(kindOf("Roll dice for our D&D group")).toBe("dice");
+    expect(kindOf("Post a trivia question")).toBe("trivia");
+    expect(kindOf("Welcome new members")).toBe("welcome");
+    expect(kindOf("Share a fun fact")).toBe("facts");
+    expect(kindOf("Something else")).toBe("hello");
+    expect(suggestName("Roll dice for our D&D group", [])).toBe("mochi");
+    expect(suggestName("Roll dice for our D&D group", mine)).toBe("clatter");
+    expect(suggestName("Roll dice", ["mochi", "clatter", "nat"])).toBe("mochi-2");
+    // One it was asked to have.
+    expect(suggestName("A dice bot called Ziggy Stardust, that rolls", [])).toBe("ziggy-stardust");
+    expect(suggestName("A bot named camel", [])).toBe("camel-2");
+    for (const words of ["Roll dice", "Trivia night", "hi", "named HELP"]) expect(nameProblem(suggestName(words, mine), mine)).toBeNull();
+  });
+});
+
+describe("pictures", () => {
+  it("leave out the ones your bots use, and suggest the kind's own when it's free", () => {
+    expect(freePictures([])).toEqual(PICTURES);
+    expect(freePictures(["🎲", "🧠"])).toEqual(PICTURES.slice(2));
+    expect(suggestPicture("Roll dice", [])).toBe("🎲");
+    expect(suggestPicture("Roll dice", ["🎲", "🧠", "👋"])).toBe("💡");
+    expect(suggestPicture("Something else", [])).toBe("🤖");
+    expect(suggestPicture("Roll dice", PICTURES)).toBe("🎲");
+  });
+});

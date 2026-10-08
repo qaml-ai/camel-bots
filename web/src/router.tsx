@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { createRootRouteWithContext, createRoute, createRouter, Link, Outlet } from "@tanstack/react-router";
+import { createRootRouteWithContext, createRoute, createRouter, Link, Navigate, Outlet } from "@tanstack/react-router";
 import { lazy, Suspense, type ReactNode } from "react";
 import { z } from "zod";
 import { Toaster } from "@/components/ui/sonner";
@@ -8,9 +8,10 @@ import { DiscordLayout } from "@/components/discord/shell";
 import { RequireMe } from "@/pages/require-me";
 import { Home } from "@/pages/home/home";
 import { Describe } from "@/pages/describe";
-import { api } from "@/api";
+import { CreateFlow } from "@/pages/discord/create/create-flow";
+import { api, type Me } from "@/api";
 import { startBuilderChat } from "@/api/builder-start";
-import { keys } from "@/api/queries";
+import { keys, useBots } from "@/api/queries";
 
 // The bot page (builder, preview, dashboard) is most of the app: it loads when first opened.
 const loadBotPage = () => import("@/pages/bot/bot-page");
@@ -56,14 +57,24 @@ const index = createRoute({
     const search = index.useSearch();
     useNotice(search.installError ? `Adding camel bots to a server didn't finish: ${search.installError}` : null);
     const notice = search.signinError ? signinErrorText(search.signinError) : undefined;
-    return <RequireMe notice={notice}>{(me) => <Home me={me} />}</RequireMe>;
+    return <RequireMe notice={notice}>{(me) => (pageUi() === "discord" ? <DiscordHome me={me} /> : <Home me={me} />)}</RequireMe>;
   },
 });
+
+/** In the Discord-style UI, someone with no bots yet lands in the create flow (without a glimpse of the home page). */
+function DiscordHome({ me }: { me: Me }) {
+  const bots = useBots();
+  if (bots.isPending) return <div className="min-h-dvh" aria-busy="true" />;
+  return bots.data?.length === 0 ? <Navigate to="/new" replace /> : <Home me={me} />;
+}
+
 const create = createRoute({
   getParentRoute: () => root,
   path: "/new",
   staticData: { shell: true },
-  component: () => <RequireMe>{(me) => <Describe me={me} />}</RequireMe>,
+  /** The Discord-style UI's create flow is stepped: `?step=app|connect|name` (none: the first step). */
+  validateSearch: z.object({ step: z.enum(["describe", "app", "connect", "name"]).optional().catch(undefined) }),
+  component: () => <RequireMe>{(me) => (pageUi() === "discord" ? <CreateFlow me={me} /> : <Describe me={me} />)}</RequireMe>,
 });
 
 const botSearch = z.object({
