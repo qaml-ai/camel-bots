@@ -32,7 +32,7 @@ test("a bot's icon opens its page, with the pill beside it", async ({ page }) =>
 
   await icon(page, /^mochi,/).click();
   await expect(page).toHaveURL(/\/bots\/bot_mochi$/);
-  await expect(page.getByRole("heading", { name: "mochi", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "mochi", exact: true })).toBeVisible();
   await expect(icon(page, /^mochi,/)).toHaveAttribute("aria-current", "page");
   await expect(pill(page, /^mochi,/)).toHaveCSS("height", "40px");
   await expect(icon(page, /^camel-builder/)).not.toHaveAttribute("aria-current");
@@ -40,9 +40,9 @@ test("a bot's icon opens its page, with the pill beside it", async ({ page }) =>
   await expect(pill(page, /^camel-builder/)).toBeHidden();
   await expect(pill(page, /^quizzy,/)).toBeHidden();
 
-  // Still its page on another tab.
-  await page.getByRole("navigation", { name: "Bot sections" }).getByRole("button", { name: "Dashboard" }).click();
-  await expect(page).toHaveURL(/\/bots\/bot_mochi\?tab=dashboard$/);
+  // Still its page in its builder (?tab=build).
+  await page.getByRole("button", { name: "Build mochi in the chat" }).click();
+  await expect(page).toHaveURL(/\/bots\/bot_mochi\?tab=build$/);
   await expect(icon(page, /^mochi,/)).toHaveAttribute("aria-current", "page");
 
   await icon(page, /^quizzy,/).click();

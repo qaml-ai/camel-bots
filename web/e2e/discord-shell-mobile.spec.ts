@@ -23,7 +23,7 @@ test("phone: the rail works by tap, leaves no tooltip behind, and steps aside wh
   });
   await mochi.tap();
   await expect(page).toHaveURL(/\/bots\/bot_mochi$/);
-  await expect(page.getByRole("heading", { name: "mochi", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "mochi", exact: true })).toBeVisible();
   await expect(mochi).toHaveAttribute("aria-current", "page");
   await expect(mochi).toBeFocused();
   expect(await tooltips.evaluate((seen) => seen.count)).toBe(0);
