@@ -44,11 +44,12 @@ describe("eventSubject", () => {
 });
 
 describe("fixRequest", () => {
-  it("asks camel-builder in plain words", () => {
-    expect(fixRequest(mochi, { kind: "command", name: "Roll" })).toBe("The roll command is failing, can you fix it?");
-    expect(fixRequest(mochi, { kind: "interaction", name: "roll-again" })).toBe("The roll-again button is failing, can you fix it?");
-    expect(fixRequest(mochi, { kind: "schedule", name: "daily" })).toBe("Its daily schedule is failing, can you fix it?");
-    expect(fixRequest(mochi, { kind: "message", name: null })).toBe("Answering messages is failing, can you fix it?");
+  it("asks camel-builder about that bot, in plain words", () => {
+    expect(fixRequest(mochi, { kind: "command", name: "Roll" })).toBe("@mochi the roll command is failing, can you fix it?");
+    expect(fixRequest(own, { kind: "command", name: "roll" })).toBe("@pebble the roll command is failing, can you fix it?");
+    expect(fixRequest(mochi, { kind: "interaction", name: "roll-again" })).toBe("@mochi the roll-again button is failing, can you fix it?");
+    expect(fixRequest(mochi, { kind: "schedule", name: "daily" })).toBe("@mochi its daily schedule is failing, can you fix it?");
+    expect(fixRequest(mochi, { kind: "message", name: null })).toBe("@mochi answering messages is failing, can you fix it?");
   });
 });
 

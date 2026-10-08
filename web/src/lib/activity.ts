@@ -34,12 +34,14 @@ export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name
   return { who, action: who ? "sent a message" : "A message", code: null, forWhom: null, where };
 }
 
-/** What to ask camel-builder for a problem row: "The roll command is failing, can you fix it?" */
+/**
+ * What to ask camel-builder for a problem row: "@mochi the roll command is failing, can you fix it?". It names the bot,
+ * since camel-builder looks after all of a person's bots in one conversation (docs/builder.md).
+ */
 export function fixRequest(bot: ActivityBot, event: Pick<Activity, "kind" | "name">): string {
-  if (event.kind === "command" && event.name) return `The ${event.name.toLowerCase()} command is failing, can you fix it?`;
-  if (event.kind === "message") return "Answering messages is failing, can you fix it?";
-  const subject = eventSubject(bot, event);
-  return `${subject[0].toUpperCase()}${subject.slice(1)} is failing, can you fix it?`;
+  const what =
+    event.kind === "command" && event.name ? `the ${event.name.toLowerCase()} command` : event.kind === "message" ? "answering messages" : eventSubject(bot, event);
+  return `@${bot.name} ${what} is failing, can you fix it?`;
 }
 
 /** Uses in the 24 hours before `now`, failed ones included: each is someone using the bot. */

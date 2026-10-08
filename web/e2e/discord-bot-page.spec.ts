@@ -172,7 +172,7 @@ test("Activity: plain rows, commands as people type them, problems with a filter
   // Ask camel-builder to fix: the builder opens with the request in its message box.
   await page.getByRole("button", { name: "Ask camel-builder to fix" }).click();
   await expect(page).toHaveURL(/\/bots\/bot_mochi\?tab=build$/);
-  await expect(page.getByLabel("Message the builder")).toHaveValue("The roll command is failing, can you fix it?");
+  await expect(page.getByLabel("Message the builder")).toHaveValue("@mochi the roll command is failing, can you fix it?");
 });
 
 test("Activity on a bot's own app shows its commands at the top level", async ({ page }) => {
