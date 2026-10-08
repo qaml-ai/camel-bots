@@ -58,12 +58,20 @@ describe("names on Camel's app", () => {
     expect(kindOf("Welcome new members")).toBe("welcome");
     expect(kindOf("Share a fun fact")).toBe("facts");
     expect(kindOf("Something else")).toBe("hello");
+    // Whole words only.
+    expect(kindOf("Remind us when payroll is due")).toBe("hello");
+    expect(kindOf("Post the rules for newcomers")).toBe("welcome");
     expect(suggestName("Roll dice for our D&D group", [])).toBe("mochi");
     expect(suggestName("Roll dice for our D&D group", mine)).toBe("clatter");
     expect(suggestName("Roll dice", ["mochi", "clatter", "nat"])).toBe("mochi-2");
     // One it was asked to have.
-    expect(suggestName("A dice bot called Ziggy Stardust, that rolls", [])).toBe("ziggy-stardust");
-    expect(suggestName("A bot named camel", [])).toBe("camel-2");
+    expect(suggestName("A dice bot called Ziggy for my server", [])).toBe("ziggy");
+    expect(suggestName("A dice bot called “Ziggy Stardust”, that rolls", [])).toBe("ziggy-stardust");
+    expect(suggestName('A bot named "Dice Goblin"', [])).toBe("dice-goblin");
+    expect(suggestName("A dice bot called Ziggy", ["ziggy"])).toBe("ziggy-2");
+    // A name Camel keeps gets -bot, as the server makes names.
+    expect(suggestName("A bot named camel", [])).toBe("camel-bot");
+    expect(suggestName("A bot named camel", ["camel-bot"])).toBe("camel-bot-2");
     for (const words of ["Roll dice", "Trivia night", "hi", "named HELP"]) expect(nameProblem(suggestName(words, mine), mine)).toBeNull();
   });
 });

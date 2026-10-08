@@ -9,6 +9,8 @@ import { CHANNELS, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersio
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
 const state = load();
+/** `?mockBots=slow|fail` (this page load): your bots' list takes a few seconds, or fails, as a slow or broken server's would. */
+const botsMode = new URLSearchParams(window.location.search).get("mockBots");
 const latency = () => new Promise((resolve) => setTimeout(resolve, fast() ? 30 : 180 + Math.random() * 220));
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -117,6 +119,8 @@ export const mockApi: Api = {
 
   async bots() {
     await latency();
+    if (botsMode === "fail") throw new ApiError(500, "internal", "Listing the bots failed");
+    if (botsMode === "slow") await new Promise((resolve) => setTimeout(resolve, 2500));
     return state.bots.map((entry) => clone(entry.bot)).sort((a, b) => b.updatedAt - a.updatedAt);
   },
   async bot(id) {

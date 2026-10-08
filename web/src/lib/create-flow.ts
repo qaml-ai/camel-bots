@@ -51,12 +51,8 @@ export type BotKind = "dice" | "trivia" | "welcome" | "facts" | "hello";
 /** A kind's first command, its reply, and the names and picture suggested for it. */
 export interface KindInfo {
   command: { name: string; description: string };
-  /** The reply to that command (with **bold**), and a button under it. */
+  /** The reply to that command (with **bold**). */
   reply: string;
-  button?: string;
-  /** The channel the previews show it in, and one earlier message there so it's never empty. */
-  channel: string;
-  earlier: string;
   names: string[];
   emoji: string;
 }
@@ -65,54 +61,41 @@ export const KINDS: Record<BotKind, KindInfo> = {
   dice: {
     command: { name: "roll", description: "Roll some dice" },
     reply: "🎲 rolled 4 + 5 = **9**",
-    button: "🎲 Roll again",
-    channel: "dice-tower",
-    earlier: "who's rolling first?",
     names: ["mochi", "clatter", "nat"],
     emoji: "🎲",
   },
   trivia: {
     command: { name: "trivia", description: "Ask a trivia question" },
     reply: "🧠 Which planet has the most moons?",
-    button: "🪐 Saturn",
-    channel: "games",
-    earlier: "trivia time? 🍕",
     names: ["quizzy", "brainy", "pop"],
     emoji: "🧠",
   },
   welcome: {
     command: { name: "welcome", description: "Welcome someone" },
     reply: "👋 Welcome, **kit**! Grab a role in #roles.",
-    button: "📜 Rules",
-    channel: "general",
-    earlier: "say hi to kit, everyone!",
     names: ["penny", "hiya", "doorbell"],
     emoji: "👋",
   },
   facts: {
     command: { name: "fact", description: "A random fun fact" },
     reply: "💡 Honey never spoils.",
-    button: "💡 Another one",
-    channel: "general",
-    earlier: "anyone got a fun fact?",
     names: ["nugget", "sparky", "fact-fox"],
     emoji: "💡",
   },
   hello: {
     command: { name: "hello", description: "Say hi" },
     reply: "👋 Hi there!",
-    channel: "general",
-    earlier: "morning!",
     names: ["pip", "biscuit", "sprout", "pebble"],
     emoji: "🤖",
   },
 };
 
+/** The kind of bot, from whole words in what it should do ("payroll" isn't a dice bot). */
 export function kindOf(words: string): BotKind {
-  if (/dice|roll|d20|rpg|d&d|dnd/i.test(words)) return "dice";
-  if (/trivia|quiz|question/i.test(words)) return "trivia";
-  if (/welcome|greet|rules|new member|onboard/i.test(words)) return "welcome";
-  if (/fact/i.test(words)) return "facts";
+  if (/\b(dice|die|rolls?|rolling|d20|d6|rpg|d&d|dnd)\b/i.test(words)) return "dice";
+  if (/\b(trivia|quiz(zes)?|questions?)\b/i.test(words)) return "trivia";
+  if (/\b(welcomes?|welcoming|greet(s|ing)?|rules|new members?|onboard(ing)?)\b/i.test(words)) return "welcome";
+  if (/\bfacts?\b/i.test(words)) return "facts";
   return "hello";
 }
 
@@ -142,12 +125,18 @@ export function nameFix(name: string, yourNames: readonly string[]): string | nu
   return fix === name ? null : fix;
 }
 
-const ASKED = /(?:called|named)\s+["“]?([A-Za-z0-9][\w '-]{0,30}?)["”]?(?=[.,!?]|$|\s+(?:that|who|which|and)\b)/i;
+/** A name it was asked to have: one word ("called Ziggy for my server"), or several in quotes ("named “Ziggy Stardust”"). */
+const ASKED = /\b(?:called|named)\s+(?:["“]([^"”]{1,32})["”]|([A-Za-z0-9][\w-]{0,31}))/i;
 
-/** The name suggested for a new bot: one it was asked to have ("called Ziggy"), else its kind's first free one. */
+/**
+ * The name suggested for a new bot: one it was asked to have, else its kind's first free one. A name Camel keeps gets
+ * "-bot" ("named camel" is camel-bot), and a taken one a number, as the server makes names.
+ */
 export function suggestName(words: string, yourNames: readonly string[]): string {
   const taken = [...yourNames, ...RESERVED_NAMES];
-  const asked = slugName(ASKED.exec(words)?.[1] ?? "");
+  const match = ASKED.exec(words);
+  let asked = slugName(match?.[1] ?? match?.[2] ?? "");
+  if (RESERVED_NAMES.includes(asked)) asked = `${asked}-bot`;
   const options = asked ? [asked] : KINDS[kindOf(words)].names;
   return options.find((name) => !taken.includes(name)) ?? uniqueName(options[0], taken);
 }

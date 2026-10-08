@@ -6,7 +6,14 @@ test.use({ viewport: { width: 375, height: 812 } });
 
 const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder and your bots" });
 const footer = (page: Page) => page.locator("main footer");
-const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+/** Nothing scrolls sideways: not the page, and not the flow's own scrolling column. */
+const noSideScroll = async (page: Page) =>
+  expect(
+    await page.evaluate(() => {
+      const column = document.querySelector("main footer")?.parentElement;
+      return document.documentElement.scrollWidth <= window.innerWidth && (!column || column.scrollWidth <= column.clientWidth);
+    }),
+  ).toBe(true);
 /** Back and Continue are docked at the bottom of the screen. */
 async function docked(page: Page) {
   const bar = (await footer(page).boundingBox())!;
@@ -48,9 +55,32 @@ test("phone: a full-screen sheet with Back and Continue docked on every step, an
   await page.getByRole("textbox", { name: "Name" }).fill("Trivia Bot For Game Night");
   await expect(page.getByText(/Use lowercase letters/)).toBeVisible();
   await noSideScroll(page);
+  // The longest name there is still fits: the button cuts it short, and so does the command in the preview.
+  await page.getByRole("textbox", { name: "Name" }).fill("a-very-long-trivia-bot-name-here");
+  await expect(page.getByRole("button", { name: "Create a-very-long-trivia-bot-name-here" })).toBeEnabled();
+  await docked(page);
+  await noSideScroll(page);
 
   await page.getByRole("link", { name: "Close" }).tap();
   await expect(rail(page)).toBeVisible();
+});
+
+test("phone: a double tap on Continue goes one step, and never makes the bot", async ({ page }) => {
+  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.getByRole("button", { name: "Trivia night" }).tap();
+  await page.getByRole("button", { name: "Continue" }).tap();
+  await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
+  await page.waitForTimeout(500);
+  // Two quick taps where Continue is (and where Create will be).
+  const next = (await page.getByRole("button", { name: "Continue" }).boundingBox())!;
+  const x = next.x + next.width / 2;
+  const y = next.y + next.height / 2;
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(120);
+  await page.touchscreen.tap(x, y);
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("brainy");
+  await page.waitForTimeout(600);
+  await expect(page).toHaveURL(/step=name$/);
 });
 
 test("phone: a brand-new user goes from the flow to the bot", async ({ page }) => {

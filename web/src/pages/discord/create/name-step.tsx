@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { freePictures, type KindInfo } from "@/lib/create-flow";
 import { slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
+import type { Refusal } from "./create-flow";
 import { Callout, Mark, PeekMessage, SlashRow, Tag, UserFace } from "./discord-bits";
 import { FieldLabel, StepHead } from "./step-head";
 
@@ -12,7 +13,7 @@ import { FieldLabel, StepHead } from "./step-head";
  * The last step on Camel's app, "Name your bot": the suggested name and picture, with live previews of where each
  * shows. The rules only show when a name breaks one, with a one-click fix.
  */
-export function NameStep({ me, name, onName, emoji, onEmoji, usedPictures, problem, fix, kind, onEnter }: {
+export function NameStep({ me, name, onName, emoji, onEmoji, usedPictures, problem, refused, fix, kind, onEnter }: {
   me: Me;
   name: string;
   onName: (name: string) => void;
@@ -21,18 +22,23 @@ export function NameStep({ me, name, onName, emoji, onEmoji, usedPictures, probl
   /** The pictures your other bots use: left out, so two bots never look the same in the rail. */
   usedPictures: readonly string[];
   problem: string | null;
+  /** The server turned this name down (409): focus goes back to it, and it's announced. */
+  refused: Refusal | null;
   fix: string | null;
   kind: KindInfo;
   onEnter: () => void;
 }) {
   const field = useRef<HTMLInputElement>(null);
   const problemId = useId();
-  useEffect(() => field.current?.focus(), []);
+  useEffect(() => field.current?.focus(), [refused?.count]);
   // In the previews, a broken name shows as its fix would be.
   const shown = problem ? fix || slugName(name) || name : name;
   return (
     <>
       <StepHead title="Name your bot">We suggested one. Change it if you like.</StepHead>
+      <p aria-live="assertive" className="sr-only">
+        {refused?.text}
+      </p>
       <label className="grid gap-1.5">
         <FieldLabel>Name</FieldLabel>
         <Input
@@ -106,7 +112,7 @@ function NamePreviews({ me, name, emoji, kind }: { me: Me; name: string; emoji: 
     <div className="mt-1.5 grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] gap-4 max-md:grid-cols-1">
       <section aria-label="In Discord" className="grid content-start gap-2">
         <FieldLabel>In Discord</FieldLabel>
-        <div className="grid gap-1 rounded-xl border border-dc-window-border bg-dc-window px-3.5 pt-3 pb-3.5 text-[13.5px] select-none">
+        <div className="grid grid-cols-1 gap-1 rounded-xl border border-dc-window-border bg-dc-window px-3.5 pt-3 pb-3.5 text-[13.5px] select-none">
           <div className="mb-1.5 rounded-lg border border-[#2f3036] bg-[#222327] p-1.5">
             <SlashRow
               command={

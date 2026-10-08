@@ -11,7 +11,7 @@ import { StepHead } from "./step-head";
 export function AppStep({ app, onApp, name, command }: { app: AppChoice; onApp: (app: AppChoice) => void; name: string; command: string }) {
   return (
     <>
-      <StepHead title="Choose how your bot appears in Discord">This changes how your bot looks and how people talk to it in Discord. You can switch later.</StepHead>
+      <StepHead title="Choose how your bot appears in Discord" focus>This changes how your bot looks and how people talk to it in Discord. You can switch later.</StepHead>
       <AppCards app={app} onApp={onApp} name={name} command={command} />
     </>
   );

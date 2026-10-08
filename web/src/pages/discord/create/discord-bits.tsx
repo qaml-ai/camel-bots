@@ -58,15 +58,6 @@ export function UserFace({ me, className }: { me: Pick<Me, "name" | "avatarUrl">
   );
 }
 
-/** A bot's picture on Camel's app: its emoji, on the rail's round tile. */
-export function EmojiFace({ emoji, className }: { emoji: string; className?: string }) {
-  return (
-    <span aria-hidden className={cn("grid size-8 shrink-0 place-items-center rounded-full bg-muted text-[0.55em] leading-none select-none", className)}>
-      {emoji}
-    </span>
-  );
-}
-
 const now = () => new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
 /** One message as Discord shows it: picture, name (an APP tag for apps), time, an optional label, then the text. */
@@ -81,7 +72,7 @@ export function PeekMessage({ face, name, app, tag, children, className }: { fac
           <span className="text-xs font-normal text-muted-foreground">{now()}</span>
           {tag}
         </div>
-        <div className="text-foreground [&_strong]:font-semibold [&_strong]:text-dc-strong">{typeof children === "string" ? <Markdown text={children} /> : children}</div>
+        <div className="text-foreground [overflow-wrap:anywhere] [&_strong]:font-semibold [&_strong]:text-dc-strong">{typeof children === "string" ? <Markdown text={children} /> : children}</div>
       </div>
     </div>
   );
@@ -90,9 +81,9 @@ export function PeekMessage({ face, name, app, tag, children, className }: { fac
 /** A command in Discord's "/" picker: the command, what it does, and the app it belongs to. */
 export function SlashRow({ command, description, app, className }: { command: ReactNode; description: string; app: ReactNode; className?: string }) {
   return (
-    <div className={cn("flex items-center gap-2.5 rounded-md bg-[#2e2f35] px-2 py-1.5", className)}>
+    <div className={cn("flex min-w-0 items-center gap-2.5 rounded-md bg-[#2e2f35] px-2 py-1.5", className)}>
       <span className="flex min-w-0 flex-1 items-baseline gap-2.5 overflow-hidden whitespace-nowrap">
-        <b className="font-bold text-dc-strong">{command}</b>
+        <b className="min-w-0 truncate font-bold text-dc-strong">{command}</b>
         <span className="truncate text-[12.5px] text-muted-foreground">{description}</span>
       </span>
       <span className="flex flex-none items-center gap-1.5 text-[12.5px] text-muted-foreground">{app}</span>

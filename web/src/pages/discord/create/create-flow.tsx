@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Loader2, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type Me } from "@/api";
 import { errorText, keys, useBots } from "@/api/queries";
@@ -44,12 +44,28 @@ export function CreateFlow({ me }: { me: Me }) {
   const suggested = useMemo(() => suggestName(draft.words, yourNames), [draft.words, yourNames]);
   const name = draft.name ?? suggested;
   const emoji = draft.emoji ?? suggestPicture(draft.words, usedPictures);
+  // Commands always use the cleaned name ("Dicey Bot" → "dicey-bot").
+  const command = slugName(name) || suggested;
 
-  const create = useCreate();
+  // A name the server turns down stays put (it isn't swapped for a new suggestion when your bots are read again).
+  const create = useCreate((refusedName) => patch({ name: refusedName }));
   // The server's word on a name it turned down, while that's still the name.
-  const refused = create.refused?.name === name ? create.refused.text : null;
-  const problem = nameProblem(name, yourNames) ?? refused;
+  const refused = create.refused?.name === name ? create.refused : null;
+  const problem = nameProblem(name, yourNames) ?? refused?.text ?? null;
   const fix = problem ? nameFix(name, refused ? [...yourNames, name] : yourNames) : null;
+
+  // Just after a step changes, Back and Continue ignore clicks: the second click of a double-click (or a double tap)
+  // would otherwise land on the next step's button, and skip it, or create the bot.
+  const [settling, setSettling] = useState(true);
+  useLayoutEffect(() => {
+    setSettling(true);
+    const timer = window.setTimeout(() => setSettling(false), SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [step]);
+  const steady = (action: () => void, once = false) => (event: MouseEvent) => {
+    if (settling || (once && event.detail > 1)) return;
+    action();
+  };
 
   const next = () => at < steps.length - 1 && go(steps[at + 1]);
   let primary: { label: ReactNode; disabled?: boolean; go: () => void };
@@ -61,10 +77,10 @@ export function CreateFlow({ me }: { me: Me }) {
       label: create.isPending ? (
         <>
           <Loader2 className="animate-spin" />
-          Creating {name}…
+          <span className="truncate">Creating {name}…</span>
         </>
       ) : (
-        `Create ${name || "your bot"}`
+        <span className="truncate">Create {name || "your bot"}</span>
       ),
       disabled: !!problem || create.isPending,
       go: () => create.mutate({ name, emoji, words: draft.words.trim() }),
@@ -76,13 +92,19 @@ export function CreateFlow({ me }: { me: Me }) {
   const nav = (
     <>
       {back ? (
-        <Button variant="grey" className="h-[38px] px-[18px] text-[15px]" disabled={create.isPending} onClick={back}>
+        <Button variant="grey" className="h-[38px] px-[18px] text-[15px]" disabled={create.isPending} aria-disabled={settling || undefined} onClick={steady(back)}>
           Back
         </Button>
       ) : (
         <span />
       )}
-      <Button variant="blurple" className="h-[38px] px-[18px] text-[15px]" disabled={primary.disabled} onClick={primary.go}>
+      <Button
+        variant="blurple"
+        className="h-[38px] min-w-0 shrink px-[18px] text-[15px]"
+        disabled={primary.disabled}
+        aria-disabled={settling || undefined}
+        onClick={steady(primary.go, step === "name")}
+      >
         {primary.label}
       </Button>
     </>
@@ -102,13 +124,13 @@ export function CreateFlow({ me }: { me: Me }) {
         </div>
         <Dots steps={steps} at={at} onPick={(to) => go(to)} />
         <div className="flex min-w-0 items-center justify-end gap-2">
-          {bots.data?.length ? (
+          {brandNew ? null : (
             <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground">
               <Link to="/" aria-label="Close" title="Close">
                 <X className="size-5" />
               </Link>
             </Button>
-          ) : null}
+          )}
         </div>
       </header>
       <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -117,7 +139,7 @@ export function CreateFlow({ me }: { me: Me }) {
           className="mx-auto grid w-full max-w-[720px] flex-none animate-in content-start gap-3 px-6 pt-[clamp(24px,7vh,80px)] pb-2 duration-300 fade-in slide-in-from-bottom-[6px] max-md:gap-2.5 max-md:px-4 max-md:pt-3 max-md:pb-6"
         >
           {step === "describe" ? <DescribeStep words={draft.words} onWords={(words) => patch({ words })} onNext={primary.go} /> : null}
-          {step === "app" ? <AppStep app={draft.app} onApp={(app) => patch({ app })} name={slugName(name) || suggested} command={kind.command.name} /> : null}
+          {step === "app" ? <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} command={kind.command.name} /> : null}
           {step === "connect" ? (
             <ConnectStep
               onCamel={() => {
@@ -135,6 +157,7 @@ export function CreateFlow({ me }: { me: Me }) {
               onEmoji={(value) => patch({ emoji: value })}
               usedPictures={usedPictures}
               problem={problem}
+              refused={refused}
               fix={fix}
               kind={kind}
               onEnter={() => !primary.disabled && primary.go()}
@@ -177,7 +200,7 @@ function Dots({ steps, at, onPick }: { steps: FlowStep[]; at: number; onPick: (s
           </li>
         ))}
       </ol>
-      <span className="text-[13px] whitespace-nowrap text-muted-foreground tabular-nums max-[480px]:hidden">
+      <span className="text-[13px] whitespace-nowrap text-muted-foreground tabular-nums max-[480px]:sr-only">
         Step {at + 1} of {steps.length}
       </span>
     </nav>
@@ -205,14 +228,24 @@ function useStuck(scroller: RefObject<HTMLDivElement | null>, step: FlowStep) {
   return stuck;
 }
 
+/** How long Back and Continue ignore clicks after a step changes. */
+const SETTLE_MS = 400;
+
+/** A name the server turned down, and how many times it has: each one moves focus back to the name. */
+export interface Refusal {
+  name: string;
+  text: string;
+  count: number;
+}
+
 /**
  * "Create <name>" on Camel's app: makes the bot, then opens it with the build kicked off. A name the server turns down
  * (409: one you have already, or one Camel keeps) shows under the name.
  */
-function useCreate() {
+function useCreate(onRefused: (name: string) => void) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const [refused, setRefused] = useState<{ name: string; text: string } | null>(null);
+  const [refused, setRefused] = useState<Refusal | null>(null);
   const mutation = useMutation({
     mutationFn: async ({ name, emoji, words }: { name: string; emoji: string; words: string }) => ({
       bot: await api.createBot({ name, description: shortDescription(words), avatarEmoji: emoji }),
@@ -228,14 +261,18 @@ function useCreate() {
         // Without storage the builder waits for the first message.
       }
       client.setQueryData(keys.bot(bot.id), bot);
-      await navigate({ to: "/bots/$botId", params: { botId: bot.id }, replace: true });
+      // The bot's builder (for now; its dashboard is the page without ?tab=build).
+      await navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { tab: "build" }, replace: true });
       // Only after leaving, so the flow never shows its own name as taken.
       client.setQueryData<Bot[]>(keys.bots, (list) => list && [bot, ...list.filter((other) => other.id !== bot.id)]);
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
     },
     onError: (error, { name }) => {
-      if (error instanceof ApiError && error.status === 409) setRefused({ name, text: error.code === "name_taken" ? `You already have a bot called ${name}.` : errorText(error) });
-      else toast.error(errorText(error));
+      if (!(error instanceof ApiError && error.status === 409)) return void toast.error(errorText(error));
+      // Your bots changed since the flow read them (another tab, say): read them again.
+      onRefused(name);
+      void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+      setRefused((last) => ({ name, text: error.code === "name_taken" ? `You already have a bot called ${name}.` : errorText(error), count: (last?.count ?? 0) + 1 }));
     },
   });
   return Object.assign(mutation, { refused });

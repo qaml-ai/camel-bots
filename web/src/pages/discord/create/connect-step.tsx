@@ -9,7 +9,7 @@ import { StepHead } from "./step-head";
 export function ConnectStep({ onCamel }: { onCamel: () => void }) {
   return (
     <>
-      <StepHead title="Connect your Discord app">Connecting your own Discord app isn't ready here yet. Use Camel's app for now: you can switch later.</StepHead>
+      <StepHead title="Connect your Discord app" focus>Connecting your own Discord app isn't ready here yet. Use Camel's app for now: you can switch later.</StepHead>
       <Button variant="text-link" className="h-auto justify-self-start p-0 text-sm" onClick={onCamel}>
         Use Camel's app instead
       </Button>
