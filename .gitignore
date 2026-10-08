@@ -5,3 +5,4 @@ data/
 *.sqlite-*
 sandbox/v8-exec/target/
 .env*
+native/sqlite-guard/build/
