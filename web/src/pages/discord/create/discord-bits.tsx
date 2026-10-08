@@ -58,7 +58,8 @@ export function UserFace({ me, className }: { me: Pick<Me, "name" | "avatarUrl">
   );
 }
 
-const now = () => new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+/** The time beside a message, as Discord shows it: now. */
+export const clock = () => new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
 /** One message as Discord shows it: picture, name (an APP tag for apps), time, an optional label, then the text. */
 export function PeekMessage({ face, name, app, tag, children, className }: { face: ReactNode; name: ReactNode; app?: boolean; tag?: ReactNode; children: ReactNode; className?: string }) {
@@ -69,7 +70,7 @@ export function PeekMessage({ face, name, app, tag, children, className }: { fac
         <div className="flex flex-wrap items-center gap-1.5 font-semibold whitespace-nowrap text-dc-strong">
           {name}
           {app ? <AppTag /> : null}
-          <span className="text-xs font-normal text-muted-foreground">{now()}</span>
+          <span className="text-xs font-normal text-muted-foreground">{clock()}</span>
           {tag}
         </div>
         <div className="text-foreground [overflow-wrap:anywhere] [&_strong]:font-semibold [&_strong]:text-dc-strong">{typeof children === "string" ? <Markdown text={children} /> : children}</div>

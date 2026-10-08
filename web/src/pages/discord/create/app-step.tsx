@@ -1,18 +1,50 @@
-import type { ReactNode } from "react";
-import type { AppChoice } from "@/lib/create-flow";
+import { ChevronRight } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import type { Me } from "@/api";
+import { Button } from "@/components/ui/button";
+import type { AppChoice, KindInfo } from "@/lib/create-flow";
 import { cn } from "@/lib/utils";
+import { CompareDialog } from "./compare-dialog";
 import { Pill } from "./discord-bits";
+import { SceneCarousel } from "./scene-carousel";
+import type { Look } from "./scenes";
 import { StepHead } from "./step-head";
 
 /**
  * Step 2, "Choose how your bot appears in Discord": Camel's app (recommended) or the bot's own app, three short facts
- * each. `name` is the suggested name, cleaned as a command; `command`, the bot's first command.
+ * each, "See every difference", and one preview showing only the picked option. From 1100 px the cards (with Back and
+ * Continue, `nav`) sit on the left and the preview on the right; narrower, the cards come first, then the preview.
  */
-export function AppStep({ app, onApp, name, command }: { app: AppChoice; onApp: (app: AppChoice) => void; name: string; command: string }) {
+export function AppStep({ app, onApp, name, appName, look, kind, me, nav }: {
+  app: AppChoice;
+  onApp: (app: AppChoice) => void;
+  /** The suggested name, cleaned as a command (`mochi`), and its own app's name (`Mochi`) and look. */
+  name: string;
+  appName: string;
+  look: Look;
+  kind: KindInfo;
+  me: Me;
+  nav: ReactNode;
+}) {
+  const [comparing, setComparing] = useState(false);
   return (
     <>
       <StepHead title="Choose how your bot appears in Discord" focus>This changes how your bot looks and how people talk to it in Discord. You can switch later.</StepHead>
-      <AppCards app={app} onApp={onApp} name={name} command={command} />
+      <div className="grid gap-3 min-[1100px]:mt-1 min-[1100px]:grid-cols-[360px_minmax(0,520px)] min-[1100px]:gap-10">
+        <div className="grid content-start gap-2.5">
+          <AppCards app={app} onApp={onApp} name={name} command={kind.command.name} className="min-[1100px]:grid-cols-1" />
+          {/* Right under the cards, so the button bar never covers it. */}
+          <Button variant="grey" size="sm" className="mt-0.5 mb-2 h-7 justify-self-start gap-1 px-2.5 text-[13px]" onClick={() => setComparing(true)}>
+            See every difference
+            <ChevronRight className="size-3.5" />
+          </Button>
+          <div data-slot="app-nav" className="mt-2.5 hidden items-center justify-between gap-3 min-[1100px]:flex">
+            {nav}
+          </div>
+        </div>
+        <SceneCarousel app={app} name={name} appName={appName} look={look} kind={kind} me={me} />
+      </div>
+      <CompareDialog open={comparing} onOpenChange={setComparing} app={app} onChoose={onApp} who={{ name, appName, look }} kind={kind} />
     </>
   );
 }

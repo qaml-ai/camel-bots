@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 
 /** Camel's mark (web/prototype/camel.svg), in the text colour. */
@@ -10,9 +11,9 @@ export function CamelMark({ className }: { className?: string }) {
 }
 
 /** camel-builder's picture (and camel's, the app every Camel bot replies as): the mark on a white disc. */
-export function CamelAvatar({ className }: { className?: string }) {
+export function CamelAvatar({ className, style }: { className?: string; style?: CSSProperties }) {
   return (
-    <span aria-hidden className={cn("grid shrink-0 place-items-center rounded-full bg-white text-black", className)}>
+    <span aria-hidden style={style} className={cn("grid shrink-0 place-items-center rounded-full bg-white text-black", className)}>
       <CamelMark className="size-[64%]" />
     </span>
   );
