@@ -133,6 +133,76 @@ A task cannot start while a secret it gets has no value, and ECS would keep retr
 tasks (`node_count`, `gateway_count` default to 0) until every secret is set, and `infra/apply.sh` refuses to raise
 them before that.
 
+## camelRun tenant
+
+The app's AI runs on camelRun (https://run.camelai.com): bots' `ctx.ai` replies (stateless runs), and the builder (an
+agent per bot, its definition, its draft volume). All of it lives in one camelRun tenant per environment.
+
+- **Production: tenant `camel-bots`**, made on 2026-10-08 with camelRun's `infra/tenant.sh` (in `~/agent-runtime`). It is
+  in camelRun's tenants file with no `billing`, so it is unbilled: model calls use the platform's keys and are recorded
+  as camelAI's own usage (camelRun's [Billing](https://github.com/qaml-ai/run/blob/main/docs/operations/billing.md)).
+- **Local development: tenant `miguel`.** Never point a dev node at the `camel-bots` tenant.
+
+### The credential
+
+`camel-bots/CAMELRUN_API_KEY` holds an **API token** for tenant `camel-bots` (`/v1/me` says `via: token`), not the
+operator token. It does everything the app needs (agents, definitions, volumes, runs, browser tokens, tools) and can
+be revoked on its own. The tenant's operator token is in camelRun's Secrets Manager at
+`camelai/agent-runtime/operator-token/camel-bots`, for minting and revoking tokens; the app never reads it.
+
+To rotate the token (nothing is printed):
+
+```sh
+export AWS_REGION=us-west-2
+op=$(aws secretsmanager get-secret-value --secret-id camelai/agent-runtime/operator-token/camel-bots --query SecretString --output text)
+# 1. Mint a new token and store it.
+curl -s -X POST -H "Authorization: Bearer $op" -H 'content-type: application/json' \
+  -d '{"name":"camel-bots prod (camel-bots/CAMELRUN_API_KEY)"}' https://run.camelai.com/v1/tokens \
+  | jq -r .token | tr -d '\n' | infra/secrets.sh set CAMELRUN_API_KEY
+# 2. Redeploy, so the tasks read it (they read secrets only at start).
+infra/ecs-deploy.sh "$(aws ecs describe-task-definition --task-definition "$(aws ecs describe-services --cluster camel-bots \
+  --services camel-bots --query 'services[0].taskDefinition' --output text)" \
+  --query 'taskDefinition.containerDefinitions[0].image' --output text | sed 's/.*://')"
+# 3. Once the old tasks are gone, revoke the old token: find its id, then delete it.
+curl -s -H "Authorization: Bearer $op" https://run.camelai.com/v1/tokens | jq -r '.[] | "\(.id) \(.name) \(.createdAt)"'
+curl -s -X DELETE -H "Authorization: Bearer $op" https://run.camelai.com/v1/tokens/<old id>
+unset op
+```
+
+### Limits
+
+- **Spend cap: $1,000 per UTC month** (`maxMonthlyCost` in the tenants file, set by Miguel). It counts all the
+  tenant's model spend. At the cap, new runs are refused (402) and a running turn stops after its current model
+  response (`stopped: "spend_limit"`). Then bots' `ctx.ai` calls fail: the bot gets an error, currently worded "This bot
+  has used today's AI budget" (src/app/ai.ts reads every `spend_limit` as the bot's daily one). The builder stops
+  answering. Everything else goes on: bot code without `ctx.ai`, slash commands, buttons, schedules, saving and
+  releasing. Raising the cap lets it resume.
+- **Each bot's own daily AI budget**: `AI_DAILY_USD` (`var.app_env`, default $1), per bot per UTC day, enforced here.
+- **Other per-tenant limits** (busy agents, storage, rate limits, run caps, `js_exec` limits) are fields of the
+  tenant's entry in camelRun's tenants secret (`camelai/agent-runtime/tenants`). `camel-bots` sets none of them, so
+  the runtime's defaults apply, and tenants in the file are exempt from the self-serve usage tiers.
+  `PUT /v1/tenants/{id}/limits` is only for self-serve tenants: for a tenant in the file it answers 409.
+
+From `~/agent-runtime`:
+
+```sh
+infra/tenant.sh list                                  # every tenant, its providers, agent limit, spend limit
+infra/tenant.sh set-spend-limit camel-bots <usd|none> # the monthly cap; none: unlimited
+infra/tenant.sh set-limit camel-bots <n|default>      # busy agents across the fleet
+```
+
+Changes take effect within a minute, with no restart; running agents are unaffected.
+
+### The builder definition, per environment
+
+The builder's camelRun definition is keyed by environment (`definitionKey` in `src/api/builder.ts`):
+`camel-bots-builder` exactly when `PUBLIC_URL` is `https://bots.camelai.com`, and `camel-bots-builder-<host>` for any
+other URL (a tunnel, `localhost`). A node upserts its own definition, and applies a new revision to live agents only
+when its tools' URL is the node's own public URL or an alias (it logs `builder_definition_apply_refused` otherwise).
+Production and development can't collide twice over: they are in different tenants, and their definitions would
+differ by key even in the same one. (On 2026-10-08, before both guards, a dev node in the shared tenant pointed
+production's builders at its tunnel.)
+
 ## Scaling up
 
 1. Set the five hand-set secrets: `infra/secrets.sh set <VARIABLE>` for each, then `infra/secrets.sh status`.
