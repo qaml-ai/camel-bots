@@ -244,13 +244,13 @@ export class BotDatabase implements BotStorage, BotSql {
     // The epoch keeps a fenced owner's late upload from overwriting its successor's snapshot of the same position.
     const key = `snapshots/${this.bot}/${seq}-${this.claim.epoch}.sqlite.gz`;
     await this.options.objects.put(key, gzipped);
-    const { recorded, replaced } = await recordSnapshot(this.options.db, this.claim, { seq, key, sha256, hash: Buffer.from(hash), bytes });
+    // The snapshot it replaces stays: SnapshotGc deletes it after a grace period, keeping the latest two per bot.
+    const { recorded } = await recordSnapshot(this.options.db, this.claim, { seq, key, sha256, hash: Buffer.from(hash), bytes });
     if (!recorded) return undefined;
     if (seq > this.snapshotSeq) {
       this.snapshotSeq = seq;
       this.bytesSinceSnapshot = 0;
     }
-    if (replaced) await this.options.objects.delete(replaced).catch(error => console.error(JSON.stringify({ type: "bot_snapshot_delete_failed", key: replaced, error: (error as Error).message })));
     return { seq };
   }
 

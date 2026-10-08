@@ -1,7 +1,7 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
-import { DeleteObjectCommand, GetObjectCommand, NoSuchKey, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, NoSuchKey, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 
 /** Where snapshots live: S3 in production, a directory in local development, memory in tests. */
 export interface ObjectStore {
@@ -9,13 +9,19 @@ export interface ObjectStore {
   /** The object's bytes, or undefined when there is none. */
   get(key: string): Promise<Uint8Array | undefined>;
   delete(key: string): Promise<void>;
+  /** Every object whose key starts with `prefix`, with when it was last written, in no particular order. */
+  list(prefix: string): AsyncIterable<{ key: string; modified: Date }>;
 }
 
 export class MemoryObjectStore implements ObjectStore {
   readonly objects = new Map<string, Uint8Array>();
-  async put(key: string, body: Uint8Array) { this.objects.set(key, new Uint8Array(body)); }
+  readonly modified = new Map<string, Date>();
+  async put(key: string, body: Uint8Array) { this.objects.set(key, new Uint8Array(body)); this.modified.set(key, new Date()); }
   async get(key: string) { const body = this.objects.get(key); return body && new Uint8Array(body); }
-  async delete(key: string) { this.objects.delete(key); }
+  async delete(key: string) { this.objects.delete(key); this.modified.delete(key); }
+  async *list(prefix: string) {
+    for (const key of [...this.objects.keys()]) if (key.startsWith(prefix)) yield { key, modified: this.modified.get(key) ?? new Date(0) };
+  }
 }
 
 export class FsObjectStore implements ObjectStore {
@@ -43,6 +49,18 @@ export class FsObjectStore implements ObjectStore {
   }
 
   async delete(key: string) { await rm(this.path(key), { force: true }); }
+
+  async *list(prefix: string) {
+    let names: string[];
+    try { names = await readdir(this.root, { recursive: true }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+    for (const name of names) {
+      const key = name.split(sep).join("/");
+      if (!key.startsWith(prefix) || key.split("/").at(-1)!.startsWith(".")) continue;
+      const info = await stat(join(this.root, name)).catch(() => undefined);
+      if (info?.isFile()) yield { key, modified: info.mtime };
+    }
+  }
 }
 
 export class S3ObjectStore implements ObjectStore {
@@ -71,5 +89,16 @@ export class S3ObjectStore implements ObjectStore {
 
   async delete(key: string) {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: this.prefix + key }));
+  }
+
+  async *list(prefix: string) {
+    let token: string | undefined;
+    do {
+      const page = await this.client.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: this.prefix + prefix, ContinuationToken: token }));
+      for (const object of page.Contents ?? []) {
+        if (object.Key) yield { key: object.Key.slice(this.prefix.length), modified: object.LastModified ?? new Date(0) };
+      }
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token);
   }
 }

@@ -40,6 +40,12 @@ for (const [name, make] of [["memory", () => new MemoryObjectStore()], ["filesys
     await store.put("snapshots/a/1.sqlite.gz", new Uint8Array([1, 2]));
     await store.put("snapshots/a/1.sqlite.gz", new Uint8Array([3]));
     assert.deepEqual(await store.get("snapshots/a/1.sqlite.gz"), new Uint8Array([3]));
+    await store.put("snapshots/b/2.sqlite.gz", new Uint8Array([4]));
+    await store.put("other/c", new Uint8Array([5]));
+    const listed = [];
+    for await (const object of store.list("snapshots/")) listed.push(object);
+    assert.deepEqual(listed.map(object => object.key).sort(), ["snapshots/a/1.sqlite.gz", "snapshots/b/2.sqlite.gz"]);
+    assert.ok(listed.every(object => Math.abs(object.modified.getTime() - Date.now()) < 60_000));
     await store.delete("snapshots/a/1.sqlite.gz");
     await store.delete("snapshots/a/1.sqlite.gz");
     assert.equal(await store.get("snapshots/a/1.sqlite.gz"), undefined);
@@ -54,9 +60,15 @@ test("filesystem object store keeps keys inside its root", async () => {
 test("S3 object store: prefixed keys, and a missing key reads as undefined", async () => {
   const objects = new Map<string, Uint8Array>();
   const client = {
-    async send(command: { constructor: { name: string }; input: { Bucket: string; Key: string; Body?: Uint8Array } }) {
+    async send(command: { constructor: { name: string }; input: { Bucket: string; Key: string; Body?: Uint8Array; Prefix?: string; ContinuationToken?: string } }) {
       assert.equal(command.input.Bucket, "bots");
       const { Key } = command.input;
+      if (command.constructor.name === "ListObjectsV2Command") {
+        // One key per page, to walk the continuation.
+        const keys = [...objects.keys()].filter(key => key.startsWith(command.input.Prefix!)).sort();
+        const index = Number(command.input.ContinuationToken ?? 0);
+        return { Contents: keys.slice(index, index + 1).map(key => ({ Key: key, LastModified: new Date(0) })), IsTruncated: index + 1 < keys.length, NextContinuationToken: String(index + 1) };
+      }
       if (command.constructor.name === "PutObjectCommand") { objects.set(Key, command.input.Body!); return {}; }
       if (command.constructor.name === "DeleteObjectCommand") { objects.delete(Key); return {}; }
       const body = objects.get(Key);
@@ -68,6 +80,10 @@ test("S3 object store: prefixed keys, and a missing key reads as undefined", asy
   await store.put("snapshots/a/1-1.sqlite.gz", new Uint8Array([9]));
   assert.deepEqual([...objects.keys()], ["prod/snapshots/a/1-1.sqlite.gz"]);
   assert.deepEqual(await store.get("snapshots/a/1-1.sqlite.gz"), new Uint8Array([9]));
+  await store.put("snapshots/b/2-1.sqlite.gz", new Uint8Array([8]));
+  const listed = [];
+  for await (const object of store.list("snapshots/")) listed.push(object.key);
+  assert.deepEqual(listed, ["snapshots/a/1-1.sqlite.gz", "snapshots/b/2-1.sqlite.gz"]);
   await store.delete("snapshots/a/1-1.sqlite.gz");
   assert.equal(await store.get("snapshots/a/1-1.sqlite.gz"), undefined);
 });

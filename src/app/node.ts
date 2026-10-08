@@ -9,7 +9,7 @@ import {
   nodeListener, releaseBot, saveBotProfile, type BotDirectory,
 } from "../discord/index.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
-import { BotStore, Ownership, type ObjectStore } from "../storage/index.ts";
+import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { CamelRunAi } from "./ai.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret } from "./dispatcher.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
@@ -76,6 +76,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   await migrate(db);
   const ownership = new Ownership(db, { node: config.node, ttlMs: config.ownershipTtlMs });
   await ownership.start();
+  // Every node runs it; the one holding its lease collects.
+  const snapshotGc = new SnapshotGc({ db, objects: config.objects, ownership });
+  snapshotGc.start();
   const store = new BotStore({ db, objects: config.objects, ownership, dir: config.dir });
   const directory = config.directory ?? new PgBotDirectory(db);
   const rest = new DiscordRest({ token: config.discord.token, ...(config.discord.apiBase ? { baseUrl: config.discord.apiBase } : {}) });
@@ -168,6 +171,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 
   const closeServer = () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); });
   const stopTaking = () => {
+    snapshotGc.stop();
     accepting = false;
     clearInterval(prune);
     scheduler.stop();
