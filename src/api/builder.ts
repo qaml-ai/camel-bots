@@ -70,7 +70,7 @@ export class Builder {
   private readonly config: BuilderConfig;
   readonly agents: Agents;
   readonly drafts: Drafts;
-  private definition?: Promise<string>;
+  private definition?: Promise<{ id: string; revision: number }>;
   private tenant?: Promise<string>;
   private tools?: Promise<(request: Request) => Promise<Response>>;
 
@@ -92,7 +92,12 @@ export class Builder {
         try { await this.config.bots.owned(session.user.id, decodeURIComponent(bot)); } catch { return null; }
         return { userId: session.user.id, name: session.user.name, agentKey: agentKey(decodeURIComponent(bot)), subject: session.user.id };
       },
-      agent: async auth => this.setup(auth.agentKey!.slice("builder-".length), auth.userId),
+      // The agent is set up (its draft mounted) before the handler's first use of it; unchanged, that is one query.
+      agent: async auth => {
+        const bot = auth.agentKey!.slice("builder-".length);
+        await this.ensureAgent(bot, auth.userId);
+        return this.setup(bot, auth.userId);
+      },
       browserToken: { ttlSeconds: 900, redact: ["usage.cost"] },
       // Behind a proxy the request's own URL is not the app's: name the app's origin.
       allowedOrigins: [new URL(config.publicUrl).origin],
@@ -105,10 +110,14 @@ export class Builder {
    * revision they were made from.
    */
   definitionId(): Promise<string> {
+    return this.defined().then(definition => definition.id);
+  }
+
+  private defined() {
     return this.definition ??= this.upsertDefinition().catch(error => { this.definition = undefined; throw error; });
   }
 
-  private async upsertDefinition(): Promise<string> {
+  private async upsertDefinition(): Promise<{ id: string; revision: number }> {
     const started = Date.now();
     const definition = await this.agents.runtime.upsertDefinition(definitionKey(this.config.publicUrl), {
       name: "camel-bots builder",
@@ -126,14 +135,14 @@ export class Builder {
     const hosts = (definition.mcpServers ?? []).map(server => { try { return new URL(String(server.url)).host; } catch { return ""; } });
     if (!hosts.every(host => ours.has(host))) {
       console.error(JSON.stringify({ type: "builder_definition_apply_refused", revision: definition.revision, hosts, ours: [...ours] }));
-      return definition.id;
+      return { id: definition.id, revision: definition.revision };
     }
     if (definition.revision > 1 && definition.updatedAt >= started - APPLY_WINDOW_MS) {
       const applied = await this.agents.runtime.updateDefinition(definition.id, { revision: definition.revision, apply: "all" });
       const failed = (applied.applied ?? []).filter(result => result.status === "failed");
       console.log(JSON.stringify({ type: "builder_definition_applied", revision: definition.revision, agents: applied.applied?.length ?? 0, failed: failed.length }));
     }
-    return definition.id;
+    return { id: definition.id, revision: definition.revision };
   }
 
   // The same here and in the chat handler, so neither reconfigures the agent the other made.
@@ -144,11 +153,20 @@ export class Builder {
   /**
    * Make (or bring up to date) a bot's builder agent, with the bot's draft volume mounted at /bot. The runtime's own
    * call, not `agents.upsert`, which would also connect to the agent's events: this process serves no tools over that
-   * connection, and holds none.
+   * connection, and holds none. What it was set up with is recorded on the bot, and while that is unchanged (the
+   * definition's revision, the owner, the draft volume) camelRun is not asked again.
    */
   async ensureAgent(bot: string, owner: string): Promise<string> {
+    const [definition, { rows }] = await Promise.all([
+      this.defined(),
+      this.config.db.query("select draft_volume, builder_agent, builder_setup from app_bots where bot = $1", [bot]),
+    ]);
+    const setupOf = (volume: string) => JSON.stringify([definition.id, definition.revision, owner, volume]);
+    const known = rows[0];
+    if (known?.builder_agent && known.draft_volume && known.builder_setup === setupOf(known.draft_volume)) return known.builder_agent;
     const [{ session }, volume] = await Promise.all([this.agents.runtime.upsertAgent(agentKey(bot), await this.setup(bot, owner)), this.drafts.volume(bot)]);
     await mountDraft(this.agents.runtime, session.id, volume);
+    await this.config.db.query("update app_bots set builder_agent = $2, builder_setup = $3 where bot = $1", [bot, session.id, setupOf(volume.id)]);
     return session.id;
   }
 
@@ -169,7 +187,10 @@ export class Builder {
     if (!response.ok && response.status !== 404) throw new Error(`camelRun refused to delete the builder agent (${response.status})`);
   }
 
-  /** POST /api/bots/:id/builder/session: a browser token to read the agent, and the route to send through. */
+  /**
+   * POST /api/bots/:id/builder/session: a browser token to read the agent, and the route to send through. (The web app
+   * opens its chat on the route directly, which mints its own tokens.)
+   */
   async session(bot: string, owner: string) {
     const agentId = await this.ensureAgent(bot, owner);
     const { token, expiresAt } = await this.agents.runtime.browserToken(agentId, { ttlSeconds: 900, redact: ["usage.cost"] });

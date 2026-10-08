@@ -410,6 +410,18 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // The builder: a browser token for the owner, and the tools, answered only for the agent's own bot and owner.
   const session = (await call(ana, "POST", `/api/bots/${bot.id}/builder/session`)).body;
   assert.deepEqual({ ...session, expiresAt: undefined }, { agentId: agent.id, token: `browser-${agent.id}`, expiresAt: undefined, endpoint: `/api/bots/${bot.id}/builder` });
+  // Opened again with nothing changed, camelRun is asked only for the token; a bot with no setup recorded (or a
+  // different one) is set up again.
+  const camelRunCalls = async (work: () => Promise<unknown>) => {
+    const before = camelRun.calls.length;
+    await work();
+    return camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path.split("?")[0]}`);
+  };
+  const reopen = () => call(ana, "POST", `/api/bots/${bot.id}/builder/session`);
+  assert.deepEqual(await camelRunCalls(reopen), [`POST /v1/agents/${agent.id}/browser-tokens`]);
+  await pool().query("update app_bots set builder_setup = null where bot = $1", [bot.id]);
+  assert.deepEqual(await camelRunCalls(reopen), ["POST /v1/agents", `GET /v1/agents/${agent.id}/mounts`, `POST /v1/agents/${agent.id}/browser-tokens`]);
+  assert.deepEqual(await camelRunCalls(reopen), [`POST /v1/agents/${agent.id}/browser-tokens`]);
   const tools = `${publicUrl}/builder/mcp`;
   const mcp = (request: Request) => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
   const tool = async (name: string, args: Record<string, unknown>, identity = { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id }) => {
