@@ -1,4 +1,4 @@
-import { slugName } from "./naming";
+import { slugName, uniqueName } from "./naming";
 
 /**
  * The Discord-style UI's create flow (docs/discord-ui.md, "Making a bot"): one stepped flow for everyone, with what it
@@ -133,22 +133,12 @@ export function nameProblem(name: string, yourNames: readonly string[]): string 
   return null;
 }
 
-/** A free name close to `base`: `base`, else `base-2`, `base-3`… (cut to fit 32). */
-function numbered(base: string, taken: (name: string) => boolean): string {
-  if (!taken(base)) return base;
-  for (let n = 2; ; n++) {
-    const suffix = `-${n}`;
-    const candidate = `${base.slice(0, 32 - suffix.length)}${suffix}`;
-    if (!taken(candidate)) return candidate;
-  }
-}
-
 /** The one-click fix offered under a broken name, or null when there's nothing close that works. */
 export function nameFix(name: string, yourNames: readonly string[]): string | null {
   let base = slugName(name);
   if (!base) return null;
   if (RESERVED_NAMES.includes(base)) base = `${base}-bot`;
-  const fix = numbered(base, (candidate) => yourNames.includes(candidate) || RESERVED_NAMES.includes(candidate));
+  const fix = uniqueName(base, [...yourNames, ...RESERVED_NAMES]);
   return fix === name ? null : fix;
 }
 
@@ -156,10 +146,10 @@ const ASKED = /(?:called|named)\s+["“]?([A-Za-z0-9][\w '-]{0,30}?)["”]?(?=[.
 
 /** The name suggested for a new bot: one it was asked to have ("called Ziggy"), else its kind's first free one. */
 export function suggestName(words: string, yourNames: readonly string[]): string {
-  const taken = (name: string) => RESERVED_NAMES.includes(name) || yourNames.includes(name);
+  const taken = [...yourNames, ...RESERVED_NAMES];
   const asked = slugName(ASKED.exec(words)?.[1] ?? "");
   const options = asked ? [asked] : KINDS[kindOf(words)].names;
-  return options.find((name) => !taken(name)) ?? numbered(options[0], taken);
+  return options.find((name) => !taken.includes(name)) ?? uniqueName(options[0], taken);
 }
 
 /** The pictures to pick from: an emoji each, as the API stores it (`avatarEmoji`). */

@@ -214,12 +214,10 @@ function useCreate() {
   const navigate = useNavigate();
   const [refused, setRefused] = useState<{ name: string; text: string } | null>(null);
   const mutation = useMutation({
-    mutationFn: async ({ name, emoji, words }: { name: string; emoji: string; words: string }) => {
-      // TODO: once POST /api/bots takes avatarEmoji (#57), send it with the bot instead of a second call.
-      const bot = await api.createBot({ name, description: shortDescription(words) });
-      const withPicture = await api.updateBot(bot.id, { avatarEmoji: emoji }).catch(() => bot);
-      return { bot: withPicture, words };
-    },
+    mutationFn: async ({ name, emoji, words }: { name: string; emoji: string; words: string }) => ({
+      bot: await api.createBot({ name, description: shortDescription(words), avatarEmoji: emoji }),
+      words,
+    }),
     onMutate: () => setRefused(null),
     onSuccess: async ({ bot, words }) => {
       // TODO: the new camel-builder chat (one per user) will start the build there. Until then, the bot's own builder
