@@ -51,8 +51,8 @@ export function SettingsPanel({ bot, onDeleted }: { bot: Bot; onDeleted?: () => 
         </Button>
         <IdentityDialog bot={bot} open={identity} onOpenChange={setIdentity} />
       </Row> : null}
-      <Row title="Name" hint={bot.app ? "Its name in camel bots, and how people address it in messages." : `Its command in Discord will be /${slugName(name) || bot.name}`} htmlFor={nameId}>
-        <Input id={nameId} value={name} maxLength={32} onChange={(event) => setName(event.target.value)} onBlur={rename} onKeyDown={(event) => event.key === "Enter" && rename()} className="sm:w-56" />
+      <Row title="Name" hint={bot.app ? "It follows its Discord app's name. To change it, rename the app under Discord app." : `Its command in Discord will be /${slugName(name) || bot.name}`} htmlFor={nameId}>
+        <Input id={nameId} value={name} maxLength={32} readOnly={!!bot.app} onChange={(event) => setName(event.target.value)} onBlur={rename} onKeyDown={(event) => event.key === "Enter" && rename()} className="sm:w-56" />
       </Row>
       <Row title="Emoji" hint="Its face, wherever it shows.">
         <Popover>

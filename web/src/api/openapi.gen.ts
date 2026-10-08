@@ -65,7 +65,7 @@ export interface paths {
         /** The user's own Discord apps */
         get: operations["getApiApps"];
         put?: never;
-        /** Connect an app with its bot token: camel becomes its interactions endpoint (at most 5) */
+        /** Connect an app with its bot token: camel becomes its interactions endpoint (at most 5). Connected again, its name is read from Discord, and the bot it runs follows it */
         post: operations["postApiApps"];
         delete?: never;
         options?: never;
@@ -105,7 +105,7 @@ export interface paths {
         delete: operations["deleteApiAppsBy_appId"];
         options?: never;
         head?: never;
-        /** Change its bot's name, avatar, banner, description or custom status on Discord */
+        /** Change its bot's name, avatar, banner, description or custom status on Discord; the bot it runs follows a new name */
         patch: operations["patchApiAppsBy_appId"];
         trace?: never;
     };
@@ -117,7 +117,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Give the app a new bot token (after a reset in the developer portal) */
+        /** Give the app a new bot token (after a reset in the developer portal); the bot it runs follows its name */
         put: operations["putApiAppsBy_appIdToken"];
         post?: never;
         delete?: never;
@@ -135,7 +135,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read the app's profile and intents from Discord again */
+        /** Read the app's profile and intents from Discord again; the bot it runs follows its name */
         post: operations["postApiAppsBy_appIdRefresh"];
         delete?: never;
         options?: never;
@@ -187,7 +187,7 @@ export interface paths {
         /** The user's bots */
         get: operations["getApiBots"];
         put?: never;
-        /** Create a bot from the template, with its builder agent */
+        /** Create a bot from the template, with its builder agent (409 name_taken when the user has a bot by that name) */
         post: operations["postApiBots"];
         delete?: never;
         options?: never;
@@ -210,7 +210,7 @@ export interface paths {
         delete: operations["deleteApiBotsBy_id"];
         options?: never;
         head?: never;
-        /** Rename, describe, choose its emoji, pause or resume */
+        /** Rename, describe, choose its emoji, pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name */
         patch: operations["patchApiBotsBy_id"];
         trace?: never;
     };
@@ -222,7 +222,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it */
+        /** Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers) */
         put: operations["putApiBotsBy_idApp"];
         post?: never;
         delete?: never;
@@ -589,6 +589,7 @@ export interface components {
         };
         Bot: {
             id: string;
+            /** @description Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there) */
             name: string;
             description: string;
             avatarEmoji: string;
@@ -613,6 +614,7 @@ export interface components {
             description: string;
         };
         UpdateBot: {
+            /** @description Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app) */
             name?: string;
             description?: string;
             avatarEmoji?: string;
