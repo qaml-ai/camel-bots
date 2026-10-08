@@ -4,11 +4,14 @@ import type { z } from "zod";
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  /** What is wrong with a draft, for draft_invalid. */
+  readonly problems?: Array<{ file?: string; line?: number; message: string }>;
+  constructor(status: number, code: string, message: string, problems?: Array<{ file?: string; line?: number; message: string }>) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    if (problems) this.problems = problems;
   }
 }
 
@@ -18,7 +21,7 @@ export const badRequest = (message: string, code = "invalid_request") => new Api
 export const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 
-export const errorResponse = (error: ApiError) => json({ error: { code: error.code, message: error.message } }, error.status);
+export const errorResponse = (error: ApiError) => json({ error: { code: error.code, message: error.message, ...(error.problems ? { problems: error.problems } : {}) } }, error.status);
 
 /** A request's JSON body, checked against `schema`; a bad one is a 400 naming the first problem. */
 export async function body<S extends z.ZodType>(request: Request, schema: S): Promise<z.infer<S>> {

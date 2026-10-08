@@ -234,12 +234,17 @@ export class Bots {
     return rows.map(row => versionView(row));
   }
 
-  /** Release `version`, or a new version bundled from the draft. */
+  /** Release `version`, or a new version from the draft once it checks clean. */
   async release(bot: string, version?: number) {
     let number = version;
     if (number === undefined) {
-      const bundled = await this.bundle(bot);
-      if (!bundled.ok) throw new ApiError(422, "draft_invalid", `The draft does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
+      // A release needs a clean check, type errors included (a preview only needs the draft to run).
+      const sources = await this.sources(bot);
+      const bundled = await this.bundle(bot, sources);
+      const problems = [...(bundled.ok ? [] : bundled.problems), ...typecheck(sources)];
+      if (!bundled.ok || problems.length) {
+        throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
+      }
       number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest)).version;
     } else if (!(await this.deps.versions.get(bot, number))) throw notFound(`No version ${number}`);
     try { await this.deps.release(bot, number); }
