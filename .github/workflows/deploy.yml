@@ -1,0 +1,73 @@
+name: Deploy
+# Every main commit that passes CI is built (web app, v8-exec, SQLite guard, agent-launcher: Dockerfile), pushed to ECR
+# and rolled out to the ECS services (infra/terraform/ecs.tf); run it by hand to redeploy. The job runs in the
+# `production` environment, which only main may use and whose AWS_DEPLOY_ROLE_ARN variable names the role it assumes
+# (infra/terraform/github-deploy.tf); add required reviewers there to gate deploys.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  # One rollout at a time, in order; a queued deploy is never cancelled half-way.
+  group: deploy-production
+  cancel-in-progress: false
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        # Full history, to tell whether production already runs a newer commit.
+        with: { ref: "${{ env.SHA }}", fetch-depth: 0 }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-west-2
+      # CI runs finish out of order, so a green run can arrive after a newer commit already shipped: skip it rather
+      # than roll production back (run the workflow by hand to roll back on purpose).
+      - id: image
+        run: |
+          echo "tag=${SHA::12}" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            definition=$(aws ecs describe-services --cluster camel-bots --services camel-bots --query 'services[0].taskDefinition' --output text)
+            live=$(aws ecs describe-task-definition --task-definition "$definition" --query 'taskDefinition.containerDefinitions[0].image' --output text)
+            live=${live##*:}
+            if [ "$live" != "${SHA::12}" ] && git merge-base --is-ancestor "$SHA" "$live" 2>/dev/null; then
+              echo "::notice::Production already runs $live, which includes ${SHA::12}; not deploying"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          if ! aws ecr describe-images --repository-name camel-bots --image-ids imageTag="${SHA::12}" >/dev/null 2>&1; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.image.outputs.build == 'true'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      # Production is ARM64 (Graviton). v8-exec cross-compiles and the web app builds natively; the native stage and
+      # npm ci run under emulation, with the layer cache.
+      - if: steps.image.outputs.build == 'true'
+        uses: docker/setup-qemu-action@v3
+        with: { platforms: arm64 }
+      - if: steps.image.outputs.build == 'true'
+        uses: docker/setup-buildx-action@v3
+      - if: steps.image.outputs.build == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          provenance: false
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/camel-bots:${{ steps.image.outputs.tag }}
+          cache-from: type=gha,scope=image-arm64
+          cache-to: type=gha,scope=image-arm64,mode=max
+      - if: steps.image.outputs.skip != 'true'
+        run: infra/ecs-deploy.sh "${{ steps.image.outputs.tag }}"

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Deploy camel-bots to its ECS services (infra/terraform/ecs.tf): build and push the image from this checkout,
+# register a new task definition revision for each service with it, roll the services, and wait until the new tasks
+# are healthy.
+# Usage: infra/ecs-deploy.sh           build and push this checkout, then deploy it
+#        infra/ecs-deploy.sh <tag>     deploy an image already in ECR (no build)
+#
+# Each new revision copies its family's latest and swaps only the image, so settings Terraform changed (environment,
+# secrets, cpu/memory) ship with the next deploy. To ship a settings change alone, redeploy the running tag.
+# A service at 0 tasks gets the revision but nothing to wait for. The gateway service stops its old task before
+# starting the new one (never two gateways), so its new task is waited for the same way.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/.." && pwd)
+source "$here/config.sh"
+aws() { command aws --region "$REGION" "$@"; }
+registry="$ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com"
+
+if [[ $# -gt 0 ]]; then
+  tag=$1
+  aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$tag" >/dev/null \
+    || { echo "No image $ECR_REPOSITORY:$tag in ECR" >&2; exit 1; }
+else
+  tag=$(git -C "$repo" rev-parse --short=12 HEAD)
+  if [[ -n "$(git -C "$repo" status --porcelain -- src web migrations docs sandbox native package.json package-lock.json Dockerfile)" ]]; then
+    tag="$tag-dirty-$(date +%Y%m%d%H%M%S)"
+  fi
+fi
+image="$registry/$ECR_REPOSITORY:$tag"
+
+if [[ $# -eq 0 ]]; then
+  echo "==> Building $image"
+  aws ecr get-login-password | docker login --username AWS --password-stdin "$registry" >/dev/null
+  if aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$tag" >/dev/null 2>&1; then
+    echo "image already pushed"
+  else
+    docker buildx build --platform linux/arm64 --provenance=false -t "$image" --push "$repo"
+  fi
+fi
+
+declare -A revision
+for service in "${SERVICES[@]}"; do
+  echo "==> Registering a $service revision with $image"
+  current=$(aws ecs describe-task-definition --task-definition "$service" --include TAGS --output json)
+  input=$(CURRENT="$current" python3 - "$image" "$CONTAINER" <<'PY'
+import json, os, sys
+image, container = sys.argv[1], sys.argv[2]
+described = json.loads(os.environ["CURRENT"])
+task = described["taskDefinition"]
+for field in ("taskDefinitionArn", "revision", "status", "requiresAttributes", "compatibilities",
+              "registeredAt", "registeredBy", "deregisteredAt"):
+    task.pop(field, None)
+matches = [c for c in task["containerDefinitions"] if c["name"] == container]
+if len(matches) != 1:
+    sys.exit(f"task definition has no container named {container}")
+matches[0]["image"] = image
+if described.get("tags"):
+    task["tags"] = described["tags"]
+print(json.dumps(task))
+PY
+)
+  revision[$service]=$(aws ecs register-task-definition --cli-input-json "$input" --query taskDefinition.taskDefinitionArn --output text)
+  echo "${revision[$service]}"
+  aws ecs update-service --cluster "$CLUSTER" --service "$service" --task-definition "${revision[$service]}" >/dev/null
+done
+
+# Wait for each service's new deployment's tasks to be healthy in the target group, not for old ones to stop.
+tg=$(aws elbv2 describe-target-groups --names "$NAME" --query 'TargetGroups[0].TargetGroupArn' --output text)
+deadline=$((SECONDS + 1800))
+for service in "${SERVICES[@]}"; do
+  arn=${revision[$service]}
+  while :; do
+    read -r deployment primary rollout desired <<<"$(aws ecs describe-services --cluster "$CLUSTER" --services "$service" \
+      --query 'services[0].deployments[?status==`PRIMARY`] | [0].[id,taskDefinition,rolloutState,desiredCount]' --output text)"
+    [[ "$primary" == "$arn" ]] || { echo "$service rolled back: the primary deployment is $primary (circuit breaker)" >&2; exit 1; }
+    [[ "$rollout" != FAILED ]] || { echo "$service rollout failed" >&2; exit 1; }
+    if ((desired == 0)); then echo "$service: 0 tasks, nothing to wait for"; break; fi
+    tasks=$(aws ecs list-tasks --cluster "$CLUSTER" --started-by "$deployment" --desired-status RUNNING --query taskArns --output text)
+    ips=()
+    if [[ -n "$tasks" && "$tasks" != None ]]; then
+      read -r -a ips <<<"$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks $tasks \
+        --query 'tasks[?lastStatus==`RUNNING`].attachments[].details[?name==`privateIPv4Address`].value[]' --output text)"
+    fi
+    healthy=" $(aws elbv2 describe-target-health --target-group-arn "$tg" \
+      --query 'TargetHealthDescriptions[?TargetHealth.State==`healthy`].Target.Id' --output text | tr '\t' ' ') "
+    ready=0
+    for ip in "${ips[@]}"; do [[ "$healthy" == *" $ip "* ]] && ready=$((ready + 1)); done
+    echo "$service new tasks healthy: $ready/$desired (rollout $rollout)"
+    ((ready >= desired)) && break
+    ((SECONDS < deadline)) || { echo "$service new tasks not healthy after 30 minutes" >&2; exit 1; }
+    sleep 15
+  done
+done
+echo "deployed: $image"
+
+# Through Cloudflare to the ALB: the ALB admits only Cloudflare's addresses (infra/terraform/alb.tf).
+running=$(aws ecs describe-services --cluster "$CLUSTER" --services "${SERVICES[@]}" --query 'sum(services[].desiredCount)' --output text)
+if ((running > 0)); then echo "==> https://$HOSTNAME/healthz"; curl -fsS "https://$HOSTNAME/healthz" && echo; fi
