@@ -16,9 +16,15 @@ variable "name" {
 }
 
 variable "hostname" {
-  description = "Where people and Discord reach the app (PUBLIC_URL, the interactions endpoint). bots.camelai.com stays on the old deployment until the cutover."
+  description = "Where people and Discord reach the app (PUBLIC_URL, the interactions endpoint)."
   type        = string
-  default     = "bots-next.camelai.com"
+  default     = "bots.camelai.com"
+}
+
+variable "aliases" {
+  description = "Other names the app answers to, on the same certificate and ALB, in the same zone."
+  type        = list(string)
+  default     = ["bots-next.camelai.com"]
 }
 
 variable "zone" {

@@ -13,7 +13,7 @@ An event runs in a fresh v8-exec process; the pool keeps two started ahead (AGEN
 test files running alongside), and p50 1.4 ms and p95 2.5 ms on an M-series Mac (no seccomp). Without a process started
 ahead it is p50 4.5–5.2 ms on the Mac. A ~220 KB script takes about 8.5 ms at p50.
 
-Production runs on ECS Fargate at https://bots-next.camelai.com: [infra/terraform/README.md](infra/terraform/README.md).
+Production runs on ECS Fargate at https://bots.camelai.com: [infra/terraform/README.md](infra/terraform/README.md).
 
 ## Run locally
 

@@ -1,15 +1,15 @@
 # Terraform for camel-bots
 
 Production infrastructure for camel-bots (AWS account `904534089871`, `us-west-2`, plus one Cloudflare zone),
-modelled on camelRun's (`infra/terraform` in qaml-ai/run). It serves `https://bots-next.camelai.com`.
-`bots.camelai.com` stays on the old deployment (VPC `camel-bots-production-vpc`, tag `CamelBotsDeployment`) until the
-cutover, which is separate and needs approval. Nothing here touches the old deployment or camelRun.
+modelled on camelRun's (`infra/terraform` in qaml-ai/run). It serves `https://bots.camelai.com` (`hostname`,
+PUBLIC_URL) and `https://bots-next.camelai.com` (`aliases`, where it was verified before the 2026-10-08 cutover from
+the old EC2 deployment). Nothing here touches camelRun.
 
 | File | Contents |
 |---|---|
 | `network.tf` | VPC `10.78.0.0/16`, public and private subnets in us-west-2a and us-west-2b, one NAT gateway, S3 gateway endpoint |
 | `alb.tf` | public ALB (Cloudflare's IPv4 ranges only), target group, listeners, `/internal/*` blocked, access logs bucket |
-| `dns.tf` | ACM certificate for `bots-next.camelai.com` validated through Cloudflare, and the proxied CNAME to the ALB |
+| `dns.tf` | one ACM certificate for `hostname` and `aliases`, validated through Cloudflare, and a proxied CNAME to the ALB for each |
 | `ecs.tf` | cluster, the two services and their task definitions, roles, task security group, log groups |
 | `rds.tf` | Postgres 16, its subnet group and security group, and the database secrets |
 | `s3.tf` | snapshots bucket and the task's statements for it |
@@ -51,7 +51,7 @@ the generated secrets have `prevent_destroy`. The ALB and the instance also have
 ## Architecture
 
 ```text
-   bots-next.camelai.com  (Cloudflare CNAME, proxied)
+   bots.camelai.com, bots-next.camelai.com  (Cloudflare CNAMEs, proxied)
                 │
                 ▼
    ALB camel-bots  (public subnets, 2 AZs; ingress 443/80 from Cloudflare's IPv4 ranges only)
@@ -129,9 +129,9 @@ them before that.
 ## Scaling up
 
 1. Set the five hand-set secrets: `infra/secrets.sh set <VARIABLE>` for each, then `infra/secrets.sh status`.
-2. Point the Discord application at the new deployment only when the cutover is approved. Until then, the old
-   deployment owns the application's interactions endpoint, and running a gateway here as well would answer every
-   event twice. To try the new deployment first, use a separate test application's secrets.
+2. Point the Discord application's Interactions Endpoint URL at `https://bots.camelai.com/interactions`, and add
+   `https://bots.camelai.com/auth/discord/callback` and `/auth/install/callback` to its OAuth2 redirects. Never run
+   a gateway here with an application another deployment also serves a gateway for: both would answer every event.
 3. Make sure a real image is in `image_tag` (the first apply used `bootstrap`, which does not exist). Run the deploy
    workflow, or `infra/ecs-deploy.sh`, then `infra/apply.sh image_tag=<that tag>`.
 4. `infra/apply.sh node_count=1 gateway_count=1` (two tasks; ECS spreads each service across both AZs), then

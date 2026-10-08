@@ -1,5 +1,5 @@
-# Public load balancer in front of the nodes (ecs.tf), behind Cloudflare: bots-next.camelai.com is a proxied CNAME to
-# it (dns.tf), and only Cloudflare's addresses may connect. It terminates TLS with an ACM certificate.
+# Public load balancer in front of the nodes (ecs.tf), behind Cloudflare: bots.camelai.com and bots-next.camelai.com are
+# proxied CNAMEs to it (dns.tf), and only Cloudflare's addresses may connect. It terminates TLS with an ACM certificate.
 
 # --- Security group ---
 
