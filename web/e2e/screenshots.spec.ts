@@ -52,7 +52,7 @@ for (const theme of ["dark", "light"] as const) {
       await page.evaluate(() => sessionStorage.setItem("camel-bots:mock:fast", "0"));
       await page.getByRole("button", { name: "🎲 Dice roller" }).click();
       await page.getByRole("button", { name: "Create bot" }).click();
-      await expect(page.getByText(/Writing bot\.ts/).first()).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText(/Editing bot\.ts/).first()).toBeVisible({ timeout: 15_000 });
       await shot(page, "05-builder-working", width, theme);
       await expect(page.getByText(/is ready to try/)).toBeVisible({ timeout: 15_000 });
       await expect(page.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 15_000 });
