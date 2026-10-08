@@ -116,10 +116,15 @@ export const EventPage = page(BotEventRow, "EventPage");
 export const LogPage = page(BotLogRow, "LogPage");
 
 export const BuilderSession = z.object({
-  agentId: z.string(), token: z.string().describe("A browser token for the bot's builder agent (read only)"),
+  agentId: z.string(), token: z.string().describe("A browser token for the user's camel-builder agent (read only)"),
   expiresAt: z.number().describe("Unix ms"),
   endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
 }).meta({ id: "BuilderSession" });
+export const BuilderState = z.object({
+  endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
+  agentId: z.string().nullable().describe("The user's camel-builder agent; null until the chat first opens"),
+  openBot: z.string().nullable().describe("The bot whose draft camel-builder has open, if any"),
+}).meta({ id: "BuilderState" });
 
 export const DiscordApp = z.object({
   id: snowflake.describe("The application id"), botUserId: snowflake,

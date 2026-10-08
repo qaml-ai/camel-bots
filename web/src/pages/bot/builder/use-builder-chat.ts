@@ -42,9 +42,11 @@ export function useBuilderChat(bot: Bot) {
 
   const snapshot = useSyncExternalStore(chat ? chat.subscribe : noop, () => chat?.getSnapshot() ?? EMPTY);
 
-  // A brand-new bot: start the builder on what was asked, once, when the chat is up and empty (kept until then).
+  // A brand-new bot: start the builder on what was asked, once, when the chat is up (kept until then). The chat is the
+  // person's one conversation about all their bots, so it may hold other bots' messages already: what was asked is
+  // taken out of storage as it is sent, which keeps it to once.
   useEffect(() => {
-    if (!chat || !snapshot.loaded || !snapshot.connected || snapshot.status === "connecting" || snapshot.status === "error" || snapshot.messages.length > 0) return;
+    if (!chat || !snapshot.loaded || !snapshot.connected || snapshot.status === "connecting" || snapshot.status === "error") return;
     let ask: string | null = null;
     try {
       ask = window.sessionStorage.getItem(KICKOFF_KEY(bot.id));
@@ -53,7 +55,7 @@ export function useBuilderChat(bot: Bot) {
       // No storage: the person sends the first message.
     }
     if (ask) void chat.send(ask);
-  }, [chat, snapshot.loaded, snapshot.connected, snapshot.status, snapshot.messages.length, bot.id]);
+  }, [chat, snapshot.loaded, snapshot.connected, snapshot.status, bot.id]);
 
   // Refetch the draft when a write finishes or a turn ends.
   const seen = useRef(new Set<string>());

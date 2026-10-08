@@ -186,8 +186,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     let builder: Builder | undefined;
     const bots = new Bots({
       db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool,
-      // A builder agent that could not be made now is made when its chat opens.
-      onCreate: async (bot, owner) => { await builder?.ensureAgent(bot, owner).catch(error => console.error(JSON.stringify({ type: "builder_create_failed", bot, error: (error as Error).message }))); },
+      // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
+      // mounted from here, where its owner's agent may be in a turn.
       onDelete: async bot => { await builder?.remove(bot); },
       onRestore: async (bot, files) => { await builder?.drafts.restore(bot, files); },
     });
@@ -196,7 +196,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
     });
-    // The definition now, not on the first builder opened (when that fails, the first builder opened tries again).
+    // The definition now, not on the first chat opened (when that fails, the first chat opened tries again).
     void builder.definitionId().catch(error => console.error(JSON.stringify({ type: "builder_definition_failed", error: (error as Error).message })));
     api = createApi({ auth, bots, builder, directory, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
   }

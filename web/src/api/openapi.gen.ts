@@ -187,7 +187,7 @@ export interface paths {
         /** The user's bots */
         get: operations["getApiBots"];
         put?: never;
-        /** Create a bot from the template, with its builder agent (409 name_taken when the user has a bot by that name) */
+        /** Create a bot from the template (409 name_taken when the user has a bot by that name) */
         post: operations["postApiBots"];
         delete?: never;
         options?: never;
@@ -521,6 +521,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/builder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The user's camel-builder chat: its route, its agent (null until the chat first opens) and the bot open in it */
+        get: operations["getApiBuilder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/builder/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint */
+        post: operations["postApiBuilderSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/builder/session": {
         parameters: {
             query?: never;
@@ -530,7 +564,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A browser token for the bot's builder agent, and the chat endpoint */
+        /** Deprecated: the user's camel-builder session, through the bot's own chat route (/api/bots/{id}/builder), which names the bot in each message */
         post: operations["postApiBotsBy_idBuilderSession"];
         delete?: never;
         options?: never;
@@ -762,12 +796,20 @@ export interface components {
         };
         BuilderSession: {
             agentId: string;
-            /** @description A browser token for the bot's builder agent (read only) */
+            /** @description A browser token for the user's camel-builder agent (read only) */
             token: string;
             /** @description Unix ms */
             expiresAt: number;
             /** @description The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint }) */
             endpoint: string;
+        };
+        BuilderState: {
+            /** @description The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint }) */
+            endpoint: string;
+            /** @description The user's camel-builder agent; null until the chat first opens */
+            agentId: string | null;
+            /** @description The bot whose draft camel-builder has open, if any */
+            openBot: string | null;
         };
         DiscordApp: {
             /** @description The application id */
@@ -2016,6 +2058,64 @@ export interface operations {
                 };
                 content: {
                     "application/vnd.sqlite3": string;
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBuilder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuilderState"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBuilderSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuilderSession"];
                 };
             };
             /** @description An error */
