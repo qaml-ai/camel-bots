@@ -1,0 +1,71 @@
+/**
+ * A light look at a bot's SQL before it runs: enough to refuse more than one statement per call (node:sqlite would run
+ * the first and drop the rest), to tell schema changes (which the log carries as SQL, since sessions record only rows)
+ * from everything else, and to refuse `CREATE TABLE ... AS SELECT` (which would replay its SELECT, not its rows). What a
+ * statement may do is decided by SQLite's authorizer (native/sqlite-guard), not here.
+ */
+
+export type StatementKind = "schema" | "other";
+
+/** Thrown for SQL a bot may not run; its message is for the bot's author. */
+export class SqlRefused extends Error {
+  constructor(message: string) { super(message); this.name = "SqlRefused"; }
+}
+
+/** The statement's words outside strings, quoted names and comments, upper-cased, with `(`, `)` and `;` as words. */
+function words(sql: string): string[] {
+  const out: string[] = [];
+  let index = 0;
+  while (index < sql.length) {
+    const char = sql[index];
+    if (/\s/.test(char)) { index++; continue; }
+    if (char === "-" && sql[index + 1] === "-") { const end = sql.indexOf("\n", index); index = end < 0 ? sql.length : end + 1; continue; }
+    if (char === "/" && sql[index + 1] === "*") { const end = sql.indexOf("*/", index + 2); index = end < 0 ? sql.length : end + 2; continue; }
+    if (char === "'" || char === '"' || char === "`" || char === "[") {
+      const close = char === "[" ? "]" : char;
+      let end = index + 1;
+      for (;;) {
+        end = sql.indexOf(close, end);
+        if (end < 0) { end = sql.length; break; }
+        // A doubled quote is an escaped one ([names] have no escape).
+        if (close !== "]" && sql[end + 1] === close) { end += 2; continue; }
+        end++;
+        break;
+      }
+      out.push(char === "'" ? "'" : "\"");
+      index = end;
+      continue;
+    }
+    if (char === "(" || char === ")" || char === ";" || char === ",") { out.push(char); index++; continue; }
+    let end = index + 1;
+    while (end < sql.length && /[A-Za-z0-9_$]/.test(char) && /[A-Za-z0-9_$]/.test(sql[end])) end++;
+    out.push(sql.slice(index, end).toUpperCase());
+    index = end;
+  }
+  return out;
+}
+
+/** What kind of statement `sql` is; refuses none, several, and `CREATE TABLE ... AS`. */
+export function classify(sql: string): StatementKind {
+  const all = words(sql);
+  while (all.at(-1) === ";") all.pop();
+  if (!all.length) throw new SqlRefused("Empty SQL");
+  // A trigger's body (BEGIN ... END) holds statements of its own, and CASE ... END may sit inside it.
+  let depth = 0;
+  for (const word of all) {
+    if (word === "BEGIN" || word === "CASE") depth++;
+    else if (word === "END") depth = Math.max(0, depth - 1);
+    else if (word === ";" && depth === 0) throw new SqlRefused("Run one statement per call");
+  }
+  const first = all[0];
+  if (first !== "CREATE" && first !== "DROP" && first !== "ALTER") return "other";
+  if (first === "CREATE" && (all[1] === "TABLE" || all[2] === "TABLE")) {
+    let depth = 0;
+    for (const word of all) {
+      if (word === "(") depth++;
+      else if (word === ")") depth--;
+      else if (word === "AS" && depth === 0) throw new SqlRefused("CREATE TABLE ... AS SELECT is not supported: create the table, then INSERT ... SELECT into it");
+    }
+  }
+  return "schema";
+}
