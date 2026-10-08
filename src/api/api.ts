@@ -325,7 +325,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One file of the saved code (path may contain /)", response: S.FileContent },
-  { method: "POST", path: "/api/bots/{id}/check", summary: "Bundle and typecheck the saved code: its manifest or its problems", response: S.CheckResult },
+  { method: "POST", path: "/api/bots/{id}/check", summary: "Bundle and typecheck the saved code: its manifest and handlers, or its problems", response: S.CheckResult },
   { method: "POST", path: "/api/bots/{id}/preview", summary: "Run the saved code for one event against the bot's preview database; Discord actions are recorded", body: S.PreviewRequest, response: S.PreviewResult },
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
   { method: "GET", path: "/api/bots/{id}/versions", summary: "Versions, newest first", response: S.Version.array() },

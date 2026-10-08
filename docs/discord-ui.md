@@ -139,7 +139,7 @@ Decisions made in these passes (worth a second look):
 - The test channel shows replies from **camel**, as Discord will. The bot's own name and emoji only appear in our chrome.
 - **Turn it on** (Message Content) and profile edits made before **Create** are applied at Create, since the app is only connected then.
 - Emoji colours and pictures for bots on Camel's app are prototype-only: the API stores `avatarEmoji`.
-- Whether a bot "reads ordinary messages" is guessed from its description; the real check could come from its manifest (does it handle `message` events?).
+- Whether a bot "reads ordinary messages" is guessed from its description; the real app can ask `POST /api/bots/{id}/check`, whose `handlers` include `message` when it does.
 - The which-bot card offers **All bots**; with per-bot agents that means one change per bot (backend fan-out).
 - In the Switch app picker, an app another bot uses says "Used by your <bot> bot". With one name per bot that's often the app's own name ("Pebble · Used by your Pebble bot"); it's true, but worth a look.
 - An app whose token stopped working while it runs a bot is fixed from that bot's dashboard notice, not the picker (it can't be picked anyway).
@@ -205,7 +205,7 @@ The choices show three plain sentences each; **See every difference** shows ever
 - **What does creating a bot need?** The flow knows the app choice and the name (and, for your own app, a checked token and any profile edits) before the first build, but `POST /api/bots` takes only `name` and `description`. Today that's five calls in order: `POST /api/apps`, `PATCH /api/apps/{id}`, `POST /api/apps/{id}/message-content`, `POST /api/bots`, `PUT /api/bots/{id}/app`. Should `POST /api/bots` take an `appId` (so the bot never exists on Camel's app, and a shared-app name check doesn't apply), and should it reject names outside the shared app's pattern and reserved list up front?
 - Should the token be connected on **Continue** in step 3 (so **Turn it on** and profile edits apply right away), at the cost of a connected app if the user then leaves the flow?
 - One name per bot: the real web app keeps a separate Camel name for own-app bots ("mochi keeps its name in camel bots"); the decided design syncs them. The backend needs to rename the bot when the app's name changes (and the reverse).
-- Message Content: can the backend tell whether a bot reads ordinary messages (from its manifest), so the notice only shows when it matters?
+- Message Content: can the backend tell whether a bot reads ordinary messages (from its manifest), so the notice only shows when it matters? **Yes**: `check` (the route and the builder's tool) returns `handlers`, and a bot reads them when they include `message`.
 - What makes an app `disabled`, and what should its owner do?
 - Should the check warn about an app whose interactions endpoint points elsewhere (`endpointElsewhere`), as the real dialog does? The prototype doesn't show it.
 

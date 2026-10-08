@@ -815,7 +815,7 @@
     },
     "/api/bots/{id}/check": {
       "post": {
-        "summary": "Bundle and typecheck the saved code: its manifest or its problems",
+        "summary": "Bundle and typecheck the saved code: its manifest and handlers, or its problems",
         "operationId": "postApiBotsBy_idCheck",
         "parameters": [
           {
@@ -1943,6 +1943,19 @@
                 "$ref": "#/components/schemas/Manifest"
               }
             ]
+          },
+          "handlers": {
+            "description": "When it bundles: which handlers its default export has, in the order listed. A `message` handler reads ordinary messages, whose text needs the app's Message Content intent",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "message",
+                "command",
+                "interaction",
+                "schedule"
+              ]
+            }
           },
           "problems": {
             "type": "array",

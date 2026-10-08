@@ -1,12 +1,14 @@
 import { posix } from "node:path";
 import { build, type Plugin } from "esbuild";
 import { z } from "zod";
-import type { BotManifest } from "../types.ts";
+import { HANDLER_OF, type BotManifest, type HandlerName } from "../types.ts";
 import { type CodeExecutor } from "./codemode.ts";
 import { errorText } from "./rpc.ts";
 import { EVENT_LIMITS, execute } from "./run.ts";
 
 export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, scriptBytes: 512 * 1024 });
+/** The handlers the runtime calls, in this order. */
+const HANDLERS = Object.values(HANDLER_OF);
 
 const name = z.string().regex(/^[-_\p{Ll}\p{N}]{1,32}$/u, "lowercase letters, digits, - and _, at most 32");
 const description = z.string().min(1).max(100);
@@ -84,10 +86,11 @@ const problem = (summary: string, message: string, file?: string) => new BundleE
 /**
  * Bundle a bot's files (TypeScript or JavaScript, `entry` among them) to one script that sets `__bot` to the entry's
  * exports, compiled once here for every event the version runs (prelude.js loads it), and read its manifest
- * (`export const manifest = {...}`) by loading it in the sandbox: its top level is the bot's code, never run here.
- * Throws a BundleError with what is wrong: a build error, a module that does not load, or an invalid manifest.
+ * (`export const manifest = {...}`) and its handlers by loading it in the sandbox: its top level is the bot's code,
+ * never run here. Throws a BundleError with what is wrong: a build error, a module that does not load, or an invalid
+ * manifest.
  */
-export async function bundleBot(sources: Record<string, string>, entry: string, options: { pool?: CodeExecutor } = {}): Promise<{ script: string; manifest: BotManifest }> {
+export async function bundleBot(sources: Record<string, string>, entry: string, options: { pool?: CodeExecutor } = {}): Promise<{ script: string; manifest: BotManifest; handlers: HandlerName[] }> {
   const paths = Object.keys(sources);
   if (paths.length > BUNDLE_LIMITS.files) throw problem("Too many files", `A bot has at most ${BUNDLE_LIMITS.files} files`);
   for (const path of paths) {
@@ -103,22 +106,25 @@ export async function bundleBot(sources: Record<string, string>, entry: string, 
   });
   const script = built.outputFiles[0].text;
   if (Buffer.byteLength(script) > BUNDLE_LIMITS.scriptBytes) throw problem("Too large", `The bundled script is over ${BUNDLE_LIMITS.scriptBytes} bytes`);
-  return { script, manifest: await loadScript(script, options) };
+  return { script, ...await loadScript(script, options) };
 }
 
 /**
- * Load a bundled script in the sandbox, as the current runtime runs it (its top level, not a handler): its manifest, or
+ * Load a bundled script in the sandbox, as the current runtime runs it (its top level, not a handler): its manifest and
+ * which of the runtime's handlers its default export has (message, command, interaction, schedule, in that order), or
  * a BundleError when it does not load, has no handlers, or its manifest is invalid. A rollback checks an old version's
  * script this way before releasing it again.
  */
-export async function loadScript(script: string, options: { pool?: CodeExecutor } = {}): Promise<BotManifest> {
+export async function loadScript(script: string, options: { pool?: CodeExecutor } = {}): Promise<{ manifest: BotManifest; handlers: HandlerName[] }> {
   const { result } = await execute({
     script, event: null, handler: null, limits: { ...EVENT_LIMITS.defaults, cpuMs: 1_000, wallMs: 10_000 },
     bridge: { names: [], call: async () => null }, ...(options.pool ? { pool: options.pool } : {}),
   }).catch(error => { throw problem("The bot does not load", errorText(error)); });
   if (!result.ok) throw problem("The bot does not load", `${result.error.message}${result.error.stack ? `\n${result.error.stack}` : ""}`);
-  if (!result.handlers?.length) throw problem("No handlers", "The bot's default export has no handlers: export default { async message(event, ctx) {} }, and command, interaction or schedule");
+  // Its other functions are the bot's own business: the runtime never calls them.
+  const handlers = HANDLERS.filter(name => result.handlers?.includes(name));
+  if (!handlers.length) throw problem("No handlers", "The bot's default export has no handlers: export default { async message(event, ctx) {} }, and command, interaction or schedule");
   const manifest = BotManifestSchema.safeParse(result.manifest ?? {});
   if (!manifest.success) throw new BundleError("Invalid manifest", manifest.error.issues.map(issue => ({ message: `manifest${issue.path.map(part => typeof part === "number" ? `[${part}]` : `.${String(part)}`).join("")}: ${issue.message}` })));
-  return manifest.data;
+  return { manifest: manifest.data, handlers };
 }
