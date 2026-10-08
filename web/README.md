@@ -31,4 +31,4 @@ agree, so a server change that breaks the app fails `npm run typecheck`. `src/ap
 ## Tests
 
 `npm run typecheck`, `npm test` (vitest), `npx playwright test --project=desktop --project=mobile` (against mock
-mode), and `npm run shots` for every screen, light and dark, at 1440 and 390.
+mode; set `E2E_PORT` when another checkout's suite may be running, since an existing dev server on the port is reused), and `npm run shots` for every screen, light and dark, at 1440 and 390.
