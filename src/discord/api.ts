@@ -1,0 +1,183 @@
+/**
+ * The slice of the Discord API (v10) the edge uses: constants, limits and the raw payload shapes we read. Only fields
+ * we touch are typed; everything else Discord sends is ignored.
+ */
+
+import type { Snowflake } from "../types.ts";
+
+export const API_VERSION = 10;
+export const DEFAULT_API_BASE = `https://discord.com/api/v${API_VERSION}`;
+
+/** Gateway intents (https://discord.com/developers/docs/events/gateway#gateway-intents). */
+export const Intents = {
+  GUILDS: 1 << 0,
+  GUILD_MESSAGES: 1 << 9,
+  DIRECT_MESSAGES: 1 << 12,
+  /** Privileged: without it, guild message content is empty unless the message mentions the app's user. */
+  MESSAGE_CONTENT: 1 << 15,
+} as const;
+
+/** GUILDS for install tracking, guild and DM messages, and their content (see PLAN.md, section 3). */
+export const EDGE_INTENTS = Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.MESSAGE_CONTENT;
+
+/** Bot permissions (https://discord.com/developers/docs/topics/permissions). Bigint: some bits are above 2^31. */
+export const Permissions = {
+  ADD_REACTIONS: 1n << 6n,
+  VIEW_CHANNEL: 1n << 10n,
+  SEND_MESSAGES: 1n << 11n,
+  EMBED_LINKS: 1n << 14n,
+  READ_MESSAGE_HISTORY: 1n << 16n,
+  SEND_MESSAGES_IN_THREADS: 1n << 38n,
+} as const;
+
+export const InteractionType = { PING: 1, APPLICATION_COMMAND: 2, MESSAGE_COMPONENT: 3, AUTOCOMPLETE: 4, MODAL_SUBMIT: 5 } as const;
+
+export const ResponseType = {
+  PONG: 1,
+  CHANNEL_MESSAGE_WITH_SOURCE: 4,
+  DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE: 5,
+  DEFERRED_UPDATE_MESSAGE: 6,
+} as const;
+
+export const OptionType = { SUB_COMMAND: 1, SUB_COMMAND_GROUP: 2, STRING: 3, INTEGER: 4, BOOLEAN: 5, USER: 6, CHANNEL: 7, ROLE: 8, MENTIONABLE: 9, NUMBER: 10, ATTACHMENT: 11 } as const;
+
+export const ComponentType = { ACTION_ROW: 1, BUTTON: 2, STRING_SELECT: 3, TEXT_INPUT: 4, LABEL: 18 } as const;
+
+export const ButtonStyle = { primary: 1, secondary: 2, success: 3, danger: 4, link: 5 } as const;
+
+export const MessageFlags = { EPHEMERAL: 1 << 6 } as const;
+
+/** Discord's documented limits that the host validates against before a request is made. */
+export const Limits = {
+  content: 2000,
+  embeds: 10,
+  embedTitle: 256,
+  embedDescription: 4096,
+  embedFields: 25,
+  embedFieldName: 256,
+  embedFieldValue: 1024,
+  embedFooter: 2048,
+  /** The sum of every embed's title, description, field names and values and footer text. */
+  embedTotal: 6000,
+  url: 2048,
+  buttonUrl: 512,
+  actionRows: 5,
+  buttonsPerRow: 5,
+  buttonLabel: 80,
+  customId: 100,
+  selectOptions: 25,
+  selectOptionText: 100,
+  selectPlaceholder: 150,
+  /** Chat-input commands per guild, per application. */
+  guildCommands: 100,
+  /** Subcommands (or options) per command, options per subcommand, choices per option. */
+  commandOptions: 25,
+  choices: 25,
+  commandName: 32,
+  commandDescription: 100,
+  choiceName: 100,
+  choiceValue: 100,
+  /** Every name, description and value of a command, its subcommands, options and choices, added up. */
+  commandTotal: 8000,
+} as const;
+
+/** Discord's epoch, for the time inside a snowflake. */
+export const DISCORD_EPOCH = 1420070400000n;
+
+export function snowflakeTime(id: Snowflake): number {
+  try {
+    return Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
+  } catch {
+    return Date.now();
+  }
+}
+
+export const SNOWFLAKE = /^\d{15,21}$/;
+export const isSnowflake = (v: unknown): v is Snowflake => typeof v === "string" && SNOWFLAKE.test(v);
+
+export interface RawUser {
+  id: Snowflake;
+  username: string;
+  global_name?: string | null;
+  bot?: boolean;
+}
+
+export interface RawMember {
+  user?: RawUser;
+  nick?: string | null;
+}
+
+export interface RawMessage {
+  id: Snowflake;
+  channel_id: Snowflake;
+  guild_id?: Snowflake;
+  author: RawUser;
+  member?: RawMember;
+  content: string;
+  webhook_id?: Snowflake;
+  mentions?: RawUser[];
+  message_reference?: { message_id?: Snowflake; channel_id?: Snowflake };
+  referenced_message?: { id: Snowflake; author?: RawUser } | null;
+}
+
+export interface RawCommandOption {
+  name: string;
+  type: number;
+  value?: string | number | boolean;
+  options?: RawCommandOption[];
+}
+
+export interface RawComponent {
+  type: number;
+  custom_id?: string;
+  value?: string;
+  values?: string[];
+  components?: RawComponent[];
+  component?: RawComponent;
+}
+
+export interface RawInteraction {
+  id: Snowflake;
+  application_id: Snowflake;
+  type: number;
+  token: string;
+  guild_id?: Snowflake;
+  channel_id?: Snowflake;
+  channel?: { id: Snowflake };
+  member?: RawMember;
+  user?: RawUser;
+  message?: { id: Snowflake; author?: RawUser };
+  data?: {
+    id?: Snowflake;
+    name?: string;
+    type?: number;
+    options?: RawCommandOption[];
+    custom_id?: string;
+    component_type?: number;
+    values?: string[];
+    components?: RawComponent[];
+  };
+}
+
+export interface RawApplicationCommand {
+  id: Snowflake;
+  name: string;
+  description: string;
+  type?: number;
+  options?: RawCommandOptionDef[];
+  default_member_permissions?: string | null;
+  contexts?: number[] | null;
+}
+
+export interface RawCommandOptionDef {
+  type: number;
+  name: string;
+  description: string;
+  required?: boolean;
+  choices?: Array<{ name: string; value: string | number }>;
+  options?: RawCommandOptionDef[];
+}
+
+export function displayName(user: RawUser, member?: RawMember): string {
+  return member?.nick || user.global_name || user.username;
+}

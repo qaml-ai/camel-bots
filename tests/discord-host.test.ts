@@ -1,0 +1,127 @@
+import { test, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import type { BotEvent, MessageEvent, ScheduleEvent } from "../src/types.ts";
+import { MemoryBotDirectory } from "../src/discord/directory.ts";
+import { DiscordBotHost, HostError, SendLimiter } from "../src/discord/host.ts";
+import { DiscordRest } from "../src/discord/rest.ts";
+import { FakeRest, snowflake } from "./discord/fakes.ts";
+
+const APP = "500000000000000001";
+const GUILD = "100000000000000001";
+const BOUND = "200000000000000001";
+const EVENT_CHANNEL = "200000000000000002";
+const ELSEWHERE = "200000000000000003";
+
+const fake = await new FakeRest().start();
+after(() => fake.stop());
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url });
+const directory = new MemoryBotDirectory();
+await directory.upsertBot({ id: "mochi1", name: "mochi" });
+await directory.upsertBot({ id: "rex1", name: "rex" });
+await directory.bind("mochi1", GUILD, [BOUND]);
+await directory.bind("rex1", GUILD, [BOUND]);
+beforeEach(() => {
+  fake.requests.length = 0;
+  fake.handler = () => undefined;
+});
+
+const messageEvent = (bot = "mochi1"): MessageEvent => ({
+  kind: "message",
+  bot,
+  guild: GUILD,
+  channel: EVENT_CHANNEL,
+  user: { id: "300000000000000001", name: "Ana" },
+  at: Date.now(),
+  message: { id: snowflake(), content: "mochi hi", mentionsBot: true },
+});
+const host = (event: BotEvent, options: { limiter?: SendLimiter; maxActionsPerEvent?: number } = {}) =>
+  new DiscordBotHost({ rest, applicationId: APP, directory, limiter: options.limiter ?? new SendLimiter(), event, maxActionsPerEvent: options.maxActionsPerEvent });
+const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && pattern.test(e.message);
+
+test("replying to a message references it and records the bot as its sender", async () => {
+  const event = messageEvent();
+  const { id } = await host(event).reply(event, { content: "hi @everyone", embeds: [{ title: "t" }] });
+  const [req] = fake.requests;
+  assert.equal(`${req!.method} ${req!.path}`, `POST /channels/${EVENT_CHANNEL}/messages`);
+  assert.deepEqual(req!.body.message_reference, { message_id: event.message.id, fail_if_not_exists: false });
+  assert.deepEqual(req!.body.allowed_mentions, { parse: ["users"], replied_user: true });
+  assert.equal(req!.headers.authorization, "Bot t");
+  assert.equal(await directory.sentBy(EVENT_CHANNEL, id!), "mochi1");
+});
+
+test("reply only answers the event being handled", async () => {
+  const event = messageEvent();
+  const forged = { ...messageEvent("rex1") };
+  await assert.rejects(host(event).reply(forged, "x"), refused(/event being handled/));
+  await assert.rejects(host(event).reply({ ...event, kind: "command" } as unknown as BotEvent, "x"), refused(/event being handled/));
+  await assert.rejects(host(event).reply(event, { content: "x", ephemeral: true }), refused(/ephemeral is only/));
+  const schedule: ScheduleEvent = { kind: "schedule", bot: "mochi1", name: "tick", guild: null, channel: null, user: null, at: Date.now() };
+  await assert.rejects(host(schedule).reply(schedule, "x"), refused(/nothing to reply to/));
+  assert.equal(fake.requests.length, 0);
+});
+
+test("send: bound channels and the event's channel only", async () => {
+  const h = host(messageEvent());
+  await h.send(BOUND, "to my channel");
+  await h.send(EVENT_CHANNEL, "here");
+  await assert.rejects(h.send(ELSEWHERE, "nope"), refused(/channels it is added to/));
+  await assert.rejects(h.send("../../users/@me" as string, "nope"), refused(/channel id/));
+  const schedule: ScheduleEvent = { kind: "schedule", bot: "mochi1", name: "tick", guild: null, channel: null, user: null, at: Date.now() };
+  await host(schedule).send(BOUND, "scheduled");
+  assert.deepEqual(fake.requests.map((r) => r.path), [`/channels/${BOUND}/messages`, `/channels/${EVENT_CHANNEL}/messages`, `/channels/${BOUND}/messages`]);
+});
+
+test("edit: a bot can only edit its own messages, even in a shared channel", async () => {
+  const mochi = host(messageEvent("mochi1"));
+  const rex = host(messageEvent("rex1"));
+  const { id } = await mochi.send(BOUND, "mine");
+  await mochi.edit(BOUND, id, { content: "edited", ephemeral: false });
+  await assert.rejects(rex.edit(BOUND, id, "hijack"), refused(/own messages/));
+  await assert.rejects(mochi.edit(BOUND, snowflake(), "unknown"), refused(/own messages/));
+  await assert.rejects(mochi.edit(BOUND, "1; drop", "x"), refused(/message id/));
+  assert.deepEqual(
+    fake.requests.map((r) => `${r.method} ${r.path}`),
+    [`POST /channels/${BOUND}/messages`, `PATCH /channels/${BOUND}/messages/${id}`],
+  );
+  assert.equal(fake.requests[1]!.body.flags, undefined);
+});
+
+test("react: unicode and custom emoji are encoded into the path", async () => {
+  const h = host(messageEvent());
+  const target = snowflake();
+  await h.react(EVENT_CHANNEL, target, "👍");
+  await h.react(EVENT_CHANNEL, target, "<:party:123456789012345678>");
+  await assert.rejects(h.react(EVENT_CHANNEL, target, ".."), HostError);
+  await assert.rejects(h.react(ELSEWHERE, target, "👍"), refused(/channels it is added to/));
+  assert.deepEqual(
+    fake.requests.map((r) => r.path),
+    [`/channels/${EVENT_CHANNEL}/messages/${target}/reactions/%F0%9F%91%8D/@me`, `/channels/${EVENT_CHANNEL}/messages/${target}/reactions/party%3A123456789012345678/@me`],
+  );
+});
+
+test("invalid messages are refused before any request", async () => {
+  const h = host(messageEvent());
+  await assert.rejects(h.send(BOUND, "x".repeat(2001)), refused(/invalid message: content is 2001/));
+  await assert.rejects(h.send(BOUND, { components: [{ type: "row", components: [{ type: "button", label: "x", url: "http://x.test" }] }] }), refused(/https/));
+  assert.equal(fake.requests.length, 0);
+});
+
+test("per-event and per-bot caps", async () => {
+  const capped = host(messageEvent(), { maxActionsPerEvent: 2 });
+  await capped.send(BOUND, "1");
+  await capped.send(BOUND, "2");
+  await assert.rejects(capped.send(BOUND, "3"), refused(/at most 2 Discord actions per event/));
+
+  const limiter = new SendLimiter({ limit: 3, windowMs: 300 });
+  for (let i = 0; i < 3; i++) await host(messageEvent(), { limiter }).send(BOUND, `${i}`);
+  await assert.rejects(host(messageEvent(), { limiter }).send(BOUND, "4"), refused(/slow down/));
+  // Another bot has its own budget.
+  await host(messageEvent("rex1"), { limiter }).send(BOUND, "rex");
+  await new Promise((r) => setTimeout(r, 320));
+  await host(messageEvent(), { limiter }).send(BOUND, "after the window");
+});
+
+test("Discord errors reach the bot as errors (no silent drops)", async () => {
+  fake.handler = () => ({ status: 403, body: { code: 50013, message: "Missing Permissions" } });
+  await assert.rejects(host(messageEvent()).send(BOUND, "x"), /Missing Permissions/);
+});

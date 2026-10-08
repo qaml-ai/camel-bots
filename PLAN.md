@@ -82,12 +82,35 @@ Each bot has one SQLite file, written by one node at a time:
 
 - **Shared camel app:** gateway sharding for MESSAGE_CREATE (guild messages need the message-content intent for the bots'
   own channels, otherwise mentions only), and HTTP interactions (signature-verified) for commands, buttons and modals.
-- **Binding:** a bot is bound to guild(s) and channel(s). Messages in its channels, mentions of its name and DMs started
-  from its commands route to it.
-- **Commands:** each bot's manifest commands are registered as guild commands, prefixed or grouped so bots don't collide
-  in a guild (e.g. `/mochi roll`). Re-registration happens on release.
+  Every interaction is acked at once with a deferral; the bot's `ctx.reply` then edits or follows up through the
+  interaction webhook.
+- **Intents:** GUILDS (install tracking), GUILD_MESSAGES, DIRECT_MESSAGES and MESSAGE_CONTENT. Message content is
+  privileged: it must be switched on in the developer portal (identifying without it closes the gateway with 4014), and
+  past 100 servers the app must be verified and approved for it, with a use case Discord accepts ("bots users add to
+  their own channels to chat with"). Without it, guild message content is empty except in messages that @mention the
+  app, so bound channels and name/prefix addressing stop working, and bots fall back to commands, @mentions, replies to
+  their messages and DMs. Apply for it before ~75 servers.
+- **Binding and routing:** a bot is bound to guild(s) and channel(s). All bots share one Discord user, so a guild message
+  goes to every bot bound to its channel, and to a bot it addresses: its prefix at the start (`m!roll`), its name as a
+  word (`mochi, roll`) or a reply to that bot's message (a ledger records which bot sent each message). A bare @camel
+  mention goes to the channel's only bot, or the guild's only bot. DMs go to the bot whose command or component the user
+  used last. Messages from bots and webhooks are ignored. Names and prefixes can't collide in a guild (`checkCollision`);
+  `camel`, `help` and `settings` are reserved. Threads under a bound channel aren't bound yet.
+- **Commands:** one top-level guild command per bot, named after it, with its manifest commands as subcommands
+  (`/mochi roll sides:20`). That fits Discord's limits: 100 guild commands per app per guild (so 100 bots per guild), 25
+  commands per bot, 25 options per command, 25 choices per option, and 8000 characters for a bot's names, descriptions
+  and choices together (all checked at release, `manifestProblems`). Registration diffs a guild's registered commands
+  against its bots' released manifests and creates, patches or deletes only the difference (Discord allows 200 creates
+  a day per guild); it runs on release, rollback, bind and unbind.
+- **Host:** messages are validated against Discord's limits (content, embeds, components, https-only URLs) and built
+  from known fields only; component custom ids are namespaced `b:<bot>:<id>` and checked on the way back; bots send
+  only to their bound channels and the event's channel, edit only their own messages, and never ping roles or
+  @everyone. Each event has an action cap and each bot a send rate.
 - **Rate limits:** a REST client with global and per-route buckets, a bounded queue, and per-bot send limits.
-- Install and verification: one OAuth redirect (bot + applications.commands + identify/guilds), then pick the channel.
+- **Install:** one OAuth redirect (bot + applications.commands + identify), then pick the channel. The guild comes from
+  the code exchange, not the redirect URL. Bot permissions: View Channel, Send Messages, Send Messages in Threads, Embed
+  Links, Read Message History, Add Reactions (nothing to manage, mention everyone or attach). Sign-in with Discord on
+  the web asks for identify + guilds separately.
 
 ### 4. Builder and app (`src/app/`, `web/`)
 
