@@ -11,15 +11,6 @@ const PORTAL = "https://discord.com/developers/applications";
 
 type Problem = { kind: "rejected" } | { kind: "not_token" } | { kind: "other"; text: string };
 
-/**
- * With a mouse, dots without a password field where the browser can draw them (Chrome, Edge, Safari): a password field
- * that goes away after a request reads to their password managers as a sign-in, so they'd offer to save the token as a
- * password. On touch screens it stays a password field: a phone's keyboard may learn what's typed in a text field.
- * Elsewhere, too, it's a password field, which still hides it.
- */
-const MASKED =
-  typeof window !== "undefined" && typeof CSS !== "undefined" && CSS.supports("-webkit-text-security", "disc") && window.matchMedia("(pointer: fine)").matches;
-
 /** Discord's loading dots. */
 function Dots() {
   return (
@@ -129,24 +120,32 @@ export function TokenField({
         >
           <input
             ref={input}
-            type={MASKED ? "text" : "password"}
+            // A password field everywhere: only its value stays out of the accessibility tree (a text field with
+            // dots drawn over it would hand the token to screen readers and to every app reading that tree).
+            type="password"
             aria-label="Bot token"
             aria-invalid={!!problem}
             aria-describedby={statusId}
             aria-busy={busy}
             placeholder={problem?.kind === "rejected" || appId ? "Paste a new token" : "Paste your bot token"}
-            autoComplete="off"
+            // A one-time code, to the browser: not a password to offer to save or fill in (if one still offers, it's a
+            // prompt to decline, not a leak).
+            autoComplete="one-time-code"
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
             autoFocus={autoFocus}
             enterKeyHint="go"
             readOnly={busy}
-            // Password managers: this isn't a password to save or fill.
+            // Password managers and writing assistants: nothing to save, fill or read here.
             data-1p-ignore=""
             data-lpignore="true"
             data-bwignore=""
             data-form-type="other"
+            data-gramm="false"
+            data-gramm_editor="false"
+            data-enable-grammarly="false"
+            data-lt-active="false"
             onInput={(event) => {
               const text = event.currentTarget.value.trim();
               setHasText(!!text);
@@ -164,7 +163,6 @@ export function TokenField({
             }}
             className={cn(
               "h-full min-w-0 flex-1 border-0 border-input bg-transparent text-base tracking-[0.04em] text-dc-strong outline-none placeholder:tracking-normal placeholder:text-muted-foreground read-only:text-muted-foreground",
-              MASKED && "[-webkit-text-security:disc]",
               narrow,
             )}
           />

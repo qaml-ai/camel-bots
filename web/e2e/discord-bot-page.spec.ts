@@ -61,14 +61,21 @@ test("a token Discord stopped accepting: paste a new one right in the notice", a
   await page.getByRole("button", { name: "Paste a new token" }).click();
   const field = page.getByLabel("Bot token");
   await expect(field).toBeFocused();
-  // Dots, without a password field that the browser would offer to save as a password.
-  await expect(field).toHaveAttribute("type", "text");
-  expect(await field.evaluate((input) => getComputedStyle(input).getPropertyValue("-webkit-text-security"))).toBe("disc");
-  await expect(field).toHaveAttribute("autocomplete", "off");
+  // A password field (only its value stays out of the accessibility tree), that browsers take for a one-time code, not
+  // a password to save, and that writing assistants leave alone.
+  await expect(field).toHaveAttribute("type", "password");
+  await expect(field).toHaveAttribute("autocomplete", "one-time-code");
+  await expect(field).toHaveAttribute("data-gramm", "false");
   await expect(page.getByText("Goes straight to Camel, not into the chat. camel-builder never sees it.")).toBeVisible();
 
-  // Not a token: caught here, never sent, and the field is cleared.
+  // What's typed never reaches the accessibility tree, which screen readers and other apps read.
   await field.fill("my-client-secret");
+  const cdp = await context.newCDPSession(page);
+  const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+  expect(JSON.stringify(nodes)).not.toContain("my-client-secret");
+  await cdp.detach();
+
+  // Not a token: caught here, never sent, and the field is cleared.
   await field.press("Enter");
   await expect(page.getByText("That's not a bot token.")).toBeVisible();
   await expect(field).toHaveValue("");
