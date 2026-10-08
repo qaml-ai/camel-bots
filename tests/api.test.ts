@@ -174,6 +174,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(agent.body.definition, "def_builder");
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
   assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct" }]);
+  assert.equal(definition.fileTools, false);
   assert.match(definition.systemPrompt, /You build Discord bots for camel-bots/);
   assert.match(definition.systemPrompt, /Every table needs a `PRIMARY KEY`/);
   assert.equal((await call(ana, "POST", "/api/bots", { name: "Bad Name!", description: "x" })).status, 400);

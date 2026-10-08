@@ -41,7 +41,7 @@ export function TopBar({ bot, tab, onTab, onAdd, onPanel }: { bot: Bot; tab: Tab
         <TooltipContent>Ready to add once the builder gives it a command</TooltipContent>
       </Tooltip>
     );
-  } else if (pending === null || pending > 0) {
+  } else if (pending > 0) {
     primary = (
       <Button onClick={() => release.mutate({})} disabled={release.isPending} className="gap-2 bg-brand text-brand-foreground hover:bg-brand/90">
         <Upload className="size-4" />
@@ -98,21 +98,6 @@ export function TopBar({ bot, tab, onTab, onAdd, onPanel }: { bot: Bot; tab: Tab
         </DropdownMenu>
         {primary}
       </div>
-      {inDiscord ? (
-        <nav aria-label="Bot sections" className="flex gap-1 border-t px-3 py-1.5 md:hidden">
-          {tabs.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-current={tab === item.id ? "page" : undefined}
-              onClick={() => onTab(item.id)}
-              className={cn("flex-1 rounded-md py-1 text-sm font-medium text-muted-foreground", tab === item.id && "bg-muted text-foreground")}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-      ) : null}
     </header>
   );
 }

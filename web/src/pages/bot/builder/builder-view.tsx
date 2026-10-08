@@ -1,30 +1,29 @@
-import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import type { Bot, Me } from "@/api";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useWide } from "@/lib/use-wide";
 import { PreviewPane } from "../preview/preview-pane";
 import { ChatPane } from "./chat-pane";
 import { useBuilderChat } from "./use-builder-chat";
 
-function useWide() {
-  const query = "(min-width: 768px)";
-  const [wide, setWide] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const media = window.matchMedia(query);
-    const change = () => setWide(media.matches);
-    media.addEventListener("change", change);
-    return () => media.removeEventListener("change", change);
-  }, []);
-  return wide;
-}
+export type MobileView = "chat" | "try" | "dashboard";
 
-/** Chat with the builder on the left, try the bot on the right; on a phone, the two are tabs. */
-export function BuilderView({ bot, me }: { bot: Bot; me: Me }) {
+/**
+ * Chat with the builder on the left, try the bot on the right. On a phone they are one segmented control,
+ * Chat · Try it, plus Dashboard once the bot is live (`dashboard`), so there is a single row of tabs.
+ */
+export function BuilderView({ bot, me, view, onView, dashboard }: {
+  bot: Bot;
+  me: Me;
+  view: MobileView;
+  onView: (view: MobileView) => void;
+  dashboard?: ReactNode;
+}) {
   const builder = useBuilderChat(bot);
   const wide = useWide();
-  const [tab, setTab] = useState("chat");
   const fix = (text: string) => {
     void builder.chat?.send(text);
-    setTab("chat");
+    onView("chat");
   };
   const chat = <ChatPane bot={bot} builder={builder} />;
   const preview = <PreviewPane bot={bot} me={me} onFix={builder.chat ? fix : undefined} />;
@@ -37,14 +36,17 @@ export function BuilderView({ bot, me }: { bot: Bot; me: Me }) {
       </div>
     );
   }
+  const panel = "mt-2 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden";
   return (
-    <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-0">
-      <TabsList className="mx-3 mt-2 grid w-auto grid-cols-2">
+    <Tabs value={view === "dashboard" && !dashboard ? "chat" : view} onValueChange={(value) => onView(value as MobileView)} className="flex min-h-0 flex-1 flex-col gap-0">
+      <TabsList className={`mx-3 mt-2 grid w-auto ${dashboard ? "grid-cols-3" : "grid-cols-2"}`}>
         <TabsTrigger value="chat">Chat</TabsTrigger>
         <TabsTrigger value="try">Try it</TabsTrigger>
+        {dashboard ? <TabsTrigger value="dashboard">Dashboard</TabsTrigger> : null}
       </TabsList>
-      <TabsContent value="chat" forceMount className="mt-2 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">{chat}</TabsContent>
-      <TabsContent value="try" forceMount className="mt-2 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">{preview}</TabsContent>
+      <TabsContent value="chat" forceMount className={panel}>{chat}</TabsContent>
+      <TabsContent value="try" forceMount className={panel}>{preview}</TabsContent>
+      {dashboard ? <TabsContent value="dashboard" className={panel}>{dashboard}</TabsContent> : null}
     </Tabs>
   );
 }

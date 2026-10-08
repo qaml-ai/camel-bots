@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { errorText } from "@/lib/errors";
 import { api } from "./index";
 import type { Bot, BotPatch } from "./types";
 
@@ -54,7 +55,7 @@ export function invalidateDraft(client: QueryClient, id: string) {
   void client.invalidateQueries({ queryKey: keys.bots, exact: true });
 }
 
-export const errorText = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong. Try again.");
+export { errorText };
 
 export function useUpdateBot(id: string) {
   const client = useQueryClient();

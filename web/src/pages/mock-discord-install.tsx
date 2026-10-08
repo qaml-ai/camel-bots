@@ -22,7 +22,7 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId:
           ))}
         </ul>
         <div className="mt-6 flex justify-end gap-2">
-          <Button variant="ghost" className="text-white hover:bg-white/10 hover:text-white" onClick={() => navigate({ to: "/bots/$botId", params: { botId } })}>Cancel</Button>
+          <Button variant="ghost" className="text-white hover:bg-white/10 hover:text-white" onClick={() => navigate({ to: "/bots/$botId", params: { botId }, search: { installError: "You cancelled on Discord" } })}>Cancel</Button>
           <Button
             className="bg-[#5865f2] text-white hover:bg-[#4752c4]"
             onClick={() => {

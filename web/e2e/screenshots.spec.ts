@@ -89,7 +89,8 @@ for (const theme of ["dark", "light"] as const) {
       await page.getByRole("tab", { name: "Settings" }).click();
       await shot(page, "14-dashboard-settings", width, theme);
 
-      await page.getByRole("button", { name: "Build" }).first().click();
+      if (mobile) await page.getByRole("tab", { name: "Chat" }).click();
+      else await page.getByRole("button", { name: "Build" }).click();
       await page.getByRole("button", { name: "More" }).click();
       await page.getByRole("menuitem", { name: "Code" }).click();
       await expect(page.getByRole("dialog").getByText("export default")).toBeVisible();

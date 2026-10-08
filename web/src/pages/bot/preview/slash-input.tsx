@@ -125,7 +125,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
         </button>
       </form>
       <p id={hint} aria-live="polite" className={cn("mt-1.5 min-h-4 text-xs", problem ? "text-destructive" : "text-dc-muted")}>
-        {problem ?? (commands.length ? `Try ${commands.slice(0, 3).map((command) => `/${command.name}`).join(", ")} or mention @${botName}` : "")}
+        {problem ?? (commands.length ? `Try ${commands.slice(0, 3).map((command) => `/${command.name}`).join(", ")}, or just say hi` : "")}
       </p>
     </div>
   );

@@ -1,0 +1,34 @@
+import type { z } from "zod";
+import type { components } from "./openapi.gen";
+import type {
+  activitySchema, botFileSchema, botSchema, BotPatch, builderSessionSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  meSchema, PreviewRequest, previewResultSchema, versionSchema,
+} from "./types";
+
+/**
+ * Compile-time proof that the app and the server agree: every response the server describes in openapi.json
+ * (`npm run gen:api` regenerates openapi.gen.ts) parses with the app's schemas, and every request the app sends is
+ * one the server takes. A change on either side that breaks this fails `npm run typecheck`.
+ */
+type S = components["schemas"];
+type Fits<Server, App> = [Server] extends [App] ? true : false;
+type Check<T extends true> = T;
+
+export type Contract = [
+  Check<Fits<S["Me"], z.input<typeof meSchema>>>,
+  Check<Fits<S["Guild"], z.input<typeof guildSchema>>>,
+  Check<Fits<S["Channel"], z.input<typeof channelSchema>>>,
+  Check<Fits<S["Bot"], z.input<typeof botSchema>>>,
+  Check<Fits<S["FileEntry"], z.input<typeof botFileSchema>>>,
+  Check<Fits<S["FileContent"], z.input<typeof fileContentSchema>>>,
+  Check<Fits<S["CheckResult"], z.input<typeof checkSchema>>>,
+  Check<Fits<S["PreviewResult"], z.input<typeof previewResultSchema>>>,
+  Check<Fits<S["Version"], z.input<typeof versionSchema>>>,
+  Check<Fits<S["BotEvent"], z.input<typeof activitySchema>>>,
+  Check<Fits<S["BotLog"], z.input<typeof logSchema>>>,
+  Check<Fits<S["BuilderSession"], z.input<typeof builderSessionSchema>>>,
+  // Requests.
+  Check<Fits<PreviewRequest, S["PreviewRequest"]>>,
+  Check<Fits<{ name: string; description: string }, S["CreateBot"]>>,
+  Check<Fits<BotPatch, S["UpdateBot"]>>,
+];

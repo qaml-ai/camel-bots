@@ -117,15 +117,19 @@ test("schedules: manifest ones sync on release, bots set their own, and due ones
   assert.ok(third.every(event => event.kind === "schedule" && event.bot === "b" && event.channel === null));
 });
 
-test("ai: stateless runs without js_exec, JSON mode, and a daily spend cap per bot", async () => {
-  const runs: any[] = [];
+test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily spend cap per bot", async () => {
+  // camelRun's /v1/runs as the SDK uses it: a create that waits, and, for a run still going, a get that waits more.
+  const runs: Array<{ body: any; key: string | undefined; auth: string | undefined }> = [];
+  const finished = (id: string, output: unknown) => ({ id, status: "completed", text: "{\"mood\":\"good\"}", output, error: null, usage: { costUsd: 0.35 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null });
   const server = await serve(async (req, res) => {
-    let body = "";
-    for await (const chunk of req) body += chunk;
-    const run = JSON.parse(body);
-    runs.push(run);
+    let text = "";
+    for await (const chunk of req) text += chunk;
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ id: `run_${runs.length}`, status: "completed", text: "{\"mood\":\"good\"}", output: run.output ? { mood: "good" } : undefined, error: null, usage: { costUsd: 0.6 } }));
+    if (req.method === "GET" && /^\/v1\/runs\/run_\d+\?wait=/.test(req.url!)) return res.end(JSON.stringify(finished(req.url!.split("/")[3].split("?")[0], undefined)));
+    const body = JSON.parse(text);
+    runs.push({ body, key: req.headers["idempotency-key"] as string | undefined, auth: req.headers.authorization });
+    const id = `run_${runs.length}`;
+    res.end(JSON.stringify(body.input === "slow" ? { ...finished(id, undefined), status: "running", text: "", usage: null } : finished(id, body.output ? { mood: "good" } : undefined)));
   });
   try {
     const { pool } = await testDatabase();
@@ -133,13 +137,21 @@ test("ai: stateless runs without js_exec, JSON mode, and a daily spend cap per b
     await migrate(db);
     const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
     assert.deepEqual(await ai.run("b", { prompt: "how are you?", json: true, system: "Be brief" }), { text: "{\"mood\":\"good\"}", json: { mood: "good" } });
-    assert.deepEqual(runs[0], { input: "how are you?", codeMode: false, spendLimit: { usd: 1 }, wait: 25, systemPrompt: "Be brief", output: { schema: { type: "object", additionalProperties: true } } });
-    // The second run gets what is left of the day's budget; after it the bot is over, and the next is refused.
+    assert.deepEqual(runs[0].body, {
+      input: "how are you?", codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, systemPrompt: "Be brief",
+      output: { schema: { type: "object", additionalProperties: true } }, wait: true,
+    });
+    assert.equal(runs[0].auth, "Bearer k");
+    assert.ok(runs[0].key);
+    // The second run gets what is left of the day's budget, and one still running when its create answers is waited for.
     await ai.run("b", { messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }, { role: "user", content: "again" }] });
-    assert.equal(runs[1].spendLimit.usd, 0.4);
-    assert.equal(runs[1].input, "User: hi\n\nAssistant: hello\n\nUser: again");
+    assert.equal(runs[1].body.spendLimit.usd, 0.65);
+    assert.equal(runs[1].body.input, "User: hi\n\nAssistant: hello\n\nUser: again");
+    assert.deepEqual(await ai.run("b", { prompt: "slow" }), { text: "{\"mood\":\"good\"}" });
+    assert.equal(runs[2].body.spendLimit.usd, 0.3);
+    // Over the cap now: the next is refused before any run.
     await assert.rejects(ai.run("b", { prompt: "more" }), /used today's AI budget/);
-    assert.equal(runs.length, 2);
+    assert.equal(runs.length, 3);
     // Another bot has its own.
     await ai.run("c", { prompt: "hi" });
   } finally { server.close(); }

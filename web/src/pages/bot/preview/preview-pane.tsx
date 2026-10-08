@@ -5,12 +5,13 @@ import { useCheck } from "@/api/queries";
 import { BotAvatar } from "@/components/bot-avatar";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { CAMEL_APP, type PreviewAuthor } from "./author";
 import { DiscordMessage } from "./discord-message";
 import { SlashInput } from "./slash-input";
 import { usePreview } from "./use-preview";
 
 /** "Try it": a Discord-style channel where you talk to the draft as yourself. Nothing reaches Discord. */
-export function PreviewPane({ bot, me, onFix }: { bot: Bot; me: Me; onFix?: (text: string) => void }) {
+export function PreviewPane({ bot, me, author = CAMEL_APP, onFix }: { bot: Bot; me: Me; author?: PreviewAuthor; onFix?: (text: string) => void }) {
   const preview = usePreview(bot.id, bot.name);
   const check = useCheck(bot.id);
   const commands = check.data?.manifest?.commands ?? [];
@@ -25,7 +26,9 @@ export function PreviewPane({ bot, me, onFix }: { bot: Bot; me: Me; onFix?: (tex
       <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4 shadow-[0_1px_0_rgba(0,0,0,0.04)]">
         <Hash className="size-5 text-dc-muted" aria-hidden />
         <h2 className="truncate font-semibold">{channel}</h2>
-        <span className="hidden truncate border-l border-dc-muted/30 pl-2 text-xs text-dc-muted sm:inline">Only you see this. Nothing is sent to Discord.</span>
+        <span className="hidden min-w-0 truncate border-l border-dc-muted/30 pl-2 text-xs text-dc-muted sm:inline">
+          Talking to {bot.avatarEmoji} {bot.name} · only you see this, nothing is sent to Discord
+        </span>
         <div className="flex-1" />
         <Tooltip>
           <TooltipTrigger asChild>
@@ -44,14 +47,14 @@ export function PreviewPane({ bot, me, onFix }: { bot: Bot; me: Me; onFix?: (tex
             <BotAvatar emoji={bot.avatarEmoji} size="lg" className="rounded-full" />
             <h3 className="mt-3 text-2xl font-bold">Welcome to #{channel}!</h3>
             <p className="mt-1 text-sm text-dc-muted">
-              This is a private test channel for {bot.name}.{" "}
+              A private test channel for {bot.name}. In Discord its replies come from the <strong className="text-dc-text">{author.name}</strong> app.{" "}
               {commands.length ? (
-                <>Type <strong className="text-dc-text">/</strong> to try a command. In your server they're <strong className="text-dc-text">/{bot.name} …</strong></>
+                <>Type <strong className="text-dc-text">/</strong> to try a command; in your server it's <strong className="text-dc-text">/{bot.name} …</strong></>
               ) : check.isPending ? "" : "Its commands show up here once the builder makes them."}
             </p>
           </div>
           {preview.entries.map((entry) => (
-            <DiscordMessage key={entry.id} entry={entry} bot={bot} me={me} onClick={preview.click} onFix={onFix} />
+            <DiscordMessage key={entry.id} entry={entry} author={author} me={me} onClick={preview.click} onFix={onFix} />
           ))}
         </div>
       </div>
