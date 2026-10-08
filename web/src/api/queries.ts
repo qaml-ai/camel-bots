@@ -109,6 +109,9 @@ export function storeApp(client: QueryClient, app: DiscordApp) {
     const summary = { id: app.id, name: app.name, avatarUrl: app.avatarUrl, status: app.status };
     const bot = client.getQueryData<Bot>(keys.bot(app.botId));
     if (bot) storeBot(client, { ...bot, app: summary });
+    // Its bot's name follows the app's (a rename, a refresh, a new token): read it again.
+    void client.invalidateQueries({ queryKey: keys.bot(app.botId), exact: true });
+    void client.invalidateQueries({ queryKey: keys.bots, exact: true });
   }
 }
 

@@ -148,6 +148,10 @@ export const mockApi: Api = {
     const { paused, ...rest } = patch;
     if (rest.name !== undefined) rest.name = rest.name.trim().toLowerCase().replace(/\s+/g, "-");
     if (rest.name !== undefined && !/^[a-z0-9_-]{1,32}$/.test(rest.name)) throw new ApiError(400, "invalid_request", "name: 1-32 letters, digits, - or _");
+    if (rest.name !== undefined && rest.name !== entry.bot.name) {
+      if (entry.bot.app) throw new ApiError(409, "name_from_app", `${entry.bot.name} runs under its own Discord app, so its name comes from the app's. Rename the app instead.`);
+      if (state.bots.some((other) => other !== entry && other.bot.name === rest.name)) throw new ApiError(409, "name_taken", `You already have a bot called ${rest.name}. Pick another name.`);
+    }
     Object.assign(entry.bot, rest);
     if (paused !== undefined) entry.bot.status = paused ? "paused" : "draft";
     entry.bot.status = statusOf(entry);

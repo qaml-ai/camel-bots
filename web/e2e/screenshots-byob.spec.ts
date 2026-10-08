@@ -36,7 +36,8 @@ for (const theme of ["dark", "light"] as const) {
       await expect(dialog.getByRole("button", { name: "Done" })).toBeVisible();
       await shot(page, "23-connect-servers", width, theme);
       await dialog.getByRole("button", { name: "Done" }).click();
-      const editor = page.getByRole("region", { name: "mochi's Discord app" });
+      // The bot now has its app's name.
+      const editor = page.getByRole("region", { name: /'s Discord app$/ });
       await expect(editor).toBeVisible();
       await editor.getByLabel("Custom status").fill("Rolling for initiative");
       await editor.getByLabel("About me").fill("I roll dice for the party. Try /roll.");

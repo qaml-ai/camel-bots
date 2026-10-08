@@ -31,12 +31,15 @@ async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotMa
   await syncAppCommands(client.rest, profile.app, profile, manifest);
 }
 
-/** Create a bot or change its name, description or prefix (a rename renames its command in every guild). */
+/**
+ * Create a bot or change its name, description or prefix (a rename renames its command in every guild). Under its own
+ * app (`profile.app`) there is nothing to register: its commands are the app's own, which carry neither.
+ */
 export async function saveBotProfile(admin: DiscordAdmin, profile: BotProfile): Promise<SyncResult[]> {
   const manifest = await admin.directory.manifest(profile.id);
   if (manifest) botCommand(profile, manifest);
   await admin.directory.upsertBot(profile);
-  return admin.registrar.registerBot(profile.id);
+  return profile.app ? [] : admin.registrar.registerBot(profile.id);
 }
 
 /** A release or a rollback: point the bot at a version's manifest (null: no release) and re-register its commands. */
@@ -57,21 +60,29 @@ export async function releaseBot(admin: DiscordAdmin, bot: string, manifest: Bot
  * Move a bot to a bring-your-own app (ready, and serving no other bot), or back to the shared app (null). Its commands
  * leave where it was (the app's global commands, or its guild commands under the shared app) and appear where it goes.
  * Throws `BindingConflict` (moving back, when its name or prefix now collides in one of its guilds) or `AppUnavailable`.
+ * The move itself stands once made, even when a sync after it fails: moving it where it already is syncs its commands
+ * there again (a resync sends only what differs), which repairs that.
  */
 export async function moveBot(admin: DiscordAdmin, bot: string, app: Snowflake | null): Promise<SyncResult[]> {
   const before = await admin.directory.bot(bot);
   if (!before) throw new ManifestError([`unknown bot ${bot}`]);
-  if ((before.app ?? null) === app) return [];
+  const manifest = await admin.directory.manifest(bot);
+  if ((before.app ?? null) === app) {
+    const results = await admin.registrar.registerBot(bot);
+    await syncApp(admin, before, manifest);
+    return results;
+  }
   if (app) {
     if (!admin.apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     // Refused before anything changes when the app can't be used.
     await admin.apps.client(app);
   }
   await admin.directory.setApp(bot, app);
-  const manifest = await admin.directory.manifest(bot);
+  // The shared app's guilds first: they drop or gain it whatever its own apps' syncs do.
+  const results = await admin.registrar.registerBot(bot);
   if (before.app) await syncApp(admin, before, null);
   if (app) await syncApp(admin, { ...before, app }, manifest);
-  return admin.registrar.registerBot(bot);
+  return results;
 }
 
 /**

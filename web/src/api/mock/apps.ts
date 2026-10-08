@@ -1,3 +1,4 @@
+import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
 import type { Api } from "../contract";
 import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
 import { GUILDS, type MockApp, type MockBot, type MockState, save } from "./db";
@@ -70,10 +71,15 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
     if (entry.app.status !== "ready") throw new ApiError(409, "invalid_token", "This application needs a new bot token first.");
   };
   const summary = (app: DiscordApp): Bot["app"] => ({ id: app.id, name: app.name, avatarUrl: app.avatarUrl, status: app.status });
-  /** Keep the bot's copy of its app's summary in step. */
+  const otherNames = (bot: MockBot) => state.bots.filter((other) => other !== bot).map((other) => other.bot.name);
+  /** Keep the bot's copy of its app's summary in step, and its name, which follows the app's (as on the server). */
   const sync = (entry: MockApp) => {
     entry.app.updatedAt = Date.now();
-    for (const bot of state.bots) if (bot.bot.app?.id === entry.app.id) bot.bot.app = summary(entry.app);
+    for (const bot of state.bots) {
+      if (bot.bot.app?.id !== entry.app.id) continue;
+      bot.bot.app = summary(entry.app);
+      bot.bot.name = followAppName(bot.bot.name, entry.app.name, otherNames(bot));
+    }
     save(state);
   };
 
@@ -150,6 +156,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       await latency();
       const entry = get(appId);
       ready(entry);
+      sync(entry);
       return clone(entry.app);
     },
     async enableMessageContent(appId) {
@@ -186,6 +193,8 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
         if (previous && previous !== entry) previous.app.botId = null;
         entry.app.botId = botId;
         bot.bot.app = summary(entry.app);
+        // Under its own app it takes the app's name.
+        bot.bot.name = uniqueName(nameFromApp(entry.app.name), otherNames(bot));
       } else {
         if (previous) previous.app.botId = null;
         bot.bot.app = null;

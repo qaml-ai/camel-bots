@@ -55,6 +55,17 @@ export function uniqueName(base: string, taken: Iterable<string>): string {
   for (let n = 2; ; n++) if (!used.has(numbered(base, n))) return numbered(base, n);
 }
 
+/**
+ * The name a bot under its own app has once the app is named `appName`, as the server renames it: kept when it is the
+ * base, or `base-2`, … while another of the person's bots (`taken`) has the base; otherwise `uniqueName`.
+ */
+export function followAppName(current: string, appName: string, taken: string[]): string {
+  const base = nameFromApp(appName);
+  const n = /-([1-9]\d{0,5})$/.exec(current)?.[1];
+  const numberedFrom = n !== undefined && Number(n) >= 2 && current === numbered(base, Number(n));
+  return current === base || (numberedFrom && taken.includes(base)) ? current : uniqueName(base, taken);
+}
+
 /** What a typed name becomes: lowercase, spaces as dashes, only letters, digits, - and _ (as the server takes it). */
 export function slugName(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "").slice(0, 32);
