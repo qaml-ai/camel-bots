@@ -2,10 +2,9 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
 import { ApiError, type Me } from "@/api";
 import { useBot } from "@/api/queries";
-import { useNotice } from "@/lib/use-notice";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AddToDiscord } from "./add/add-to-discord";
+import { AddToDiscord, type Returned } from "./add/add-to-discord";
 import { BuilderView } from "./builder/builder-view";
 import { CodeDialog } from "./code-dialog";
 import { Dashboard } from "./dashboard/dashboard";
@@ -17,9 +16,9 @@ export function BotPage({ me, botId }: { me: Me; botId: string }) {
   const bot = useBot(botId);
   const search = useSearch({ from: "/bots/$botId" });
   const navigate = useNavigate({ from: "/bots/$botId" });
-  const back = search.installed ? (search.guildId ?? null) : null;
-  const [adding, setAdding] = useState(!!back);
-  useNotice(search.installError ? `Adding camel bots to that server didn't finish: ${search.installError}` : null);
+  // Back from Discord's install page: "Add to Discord" opens again, on that server or with what went wrong.
+  const returned: Returned = search.installError ? { error: search.installError } : search.installed && search.guildId ? { guildId: search.guildId } : null;
+  const [adding, setAdding] = useState(!!returned);
   const [panel, setPanel] = useState<Panel | null>(null);
 
   if (bot.isError) {
@@ -59,7 +58,7 @@ export function BotPage({ me, botId }: { me: Me; botId: string }) {
       <AddToDiscord
         bot={bot.data}
         open={adding}
-        initialGuild={back}
+        returned={returned}
         onOpenChange={(open) => {
           setAdding(open);
           if (!open && (search.installed || search.installError)) void navigate({ search: (prev) => ({ ...prev, installed: undefined, guildId: undefined, installError: undefined }), replace: true });

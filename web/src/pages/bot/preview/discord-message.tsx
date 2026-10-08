@@ -1,22 +1,24 @@
 import { CornerUpRight, Eye } from "lucide-react";
-import type { Bot, Me } from "@/api";
+import type { Me } from "@/api";
 import { Markdown } from "@/components/markdown";
 import { discordTime } from "@/lib/time";
 import { ComponentsView, EmbedView } from "./message-parts";
 import { OutcomeError, OutcomeLogs } from "./outcome";
+import type { PreviewAuthor } from "./author";
 import type { PreviewEntry } from "./use-preview";
 
 /** One message in the preview channel, laid out like Discord's. */
 
 function Face({ who }: { who: { emoji?: string; name: string; avatarUrl?: string | null } }) {
-  if (who.emoji) return <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-soft text-xl">{who.emoji}</span>;
+  if (who.emoji) return <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-[#5865f2]/15 text-xl">{who.emoji}</span>;
   if (who.avatarUrl) return <img src={who.avatarUrl} alt="" className="size-10 shrink-0 rounded-full" />;
   return <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-[#5865f2] font-semibold text-white">{who.name.slice(0, 1).toUpperCase()}</span>;
 }
 
-export function DiscordMessage({ entry, bot, me, onClick, onFix }: {
+export function DiscordMessage({ entry, author, me, onClick, onFix }: {
   entry: PreviewEntry;
-  bot: Bot;
+  /** Who the bot's messages come from (the camel app, for now). */
+  author: PreviewAuthor;
   me: Me;
   onClick: (customId: string, label: string, values?: string[]) => void;
   onFix?: (text: string) => void;
@@ -33,7 +35,7 @@ export function DiscordMessage({ entry, bot, me, onClick, onFix }: {
   const isBot = entry.author === "bot";
   const message = entry.message;
   return (
-    <article className="group px-4 py-1 hover:bg-dc-hover" aria-label={`${isBot ? bot.name : me.name}${entry.pending ? " is thinking" : ""}`}>
+    <article className="group px-4 py-1 hover:bg-dc-hover" aria-label={`${isBot ? author.name : me.name}${entry.pending ? " is thinking" : ""}`}>
       {isBot && entry.trigger ? (
         <div className="mb-1 ml-5 flex items-center gap-1 text-xs text-dc-muted">
           <CornerUpRight aria-hidden className="size-3.5 -scale-y-100" />
@@ -41,10 +43,10 @@ export function DiscordMessage({ entry, bot, me, onClick, onFix }: {
         </div>
       ) : null}
       <div className="flex gap-4">
-        <Face who={isBot ? { emoji: bot.avatarEmoji, name: bot.name } : me} />
+        <Face who={isBot ? { name: author.name, ...("emoji" in author.avatar ? { emoji: author.avatar.emoji } : { avatarUrl: author.avatar.url }) } : me} />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5">
-            <span className="font-medium text-dc-text">{isBot ? bot.name : me.name}</span>
+            <span className="font-medium text-dc-text">{isBot ? author.name : me.name}</span>
             {isBot ? <span className="translate-y-[-1px] rounded-[3px] bg-[#5865f2] px-1 py-px text-[10px] leading-none font-semibold text-white">APP</span> : null}
             <time className="text-xs text-dc-muted">{discordTime(entry.at)}</time>
           </div>
@@ -53,7 +55,7 @@ export function DiscordMessage({ entry, bot, me, onClick, onFix }: {
               <span className="flex gap-0.5" aria-hidden>
                 {[0, 1, 2].map((index) => <span key={index} className="size-1.5 animate-bounce rounded-full bg-dc-muted" style={{ animationDelay: `${index * 120}ms` }} />)}
               </span>
-              {bot.name} is thinking…
+              {author.name} is thinking…
             </div>
           ) : null}
           {entry.outcome && !entry.outcome.ok ? <OutcomeError outcome={entry.outcome} on={entry.failedOn ?? "that"} onFix={onFix} /> : null}

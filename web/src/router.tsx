@@ -11,6 +11,7 @@ import { api } from "@/api";
 
 // The bot page (builder, preview, dashboard) is most of the app: it loads when first opened.
 const BotPage = lazy(() => import("@/pages/bot/bot-page").then((module) => ({ default: module.BotPage })));
+import { signinErrorText } from "@/lib/errors";
 import { useNotice } from "@/lib/use-notice";
 
 const root = createRootRoute({
@@ -37,8 +38,9 @@ const index = createRoute({
   validateSearch: z.object({ signinError: z.string().optional(), installError: z.string().optional() }),
   component: function Index() {
     const search = index.useSearch();
-    useNotice(search.signinError ? "Signing in with Discord didn't work. Try again." : search.installError ?? null);
-    return <RequireMe signedOut={<Landing />}>{(me) => <Home me={me} />}</RequireMe>;
+    useNotice(search.installError ? `Adding camel bots to a server didn't finish: ${search.installError}` : null);
+    const notice = search.signinError ? signinErrorText(search.signinError) : undefined;
+    return <RequireMe signedOut={<Landing notice={notice} />}>{(me) => <Home me={me} />}</RequireMe>;
   },
 });
 const create = createRoute({ getParentRoute: () => root, path: "/new", component: () => <RequireMe>{(me) => <Describe me={me} />}</RequireMe> });
