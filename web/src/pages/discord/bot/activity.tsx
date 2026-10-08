@@ -3,10 +3,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { Check, MessageSquare, MousePointerClick, Slash, Timer, TriangleAlert, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, type Activity, type Bot, type LogLine } from "@/api";
-import { keys, useEvents } from "@/api/queries";
+import { useEvents } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { eventLine, eventText, fixRequest, problemsLabel, reachesBefore } from "@/lib/activity";
+import { arrivalText, eventLine, fixRequest, problemsLabel, reachesBefore } from "@/lib/activity";
 import { handDraft } from "@/lib/builder-draft";
 import { ago, clock } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -25,7 +25,7 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
   const [only, setOnly] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const items = events.data?.items ?? [];
-  const arrived = useArrivals(bot, items, !events.isPending);
+  const arrived = useArrivals(bot, items, !events.isPending, only && items.some((event) => !event.ok));
   // New rows are said once, in their own line; the list itself isn't read out again.
   const said = (
     <p role="status" className="sr-only">
@@ -78,26 +78,31 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
   );
 }
 
-/** What arrived since the panel showed, live, as words for screen readers: the newest row, or how many came. */
-function useArrivals(bot: Bot, items: Activity[], loaded: boolean): string {
-  const seen = useRef<string | null | undefined>(undefined);
+/**
+ * What arrived since the panel showed, live, as words for screen readers (`arrivalText`): only problems while only
+ * problems show.
+ */
+function useArrivals(bot: Bot, items: Activity[], loaded: boolean, problemsOnly: boolean): string {
+  const seen = useRef<Set<string> | null>(null);
+  const total = useRef(0);
   const [said, setSaid] = useState("");
   const newest = items[0]?.id ?? null;
-  const latest = useRef({ bot, items });
-  latest.current = { bot, items };
+  const latest = useRef({ bot, items, problemsOnly });
+  latest.current = { bot, items, problemsOnly };
   useEffect(() => {
     if (!loaded) return;
+    const { bot, items, problemsOnly } = latest.current;
     // The rows it opened with aren't news.
-    if (seen.current === undefined) {
-      seen.current = newest;
+    if (!seen.current) {
+      seen.current = new Set(items.map((event) => event.id));
       return;
     }
-    if (newest === seen.current) return;
-    const { bot, items } = latest.current;
-    const fresh = seen.current === null ? items.length : items.findIndex((event) => event.id === seen.current);
-    seen.current = newest;
-    if (fresh === 1) setSaid(eventText(bot, items[0]));
-    else if (fresh > 1) setSaid(`${fresh} new, the latest: ${eventText(bot, items[0])}`);
+    const fresh = items.filter((event) => !seen.current!.has(event.id));
+    for (const event of fresh) seen.current.add(event.id);
+    const told = problemsOnly ? fresh.filter((event) => !event.ok) : fresh;
+    if (!told.length) return;
+    total.current += told.length;
+    setSaid(arrivalText(bot, told, fresh.length === items.length, total.current, problemsOnly));
   }, [newest, loaded]);
   return said;
 }
@@ -156,7 +161,9 @@ function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; o
 
 /** The technical side of a problem: its error, and what the bot logged while handling it. */
 function Details({ id, bot, event }: { id: string; bot: Bot; event: Activity }) {
-  const logs = useQuery({ queryKey: [...keys.logs(bot.id), "event", event.id], queryFn: () => logsFor(bot.id, event), staleTime: 60_000 });
+  // Its own key, outside the bot's (["bots", id, …]), so the bot's broad refreshes don't page through its logs again; and
+  // asked again once at most.
+  const logs = useQuery({ queryKey: ["event-logs", bot.id, event.id], queryFn: () => logsFor(bot.id, event), staleTime: 60_000, retry: 1 });
   const lines = logs.data ?? [];
   return (
     <div id={id} className="mt-1.5 grid gap-1.5 rounded-md bg-muted px-2 py-1.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">

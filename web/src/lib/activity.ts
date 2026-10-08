@@ -41,11 +41,27 @@ export function eventText(bot: ActivityBot, event: Pick<Activity, "kind" | "name
 }
 
 /**
- * Whether a page of logs (newest first) reaches back before an event, so older pages can't hold its lines: a bot logs
- * while it handles an event, never before it (with a minute's leeway for clocks).
+ * Whether a page of logs (newest first, as they were saved) reaches back far enough that older pages can't hold an
+ * event's lines. An event's `at` is when it finished; its lines were logged while it ran, so up to its run time before
+ * that, and saved just after it. Lines saved later may belong to other runs that started earlier, up to the longest a
+ * run can take (`MAX_RUN_MS`). So a line logged before `at - MAX_RUN_MS` (and a minute's leeway for clocks) was saved
+ * before this event's.
  */
+export const MAX_RUN_MS = 120_000;
+
+/**
+ * What's said when rows arrive while Activity is open (`told`, newest first; only problems while that filter is on).
+ * `more`: every row shown is new, so more may have come than fit. `total`, how many came since it opened, also makes the
+ * same row twice a new announcement.
+ */
+export function arrivalText(bot: ActivityBot, told: readonly Activity[], more: boolean, total: number, problems: boolean): string {
+  const latest = eventText(bot, told[0]);
+  const what = problems ? "problems" : "events";
+  const head = told.length === 1 && !more ? latest : `${told.length}${more ? " or more" : ""} new ${what}, the latest: ${latest}`;
+  return `${head}. ${total} new since you opened this.`;
+}
 export function reachesBefore(page: readonly Pick<LogLine, "at">[], at: number): boolean {
-  return page.some((line) => line.at < at - 60_000);
+  return page.some((line) => line.at < at - MAX_RUN_MS - 60_000);
 }
 
 /**

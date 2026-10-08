@@ -148,8 +148,9 @@ function AddToServers({ appId, servers, waiting, onWait }: { appId: string; serv
     if (waiting.includes(server.id))
       return (
         <span key={server.id} className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-muted-foreground">
+          {/* It takes the focus from the link it replaced, which is how it's heard (no live region as well). */}
           <span
-            role="status"
+            data-slot="waiting"
             tabIndex={-1}
             ref={(element) => {
               if (element && opened.current === server.id) {

@@ -8,6 +8,8 @@ const notice = (page: Page, text: string | RegExp) => page.locator("main").getBy
 /** A token the mock "Discord" knows: its first part is the app's id in base64, and "reset" makes Discord refuse it. */
 const token = (appId: string, secret = "mockSecretPartOfTheTokenDoNotU") => `${Buffer.from(appId).toString("base64").replace(/=+$/, "")}.GmOcK1.${secret}`;
 const PEBBLE = "1300000000000000077";
+/** How often the mock was asked which servers an app is in: each is a call to Discord. */
+const appGuildsCalls = (page: Page) => page.evaluate(() => (window as unknown as { mockCalls?: Record<string, number> }).mockCalls?.appGuilds ?? 0);
 
 test("the header: who it is, how it's doing, Build, and Publish changes once there are some", async ({ page }) => {
   await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast");
@@ -107,7 +109,8 @@ test("a token Discord stopped accepting: paste a new one right in the notice", a
   // Its app works again, but it isn't in its server yet: that's the next notice, and the header says so.
   await expect(notice(page, "Pebble isn't in Study Hall yet, so it can't answer there.")).toBeVisible();
   await expect(page.locator("main > div").first()).toContainText("Not answering in #general");
-  await expect(rail(page).getByRole("link", { name: /^pebble,/ })).toHaveAccessibleName("pebble, Live in #general");
+  // The rail says the same.
+  await expect(rail(page).getByRole("link", { name: /^pebble,/ })).toHaveAccessibleName("pebble, Not answering in #general");
 
   // The token went to the (pretend) server and nowhere else: not the address, history, the page or storage.
   expect(page.url()).not.toContain(secret);
@@ -167,7 +170,8 @@ test("an own app that isn't in the bot's server: Add to server on Discord, and t
   const popup = context.waitForEvent("page");
   await add.click();
   // The link is replaced by the wait, which takes the focus; Try again opens Discord's page again.
-  const waiting = page.getByRole("status").filter({ hasText: "Waiting for Discord…" });
+  const waiting = page.locator("[data-slot=waiting]");
+  await expect(waiting).toHaveText("Waiting for Discord…");
   await expect(waiting).toBeFocused();
   await expect(page.getByRole("link", { name: "Try again (opens in a new tab)" })).toHaveAttribute("href", /guildId=900000000000000002/);
   const discord = await popup;
@@ -187,6 +191,33 @@ test("closed or cancelled on Discord: Try again, and the link comes back after a
   await page.clock.fastForward("05:01");
   await expect(page.getByText("Waiting for Discord…")).toHaveCount(0);
   await expect(page.getByRole("link", { name: /^Add to server/ })).toBeVisible();
+  // And Discord isn't asked again.
+  const asked = await appGuildsCalls(page);
+  await page.clock.fastForward(60_000);
+  expect(await appGuildsCalls(page)).toBe(asked);
+});
+
+test("Discord is asked about the app's servers only while a page opened for one is waiting", async ({ page, context }) => {
+  await page.clock.install();
+  await page.goto("/bots/bot_nimbus?ui=discord&mock=problems&fast");
+  const add = page.getByRole("link", { name: /^Add to server/ });
+  await expect(add).toBeVisible();
+  const before = await appGuildsCalls(page);
+  await page.clock.fastForward(30_000);
+  expect(await appGuildsCalls(page)).toBe(before);
+
+  const popup = context.waitForEvent("page");
+  await add.click();
+  const discord = await popup;
+  await page.clock.fastForward(10_000);
+  expect(await appGuildsCalls(page)).toBeGreaterThan(before);
+  await discord.getByRole("button", { name: "Authorize" }).click();
+  await page.clock.fastForward(4_000);
+  await expect(notice(page, /isn't in Dice Goblins yet/)).toHaveCount(0);
+  // It's in: no more asking.
+  const joined = await appGuildsCalls(page);
+  await page.clock.fastForward(60_000);
+  expect(await appGuildsCalls(page)).toBe(joined);
 });
 
 test("paused: Resume", async ({ page }) => {
@@ -200,18 +231,35 @@ test("paused: Resume", async ({ page }) => {
   await expect(page.locator("main p", { hasText: "Live in #bot-playground" })).toBeFocused();
 });
 
-test("Activity says new rows as they come, not the whole list", async ({ page }) => {
-  // Every pretend tick brings a use (by kit, the first command).
+test("Activity says new rows as they come, not the whole list; the same row twice, and only problems while they're filtered", async ({ page }) => {
+  // Every pretend tick (5 s) brings the same use (by kit, the first command).
   await page.addInitScript(() => {
     Math.random = () => 0.1;
   });
+  await page.clock.install();
   await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast");
   const list = page.getByRole("list", { name: "Everything it did" });
   await expect(list).toBeVisible();
   await expect(list).not.toHaveAttribute("aria-live");
-  const said = page.getByRole("status").filter({ hasText: /used/ });
+  const said = page.getByRole("status").filter({ hasText: /new since you opened this/ });
   await expect(said).toHaveCount(0);
-  await expect(said).toHaveText("kit used /mochi roll in #dice-tower", { timeout: 10_000 });
+  await page.clock.fastForward(5_000);
+  await expect(said).toHaveText("kit used /mochi roll in #dice-tower. 1 new since you opened this.");
+  await page.clock.fastForward(5_000);
+  await expect(said).toHaveText("kit used /mochi roll in #dice-tower. 2 new since you opened this.");
+  // Only problems show: a use that worked isn't news.
+  await page.getByRole("button", { name: "1 problem" }).click();
+  await page.clock.fastForward(5_000);
+  await expect(list).toHaveCount(0);
+  await expect(said).toHaveText("kit used /mochi roll in #dice-tower. 2 new since you opened this.");
+});
+
+test("Details reads back through the logs, page by page, to the event's", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast&mockLogs=3");
+  await page.getByRole("button", { name: "Details" }).click();
+  await expect(page.getByRole("list", { name: "Its logs" })).toContainText(/error\s+\/roll failed/i);
+  // Its lines were on the second page of three lines.
+  expect(await page.evaluate(() => (window as unknown as { mockCalls: Record<string, number> }).mockCalls.logs)).toBeGreaterThanOrEqual(2);
 });
 
 test("one notice at a time: a token problem comes before a pause", async ({ page }) => {

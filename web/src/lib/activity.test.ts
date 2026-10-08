@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Activity, BotApp } from "@/api/types";
-import { eventLine, eventSubject, eventText, fixRequest, problemsLabel, reachesBefore, usesInLastDay } from "./activity";
+import { arrivalText, eventLine, eventSubject, eventText, fixRequest, MAX_RUN_MS, problemsLabel, reachesBefore, usesInLastDay } from "./activity";
 
 const mochi = { name: "mochi", app: null };
 const pebble: BotApp = { id: "1300000000000000077", name: "Pebble", avatarUrl: null, status: "ready" };
@@ -79,10 +79,28 @@ describe("eventText", () => {
 });
 
 describe("reachesBefore", () => {
-  it("is true once a page of logs goes back past the event", () => {
+  it("is true once a page of logs goes back past the longest run before the event, and a minute", () => {
     const at = Date.parse("2026-10-08T12:00:00Z");
+    // Lines logged during a run that ended at `at`, or during another long one saved after it.
     expect(reachesBefore([{ at: at + 5 }, { at: at - 30_000 }], at)).toBe(false);
-    expect(reachesBefore([{ at: at + 5 }, { at: at - 61_000 }], at)).toBe(true);
+    expect(reachesBefore([{ at: at - MAX_RUN_MS - 59_000 }], at)).toBe(false);
+    expect(reachesBefore([{ at: at + 5 }, { at: at - MAX_RUN_MS - 61_000 }], at)).toBe(true);
     expect(reachesBefore([], at)).toBe(false);
+  });
+});
+
+describe("arrivalText", () => {
+  it("says the new row, and how many came since it opened (so the same row twice is said twice)", () => {
+    expect(arrivalText(mochi, [event()], false, 1, false)).toBe("kit used /mochi roll in #dice-tower. 1 new since you opened this.");
+    expect(arrivalText(mochi, [event()], false, 2, false)).toBe("kit used /mochi roll in #dice-tower. 2 new since you opened this.");
+  });
+  it("counts several, and says when there may be more than fit", () => {
+    expect(arrivalText(mochi, [event(), event()], false, 3, false)).toBe("2 new events, the latest: kit used /mochi roll in #dice-tower. 3 new since you opened this.");
+    expect(arrivalText(mochi, [event(), event()], true, 50, false)).toBe("2 or more new events, the latest: kit used /mochi roll in #dice-tower. 50 new since you opened this.");
+  });
+  it("speaks of problems while only problems show", () => {
+    expect(arrivalText(own, [event({ ok: false }), event({ ok: false })], false, 2, true)).toBe(
+      "2 new problems, the latest: Failed on /roll for kit in #dice-tower. 2 new since you opened this.",
+    );
   });
 });

@@ -298,6 +298,13 @@ export function load(): MockState {
   state.signedIn = false;
   return state;
 }
+
+/** How many times some calls were made in this page, for tests (`window.mockCalls`): each stands for a call to Discord. */
+export function countCall(name: string) {
+  const calls = ((window as unknown as { mockCalls?: Record<string, number> }).mockCalls ??= {});
+  calls[name] = (calls[name] ?? 0) + 1;
+}
+
 export function save(state: MockState) {
   try {
     window.sessionStorage.setItem(KEY, JSON.stringify(state));

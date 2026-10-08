@@ -16,7 +16,8 @@ export interface RailBot {
   label: string;
 }
 
-export function railBot(bot: Pick<Bot, "id" | "name" | "avatarEmoji" | "status" | "bindings" | "releasedVersion" | "draftChanged" | "app">): RailBot {
-  const { text, dot } = statusLine(bot);
+/** `appServers`: the servers its own app is in, once known, so it says "Not answering in #tavern" as its page does. */
+export function railBot(bot: Pick<Bot, "id" | "name" | "avatarEmoji" | "status" | "bindings" | "releasedVersion" | "draftChanged" | "app">, appServers?: readonly string[]): RailBot {
+  const { text, dot } = statusLine(bot, appServers);
   return { id: bot.id, name: bot.name, picture: bot.app?.avatarUrl ?? null, emoji: bot.avatarEmoji, dot, status: text, label: `${bot.name}, ${text}` };
 }

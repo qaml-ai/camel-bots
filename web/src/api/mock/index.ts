@@ -5,7 +5,7 @@ import { appInServer, mockApps } from "./apps";
 import { mockBuilder } from "./builder";
 import { mockUserBuilder } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
-import { CHANNELS, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
+import { CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
@@ -100,6 +100,7 @@ function simulateTraffic(entry: MockBot) {
 }
 
 const apps = mockApps(state, latency, find);
+const LOG_PAGE = Number(new URLSearchParams(window.location.search).get("mockLogs")) || 100;
 
 
 export const mockApi: Api = {
@@ -307,9 +308,14 @@ export const mockApi: Api = {
     await latency();
     return { items: clone(find(id).events.slice(0, 50)), nextCursor: null };
   },
-  async logs(id) {
+  async logs(id, cursor) {
+    countCall("logs");
     await latency();
-    return { items: clone(find(id).logs.slice(0, 100)), nextCursor: null };
+    // Pages of 100, or `?mockLogs=<n>` to see paging with a few lines; the cursor is where the next page starts.
+    const from = Number(cursor ?? 0);
+    const lines = find(id).logs;
+    const next = from + LOG_PAGE;
+    return { items: clone(lines.slice(from, next)), nextCursor: next < lines.length ? String(next) : null };
   },
   live(id, onMessage) {
     const set = subscribers.get(id) ?? new Set();
