@@ -24,6 +24,8 @@ export interface AiOptions {
 
 /** JSON mode: any object. */
 const ANY_OBJECT = { type: "object", additionalProperties: true } as const;
+/** What a bot is told when camelRun's own spending limit (the tenant's monthly cap), not its daily budget, stops a run. */
+const SERVICE_LIMIT = "AI is unavailable right now: the AI service's spending limit has been reached";
 
 /**
  * `ctx.ai`: a stateless camelRun run (`agents.run`: no agent, nothing carried over, no js_exec), billed to the node's
@@ -62,6 +64,8 @@ export class CamelRunAi implements Ai {
       });
     } catch (error) {
       console.error(JSON.stringify({ type: "ai_failed", bot, error: (error as Error).message }));
+      // 402: camelRun refuses new runs once the tenant is at its monthly cap.
+      if ((error as { status?: number }).status === 402) throw new HostError(SERVICE_LIMIT);
       throw new HostError("The AI request failed; try again");
     }
     const cost = Number(run.usage?.costUsd ?? 0) + Number(run.usage?.subagentCostUsd ?? 0);
@@ -70,7 +74,14 @@ export class CamelRunAi implements Ai {
         insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
         on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, cost]);
     }
-    if (run.error) throw new HostError(run.error.code === "spend_limit" ? "This bot has used today's AI budget" : `The AI run failed: ${run.error.message || run.error.code}`);
+    if (run.error?.code === "spend_limit") {
+      // camelRun says the same for either limit. The run's own (the bot's daily budget left) stops it once it has spent
+      // that; stopped short of it, the tenant's monthly cap stopped it.
+      const daily = cost >= left * 0.99;
+      console.error(JSON.stringify({ type: "ai_spend_limit", bot, limit: daily ? "daily" : "service", cost, left }));
+      throw new HostError(daily ? `This bot has used today's AI budget ($${this.options.dailyUsd}); it resets at midnight UTC` : SERVICE_LIMIT);
+    }
+    if (run.error) throw new HostError(`The AI run failed: ${run.error.message || run.error.code}`);
     return { text: run.text ?? "", ...(request.json ? { json: run.output } : {}) };
   }
 }
