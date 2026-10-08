@@ -48,6 +48,11 @@ function installs(): Record<string, string[]> {
   }
 }
 
+/** Whether an app's bot is in a server (added through the pretend Discord page). */
+export function appInServer(appId: string, guildId: string): boolean {
+  return installs()[appId]?.includes(guildId) ?? false;
+}
+
 /** The pretend Discord page calls this when you authorize the app in a server. */
 export function mockInstallApp(appId: string, guildId: string) {
   const all = installs();

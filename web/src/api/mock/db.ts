@@ -191,7 +191,12 @@ function seedOwnApp(
     bindings: [{ guildId: binding.guild.id, guildName: binding.guild.name, channelId: binding.channelId, channelName: binding.channelName }],
     app: { id: app.id, name: app.name, avatarUrl: app.picture, status: app.status },
   });
-  entry.events = entry.events.map((event) => ({ ...event, channelName: binding.channelName }));
+  // None of these can answer now (their app needs a token, is off, or isn't in the server), so they were last used a
+  // while ago, before it stopped.
+  const quiet = 20 * 60 * MIN;
+  entry.events = entry.events.map((event) => ({ ...event, at: event.at - quiet, channelName: binding.channelName }));
+  entry.logs = entry.logs.map((line) => ({ ...line, at: line.at - quiet }));
+  entry.bot.lastActivityAt = entry.events[0]?.at ?? null;
   return { bot: entry, app: { app: discordApp, token: `${btoa(app.id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] } };
 }
 
@@ -228,7 +233,8 @@ export function seedState(scenario: string | null): MockState {
     add(seedOwnApp(
       now,
       { id: "bot_juniper", name: "juniper", emoji: "🌿", description: "Welcomes people to Cozy Corner.", kind: "welcome" },
-      { id: "1300000000000000099", name: "Juniper", picture: null, status: "disabled", statusDetail: "Discord turned this application off." },
+      // A picture that doesn't load: the emoji stands in.
+      { id: "1300000000000000099", name: "Juniper", picture: "/mock-avatars/juniper.png", status: "disabled", statusDetail: "Discord turned this application off." },
       { guild: GUILDS[0], channelId: "910000000000000003", channelName: "memes" },
     ));
   }

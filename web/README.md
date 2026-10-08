@@ -8,8 +8,8 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
 - **Mock mode** (no server): `npm run dev`, then http://localhost:5178. `?mock=new` starts signed out with no bots,
   `?mock=empty` signed in with none, `?mock=seeded` with three, `?mock=needs-token` with a fourth on its own Discord
   app that needs a new token, `?mock=problems` with that one and two more own-app bots, one whose app isn't in its
-  server yet and one whose app is turned off; `?fast` shortens every delay, and `?mockBots=slow` or `=fail` makes the list
-  of your bots slow or fail. "Use your own Discord app" offers a sample
+  server yet and one whose app is turned off; `?fast` shortens every delay, and `?mockBots=slow`, `=fail` or `=flaky`
+  makes the list of your bots slow, fail, or fail its first three asks. "Use your own Discord app" offers a sample
   token in mock mode, and adding that app to a server goes through a pretend Discord page in a new tab.
 - **Against a local node:** `npm run dev:web-api` at the repo root runs the real node (Postgres from `DATABASE_URL`,
   v8-exec, SQLite, the web API) with Discord and camelRun faked at their HTTP edges; sign-in goes through the fake
