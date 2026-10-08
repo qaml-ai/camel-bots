@@ -1,0 +1,81 @@
+import type pg from "pg";
+import type { CallToolResult, McpTool, ToolContext, ToolServer } from "@camelai/run";
+import { serveTools } from "@camelai/run/server";
+import type { ToolEvent } from "../types.ts";
+import type { Dispatched } from "../app/dispatcher.ts";
+import type { Versions } from "../app/versions.ts";
+
+export const AGENT_TOOLS_PATH = /^\/agents\/mcp\/([A-Za-z0-9_-]{1,64})$/;
+
+export interface AgentToolsConfig {
+  db: pg.Pool;
+  versions: Versions;
+  /** Run a tool event on its bot's owner (Dispatcher.dispatch). */
+  dispatch: (event: ToolEvent) => Promise<Dispatched>;
+  /** camelRun: its URL (its keys sign the identity tokens) and this app's tenant there. */
+  runtime: string;
+  tenant: () => Promise<string>;
+  publicUrl: string;
+  publicAliases?: string[];
+  fetch?: typeof globalThis.fetch;
+}
+
+const failure = (message: string): CallToolResult => ({ content: [{ type: "text", text: message }], isError: true });
+
+/**
+ * Bots' tools for their agents (docs/agents.md, "Tools over MCP"): `<publicUrl>/agents/mcp/<bot>`, one URL per bot,
+ * named in each of its agents' definitions. Every request carries camelRun's identity token for this tenant and this
+ * URL. A call runs only for an agent of this bot (the token's context, set when the agent was made, out of the model's
+ * reach), while the agent's subject still owns the bot and the bot is not paused, and only a tool of its released
+ * version that the calling agent may use. It runs as a tool event on the bot's owner node.
+ */
+export function agentToolsHandler(config: AgentToolsConfig): (request: Request, bot: string) => Promise<Response> {
+  const { db, versions } = config;
+  const audience = (bot: string) => [config.publicUrl, ...(config.publicAliases ?? [])].map(base => new URL(`/agents/mcp/${bot}`, base).toString());
+
+  const server = (bot: string): ToolServer => ({
+    async listTools(): Promise<McpTool[]> {
+      const version = await versions.released(bot);
+      return (version?.manifest.tools ?? []).map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.input }));
+    },
+    async callTool(name: string, args: Record<string, unknown>, context: ToolContext): Promise<CallToolResult> {
+      const identity = context.identity;
+      const agent = identity?.context?.agent, key = identity?.context?.key;
+      if (!identity || identity.context?.bot !== bot || typeof agent !== "string" || typeof key !== "string") return failure("This agent is not one of this bot's");
+      const { rows } = await db.query(`
+        select b.owner, b.paused, exists (select 1 from bot_agents a where a.bot = $1 and a.agent_id = $2) as known
+        from (select $1::text as bot) q left join app_bots b on b.bot = q.bot`, [bot, identity.agent]);
+      const owner = rows[0]?.owner ?? `bot:${bot}`;
+      if (identity.subject !== owner || !rows[0]?.known) return failure("This agent is not one of this bot's");
+      if (rows[0]?.paused) return failure("The bot is paused: its tools are not available");
+      const version = await versions.released(bot);
+      const declared = version?.manifest.agents?.[agent];
+      if (!version?.manifest.tools?.some(tool => tool.name === name) || (declared?.tools && !declared.tools.includes(name))) return failure(`This agent has no tool ${name}`);
+      const turn = await db.query(`
+        select id, guild, channel, user_id, user_name from bot_agent_turns where agent_id = $1 and state = 'running' order by created_at limit 1`, [identity.agent]);
+      const origin = turn.rows[0];
+      const event: ToolEvent = {
+        kind: "tool", bot, at: Date.now(), name, args: args ?? {},
+        call: { id: context.idempotencyKey, agent: { name: agent, key }, turn: origin?.id ?? null },
+        guild: origin?.guild ?? null, channel: origin?.channel ?? null, user: origin?.user_id ? { id: origin.user_id, name: origin.user_name ?? "" } : null,
+      };
+      const result = await config.dispatch(event);
+      if (!result.ran) return failure(`The tool did not run: ${result.reason}`);
+      if (!result.outcome.ok) return failure(result.outcome.error ?? "The tool failed");
+      const value = result.outcome.result ?? null;
+      return {
+        content: [{ type: "text", text: JSON.stringify(value) }],
+        ...(value && typeof value === "object" && !Array.isArray(value) ? { structuredContent: value as Record<string, unknown> } : {}),
+      };
+    },
+  });
+
+  return async (request, bot) => {
+    const tenant = await config.tenant();
+    return serveTools(server(bot), {
+      runtime: config.runtime, tenant, audience: audience(bot), metadata: false,
+      serverInfo: { name: "camel-bots", version: "1" },
+      ...(config.fetch ? { fetch: config.fetch } : {}),
+    })(request);
+  };
+}

@@ -60,18 +60,59 @@ export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "gui
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
-export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent;
+/** Where an agent's turn was sent from, and who sent it (null when a schedule or a tool sent it). */
+interface TurnOrigin {
+  guild: Snowflake | null;
+  channel: Snowflake | null;
+  user: { id: Snowflake; name: string } | null;
+}
+
+/** How one of the bot's agent turns ended (src/app/turns.ts): delivered once to the `agent` handler. */
+export interface AgentEvent extends TurnOrigin {
+  kind: "agent";
+  bot: string;
+  at: number;
+  agent: { name: string; key: string };
+  turn: string;
+  phase: "done" | "error";
+  /** The final answer ("" when none). */
+  text: string;
+  /** Done early: the turn's time or spend limit stopped it, and `text` is what it had. */
+  stopped?: "time" | "budget";
+  error?: { code: "budget" | "service" | "failed" | "stopped"; message: string };
+  /** The Discord messages a stream wrote. */
+  messages: Snowflake[];
+  data: Record<string, string>;
+  /** The delivery's id, which the owner records in the bot's database with the handler's writes; bots never see it. */
+  delivery?: string;
+}
+
+/** A call of one of the bot's tools by one of its agents (src/api/agent-tools.ts): runs `tools[name].run(args, ctx, call)`. */
+export interface ToolEvent extends TurnOrigin {
+  kind: "tool";
+  bot: string;
+  at: number;
+  name: string;
+  args: Record<string, unknown>;
+  /** `id` is the same for every attempt of one call; `agent` is the calling agent; the turn's origin is the event's. */
+  call: { id: string; agent: { name: string; key: string }; turn: string | null };
+}
+
+export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent;
 
 /**
- * An event as a bot's handler gets it: without the interaction's token, or an alarm's claim. Bots never hold the token
- * (it would let them answer Discord around the host); `ctx.reply` completes the interaction through the host.
+ * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or an agent event's delivery
+ * id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
+ * interaction through the host.
  */
 export type BotVisibleEvent = WithoutToken<BotEvent>;
-type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction"> & { interaction: { id: Snowflake } } : E extends ScheduleEvent ? Omit<E, "claim"> : E;
-/** The handlers the runtime calls, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule"] as const;
-export type HandlerName = (typeof HANDLERS)[number];
-export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = { message: "message", command: "command", interaction: "interaction", schedule: "schedule" };
+type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction"> & { interaction: { id: Snowflake } }
+  : E extends ScheduleEvent ? Omit<E, "claim"> : E extends AgentEvent ? Omit<E, "delivery"> : E;
+/** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent"] as const;
+/** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
+export type HandlerName = (typeof HANDLERS)[number] | "tool";
+export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = { message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool" };
 
 /** A Discord message a bot sends (validated by the host: sizes, embed and component shapes, namespaced custom ids). */
 export interface OutgoingMessage {
@@ -113,7 +154,23 @@ export interface BotHost {
   ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean }): Promise<{ text: string; json?: unknown }>;
   /** `at`'s `when` is a delay in ms or an ISO-8601 time; `data` is JSON. */
   schedule: { every(name: string, spec: string | number, data?: Json): Promise<void>; at(name: string, when: string | number, data?: Json): Promise<void>; cancel(name: string): Promise<void> };
+  /** The bot's agents (docs/agents.md): `name` is a manifest agent (its only one when null), `key` the bot's own. */
+  agent: {
+    send(name: string | null, key: string, text: string, options: AgentSendOptions): Promise<{ turn: string }>;
+    stop(name: string | null, key: string): Promise<void>;
+    reset(name: string | null, key: string): Promise<void>;
+  };
   log(level: "info" | "warn" | "error", message: string): void;
+}
+
+/** `agent.send`'s options, as the bridge checked them. */
+export interface AgentSendOptions {
+  /** Stream the answer into Discord: as the event's reply (true), or as a new message in a channel. */
+  stream?: true | { channel: Snowflake };
+  /** Who is speaking; the event's user by default. */
+  user?: { id: string; name: string };
+  maxUsd?: number;
+  data?: Record<string, string>;
 }
 
 /**
@@ -158,6 +215,32 @@ export interface BotManifest {
   }>;
   /** Declarative schedules, each running the `schedule` handler with its name: a cron string or an interval in ms. `ctx.schedule` sets dynamic ones. */
   schedules?: Array<{ name: string; every: string | number }>;
+  /** The bot's agents by name (docs/agents.md): each a camelRun definition, applied on release. */
+  agents?: Record<string, BotAgentConfig>;
+  /**
+   * The bot's tools, read from its `tools` export when it is bundled (never written in the manifest itself): what its
+   * agents may call, served over MCP (src/api/agent-tools.ts).
+   */
+  tools?: BotToolSpec[];
+}
+
+export interface BotAgentConfig {
+  instructions: string;
+  model?: string;
+  thinking?: "off" | "minimal" | "low" | "medium" | "high";
+  builtins?: Array<"web" | "code" | "files">;
+  /** Which of the bot's tools it may call; all of them when left out. */
+  tools?: string[];
+  limits?: { maxSeconds?: number; maxUsd?: number };
+}
+
+export interface BotToolSpec {
+  name: string;
+  description: string;
+  /** A JSON Schema for an object. */
+  input: Record<string, unknown>;
+  timeoutMs?: number;
+  cpuMs?: number;
 }
 
 export interface BotModal {
@@ -186,5 +269,7 @@ export interface EventOutcome {
   reason?: string;
   cpuMs?: number;
   wallMs: number;
+  /** A tool event's result: what its `run` returned. */
+  result?: unknown;
   logs: Array<{ level: "info" | "warn" | "error"; message: string; at: number }>;
 }

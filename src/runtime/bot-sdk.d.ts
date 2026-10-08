@@ -63,7 +63,37 @@ declare module "camel-bots" {
     data?: Json;
   }
 
-  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent;
+  /** How an agent turn ended (docs: Agents), once, to the `agent` handler. */
+  export interface AgentEvent {
+    kind: "agent";
+    bot: string;
+    at: number;
+    guild: Snowflake | null;
+    channel: Snowflake | null;
+    user: { id: Snowflake; name: string } | null;
+    agent: { name: string; key: string };
+    turn: string;
+    phase: "done" | "error";
+    text: string;
+    /** Cut short by the turn's time limit or budget. */
+    stopped?: "time" | "budget";
+    /** `message` is fit to show people. */
+    error?: { code: "budget" | "service" | "failed" | "stopped"; message: string };
+    messages: Snowflake[];
+    data: Record<string, string>;
+  }
+
+  /** A tool call: `run`'s third argument. `id` is the same on a retry; the rest is the calling turn's. */
+  export interface ToolCall {
+    id: string;
+    agent: { name: string; key: string };
+    turn: string | null;
+    guild: Snowflake | null;
+    channel: Snowflake | null;
+    user: { id: Snowflake; name: string } | null;
+  }
+
+  export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent;
 
   export interface Embed {
     title?: string;
@@ -162,8 +192,24 @@ declare module "camel-bots" {
       /** Stop a schedule or alarm; a name with none is fine. */
       cancel(name: string): Promise<void>;
     };
+    /** The agent for `key` (1-64 characters); `name` picks a manifest agent (optional with one). */
+    agent(key: string, name?: string): Agent;
     /** Into the bot's logs. */
     log(...values: unknown[]): void;
+  }
+
+  export interface AgentSendOptions {
+    stream?: boolean | { channel: Snowflake };
+    user?: { id: string; name: string };
+    maxUsd?: number;
+    data?: Record<string, string>;
+  }
+
+  export interface Agent {
+    /** Start a turn and return at once; the answer streams and comes as an agent event. */
+    send(text: string, options?: AgentSendOptions): Promise<{ turn: string }>;
+    stop(): Promise<void>;
+    reset(): Promise<void>;
   }
 
   type Handler<E> = (event: E, ctx: Ctx) => Promise<unknown> | unknown;
@@ -174,6 +220,31 @@ declare module "camel-bots" {
     command?: Handler<CommandEvent>;
     interaction?: Handler<InteractionEvent>;
     schedule?: Handler<ScheduleEvent>;
+    agent?: Handler<AgentEvent>;
+  }
+
+  /** A tool for the bot's agents: `export const tools = { name: {...} } satisfies Tools`. */
+  export interface Tool<Args = any> {
+    description: string;
+    /** JSON Schema of the arguments' object. */
+    input: { type: "object"; [key: string]: unknown };
+    /** ms: 30,000 by default, 120,000 at most. */
+    timeoutMs?: number;
+    /** CPU ms: 2,000 by default, 10,000 at most. */
+    cpuMs?: number;
+    /** Returns JSON for the model (64 KB at most); a throw is the call's error. */
+    run(args: Args, ctx: Ctx, call: ToolCall): Promise<unknown> | unknown;
+  }
+  export type Tools = Record<string, Tool>;
+
+  export interface AgentConfig {
+    instructions: string;
+    model?: string;
+    thinking?: "off" | "minimal" | "low" | "medium" | "high";
+    builtins?: Array<"web" | "code" | "files">;
+    tools?: string[];
+    /** Per turn: maxSeconds 30-1,800 (600 by default), maxUsd. */
+    limits?: { maxSeconds?: number; maxUsd?: number };
   }
 
   export interface CommandOption {
@@ -203,6 +274,8 @@ declare module "camel-bots" {
     commands?: Command[];
     /** Each runs the schedule handler with its name: a five-field cron string in UTC, or an interval in ms (60000 at least). */
     schedules?: Array<{ name: string; every: string | number }>;
+    /** Its agents by name (as command names; 8 at most). */
+    agents?: Record<string, AgentConfig>;
   }
 }
 

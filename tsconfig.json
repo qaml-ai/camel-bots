@@ -12,5 +12,5 @@
     "types": ["node"]
   },
   "include": ["src", "tests", "scripts", "examples"],
-  "exclude": ["src/runtime/bot-sdk.d.ts"]
+  "exclude": ["src/runtime/bot-sdk.d.ts", "examples/support-agent"]
 }

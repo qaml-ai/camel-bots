@@ -129,8 +129,26 @@
       at: (name, when, data) => call("schedule_at", { name, when: when instanceof Date ? when.toISOString() : when, data }),
       cancel: name => call("schedule_cancel", { name }),
     }),
+    // A handle on one of the bot's agents: nothing is called until it is used. `name` is a manifest agent.
+    agent: (key, name) => Object.freeze({
+      send: (text, options = {}) => call("agent_send", { key, name, text, options }),
+      stop: () => call("agent_stop", { key, name }),
+      reset: () => call("agent_reset", { key, name }),
+    }),
     log: (...values) => log("info", values),
   });
+
+  // The tools export as data: each tool's description, input schema and limits, never its function.
+  const describeTools = tools => {
+    if (tools === undefined || tools === null) return null;
+    if (typeof tools !== "object") return { invalid: "the tools export must be an object of tools" };
+    const described = {};
+    for (const [name, spec] of Object.entries(tools)) {
+      if (!spec || typeof spec !== "object" || typeof spec.run !== "function") return { invalid: `tools.${name} must be an object with a run function` };
+      described[name] = { description: spec.description, input: spec.input, timeoutMs: spec.timeoutMs, cpuMs: spec.cpuMs };
+    }
+    return described;
+  };
 
   // Only the bot's frames: the prelude's and v8-exec's say nothing to its author.
   const failure = error => {
@@ -158,7 +176,14 @@
       // functions, which no event calls (so "No handlers" can say what it found).
       const functions = name => typeof handlers[name] === "function";
       const others = typeof handlers === "object" ? Object.keys(handlers).filter(name => functions(name) && !handlerNames.includes(name)).slice(0, 10) : [];
-      outcome = { ok: true, manifest: bot.manifest ?? null, handlers: handlerNames.filter(functions), others };
+      outcome = { ok: true, manifest: bot.manifest ?? null, handlers: handlerNames.filter(functions), others, tools: describeTools(bot.tools) };
+    } else if (handlerName === "tool") {
+      // A tool call: its result is what `run` returned, as JSON.
+      const tool = bot.tools ? bot.tools[event.name] : undefined;
+      if (!tool || typeof tool.run !== "function") throw new Error(`This bot has no tool ${event.name}`);
+      outcome.handled = true;
+      const result = await tool.run(event.args, ctx, Object.freeze({ ...event.call, guild: event.guild, channel: event.channel, user: event.user }));
+      outcome.result = result === undefined ? null : JSON.parse(JSON.stringify(result));
     } else if (typeof handlers[handlerName] === "function") {
       outcome.handled = true;
       await handlers[handlerName](event, ctx);

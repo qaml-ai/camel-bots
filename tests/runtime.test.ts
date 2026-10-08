@@ -21,6 +21,14 @@ const events = {
   command: { ...base, kind: "command", name: "roll", options: { sides: 6 }, interaction: { id: "i1", token: "secret-token" } },
   interaction: { ...base, kind: "interaction", customId: "again", values: ["x"], interaction: { id: "i2", token: "secret-token" }, message: { id: "m2" } },
   schedule: { bot: "b1", at: 0, kind: "schedule", name: "daily", guild: null, channel: null, user: null, scheduledAt: 0, firedAt: 0 },
+  agent: {
+    bot: "b1", at: 0, kind: "agent", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, agent: { name: "support", key: "c1" }, turn: "t1",
+    phase: "done", text: "the answer", messages: ["m9"], data: { ticket: "7" }, delivery: "secret-delivery",
+  },
+  tool: {
+    bot: "b1", at: 0, kind: "tool", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, name: "lookup", args: { order: "A-1" },
+    call: { id: "call-1", agent: { name: "support", key: "c1" }, turn: "t1" },
+  },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -50,6 +58,11 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
     fetch: async (url, init) => (record("fetch", url, init), { status: 201, headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }),
     ai: overrides.ai ?? (async request => (record("ai", request), { text: `echo: ${request.prompt}` })),
     schedule: { every: async (name, spec, data) => record("every", name, spec, data), at: async (name, when, data) => record("at", name, when, data), cancel: async name => record("cancel", name) },
+    agent: {
+      send: async (name, key, text, options) => (record("agent_send", name, key, text, options), { turn: "t1" }),
+      stop: async (name, key) => record("agent_stop", name, key),
+      reset: async (name, key) => record("agent_reset", name, key),
+    },
     log: (level, message) => { logs.push(`${level}: ${message}`); },
   };
   return { host, db, calls, logs };
@@ -116,7 +129,8 @@ test("each handler kind runs for its event, and a missing handler is a no-op", {
     };
   `);
   const { host, calls } = fakeHost();
-  for (const event of Object.values(events)) assert.equal((await run(bot, event, host)).ok, true, event.kind);
+  // (A tool's event runs its tool, which this bot has none of: below.)
+  for (const event of Object.values(events).filter(event => event.kind !== "tool")) assert.equal((await run(bot, event, host)).ok, true, event.kind);
   // The interaction's token never reaches the bot.
   assert.deepEqual(calls, [
     ["reply", "message", "message hi <@b1>"],
@@ -399,4 +413,91 @@ test("cold event latency (a fresh v8-exec process per event)", { skip, timeout: 
   }
   times.sort((a, b) => a - b);
   t.diagnostic(`cold event: p50 ${times[20].toFixed(1)} ms, p95 ${times[38].toFixed(1)} ms, min ${times[0].toFixed(1)} ms`);
+});
+
+test("an agent event reaches the agent handler without its delivery id; ctx.agent's calls reach the host checked", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async agent(event, ctx) {
+        ctx.log(JSON.stringify(event));
+        const agent = ctx.agent("c1");
+        await agent.send("hello", { stream: true, data: { a: "1" }, maxUsd: 0.05 });
+        await ctx.agent("u-1", "other").send("again", { stream: { channel: "c2" }, user: { id: "u2", name: "bo" } });
+        await agent.stop();
+        await agent.reset();
+        try { await ctx.agent("k").send("x", { data: { a: 1 } }); } catch (error) { ctx.log("refused: " + error.message); }
+      },
+    };
+  `);
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, events.agent, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const seen = JSON.parse(logs[0].slice("info: ".length));
+  assert.equal(seen.delivery, undefined);
+  assert.deepEqual({ ...seen, delivery: undefined }, { ...events.agent, delivery: undefined });
+  assert.deepEqual(calls, [
+    ["agent_send", null, "c1", "hello", { stream: true, maxUsd: 0.05, data: { a: "1" } }],
+    ["agent_send", "other", "u-1", "again", { stream: { channel: "c2" }, user: { id: "u2", name: "bo" } }],
+    ["agent_stop", null, "c1"],
+    ["agent_reset", null, "c1"],
+  ]);
+  assert.match(logs[1], /refused: data's values must be strings/);
+});
+
+test("a tool event runs its tool with the call, and its result is the outcome's", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const tools = {
+      lookup: {
+        description: "Find an order",
+        input: { type: "object", properties: { order: { type: "string" } }, required: ["order"] },
+        timeoutMs: 5000,
+        async run(args, ctx, call) {
+          await ctx.sql.exec("create table if not exists hits (id text)");
+          await ctx.sql.exec("insert into hits values (?)", call.id);
+          return { order: args.order, by: call.agent.name, user: call.user && call.user.name };
+        },
+      },
+      big: { description: "Too much", input: { type: "object" }, run: () => "x".repeat(70000) },
+      nothing: { description: "Returns nothing", input: { type: "object" }, run: () => {} },
+    };
+    export default { async message() {} };
+  `);
+  assert.deepEqual(bot.manifest.tools, [
+    { name: "lookup", description: "Find an order", input: { type: "object", properties: { order: { type: "string" } }, required: ["order"] }, timeoutMs: 5000 },
+    { name: "big", description: "Too much", input: { type: "object" } },
+    { name: "nothing", description: "Returns nothing", input: { type: "object" } },
+  ]);
+  const { host, db } = fakeHost();
+  const outcome = await run(bot, events.tool, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(outcome.result, { order: "A-1", by: "support", user: "ada" });
+  assert.deepEqual(db.prepare("select id from hits").all().map(row => row.id), ["call-1"]);
+  const big = await run(bot, { ...events.tool, name: "big" }, host);
+  assert.equal(big.ok, false);
+  assert.match(big.error!, /at most 64000/);
+  assert.equal((await run(bot, { ...events.tool, name: "nothing" }, host)).result, null);
+  const missing = await run(bot, { ...events.tool, name: "gone" }, host);
+  assert.match(missing.error!, /no tool gone/);
+  // ctx.reply has nothing to answer in a tool's event: the real host refuses it (discord-host tests).
+});
+
+test("bundling checks the tools export and the manifest's agents", { skip, timeout: 30_000 }, async () => {
+  const handlers = "export default { async message() {} };";
+  const agent = (extra: string) => `export const manifest = { agents: { support: { instructions: "Help.", ${extra} } } };`;
+  const ok = await version(`${agent(`builtins: ["web"], tools: ["lookup"], limits: { maxSeconds: 120, maxUsd: 0.1 }`)}
+    export const tools = { lookup: { description: "Find", input: { type: "object" }, run() {} } };
+    ${handlers}`);
+  assert.deepEqual(ok.manifest.agents, { support: { instructions: "Help.", builtins: ["web"], tools: ["lookup"], limits: { maxSeconds: 120, maxUsd: 0.1 } } });
+  const refused = async (source: string, pattern: RegExp) => {
+    await assert.rejects(bundleBot({ "bot.ts": source }, "bot.ts", { pool }), pattern);
+  };
+  await refused(`${agent(`tools: ["nope"]`)} ${handlers}`, /the bot has no tool nope/);
+  await refused(`${agent(`builtins: ["shell"]`)} ${handlers}`, /manifest\.agents\.support\.builtins/);
+  await refused(`${agent(`limits: { maxSeconds: 5000 }`)} ${handlers}`, /maxSeconds/);
+  await refused(`export const manifest = { agents: { Support: { instructions: "x" } } }; ${handlers}`, /Invalid manifest/);
+  await refused(`export const tools = { lookup: { description: "x", input: { type: "string" }, run() {} } }; ${handlers}`, /tools\.lookup\.input: must be a JSON Schema for an object/);
+  await refused(`export const tools = { Lookup: { description: "x", input: { type: "object" }, run() {} } }; ${handlers}`, /tools\.Lookup: a tool's name/);
+  await refused(`export const tools = { lookup: { description: "x", input: { type: "object" } } }; ${handlers}`, /must be an object with a run function/);
+  await refused(`export const tools = { lookup: { description: "x", input: { type: "object" }, timeoutMs: 999999, run() {} } }; ${handlers}`, /timeoutMs/);
+  await refused(`export const manifest = { tools: [] }; ${handlers}`, /Invalid manifest/);
 });
