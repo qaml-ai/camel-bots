@@ -37,11 +37,26 @@ export const agentKey = (bot: string) => `builder-${bot}`;
 const TOOLS_PATH = "/builder/mcp";
 /** How recent a definition's update must be for this process to apply it to live agents (see definitionId). */
 const APPLY_WINDOW_MS = 120_000;
+/** Production's public URL: its builder definition keeps the plain key its agents were made from. */
+const PRODUCTION_URL = "https://bots.camelai.com";
+
+/**
+ * The builder definition's key in camelRun, one per environment: `camel-bots-builder` for production, and
+ * `camel-bots-builder-<host>` for any other public URL (a dev tunnel, staging). Environments sharing a camelRun tenant
+ * then never upsert, or apply, each other's definition (2026-10-08: a dev node pointed production's builders at its
+ * tunnel).
+ */
+export function definitionKey(publicUrl: string): string {
+  const url = new URL(publicUrl);
+  if (url.origin === PRODUCTION_URL) return "camel-bots-builder";
+  // Keys are 1 to 80 letters, digits, _ and -.
+  return `camel-bots-builder-${url.host.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 80);
+}
 
 /**
  * The builder: a camelRun agent per bot. It works on the bot's draft with camelRun's own file tools, in the bot's draft
  * volume mounted at /bot (src/api/drafts.ts); its own workspace stays at /workspace, for scratch. Its other tools
- * (check, preview, save, logs) this app serves over HTTP at /builder/mcp, named in the `camel-bots-builder` definition;
+ * (check, preview, save, logs) this app serves over HTTP at /builder/mcp, named in the builder definition (definitionKey);
  * they read the draft from the volume. `save` makes the draft the bot's code, which the web app shows and a release
  * bundles. Every call carries the runtime's signed identity:
  * the agent's subject (the bot's owner) and its context (`{ bot }`), both set when the agent was made and out of the
@@ -95,7 +110,7 @@ export class Builder {
 
   private async upsertDefinition(): Promise<string> {
     const started = Date.now();
-    const definition = await this.agents.runtime.upsertDefinition("camel-bots-builder", {
+    const definition = await this.agents.runtime.upsertDefinition(definitionKey(this.config.publicUrl), {
       name: "camel-bots builder",
       description: "Builds one camel-bots Discord bot with its owner",
       systemPrompt: BUILDER_INSTRUCTIONS,
@@ -106,6 +121,13 @@ export class Builder {
     });
     // Changed by this call (an unchanged upsert returns it as it was), or by another node starting with the same change
     // moments ago: applying twice is harmless. `revision` makes it apply only that revision, not a newer one.
+    // And only a definition whose tools are this app's, at its public URL or an alias: never point live agents elsewhere.
+    const ours = new Set([this.config.publicUrl, ...(this.config.publicAliases ?? [])].map(base => new URL(base).host));
+    const hosts = (definition.mcpServers ?? []).map(server => { try { return new URL(String(server.url)).host; } catch { return ""; } });
+    if (!hosts.every(host => ours.has(host))) {
+      console.error(JSON.stringify({ type: "builder_definition_apply_refused", revision: definition.revision, hosts, ours: [...ours] }));
+      return definition.id;
+    }
     if (definition.revision > 1 && definition.updatedAt >= started - APPLY_WINDOW_MS) {
       const applied = await this.agents.runtime.updateDefinition(definition.id, { revision: definition.revision, apply: "all" });
       const failed = (applied.applied ?? []).filter(result => result.status === "failed");
