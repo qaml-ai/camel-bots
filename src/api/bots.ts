@@ -220,6 +220,9 @@ export class Bots {
     }
     try { await moveBot(this.deps.admin, bot, app); }
     catch (error) {
+      // Under the app all the same when only a sync after the move failed (moving it there again resyncs): it takes the
+      // app's name. Nothing changes when it never got there.
+      if (app) await this.nameAfterApp(user, bot, app, { keep: false }).catch(rename => console.error(JSON.stringify({ type: "bot_rename_failed", bot, error: (rename as Error).message })));
       // Back on the camel app its name (its app's) or prefix clashes in one of its servers: say how to get past it.
       if (!app && error instanceof BindingConflict) {
         throw new ApiError(409, "conflict", `It can't go back to the camel app: ${error.message}. Rename its Discord app first (its name follows the app's), or take it out of that server, then move it back.`);

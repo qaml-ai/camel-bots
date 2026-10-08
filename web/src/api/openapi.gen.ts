@@ -222,7 +222,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers). 502 discord when Discord refuses its commands */
+        /** Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers). 502 discord when Discord refuses its commands there (the move stands, and moving it there again syncs them) */
         put: operations["putApiBotsBy_idApp"];
         post?: never;
         delete?: never;

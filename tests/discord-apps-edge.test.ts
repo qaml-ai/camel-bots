@@ -122,6 +122,32 @@ test("moving a bot to its own app and back moves its commands, and releases go w
   assert.equal((await directory.bot("kit"))!.app, undefined);
 });
 
+test("a move whose app sync fails stands, its servers drop it all the same, and moving it there again repairs it", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const sharedRest = new DiscordRest({ token: "shared-token", baseUrl: rest.url });
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: SHARED, apiBase: rest.url });
+  const admin = { directory, registrar: new CommandRegistrar({ rest: sharedRest, applicationId: SHARED, directory }), apps };
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  await releaseBot(admin, "mochi", manifest);
+
+  const working = rest.handler;
+  rest.handler = req => req.path === `/applications/${app.id}/commands` ? { status: 400, body: { message: "Nope", code: 0 } } : working(req);
+  try { await assert.rejects(moveBot(admin, "mochi", app.id), /400/); }
+  finally { rest.handler = working; }
+  assert.equal((await directory.bot("mochi"))!.app, app.id, "the move stands");
+  assert.deepEqual(shared.get(GUILD), [], "its command left the shared app's guild all the same");
+  assert.equal(app.commands.length, 0);
+  // Moving it where it is syncs its commands there again, sending only what differs.
+  await moveBot(admin, "mochi", app.id);
+  assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback"]);
+  const puts = rest.find("PUT", `/applications/${app.id}/commands`).length;
+  await moveBot(admin, "mochi", app.id);
+  assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, puts);
+});
+
 test("an app's interactions are verified with its own key and go to its one bot", async () => {
   const directory = new MemoryBotDirectory();
   await directory.upsertBot({ id: "mochi", name: "mochi" });

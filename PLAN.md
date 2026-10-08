@@ -145,7 +145,8 @@ the application or be an admin or developer on its team), seal it (KMS, `discord
 Endpoint URL at `/interactions/<application id>`. One app serves one bot (at most 5 apps per owner). Its commands are
 the manifest's commands as the app's global commands (`/roll`, not `/mochi roll`); its bot's Discord actions use the
 app's token, with that token's own rate limits; a 401 marks the app `needs_token`. A bot moves between the shared app
-and its own app (its commands move with it); under its own app it never collides with the shared app's bots.
+and its own app (its commands move with it; when Discord refuses them the move stands, and moving it there again syncs
+them); under its own app it never collides with the shared app's bots.
 
 A bot has one name, its handle, unique among its owner's bots (`src/api/names.ts`, enforced in `Bots`; existing
 duplicates stay). On the shared app the owner picks it (409 `name_taken` when another of their bots has it). Under its

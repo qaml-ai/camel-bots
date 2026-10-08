@@ -752,6 +752,7 @@ test("a bot created under its own app: named after it, there from the start, nev
   const pebble = apps.add({ username: "Pebble" });
   assert.equal((await call(ana, "POST", "/api/apps", { token: pebble.token })).status, 200);
   const make = (cookie: string, json: Record<string, unknown>) => call(cookie, "POST", "/api/bots", { description: "Skips stones", ...json });
+  const named = async (bot: string) => (await call(ana, "GET", `/api/bots/${bot}`)).body.name;
 
   // Exactly one of a name (on the camel app) and an app.
   for (const json of [{}, { name: "rocky", appId: pebble.id }, { appId: "pebble" }]) assert.deepEqual(code(await make(ana, json)), [400, "invalid_request"], JSON.stringify(json));
@@ -775,9 +776,16 @@ test("a bot created under its own app: named after it, there from the start, nev
   assert.deepEqual(await rows(), { bots: 0, files: 0, profiles: 0 });
   assert.equal((await call(ana, "GET", `/api/apps/${pebble.id}`)).body.botId, null);
   const rocky = await create(ana, "rocky");
+  await node.directory.setManifest(rocky, { commands: [{ name: "roll", description: "Roll a die" }] });
   assert.deepEqual(code(await call(ana, "PUT", `/api/bots/${rocky}/app`, { appId: pebble.id })), [502, "discord"]);
+  // The move itself stands (it already has the app's name); moving it there again, once Discord takes the commands,
+  // syncs them.
+  assert.deepEqual([(await call(ana, "GET", `/api/bots/${rocky}`)).body.app?.id, await named(rocky), pebble.commands], [pebble.id, "pebble", []]);
   discord.handler = working;
+  const retried = await call(ana, "PUT", `/api/bots/${rocky}/app`, { appId: pebble.id });
+  assert.deepEqual([retried.status, retried.body.name, pebble.commands.map(command => command.name)], [200, "pebble", ["roll"]]);
   assert.equal((await call(ana, "PUT", `/api/bots/${rocky}/app`, { appId: null })).status, 200);
+  assert.deepEqual(pebble.commands, []);
   assert.equal((await call(ana, "DELETE", `/api/bots/${rocky}`)).status, 204);
   assert.deepEqual(await bots(), []);
 
