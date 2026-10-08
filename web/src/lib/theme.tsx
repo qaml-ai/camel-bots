@@ -4,7 +4,8 @@ import { createContext, useCallback, useContext, useState, type ReactNode } from
 export type Theme = "dark" | "light";
 const KEY = "camel-bots:theme";
 
-const ThemeContext = createContext<{ theme: Theme; setTheme: (theme: Theme) => void }>({ theme: "dark", setTheme: () => {} });
+type ThemeState = { theme: Theme; setTheme: (theme: Theme) => void; forced: boolean };
+const ThemeContext = createContext<ThemeState>({ theme: "dark", setTheme: () => {}, forced: false });
 
 function initial(): Theme {
   try {
@@ -14,7 +15,8 @@ function initial(): Theme {
   }
 }
 
-export function ThemeProvider({ children }: { children: ReactNode }) {
+/** `forced` fixes the theme (the Discord-style UI is dark only): there's no choice to make, and the saved one is kept. */
+export function ThemeProvider({ forced, children }: { forced?: Theme; children: ReactNode }) {
   const [theme, set] = useState<Theme>(initial);
   const setTheme = useCallback((next: Theme) => {
     set(next);
@@ -25,7 +27,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       // Not remembered this time.
     }
   }, []);
-  return <ThemeContext.Provider value={{ theme, setTheme }}>{children}</ThemeContext.Provider>;
+  const value: ThemeState = forced ? { theme: forced, setTheme: () => {}, forced: true } : { theme, setTheme, forced: false };
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
 export const useTheme = () => useContext(ThemeContext);

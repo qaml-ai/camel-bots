@@ -76,6 +76,56 @@
   --dc-mention: oklch(0.36 0.08 277);
 }
 
+/*
+ * The Discord-style UI (?ui=discord, src/lib/ui-flag.ts): the Discord colours of the prototype
+ * (web/prototype/style.css, docs/discord-ui.md), on <html>
+ * beside .dark (dark only), so dialogs and menus get them too. The --dc-* tokens after the preview's
+ * are for Discord's own button colours and text, and exist only here.
+ */
+.discord {
+  color-scheme: dark;
+  --radius: 0.625rem;
+  --background: #000;
+  --foreground: #dbdee1;
+  --card: #111113;
+  --card-foreground: #dbdee1;
+  --popover: #1c1c20;
+  --popover-foreground: #dbdee1;
+  --primary: #5865f2;
+  --primary-foreground: #fff;
+  --secondary: #34353b;
+  --secondary-foreground: #fff;
+  --muted: #17171a;
+  --muted-foreground: #949ba4;
+  --accent: rgb(255 255 255 / 10%);
+  --accent-foreground: #f2f3f5;
+  --destructive: #da373c;
+  --border: #222226;
+  --input: #2e2e34;
+  --ring: #5865f2;
+  --brand: #5865f2;
+  --brand-foreground: #fff;
+  --brand-soft: rgb(88 101 242 / 30%);
+  --success: #23a55a;
+  --warning: #f0b232;
+
+  --dc-bg: #000;
+  --dc-hover: rgb(255 255 255 / 2.5%);
+  --dc-text: #dbdee1;
+  --dc-muted: #949ba4;
+  --dc-embed: #17171a;
+  --dc-input: #17171a;
+  --dc-mention: rgb(88 101 242 / 30%);
+
+  --dc-strong: #f2f3f5;
+  --dc-faint: #6d6f78;
+  --dc-blurple-hover: #4752c4;
+  --dc-green: #248046;
+  --dc-green-hover: #1a6334;
+  --dc-grey-hover: #44454c;
+  --dc-red-hover: #a12828;
+}
+
 @theme inline {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -113,6 +163,13 @@
   --color-dc-embed: var(--dc-embed);
   --color-dc-input: var(--dc-input);
   --color-dc-mention: var(--dc-mention);
+  --color-dc-strong: var(--dc-strong);
+  --color-dc-faint: var(--dc-faint);
+  --color-dc-blurple-hover: var(--dc-blurple-hover);
+  --color-dc-green: var(--dc-green);
+  --color-dc-green-hover: var(--dc-green-hover);
+  --color-dc-grey-hover: var(--dc-grey-hover);
+  --color-dc-red-hover: var(--dc-red-hover);
 }
 
 @layer base {

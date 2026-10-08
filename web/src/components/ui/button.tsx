@@ -3,6 +3,10 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 import { Slot } from "radix-ui"
 
+// Discord's own button kinds, for the Discord-style UI (their colours exist under .discord, in index.css). Disabled, a
+// button turns dark grey with faint text instead of fading its colour.
+const discordFilled = "text-white disabled:bg-muted disabled:text-dc-faint disabled:opacity-100"
+
 const buttonVariants = cva(
   "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
@@ -18,6 +22,12 @@ const buttonVariants = cva(
         ghost:
           "hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
         link: "text-primary underline-offset-4 hover:underline",
+        blurple: `bg-brand hover:bg-dc-blurple-hover ${discordFilled}`,
+        green: `bg-dc-green hover:bg-dc-green-hover ${discordFilled}`,
+        grey: `bg-secondary hover:bg-dc-grey-hover ${discordFilled}`,
+        danger: `bg-destructive hover:bg-dc-red-hover ${discordFilled}`,
+        "text-link":
+          "text-foreground underline-offset-4 hover:underline disabled:text-dc-faint disabled:opacity-100",
       },
       size: {
         default: "h-9 px-4 py-2 has-[>svg]:px-3",
