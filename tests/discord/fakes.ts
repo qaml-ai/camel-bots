@@ -90,6 +90,8 @@ export class FakeGateway {
   missed: Array<{ t: string; d: unknown }> = [];
   #wss!: WebSocketServer;
   #nextSession = 1;
+  /** Each session's live connection: the one it identified or last resumed on. */
+  readonly #live = new Map<string, GatewayConnection>();
   url = "";
   #waiters: Array<() => void> = [];
 
@@ -108,12 +110,14 @@ export class FakeGateway {
         if (payload.op === 2) {
           session = `session-${this.#nextSession++}`;
           this.sessions.set(session, { shard: payload.d.shard, seq: 0 });
+          this.#live.set(session, conn);
           this.dispatch(conn, session, "READY", { session_id: session, resume_gateway_url: `${this.url}/resume`, user: { id: "999000000000000001", username: "camel", bot: true }, guilds: [] });
         }
         if (payload.op === 6) {
           const known = this.sessions.get(payload.d.session_id);
           if (!known) return conn.send({ op: 9, d: false });
           session = payload.d.session_id;
+          this.#live.set(session!, conn);
           for (const m of this.missed.splice(0)) this.dispatch(conn, session!, m.t, m.d);
           this.dispatch(conn, session!, "RESUMED", null);
         }
@@ -123,6 +127,16 @@ export class FakeGateway {
       this.#wake();
     });
     return this;
+  }
+
+  /**
+   * Send a dispatch to a session wherever it is now, as Discord does: on its live connection, or, while it is between
+   * connections (a reconnect after a missed heartbeat ack), replayed when it resumes.
+   */
+  dispatchTo(session: string, t: string, d: unknown): void {
+    const conn = this.#live.get(session);
+    if (conn && conn.ws.readyState === conn.ws.OPEN) this.dispatch(conn, session, t, d);
+    else this.missed.push({ t, d });
   }
 
   dispatch(conn: GatewayConnection, session: string, t: string, d: unknown): void {

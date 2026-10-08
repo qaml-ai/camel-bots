@@ -41,11 +41,7 @@ async function fakeCamelRun() {
 
 test("the counter bot end to end on two nodes, surviving its owner's death", { skip, timeout: 120_000 }, async () => {
   const rest = await new FakeRest().start();
-  const gateway = new FakeGateway();
-  // Heartbeats every 50 ms (the fake's default) can miss an ack on a busy runner, and the shard then reconnects:
-  // this test is not about heartbeats.
-  gateway.heartbeatInterval = 60_000;
-  await gateway.start();
+  const gateway = await new FakeGateway().start();
   const camelRun = await fakeCamelRun();
   rest.handler = req => {
     if (req.method === "GET" && req.path === "/gateway/bot") return { body: { url: gateway.url, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 } } };
@@ -129,14 +125,21 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   assert.deepEqual((await events(2)).map(event => event.node), ["node-a", "node-a"]);
 
   // A mention, through node A's gateway shard: the reply is ctx.ai's.
-  const connection = gateway.connections.at(-1)!;
+  // To the session wherever it is: on a busy runner a heartbeat ack can come late (they are 50 ms apart here), and the
+  // shard then resumes on a new connection; a dispatch on the old one would be lost. A missed ack is made to happen
+  // here, so the mention comes after a resume every time.
   const session = [...gateway.sessions.keys()][0];
+  const connections = gateway.connections.length;
+  gateway.ackHeartbeats = false;
+  await gateway.until(() => gateway.connections.length > connections);
+  gateway.ackHeartbeats = true;
   const mention = { id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: USER, content: `<@${APP_USER}> how high can you count?`, mentions: [{ id: APP_USER, username: "camel", bot: true }] };
-  gateway.dispatch(connection, session, "MESSAGE_CREATE", mention);
+  gateway.dispatchTo(session, "MESSAGE_CREATE", mention);
   await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
   const answered = rest.find("POST", `/channels/${CHANNEL}/messages`)[0].body;
   assert.equal(answered.content, "Counting is my favorite thing!");
   assert.equal(answered.message_reference.message_id, mention.id);
+  assert.ok(gateway.connections.at(-1)!.received.some(payload => payload.op === 6), "the shard resumed");
   assert.equal(camelRun.runs.length, 1);
   assert.equal(camelRun.runs[0].headers.authorization, "Bearer camelrun-key");
   assert.equal(camelRun.runs[0].body.codeMode, false);
