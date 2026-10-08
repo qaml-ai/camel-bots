@@ -1,5 +1,5 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
-import { Plus } from "lucide-react";
+import { Plus, RotateCw } from "lucide-react";
 import type { FocusEvent, ReactElement } from "react";
 import type { Me } from "@/api";
 import { useBots } from "@/api/queries";
@@ -8,6 +8,7 @@ import { railBot, type RailBot } from "@/lib/rail";
 import type { StatusDot } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
+import { BotPicture } from "./bot-picture";
 import { CamelMark } from "./camel-mark";
 
 // An icon's page is open at exactly its address, whatever the query string says (?tab=dashboard, ?installed=1): for
@@ -43,6 +44,13 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
         </RailItem>
         <div aria-hidden className="h-0.5 w-8 flex-none rounded-full bg-input" />
         {bots.isPending ? <div aria-hidden className="size-11 flex-none animate-pulse rounded-full bg-muted" /> : null}
+        {bots.isError ? (
+          <RailItem tip="Your bots didn't load" sub="Click to try again" active={false}>
+            <button type="button" aria-label="Your bots didn't load. Try again" onClick={() => void bots.refetch()} className={cn(icon, "text-warning group-hover/item:bg-secondary")}>
+              <RotateCw aria-hidden className={cn("size-5", bots.isFetching && "animate-spin")} />
+            </button>
+          </RailItem>
+        ) : null}
         {bots.data?.map((bot) => <BotItem key={bot.id} bot={railBot(bot)} active={!!match({ to: "/bots/$botId", params: { botId: bot.id }, ...onPage })} />)}
         <RailItem tip="Make a new bot" active={making}>
           <Link
@@ -66,7 +74,7 @@ function BotItem({ bot, active }: { bot: RailBot; active: boolean }) {
   return (
     <RailItem tip={bot.name} sub={bot.status} active={active} dot={bot.dot}>
       <Link to="/bots/$botId" params={{ botId: bot.id }} activeOptions={exact} aria-label={bot.label} className={cn(icon, active && "rounded-[14px]")}>
-        {bot.picture ? <img src={bot.picture} alt="" className="size-full object-cover" /> : <span className="text-[22px] leading-none">{bot.emoji}</span>}
+        <BotPicture picture={bot.picture} emoji={bot.emoji} className="size-full rounded-none bg-transparent" />
       </Link>
     </RailItem>
   );
@@ -75,7 +83,7 @@ function BotItem({ bot, active }: { bot: RailBot; active: boolean }) {
 // Tooltips show on mouse hover and on keyboard focus, never after a tap: a tap focuses the link too (after the pointer
 // is up, so the tooltip's own check misses it), and on a phone that would leave the tooltip on screen.
 const keyboardOnly = (event: FocusEvent<HTMLElement>) => {
-  if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
+  if (!(event.target as HTMLElement).matches(":focus-visible")) event.preventDefault();
 };
 
 /** One rail icon: the pill on its left edge (short on hover, tall while its page is open), its tooltip and status dot. */
@@ -92,7 +100,9 @@ function RailItem({ tip, sub, active, dot, children }: { tip: string; sub?: stri
       />
       <Tooltip delayDuration={0} disableHoverableContent>
         <TooltipTrigger asChild onFocus={keyboardOnly}>
-          {children}
+          {/* The trigger is this wrapper, not the link, so the tooltip doesn't describe the link: its label already
+              says the same, and screen readers would say it twice. */}
+          <span className="inline-flex rounded-full">{children}</span>
         </TooltipTrigger>
         <TooltipContent
           side="right"

@@ -1,10 +1,24 @@
 import { TriangleAlert } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { api } from "@/api";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 
+let focusNext = false;
+
+/** After signing out from the account menu: the sign-in page's button takes focus when it shows, as the menu goes. */
+export function focusSignInNext() {
+  focusNext = true;
+}
+
 /** The Discord-style UI signed out: Camel, and Sign in with Discord. `notice`: why the last sign-in didn't finish. */
 export function SignedOut({ notice }: { notice?: string }) {
+  const signIn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!focusNext) return;
+    focusNext = false;
+    signIn.current?.focus();
+  }, []);
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-3 p-4 text-center">
       <CamelAvatar className="size-18" />
@@ -16,7 +30,7 @@ export function SignedOut({ notice }: { notice?: string }) {
           {notice}
         </p>
       ) : null}
-      <Button variant="blurple" size="sm" className="px-3.5" onClick={() => api.signIn()}>
+      <Button ref={signIn} variant="blurple" size="sm" className="px-3.5" onClick={() => api.signIn()}>
         Sign in with Discord
       </Button>
     </main>

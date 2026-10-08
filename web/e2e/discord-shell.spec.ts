@@ -65,6 +65,9 @@ test("tooltips show the name on hover and on keyboard focus", async ({ page }) =
   const tip = (name: string) => page.getByRole("tooltip", { name });
   await icon(page, /^mochi,/).hover();
   await expect(tip("mochi Live in #dice-tower")).toBeVisible();
+  // Its label says it already: the tooltip doesn't describe it too, so screen readers don't say it twice.
+  await expect(icon(page, /^mochi,/)).toHaveAccessibleName("mochi, Live in #dice-tower");
+  await expect(icon(page, /^mochi,/)).not.toHaveAttribute("aria-describedby");
   await page.mouse.move(700, 450);
   await expect(page.getByRole("tooltip")).toHaveCount(0);
 
@@ -88,14 +91,29 @@ test("the account menu: who you are, closes on Escape, and signs out", async ({ 
   await expect(menu).toBeHidden();
   await expect(avatar).toBeFocused();
 
-  await avatar.click();
-  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  // By keyboard: focus lands on the sign-in page's button, not lost on <body> as the menu and the rail go.
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();
   await expect(page.getByText("You're signed out.")).toBeVisible();
   await expect(rail(page)).toHaveCount(0);
+  const signIn = page.getByRole("button", { name: "Sign in with Discord" });
+  await expect(signIn).toBeFocused();
 
-  await page.getByRole("button", { name: "Sign in with Discord" }).click();
+  await signIn.click();
   await expect(icon(page, /^mochi,/)).toBeVisible();
+});
+
+test("the shell doesn't remount the page as it appears: a notice from the address shows once", async ({ page }) => {
+  await page.goto("/?ui=discord&mock=seeded&fast&installError=boom");
+  await expect(icon(page, /^mochi,/)).toBeVisible();
+  const toast = page.getByText("Adding camel bots to a server didn't finish: boom");
+  await expect(toast).toHaveCount(1);
+  await page.waitForTimeout(500);
+  await expect(toast).toHaveCount(1);
 });
 
 test("signed out, its own sign-in page, with why the last sign-in didn't finish", async ({ page }) => {

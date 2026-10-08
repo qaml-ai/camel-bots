@@ -7,12 +7,13 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useTheme } from "@/lib/theme";
+import { cn } from "@/lib/utils";
 
-export function UserAvatar({ me, className }: { me: Me; className?: string }) {
+export function UserAvatar({ me, className, initialClassName }: { me: Me; className?: string; initialClassName?: string }) {
   return (
     <Avatar className={className}>
       {me.avatarUrl ? <AvatarImage src={me.avatarUrl} alt="" /> : null}
-      <AvatarFallback className="bg-brand text-brand-foreground text-xs font-semibold">{me.name.slice(0, 1).toUpperCase()}</AvatarFallback>
+      <AvatarFallback className={cn("bg-brand text-brand-foreground text-xs font-semibold", initialClassName)}>{me.name.slice(0, 1).toUpperCase()}</AvatarFallback>
     </Avatar>
   );
 }
