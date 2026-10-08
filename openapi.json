@@ -1178,11 +1178,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "category": {
+            "nullable": true,
+            "description": "Its category's name",
+            "type": "string"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "category"
         ]
       },
       "Binding": {
@@ -1243,6 +1249,15 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "draftChanged": {
+            "type": "boolean",
+            "description": "The draft differs from the released version (true when nothing is released)"
+          },
+          "lastActivityAt": {
+            "nullable": true,
+            "description": "ISO 8601: its latest event",
+            "type": "string"
+          },
           "bindings": {
             "type": "array",
             "items": {
@@ -1261,6 +1276,8 @@
           "avatarEmoji",
           "status",
           "releasedVersion",
+          "draftChanged",
+          "lastActivityAt",
           "bindings",
           "updatedAt"
         ]
@@ -1703,6 +1720,33 @@
           },
           "at": {
             "type": "string"
+          },
+          "name": {
+            "nullable": true,
+            "description": "A command's name or a component's customId; null for messages and schedules",
+            "type": "string"
+          },
+          "user": {
+            "nullable": true,
+            "description": "Who did it; null for schedules",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "channelName": {
+            "nullable": true,
+            "description": "Where, when it is a channel the bot is in",
+            "type": "string"
           }
         },
         "required": [
@@ -1714,7 +1758,10 @@
           "error",
           "wallMs",
           "cpuMs",
-          "at"
+          "at",
+          "name",
+          "user",
+          "channelName"
         ]
       },
       "BotLog": {
