@@ -18,7 +18,7 @@ export const Guild = z.object({
   canManage: z.boolean(), botInstalled: z.boolean().describe("Whether the camel app is in this server"),
 }).meta({ id: "Guild" });
 
-export const Channel = z.object({ id: snowflake, name: z.string() }).meta({ id: "Channel" });
+export const Channel = z.object({ id: snowflake, name: z.string(), category: z.string().nullable().describe("Its category's name") }).meta({ id: "Channel" });
 
 export const Binding = z.object({ guildId: snowflake, guildName: z.string().nullable(), channelId: snowflake, channelName: z.string().nullable() }).meta({ id: "Binding" });
 
@@ -28,6 +28,8 @@ export const Bot = z.object({
   id: z.string(), name: z.string(), description: z.string(), avatarEmoji: z.string(),
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
   releasedVersion: z.number().int().nullable(),
+  draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
+  lastActivityAt: z.string().nullable().describe("ISO 8601: its latest event"),
   bindings: z.array(Binding),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
@@ -86,6 +88,9 @@ export const CreateBinding = z.object({ guildId: snowflake, channelId: snowflake
 export const BotEventRow = z.object({
   id: z.string(), version: z.number().int(), kind: z.string(), ok: z.boolean(), reason: z.string().nullable(), error: z.string().nullable(),
   wallMs: z.number(), cpuMs: z.number().nullable(), at: z.string(),
+  name: z.string().nullable().describe("A command's name or a component's customId; null for messages and schedules"),
+  user: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who did it; null for schedules"),
+  channelName: z.string().nullable().describe("Where, when it is a channel the bot is in"),
 }).meta({ id: "BotEvent" });
 export const BotLogRow = z.object({ id: z.string(), eventId: z.string(), level: z.string(), message: z.string(), at: z.string() }).meta({ id: "BotLog" });
 const page = <T extends z.ZodType>(item: T, id: string) => z.object({

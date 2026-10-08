@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import type { Db } from "../db.ts";
 import type { BotEvent, BotManifest } from "../types.ts";
@@ -61,6 +61,20 @@ export interface BotsDeps {
 
 const iso = (value: Date | string) => new Date(value).toISOString();
 
+/**
+ * A hash of a draft's sources (what a release bundles: every file but notes), each as its path and content with their
+ * byte lengths before them, in path order. DRAFT_HASH computes the same in SQL for a bot's current draft.
+ */
+export function sourceHash(sources: Record<string, string>): string {
+  const hash = createHash("sha256");
+  for (const path of Object.keys(sources).filter(path => !path.endsWith(".md")).sort()) {
+    hash.update(`${Buffer.byteLength(path)}:${path}${Buffer.byteLength(sources[path])}:${sources[path]}`);
+  }
+  return hash.digest("hex");
+}
+const DRAFT_HASH = `(select encode(sha256(convert_to(coalesce(string_agg(octet_length(f.path) || ':' || f.path || octet_length(f.content) || ':' || f.content, '' order by f.path collate "C"), ''), 'UTF8')), 'hex')
+  from bot_files f where f.bot = b.bot and f.path !~ '\\.md$')`;
+
 /** Every bot operation of the web API and the builder's tools, always for the bot's owner. */
 export class Bots {
   private readonly deps: BotsDeps;
@@ -76,8 +90,11 @@ export class Bots {
   async list(user: string, only?: string) {
     const { rows } = await this.deps.db.query(`
       select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.paused, r.version, b.updated_at,
-        (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok
+        (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
+        (select max(at) from bot_events e where e.bot = b.bot) as last_activity,
+        v.source_hash, ${DRAFT_HASH} as draft_hash
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
+        left join bot_versions v on v.bot = r.bot and v.version = r.version
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
@@ -89,6 +106,9 @@ export class Bots {
       id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji,
       status: row.paused ? "paused" : row.version === null ? "draft" : row.last_ok === false ? "error" : "live",
       releasedVersion: row.version,
+      // Unreleased, or released from sources of unknown hash (scripts/release.ts), counts as changed.
+      draftChanged: row.source_hash === null || row.source_hash !== row.draft_hash,
+      lastActivityAt: row.last_activity ? iso(row.last_activity) : null,
       bindings: bindings.filter(binding => binding.bot === row.bot)
         .map(binding => ({ guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name })),
       updatedAt: iso(row.updated_at),
@@ -245,7 +265,7 @@ export class Bots {
       if (!bundled.ok || problems.length) {
         throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
       }
-      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest)).version;
+      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, sourceHash(sources))).version;
     } else if (!(await this.deps.versions.get(bot, number))) throw notFound(`No version ${number}`);
     try { await this.deps.release(bot, number); }
     catch (error) { throw error instanceof ManifestError ? new ApiError(422, "manifest_invalid", error.message) : error; }
@@ -276,13 +296,16 @@ export class Bots {
   }
 
   /** The guild's text channels, as the app sees them. */
-  async channels(guild: string): Promise<Array<{ id: string; name: string }>> {
-    let channels: Array<{ id: string; name: string; type: number; position?: number }>;
+  async channels(guild: string): Promise<Array<{ id: string; name: string; category: string | null }>> {
+    let channels: Array<{ id: string; name: string; type: number; position?: number; parent_id?: string | null }>;
     try { channels = await this.deps.rest.get(`/guilds/${guild}/channels`); }
     catch { throw new ApiError(409, "app_not_installed", "The camel app is not in that server: install it first"); }
-    // Text and announcement channels.
+    const categories = new Map(channels.filter(channel => channel.type === 4).map(channel => [channel.id, channel]));
+    // Text and announcement channels, under their categories in Discord's order (uncategorized ones first).
+    const order = (channel: { position?: number; parent_id?: string | null }) => [channel.parent_id ? (categories.get(channel.parent_id)?.position ?? 0) + 1 : 0, channel.position ?? 0];
     return channels.filter(channel => channel.type === 0 || channel.type === 5)
-      .sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).map(channel => ({ id: channel.id, name: channel.name }));
+      .sort((a, b) => { const [x, y] = [order(a), order(b)]; return x[0] - y[0] || x[1] - y[1]; })
+      .map(channel => ({ id: channel.id, name: channel.name, category: (channel.parent_id && categories.get(channel.parent_id)?.name) || null }));
   }
 
   private async channel(guild: string, channel: string) {
@@ -295,11 +318,10 @@ export class Bots {
 
   async events(bot: string, cursor?: string) {
     const { rows } = await this.deps.db.query(`
-      select id, version, kind, ok, reason, error, wall_ms, cpu_ms, at from bot_events where bot = $1 and ($2::bigint is null or id < $2) order by id desc limit 51`,
+      select ${EVENT_COLUMNS} from bot_events e left join bot_channels c on c.channel = e.channel
+      where e.bot = $1 and ($2::bigint is null or e.id < $2) order by e.id desc limit 51`,
       [bot, cursor ? cursorOf(cursor) : null]);
-    const items = rows.slice(0, 50).map(row => ({
-      id: String(row.id), version: row.version, kind: row.kind, ok: row.ok, reason: row.reason, error: row.error, wallMs: row.wall_ms, cpuMs: row.cpu_ms, at: iso(row.at),
-    }));
+    const items = rows.slice(0, 50).map(eventView);
     return { items, nextCursor: rows.length > 50 ? items.at(-1)!.id : null };
   }
 
@@ -314,10 +336,10 @@ export class Bots {
   /** Events and logs after the given ids, oldest first (the live stream's poll). */
   async after(bot: string, eventId: string, logId: string) {
     const events = await this.deps.db.query(`
-      select id, version, kind, ok, reason, error, wall_ms, cpu_ms, at from bot_events where bot = $1 and id > $2 order by id limit 100`, [bot, eventId]);
+      select ${EVENT_COLUMNS} from bot_events e left join bot_channels c on c.channel = e.channel where e.bot = $1 and e.id > $2 order by e.id limit 100`, [bot, eventId]);
     const logs = await this.deps.db.query(`select id, event_id, level, message, at from bot_logs where bot = $1 and id > $2 order by id limit 500`, [bot, logId]);
     return {
-      events: events.rows.map(row => ({ id: String(row.id), version: row.version, kind: row.kind, ok: row.ok, reason: row.reason, error: row.error, wallMs: row.wall_ms, cpuMs: row.cpu_ms, at: iso(row.at) })),
+      events: events.rows.map(eventView),
       logs: logs.rows.map(row => ({ id: String(row.id), eventId: String(row.event_id), level: row.level, message: row.message, at: iso(row.at) })),
     };
   }
@@ -333,6 +355,16 @@ export class Bots {
 
 /** The storage id of a bot's preview database, never its live one's: generated bot ids have no "--". */
 export const previewStore = (bot: string, generation: number) => `${bot}--preview-${generation}`;
+
+const EVENT_COLUMNS = "e.id, e.version, e.kind, e.ok, e.reason, e.error, e.wall_ms, e.cpu_ms, e.at, e.name, e.user_id, e.user_name, c.name as channel_name";
+
+/** An event as the API shows it: what it was for (a command's name, a component's customId), who did it, and where. */
+function eventView(row: Record<string, any>) {
+  return {
+    id: String(row.id), version: row.version, kind: row.kind, ok: row.ok, reason: row.reason, error: row.error, wallMs: row.wall_ms, cpuMs: row.cpu_ms, at: iso(row.at),
+    name: row.name, user: row.user_id ? { id: row.user_id, name: row.user_name } : null, channelName: row.channel_name ?? null,
+  };
+}
 
 const cursorOf = (cursor: string) => {
   if (!/^\d{1,19}$/.test(cursor)) throw badRequest("Invalid cursor");
