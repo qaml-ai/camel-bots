@@ -125,8 +125,12 @@ Each bot has one SQLite file, written by one node at a time:
 
 ### 4. Builder and app (`src/app/`, `web/`)
 
-- **Builder:** a camelRun agent per bot, with tools to read and write the bot's source files, run tests (synthetic events
-  through the same runtime), and propose a release. Publishing is the user's click, never automatic.
+- **Builder (camel-builder):** one camelRun agent per user, which builds and looks after all of their bots in one
+  conversation (`src/api/builder.ts`, `builder_agents`). It works on one bot at a time, its open bot, whose draft volume
+  is mounted at `/bot`, where it edits with camelRun's file tools. Its own tools (served at `/builder/mcp`) list and open
+  bots, check, save and try (synthetic events through the same runtime) the open bot's draft, and read any bot's logs
+  and versions. Every call names its bot, and is checked against the agent's user each time. Publishing is the user's
+  click, never automatic.
 - **Web** (React, shadcn/ui, Tailwind, Inter/zinc, TanStack Query, a router):
   1. sign in with Discord (guilds come with it);
   2. describe;

@@ -3,7 +3,7 @@ import { AppError, completeInstall, installUrl, readInstallRedirect, type Discor
 import { appView, checkView } from "./apps.ts";
 import type { Auth, Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
-import type { Builder } from "./builder.ts";
+import { CHAT_PATH, type Builder } from "./builder.ts";
 import { ApiError, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import * as S from "./schemas.ts";
 
@@ -231,9 +231,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     });
   });
 
+  // camel-builder: one chat per user, about all their bots.
+  route("GET", "/api/builder", async (_request, _params, context) => ok(S.BuilderState, await builder().state(signedIn(context).user.id)));
+  route("POST", "/api/builder/session", async (_request, _params, context) => ok(S.BuilderSession, await builder().session(signedIn(context).user.id)));
+  // Deprecated (the old bot page's): the user's own chat, through the bot's route, which names the bot in each message.
   route("POST", "/api/bots/:id/builder/session", async (_request, params, context) => {
     const { session, bot } = await owned(context, params);
-    return ok(S.BuilderSession, await builder().session(bot, session.user.id));
+    return ok(S.BuilderSession, await builder().session(session.user.id, `/api/bots/${encodeURIComponent(bot)}/builder`));
   });
 
   /** SSE: each new event (`event: event`) and log (`event: log`) as it is recorded, by polling the tables. */
@@ -282,8 +286,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         if (!request.headers.get("x-requested-with") || (from !== null && from !== origin)) throw new ApiError(403, "csrf", "Cross-site request refused");
       }
       const context: Context = { session: await auth.session(request) };
-      // The builder's chat: @camelai/run's agent handler, which checks the session and the bot's owner itself.
-      if (/^\/api\/bots\/[^/]+\/builder(\/|$)/.test(path) && !path.endsWith("/builder/session")) return await builder().chat(request);
+      // camel-builder's chat: @camelai/run's agent handler, which checks the session (and on the old per-bot route, the
+      // bot's owner) itself.
+      if (path === CHAT_PATH || (/^\/api\/bots\/[^/]+\/builder(\/|$)/.test(path) && !path.endsWith("/builder/session"))) return await builder().chat(request);
       const found = match(request.method, path);
       if (!found) throw notFound();
       if ("allowed" in found) return json({ error: { code: "method_not_allowed", message: `Use ${found.allowed.join(" or ")}` } }, 405, { allow: found.allowed.join(", ") });
@@ -313,7 +318,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/apps/{appId}/guilds", summary: "The servers the app's bot is in", response: S.AppGuild.array() },
   { method: "DELETE", path: "/api/apps/{appId}", summary: "Disconnect an app that runs no bot (its commands and endpoint are cleared)", status: 204 },
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
-  { method: "POST", path: "/api/bots", summary: "Create a bot from the template, with its builder agent (409 name_taken when the user has a bot by that name)", body: S.CreateBot, response: S.Bot, status: 201 },
+  { method: "POST", path: "/api/bots", summary: "Create a bot from the template (409 name_taken when the user has a bot by that name)", body: S.CreateBot, response: S.Bot, status: 201 },
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji, pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
@@ -336,5 +341,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/logs", summary: "Recent logs, newest first", query: { cursor: "From a page's nextCursor" }, response: S.LogPage },
   { method: "GET", path: "/api/bots/{id}/live", summary: "Server-sent events: `event` (a BotEvent) and `log` (a BotLog) as they are recorded", produces: "text/event-stream" },
   { method: "GET", path: "/api/bots/{id}/export", summary: "The bot's live SQLite database", produces: "application/vnd.sqlite3" },
-  { method: "POST", path: "/api/bots/{id}/builder/session", summary: "A browser token for the bot's builder agent, and the chat endpoint", response: S.BuilderSession },
+  { method: "GET", path: "/api/builder", summary: "The user's camel-builder chat: its route, its agent (null until the chat first opens) and the bot open in it", response: S.BuilderState },
+  { method: "POST", path: "/api/builder/session", summary: "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint", response: S.BuilderSession },
+  { method: "POST", path: "/api/bots/{id}/builder/session", summary: "Deprecated: the user's camel-builder session, through the bot's own chat route (/api/bots/{id}/builder), which names the bot in each message", response: S.BuilderSession },
 ];

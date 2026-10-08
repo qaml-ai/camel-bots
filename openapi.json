@@ -529,7 +529,7 @@
         }
       },
       "post": {
-        "summary": "Create a bot from the template, with its builder agent (409 name_taken when the user has a bot by that name)",
+        "summary": "Create a bot from the template (409 name_taken when the user has a bot by that name)",
         "operationId": "postApiBots",
         "requestBody": {
           "required": true,
@@ -1526,9 +1526,65 @@
         }
       }
     },
+    "/api/builder": {
+      "get": {
+        "summary": "The user's camel-builder chat: its route, its agent (null until the chat first opens) and the bot open in it",
+        "operationId": "getApiBuilder",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/builder/session": {
+      "post": {
+        "summary": "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint",
+        "operationId": "postApiBuilderSession",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/builder/session": {
       "post": {
-        "summary": "A browser token for the bot's builder agent, and the chat endpoint",
+        "summary": "Deprecated: the user's camel-builder session, through the bot's own chat route (/api/bots/{id}/builder), which names the bot in each message",
         "operationId": "postApiBotsBy_idBuilderSession",
         "parameters": [
           {
@@ -2400,7 +2456,7 @@
           },
           "token": {
             "type": "string",
-            "description": "A browser token for the bot's builder agent (read only)"
+            "description": "A browser token for the user's camel-builder agent (read only)"
           },
           "expiresAt": {
             "type": "number",
@@ -2416,6 +2472,30 @@
           "token",
           "expiresAt",
           "endpoint"
+        ]
+      },
+      "BuilderState": {
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "description": "The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"
+          },
+          "agentId": {
+            "nullable": true,
+            "description": "The user's camel-builder agent; null until the chat first opens",
+            "type": "string"
+          },
+          "openBot": {
+            "nullable": true,
+            "description": "The bot whose draft camel-builder has open, if any",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "agentId",
+          "openBot"
         ]
       },
       "DiscordApp": {

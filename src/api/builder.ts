@@ -1,15 +1,17 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Agents, schema, tool } from "@camelai/run";
-import { createAgentHandler, serveTools, type AgentHandler } from "@camelai/run/server";
+import { Agents, schema, tool, type DefinitionInput } from "@camelai/run";
+import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { Db } from "../db.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
-import { Drafts, mountDraft } from "./drafts.ts";
+import { Drafts, mountDraft, unmountDraft } from "./drafts.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 
 /**
- * What every builder agent is told: docs/builder.md (the module, ctx, Discord's limits), docs/bot-authoring.md
- * (storage), and the bot SDK's types, which `check` typechecks against.
+ * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits),
+ * docs/bot-authoring.md (storage), and the bot SDK's types, which `check` typechecks against. A definition's system
+ * prompt is at most 32,000 characters (tests/builder.test.ts keeps it under).
  */
 export const BUILDER_INSTRUCTIONS = [
   readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"),
@@ -32,39 +34,98 @@ export interface BuilderConfig {
   model?: string;
 }
 
-/** A bot's builder agent: one per bot, made from the builder definition, acting for the bot's owner. */
-export const agentKey = (bot: string) => `builder-${bot}`;
+/** The chat's route: @camelai/run's agent handler, for the chat client's sends, answers, stops and tokens. */
+export const CHAT_PATH = "/api/builder/chat";
+/** The longest message the chat takes, in characters (413 above it). */
+export const MAX_MESSAGE = 8_000;
 const TOOLS_PATH = "/builder/mcp";
 /** How recent a definition's update must be for this process to apply it to live agents (see definitionId). */
 const APPLY_WINDOW_MS = 120_000;
-/** Production's public URL: its builder definition keeps the plain key its agents were made from. */
+/** Production's public URL: its keys are the plain ones. */
 const PRODUCTION_URL = "https://bots.camelai.com";
+/** How long a question camel-builder asks waits for an answer (a new message closes it sooner). */
+const INPUT_EXPIRES_SECONDS = 86_400;
+/** What a tool result carries at most: NOTES.md's characters as a bot opens, problems, versions, a log's characters. */
+const NOTES_LENGTH = 2_048;
+const MAX_PROBLEMS = 20;
+const MAX_VERSIONS = 20;
+const LOG_LENGTH = 500;
+const KEY = /^[A-Za-z0-9_-]{1,80}$/;
 
 /**
- * The builder definition's key in camelRun, one per environment: `camel-bots-builder` for production, and
- * `camel-bots-builder-<host>` for any other public URL (a dev tunnel, staging). Environments sharing a camelRun tenant
- * then never upsert, or apply, each other's definition (2026-10-08: a dev node pointed production's builders at its
- * tunnel).
+ * A user's camel-builder agent's key in camelRun: `camel-builder-<user>` for production, and
+ * `camel-builder-<8 hex of sha256(host)>-<user>` for any other public URL. Environments share a camelRun tenant and a
+ * Discord user's id, so without the environment's part a dev tunnel would share production's agents.
  */
-export function definitionKey(publicUrl: string): string {
+export function userAgentKey(publicUrl: string, user: string): string {
   const url = new URL(publicUrl);
-  if (url.origin === PRODUCTION_URL) return "camel-bots-builder";
-  // Keys are 1 to 80 letters, digits, _ and -.
-  return `camel-bots-builder-${url.host.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 80);
+  const key = url.origin === PRODUCTION_URL ? `camel-builder-${user}` : `camel-builder-${createHash("sha256").update(url.host).digest("hex").slice(0, 8)}-${user}`;
+  // Keys are 1 to 80 letters, digits, _ and -; a Discord id always fits.
+  if (!KEY.test(key)) throw new Error(`No camel-builder key for user ${JSON.stringify(user)}`);
+  return key;
 }
 
 /**
- * The builder: a camelRun agent per bot. It works on the bot's draft with camelRun's own file tools, in the bot's draft
- * volume mounted at /bot (src/api/drafts.ts); its own workspace stays at /workspace, for scratch. Its other tools
- * (check, preview, save, logs, versions, read_version_file) this app serves over HTTP at /builder/mcp, named in the
- * builder definition (definitionKey); they read the draft from the volume. `save` makes the draft the bot's code, which the web app shows and a release
- * bundles. Every call carries the runtime's signed identity:
- * the agent's subject (the bot's owner) and its context (`{ bot }`), both set when the agent was made and out of the
- * model's reach. A call is answered only when that subject still owns that bot. The agent never releases or rolls
- * back: those are the owner's clicks. It reads released versions, and restores old code by writing it into the draft.
+ * The camel-builder definition's key in camelRun, one per environment: `camel-builder` for production, and
+ * `camel-builder-<host>` for any other public URL (a dev tunnel, staging). Environments sharing a camelRun tenant then
+ * never upsert, or apply, each other's definition (2026-10-08: a dev node pointed production's builders at its tunnel).
+ */
+export function definitionKey(publicUrl: string): string {
+  const url = new URL(publicUrl);
+  if (url.origin === PRODUCTION_URL) return "camel-builder";
+  return `camel-builder-${url.host.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 80);
+}
+
+/**
+ * Before one agent per user: the per-bot agents' definition key (`camel-bots-builder`, or `camel-bots-builder-<host>`)
+ * and their keys. Nothing makes or applies them any more; they stay for the cleanup that deletes them.
+ */
+export function legacyDefinitionKey(publicUrl: string): string {
+  const url = new URL(publicUrl);
+  if (url.origin === PRODUCTION_URL) return "camel-bots-builder";
+  return `camel-bots-builder-${url.host.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 80);
+}
+export const legacyAgentKey = (bot: string) => `builder-${bot}`;
+
+/** The definition, with what camelRun takes that the SDK's DefinitionInput does not name yet. */
+type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: number } };
+
+/** The bot a request to the old per-bot chat route is about (/api/bots/:id/builder), or undefined for any other. */
+function aliasOf(request: Request): string | undefined {
+  const bot = /^\/api\/bots\/([^/]+)\/builder(?:\/|$)/.exec(new URL(request.url).pathname)?.[1];
+  if (bot === undefined) return undefined;
+  try { return decodeURIComponent(bot); } catch { return ""; }
+}
+
+/** Whether `text` names the bot `@name` (any case), as a word of its own. */
+function mentions(text: string, name: string) {
+  const escaped = name.replace(/[^A-Za-z0-9_]/g, character => `\\${character}`);
+  return new RegExp(`(^|[^A-Za-z0-9_-])@${escaped}(?![A-Za-z0-9_-])`, "i").test(text);
+}
+
+const clip = (text: string | null, length: number) => text !== null && text.length > length ? `${text.slice(0, length)}…` : text;
+
+/** A check's result with at most MAX_PROBLEMS problems, and how many more there were. */
+function capped<T extends { problems: unknown[] }>(result: T): T & { moreProblems?: number } {
+  if (result.problems.length <= MAX_PROBLEMS) return result;
+  return { ...result, problems: result.problems.slice(0, MAX_PROBLEMS), moreProblems: result.problems.length - MAX_PROBLEMS };
+}
+
+/**
+ * camel-builder: one camelRun agent per user, which builds and looks after all of the user's bots in one conversation.
+ * It works on one bot's draft at a time, its open bot: that bot's draft volume (src/api/drafts.ts) is mounted at /bot,
+ * where it edits with camelRun's own file tools; its own workspace stays at /workspace, for scratch. Its other tools
+ * (list_bots, open_bot, check, save, preview, logs, versions, read_version_file) this app serves over HTTP at
+ * /builder/mcp, named in the camel-builder definition (definitionKey). Each call carries the runtime's signed identity:
+ * the agent's subject (its user) and context (`{ builder: "user" }`), both set when the agent was made and out of the
+ * model's reach, and the agent's id. A call is answered only for that user's own camel-builder (recorded in
+ * builder_agents), and only about a bot the user owns, named by the call's `bot` argument and checked on every call.
+ * check, save and preview also need that bot to be the one open. It never releases or rolls back: those are the
+ * user's clicks.
  *
- * Browsers read the conversation with a short-lived browser token (`session`) and send through `chat`, the SDK's
- * agent handler at /api/bots/:id/builder, which checks the session and the bot's owner on every request.
+ * Browsers read the conversation with a short-lived browser token and send through `chat`, the SDK's agent handler at
+ * /api/builder/chat, which checks the session on every request. The old per-bot route, /api/bots/:id/builder, reaches
+ * the same agent (for the bot's owner only), naming the bot in each message it sends.
  */
 export class Builder {
   private readonly config: BuilderConfig;
@@ -74,7 +135,7 @@ export class Builder {
   private tenant?: Promise<string>;
   private tools?: Promise<(request: Request) => Promise<Response>>;
 
-  /** /api/bots/:id/builder: @camelai/run's agent handler, for the chat client's sends, answers, stops and tokens. */
+  /** /api/builder/chat (and the old /api/bots/:id/builder): @camelai/run's agent handler. */
   readonly chat: AgentHandler;
 
   constructor(config: BuilderConfig) {
@@ -87,17 +148,21 @@ export class Builder {
       ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
       authorize: async request => {
         const session = await this.config.auth.session(request);
-        const bot = /^\/api\/bots\/([^/]+)\/builder(?:\/|$)/.exec(new URL(request.url).pathname)?.[1];
-        if (!session || !bot) return null;
-        try { await this.config.bots.owned(session.user.id, decodeURIComponent(bot)); } catch { return null; }
-        return { userId: session.user.id, name: session.user.name, agentKey: agentKey(decodeURIComponent(bot)), subject: session.user.id };
+        if (!session) return null;
+        // The old per-bot route: only for the bot's owner, and to the owner's own agent.
+        const alias = aliasOf(request);
+        if (alias !== undefined) {
+          try { await this.config.bots.owned(session.user.id, alias); } catch { return null; }
+        }
+        return { userId: session.user.id, name: session.user.name, agentKey: userAgentKey(this.config.publicUrl, session.user.id), subject: session.user.id };
       },
-      // The agent is set up (its draft mounted) before the handler's first use of it; unchanged, that is one query.
+      // The agent is set up (its open bot's draft mounted) before the handler's first use of it; unchanged, that is
+      // one query.
       agent: async auth => {
-        const bot = auth.agentKey!.slice("builder-".length);
-        await this.ensureAgent(bot, auth.userId);
-        return this.setup(bot, auth.userId);
+        await this.ensureAgent(auth.userId);
+        return this.setup();
       },
+      onSend: event => this.onSend(event),
       browserToken: { ttlSeconds: 900, redact: ["usage.cost"] },
       // Behind a proxy the request's own URL is not the app's: name the app's origin.
       allowedOrigins: [new URL(config.publicUrl).origin],
@@ -105,8 +170,31 @@ export class Builder {
   }
 
   /**
-   * The builder definition's id, made or updated once per process. When this upsert changed it (a new revision: the
-   * prompt, model or tools' URL changed), it is applied to the live builder agents too, which otherwise stay on the
+   * Before a message reaches the agent: too long a one is refused (413). `data.viewing`, the bot the person has open
+   * in the app, goes along as the message's metadata when it is theirs (the model never sees metadata); the text is
+   * the person's own. Sent on the old per-bot route, the message names that bot (`@name`) unless it does already, and
+   * is viewing it.
+   */
+  private async onSend({ auth, text, data, request }: SendEvent) {
+    if (text.length > MAX_MESSAGE) {
+      throw new Response(JSON.stringify({ error: { code: "message_too_long", message: `A message is at most ${MAX_MESSAGE} characters` } }), { status: 413, headers: { "content-type": "application/json" } });
+    }
+    const alias = aliasOf(request);
+    const asked = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
+    const viewing = typeof asked === "string" ? asked : alias;
+    const metadata: Record<string, string> = {};
+    if (viewing && (await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount) metadata.viewing = viewing;
+    let named: string | undefined;
+    if (alias) {
+      const name = (await this.config.db.query("select name from discord_bots where bot = $1", [alias])).rows[0]?.name as string | undefined;
+      if (name && !mentions(text, name)) named = `@${name} ${text}`;
+    }
+    return { ...(named !== undefined ? { text: named } : {}), ...(Object.keys(metadata).length ? { metadata } : {}) };
+  }
+
+  /**
+   * The camel-builder definition's id, made or updated once per process. When this upsert changed it (a new revision:
+   * the prompt, model or tools' URL changed), it is applied to the live agents too, which otherwise stay on the
    * revision they were made from.
    */
   definitionId(): Promise<string> {
@@ -119,15 +207,19 @@ export class Builder {
 
   private async upsertDefinition(): Promise<{ id: string; revision: number }> {
     const started = Date.now();
-    const definition = await this.agents.runtime.upsertDefinition(definitionKey(this.config.publicUrl), {
-      name: "camel-bots builder",
-      description: "Builds one camel-bots Discord bot with its owner",
+    const body: BuilderDefinition = {
+      name: "camel-builder",
+      description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
       systemPrompt: BUILDER_INSTRUCTIONS,
-      // The draft is a volume of the agent's (/bot), which it works on with the runtime's file tools.
+      // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
+      // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked.
+      builtins: ["ask_user"],
+      humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
       ...(this.config.model ? { model: this.config.model } : {}),
       mcpServers: [{ name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct" }],
-    });
+    };
+    const definition = await this.agents.runtime.upsertDefinition(definitionKey(this.config.publicUrl), body);
     // Changed by this call (an unchanged upsert returns it as it was), or by another node starting with the same change
     // moments ago: applying twice is harmless. `revision` makes it apply only that revision, not a newer one.
     // And only a definition whose tools are this app's, at its public URL or an alias: never point live agents elsewhere.
@@ -145,56 +237,75 @@ export class Builder {
     return { id: definition.id, revision: definition.revision };
   }
 
-  // The same here and in the chat handler, so neither reconfigures the agent the other made.
-  private setup(bot: string, owner: string) {
-    return this.definitionId().then(definition => ({ definition, subject: owner, context: { bot }, name: `builder for ${bot}` }));
+  // The same here and in the chat handler (which adds the user as its subject), so neither reconfigures the agent the
+  // other made.
+  private async setup() {
+    return { definition: await this.definitionId(), context: { builder: "user" }, name: "camel-builder" };
   }
 
   /**
-   * Make (or bring up to date) a bot's builder agent, with the bot's draft volume mounted at /bot. The runtime's own
-   * call, not `agents.upsert`, which would also connect to the agent's events: this process serves no tools over that
-   * connection, and holds none. What it was set up with is recorded on the bot, and while that is unchanged (the
-   * definition's revision, the owner, the draft volume) camelRun is not asked again.
+   * Make (or bring up to date) a user's camel-builder, with their open bot's draft at /bot. The runtime's own call, not
+   * `agents.upsert`, which would also connect to the agent's events: this process serves no tools over that connection,
+   * and holds none. An upsert without mounts keeps the agent's. What it was set up with is recorded (builder_agents),
+   * and while that is unchanged (the definition's revision, the owner) camelRun is not asked again.
    */
-  async ensureAgent(bot: string, owner: string): Promise<string> {
+  async ensureAgent(owner: string): Promise<string> {
     const [definition, { rows }] = await Promise.all([
       this.defined(),
-      this.config.db.query("select draft_volume, builder_agent, builder_setup from app_bots where bot = $1", [bot]),
+      this.config.db.query("select agent, setup, open_bot from builder_agents where owner = $1", [owner]),
     ]);
-    const setupOf = (volume: string) => JSON.stringify([definition.id, definition.revision, owner, volume]);
+    const setup = JSON.stringify([definition.id, definition.revision, owner]);
     const known = rows[0];
-    if (known?.builder_agent && known.draft_volume && known.builder_setup === setupOf(known.draft_volume)) return known.builder_agent;
-    const [{ session }, volume] = await Promise.all([this.agents.runtime.upsertAgent(agentKey(bot), await this.setup(bot, owner)), this.drafts.volume(bot)]);
-    await mountDraft(this.agents.runtime, session.id, volume);
-    await this.config.db.query("update app_bots set builder_agent = $2, builder_setup = $3 where bot = $1", [bot, session.id, setupOf(volume.id)]);
+    if (known?.setup === setup) return known.agent;
+    const { session } = await this.agents.runtime.upsertAgent(userAgentKey(this.config.publicUrl, owner), { ...await this.setup(), subject: owner });
+    if (known?.open_bot) await mountDraft(this.agents.runtime, session.id, await this.drafts.volume(known.open_bot));
+    await this.config.db.query(`
+      insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
+      on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now()`, [owner, session.id, setup]);
     return session.id;
   }
 
-  /** A deleted bot's builder agent and draft volume go: both are tried, and the first failure is thrown after. */
-  async remove(bot: string) {
-    const results = await Promise.allSettled([this.deleteAgent(bot), this.drafts.remove(bot)]);
-    const failed = results.find(result => result.status === "rejected");
-    if (failed) throw failed.reason;
+  /**
+   * GET /api/builder: the user's chat route, their agent's id (null until the chat is first opened: this does not make
+   * it) and the bot open in it.
+   */
+  async state(owner: string) {
+    const { rows } = await this.config.db.query("select agent, open_bot from builder_agents where owner = $1", [owner]);
+    return { endpoint: CHAT_PATH, agentId: (rows[0]?.agent as string | undefined) ?? null, openBot: (rows[0]?.open_bot as string | null | undefined) ?? null };
   }
 
+  /**
+   * POST /api/builder/session: a browser token to read the user's agent, and the route to send through. (The web app
+   * opens its chat on the route directly, which mints its own tokens.)
+   */
+  async session(owner: string, endpoint = CHAT_PATH) {
+    const agentId = await this.ensureAgent(owner);
+    const { token, expiresAt } = await this.agents.runtime.browserToken(agentId, { ttlSeconds: 900, redact: ["usage.cost"] });
+    return { agentId, token, expiresAt, endpoint };
+  }
+
+  /**
+   * A bot is being deleted: its draft leaves any agent it is open in, then its draft volume goes, and its per-bot
+   * builder agent if it still has one. Each is tried; the first failure is thrown after.
+   */
+  async remove(bot: string) {
+    const failures: unknown[] = [];
+    const { rows } = await this.config.db.query("update builder_agents set open_bot = null, updated_at = now() where open_bot = $1 returning agent", [bot]);
+    for (const { agent } of rows) await unmountDraft(this.agents.runtime, agent).catch(error => failures.push(error));
+    const results = await Promise.allSettled([this.deleteAgent(bot), this.drafts.remove(bot)]);
+    failures.push(...results.flatMap(result => result.status === "rejected" ? [result.reason] : []));
+    if (failures.length) throw failures[0];
+  }
+
+  /** A bot's per-bot builder agent, from before one agent per user, if it still has one. */
   async deleteAgent(bot: string) {
-    const session = await this.agents.runtime.agentCredentials(agentKey(bot)).catch(() => null);
+    const session = await this.agents.runtime.agentCredentials(legacyAgentKey(bot)).catch(() => null);
     if (!session) return;
     const response = await (this.config.camelRun.fetch ?? fetch)(new URL(`/v1/agents/${encodeURIComponent(session.id)}`, this.config.camelRun.url), {
       // An operator's call: the agent's own token cannot delete it.
       method: "DELETE", headers: { authorization: `Bearer ${this.config.camelRun.apiKey}` },
     });
     if (!response.ok && response.status !== 404) throw new Error(`camelRun refused to delete the builder agent (${response.status})`);
-  }
-
-  /**
-   * POST /api/bots/:id/builder/session: a browser token to read the agent, and the route to send through. (The web app
-   * opens its chat on the route directly, which mints its own tokens.)
-   */
-  async session(bot: string, owner: string) {
-    const agentId = await this.ensureAgent(bot, owner);
-    const { token, expiresAt } = await this.agents.runtime.browserToken(agentId, { ttlSeconds: 900, redact: ["usage.cost"] });
-    return { agentId, token, expiresAt, endpoint: `/api/bots/${bot}/builder` };
   }
 
   /** The tools, as a fetch handler for /builder/mcp, checking each call's identity token. */
@@ -209,37 +320,95 @@ export class Builder {
     })().catch(error => { this.tools = undefined; throw error; });
   }
 
-  /** The bot a call is for: its context's, when the agent's subject still owns it. */
-  private async botOf(identity: { subject: string; context: Record<string, unknown> } | undefined): Promise<string> {
-    const bot = identity?.context?.bot;
-    if (typeof bot !== "string" || !identity) throw new Error("This agent is not a camel-bots builder");
-    try { await this.config.bots.owned(identity.subject, bot); } catch { throw new Error("This bot no longer belongs to the agent's owner"); }
-    return bot;
+  /**
+   * Who a call is for: a user's camel-builder (context `{ builder: "user" }`, which no per-bot agent has), and the one
+   * recorded for its subject. Its user, and the bot open in it.
+   */
+  private async caller(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string; open: string | null }> {
+    if (identity?.context?.builder !== "user") throw new Error("This agent is not a camel-builder chat, so these tools don't answer it");
+    const { rows } = await this.config.db.query("select agent, open_bot from builder_agents where owner = $1", [identity.subject]);
+    if (!rows[0] || rows[0].agent !== identity.agent) throw new Error("This agent is not its person's camel-builder, so these tools don't answer it");
+    return { owner: identity.subject, agent: identity.agent, open: rows[0].open_bot };
+  }
+
+  /**
+   * The owner's bot `ref` names: its id, or its name (with or without @). Read on every call, never kept. A bot that
+   * does not exist and another person's are the same error.
+   */
+  private async botFor(owner: string, ref: string): Promise<{ id: string; name: string }> {
+    const wanted = ref.trim().replace(/^@/, "").slice(0, 100);
+    const { rows } = await this.config.db.query(`
+      select b.bot, d.name from app_bots b join discord_bots d using (bot)
+      where b.owner = $1 and (b.bot = $2 or d.name = lower($2)) order by b.bot`, [owner, wanted]);
+    if (!rows.length) throw new Error(`No bot "${wanted}" among this person's bots (list_bots lists them)`);
+    if (rows.length > 1) throw new Error(`"${wanted}" names ${rows.length} bots (${rows.map(row => row.bot).join(", ")}): pass the id`);
+    return { id: rows[0].bot, name: rows[0].name };
+  }
+
+  /** The owner's bot `ref` names, which must be the one open at /bot: check, save and preview read its draft. */
+  private async openBot(identity: RuntimeIdentity | undefined, ref: string) {
+    const { owner, open } = await this.caller(identity);
+    const bot = await this.botFor(owner, ref);
+    if (open === bot.id) return { owner, bot };
+    if (!open) throw new Error(`No bot is open at /bot: open_bot "${bot.name}" first`);
+    const name = (await this.config.db.query("select name from discord_bots where bot = $1", [open])).rows[0]?.name ?? open;
+    throw new Error(`/bot holds ${name}'s draft, not ${bot.name}'s: open_bot "${bot.name}" first`);
+  }
+
+  /** The owner's bot `ref` names, open or not (for what reads no draft). */
+  private async ownedBot(identity: RuntimeIdentity | undefined, ref: string) {
+    const { owner } = await this.caller(identity);
+    return this.botFor(owner, ref);
   }
 
   toolset() {
     const { bots, db } = this.config;
-    const identityOf = (context: { identity?: { subject: string; context: Record<string, unknown> } }) => this.botOf(context.identity);
+    const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
     return {
-      check: tool({
-        description: "Bundle and typecheck the draft (/bot): its manifest and handlers, or the problems (file, line, message) that stop it from building, loading or typechecking",
+      list_bots: tool({
+        description: "Every bot of the person's: its id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, and whether it is the one open at /bot",
         input: schema.Object({}),
         execute: async (_args, context) => {
-          const bot = await identityOf(context);
-          return bots.check(bot, await this.drafts.read(bot));
+          const { owner, open } = await this.caller(context.identity);
+          return (await bots.list(owner)).map(entry => ({
+            id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
+            app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status }, channels: entry.bindings, open: entry.id === open,
+          }));
+        },
+      }),
+      open_bot: tool({
+        description: "Open a bot to work on it: its draft is mounted at /bot, in place of the bot open before (whose draft stays as it is). Returns its files, its NOTES.md (the start of it), its status and its own Discord app. check, save and preview work on the open bot only.",
+        input: schema.Object({ bot }),
+        executionMode: "sequential",
+        execute: async (args, context) => {
+          const { owner, agent } = await this.caller(context.identity);
+          const found = await this.botFor(owner, args.bot);
+          await mountDraft(this.agents.runtime, agent, await this.drafts.volume(found.id));
+          await db.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, found.id]);
+          const [{ files, notes }, [listed]] = await Promise.all([this.drafts.glance(found.id, NOTES_LENGTH), bots.list(owner, found.id)]);
+          return { bot: found, files, notes, status: listed.status, app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status } };
+        },
+      }),
+      check: tool({
+        description: "Bundle and typecheck the open bot's draft (/bot): its manifest and handlers, or the problems (file, line, message) that stop it from building, loading or typechecking",
+        input: schema.Object({ bot }),
+        execute: async (args, context) => {
+          const { bot: found } = await this.openBot(context.identity, args.bot);
+          return { bot: found, ...capped(await bots.check(found.id, await this.drafts.read(found.id))) };
         },
       }),
       save: tool({
-        description: "Save the draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the problems are returned.",
-        input: schema.Object({}),
-        execute: async (_args, context) => {
-          const bot = await identityOf(context);
-          return bots.save(bot, await this.drafts.read(bot));
+        description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the problems are returned.",
+        input: schema.Object({ bot }),
+        execute: async (args, context) => {
+          const { bot: found } = await this.openBot(context.identity, args.bot);
+          return { bot: found, ...capped(await bots.save(found.id, await this.drafts.read(found.id))) };
         },
       }),
       preview: tool({
-        description: "Run one event against the draft (/bot), with a scratch database that persists between previews. Returns the outcome (errors, logs) and the Discord actions the bot took (recorded, not sent).",
+        description: "Run one event against the open bot's draft (/bot), with a scratch database that persists between previews. Returns the outcome (errors, logs) and the Discord actions the bot took (recorded, not sent).",
         input: schema.Object({
+          bot,
           kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction")]),
           content: schema.Optional(schema.String({ description: "message: its text" })),
           command: schema.Optional(schema.String({ description: "command: the command's name" })),
@@ -248,39 +417,52 @@ export class Builder {
           values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values" })),
         }),
         timeoutMs: 120_000,
-        execute: async (args, context) => {
-          const bot = await identityOf(context);
-          const { rows } = await db.query("select u.id, u.name from app_bots b join users u on u.id = b.owner where b.bot = $1", [bot]);
-          return bots.preview({ id: rows[0].id, name: rows[0].name }, bot, args, await this.drafts.read(bot));
+        execute: async ({ bot: ref, ...event }, context) => {
+          const { owner, bot: found } = await this.openBot(context.identity, ref);
+          const { rows } = await db.query("select id, name from users where id = $1", [owner]);
+          return { bot: found, ...await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, event, await this.drafts.read(found.id)) };
         },
       }),
       logs: tool({
-        description: "The live bot's recent events (outcomes, errors) and logs, newest first",
-        input: schema.Object({}),
-        execute: async (_args, context) => {
-          const bot = await identityOf(context);
-          return { events: (await bots.events(bot)).items.slice(0, 20), logs: (await bots.logs(bot, undefined, 50)).items };
+        description: "A bot's recent live events (outcomes, errors) and logs, newest first",
+        input: schema.Object({ bot }),
+        execute: async (args, context) => {
+          const found = await this.ownedBot(context.identity, args.bot);
+          const [events, logs] = await Promise.all([bots.events(found.id), bots.logs(found.id, undefined, 50)]);
+          return {
+            bot: found,
+            events: events.items.slice(0, 20).map(event => ({ ...event, error: clip(event.error, LOG_LENGTH) })),
+            logs: logs.items.map(line => ({ ...line, message: clip(line.message, LOG_LENGTH) })),
+          };
         },
       }),
       versions: tool({
-        description: "The bot's released versions, newest first: when, by whom, its commands and schedules, whether it is the one running, and its files (empty when its source was not recorded). Read one with read_version_file.",
-        input: schema.Object({}),
-        execute: async (_args, context) => {
-          const bot = await identityOf(context);
-          const { rows } = await db.query("select version, array_agg(path order by path collate \"C\") as files from bot_version_files where bot = $1 group by version", [bot]);
+        description: `A bot's released versions, newest first (the latest ${MAX_VERSIONS}): when, by whom, its commands and schedules, whether it is the one running, and its files (empty when its source was not recorded). Read one with read_version_file.`,
+        input: schema.Object({ bot }),
+        execute: async (args, context) => {
+          const found = await this.ownedBot(context.identity, args.bot);
+          const [{ rows }, versions] = await Promise.all([
+            db.query("select version, array_agg(path order by path collate \"C\") as files from bot_version_files where bot = $1 group by version", [found.id]),
+            bots.listVersions(found.id),
+          ]);
           const files = new Map(rows.map(row => [row.version as number, row.files as string[]]));
-          return (await bots.listVersions(bot)).map(version => ({ ...version, files: files.get(version.version) ?? [] }));
+          return {
+            bot: found,
+            versions: versions.slice(0, MAX_VERSIONS).map(version => ({ ...version, files: files.get(version.version) ?? [] })),
+            ...(versions.length > MAX_VERSIONS ? { olderVersions: versions.length - MAX_VERSIONS } : {}),
+          };
         },
       }),
       read_version_file: tool({
-        description: "One file of a released version, as it was released (read only). To bring old code back, write it into /bot and save.",
+        description: "One file of a bot's released version, as it was released (read only). To bring old code back, open the bot, write it into /bot and save.",
         input: schema.Object({
+          bot,
           version: schema.Integer({ description: "The version's number", minimum: 1 }),
           path: schema.String({ description: "The file's path in the bot, like bot.ts or lib/dice.ts" }),
         }),
         execute: async (args, context) => {
-          const bot = await identityOf(context);
-          return bots.readVersionFile(bot, args.version, args.path.replace(/^\/bot\//, "").replace(/^\//, ""));
+          const found = await this.ownedBot(context.identity, args.bot);
+          return { bot: found, ...await bots.readVersionFile(found.id, args.version, args.path.replace(/^\/bot\//, "").replace(/^\//, "")) };
         },
       }),
     };

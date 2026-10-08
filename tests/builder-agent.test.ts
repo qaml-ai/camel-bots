@@ -1,0 +1,271 @@
+// camel-builder, one agent per user (src/api/builder.ts), on a real node: Postgres, with Discord faked at its HTTP
+// boundary and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts). Nothing here runs bot code,
+// so it needs no v8-exec: check, save and preview are refused before they would (tests/api.test.ts runs them).
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import { CHAT_PATH, MAX_MESSAGE, definitionKey, legacyAgentKey, userAgentKey } from "../src/api/builder.ts";
+import { V8Exec } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { LocalTokenVault } from "../src/discord/index.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const APP = "500000000000000001";
+const USERS = {
+  ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null },
+  bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
+};
+const publicUrl = "https://bots.example";
+
+const discord = await new FakeRest().start();
+const camelRun = await fakeCamelRun();
+const v8 = new V8Exec({ prespawn: 0 });
+discord.handler = async req => {
+  if (req.method === "POST" && req.path === "/oauth2/token") {
+    const user = new URLSearchParams(req.body).get("code")!.split(":")[0];
+    return { body: { access_token: `token-${user}`, refresh_token: `refresh-${user}`, expires_in: 3600 } };
+  }
+  const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
+  if (req.path === "/users/@me" && user) return { body: USERS[user] };
+  if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+  return undefined;
+};
+const { pool } = await testDatabase();
+const db = pool();
+const node: BotsNode = await createNode({
+  node: "builder-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
+  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+  web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+  apps: { vault: new LocalTokenVault(randomBytes(32)) },
+});
+after(async () => {
+  await node.crash().catch(() => {});
+  v8.close();
+  await Promise.all([discord.stop(), camelRun.close()]);
+});
+
+const signIn = async (user: keyof typeof USERS) => {
+  const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
+  const callback = await fetch(`${node.url}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
+  return callback.headers.get("set-cookie")!.split(";")[0];
+};
+const ana = await signIn("ana");
+const bo = await signIn("bo");
+const call = async (cookie: string | null, method: string, path: string, json?: unknown) => {
+  const response = await fetch(`${node.url}${path}`, {
+    method, redirect: "manual",
+    headers: { ...(cookie ? { cookie } : {}), ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
+  });
+  return { status: response.status, body: (response.headers.get("content-type") ?? "").includes("json") ? await response.json() : await response.text() };
+};
+const create = async (cookie: string, name: string) => {
+  const created = await call(cookie, "POST", "/api/bots", { name, description: `The ${name}` });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  return created.body as { id: string; name: string };
+};
+const send = (cookie: string, path: string, text: string, data?: unknown) =>
+  call(cookie, "POST", path, { action: "send", text, clientId: `client-${randomBytes(6).toString("hex")}`, ...(data !== undefined ? { data } : {}) });
+
+// The tools, as camelRun calls them: an identity token naming the agent, its subject and its context.
+const tools = `${publicUrl}/builder/mcp`;
+const mcp = (request: Request) => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
+type Identity = { subject: string; context: Record<string, unknown>; agent: string };
+const toolOf = (identity: () => Identity) => async (name: string, args: Record<string, unknown>, as: Identity = identity()) => {
+  const result = await camelRun.runtime.callTool(mcp, tools, name, args, as);
+  const text = (result.content[0] as { text: string }).text;
+  return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
+};
+const mountsOf = (agentId: string) => camelRun.agent(agentId)!.mounts.map(mount => [mount.path, mount.volumeId]);
+const draftVolume = async (bot: string) => (await db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0].draft_volume as string | null;
+const builderRow = async (owner: string) => (await db.query("select agent, open_bot from builder_agents where owner = $1", [owner])).rows[0];
+
+let counter: { id: string; name: string };
+let dice: { id: string; name: string };
+let boBot: { id: string; name: string };
+let agentId = "";
+const asAna = (): Identity => ({ subject: USERS.ana.id, context: { builder: "user" }, agent: agentId });
+const tool = toolOf(asAna);
+
+test("one camel-builder per user, made when the chat first opens (not with a bot), from the camel-builder definition", async () => {
+  counter = await create(ana, "counter-bot");
+  dice = await create(ana, "dice-bot");
+  boBot = await create(bo, "bo-bot");
+  assert.equal(camelRun.agents.size, 0, "a new bot makes no agent");
+  assert.deepEqual((await call(ana, "GET", "/api/builder")).body, { endpoint: CHAT_PATH, agentId: null, openBot: null });
+  assert.equal((await call(null, "GET", "/api/builder")).status, 401);
+  assert.equal((await call(null, "POST", "/api/builder/session")).status, 401);
+
+  const session = (await call(ana, "POST", "/api/builder/session")).body;
+  const agent = camelRun.agents.get(userAgentKey(publicUrl, USERS.ana.id))!;
+  agentId = agent.id;
+  assert.deepEqual(session, { agentId, token: `browser-${agentId}`, expiresAt: session.expiresAt, endpoint: CHAT_PATH });
+  const definition = camelRun.definitions.get(definitionKey(publicUrl))!;
+  assert.deepEqual([agent.body.definition, agent.body.subject, agent.body.context, agent.body.name, agent.body.mounts], [definition.id, USERS.ana.id, { builder: "user" }, "camel-builder", undefined]);
+  // Its own workspace only, until it opens a bot.
+  assert.deepEqual(agent.mounts.map(mount => mount.path), ["/workspace"]);
+  const { systemPrompt, ...fields } = definition.fields;
+  assert.deepEqual(fields, {
+    name: "camel-builder", description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
+    fileTools: true, builtins: ["ask_user"], humanInput: { expiresInSeconds: 86_400 },
+    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct" }],
+  });
+  assert.match(systemPrompt, /^# You are camel-builder/);
+  assert.match(systemPrompt, /Every table needs a `PRIMARY KEY`/);
+  assert.ok(systemPrompt.length <= 32_000);
+  assert.deepEqual((await call(ana, "GET", "/api/builder")).body, { endpoint: CHAT_PATH, agentId, openBot: null });
+
+  // Opened again with nothing changed, camelRun is asked only for a token.
+  const before = camelRun.calls.length;
+  await call(ana, "POST", "/api/builder/session");
+  assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`), [`POST /v1/agents/${agentId}/browser-tokens`]);
+  // Each user has their own.
+  const boSession = (await call(bo, "POST", "/api/builder/session")).body;
+  assert.equal(boSession.agentId, camelRun.agents.get(userAgentKey(publicUrl, USERS.bo.id))!.id);
+  assert.notEqual(boSession.agentId, agentId);
+});
+
+test("the chat route, and each of the user's bots' old routes, reach the user's own agent; nobody else's", async () => {
+  assert.equal((await call(ana, "POST", CHAT_PATH, { action: "token" })).body.agentId, agentId);
+  for (const bot of [counter, dice]) assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/builder`, { action: "token" })).body.agentId, agentId);
+  assert.equal((await call(bo, "POST", `/api/bots/${counter.id}/builder`, { action: "token" })).status, 401);
+  assert.equal((await call(null, "POST", CHAT_PATH, { action: "token" })).status, 401);
+  assert.notEqual((await call(bo, "POST", CHAT_PATH, { action: "token" })).body.agentId, agentId);
+  // The old session route: the user's agent, through the bot's route.
+  const old = (await call(ana, "POST", `/api/bots/${dice.id}/builder/session`)).body;
+  assert.deepEqual([old.agentId, old.endpoint], [agentId, `/api/bots/${dice.id}/builder`]);
+  assert.equal((await call(bo, "POST", `/api/bots/${dice.id}/builder/session`)).status, 404);
+  assert.equal(camelRun.agents.size, 2);
+});
+
+test("messages: the person's own words, with the bot they view as metadata; the old route names its bot; at most 8,000 characters", async () => {
+  const prompts = camelRun.agent(agentId)!.prompts;
+  assert.equal((await send(ana, CHAT_PATH, "make it count by two", { viewing: counter.id })).status, 200);
+  assert.deepEqual(prompts.at(-1), { text: "make it count by two", requestId: prompts.at(-1)!.requestId, from: { id: USERS.ana.id, name: "Ana" }, metadata: { viewing: counter.id } });
+  // Another person's bot (or none) is not passed on.
+  await send(ana, CHAT_PATH, "hello", { viewing: boBot.id });
+  assert.deepEqual([prompts.at(-1)!.text, prompts.at(-1)!.metadata], ["hello", undefined]);
+  await send(ana, CHAT_PATH, "hello again");
+  assert.equal(prompts.at(-1)!.metadata, undefined);
+  // From a bot's old page: the message names the bot, unless it does already.
+  await send(ana, `/api/bots/${dice.id}/builder`, "roll two dice");
+  assert.deepEqual([prompts.at(-1)!.text, prompts.at(-1)!.metadata], ["@dice-bot roll two dice", { viewing: dice.id }]);
+  await send(ana, `/api/bots/${dice.id}/builder`, "make @Dice-Bot louder");
+  assert.equal(prompts.at(-1)!.text, "make @Dice-Bot louder");
+  await send(ana, `/api/bots/${dice.id}/builder`, "and @dice-botty too");
+  assert.equal(prompts.at(-1)!.text, "@dice-bot and @dice-botty too");
+
+  const sent = prompts.length;
+  const long = await send(ana, CHAT_PATH, "x".repeat(MAX_MESSAGE + 1));
+  assert.deepEqual([long.status, long.body.error.code], [413, "message_too_long"]);
+  assert.equal(prompts.length, sent);
+  assert.equal((await send(ana, CHAT_PATH, "x".repeat(MAX_MESSAGE))).status, 200);
+});
+
+test("tools: every bot of the person's through one agent, by name or id; check, save and preview only on the open bot", async () => {
+  const listed = (await tool("list_bots", {})).value;
+  assert.deepEqual(listed.map((bot: { id: string; name: string; open: boolean; status: string; app: unknown; channels: unknown[] }) => [bot.id, bot.name, bot.open, bot.status, bot.app, bot.channels]),
+    [[dice.id, "dice-bot", false, "draft", null, []], [counter.id, "counter-bot", false, "draft", null, []]].sort((a, b) => listed.findIndex((bot: { id: string }) => bot.id === a[0]) - listed.findIndex((bot: { id: string }) => bot.id === b[0])));
+  assert.equal(listed.length, 2);
+
+  // Nothing is open yet.
+  assert.match((await tool("check", { bot: "counter-bot" })).value, /No bot is open at \/bot: open_bot "counter-bot" first/);
+
+  // Open one: its draft (made now, from its saved code) at /bot, the workspace kept.
+  const opened = (await tool("open_bot", { bot: "@counter-bot" })).value;
+  assert.deepEqual(opened, { bot: { id: counter.id, name: "counter-bot" }, files: ["bot.ts"], notes: null, status: "draft", app: null });
+  const counterVolume = (await draftVolume(counter.id))!;
+  const workspace = camelRun.agent(agentId)!.mounts.find(mount => mount.path === "/workspace")!.volumeId;
+  assert.deepEqual(mountsOf(agentId), [["/bot", counterVolume], ["/workspace", workspace]]);
+  assert.equal((await builderRow(USERS.ana.id)).open_bot, counter.id);
+  assert.equal((await call(ana, "GET", "/api/builder")).body.openBot, counter.id);
+
+  // Its notes come back with it, cut at 2 KB.
+  camelRun.volumes.get(counterVolume)!.files.set("/NOTES.md", { content: Buffer.from(`Counts.\n${"n".repeat(3000)}`), version: ++camelRun.volumes.get(counterVolume)!.seq });
+  const notes = (await tool("open_bot", { bot: counter.id })).value.notes as string;
+  assert.ok(notes.startsWith("Counts.\n") && notes.length < 2_200 && notes.endsWith("read /bot/NOTES.md for the rest)"), notes.slice(-80));
+
+  // Another bot's draft is not the open one: check, save and preview refuse it, naming what is open.
+  for (const [name, args] of [["check", {}], ["save", {}], ["preview", { kind: "message", content: "hi" }]] as const) {
+    const refused = await tool(name, { bot: "dice-bot", ...args });
+    assert.equal(refused.error, true, name);
+    assert.match(refused.value, /\/bot holds counter-bot's draft, not dice-bot's: open_bot "dice-bot" first/, name);
+  }
+
+  // Switching: the other bot's draft in its place; the first one's stays as it was.
+  assert.deepEqual((await tool("open_bot", { bot: dice.id })).value.bot, { id: dice.id, name: "dice-bot" });
+  const diceVolume = (await draftVolume(dice.id))!;
+  assert.notEqual(diceVolume, counterVolume);
+  assert.deepEqual(mountsOf(agentId), [["/bot", diceVolume], ["/workspace", workspace]]);
+  assert.deepEqual([...camelRun.volumes.get(counterVolume)!.files.keys()].sort(), ["/NOTES.md", "/bot.ts"]);
+  assert.deepEqual((await tool("list_bots", {})).value.filter((bot: { open: boolean }) => bot.open).map((bot: { id: string }) => bot.id), [dice.id]);
+  assert.match((await tool("check", { bot: "counter-bot" })).value, /\/bot holds dice-bot's draft/);
+
+  // What reads no draft works on any of them, open or not, and every result says which bot.
+  assert.deepEqual((await tool("versions", { bot: "counter-bot" })).value, { bot: { id: counter.id, name: "counter-bot" }, versions: [] });
+  assert.deepEqual((await tool("logs", { bot: "@dice-bot" })).value, { bot: { id: dice.id, name: "dice-bot" }, events: [], logs: [] });
+  assert.match((await tool("read_version_file", { bot: counter.id, version: 1, path: "bot.ts" })).value, /No version 1/);
+
+  // Two bots by one name (no unique names per owner yet): the id decides.
+  await db.query("update discord_bots set name = 'counter-bot' where bot = $1", [dice.id]);
+  assert.match((await tool("versions", { bot: "counter-bot" })).value, new RegExp(`"counter-bot" names 2 bots \\(.*${counter.id}.*\\): pass the id`));
+  assert.equal((await tool("versions", { bot: counter.id })).value.bot.id, counter.id);
+  await db.query("update discord_bots set name = 'dice-bot' where bot = $1", [dice.id]);
+});
+
+test("tools refuse per-bot agents, another agent than the user's, and bots the user doesn't own (as if there were none)", async () => {
+  const unknown = (await tool("versions", { bot: "nope" })).value;
+  assert.equal(unknown, `Error: No bot "nope" among this person's bots (list_bots lists them)`);
+  for (const ref of [boBot.id, boBot.name, `@${boBot.name}`]) {
+    assert.equal((await tool("versions", { bot: ref })).value, `Error: No bot "${ref.replace(/^@/, "")}" among this person's bots (list_bots lists them)`);
+    assert.match((await tool("open_bot", { bot: ref })).value, /among this person's bots/);
+  }
+  // The per-bot agents' context, even with this agent's id: refused, as is any agent not this user's own.
+  const legacy = { subject: USERS.ana.id, context: { bot: counter.id }, agent: `client_${"1".repeat(40)}` };
+  assert.match((await tool("list_bots", {}, legacy)).value, /not a camel-builder chat/);
+  assert.match((await tool("versions", { bot: counter.id }, { ...legacy, agent: agentId })).value, /not a camel-builder chat/);
+  assert.match((await tool("list_bots", {}, { ...asAna(), agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
+  // Ana's agent, claiming to act for bo (the subject is camelRun's to set, but still): not bo's agent.
+  assert.match((await tool("list_bots", {}, { ...asAna(), subject: USERS.bo.id })).value, /not its person's camel-builder/);
+  // bo's own agent: his bots only.
+  const boAgent = camelRun.agents.get(userAgentKey(publicUrl, USERS.bo.id))!.id;
+  const asBo = { subject: USERS.bo.id, context: { builder: "user" }, agent: boAgent };
+  assert.deepEqual((await tool("list_bots", {}, asBo)).value.map((bot: { id: string }) => bot.id), [boBot.id]);
+  assert.match((await tool("open_bot", { bot: counter.id }, asBo)).value, new RegExp(`No bot "${counter.id}" among this person's bots`));
+  assert.deepEqual(mountsOf(boAgent).map(([path]) => path), ["/workspace"]);
+});
+
+test("a deleted bot's draft leaves the agent it is open in; a setup that changed mounts the open bot again", async () => {
+  const diceVolume = (await draftVolume(dice.id))!;
+  const counterVolume = (await draftVolume(counter.id))!;
+  assert.equal((await call(ana, "DELETE", `/api/bots/${dice.id}`)).status, 204);
+  assert.deepEqual(mountsOf(agentId).map(([path]) => path), ["/workspace"]);
+  assert.equal((await builderRow(USERS.ana.id)).open_bot, null);
+  assert.equal(camelRun.volumes.has(diceVolume), false);
+  assert.equal(camelRun.volumes.has(counterVolume), true);
+  assert.equal((await call(ana, "GET", "/api/builder")).body.openBot, null);
+  assert.match((await tool("check", { bot: "counter-bot" })).value, /No bot is open at \/bot/);
+  assert.match((await tool("versions", { bot: dice.id })).value, /No bot/);
+
+  // Deleting a bot that is not open leaves the agent alone.
+  await tool("open_bot", { bot: "counter-bot" });
+  const other = await create(ana, "other-bot");
+  assert.equal((await call(ana, "DELETE", `/api/bots/${other.id}`)).status, 204);
+  assert.deepEqual(mountsOf(agentId).map(([path]) => path), ["/bot", "/workspace"]);
+
+  // A new revision of the definition (here, the record of it changed): the agent is upserted again, and the open bot's
+  // draft mounted if it is not.
+  await db.query("update builder_agents set setup = 'old' where owner = $1", [USERS.ana.id]);
+  camelRun.agent(agentId)!.mounts = camelRun.agent(agentId)!.mounts.filter(mount => mount.path !== "/bot");
+  const before = camelRun.calls.length;
+  assert.equal((await call(ana, "POST", "/api/builder/session")).body.agentId, agentId);
+  assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`),
+    ["POST /v1/agents", `GET /v1/agents/${agentId}/mounts`, `PUT /v1/agents/${agentId}/mounts`, `POST /v1/agents/${agentId}/browser-tokens`]);
+  assert.deepEqual(mountsOf(agentId)[0], ["/bot", counterVolume]);
+  // Nothing about the per-bot agents' keys was asked for but their deletion with each bot.
+  assert.ok(!camelRun.calls.some(entry => entry.method === "POST" && entry.path === "/v1/agents" && String(entry.headers["idempotency-key"]).startsWith(legacyAgentKey(""))));
+});

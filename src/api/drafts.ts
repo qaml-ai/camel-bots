@@ -3,18 +3,38 @@ import { transaction, type Db } from "../db.ts";
 import { BUNDLE_LIMITS } from "../runtime/index.ts";
 import { filePath } from "./bots.ts";
 
-/** Where a builder agent sees its bot's draft. */
+/** Where a builder agent sees the draft of the bot it works on (its open bot). */
 export const DRAFT_MOUNT = "/bot";
 /**
- * Mount the draft volume in a builder agent at /bot, unless it is: first, so relative paths are the draft's; the
- * agent's other mounts (its own workspace, for the runtime's uploads and scratch) stay. Set apart from the agent's
- * upsert, which refuses mounts that differ from an existing agent's and keeps the workspace only when given none.
+ * Mount a draft volume in a builder agent at /bot, in place of the one there, unless it is: first, so relative paths
+ * are the draft's; the agent's other mounts (its own workspace, for the runtime's uploads and scratch) stay. Set apart
+ * from the agent's upsert, which refuses mounts that differ from an existing agent's and keeps them when given none.
  */
 export async function mountDraft(runtime: AgentRuntime, agentId: string, volume: { id: string }): Promise<boolean> {
   const mounts = await runtime.mounts(agentId);
   if (mounts.some(mount => mount.path === DRAFT_MOUNT && mount.volumeId === volume.id && mount.mode === "rw")) return false;
   await runtime.setMounts(agentId, [{ volumeId: volume.id, path: DRAFT_MOUNT, mode: "rw" }, ...mounts.filter(mount => mount.path !== DRAFT_MOUNT)]);
   return true;
+}
+
+/** Take the draft at /bot out of a builder agent, when one is there; its other mounts stay. */
+export async function unmountDraft(runtime: AgentRuntime, agentId: string): Promise<boolean> {
+  const mounts = await runtime.mounts(agentId);
+  if (!mounts.some(mount => mount.path === DRAFT_MOUNT)) return false;
+  await runtime.setMounts(agentId, mounts.filter(mount => mount.path !== DRAFT_MOUNT));
+  return true;
+}
+
+/** Every file of a volume (its path with a leading /, and its size), page by page. */
+async function listAll(volume: VolumeHandle): Promise<Array<{ path: string; size: number }>> {
+  const listed: Array<{ path: string; size: number }> = [];
+  let after: string | undefined;
+  do {
+    const page = await volume.list(after ? { after } : {});
+    listed.push(...page.files);
+    after = page.next;
+  } while (after);
+  return listed;
 }
 
 /** How many times a read starts over because the agent changed the draft while it was being read. */
@@ -32,8 +52,9 @@ export interface Draft {
 }
 
 /**
- * Each bot's draft: a camelRun volume of its own, which its builder agent works in with camelRun's file tools (mounted
- * at /bot), and camel-bots reads with its API key when the agent checks, previews or saves. The saved code is
+ * Each bot's draft: a camelRun volume of its own, which its owner's builder agent works in with camelRun's file tools
+ * while the bot is open (mounted at /bot), and camel-bots reads with its API key when the agent checks, previews or
+ * saves. The saved code is
  * camel-bots' own (bot_files): the web app and releases never read the volume.
  */
 export class Drafts {
@@ -69,13 +90,7 @@ export class Drafts {
     const volume = await this.volume(bot);
     for (let attempt = 1; ; attempt++) {
       const seq = (await volume.info()).seq ?? 0;
-      const listed: Array<{ path: string; size: number }> = [];
-      let after: string | undefined;
-      do {
-        const page = await volume.list(after ? { after } : {});
-        listed.push(...page.files);
-        after = page.next;
-      } while (after);
+      const listed = await listAll(volume);
       const problems: Draft["problems"] = [];
       const ignored: string[] = [];
       const wanted: string[] = [];
@@ -106,18 +121,23 @@ export class Drafts {
     const known = (await this.db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0]?.draft_volume;
     if (!known) return;
     const volume = this.runtime.volume(known);
-    const listed: string[] = [];
-    let after: string | undefined;
-    do {
-      const page = await volume.list(after ? { after } : {});
-      listed.push(...page.files.map(file => file.path.replace(/^\//, "")));
-      after = page.next;
-    } while (after);
+    const listed = (await listAll(volume)).map(file => file.path.replace(/^\//, ""));
     await Promise.all([
       ...Object.entries(files).map(([path, content]) => volume.write(path, content, { contentType: "text/plain" })),
       ...listed.filter(path => !Object.hasOwn(files, path)).map(path => volume.remove(path).catch((error: { status?: number }) => { if (error.status !== 404) throw error; })),
     ]);
     await this.db.query("update app_bots set saved_seq = $2 where bot = $1", [bot, (await volume.info()).seq ?? 0]);
+  }
+
+  /**
+   * What a builder sees as it opens the bot: the draft's files (their paths in the bot, as under /bot), and its
+   * NOTES.md cut to `notesLength` characters. The volume is made first when the bot has none yet.
+   */
+  async glance(bot: string, notesLength: number): Promise<{ files: string[]; notes: string | null }> {
+    const volume = await this.volume(bot);
+    const files = (await listAll(volume)).map(file => file.path.replace(/^\//, ""));
+    const notes = files.includes("NOTES.md") ? await volume.readText("NOTES.md") : null;
+    return { files, notes: notes !== null && notes.length > notesLength ? `${notes.slice(0, notesLength)}\n… (cut here: read /bot/NOTES.md for the rest)` : notes };
   }
 
   /** Delete the bot's volume, when it has one. */
