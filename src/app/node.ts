@@ -190,7 +190,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
     });
-    api = createApi({ auth, bots, builder, directory, publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
+    api = createApi({ auth, bots, builder, directory, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
   }
 
   const handler = async (request: Request): Promise<Response> => {

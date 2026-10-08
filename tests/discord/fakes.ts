@@ -224,8 +224,8 @@ export interface FakeApp {
 /**
  * Bring-your-own Discord applications on a FakeRest: each answers, with its own bot token, GET/PATCH /users/@me and
  * /applications/@me, its global commands, and /users/@me/guilds. Setting the interactions endpoint PINGs it signed,
- * as Discord does, when `pingEndpoint` is on, and fails unless it answers PONG. Other requests return undefined (the
- * FakeRest's own handling).
+ * as Discord does, when `pingEndpoint` is on, and fails unless it answers PONG. Other requests, its own included, return
+ * undefined (the FakeRest's own handling).
  */
 export class FakeApps {
   readonly apps = new Map<string, FakeApp>();
@@ -291,6 +291,6 @@ export class FakeApps {
         return { body: app.commands };
       }
     }
-    return { status: 404, body: { message: "Unknown", code: 0 } };
+    return undefined;
   }
 }

@@ -17,6 +17,7 @@ import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, RateLimitedError } from "./rest.ts";
+import { BOT_PERMISSIONS } from "./install.ts";
 import type { TokenVault } from "./vault.ts";
 
 /** Application flags (https://discord.com/developers/docs/resources/application#application-object-application-flags). */
@@ -29,6 +30,35 @@ export const AppFlags = {
 export const MAX_APPS_PER_OWNER = 5;
 /** Discord's limit for avatars and banners is larger; ours keeps a request under the server's 1 MB body limit. */
 export const MAX_IMAGE_BYTES = 700 * 1024;
+/** Discord's custom status text limit. */
+export const MAX_ACTIVITY = 128;
+
+/** A profile change: what Discord shows for the bot (its user) and its application. `null` removes an image. */
+export interface AppProfileInput {
+  /** The bot user's username: 2-32 characters. Discord allows changing it about twice an hour. */
+  name?: string;
+  /** A data URI (checkImage), or null. */
+  avatar?: string | null;
+  banner?: string | null;
+  /** The application's description ("About me"): up to 400 characters. */
+  description?: string;
+  /** Its custom status on Discord, or null for none. */
+  activity?: string | null;
+}
+
+/** The link that adds an app's bot to a server: no redirect, since we hold no client secret for it. */
+export function appInstallUrl(applicationId: Snowflake, guildId?: Snowflake): string {
+  const url = new URL("https://discord.com/oauth2/authorize");
+  url.searchParams.set("client_id", applicationId);
+  url.searchParams.set("scope", "bot applications.commands");
+  url.searchParams.set("permissions", String(BOT_PERMISSIONS));
+  url.searchParams.set("integration_type", "0");
+  if (guildId) {
+    url.searchParams.set("guild_id", guildId);
+    url.searchParams.set("disable_guild_select", "true");
+  }
+  return url.toString();
+}
 
 export type AppStatus = "ready" | "needs_token" | "disabled";
 
@@ -370,6 +400,104 @@ export class DiscordApps {
       console.error(JSON.stringify({ type: "app_needs_token", app: applicationId, generation }));
     }
     return !!rowCount;
+  }
+
+  /** An app of `owner`'s, or AppError not_found. */
+  async owned(owner: string, applicationId: Snowflake): Promise<AppRecord> {
+    const app = await this.get(owner, applicationId);
+    if (!app) throw new AppError("not_found", 404, "No such Discord application");
+    return app;
+  }
+
+  /** A ready app's client for its owner, or an AppError that says what to do. */
+  async #ownedClient(owner: string, applicationId: Snowflake): Promise<AppClient> {
+    const app = await this.owned(owner, applicationId);
+    if (app.status !== "ready") throw new AppError("invalid_token", 409, "This application needs a new bot token first.");
+    return this.client(applicationId);
+  }
+
+  /** Read the app's profile and flags from Discord again (after changes in the developer portal). */
+  async refresh(owner: string, applicationId: Snowflake): Promise<AppRecord> {
+    const { rest } = await this.#ownedClient(owner, applicationId);
+    let user: RawBotUser, app: RawApplication;
+    try {
+      [user, app] = await Promise.all([rest.get<RawBotUser>("/users/@me"), rest.get<RawApplication>("/applications/@me")]);
+    } catch (error) {
+      throw new AppError("discord", 502, `Discord couldn't be asked: ${discordMessage(error)}`);
+    }
+    await this.#options.db.query(
+      "update discord_apps set name = $2, avatar = $3, banner = $4, description = $5, flags = $6, public_key = $7, updated_at = now() where application_id = $1",
+      [applicationId, user.username, user.avatar ?? null, user.banner ?? null, app.description ?? "", app.flags ?? 0, app.verify_key],
+    );
+    return this.owned(owner, applicationId);
+  }
+
+  /**
+   * Change what Discord shows: the bot user's name, avatar and banner (PATCH /users/@me), the application's description
+   * (PATCH /applications/@me), and its custom status (the gateway sends it). Discord's refusals (a name taken or changed
+   * too often) come back as they are, without retrying.
+   */
+  async updateProfile(owner: string, applicationId: Snowflake, input: AppProfileInput): Promise<AppRecord> {
+    const user: Record<string, unknown> = {};
+    if (input.name !== undefined) {
+      const name = input.name.trim();
+      if (name.length < 2 || name.length > 32) throw new AppError("discord", 400, "The name must be 2-32 characters");
+      user.username = name;
+    }
+    if (input.avatar !== undefined) user.avatar = input.avatar === null ? null : checkImage(input.avatar, "avatar");
+    if (input.banner !== undefined) user.banner = input.banner === null ? null : checkImage(input.banner, "banner");
+    if (input.description !== undefined && input.description.length > 400) throw new AppError("discord", 400, "The description must be at most 400 characters");
+    const activity = input.activity === undefined ? undefined : input.activity === null || !input.activity.trim() ? null : input.activity.trim();
+    if (activity && activity.length > MAX_ACTIVITY) throw new AppError("discord", 400, `The status must be at most ${MAX_ACTIVITY} characters`);
+    const { rest } = await this.#ownedClient(owner, applicationId);
+    const fail = (error: unknown): never => {
+      if (error instanceof RateLimitedError) {
+        const minutes = Math.ceil(error.retryAfterMs / 60_000);
+        throw new AppError("rate_limited", 429, `Discord is limiting changes to this bot's profile (names can change about twice an hour). Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
+      }
+      throw new AppError("discord", error instanceof DiscordApiError && error.status < 500 ? 400 : 502, discordMessage(error));
+    };
+    if (Object.keys(user).length) {
+      const updated = await rest.patch<RawBotUser>("/users/@me", { body: user, retries: 0 }).catch(fail);
+      await this.#options.db.query("update discord_apps set name = $2, avatar = $3, banner = $4, updated_at = now() where application_id = $1",
+        [applicationId, updated.username, updated.avatar ?? null, updated.banner ?? null]);
+    }
+    if (input.description !== undefined) {
+      const updated = await rest.patch<RawApplication>("/applications/@me", { body: { description: input.description }, retries: 0 }).catch(fail);
+      await this.#options.db.query("update discord_apps set description = $2, updated_at = now() where application_id = $1", [applicationId, updated.description ?? ""]);
+    }
+    if (activity !== undefined) await this.#options.db.query("update discord_apps set activity = $2, updated_at = now() where application_id = $1", [applicationId, activity]);
+    return this.owned(owner, applicationId);
+  }
+
+  /**
+   * Switch the Message Content intent on, as the developer portal's switch does. Discord lets an app do this itself
+   * only while it is in fewer than 100 servers (the "limited" flag); past that it needs verification.
+   */
+  async enableMessageContent(owner: string, applicationId: Snowflake): Promise<AppRecord> {
+    const { rest } = await this.#ownedClient(owner, applicationId);
+    try {
+      const app = await rest.get<RawApplication>("/applications/@me");
+      const flags = app.flags ?? 0;
+      if (!(flags & (AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED))) {
+        const updated = await rest.patch<RawApplication>("/applications/@me", { body: { flags: flags | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED }, retries: 0 });
+        await this.setFlags(applicationId, updated.flags ?? flags | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED);
+      } else await this.setFlags(applicationId, flags);
+    } catch (error) {
+      throw new AppError("discord", 400, `Discord didn't switch it on: ${discordMessage(error)}. Switch on Message Content Intent on the application's Bot page instead.`);
+    }
+    return this.owned(owner, applicationId);
+  }
+
+  /** The servers the app's bot is in, as Discord says now (up to 200). */
+  async botGuilds(owner: string, applicationId: Snowflake): Promise<Array<{ id: Snowflake; name: string }>> {
+    const { rest } = await this.#ownedClient(owner, applicationId);
+    try {
+      const guilds = await rest.get<Array<{ id: Snowflake; name: string }>>("/users/@me/guilds", { query: { limit: 200 } });
+      return guilds.map((guild) => ({ id: guild.id, name: guild.name }));
+    } catch (error) {
+      throw new AppError("discord", 502, `Discord couldn't list the bot's servers: ${discordMessage(error)}`);
+    }
   }
 
   /** Record what Discord said of the app's flags (the gateway learns them again after a 4014). */

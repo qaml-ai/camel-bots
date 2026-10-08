@@ -181,7 +181,7 @@ test("client: one REST client per token generation; a 401 marks only the generat
   // The current one's does; then the app is unavailable until a new token.
   fakes.apps.delete(app.token);
   await assert.rejects(second.rest.get("/users/@me"), { status: 401 });
-  await new Promise(resolve => setTimeout(resolve, 50));
+  for (let i = 0; i < 200 && (await d.find(app.id))!.status === "ready"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   const marked = (await d.find(app.id))!;
   assert.equal(marked.status, "needs_token");
   assert.match(marked.statusDetail!, /stopped accepting/);
@@ -210,4 +210,28 @@ test("remove: only an app that serves no bot; its commands and endpoint are clea
   assert.equal(await d.find(app.id), null);
   assert.deepEqual(app.commands, []);
   assert.equal(app.endpoint, null);
+});
+
+test("refresh reads the portal's changes; a refused intent switch says what to do instead", { skip }, async () => {
+  const app = fakes.add({ owner: ANA, flags: 0 });
+  const d = apps();
+  await d.connect(ANA, app.token);
+  app.username = "renamed";
+  app.flags = 1 << 18;
+  const refreshed = await d.refresh(ANA, app.id);
+  assert.equal(refreshed.name, "renamed");
+  assert.equal(refreshed.flags, 1 << 18);
+  await assert.rejects(d.refresh(BO, app.id), (error: AppError) => error.code === "not_found");
+
+  app.flags = 0;
+  const handler = rest.handler;
+  rest.handler = req => req.method === "PATCH" && req.path === "/applications/@me"
+    ? { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { flags: { _errors: [{ code: "X", message: "Cannot update flags" }] } } } }
+    : handler(req);
+  try {
+    await assert.rejects(d.enableMessageContent(ANA, app.id), (error: AppError) => /Cannot update flags.*Bot page/.test(error.message));
+  } finally { rest.handler = handler; }
+  assert.equal((await d.enableMessageContent(ANA, app.id)).flags, 1 << 19);
+  await pg!.db.query("update discord_apps set status = 'needs_token'");
+  await assert.rejects(d.updateProfile(ANA, app.id, { name: "x2" }), /needs a new bot token/);
 });

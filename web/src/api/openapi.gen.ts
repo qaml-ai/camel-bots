@@ -55,6 +55,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The user's own Discord apps */
+        get: operations["getApiApps"];
+        put?: never;
+        /** Connect an app with its bot token: camel becomes its interactions endpoint (at most 5) */
+        post: operations["postApiApps"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a bot token belongs to, and what connecting it would change (nothing is saved) */
+        post: operations["postApiAppsCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/{appId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One app */
+        get: operations["getApiAppsBy_appId"];
+        put?: never;
+        post?: never;
+        /** Disconnect an app that runs no bot (its commands and endpoint are cleared) */
+        delete: operations["deleteApiAppsBy_appId"];
+        options?: never;
+        head?: never;
+        /** Change its bot's name, avatar, banner, description or custom status on Discord */
+        patch: operations["patchApiAppsBy_appId"];
+        trace?: never;
+    };
+    "/api/apps/{appId}/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Give the app a new bot token (after a reset in the developer portal) */
+        put: operations["putApiAppsBy_appIdToken"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/{appId}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read the app's profile and intents from Discord again */
+        post: operations["postApiAppsBy_appIdRefresh"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/{appId}/message-content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch the Message Content intent on (apps in fewer than 100 servers) */
+        post: operations["postApiAppsBy_appIdMessagecontent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/{appId}/guilds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The servers the app's bot is in */
+        get: operations["getApiAppsBy_appIdGuilds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots": {
         parameters: {
             query?: never;
@@ -90,6 +212,23 @@ export interface paths {
         head?: never;
         /** Rename, describe, choose its emoji, pause or resume */
         patch: operations["patchApiBotsBy_id"];
+        trace?: never;
+    };
+    "/api/bots/{id}/app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it */
+        put: operations["putApiBotsBy_idApp"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/bots/{id}/files": {
@@ -392,6 +531,13 @@ export interface components {
             channelId: string;
             channelName: string | null;
         };
+        BotApp: {
+            id: string;
+            name: string;
+            avatarUrl: string | null;
+            /** @enum {string} */
+            status: "ready" | "needs_token" | "disabled";
+        };
         Bot: {
             id: string;
             name: string;
@@ -408,6 +554,8 @@ export interface components {
             /** @description ISO 8601: its latest event */
             lastActivityAt: string | null;
             bindings: components["schemas"]["Binding"][];
+            /** @description The bot's own Discord app, or null under the shared camel app */
+            app: components["schemas"]["BotApp"] | null;
             /** @description ISO 8601 */
             updatedAt: string;
         };
@@ -564,6 +712,72 @@ export interface components {
             /** @description The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint }) */
             endpoint: string;
         };
+        DiscordApp: {
+            /** @description The application id */
+            id: string;
+            botUserId: string;
+            /** @description The bot user's name on Discord */
+            name: string;
+            avatarUrl: string | null;
+            bannerUrl: string | null;
+            /** @description The application's description (its About me) */
+            description: string;
+            /** @description Its custom status on Discord */
+            activity: string | null;
+            /**
+             * @description needs_token: Discord stopped accepting its token; paste a new one
+             * @enum {string}
+             */
+            status: "ready" | "needs_token" | "disabled";
+            statusDetail: string | null;
+            /** @description The bot it serves */
+            botId: string | null;
+            /** @description Whether the Message Content intent is on */
+            messageContent: boolean;
+            /** @description Its Interactions Endpoint URL, which camel set */
+            interactionsUrl: string;
+            /** @description Adds its bot to a server */
+            installUrl: string;
+            /** @description Its Bot page in Discord's developer portal */
+            portalUrl: string;
+            createdAt: string;
+            updatedAt: string;
+        };
+        AppCheck: {
+            id: string;
+            botUserId: string;
+            name: string;
+            appName: string;
+            avatarUrl: string | null;
+            description: string;
+            messageContent: boolean;
+            /** @description Its bot can't be added with a plain link until Requires OAuth2 Code Grant is off */
+            requiresCodeGrant: boolean;
+            /** @description Its Interactions Endpoint URL, when it points somewhere else (connecting replaces it) */
+            endpointElsewhere: string | null;
+            guildCount: number | null;
+            /** @description Already connected (this replaces its token) */
+            connected: boolean;
+        };
+        AppToken: {
+            token: string;
+        };
+        UpdateApp: {
+            name?: string;
+            /** @description A data: URI (PNG, JPEG, GIF or WebP), or null */
+            avatar?: string | null;
+            banner?: string | null;
+            description?: string;
+            activity?: string | null;
+        };
+        AppGuild: {
+            id: string;
+            name: string;
+        };
+        SetBotApp: {
+            /** @description null: back to the shared camel app */
+            appId: string | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -633,7 +847,10 @@ export interface operations {
     };
     getApiGuildsBy_guildIdChannels: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description As this bot's own Discord app sees them */
+                bot?: string;
+            };
             header?: never;
             path: {
                 guildId: string;
@@ -649,6 +866,324 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Channel"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiApps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscordApp"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiApps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppToken"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscordApp"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiAppsCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppToken"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppCheck"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiAppsBy_appId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscordApp"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiAppsBy_appId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    patchApiAppsBy_appId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateApp"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscordApp"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiAppsBy_appIdToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppToken"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscordApp"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiAppsBy_appIdRefresh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscordApp"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiAppsBy_appIdMessagecontent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscordApp"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiAppsBy_appIdGuilds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppGuild"][];
                 };
             };
             /** @description An error */
@@ -796,6 +1331,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateBot"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bot"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetBotApp"];
             };
         };
         responses: {

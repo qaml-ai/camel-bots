@@ -2,11 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import type { Db } from "../db.ts";
 import type { BotEvent, BotManifest } from "../types.ts";
-import { bindBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError, type DiscordAdmin, type DiscordRest, type PgBotDirectory } from "../discord/index.ts";
+import { AppError, AppUnavailable, bindBot, moveBot, removeBot, saveBotProfile, unbindBot, BindingConflict, ManifestError, type DiscordAdmin, type DiscordRest, type PgBotDirectory } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, type CodeExecutor } from "../runtime/index.ts";
 import { typecheck } from "../runtime/typecheck.ts";
 import type { Dispatcher, PreviewResult } from "../app/dispatcher.ts";
 import type { Versions } from "../app/versions.ts";
+import { avatarUrl } from "./apps.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 
 export const ENTRY = "bot.ts";
@@ -92,9 +93,10 @@ export class Bots {
       select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.paused, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         (select max(at) from bot_events e where e.bot = b.bot) as last_activity,
-        v.source_hash, ${DRAFT_HASH} as draft_hash
+        v.source_hash, ${DRAFT_HASH} as draft_hash,
+        a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
-        left join bot_versions v on v.bot = r.bot and v.version = r.version
+        left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
@@ -111,6 +113,7 @@ export class Bots {
       lastActivityAt: row.last_activity ? iso(row.last_activity) : null,
       bindings: bindings.filter(binding => binding.bot === row.bot)
         .map(binding => ({ guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name })),
+      app: row.app_id ? { id: row.app_id, name: row.app_name, avatarUrl: avatarUrl(row.app_user, row.app_avatar), status: row.app_status } : null,
       updatedAt: iso(row.updated_at),
     }));
   }
@@ -157,7 +160,23 @@ export class Bots {
     await this.deps.db.query("delete from app_bots where bot = $1", [bot]);
   }
 
+  /** Run the bot under one of its owner's own Discord apps, or back under the shared camel app (null). */
+  async move(user: string, bot: string, app: string | null) {
+    await this.owned(user, bot);
+    if (app) {
+      if (!this.deps.admin.apps) throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord apps are not configured on this server");
+      const record = await this.deps.admin.apps.owned(user, app).catch(error => { throw this.conflict(error); });
+      if (record.bot && record.bot !== bot) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
+    }
+    try { await moveBot(this.deps.admin, bot, app); }
+    catch (error) { throw this.conflict(error); }
+    await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
+    return this.get(user, bot);
+  }
+
   private conflict(error: unknown) {
+    if (error instanceof AppError) return new ApiError(error.status, error.code, error.message);
+    if (error instanceof AppUnavailable) return new ApiError(409, "app_unavailable", "That Discord application needs a new bot token first");
     return error instanceof BindingConflict || error instanceof ManifestError ? new ApiError(409, "conflict", error.message) : error;
   }
 
@@ -277,7 +296,7 @@ export class Bots {
 
   /** Bind the bot to a channel of a guild the user manages, where the app is. */
   async bind(bot: string, guild: string, channel: string) {
-    const info = await this.channel(guild, channel);
+    const info = await this.channel(guild, channel, bot);
     const current = await this.deps.admin.directory.channels(bot, guild);
     try { await bindBot(this.deps.admin, bot, guild, [...new Set([...current, channel])]); }
     catch (error) { throw this.conflict(error); }
@@ -295,11 +314,17 @@ export class Bots {
     else await unbindBot(this.deps.admin, bot, guild);
   }
 
-  /** The guild's text channels, as the app sees them. */
-  async channels(guild: string): Promise<Array<{ id: string; name: string; category: string | null }>> {
+  /** The guild's text channels, as the app sees them: the bot's own app when it has one (`bot`), else the shared one. */
+  async channels(guild: string, bot?: string): Promise<Array<{ id: string; name: string; category: string | null }>> {
+    const app = bot ? (await this.deps.admin.directory.bot(bot))?.app : undefined;
+    let rest = this.deps.rest;
+    if (app) {
+      try { rest = (await this.deps.admin.apps!.client(app)).rest; }
+      catch (error) { throw this.conflict(error); }
+    }
     let channels: Array<{ id: string; name: string; type: number; position?: number; parent_id?: string | null }>;
-    try { channels = await this.deps.rest.get(`/guilds/${guild}/channels`); }
-    catch { throw new ApiError(409, "app_not_installed", "The camel app is not in that server: install it first"); }
+    try { channels = await rest.get(`/guilds/${guild}/channels`); }
+    catch { throw new ApiError(409, "app_not_installed", app ? "The bot's Discord app is not in that server: add it first" : "The camel app is not in that server: install it first"); }
     const categories = new Map(channels.filter(channel => channel.type === 4).map(channel => [channel.id, channel]));
     // Text and announcement channels, under their categories in Discord's order (uncategorized ones first).
     const order = (channel: { position?: number; parent_id?: string | null }) => [channel.parent_id ? (categories.get(channel.parent_id)?.position ?? 0) + 1 : 0, channel.position ?? 0];
@@ -308,8 +333,8 @@ export class Bots {
       .map(channel => ({ id: channel.id, name: channel.name, category: (channel.parent_id && categories.get(channel.parent_id)?.name) || null }));
   }
 
-  private async channel(guild: string, channel: string) {
-    const found = (await this.channels(guild)).find(entry => entry.id === channel);
+  private async channel(guild: string, channel: string, bot: string) {
+    const found = (await this.channels(guild, bot)).find(entry => entry.id === channel);
     if (!found) throw badRequest("That channel is not a text channel of that server");
     return found;
   }
