@@ -1,0 +1,163 @@
+import { test, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { DiscordApiError, DiscordRest, QueueFullError, RateLimitedError, routeOf } from "../src/discord/rest.ts";
+import { FakeRest } from "./discord/fakes.ts";
+
+const fake = await new FakeRest().start();
+after(() => fake.stop());
+beforeEach(() => {
+  fake.requests.length = 0;
+  fake.handler = () => undefined;
+});
+
+const rest = (options: Partial<ConstructorParameters<typeof DiscordRest>[0]> = {}) => new DiscordRest({ token: "test-token", baseUrl: fake.url, ...options });
+const C1 = "200000000000000001";
+const C2 = "200000000000000002";
+
+test("routes keep the major parameter and collapse other ids and reaction emoji", () => {
+  assert.deepEqual(routeOf("POST", `/channels/${C1}/messages`), { route: `POST /channels/${C1}/messages`, major: C1, interaction: false });
+  assert.equal(routeOf("PATCH", `/channels/${C1}/messages/123456789012345678`).route, `PATCH /channels/${C1}/messages/:id`);
+  assert.equal(routeOf("PUT", `/channels/${C1}/messages/123456789012345678/reactions/%F0%9F%91%8D/@me`).route, `PUT /channels/${C1}/messages/:id/reactions/:emoji`);
+  assert.equal(routeOf("GET", "/applications/1234/guilds/5678/commands").route, "GET /applications/:id/guilds/5678/commands");
+  const hook = routeOf("PATCH", "/webhooks/1234/tok-en/messages/@original");
+  assert.deepEqual(hook, { route: "PATCH /webhooks/1234/:token/messages/@original", major: "1234/tok-en", interaction: true });
+});
+
+test("sends the bot token, JSON and a user agent; returns the parsed body", async () => {
+  fake.handler = () => ({ body: { id: "1", ok: true } });
+  const out = await rest().post(`/channels/${C1}/messages`, { body: { content: "hi" } });
+  assert.deepEqual(out, { id: "1", ok: true });
+  const [req] = fake.requests;
+  assert.equal(req!.headers.authorization, "Bot test-token");
+  assert.match(String(req!.headers["user-agent"]), /^DiscordBot \(/);
+  assert.deepEqual(req!.body, { content: "hi" });
+});
+
+test("a per-route 429 waits retry_after, then retries", async () => {
+  let n = 0;
+  fake.handler = () => (n++ === 0 ? { status: 429, headers: { "x-ratelimit-bucket": "b1", "x-ratelimit-scope": "user" }, body: { message: "slow", retry_after: 0.25, global: false } } : undefined);
+  const started = Date.now();
+  await rest().post(`/channels/${C1}/messages`, { body: {} });
+  assert.equal(fake.requests.length, 2);
+  assert.ok(fake.requests[1]!.at - fake.requests[0]!.at >= 240, "waited for retry_after");
+  assert.ok(Date.now() - started < 2000);
+});
+
+test("an exhausted bucket delays the next request in that route only", async () => {
+  fake.handler = (r) => (r.path.includes(C1) ? { headers: { "x-ratelimit-bucket": "msg", "x-ratelimit-remaining": "0", "x-ratelimit-reset-after": "0.3" }, body: { id: "1" } } : undefined);
+  const client = rest();
+  await client.post(`/channels/${C1}/messages`, { body: {} });
+  const t0 = Date.now();
+  await client.post(`/channels/${C2}/messages`, { body: {} });
+  assert.ok(Date.now() - t0 < 200, "another channel (major parameter) isn't held");
+  await client.post(`/channels/${C1}/messages`, { body: {} });
+  assert.ok(Date.now() - t0 >= 280, "the same channel waits for the reset");
+});
+
+test("requests in one route are sent one at a time", async () => {
+  let inFlight = 0;
+  let max = 0;
+  fake.handler = async () => {
+    max = Math.max(max, ++inFlight);
+    await new Promise((r) => setTimeout(r, 30));
+    inFlight--;
+    return undefined;
+  };
+  const client = rest();
+  await Promise.all(Array.from({ length: 4 }, () => client.post(`/channels/${C1}/messages`, { body: {} })));
+  assert.equal(max, 1);
+  max = 0;
+  await Promise.all([C1, C2].map((c) => client.post(`/channels/${c}/messages`, { body: {} })));
+  assert.equal(max, 2, "different routes run in parallel");
+});
+
+test("a global 429 holds every route", async () => {
+  let first = true;
+  fake.handler = (r) => {
+    if (first && r.path.includes(C1)) {
+      first = false;
+      return { status: 429, headers: { "x-ratelimit-global": "true", "retry-after": "1" }, body: { message: "global", retry_after: 0.3, global: true } };
+    }
+    return undefined;
+  };
+  const client = rest();
+  const a = client.post(`/channels/${C1}/messages`, { body: {} });
+  await new Promise((r) => setTimeout(r, 50));
+  const t0 = Date.now();
+  await client.post(`/channels/${C2}/messages`, { body: {} });
+  assert.ok(Date.now() - t0 >= 200, "the other route waited for the global reset");
+  await a;
+  assert.equal(fake.requests.length, 3);
+});
+
+test("interaction webhooks skip the global limit and send no bot token", async () => {
+  let first = true;
+  fake.handler = () => {
+    if (first) {
+      first = false;
+      return { status: 429, body: { retry_after: 1, global: true } };
+    }
+    return undefined;
+  };
+  const client = rest({ maxRetries: 0 });
+  await assert.rejects(client.get(`/channels/${C1}`), RateLimitedError);
+  const t0 = Date.now();
+  await client.patch("/webhooks/1234/some-token/messages/@original", { auth: false, body: { content: "x" } });
+  assert.ok(Date.now() - t0 < 300);
+  assert.equal(fake.requests.at(-1)!.headers.authorization, undefined);
+});
+
+test("the proactive global limit spaces bursts to N per second", async () => {
+  const client = rest({ globalPerSecond: 5 });
+  const t0 = Date.now();
+  await Promise.all(Array.from({ length: 7 }, (_, i) => client.get(`/channels/${2000000000000000 + i}`)));
+  assert.ok(Date.now() - t0 >= 900, "the 6th and 7th requests waited for the window");
+});
+
+test("gives up after maxRetries 429s", async () => {
+  fake.handler = () => ({ status: 429, body: { retry_after: 0.01, global: false } });
+  await assert.rejects(rest({ maxRetries: 2 }).get(`/channels/${C1}`), (e: unknown) => e instanceof RateLimitedError);
+  assert.equal(fake.requests.length, 3);
+});
+
+test("fails fast instead of waiting past the deadline", async () => {
+  fake.handler = () => ({ status: 429, body: { retry_after: 30, global: false } });
+  const t0 = Date.now();
+  await assert.rejects(rest({ deadlineMs: 500 }).get(`/channels/${C1}`), (e: unknown) => e instanceof RateLimitedError && e.retryAfterMs > 1000);
+  assert.ok(Date.now() - t0 < 400);
+});
+
+test("times out a request Discord never answers", async () => {
+  fake.handler = () => ({ hang: true });
+  const t0 = Date.now();
+  await assert.rejects(rest({ timeoutMs: 200 }).get(`/channels/${C1}`), /timed out after 200 ms/);
+  assert.ok(Date.now() - t0 < 1000);
+});
+
+test("the queue is bounded", async () => {
+  fake.handler = () => ({ delayMs: 100 });
+  const client = rest({ maxQueue: 2 });
+  const a = client.get(`/channels/${C1}`);
+  const b = client.get(`/channels/${C2}`);
+  await assert.rejects(client.get(`/channels/${C1}`), QueueFullError);
+  assert.equal(client.pending, 2);
+  await Promise.all([a, b]);
+  assert.equal(client.pending, 0);
+  await client.get(`/channels/${C1}`);
+});
+
+test("errors carry Discord's code; 5xx is retried for non-POST requests only", async () => {
+  fake.handler = () => ({ status: 403, body: { code: 50013, message: "Missing Permissions" } });
+  await assert.rejects(rest().post(`/channels/${C1}/messages`, { body: {} }), (e: unknown) => e instanceof DiscordApiError && e.status === 403 && e.code === 50013 && /Missing Permissions/.test(e.message));
+
+  fake.requests.length = 0;
+  let n = 0;
+  fake.handler = () => (n++ < 1 ? { status: 502, body: {} } : undefined);
+  await rest().get(`/channels/${C1}`);
+  assert.equal(fake.requests.length, 2);
+
+  fake.requests.length = 0;
+  fake.handler = () => ({ status: 502, body: {} });
+  await assert.rejects(rest().post(`/channels/${C1}/messages`, { body: {} }), DiscordApiError);
+  assert.equal(fake.requests.length, 1, "a POST isn't retried: it may have been applied");
+});

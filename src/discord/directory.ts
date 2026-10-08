@@ -1,0 +1,181 @@
+/**
+ * Where the edge looks up which bot an event belongs to: bots' names and prefixes, their guild and channel bindings,
+ * released manifests, which bot sent a message, and DM affinity. The real implementation lives in Postgres; the
+ * in-memory one here is for tests and local runs. Both use `checkCollision`, so bots in one guild never collide.
+ */
+
+import type { BotManifest, Snowflake } from "../types.ts";
+import { Limits } from "./api.ts";
+import { BOT_ID } from "./validate.ts";
+
+export interface BotProfile {
+  /** The id used in events and custom-id namespaces. */
+  id: string;
+  /** Its top-level slash command in every guild it is bound to (`/mochi …`), and the name messages can address. */
+  name: string;
+  /** The top-level command's description. */
+  description?: string;
+  /** An optional message prefix (`m!roll`). */
+  prefix?: string;
+}
+
+export interface GuildBot {
+  bot: BotProfile;
+  /** Channels whose every message this bot sees. */
+  channels: Snowflake[];
+}
+
+export interface BotDirectory {
+  bot(id: string): Promise<BotProfile | null>;
+  guildBots(guild: Snowflake): Promise<GuildBot[]>;
+  botGuilds(bot: string): Promise<Snowflake[]>;
+  isBoundChannel(bot: string, channel: Snowflake): Promise<boolean>;
+  /** The manifest of the bot's released version, or null when it has none. */
+  manifest(bot: string): Promise<BotManifest | null>;
+  /** Bind a bot to a guild and channels there (replacing its channels in that guild). Throws `BindingConflict`. */
+  bind(bot: string, guild: Snowflake, channels: Snowflake[]): Promise<void>;
+  unbind(bot: string, guild: Snowflake): Promise<void>;
+  /** Which bot sent a message (the shared app has one Discord user, so this is the only way to tell). */
+  recordSent(bot: string, channel: Snowflake, message: Snowflake): Promise<void>;
+  sentBy(channel: Snowflake, message: Snowflake): Promise<string | null>;
+  /** The bot a user's DMs go to: the last bot whose command or component they used. */
+  setDmBot(user: Snowflake, bot: string): Promise<void>;
+  dmBot(user: Snowflake): Promise<string | null>;
+  /** Install tracking from the gateway (GUILD_CREATE / GUILD_DELETE). */
+  guildInstalled(guild: Snowflake, name: string): Promise<void>;
+  guildRemoved(guild: Snowflake): Promise<void>;
+}
+
+export class BindingConflict extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BindingConflict";
+  }
+}
+
+/** Lowercase, like Discord requires of chat-input command names; ASCII so names are easy to type and to address. */
+export const BOT_NAME = /^[a-z0-9_-]{1,32}$/;
+export const RESERVED_NAMES = new Set(["camel", "help", "settings"]);
+const PREFIX = /^[^\s]{1,10}$/;
+
+export function validateProfile(profile: BotProfile): void {
+  if (!BOT_ID.test(profile.id)) throw new BindingConflict(`bot id "${profile.id}" must match ${BOT_ID}`);
+  if (!BOT_NAME.test(profile.name)) throw new BindingConflict(`bot name "${profile.name}" must be 1-32 lowercase letters, digits, - or _`);
+  if (RESERVED_NAMES.has(profile.name)) throw new BindingConflict(`the bot name "${profile.name}" is reserved`);
+  if (profile.prefix !== undefined && !PREFIX.test(profile.prefix)) throw new BindingConflict(`the prefix must be 1-10 characters without spaces`);
+  if (profile.description !== undefined && (profile.description.length < 1 || profile.description.length > Limits.commandDescription)) {
+    throw new BindingConflict(`the description must be 1-${Limits.commandDescription} characters`);
+  }
+}
+
+/**
+ * Whether `candidate` can join a guild whose other bots are `others`: names (its slash command) are unique, prefixes
+ * don't overlap (neither is a start of the other, case-insensitively, so a message never matches two prefixes), and the
+ * guild stays within Discord's 100 guild commands for the app.
+ */
+export function checkCollision(others: BotProfile[], candidate: BotProfile): void {
+  validateProfile(candidate);
+  const rest = others.filter((b) => b.id !== candidate.id);
+  if (rest.length + 1 > Limits.guildCommands) throw new BindingConflict(`a server can have at most ${Limits.guildCommands} camel bots`);
+  for (const other of rest) {
+    if (other.name === candidate.name) throw new BindingConflict(`another bot in this server is already called "${candidate.name}"`);
+    if (candidate.prefix && other.prefix) {
+      const a = candidate.prefix.toLowerCase();
+      const b = other.prefix.toLowerCase();
+      if (a.startsWith(b) || b.startsWith(a)) throw new BindingConflict(`the prefix "${candidate.prefix}" overlaps "${other.name}"'s prefix "${other.prefix}"`);
+    }
+  }
+}
+
+/** A bounded in-memory directory, for tests and local runs. */
+export class MemoryBotDirectory implements BotDirectory {
+  readonly #bots = new Map<string, BotProfile>();
+  readonly #manifests = new Map<string, BotManifest>();
+  /** guild → bot → channels */
+  readonly #bindings = new Map<Snowflake, Map<string, Snowflake[]>>();
+  readonly #sent = new Map<string, string>();
+  readonly #dm = new Map<Snowflake, string>();
+  readonly installed = new Map<Snowflake, string>();
+  readonly #maxSent: number;
+
+  constructor({ maxSent = 10_000 } = {}) {
+    this.#maxSent = maxSent;
+  }
+
+  /** Add or change a bot; a rename or new prefix is checked against every guild it is in. */
+  async upsertBot(profile: BotProfile): Promise<void> {
+    validateProfile(profile);
+    for (const bots of this.#bindings.values()) {
+      if (bots.has(profile.id)) checkCollision([...bots.keys()].map((id) => this.#bots.get(id)!), profile);
+    }
+    this.#bots.set(profile.id, { ...profile });
+  }
+
+  async setManifest(bot: string, manifest: BotManifest | null): Promise<void> {
+    if (manifest) this.#manifests.set(bot, manifest);
+    else this.#manifests.delete(bot);
+  }
+
+  async bot(id: string) {
+    return this.#bots.get(id) ?? null;
+  }
+
+  async guildBots(guild: Snowflake): Promise<GuildBot[]> {
+    return [...(this.#bindings.get(guild) ?? [])].map(([id, channels]) => ({ bot: this.#bots.get(id)!, channels: [...channels] }));
+  }
+
+  async botGuilds(bot: string): Promise<Snowflake[]> {
+    return [...this.#bindings].filter(([, bots]) => bots.has(bot)).map(([guild]) => guild);
+  }
+
+  async isBoundChannel(bot: string, channel: Snowflake): Promise<boolean> {
+    for (const bots of this.#bindings.values()) if (bots.get(bot)?.includes(channel)) return true;
+    return false;
+  }
+
+  async manifest(bot: string) {
+    return this.#manifests.get(bot) ?? null;
+  }
+
+  async bind(bot: string, guild: Snowflake, channels: Snowflake[]): Promise<void> {
+    const profile = this.#bots.get(bot);
+    if (!profile) throw new BindingConflict(`unknown bot ${bot}`);
+    const bots = this.#bindings.get(guild) ?? new Map<string, Snowflake[]>();
+    checkCollision([...bots.keys()].map((id) => this.#bots.get(id)!), profile);
+    bots.set(bot, [...new Set(channels)]);
+    this.#bindings.set(guild, bots);
+  }
+
+  async unbind(bot: string, guild: Snowflake): Promise<void> {
+    const bots = this.#bindings.get(guild);
+    bots?.delete(bot);
+    if (bots?.size === 0) this.#bindings.delete(guild);
+  }
+
+  async recordSent(bot: string, channel: Snowflake, message: Snowflake): Promise<void> {
+    this.#sent.set(`${channel}/${message}`, bot);
+    if (this.#sent.size > this.#maxSent) this.#sent.delete(this.#sent.keys().next().value!);
+  }
+
+  async sentBy(channel: Snowflake, message: Snowflake) {
+    return this.#sent.get(`${channel}/${message}`) ?? null;
+  }
+
+  async setDmBot(user: Snowflake, bot: string) {
+    this.#dm.delete(user);
+    this.#dm.set(user, bot);
+    if (this.#dm.size > this.#maxSent) this.#dm.delete(this.#dm.keys().next().value!);
+  }
+
+  async dmBot(user: Snowflake) {
+    return this.#dm.get(user) ?? null;
+  }
+
+  async guildInstalled(guild: Snowflake, name: string) {
+    this.installed.set(guild, name);
+  }
+
+  async guildRemoved(guild: Snowflake) {
+    this.installed.delete(guild);
+  }
+}

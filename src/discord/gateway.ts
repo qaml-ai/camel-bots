@@ -1,0 +1,355 @@
+/**
+ * A minimal Discord gateway client: identify, heartbeats (with zombie detection), resume, invalid sessions, reconnect
+ * requests and sharding, over Node's built-in WebSocket, JSON encoding and no compression.
+ *
+ * Why not @discordjs/ws: it brings a dependency tree (and its own worker/sharding strategy, compression and
+ * @discordjs/rest) for what is ~250 lines here, and its retry and identify-throttling behaviors would be another thing
+ * to fake in tests. We need one receive-only connection per shard, MESSAGE_CREATE and GUILD_CREATE/DELETE; we send
+ * nothing but heartbeats, identify and resume, so the 120-events-a-minute send limit never applies.
+ */
+
+import { EventEmitter } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { MessageEvent, Snowflake } from "../types.ts";
+import { API_VERSION, type RawMessage } from "./api.ts";
+import type { BotDirectory } from "./directory.ts";
+import { routeMessage } from "./messages.ts";
+import type { DiscordRest } from "./rest.ts";
+
+export const GatewayOp = { DISPATCH: 0, HEARTBEAT: 1, IDENTIFY: 2, RESUME: 6, RECONNECT: 7, INVALID_SESSION: 9, HELLO: 10, HEARTBEAT_ACK: 11 } as const;
+
+/** Close codes after which reconnecting can't help (bad token, sharding or intents): stop and report. */
+export const FATAL_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
+/** Close codes after which the session can't be resumed: identify again. */
+const NEW_SESSION_CLOSE_CODES = new Set([4007, 4009]);
+/** Our own closes for a reconnect; 1000/1001 would end the session on Discord's side. */
+const RECONNECT_CLOSE = 4000;
+
+interface Payload {
+  op: number;
+  d?: unknown;
+  s?: number | null;
+  t?: string | null;
+}
+
+/** Spaces identifies: one per `intervalMs` per rate-limit key (`shard % max_concurrency`). */
+export class IdentifyQueue {
+  readonly #next = new Map<number, number>();
+  readonly #maxConcurrency: number;
+  readonly #intervalMs: number;
+  constructor(maxConcurrency = 1, intervalMs = 5000) {
+    this.#maxConcurrency = maxConcurrency;
+    this.#intervalMs = intervalMs;
+  }
+  async wait(shard: number): Promise<void> {
+    const key = shard % this.#maxConcurrency;
+    const now = Date.now();
+    const at = Math.max(now, this.#next.get(key) ?? 0);
+    this.#next.set(key, at + this.#intervalMs);
+    if (at > now) await sleep(at - now);
+  }
+}
+
+export interface ShardOptions {
+  id: number;
+  total: number;
+  token: string;
+  intents: number;
+  url: string;
+  identify: IdentifyQueue;
+  /** First reconnect delay; doubles per failed attempt up to 30 s. */
+  reconnectBaseMs?: number;
+}
+
+/**
+ * One gateway connection. Events: `dispatch` (type, data), `ready`, `resumed`, `reconnecting` (resume?), `fatal`
+ * (close code), `closed` (code).
+ */
+export class Shard extends EventEmitter {
+  readonly id: number;
+  readonly #options: ShardOptions;
+  #ws: WebSocket | null = null;
+  #seq: number | null = null;
+  #sessionId: string | null = null;
+  #resumeUrl: string | null = null;
+  #heartbeat: NodeJS.Timeout | null = null;
+  #acked = true;
+  #stopped = false;
+  #attempts = 0;
+
+  constructor(options: ShardOptions) {
+    super();
+    this.id = options.id;
+    this.#options = options;
+  }
+
+  get sessionId() {
+    return this.#sessionId;
+  }
+  get seq() {
+    return this.#seq;
+  }
+
+  connect(): void {
+    this.#stopped = false;
+    const resuming = this.#canResume();
+    const base = (resuming && this.#resumeUrl) || this.#options.url;
+    const url = new URL(base);
+    url.searchParams.set("v", String(API_VERSION));
+    url.searchParams.set("encoding", "json");
+    const ws = new WebSocket(url);
+    this.#ws = ws;
+    ws.addEventListener("message", (e) => {
+      if (this.#ws !== ws) return;
+      let payload: Payload;
+      try {
+        payload = JSON.parse(typeof e.data === "string" ? e.data : Buffer.from(e.data as ArrayBuffer).toString("utf8"));
+      } catch {
+        return;
+      }
+      this.#onPayload(payload);
+    });
+    ws.addEventListener("close", (e) => {
+      if (this.#ws === ws) this.#onClose(e.code);
+    });
+    ws.addEventListener("error", () => {
+      // A close event follows.
+    });
+  }
+
+  /** Close for good (ends the session). */
+  stop(): void {
+    this.#stopped = true;
+    this.#stopHeartbeat();
+    const ws = this.#ws;
+    this.#ws = null;
+    try {
+      ws?.close(1000);
+    } catch {}
+  }
+
+  #canResume(): boolean {
+    return this.#sessionId !== null && this.#seq !== null;
+  }
+
+  #send(payload: Payload): void {
+    if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.send(JSON.stringify(payload));
+  }
+
+  #onPayload(payload: Payload): void {
+    if (typeof payload.s === "number") this.#seq = payload.s;
+    switch (payload.op) {
+      case GatewayOp.HELLO: {
+        const interval = (payload.d as { heartbeat_interval: number }).heartbeat_interval;
+        this.#startHeartbeat(interval);
+        void this.#authenticate();
+        return;
+      }
+      case GatewayOp.HEARTBEAT:
+        this.#send({ op: GatewayOp.HEARTBEAT, d: this.#seq });
+        return;
+      case GatewayOp.HEARTBEAT_ACK:
+        this.#acked = true;
+        return;
+      case GatewayOp.RECONNECT:
+        this.#reconnect(true);
+        return;
+      case GatewayOp.INVALID_SESSION:
+        if (payload.d !== true) {
+          this.#sessionId = null;
+          this.#seq = null;
+        }
+        // Discord asks for a 1-5 s wait before identifying again.
+        this.#reconnect(payload.d === true, payload.d === true ? 0 : 1000 + Math.random() * 4000);
+        return;
+      case GatewayOp.DISPATCH: {
+        this.#attempts = 0;
+        if (payload.t === "READY") {
+          const d = payload.d as { session_id: string; resume_gateway_url: string };
+          this.#sessionId = d.session_id;
+          this.#resumeUrl = d.resume_gateway_url;
+          this.emit("ready", payload.d);
+        } else if (payload.t === "RESUMED") this.emit("resumed");
+        if (payload.t) this.emit("dispatch", payload.t, payload.d);
+        return;
+      }
+    }
+  }
+
+  async #authenticate(): Promise<void> {
+    const ws = this.#ws;
+    if (this.#canResume()) {
+      this.#send({ op: GatewayOp.RESUME, d: { token: this.#options.token, session_id: this.#sessionId, seq: this.#seq } });
+      return;
+    }
+    await this.#options.identify.wait(this.id);
+    if (this.#ws !== ws) return;
+    this.#send({
+      op: GatewayOp.IDENTIFY,
+      d: {
+        token: this.#options.token,
+        intents: this.#options.intents,
+        properties: { os: process.platform, browser: "camel-bots", device: "camel-bots" },
+        shard: [this.id, this.#options.total],
+      },
+    });
+  }
+
+  #startHeartbeat(interval: number): void {
+    this.#stopHeartbeat();
+    this.#acked = true;
+    const beat = () => {
+      if (!this.#acked) {
+        // No ack since the last beat: the connection is a zombie.
+        this.#reconnect(true);
+        return;
+      }
+      this.#acked = false;
+      this.#send({ op: GatewayOp.HEARTBEAT, d: this.#seq });
+    };
+    // The first beat is jittered, as Discord asks, so shards don't beat in lockstep.
+    this.#heartbeat = setTimeout(() => {
+      beat();
+      this.#heartbeat = setInterval(beat, interval);
+    }, interval * Math.random());
+  }
+
+  #stopHeartbeat(): void {
+    if (this.#heartbeat) {
+      clearTimeout(this.#heartbeat);
+      clearInterval(this.#heartbeat);
+    }
+    this.#heartbeat = null;
+  }
+
+  /** Drop the current socket without waiting for its close handshake (a zombie may never finish it) and reconnect. */
+  #reconnect(resume: boolean, delayMs?: number): void {
+    const ws = this.#ws;
+    this.#ws = null;
+    this.#stopHeartbeat();
+    try {
+      ws?.close(RECONNECT_CLOSE);
+    } catch {}
+    if (!resume) {
+      this.#sessionId = null;
+      this.#seq = null;
+    }
+    this.#schedule(delayMs);
+  }
+
+  #onClose(code: number): void {
+    this.#ws = null;
+    this.#stopHeartbeat();
+    this.emit("closed", code);
+    if (this.#stopped) return;
+    if (FATAL_CLOSE_CODES.has(code)) {
+      this.#stopped = true;
+      this.emit("fatal", code);
+      return;
+    }
+    if (NEW_SESSION_CLOSE_CODES.has(code)) {
+      this.#sessionId = null;
+      this.#seq = null;
+    }
+    this.#schedule();
+  }
+
+  #schedule(delayMs?: number): void {
+    if (this.#stopped) return;
+    const base = this.#options.reconnectBaseMs ?? 1000;
+    const delay = delayMs ?? (this.#attempts === 0 ? 0 : Math.min(30_000, base * 2 ** (this.#attempts - 1)));
+    this.#attempts++;
+    this.emit("reconnecting", this.#canResume());
+    setTimeout(() => {
+      if (!this.#stopped && !this.#ws) this.connect();
+    }, delay);
+  }
+}
+
+export interface GatewayOptions {
+  token: string;
+  intents: number;
+  /** For GET /gateway/bot (the URL, recommended shard count and identify concurrency). */
+  rest: DiscordRest;
+  /** Total shards; defaults to Discord's recommendation. */
+  totalShards?: number;
+  /** The shards this process runs (for splitting shards over nodes); defaults to all. */
+  shardIds?: number[];
+  identifyIntervalMs?: number;
+  reconnectBaseMs?: number;
+}
+
+/** All of this process's shards. Re-emits shard events with the shard id appended. */
+export class Gateway extends EventEmitter {
+  readonly shards: Shard[] = [];
+  readonly #options: GatewayOptions;
+
+  constructor(options: GatewayOptions) {
+    super();
+    this.#options = options;
+  }
+
+  async start(): Promise<void> {
+    const info = await this.#options.rest.get<{ url: string; shards: number; session_start_limit: { remaining: number; reset_after: number; max_concurrency: number } }>("/gateway/bot");
+    const total = this.#options.totalShards ?? info.shards;
+    const ids = this.#options.shardIds ?? [...Array(total).keys()];
+    if (info.session_start_limit.remaining < ids.length) {
+      throw new Error(`Discord allows ${info.session_start_limit.remaining} more gateway sessions until ${new Date(Date.now() + info.session_start_limit.reset_after).toISOString()}`);
+    }
+    const identify = new IdentifyQueue(info.session_start_limit.max_concurrency || 1, this.#options.identifyIntervalMs ?? 5000);
+    for (const id of ids) {
+      if (id < 0 || id >= total) throw new Error(`shard ${id} is outside 0..${total - 1}`);
+      const shard = new Shard({ id, total, token: this.#options.token, intents: this.#options.intents, url: info.url, identify, reconnectBaseMs: this.#options.reconnectBaseMs });
+      for (const event of ["dispatch", "ready", "resumed", "reconnecting", "fatal", "closed"]) {
+        shard.on(event, (...args: unknown[]) => this.emit(event, ...args, id));
+      }
+      this.shards.push(shard);
+      shard.connect();
+    }
+  }
+
+  stop(): void {
+    for (const shard of this.shards) shard.stop();
+  }
+}
+
+/** Which shard receives a guild's events. */
+export function shardOf(guild: Snowflake, total: number): number {
+  return Number((BigInt(guild) >> 22n) % BigInt(total));
+}
+
+/**
+ * The edge's dispatch handler: messages become `MessageEvent`s for their bots; GUILD_CREATE and GUILD_DELETE track
+ * installs (a GUILD_DELETE with `unavailable` is an outage, not a removal).
+ */
+export function gatewayHandler(options: { directory: BotDirectory; dispatch: (event: MessageEvent) => void | Promise<void>; onError?: (error: unknown) => void }) {
+  let appUserId: Snowflake | null = null;
+  const onError = options.onError ?? ((error) => console.error("discord gateway:", error));
+  return (type: string, data: unknown): Promise<void> => {
+    const run = async () => {
+      switch (type) {
+        case "READY":
+          appUserId = (data as { user: { id: Snowflake } }).user.id;
+          return;
+        case "MESSAGE_CREATE": {
+          if (!appUserId) return;
+          for (const event of await routeMessage(options.directory, appUserId, data as RawMessage)) {
+            await Promise.resolve(options.dispatch(event)).catch(onError);
+          }
+          return;
+        }
+        case "GUILD_CREATE": {
+          const guild = data as { id: Snowflake; name?: string; unavailable?: boolean };
+          if (!guild.unavailable) await options.directory.guildInstalled(guild.id, guild.name ?? "");
+          return;
+        }
+        case "GUILD_DELETE": {
+          const guild = data as { id: Snowflake; unavailable?: boolean };
+          if (!guild.unavailable) await options.directory.guildRemoved(guild.id);
+          return;
+        }
+      }
+    };
+    return run().catch(onError);
+  };
+}

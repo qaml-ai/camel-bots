@@ -1,0 +1,289 @@
+import { test, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { CommandEvent, InteractionEvent } from "../src/types.ts";
+import { MemoryBotDirectory } from "../src/discord/directory.ts";
+import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
+import { nodeListener } from "../src/discord/http.ts";
+import { NOT_AVAILABLE, NOT_OURS, createInteractionHandler } from "../src/discord/interactions.ts";
+import { DiscordRest } from "../src/discord/rest.ts";
+import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+
+const APP = "500000000000000001";
+const GUILD = "100000000000000001";
+const CHANNEL = "200000000000000001";
+const USER = { id: "300000000000000001", username: "ana", global_name: "Ana" };
+
+const fake = await new FakeRest().start();
+const keys = ed25519();
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url });
+const directory = new MemoryBotDirectory();
+await directory.upsertBot({ id: "mochi1", name: "mochi" });
+await directory.upsertBot({ id: "rex1", name: "rex" });
+await directory.upsertBot({ id: "away1", name: "away" });
+await directory.bind("mochi1", GUILD, [CHANNEL]);
+await directory.bind("rex1", GUILD, []);
+
+let dispatched: Array<CommandEvent | InteractionEvent> = [];
+let dispatchImpl: (e: CommandEvent | InteractionEvent) => void | Promise<void> = (e) => {
+  dispatched.push(e);
+};
+let slowDirectoryMs = 0;
+const slowDirectory = new Proxy(directory, {
+  get(target, prop, receiver) {
+    const value = Reflect.get(target, prop, receiver);
+    if (typeof value !== "function") return value;
+    return async (...args: unknown[]) => {
+      if (slowDirectoryMs) await new Promise((r) => setTimeout(r, slowDirectoryMs));
+      return value.apply(target, args);
+    };
+  },
+});
+const handler = createInteractionHandler({
+  publicKey: keys.publicKeyHex,
+  applicationId: APP,
+  directory: slowDirectory,
+  rest,
+  dispatch: (e) => dispatchImpl(e),
+  routeBudgetMs: 300,
+  onError: () => {},
+});
+const server = createServer(nodeListener(handler));
+await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/interactions`;
+after(async () => {
+  server.closeAllConnections();
+  server.close();
+  await fake.stop();
+});
+beforeEach(() => {
+  fake.requests.length = 0;
+  fake.handler = () => undefined;
+  dispatched = [];
+  dispatchImpl = (e) => {
+    dispatched.push(e);
+  };
+  slowDirectoryMs = 0;
+});
+
+async function post(interaction: object, { sign = true } = {}) {
+  const body = JSON.stringify(interaction);
+  const headers: Record<string, string> = { "content-type": "application/json", ...(sign ? signRequest(keys.privateKey, body) : {}) };
+  const t0 = Date.now();
+  const response = await fetch(endpoint, { method: "POST", headers, body });
+  const text = await response.text();
+  return { status: response.status, body: text ? (JSON.parse(text.startsWith("{") ? text : "null") ?? text) : null, ms: Date.now() - t0 };
+}
+
+const command = (name: string, sub: string, options: object[] = [], extra: object = {}) => ({
+  id: snowflake(),
+  application_id: APP,
+  type: 2,
+  token: `token-${snowflake()}`,
+  guild_id: GUILD,
+  channel_id: CHANNEL,
+  member: { user: USER, nick: null },
+  data: { id: "600000000000000001", name, type: 1, options: [{ type: 1, name: sub, options }] },
+  ...extra,
+});
+
+const component = (customId: string, extra: object = {}) => ({
+  id: snowflake(),
+  application_id: APP,
+  type: 3,
+  token: `token-${snowflake()}`,
+  guild_id: GUILD,
+  channel_id: CHANNEL,
+  member: { user: USER },
+  message: { id: snowflake() },
+  data: { custom_id: customId, component_type: 2 },
+  ...extra,
+});
+
+const host = (event: CommandEvent | InteractionEvent) => new DiscordBotHost({ rest, applicationId: APP, directory, limiter: new SendLimiter(), event });
+
+test("PING is answered with PONG; unsigned and badly signed requests get 401", async () => {
+  assert.deepEqual((await post({ id: "1", type: 1, token: "x", application_id: APP })).body, { type: 1 });
+  assert.equal((await post({ type: 1 }, { sign: false })).status, 401);
+  const body = JSON.stringify({ type: 1 });
+  const headers = signRequest(keys.privateKey, body);
+  const r = await fetch(endpoint, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: body.replace("1", "2") });
+  assert.equal(r.status, 401);
+  assert.equal((await fetch(endpoint)).status, 405);
+});
+
+test("a slash command round-trip: deferred ack, CommandEvent, reply edits the original, then follows up", async () => {
+  const interaction = command("mochi", "roll", [{ name: "sides", type: 4, value: 20 }, { name: "who", type: 6, value: "300000000000000009" }]);
+  const ack = await post(interaction);
+  assert.deepEqual(ack.body, { type: 5 });
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as CommandEvent;
+  assert.deepEqual(
+    { ...event, at: undefined },
+    {
+      kind: "command",
+      bot: "mochi1",
+      guild: GUILD,
+      channel: CHANNEL,
+      user: { id: USER.id, name: "Ana" },
+      at: undefined,
+      interaction: { id: interaction.id, token: interaction.token },
+      name: "roll",
+      options: { sides: 20, who: "300000000000000009" },
+    },
+  );
+  assert.ok(Math.abs(event.at - Date.now()) < 5000, "at comes from the snowflake");
+  assert.equal(await directory.dmBot(USER.id), "mochi1", "using a command points the user's DMs at the bot");
+
+  const h = host(event);
+  const first = await h.reply(event, "You rolled 7");
+  const second = await h.reply(event, { content: "again?", components: [{ type: "row", components: [{ type: "button", customId: "again", label: "Again" }] }] });
+  const [edit, follow] = fake.requests;
+  assert.equal(edit!.method, "PATCH");
+  assert.equal(edit!.path, `/webhooks/${APP}/${interaction.token}/messages/@original`);
+  assert.equal(edit!.headers.authorization, undefined);
+  assert.equal(edit!.body.content, "You rolled 7");
+  assert.equal(follow!.method, "POST");
+  assert.equal(follow!.path, `/webhooks/${APP}/${interaction.token}`);
+  assert.equal(follow!.body.components[0].components[0].custom_id, "b:mochi1:again");
+  assert.equal(await directory.sentBy(CHANNEL, first.id!), "mochi1");
+  assert.equal(await directory.sentBy(CHANNEL, second.id!), "mochi1");
+  await h.finalize({ ok: true });
+  assert.equal(fake.requests.length, 2, "nothing to clean up after a reply");
+});
+
+test("an ephemeral first reply replaces the public 'thinking…' with an ephemeral follow-up", async () => {
+  await post(command("mochi", "secret"));
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as CommandEvent;
+  await host(event).reply(event, { content: "psst", ephemeral: true });
+  assert.deepEqual(
+    fake.requests.map((r) => `${r.method} ${r.path}`),
+    [`DELETE /webhooks/${APP}/${event.interaction.token}/messages/@original`, `POST /webhooks/${APP}/${event.interaction.token}`],
+  );
+  assert.equal(fake.requests[1]!.body.flags, 64);
+});
+
+test("a command the bot never answers: 'thinking…' is removed, or replaced with an error when it failed", async () => {
+  await post(command("mochi", "quiet"));
+  await post(command("mochi", "broken"));
+  await until(() => dispatched.length === 2);
+  const [quiet, broken] = dispatched as CommandEvent[];
+  await host(quiet!).finalize({ ok: true });
+  await host(broken!).finalize({ ok: false });
+  assert.deepEqual(
+    fake.requests.map((r) => `${r.method} ${r.path.replace(/token-\d+/, "T")}`),
+    [`DELETE /webhooks/${APP}/T/messages/@original`, `PATCH /webhooks/${APP}/T/messages/@original`],
+  );
+  assert.match(fake.requests[1]!.body.content, /went wrong/);
+});
+
+test("unknown commands and missing subcommands get an immediate ephemeral answer", async () => {
+  const ack = await post(command("ghost", "roll"));
+  assert.deepEqual(ack.body, { type: 4, data: { content: NOT_AVAILABLE, flags: 64 } });
+  const away = await post(command("away", "roll"));
+  assert.equal(away.body.data.content, NOT_AVAILABLE, "a bot that isn't bound to this guild");
+  const noSub = await post({ ...command("mochi", "x"), data: { name: "mochi", type: 1, options: [] } });
+  assert.equal(noSub.body.type, 4);
+  assert.equal(dispatched.length, 0);
+});
+
+test("a button round-trip: the bot's id comes back without its namespace; reply follows up; edit updates the message", async () => {
+  const interaction = component("b:mochi1:inc");
+  const ack = await post(interaction);
+  assert.deepEqual(ack.body, { type: 6 });
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as InteractionEvent;
+  assert.equal(event.kind, "interaction");
+  assert.equal(event.bot, "mochi1");
+  assert.equal(event.customId, "inc");
+  assert.deepEqual(event.message, { id: interaction.message.id });
+
+  const h = host(event);
+  await h.reply(event, "counted");
+  await h.edit(CHANNEL, interaction.message.id, { content: "Count: 2", components: [{ type: "row", components: [{ type: "button", customId: "inc", label: "+1" }] }] });
+  assert.deepEqual(
+    fake.requests.map((r) => `${r.method} ${r.path}`),
+    [`POST /webhooks/${APP}/${interaction.token}`, `PATCH /webhooks/${APP}/${interaction.token}/messages/@original`],
+  );
+  assert.equal(fake.requests[1]!.body.components[0].components[0].custom_id, "b:mochi1:inc");
+  await h.finalize({ ok: true });
+  assert.equal(fake.requests.length, 2, "a component's silent ack needs no clean-up");
+});
+
+test("a select and a modal carry their values and fields", async () => {
+  await post({ ...component("b:mochi1:pick"), data: { custom_id: "b:mochi1:pick", component_type: 3, values: ["a", "b"] } });
+  await post({
+    ...component("b:mochi1:form"),
+    type: 5,
+    message: undefined,
+    data: {
+      custom_id: "b:mochi1:form",
+      components: [
+        { type: 1, components: [{ type: 4, custom_id: "b:mochi1:name", value: "Mochi" }] },
+        { type: 18, component: { type: 4, custom_id: "age", value: "3" } },
+      ],
+    },
+  });
+  await until(() => dispatched.length === 2);
+  const [select, modal] = dispatched as InteractionEvent[];
+  assert.deepEqual(select!.values, ["a", "b"]);
+  assert.deepEqual(modal!.fields, { name: "Mochi", age: "3" });
+  assert.equal(modal!.message, undefined);
+});
+
+test("spoofing: foreign or unknown namespaces, unbound bots and mismatched senders are refused", async () => {
+  const notOurs = await post(component("inc"));
+  assert.deepEqual(notOurs.body, { type: 4, data: { content: NOT_OURS, flags: 64 } });
+  assert.equal((await post(component("b:nobody:inc"))).body.data.content, NOT_AVAILABLE);
+  assert.equal((await post(component("b:away1:inc"))).body.data.content, NOT_AVAILABLE, "the bot isn't in this guild");
+
+  // rex's button id on a message the ledger says mochi sent: someone forged it.
+  const message = snowflake();
+  await directory.recordSent("mochi1", CHANNEL, message);
+  assert.equal((await post(component("b:rex1:inc", { message: { id: message } }))).body.data.content, NOT_OURS);
+  // The same id on rex's own message is fine.
+  const own = snowflake();
+  await directory.recordSent("rex1", CHANNEL, own);
+  assert.deepEqual((await post(component("b:rex1:inc", { message: { id: own } }))).body, { type: 6 });
+
+  // A bot that writes another bot's namespace into its custom id only nests it in its own.
+  await until(() => dispatched.length === 1);
+  dispatched = [];
+  const event = { kind: "interaction", bot: "mochi1", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: Date.now(), customId: "x", interaction: { id: "1", token: "tok" } } as InteractionEvent;
+  await host(event).send(CHANNEL, { components: [{ type: "row", components: [{ type: "button", customId: "b:rex1:inc", label: "Spoof" }] }] });
+  const sent = fake.requests.at(-1)!.body.components[0].components[0].custom_id;
+  assert.equal(sent, "b:mochi1:b:rex1:inc");
+  await post(component(sent));
+  await until(() => dispatched.length === 1);
+  assert.equal(dispatched[0]!.bot, "mochi1");
+  assert.equal((dispatched[0] as InteractionEvent).customId, "b:rex1:inc");
+});
+
+test("the ack never waits for the bot's handler", async () => {
+  dispatchImpl = () => new Promise(() => {});
+  const ack = await post(command("mochi", "slow"));
+  assert.deepEqual(ack.body, { type: 5 });
+  assert.ok(ack.ms < 1000, `acked in ${ack.ms} ms`);
+});
+
+test("slow routing: the deferral goes out within the budget and the bot still runs behind it", async () => {
+  slowDirectoryMs = 700;
+  const ack = await post(command("mochi", "roll"));
+  assert.deepEqual(ack.body, { type: 5 });
+  assert.ok(ack.ms < 650, `acked in ${ack.ms} ms, within Discord's 3 s`);
+  assert.equal(dispatched.length, 0);
+  await until(() => dispatched.length === 1, 5000);
+  assert.equal(dispatched[0]!.bot, "mochi1");
+});
+
+test("slow routing that then fails tells the user through the interaction webhook", async () => {
+  slowDirectoryMs = 700;
+  const interaction = command("ghost", "roll");
+  const ack = await post(interaction);
+  assert.deepEqual(ack.body, { type: 5 });
+  await until(() => fake.requests.length === 1, 5000);
+  assert.equal(fake.requests[0]!.path, `/webhooks/${APP}/${interaction.token}/messages/@original`);
+  assert.equal(fake.requests[0]!.body.content, NOT_AVAILABLE);
+});

@@ -1,0 +1,182 @@
+import { test, after, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import type { MessageEvent } from "../src/types.ts";
+import { EDGE_INTENTS } from "../src/discord/api.ts";
+import { MemoryBotDirectory } from "../src/discord/directory.ts";
+import { Gateway, gatewayHandler, shardOf } from "../src/discord/gateway.ts";
+import { DiscordRest } from "../src/discord/rest.ts";
+import { FakeGateway, FakeRest, snowflake, until } from "./discord/fakes.ts";
+
+const fakeRest = await new FakeRest().start();
+let gw: FakeGateway;
+let gateway: Gateway | null = null;
+after(() => fakeRest.stop());
+beforeEach(async () => {
+  gw = await new FakeGateway().start();
+  fakeRest.handler = (r) =>
+    r.path === "/gateway/bot" ? { body: { url: gw.url, shards: 2, session_start_limit: { total: 1000, remaining: 999, reset_after: 1000, max_concurrency: 1 } } } : undefined;
+});
+afterEach(async () => {
+  gateway?.stop();
+  gateway = null;
+  await gw.stop();
+});
+
+function start(options: Partial<ConstructorParameters<typeof Gateway>[0]> = {}) {
+  gateway = new Gateway({ token: "gw-token", intents: EDGE_INTENTS, rest: new DiscordRest({ token: "gw-token", baseUrl: fakeRest.url }), identifyIntervalMs: 100, reconnectBaseMs: 20, ...options });
+  const dispatches: Array<{ t: string; d: any; shard: number }> = [];
+  gateway.on("dispatch", (t: string, d: unknown, shard: number) => dispatches.push({ t, d, shard }));
+  return { gateway, dispatches, ready: gateway.start() };
+}
+
+const identifies = () => gw.connections.flatMap((c) => c.received.filter((p) => p.op === 2).map((p) => p.d));
+
+test("identifies every shard with its shard pair and the intents", async () => {
+  const { dispatches, ready } = start();
+  await ready;
+  await gw.until(() => dispatches.filter((d) => d.t === "READY").length === 2);
+  const ids = identifies();
+  assert.deepEqual(ids.map((d) => d.shard).sort(), [[0, 2], [1, 2]]);
+  assert.equal(ids[0].token, "gw-token");
+  assert.equal(ids[0].intents, EDGE_INTENTS);
+  assert.ok(gw.connections.every((c) => c.path.includes("v=10") && c.path.includes("encoding=json")));
+});
+
+test("identify spacing: one per interval per rate-limit key", async () => {
+  const stamps: number[] = [];
+  const { gateway, ready } = start({ identifyIntervalMs: 200 });
+  gateway.on("ready", () => stamps.push(Date.now()));
+  await ready;
+  await until(() => stamps.length === 2, 3000);
+  assert.ok(stamps[1]! - stamps[0]! >= 150, `identifies ${stamps[1]! - stamps[0]!} ms apart`);
+});
+
+test("runs only the shards it is given", async () => {
+  const { dispatches, ready } = start({ shardIds: [1], totalShards: 4 });
+  await ready;
+  await gw.until(() => dispatches.some((d) => d.t === "READY"));
+  assert.deepEqual(identifies().map((d) => d.shard), [[1, 4]]);
+  assert.equal(dispatches[0]!.shard, 1);
+  assert.equal(shardOf("100000000000000001", 4), Number((100000000000000001n >> 22n) % 4n));
+});
+
+test("heartbeats with the last sequence number", async () => {
+  const { dispatches, ready } = start({ shardIds: [0] });
+  await ready;
+  await gw.until(() => dispatches.some((d) => d.t === "READY"));
+  await gw.until(() => gw.connections[0]!.received.some((p) => p.op === 1 && p.d === 1));
+});
+
+test("resumes after a dropped connection and receives the events it missed", async () => {
+  const { gateway, dispatches, ready } = start({ shardIds: [0], totalShards: 1 });
+  await ready;
+  await gw.until(() => dispatches.some((d) => d.t === "READY"));
+  const first = gw.connections[0]!;
+  const session = [...gw.sessions.keys()][0]!;
+  gw.dispatch(first, session, "MESSAGE_CREATE", { id: "1", content: "before" });
+  await gw.until(() => dispatches.some((d) => d.d?.content === "before"));
+
+  gw.missed = [{ t: "MESSAGE_CREATE", d: { id: "2", content: "while away" } }];
+  let resumed = false;
+  gateway.on("resumed", () => (resumed = true));
+  first.ws.terminate();
+  await gw.until(() => resumed);
+
+  const second = gw.connections[1]!;
+  assert.match(second.path, /^\/resume\?/, "reconnects to resume_gateway_url");
+  const resume = second.received.find((p) => p.op === 6);
+  assert.deepEqual(resume.d, { token: "gw-token", session_id: session, seq: 2 });
+  assert.equal(second.received.filter((p) => p.op === 2).length, 0, "no new identify");
+  assert.deepEqual(dispatches.filter((d) => d.t === "MESSAGE_CREATE").map((d) => d.d.content), ["before", "while away"]);
+});
+
+test("a zombie connection (no heartbeat ack) is dropped and resumed", async () => {
+  const { gateway, dispatches, ready } = start({ shardIds: [0], totalShards: 1 });
+  await ready;
+  await gw.until(() => dispatches.some((d) => d.t === "READY"));
+  let resumed = false;
+  gateway.on("resumed", () => (resumed = true));
+  gw.ackHeartbeats = false;
+  await gw.until(() => gw.connections.length === 2);
+  gw.ackHeartbeats = true;
+  await gw.until(() => resumed);
+  assert.ok(gw.connections[1]!.received.some((p) => p.op === 6));
+});
+
+test("op 7 (reconnect) resumes; op 9 (invalid session, resumable) resumes", async () => {
+  const { gateway, dispatches, ready } = start({ shardIds: [0], totalShards: 1 });
+  await ready;
+  await gw.until(() => dispatches.some((d) => d.t === "READY"));
+  let resumes = 0;
+  gateway.on("resumed", () => resumes++);
+  gw.connections[0]!.send({ op: 7, d: null });
+  await gw.until(() => resumes === 1);
+  gw.connections[1]!.send({ op: 9, d: true });
+  await gw.until(() => resumes === 2);
+  assert.equal(identifies().length, 1);
+});
+
+test("a close that ends the session (4009) identifies again", async () => {
+  const { dispatches, ready } = start({ shardIds: [0], totalShards: 1 });
+  await ready;
+  await gw.until(() => dispatches.some((d) => d.t === "READY"));
+  gw.connections[0]!.ws.close(4009, "session timed out");
+  await gw.until(() => dispatches.filter((d) => d.t === "READY").length === 2);
+  assert.equal(identifies().length, 2);
+  assert.equal(gw.connections[1]!.received.filter((p) => p.op === 6).length, 0);
+});
+
+test("fatal close codes (bad token, disallowed intents) stop the shard", async () => {
+  const { gateway, dispatches, ready } = start({ shardIds: [0], totalShards: 1 });
+  let fatal: number | null = null;
+  gateway.on("fatal", (code: number) => (fatal = code));
+  await ready;
+  await gw.until(() => dispatches.some((d) => d.t === "READY"));
+  gw.connections[0]!.ws.close(4014, "Disallowed intent(s)");
+  await gw.until(() => fatal === 4014);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(gw.connections.length, 1, "no reconnect");
+});
+
+test("refuses to start without enough session starts left", async () => {
+  fakeRest.handler = () => ({ body: { url: gw.url, shards: 2, session_start_limit: { total: 1000, remaining: 1, reset_after: 60000, max_concurrency: 1 } } });
+  const { ready } = start();
+  await assert.rejects(ready, /1 more gateway sessions/);
+});
+
+test("the dispatch handler routes messages to bots and tracks installs", async () => {
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "mochi1", name: "mochi" });
+  await directory.bind("mochi1", "100000000000000001", ["200000000000000001"]);
+  const events: MessageEvent[] = [];
+  const handle = gatewayHandler({ directory, dispatch: (e) => void events.push(e) });
+  const message = { id: snowflake(), channel_id: "200000000000000001", guild_id: "100000000000000001", author: { id: "300000000000000001", username: "ana" }, content: "hello" };
+  await handle("MESSAGE_CREATE", message);
+  assert.equal(events.length, 0, "nothing routes before READY names the app's user");
+  await handle("READY", { user: { id: "999000000000000001" } });
+  await handle("MESSAGE_CREATE", message);
+  assert.deepEqual(events.map((e) => [e.bot, e.message.content]), [["mochi1", "hello"]]);
+
+  await handle("GUILD_CREATE", { id: "100000000000000001", name: "Cafe" });
+  assert.equal(directory.installed.get("100000000000000001"), "Cafe");
+  await handle("GUILD_DELETE", { id: "100000000000000001", unavailable: true });
+  assert.ok(directory.installed.has("100000000000000001"), "an outage isn't a removal");
+  await handle("GUILD_DELETE", { id: "100000000000000001" });
+  assert.ok(!directory.installed.has("100000000000000001"));
+});
+
+test("end to end: a gateway MESSAGE_CREATE becomes a bot's MessageEvent", async () => {
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "mochi1", name: "mochi" });
+  await directory.bind("mochi1", "100000000000000001", []);
+  const events: MessageEvent[] = [];
+  const { gateway, dispatches, ready } = start({ shardIds: [0], totalShards: 1 });
+  gateway.on("dispatch", gatewayHandler({ directory, dispatch: (e) => void events.push(e) }));
+  await ready;
+  await gw.until(() => dispatches.some((d) => d.t === "READY"));
+  const session = [...gw.sessions.keys()][0]!;
+  gw.dispatch(gw.connections[0]!, session, "MESSAGE_CREATE", { id: snowflake(), channel_id: "200000000000000009", guild_id: "100000000000000001", author: { id: "300000000000000001", username: "ana" }, content: "mochi, hi" });
+  await until(() => events.length === 1);
+  assert.equal(events[0]!.bot, "mochi1");
+  assert.equal(events[0]!.message.mentionsBot, true);
+});

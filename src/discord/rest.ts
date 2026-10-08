@@ -1,0 +1,285 @@
+/**
+ * A small Discord REST client: per-route buckets learned from the rate-limit headers, a global limit (proactive 50/s
+ * plus global 429s), 429 retry-after, a bounded queue and per-attempt and overall timeouts. Requests in one route are
+ * sent one at a time, so a bucket's remaining count is never raced.
+ */
+
+import { setTimeout as sleep } from "node:timers/promises";
+import { DEFAULT_API_BASE } from "./api.ts";
+
+export interface RestOptions {
+  token: string;
+  baseUrl?: string;
+  /** Per attempt. */
+  timeoutMs?: number;
+  /** For the whole request, waits and retries included: a request that would have to wait past it fails instead. */
+  deadlineMs?: number;
+  /** Requests queued or in flight before new ones are refused. */
+  maxQueue?: number;
+  /** Retries after a 429 or a 5xx (5xx only for non-POST requests). */
+  maxRetries?: number;
+  /** Discord's global limit is 50 requests per second per bot token. */
+  globalPerSecond?: number;
+  userAgent?: string;
+}
+
+export interface RequestOptions {
+  body?: unknown;
+  query?: Record<string, string | number | boolean | undefined>;
+  /** Send `Authorization: Bot …`. Interaction webhooks don't need it. */
+  auth?: boolean;
+}
+
+export class DiscordApiError extends Error {
+  readonly status: number;
+  /** Discord's JSON error code, when there is one. */
+  readonly code: number | undefined;
+  readonly body: unknown;
+  constructor(method: string, route: string, status: number, body: unknown) {
+    const code = typeof body === "object" && body !== null && typeof (body as { code?: unknown }).code === "number" ? (body as { code: number }).code : undefined;
+    const message = typeof body === "object" && body !== null && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "";
+    super(`Discord ${method} ${route} failed: ${status}${code !== undefined ? ` (${code})` : ""}${message ? ` ${message}` : ""}`);
+    this.name = "DiscordApiError";
+    this.status = status;
+    this.code = code;
+    this.body = body;
+  }
+}
+
+export class RateLimitedError extends Error {
+  readonly retryAfterMs: number;
+  constructor(route: string, retryAfterMs: number) {
+    super(`Discord ${route} is rate limited for ${Math.ceil(retryAfterMs)} ms`);
+    this.name = "RateLimitedError";
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+export class QueueFullError extends Error {
+  constructor(max: number) {
+    super(`the Discord request queue is full (${max})`);
+    this.name = "QueueFullError";
+  }
+}
+
+interface Bucket {
+  remaining: number;
+  resetAt: number;
+}
+
+const MAJOR_PARENTS = new Set(["channels", "guilds", "webhooks"]);
+
+/**
+ * The rate-limit route of a request: the method and path with ids replaced, except the major parameter (the first
+ * channel, guild or webhook id and token), and reaction emoji collapsed. Requests with the same route share a bucket.
+ */
+export function routeOf(method: string, path: string): { route: string; major: string; interaction: boolean } {
+  const segments = path.split("?")[0]!.split("/").filter(Boolean);
+  const out: string[] = [];
+  let major = "";
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    const prev = segments[i - 1];
+    if (prev === "reactions") {
+      out.push(":emoji");
+      break;
+    }
+    if (!major && prev && MAJOR_PARENTS.has(prev) && /^\d+$/.test(seg)) {
+      major = seg;
+      out.push(seg);
+      if (prev === "webhooks" && segments[i + 1] && !/^\d+$/.test(segments[i + 1]!) && segments[i + 1] !== "messages") {
+        major += `/${segments[i + 1]}`;
+        out.push(":token");
+        i++;
+      }
+      continue;
+    }
+    out.push(/^\d+$/.test(seg) ? ":id" : seg);
+  }
+  const interaction = segments[0] === "interactions" || (segments[0] === "webhooks" && major.includes("/"));
+  return { route: `${method} /${out.join("/")}`, major, interaction };
+}
+
+export class DiscordRest {
+  readonly baseUrl: string;
+  readonly #token: string;
+  readonly #timeoutMs: number;
+  readonly #deadlineMs: number;
+  readonly #maxQueue: number;
+  readonly #maxRetries: number;
+  readonly #globalPerSecond: number;
+  readonly #userAgent: string;
+  #pending = 0;
+  #globalUntil = 0;
+  #globalWindow: number[] = [];
+  /** route → the bucket hash Discord told us. */
+  readonly #hashes = new Map<string, string>();
+  /** bucket hash + major parameter (or the route, until the hash is known) → its state. */
+  readonly #buckets = new Map<string, Bucket>();
+  /** route + major parameter → the tail of its request chain. */
+  readonly #locks = new Map<string, Promise<unknown>>();
+
+  constructor(options: RestOptions) {
+    this.#token = options.token;
+    this.baseUrl = (options.baseUrl ?? DEFAULT_API_BASE).replace(/\/$/, "");
+    this.#timeoutMs = options.timeoutMs ?? 10_000;
+    this.#deadlineMs = options.deadlineMs ?? 30_000;
+    this.#maxQueue = options.maxQueue ?? 1000;
+    this.#maxRetries = options.maxRetries ?? 3;
+    this.#globalPerSecond = options.globalPerSecond ?? 50;
+    this.#userAgent = options.userAgent ?? "DiscordBot (https://github.com/qaml-ai/camel-bots, 0.1)";
+  }
+
+  /** Requests queued or in flight. */
+  get pending(): number {
+    return this.#pending;
+  }
+
+  get<T = unknown>(path: string, options?: RequestOptions) {
+    return this.request<T>("GET", path, options);
+  }
+  post<T = unknown>(path: string, options?: RequestOptions) {
+    return this.request<T>("POST", path, options);
+  }
+  patch<T = unknown>(path: string, options?: RequestOptions) {
+    return this.request<T>("PATCH", path, options);
+  }
+  put<T = unknown>(path: string, options?: RequestOptions) {
+    return this.request<T>("PUT", path, options);
+  }
+  delete<T = unknown>(path: string, options?: RequestOptions) {
+    return this.request<T>("DELETE", path, options);
+  }
+
+  async request<T = unknown>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+    if (this.#pending >= this.#maxQueue) throw new QueueFullError(this.#maxQueue);
+    this.#pending++;
+    const { route, major, interaction } = routeOf(method, path);
+    const lockKey = `${route}|${major}`;
+    const deadline = Date.now() + this.#deadlineMs;
+    const previous = this.#locks.get(lockKey) ?? Promise.resolve();
+    const run = previous.then(
+      () => this.#send<T>(method, path, options, route, major, interaction, deadline),
+      () => this.#send<T>(method, path, options, route, major, interaction, deadline),
+    );
+    const tail = run.catch(() => undefined);
+    this.#locks.set(lockKey, tail);
+    try {
+      return await run;
+    } finally {
+      this.#pending--;
+      if (this.#locks.get(lockKey) === tail) this.#locks.delete(lockKey);
+    }
+  }
+
+  #bucketKey(route: string, major: string): string {
+    const hash = this.#hashes.get(route);
+    return hash ? `${hash}|${major}` : `${route}|${major}`;
+  }
+
+  async #waitUntil(at: number, deadline: number, route: string): Promise<void> {
+    const wait = at - Date.now();
+    if (wait <= 0) return;
+    if (at > deadline) throw new RateLimitedError(route, wait);
+    await sleep(wait);
+  }
+
+  async #waitGlobal(deadline: number, route: string): Promise<void> {
+    await this.#waitUntil(this.#globalUntil, deadline, route);
+    for (;;) {
+      const now = Date.now();
+      while (this.#globalWindow.length && this.#globalWindow[0]! <= now - 1000) this.#globalWindow.shift();
+      if (this.#globalWindow.length < this.#globalPerSecond) {
+        this.#globalWindow.push(now);
+        return;
+      }
+      await this.#waitUntil(this.#globalWindow[0]! + 1000, deadline, route);
+    }
+  }
+
+  async #send<T>(method: string, path: string, options: RequestOptions, route: string, major: string, interaction: boolean, deadline: number): Promise<T> {
+    const url = new URL(this.baseUrl + path);
+    for (const [k, v] of Object.entries(options.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
+    const headers: Record<string, string> = { "user-agent": this.#userAgent };
+    if (options.auth !== false) headers.authorization = `Bot ${this.#token}`;
+    if (options.body !== undefined) headers["content-type"] = "application/json";
+
+    for (let attempt = 0; ; attempt++) {
+      // Interaction webhooks aren't bound by the bot's global limit.
+      if (!interaction) await this.#waitGlobal(deadline, route);
+      const bucket = this.#buckets.get(this.#bucketKey(route, major));
+      if (bucket && bucket.remaining <= 0) await this.#waitUntil(bucket.resetAt, deadline, route);
+      if (bucket && bucket.remaining > 0) bucket.remaining--;
+
+      const timeout = Math.min(this.#timeoutMs, deadline - Date.now());
+      if (timeout <= 0) throw new RateLimitedError(route, 0);
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method,
+          headers,
+          body: options.body === undefined ? undefined : JSON.stringify(options.body),
+          signal: AbortSignal.timeout(timeout),
+        });
+      } catch (error) {
+        if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+          throw new Error(`Discord ${route} timed out after ${timeout} ms`);
+        }
+        throw error;
+      }
+      this.#learn(route, major, response.headers);
+
+      const text = await response.text();
+      let body: unknown = null;
+      if (text) {
+        try {
+          body = JSON.parse(text);
+        } catch {
+          body = text;
+        }
+      }
+
+      if (response.status === 429) {
+        const retryAfterMs = retryAfter(response.headers, body);
+        const global = response.headers.get("x-ratelimit-global") === "true" || (body as { global?: unknown } | null)?.global === true;
+        if (global) this.#globalUntil = Math.max(this.#globalUntil, Date.now() + retryAfterMs);
+        else {
+          const key = this.#bucketKey(route, major);
+          this.#buckets.set(key, { remaining: 0, resetAt: Math.max(this.#buckets.get(key)?.resetAt ?? 0, Date.now() + retryAfterMs) });
+        }
+        if (attempt >= this.#maxRetries) throw new RateLimitedError(route, retryAfterMs);
+        continue;
+      }
+      if (response.status >= 500 && method !== "POST" && attempt < this.#maxRetries) {
+        await this.#waitUntil(Date.now() + 250 * 2 ** attempt, deadline, route);
+        continue;
+      }
+      if (!response.ok) throw new DiscordApiError(method, route, response.status, body);
+      return body as T;
+    }
+  }
+
+  #learn(route: string, major: string, headers: Headers): void {
+    const hash = headers.get("x-ratelimit-bucket");
+    const remaining = headers.get("x-ratelimit-remaining");
+    const resetAfter = headers.get("x-ratelimit-reset-after");
+    if (hash) this.#hashes.set(route, hash);
+    if (remaining === null || resetAfter === null) return;
+    const key = this.#bucketKey(route, major);
+    this.#buckets.set(key, { remaining: Number(remaining), resetAt: Date.now() + Number(resetAfter) * 1000 });
+    if (this.#buckets.size > 10_000) this.#prune();
+  }
+
+  /** Interaction tokens and channels make new buckets forever; forget the ones that have reset. */
+  #prune(): void {
+    const now = Date.now();
+    for (const [key, bucket] of this.#buckets) if (bucket.resetAt <= now) this.#buckets.delete(key);
+  }
+}
+
+function retryAfter(headers: Headers, body: unknown): number {
+  const fromBody = (body as { retry_after?: unknown } | null)?.retry_after;
+  if (typeof fromBody === "number" && Number.isFinite(fromBody)) return Math.max(0, fromBody * 1000);
+  const fromHeader = Number(headers.get("retry-after"));
+  return Number.isFinite(fromHeader) && fromHeader > 0 ? fromHeader * 1000 : 1000;
+}
