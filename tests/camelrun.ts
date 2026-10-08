@@ -136,7 +136,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
 
   /** The answer to one request: a status and its JSON, or a volume file's content. */
-  async function route(req: IncomingMessage, raw: Buffer, body: any): Promise<[number, unknown] | { content: Buffer; version: number }> {
+  async function route(req: IncomingMessage, raw: Buffer, body: any): Promise<[number, unknown] | { content: Buffer; version: number; partial?: boolean }> {
     const path = req.url!.split("?")[0];
     const query = new URLSearchParams(req.url!.split("?")[1] ?? "");
     const method = req.method!;
@@ -276,6 +276,9 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const found = volume.files.get(name);
     if (!found) return refuse(404, "not_found", `${name} does not exist`);
     if (method === "DELETE") { volume.files.delete(name); return [200, { path: name, deleted: true, seq: ++volume.seq }]; }
+    // A Range read (bytes=<start>-<end>, end inclusive) answers those bytes.
+    const range = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ""));
+    if (range) return { content: found.content.subarray(Number(range[1]), range[2] ? Number(range[2]) + 1 : undefined), version: found.version, partial: true };
     return found;
   }
 
@@ -290,7 +293,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     try {
       const answer = await route(req, raw, body);
       if (Array.isArray(answer)) return send(...answer);
-      res.writeHead(200, { "content-type": "text/plain", "x-file-version": String(answer.version) });
+      res.writeHead(answer.partial ? 206 : 200, { "content-type": "text/plain", "x-file-version": String(answer.version) });
       res.end(answer.content);
     } catch (error) {
       // camelRun's error body: { error: <message>, code }.

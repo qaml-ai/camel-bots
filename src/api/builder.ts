@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Agents, schema, tool, type DefinitionInput } from "@camelai/run";
 import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
-import type { Db } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
-import { Drafts, mountDraft, unmountDraft } from "./drafts.ts";
+import { Drafts, mountDraft, mountedDraft, unmountDraft } from "./drafts.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 
@@ -43,10 +43,20 @@ const TOOLS_PATH = "/builder/mcp";
 const APPLY_WINDOW_MS = 120_000;
 /** Production's public URL: its keys are the plain ones. */
 const PRODUCTION_URL = "https://bots.camelai.com";
+/**
+ * How long one of the tools may take (preview runs an event). camelRun takes a remote MCP server's timeout from the
+ * definition's source: it ignores a tool's own, as it does a tool's executionMode.
+ */
+const TOOLS_TIMEOUT_MS = 120_000;
 /** How long a question camel-builder asks waits for an answer (a new message closes it sooner). */
 const INPUT_EXPIRES_SECONDS = 86_400;
-/** What a tool result carries at most: NOTES.md's characters as a bot opens, problems, versions, a log's characters. */
-const NOTES_LENGTH = 2_048;
+/**
+ * What a tool result carries at most: bots listed and channels per bot, the files and NOTES.md bytes an opened bot
+ * shows, problems, versions, a log's characters.
+ */
+const MAX_BOTS = 100;
+const MAX_CHANNELS = 10;
+const OPEN_LIMITS = { files: 200, notesBytes: 2_048 };
 const MAX_PROBLEMS = 20;
 const MAX_VERSIONS = 20;
 const LOG_LENGTH = 500;
@@ -105,10 +115,14 @@ function mentions(text: string, name: string) {
 
 const clip = (text: string | null, length: number) => text !== null && text.length > length ? `${text.slice(0, length)}…` : text;
 
-/** A check's result with at most MAX_PROBLEMS problems, and how many more there were. */
-function capped<T extends { problems: unknown[] }>(result: T): T & { moreProblems?: number } {
-  if (result.problems.length <= MAX_PROBLEMS) return result;
-  return { ...result, problems: result.problems.slice(0, MAX_PROBLEMS), moreProblems: result.problems.length - MAX_PROBLEMS };
+/** A check's result with at most MAX_PROBLEMS problems and ignored files, and how many more there were. */
+function capped<T extends { problems: unknown[]; ignored?: string[] }>(result: T): T & { moreProblems?: number; moreIgnored?: number } {
+  const { problems, ignored } = result;
+  return {
+    ...result,
+    ...(problems.length > MAX_PROBLEMS ? { problems: problems.slice(0, MAX_PROBLEMS), moreProblems: problems.length - MAX_PROBLEMS } : {}),
+    ...(ignored && ignored.length > MAX_PROBLEMS ? { ignored: ignored.slice(0, MAX_PROBLEMS), moreIgnored: ignored.length - MAX_PROBLEMS } : {}),
+  };
 }
 
 /**
@@ -120,8 +134,9 @@ function capped<T extends { problems: unknown[] }>(result: T): T & { moreProblem
  * the agent's subject (its user) and context (`{ builder: "user" }`), both set when the agent was made and out of the
  * model's reach, and the agent's id. A call is answered only for that user's own camel-builder (recorded in
  * builder_agents), and only about a bot the user owns, named by the call's `bot` argument and checked on every call.
- * check, save and preview also need that bot to be the one open. It never releases or rolls back: those are the
- * user's clicks.
+ * check, save and preview also need that bot's draft to be the one camelRun has at /bot. camelRun runs one step's
+ * tool calls at once (a remote tool's executionMode is not honored), so what changes an agent's mounts holds its
+ * owner's lock (forOwner). It never releases or rolls back: those are the user's clicks.
  *
  * Browsers read the conversation with a short-lived browser token and send through `chat`, the SDK's agent handler at
  * /api/builder/chat, which checks the session on every request. The old per-bot route, /api/bots/:id/builder, reaches
@@ -217,7 +232,7 @@ export class Builder {
       builtins: ["ask_user"],
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
       ...(this.config.model ? { model: this.config.model } : {}),
-      mcpServers: [{ name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct" }],
+      mcpServers: [{ name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct", timeoutMs: TOOLS_TIMEOUT_MS }],
     };
     const definition = await this.agents.runtime.upsertDefinition(definitionKey(this.config.publicUrl), body);
     // Changed by this call (an unchanged upsert returns it as it was), or by another node starting with the same change
@@ -244,25 +259,40 @@ export class Builder {
   }
 
   /**
-   * Make (or bring up to date) a user's camel-builder, with their open bot's draft at /bot. The runtime's own call, not
-   * `agents.upsert`, which would also connect to the agent's events: this process serves no tools over that connection,
-   * and holds none. An upsert without mounts keeps the agent's. What it was set up with is recorded (builder_agents),
-   * and while that is unchanged (the definition's revision, the owner) camelRun is not asked again.
+   * Make (or bring up to date) a user's camel-builder. The runtime's own call, not `agents.upsert`, which would also
+   * connect to the agent's events: this process serves no tools over that connection, and holds none. An upsert
+   * without mounts keeps the agent's; only an agent with nothing at /bot (made again, say) gets its open bot's draft
+   * there, so a running turn's open_bot is never undone. What it was set up with is recorded (builder_agents), and while
+   * that is unchanged (the definition's revision, the owner) camelRun is not asked again.
    */
   async ensureAgent(owner: string): Promise<string> {
     const [definition, { rows }] = await Promise.all([
       this.defined(),
-      this.config.db.query("select agent, setup, open_bot from builder_agents where owner = $1", [owner]),
+      this.config.db.query("select agent, setup from builder_agents where owner = $1", [owner]),
     ]);
     const setup = JSON.stringify([definition.id, definition.revision, owner]);
-    const known = rows[0];
-    if (known?.setup === setup) return known.agent;
+    if (rows[0]?.setup === setup) return rows[0].agent;
     const { session } = await this.agents.runtime.upsertAgent(userAgentKey(this.config.publicUrl, owner), { ...await this.setup(), subject: owner });
-    if (known?.open_bot) await mountDraft(this.agents.runtime, session.id, await this.drafts.volume(known.open_bot));
-    await this.config.db.query(`
-      insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
-      on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now()`, [owner, session.id, setup]);
+    await this.forOwner(owner, async sql => {
+      const open = (await sql.query("select b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1", [owner])).rows[0]?.draft_volume;
+      if (open) await mountDraft(this.agents.runtime, session.id, { id: open }, { replace: false });
+      await sql.query(`
+        insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
+        on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now()`, [owner, session.id, setup]);
+    });
     return session.id;
+  }
+
+  /**
+   * `work`, holding the owner's camel-builder lock until it is done: what reads and writes their agent's mounts and its
+   * open bot never interleaves. camelRun runs the tool calls of one model step at once (a remote tool's
+   * executionMode is not honored), so two open_bot calls can arrive together.
+   */
+  private forOwner<T>(owner: string, work: (sql: Sql) => Promise<T>): Promise<T> {
+    return transaction(this.config.db, async sql => {
+      await sql.query("select pg_advisory_xact_lock(hashtext('camel-builder'), hashtext($1))", [owner]);
+      return work(sql);
+    });
   }
 
   /**
@@ -285,13 +315,19 @@ export class Builder {
   }
 
   /**
-   * A bot is being deleted: its draft leaves any agent it is open in, then its draft volume goes, and its per-bot
-   * builder agent if it still has one. Each is tried; the first failure is thrown after.
+   * A bot is being deleted: its draft leaves its owner's agent if it is at /bot there (only that draft: another one
+   * stays), then its draft volume goes, and its per-bot builder agent if it still has one. Each is tried; the first
+   * failure is thrown after.
    */
   async remove(bot: string) {
     const failures: unknown[] = [];
-    const { rows } = await this.config.db.query("update builder_agents set open_bot = null, updated_at = now() where open_bot = $1 returning agent", [bot]);
-    for (const { agent } of rows) await unmountDraft(this.agents.runtime, agent).catch(error => failures.push(error));
+    const { rows: [found] } = await this.config.db.query("select b.owner, b.draft_volume, a.agent from app_bots b left join builder_agents a on a.owner = b.owner where b.bot = $1", [bot]);
+    if (found?.agent && found.draft_volume) {
+      await this.forOwner(found.owner, async sql => {
+        await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [found.owner, bot]);
+        await unmountDraft(this.agents.runtime, found.agent, found.draft_volume);
+      }).catch(error => failures.push(error));
+    }
     const results = await Promise.allSettled([this.deleteAgent(bot), this.drafts.remove(bot)]);
     failures.push(...results.flatMap(result => result.status === "rejected" ? [result.reason] : []));
     if (failures.length) throw failures[0];
@@ -322,13 +358,24 @@ export class Builder {
 
   /**
    * Who a call is for: a user's camel-builder (context `{ builder: "user" }`, which no per-bot agent has), and the one
-   * recorded for its subject. Its user, and the bot open in it.
+   * recorded for its subject. Its user and agent.
    */
-  private async caller(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string; open: string | null }> {
+  private async caller(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string }> {
     if (identity?.context?.builder !== "user") throw new Error("This agent is not a camel-builder chat, so these tools don't answer it");
-    const { rows } = await this.config.db.query("select agent, open_bot from builder_agents where owner = $1", [identity.subject]);
+    const { rows } = await this.config.db.query("select agent from builder_agents where owner = $1", [identity.subject]);
     if (!rows[0] || rows[0].agent !== identity.agent) throw new Error("This agent is not its person's camel-builder, so these tools don't answer it");
-    return { owner: identity.subject, agent: identity.agent, open: rows[0].open_bot };
+    return { owner: identity.subject, agent: identity.agent };
+  }
+
+  /**
+   * Whose draft the agent has at /bot as camelRun has it now (not as builder_agents says): one of the owner's bots, or
+   * `none` (nothing mounted), or `other` (a volume that is no draft of theirs).
+   */
+  private async mounted(owner: string, agent: string): Promise<{ id: string; name: string } | "none" | "other"> {
+    const volume = await mountedDraft(this.agents.runtime, agent);
+    if (!volume) return "none";
+    const { rows } = await this.config.db.query("select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.draft_volume = $1 and b.owner = $2", [volume, owner]);
+    return rows[0] ? { id: rows[0].bot, name: rows[0].name } : "other";
   }
 
   /**
@@ -345,14 +392,16 @@ export class Builder {
     return { id: rows[0].bot, name: rows[0].name };
   }
 
-  /** The owner's bot `ref` names, which must be the one open at /bot: check, save and preview read its draft. */
+  /**
+   * The owner's bot `ref` names, whose draft must be the one at /bot: check, save and preview read that bot's draft,
+   * and the file tools edit what is mounted, so the two must be the same.
+   */
   private async openBot(identity: RuntimeIdentity | undefined, ref: string) {
-    const { owner, open } = await this.caller(identity);
-    const bot = await this.botFor(owner, ref);
-    if (open === bot.id) return { owner, bot };
-    if (!open) throw new Error(`No bot is open at /bot: open_bot "${bot.name}" first`);
-    const name = (await this.config.db.query("select name from discord_bots where bot = $1", [open])).rows[0]?.name ?? open;
-    throw new Error(`/bot holds ${name}'s draft, not ${bot.name}'s: open_bot "${bot.name}" first`);
+    const { owner, agent } = await this.caller(identity);
+    const [bot, open] = await Promise.all([this.botFor(owner, ref), this.mounted(owner, agent)]);
+    if (typeof open === "object" && open.id === bot.id) return { owner, bot };
+    if (open === "none") throw new Error(`No bot is open at /bot: open_bot "${bot.name}" first`);
+    throw new Error(`/bot holds ${open === "other" ? "no draft of this person's bots" : `${open.name}'s draft`}, not ${bot.name}'s: open_bot "${bot.name}" first`);
   }
 
   /** The owner's bot `ref` names, open or not (for what reads no draft). */
@@ -366,27 +415,36 @@ export class Builder {
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
     return {
       list_bots: tool({
-        description: "Every bot of the person's: its id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, and whether it is the one open at /bot",
+        description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, and whether it is the one open at /bot`,
         input: schema.Object({}),
         execute: async (_args, context) => {
-          const { owner, open } = await this.caller(context.identity);
-          return (await bots.list(owner)).map(entry => ({
-            id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
-            app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status }, channels: entry.bindings, open: entry.id === open,
-          }));
+          const { owner, agent } = await this.caller(context.identity);
+          const [listed, open] = await Promise.all([bots.list(owner), this.mounted(owner, agent)]);
+          return {
+            bots: listed.slice(0, MAX_BOTS).map(entry => ({
+              id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
+              app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status },
+              channels: entry.bindings.slice(0, MAX_CHANNELS), ...(entry.bindings.length > MAX_CHANNELS ? { moreChannels: entry.bindings.length - MAX_CHANNELS } : {}),
+              open: typeof open === "object" && entry.id === open.id,
+            })),
+            ...(listed.length > MAX_BOTS ? { moreBots: listed.length - MAX_BOTS } : {}),
+          };
         },
       }),
       open_bot: tool({
-        description: "Open a bot to work on it: its draft is mounted at /bot, in place of the bot open before (whose draft stays as it is). Returns its files, its NOTES.md (the start of it), its status and its own Discord app. check, save and preview work on the open bot only.",
+        description: `Open a bot to work on it: its draft is mounted at /bot, in place of the bot open before (whose draft stays as it is). Returns its files (the first ${OPEN_LIMITS.files}), the start of its NOTES.md, its status and its own Discord app. check, save and preview work on the open bot only.`,
         input: schema.Object({ bot }),
-        executionMode: "sequential",
         execute: async (args, context) => {
           const { owner, agent } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
-          await mountDraft(this.agents.runtime, agent, await this.drafts.volume(found.id));
-          await db.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, found.id]);
-          const [{ files, notes }, [listed]] = await Promise.all([this.drafts.glance(found.id, NOTES_LENGTH), bots.list(owner, found.id)]);
-          return { bot: found, files, notes, status: listed.status, app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status } };
+          const volume = await this.drafts.volume(found.id);
+          // Under the owner's lock: calls of one step run at once, and the last to mount must be the bot recorded.
+          await this.forOwner(owner, async sql => {
+            await mountDraft(this.agents.runtime, agent, volume);
+            await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, found.id]);
+          });
+          const [glance, [listed]] = await Promise.all([this.drafts.glance(found.id, OPEN_LIMITS), bots.list(owner, found.id)]);
+          return { bot: found, ...glance, status: listed.status, app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status } };
         },
       }),
       check: tool({
@@ -416,7 +474,6 @@ export class Builder {
           customId: schema.Optional(schema.String({ description: "interaction: the component's customId" })),
           values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values" })),
         }),
-        timeoutMs: 120_000,
         execute: async ({ bot: ref, ...event }, context) => {
           const { owner, bot: found } = await this.openBot(context.identity, ref);
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);

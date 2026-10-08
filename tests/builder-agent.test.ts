@@ -112,7 +112,7 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   assert.deepEqual(fields, {
     name: "camel-builder", description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
     fileTools: true, builtins: ["ask_user"], humanInput: { expiresInSeconds: 86_400 },
-    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct" }],
+    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", timeoutMs: 120_000 }],
   });
   assert.match(systemPrompt, /^# You are camel-builder/);
   assert.match(systemPrompt, /Every table needs a `PRIMARY KEY`/);
@@ -167,7 +167,7 @@ test("messages: the person's own words, with the bot they view as metadata; the 
 });
 
 test("tools: every bot of the person's through one agent, by name or id; check, save and preview only on the open bot", async () => {
-  const listed = (await tool("list_bots", {})).value;
+  const listed = (await tool("list_bots", {})).value.bots;
   assert.deepEqual(listed.map((bot: { id: string; name: string; open: boolean; status: string; app: unknown; channels: unknown[] }) => [bot.id, bot.name, bot.open, bot.status, bot.app, bot.channels]),
     [[dice.id, "dice-bot", false, "draft", null, []], [counter.id, "counter-bot", false, "draft", null, []]].sort((a, b) => listed.findIndex((bot: { id: string }) => bot.id === a[0]) - listed.findIndex((bot: { id: string }) => bot.id === b[0])));
   assert.equal(listed.length, 2);
@@ -202,7 +202,7 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
   assert.notEqual(diceVolume, counterVolume);
   assert.deepEqual(mountsOf(agentId), [["/bot", diceVolume], ["/workspace", workspace]]);
   assert.deepEqual([...camelRun.volumes.get(counterVolume)!.files.keys()].sort(), ["/NOTES.md", "/bot.ts"]);
-  assert.deepEqual((await tool("list_bots", {})).value.filter((bot: { open: boolean }) => bot.open).map((bot: { id: string }) => bot.id), [dice.id]);
+  assert.deepEqual((await tool("list_bots", {})).value.bots.filter((bot: { open: boolean }) => bot.open).map((bot: { id: string }) => bot.id), [dice.id]);
   assert.match((await tool("check", { bot: "counter-bot" })).value, /\/bot holds dice-bot's draft/);
 
   // What reads no draft works on any of them, open or not, and every result says which bot.
@@ -210,7 +210,7 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
   assert.deepEqual((await tool("logs", { bot: "@dice-bot" })).value, { bot: { id: dice.id, name: "dice-bot" }, events: [], logs: [] });
   assert.match((await tool("read_version_file", { bot: counter.id, version: 1, path: "bot.ts" })).value, /No version 1/);
 
-  // Two bots by one name (no unique names per owner yet): the id decides.
+  // Two bots by one name (made here by hand: the API keeps names unique per owner): the id decides.
   await db.query("update discord_bots set name = 'counter-bot' where bot = $1", [dice.id]);
   assert.match((await tool("versions", { bot: "counter-bot" })).value, new RegExp(`"counter-bot" names 2 bots \\(.*${counter.id}.*\\): pass the id`));
   assert.equal((await tool("versions", { bot: counter.id })).value.bot.id, counter.id);
@@ -234,9 +234,56 @@ test("tools refuse per-bot agents, another agent than the user's, and bots the u
   // bo's own agent: his bots only.
   const boAgent = camelRun.agents.get(userAgentKey(publicUrl, USERS.bo.id))!.id;
   const asBo = { subject: USERS.bo.id, context: { builder: "user" }, agent: boAgent };
-  assert.deepEqual((await tool("list_bots", {}, asBo)).value.map((bot: { id: string }) => bot.id), [boBot.id]);
+  assert.deepEqual((await tool("list_bots", {}, asBo)).value.bots.map((bot: { id: string }) => bot.id), [boBot.id]);
   assert.match((await tool("open_bot", { bot: counter.id }, asBo)).value, new RegExp(`No bot "${counter.id}" among this person's bots`));
   assert.deepEqual(mountsOf(boAgent).map(([path]) => path), ["/workspace"]);
+});
+
+test("the open bot is the draft camelRun has at /bot: open_bot calls made at once leave the record and the mount agreeing", async () => {
+  const volumes: Record<string, string> = { [counter.id]: (await draftVolume(counter.id))!, [dice.id]: (await draftVolume(dice.id))! };
+  // camelRun runs one model step's tool calls at once, whatever a tool's executionMode says.
+  for (let round = 0; round < 10; round++) {
+    const answers = await Promise.all([tool("open_bot", { bot: counter.id }), tool("open_bot", { bot: dice.id }), tool("open_bot", { bot: "counter-bot" })]);
+    assert.ok(answers.every(answer => !answer.error), JSON.stringify(answers));
+    const open = (await builderRow(USERS.ana.id)).open_bot as string;
+    assert.deepEqual(mountsOf(agentId).map(([path, volume]) => [path, path === "/bot" ? volume === volumes[open] : true]), [["/bot", true], ["/workspace", true]], `round ${round}`);
+  }
+
+  // check, save and preview go by the mount, not the record: a record left saying otherwise changes nothing.
+  await tool("open_bot", { bot: "dice-bot" });
+  await db.query("update builder_agents set open_bot = $2 where owner = $1", [USERS.ana.id, counter.id]);
+  assert.match((await tool("check", { bot: "counter-bot" })).value, /\/bot holds dice-bot's draft, not counter-bot's/);
+  assert.deepEqual((await tool("list_bots", {})).value.bots.filter((bot: { open: boolean }) => bot.open).map((bot: { id: string }) => bot.id), [dice.id]);
+  // Nor is a volume at /bot that is no draft of this person's bots.
+  const boAgent = camelRun.agents.get(userAgentKey(publicUrl, USERS.bo.id))!.id;
+  assert.equal((await tool("open_bot", { bot: boBot.id }, { subject: USERS.bo.id, context: { builder: "user" }, agent: boAgent })).error, false);
+  const own = camelRun.agent(agentId)!.mounts;
+  camelRun.agent(agentId)!.mounts = [{ ...own[0], volumeId: (await draftVolume(boBot.id))! }, own[1]];
+  assert.match((await tool("check", { bot: "dice-bot" })).value, /\/bot holds no draft of this person's bots, not dice-bot's/);
+  camelRun.agent(agentId)!.mounts = own;
+  await db.query("update builder_agents set open_bot = $2 where owner = $1", [USERS.ana.id, dice.id]);
+});
+
+test("results stay small: problems, ignored files, files, versions and log lines past their caps are counted, not sent", async () => {
+  // dice is open. Files too large to be a bot's are problems found as the draft is read, before anything runs.
+  const draft = camelRun.volumes.get((await draftVolume(dice.id))!)!;
+  const big = Buffer.alloc(256 * 1024 + 1, "x");
+  for (let index = 0; index < 21; index++) draft.files.set(`/big${index}.ts`, { content: big, version: ++draft.seq });
+  for (let index = 0; index < 190; index++) draft.files.set(`/scratch/${index}.txt`, { content: Buffer.from("x"), version: ++draft.seq });
+  const checked = (await tool("check", { bot: "dice-bot" })).value;
+  assert.deepEqual([checked.ok, checked.problems.length, checked.moreProblems, checked.ignored.length, checked.moreIgnored], [false, 20, 1, 20, 170]);
+  const saved = (await tool("save", { bot: "dice-bot" })).value;
+  assert.deepEqual([saved.saved, saved.problems.length, saved.moreProblems], [false, 20, 1]);
+  const opened = (await tool("open_bot", { bot: "dice-bot" })).value;
+  assert.deepEqual([opened.files.length, opened.moreFiles], [200, 12]);
+  for (const path of [...draft.files.keys()]) if (path !== "/bot.ts") draft.files.delete(path);
+
+  for (let index = 0; index < 21; index++) await node.versions.create(counter.id, "export default {}", { commands: [] });
+  const versions = (await tool("versions", { bot: "counter-bot" })).value;
+  assert.deepEqual([versions.versions.length, versions.versions[0].version, versions.olderVersions], [20, 21, 1]);
+
+  await db.query("insert into bot_logs (bot, event_id, level, message, at) values ($1, 1, 'info', $2, now())", [counter.id, "y".repeat(600)]);
+  assert.equal((await tool("logs", { bot: "counter-bot" })).value.logs[0].message, `${"y".repeat(500)}…`);
 });
 
 test("a deleted bot's draft leaves the agent it is open in; a setup that changed mounts the open bot again", async () => {
@@ -251,14 +298,26 @@ test("a deleted bot's draft leaves the agent it is open in; a setup that changed
   assert.match((await tool("check", { bot: "counter-bot" })).value, /No bot is open at \/bot/);
   assert.match((await tool("versions", { bot: dice.id })).value, /No bot/);
 
-  // Deleting a bot that is not open leaves the agent alone.
-  await tool("open_bot", { bot: "counter-bot" });
+  // Deleting a bot whose draft is not at /bot leaves the agent alone, even when the record names it.
   const other = await create(ana, "other-bot");
+  await tool("open_bot", { bot: "other-bot" });
+  await tool("open_bot", { bot: "counter-bot" });
+  await db.query("update builder_agents set open_bot = $2 where owner = $1", [USERS.ana.id, other.id]);
   assert.equal((await call(ana, "DELETE", `/api/bots/${other.id}`)).status, 204);
-  assert.deepEqual(mountsOf(agentId).map(([path]) => path), ["/bot", "/workspace"]);
+  assert.deepEqual(mountsOf(agentId), [["/bot", counterVolume], ["/workspace", mountsOf(agentId)[1][1]]]);
+  assert.equal((await builderRow(USERS.ana.id)).open_bot, null);
+  await tool("open_bot", { bot: "counter-bot" });
 
-  // A new revision of the definition (here, the record of it changed): the agent is upserted again, and the open bot's
-  // draft mounted if it is not.
+  // A new revision of the definition (here, the record of it changed): the agent is upserted again. One with a draft at
+  // /bot keeps it, whatever the record says (a running turn's open_bot is never undone)...
+  await db.query("update builder_agents set setup = 'old' where owner = $1", [USERS.ana.id]);
+  const own = camelRun.agent(agentId)!.mounts;
+  const bos = (await draftVolume(boBot.id))!;
+  camelRun.agent(agentId)!.mounts = [{ ...own[0], volumeId: bos }, own[1]];
+  await call(ana, "POST", "/api/builder/session");
+  assert.equal(mountsOf(agentId)[0][1], bos);
+  camelRun.agent(agentId)!.mounts = own;
+  // ...and one with nothing there gets its open bot's draft.
   await db.query("update builder_agents set setup = 'old' where owner = $1", [USERS.ana.id]);
   camelRun.agent(agentId)!.mounts = camelRun.agent(agentId)!.mounts.filter(mount => mount.path !== "/bot");
   const before = camelRun.calls.length;

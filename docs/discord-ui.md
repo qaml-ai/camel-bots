@@ -140,7 +140,7 @@ Decisions made in these passes (worth a second look):
 - **Turn it on** (Message Content) and profile edits made before **Create** are applied at Create, since the app is only connected then.
 - Emoji colours and pictures for bots on Camel's app are prototype-only: the API stores `avatarEmoji`.
 - Whether a bot "reads ordinary messages" is guessed from its description; the real app can ask `POST /api/bots/{id}/check`, whose `handlers` include `message` when it does.
-- The which-bot card offers **All bots**; with per-bot agents that means one change per bot (backend fan-out).
+- The which-bot card offers **All bots**; camel-builder then makes the change to each bot in turn (one bot is open at a time).
 - In the Switch app picker, an app another bot uses says "Used by your <bot> bot". With one name per bot that's often the app's own name ("Pebble · Used by your Pebble bot"); it's true, but worth a look.
 - An app whose token stopped working while it runs a bot is fixed from that bot's dashboard notice, not the picker (it can't be picked anyway).
 - Text that doesn't look like a bot token is caught in the browser and never sent. The real check should stay lenient (Discord has changed the token's shape before), with the server deciding.

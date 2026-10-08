@@ -6,23 +6,31 @@ import { filePath } from "./bots.ts";
 /** Where a builder agent sees the draft of the bot it works on (its open bot). */
 export const DRAFT_MOUNT = "/bot";
 /**
- * Mount a draft volume in a builder agent at /bot, in place of the one there, unless it is: first, so relative paths
- * are the draft's; the agent's other mounts (its own workspace, for the runtime's uploads and scratch) stay. Set apart
- * from the agent's upsert, which refuses mounts that differ from an existing agent's and keeps them when given none.
+ * Mount a draft volume in a builder agent at /bot, in place of the one there (or, with `replace: false`, only when
+ * nothing is), unless it is already: first, so relative paths are the draft's; the agent's other mounts (its own
+ * workspace, for the runtime's uploads and scratch) stay. Set apart from the agent's upsert, which refuses mounts that
+ * differ from an existing agent's and keeps them when given none. Read, then written: callers keep one agent's mount
+ * changes from interleaving (Builder.forOwner).
  */
-export async function mountDraft(runtime: AgentRuntime, agentId: string, volume: { id: string }): Promise<boolean> {
+export async function mountDraft(runtime: AgentRuntime, agentId: string, volume: { id: string }, { replace = true }: { replace?: boolean } = {}): Promise<boolean> {
   const mounts = await runtime.mounts(agentId);
-  if (mounts.some(mount => mount.path === DRAFT_MOUNT && mount.volumeId === volume.id && mount.mode === "rw")) return false;
+  const current = mounts.find(mount => mount.path === DRAFT_MOUNT);
+  if (current && (!replace || (current.volumeId === volume.id && current.mode === "rw"))) return false;
   await runtime.setMounts(agentId, [{ volumeId: volume.id, path: DRAFT_MOUNT, mode: "rw" }, ...mounts.filter(mount => mount.path !== DRAFT_MOUNT)]);
   return true;
 }
 
-/** Take the draft at /bot out of a builder agent, when one is there; its other mounts stay. */
-export async function unmountDraft(runtime: AgentRuntime, agentId: string): Promise<boolean> {
+/** Take the draft at /bot out of a builder agent, when it is `volumeId`'s; its other mounts stay. */
+export async function unmountDraft(runtime: AgentRuntime, agentId: string, volumeId: string): Promise<boolean> {
   const mounts = await runtime.mounts(agentId);
-  if (!mounts.some(mount => mount.path === DRAFT_MOUNT)) return false;
+  if (!mounts.some(mount => mount.path === DRAFT_MOUNT && mount.volumeId === volumeId)) return false;
   await runtime.setMounts(agentId, mounts.filter(mount => mount.path !== DRAFT_MOUNT));
   return true;
+}
+
+/** The volume a builder agent has at /bot, as camelRun has it now; null when it has none. */
+export async function mountedDraft(runtime: AgentRuntime, agentId: string): Promise<string | null> {
+  return (await runtime.mounts(agentId)).find(mount => mount.path === DRAFT_MOUNT)?.volumeId ?? null;
 }
 
 /** Every file of a volume (its path with a leading /, and its size), page by page. */
@@ -130,14 +138,24 @@ export class Drafts {
   }
 
   /**
-   * What a builder sees as it opens the bot: the draft's files (their paths in the bot, as under /bot), and its
-   * NOTES.md cut to `notesLength` characters. The volume is made first when the bot has none yet.
+   * What a builder sees as it opens the bot: the first `limits.files` of the draft's files (their paths in the bot, as
+   * under /bot) and how many more there are, and the start of its NOTES.md (`limits.notesBytes` of it at most, read
+   * as no more). The volume is made first when the bot has none yet.
    */
-  async glance(bot: string, notesLength: number): Promise<{ files: string[]; notes: string | null }> {
+  async glance(bot: string, limits: { files: number; notesBytes: number }): Promise<{ files: string[]; moreFiles?: number; notes: string | null }> {
     const volume = await this.volume(bot);
-    const files = (await listAll(volume)).map(file => file.path.replace(/^\//, ""));
-    const notes = files.includes("NOTES.md") ? await volume.readText("NOTES.md") : null;
-    return { files, notes: notes !== null && notes.length > notesLength ? `${notes.slice(0, notesLength)}\n… (cut here: read /bot/NOTES.md for the rest)` : notes };
+    const listed = await listAll(volume);
+    const files = listed.map(file => file.path.replace(/^\//, ""));
+    const notesFile = listed.find(file => file.path === "/NOTES.md");
+    let notes: string | null = null;
+    if (notesFile) {
+      const cut = notesFile.size > limits.notesBytes;
+      const { data } = await volume.read("NOTES.md", cut ? { range: [0, limits.notesBytes] } : {});
+      // A character the cut split in two is left out.
+      notes = new TextDecoder().decode(data).replace(/�+$/, "");
+      if (cut) notes += "\n… (cut here: read /bot/NOTES.md for the rest)";
+    }
+    return { files: files.slice(0, limits.files), ...(files.length > limits.files ? { moreFiles: files.length - limits.files } : {}), notes };
   }
 
   /** Delete the bot's volume, when it has one. */

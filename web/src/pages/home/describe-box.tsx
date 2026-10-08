@@ -7,11 +7,9 @@ import { api, ApiError } from "@/api";
 import { errorText, keys } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { CHIPS } from "@/lib/examples";
+import { KICKOFF_KEY, MAX_MESSAGE } from "@/lib/kickoff";
 import { shortDescription, suggestIdentity } from "@/lib/naming";
 import { cn } from "@/lib/utils";
-
-/** The builder starts on what the person asked for (all of it, not just the short description), once. */
-export const KICKOFF_KEY = (botId: string) => `camel-bots:kickoff:${botId}`;
 
 export function DescribeBox({ autoFocus = true, className }: { autoFocus?: boolean; className?: string }) {
   const [text, setText] = useState("");
@@ -65,6 +63,7 @@ export function DescribeBox({ autoFocus = true, className }: { autoFocus?: boole
           ref={area}
           autoFocus={autoFocus}
           value={text}
+          maxLength={MAX_MESSAGE}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
