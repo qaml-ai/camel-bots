@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { EMOJI_CHOICES, slugName } from "@/lib/naming";
+import { IdentityDialog } from "./identity/identity-dialog";
 
 function Row({ title, hint, children, htmlFor }: { title: string; hint?: string; children: React.ReactNode; htmlFor?: string }) {
   return (
@@ -32,6 +33,7 @@ export function SettingsPanel({ bot, onDeleted }: { bot: Bot; onDeleted?: () => 
   useEffect(() => setName(bot.name), [bot.name]);
   const nameId = useId();
   const pauseId = useId();
+  const [identity, setIdentity] = useState(false);
   const inDiscord = bot.releasedVersion !== null && bot.bindings.length > 0;
   const rename = () => {
     const next = name.trim();
@@ -41,7 +43,14 @@ export function SettingsPanel({ bot, onDeleted }: { bot: Bot; onDeleted?: () => 
 
   return (
     <div className="divide-y">
-      <Row title="Name" hint={`Its command in Discord will be /${slugName(name) || bot.name}`} htmlFor={nameId}>
+      <Row title="Discord app" hint={bot.app ? `Runs as ${bot.app.name}, its own Discord app${bot.app.status !== "ready" ? " (needs a new token)" : ""}.` : "Runs as camel bots. Give it its own name, avatar and commands."}>
+        <Button variant="outline" className="gap-2" onClick={() => setIdentity(true)}>
+          {bot.app?.avatarUrl ? <img src={bot.app.avatarUrl} alt="" className="size-5 rounded-full" /> : null}
+          {bot.app ? "Manage" : "Use your own app"}
+        </Button>
+        <IdentityDialog bot={bot} open={identity} onOpenChange={setIdentity} />
+      </Row>
+      <Row title="Name" hint={bot.app ? "Its name in camel bots, and how people address it in messages." : `Its command in Discord will be /${slugName(name) || bot.name}`} htmlFor={nameId}>
         <Input id={nameId} value={name} maxLength={32} onChange={(event) => setName(event.target.value)} onBlur={rename} onKeyDown={(event) => event.key === "Enter" && rename()} className="sm:w-56" />
       </Row>
       <Row title="Emoji" hint="Its face, wherever it shows.">

@@ -3,7 +3,7 @@ import { ExternalLink, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type Channel, type Guild } from "@/api";
-import { errorText, keys, storeBot, useChannels, useGuilds } from "@/api/queries";
+import { errorText, keys, storeBot, useApp, useAppGuilds, useChannels, useGuilds } from "@/api/queries";
 import { BotAvatar } from "@/components/bot-avatar";
 import { DiscordIcon } from "@/components/discord-icon";
 import { Button } from "@/components/ui/button";
@@ -23,11 +23,20 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   onOpenChange: (open: boolean) => void;
   onDashboard: () => void;
 }) {
-  const guilds = useGuilds(open);
-  const [guild, setGuild] = useState<Guild | null>(null);
+  const shared = useGuilds(open);
+  const [picked, setGuild] = useState<Guild | null>(null);
   const [channel, setChannel] = useState<Channel | null>(null);
   const [done, setDone] = useState<{ guild: Guild; channel: Channel } | null>(null);
-  const channels = useChannels(guild?.botInstalled ? guild.id : null);
+  // Under its own Discord app, "installed" means that app's bot is in the server, as Discord says now; while a picked
+  // server waits for it, ask again every few seconds.
+  const own = useApp(open && bot.app ? bot.app.id : null);
+  const waiting = !!bot.app && !!picked && !picked.botInstalled;
+  const ownGuilds = useAppGuilds(open && bot.app ? bot.app.id : null, waiting);
+  const appName = bot.app?.name ?? "camel bots";
+  const adjust = (guild: Guild): Guild => (bot.app ? { ...guild, botInstalled: !!ownGuilds.data?.some((entry) => entry.id === guild.id) } : guild);
+  const guilds = { data: shared.data?.map(adjust), isPending: shared.isPending || (!!bot.app && ownGuilds.isPending) };
+  const guild = picked && adjust(picked);
+  const channels = useChannels(guild?.botInstalled ? guild.id : null, bot.app ? bot.id : undefined);
   const pending = usePending(bot);
   const client = useQueryClient();
 
@@ -44,8 +53,9 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   }, [open]);
 
   const install = useMutation({
-    mutationFn: (target: Guild) => api.installUrl(bot.id, target.id),
-    onSuccess: (url) => window.location.assign(url),
+    mutationFn: async (target: Guild) => (own.data ? api.appInstallUrl(own.data, target.id) : api.installUrl(bot.id, target.id)),
+    // The shared app's install comes back here through its redirect; an own app's opens beside this, which watches for it.
+    onSuccess: (url) => (bot.app ? window.open(url, "_blank", "noopener") : window.location.assign(url)),
     onError: (error) => toast.error(errorText(error)),
   });
   const confirm = useMutation({
@@ -62,7 +72,7 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
     },
     onError: (error) => {
       // The app left that server since the list was loaded: show its Install button again.
-      if (error instanceof ApiError && error.code === "app_not_installed") void client.invalidateQueries({ queryKey: keys.guilds });
+      if (error instanceof ApiError && error.code === "app_not_installed") void client.invalidateQueries({ queryKey: bot.app ? keys.appGuilds(bot.app.id) : keys.guilds });
       toast.error(errorText(error));
     },
   });
@@ -79,7 +89,7 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
           <>
             <DialogHeader>
               <div className="mb-2 flex items-center gap-2">
-                <BotAvatar emoji={bot.avatarEmoji} size="sm" />
+                <BotAvatar emoji={bot.avatarEmoji} imageUrl={bot.app?.avatarUrl} size="sm" />
                 <DiscordIcon className="size-5 text-[#5865f2]" />
               </div>
               <DialogTitle>{bot.bindings.length ? `Add ${bot.name} to another channel` : `Add ${bot.name} to Discord`}</DialogTitle>
@@ -92,7 +102,7 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
             ) : null}
             {installedIn && guild?.id === installedIn && guild.botInstalled ? (
               <p role="status" className="rounded-xl border border-success/30 bg-success/10 px-3 py-2.5 text-sm">
-                camel bots is in <strong>{guild.name}</strong> now. Pick a channel for {bot.name}.
+                {appName} is in <strong>{guild.name}</strong> now. Pick a channel for {bot.name}.
               </p>
             ) : null}
             <div className="space-y-4">
@@ -102,11 +112,17 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
               </div>
               {guild && !guild.botInstalled ? (
                 <div className="rounded-xl border bg-muted/50 p-4 text-sm">
-                  <p>camel bots isn't in <strong>{guild.name}</strong> yet. Discord will ask you to approve it, then bring you right back.</p>
-                  <Button className="mt-3 w-full gap-2 bg-[#5865f2] text-white hover:bg-[#4752c4]" onClick={() => install.mutate(guild)} disabled={install.isPending}>
+                  <p>
+                    {appName} isn't in <strong>{guild.name}</strong> yet.{" "}
+                    {bot.app ? "Discord opens in a new tab: approve it there, and this updates by itself." : "Discord will ask you to approve it, then bring you right back."}
+                  </p>
+                  <Button className="mt-3 w-full gap-2 bg-[#5865f2] text-white hover:bg-[#4752c4]" onClick={() => install.mutate(guild)} disabled={install.isPending || (!!bot.app && !own.data)}>
                     {install.isPending ? <Loader2 className="animate-spin" /> : <ExternalLink />}
-                    Install in {guild.name}
+                    {bot.app ? `Add ${appName} to ${guild.name}` : `Install in ${guild.name}`}
                   </Button>
+                  {bot.app && install.isSuccess ? (
+                    <p aria-live="polite" className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" />Waiting for {appName} to join…</p>
+                  ) : null}
                 </div>
               ) : null}
               {guild?.botInstalled ? (

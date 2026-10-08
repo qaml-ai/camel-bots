@@ -2,7 +2,7 @@ import { createAgentChat } from "@camelai/run/chat";
 import type { z } from "zod";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, botFileSchema, botSchema, builderSessionSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, ApiError, appCheckSchema, appGuildSchema, discordAppSchema, botFileSchema, botSchema, builderSessionSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   meSchema, pageSchema, previewResultSchema, versionSchema,
 } from "./types";
 
@@ -45,7 +45,7 @@ export const realApi: Api = {
     await request("POST", "/auth/logout");
   },
   guilds: () => json(guildSchema.array(), "GET", "/api/guilds"),
-  channels: (guildId) => json(channelSchema.array(), "GET", `/api/guilds/${enc(guildId)}/channels`),
+  channels: (guildId, botId) => json(channelSchema.array(), "GET", `/api/guilds/${enc(guildId)}/channels${botId ? `?bot=${enc(botId)}` : ""}`),
 
   bots: () => json(bots, "GET", "/api/bots"),
   bot: (id) => json(botSchema, "GET", `/api/bots/${enc(id)}`),
@@ -112,4 +112,26 @@ export const realApi: Api = {
     const session = await json(builderSessionSchema, "POST", `/api/bots/${enc(id)}/builder/session`, {});
     return createAgentChat({ endpoint: session.endpoint, headers: { "X-Requested-With": "fetch" } });
   },
+
+  apps: () => json(discordAppSchema.array(), "GET", "/api/apps"),
+  app: (appId) => json(discordAppSchema, "GET", `/api/apps/${enc(appId)}`),
+  checkAppToken: (token) => json(appCheckSchema, "POST", "/api/apps/check", { token }),
+  connectApp: (token) => json(discordAppSchema, "POST", "/api/apps", { token }),
+  replaceAppToken: (appId, token) => json(discordAppSchema, "PUT", `/api/apps/${enc(appId)}/token`, { token }),
+  updateApp: (appId, patch) => json(discordAppSchema, "PATCH", `/api/apps/${enc(appId)}`, patch),
+  refreshApp: (appId) => json(discordAppSchema, "POST", `/api/apps/${enc(appId)}/refresh`, {}),
+  enableMessageContent: (appId) => json(discordAppSchema, "POST", `/api/apps/${enc(appId)}/message-content`, {}),
+  appGuilds: (appId) => json(appGuildSchema.array(), "GET", `/api/apps/${enc(appId)}/guilds`),
+  async appInstallUrl(app, guildId) {
+    const url = new URL(app.installUrl);
+    if (guildId) {
+      url.searchParams.set("guild_id", guildId);
+      url.searchParams.set("disable_guild_select", "true");
+    }
+    return url.toString();
+  },
+  async disconnectApp(appId) {
+    await request("DELETE", `/api/apps/${enc(appId)}`);
+  },
+  setBotApp: (botId, appId) => json(botSchema, "PUT", `/api/bots/${enc(botId)}/app`, { appId }),
 };

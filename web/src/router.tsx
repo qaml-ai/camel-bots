@@ -89,8 +89,26 @@ const mockInstall = createRoute({
   },
 });
 
+const MockDiscordAppInstall =
+  import.meta.env.VITE_API === "mock"
+    ? lazy(() => import("@/pages/mock-discord-install").then((module) => ({ default: module.MockDiscordAppInstall })))
+    : () => null;
+const mockAppInstall = createRoute({
+  getParentRoute: () => root,
+  path: "/mock-discord/app-install",
+  validateSearch: z.object({ app: z.string(), name: z.string(), guildId: z.string().optional() }),
+  component: function AppInstall() {
+    const search = mockAppInstall.useSearch();
+    return (
+      <Suspense>
+        <MockDiscordAppInstall appId={search.app} name={search.name} guildId={search.guildId} />
+      </Suspense>
+    );
+  },
+});
+
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, mockInstall] : [index, create, botRoute]),
+  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, mockInstall, mockAppInstall] : [index, create, botRoute]),
   defaultPreload: "intent",
   scrollRestoration: true,
   // Plain query strings: Discord ids are too big for JSON numbers, so every value stays a string.

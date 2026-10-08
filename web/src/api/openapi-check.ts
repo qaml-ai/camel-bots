@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { components } from "./openapi.gen";
 import type {
-  activitySchema, botFileSchema, botSchema, BotPatch, builderSessionSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, appCheckSchema, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderSessionSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   meSchema, PreviewRequest, previewResultSchema, versionSchema,
 } from "./types";
 
@@ -27,7 +27,13 @@ export type Contract = [
   Check<Fits<S["BotEvent"], z.input<typeof activitySchema>>>,
   Check<Fits<S["BotLog"], z.input<typeof logSchema>>>,
   Check<Fits<S["BuilderSession"], z.input<typeof builderSessionSchema>>>,
+  Check<Fits<S["DiscordApp"], z.input<typeof discordAppSchema>>>,
+  Check<Fits<S["AppCheck"], z.input<typeof appCheckSchema>>>,
+  Check<Fits<S["AppGuild"], z.input<typeof appGuildSchema>>>,
   // Requests.
+  Check<Fits<AppPatch, S["UpdateApp"]>>,
+  Check<Fits<{ token: string }, S["AppToken"]>>,
+  Check<Fits<{ appId: string | null }, S["SetBotApp"]>>,
   Check<Fits<PreviewRequest, S["PreviewRequest"]>>,
   Check<Fits<{ name: string; description: string }, S["CreateBot"]>>,
   Check<Fits<BotPatch, S["UpdateBot"]>>,

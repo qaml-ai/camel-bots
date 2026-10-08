@@ -32,6 +32,13 @@ export type Binding = z.output<typeof bindingSchema>;
 export const botStatusSchema = z.enum(["draft", "live", "paused", "error"]);
 export type BotStatus = z.infer<typeof botStatusSchema>;
 
+export const appStatusSchema = z.enum(["ready", "needs_token", "disabled"]);
+export type AppStatus = z.infer<typeof appStatusSchema>;
+
+/** The bot's own Discord app, when it has one (it runs as that app's bot user instead of in camel bots). */
+export const botAppSchema = z.object({ id: z.string(), name: z.string(), avatarUrl: z.string().nullable(), status: appStatusSchema });
+export type BotApp = z.infer<typeof botAppSchema>;
+
 export const botSchema = z.object({
   id: z.string(),
   /** Also its slash command in Discord (`/mochi`): lowercase letters, digits, - and _. */
@@ -46,8 +53,53 @@ export const botSchema = z.object({
   draftChanged: z.boolean(),
   /** When it last handled an event. */
   lastActivityAt: time.nullable(),
+  app: botAppSchema.nullable().optional().transform((app) => app ?? null),
 });
 export type Bot = z.output<typeof botSchema>;
+
+/** One of the user's own Discord applications. Its token never comes back from the server. */
+export const discordAppSchema = z.object({
+  id: z.string(),
+  botUserId: z.string(),
+  /** The bot user's name on Discord. */
+  name: z.string(),
+  avatarUrl: z.string().nullable(),
+  bannerUrl: z.string().nullable(),
+  description: z.string(),
+  activity: z.string().nullable(),
+  status: appStatusSchema,
+  statusDetail: z.string().nullable(),
+  botId: z.string().nullable(),
+  messageContent: z.boolean(),
+  interactionsUrl: z.string(),
+  installUrl: z.string(),
+  portalUrl: z.string(),
+  createdAt: time,
+  updatedAt: time,
+});
+export type DiscordApp = z.output<typeof discordAppSchema>;
+
+/** What a pasted token belongs to, before connecting it. */
+export const appCheckSchema = z.object({
+  id: z.string(),
+  botUserId: z.string(),
+  name: z.string(),
+  appName: z.string(),
+  avatarUrl: z.string().nullable(),
+  description: z.string(),
+  messageContent: z.boolean(),
+  requiresCodeGrant: z.boolean(),
+  endpointElsewhere: z.string().nullable(),
+  guildCount: z.number().nullable(),
+  connected: z.boolean(),
+});
+export type AppCheck = z.infer<typeof appCheckSchema>;
+
+export const appGuildSchema = z.object({ id: z.string(), name: z.string() });
+export type AppGuild = z.infer<typeof appGuildSchema>;
+
+/** A change to what Discord shows. Images are data: URIs; null removes one. */
+export type AppPatch = { name?: string; avatar?: string | null; banner?: string | null; description?: string; activity?: string | null };
 
 export const botFileSchema = z.object({ path: z.string(), size: z.number() });
 export type BotFile = z.infer<typeof botFileSchema>;
