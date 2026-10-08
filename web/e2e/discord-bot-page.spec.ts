@@ -149,11 +149,18 @@ test("Cancel closes the token field", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Paste a new token" })).toBeVisible();
 });
 
-test("an app that's turned off: Switch app opens its Discord app settings", async ({ page }) => {
+test("an app that's turned off: Switch app opens the Switch app picker", async ({ page }) => {
   await page.goto("/bots/bot_juniper?ui=discord&mock=problems&fast");
   await expect(notice(page, "Its Discord app is turned off, so juniper isn't answering. Switch to another app to keep it going.")).toBeVisible();
   await page.getByRole("button", { name: "Switch app" }).click();
-  await expect(page.getByRole("dialog", { name: "juniper on Discord" })).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Switch juniper's app" });
+  await expect(dialog.getByRole("radio", { name: /^Juniper/ })).toHaveAttribute("aria-checked", "true");
+  await dialog.getByRole("radio", { name: /^Camel's app/ }).click();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await dialog.getByRole("button", { name: "Switch to Camel's app" }).click();
+  await expect(dialog.getByText("Done. It now uses Camel's app. It keeps its channels.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(notice(page, /turned off/)).toHaveCount(0);
 });
 
 test("an own app that isn't in the bot's server: Add to server on Discord, and the notice goes once it's there", async ({ page, context }) => {
@@ -265,7 +272,8 @@ test("Details reads back through the logs, page by page, to the event's", async 
 test("one notice at a time: a token problem comes before a pause", async ({ page }) => {
   await page.goto("/bots/bot_pebble?ui=discord&mock=problems&fast");
   await page.getByRole("tab", { name: "Settings" }).click();
-  await page.getByRole("switch").click();
+  await page.getByRole("button", { name: "Pause, download or delete" }).click();
+  await page.getByRole("switch", { name: "Pause" }).click();
   await expect(page.getByText("pebble is paused", { exact: true })).toBeVisible();
   await expect(notice(page, /Discord stopped accepting/)).toBeVisible();
   await expect(notice(page, /ignores messages and commands until you resume it/)).toHaveCount(0);
@@ -312,7 +320,7 @@ test("Activity on a bot's own app shows its commands at the top level", async ({
   await expect(everything).not.toContainText("/nimbus");
 });
 
-test("Versions, Channels and Settings show the current panels", async ({ page }) => {
+test("Versions (from the second), Channels and Settings", async ({ page }) => {
   await page.goto("/bots/bot_quizzy?ui=discord&mock=seeded&fast");
   await page.getByRole("tab", { name: "Versions" }).click();
   await expect(page.getByText("Version 3")).toBeVisible();
