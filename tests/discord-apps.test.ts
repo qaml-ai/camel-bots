@@ -1,0 +1,213 @@
+// Bring-your-own Discord apps (src/discord/apps.ts, vault.ts): sealed tokens, checking a token with Discord, connecting
+// and replacing tokens, the per-app REST clients, and a 401 marking only the token that got it.
+import { test, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { DecryptCommand, EncryptCommand } from "@aws-sdk/client-kms";
+import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, normalizeToken, vaultFromEnv } from "../src/discord/index.ts";
+import { Intents } from "../src/discord/api.ts";
+import { FakeApps, FakeRest } from "./discord/fakes.ts";
+import { testDatabase } from "./discord/pg.ts";
+
+const pg = await testDatabase();
+const skip = pg ? false : "TEST_DATABASE_URL is not set";
+const rest = await new FakeRest().start();
+const fakes = new FakeApps();
+rest.handler = req => fakes.handle(req);
+after(async () => { await rest.stop(); await pg?.close(); });
+
+const SHARED = "500000000000000001";
+const ANA = "300000000000000001";
+const BO = "300000000000000002";
+const vault = new LocalTokenVault(randomBytes(32));
+const apps = () => new DiscordApps({ db: pg!.db, vault, publicUrl: "https://bots.example.com", sharedApplicationId: SHARED, apiBase: rest.url });
+
+beforeEach(async () => {
+  rest.requests.length = 0;
+  if (!pg) return;
+  await pg.db.query("delete from discord_bots");
+  await pg.db.query("delete from discord_apps");
+  await pg.db.query("insert into users (id, name) values ($1, 'Ana'), ($2, 'Bo') on conflict do nothing", [ANA, BO]);
+});
+
+test("a local vault seals tokens bound to their application", async () => {
+  const sealed = await vault.seal("700000000000000001", "secret-token");
+  assert.match(sealed, /^aes:/);
+  assert.ok(!sealed.includes("secret-token"));
+  assert.equal(await vault.open("700000000000000001", sealed), "secret-token");
+  await assert.rejects(vault.open("700000000000000002", sealed), VaultError, "another app's row doesn't open it");
+  await assert.rejects(new LocalTokenVault(randomBytes(32)).open("700000000000000001", sealed), VaultError);
+  await assert.rejects(vault.open("700000000000000001", "kms:abc"), /another kind of vault/);
+  assert.throws(() => new LocalTokenVault("short"), VaultError);
+  assert.equal(await new LocalTokenVault("ab".repeat(32)).open("1", await new LocalTokenVault(Buffer.alloc(32, 0xab)).seal("1", "t")), "t");
+});
+
+test("a KMS vault encrypts under its key with the application as encryption context", async () => {
+  const calls: any[] = [];
+  const client = {
+    async send(command: any) {
+      calls.push(command);
+      if (command instanceof EncryptCommand) return { CiphertextBlob: Buffer.concat([Buffer.from("enc:"), Buffer.from(command.input.Plaintext!)]) };
+      if (command instanceof DecryptCommand) return { Plaintext: Buffer.from(command.input.CiphertextBlob!).subarray(4) };
+      throw new Error("unexpected");
+    },
+  };
+  const kms = new KmsTokenVault({ keyId: "alias/camel-bots-app-tokens", client: client as any });
+  const sealed = await kms.seal("700000000000000001", "secret-token");
+  assert.match(sealed, /^kms:/);
+  assert.equal(await kms.open("700000000000000001", sealed), "secret-token");
+  assert.deepEqual(calls.map(call => [call.input.KeyId, call.input.EncryptionContext]), [
+    ["alias/camel-bots-app-tokens", { purpose: "camel-bots app token", application: "700000000000000001" }],
+    ["alias/camel-bots-app-tokens", { purpose: "camel-bots app token", application: "700000000000000001" }],
+  ]);
+  await assert.rejects(kms.open("700000000000000001", "aes:x"), /another kind of vault/);
+  assert.ok(vaultFromEnv({ TOKEN_KMS_KEY_ID: "alias/x" }) instanceof KmsTokenVault);
+  assert.ok(vaultFromEnv({ TOKEN_ENCRYPTION_KEY: "ab".repeat(32) }) instanceof LocalTokenVault);
+  assert.equal(vaultFromEnv({}), undefined);
+});
+
+test("tokens, intents and images are checked before Discord sees them", () => {
+  const token = `${"M".repeat(26)}.GaBcDe.${"x".repeat(38)}`;
+  assert.equal(normalizeToken(`  Bot ${token}\n`), token);
+  assert.equal(normalizeToken("hello"), null);
+  assert.equal(normalizeToken(`${token}.extra`), null);
+  assert.equal(appIntents(0) & Intents.MESSAGE_CONTENT, 0);
+  assert.equal(appIntents(1 << 19) & Intents.MESSAGE_CONTENT, Intents.MESSAGE_CONTENT);
+  assert.equal(appIntents(1 << 18) & Intents.MESSAGE_CONTENT, Intents.MESSAGE_CONTENT);
+  assert.equal(checkImage("data:image/png;base64,iVBORw0KGgo=", "avatar"), "data:image/png;base64,iVBORw0KGgo=");
+  assert.throws(() => checkImage("data:image/svg+xml;base64,PHN2Zz4=", "avatar"), AppError);
+  assert.throws(() => checkImage("https://example.com/a.png", "avatar"), AppError);
+  assert.throws(() => checkImage(`data:image/png;base64,${Buffer.alloc(800 * 1024).toString("base64")}`, "avatar"), /at most 700 KB/);
+});
+
+test("inspect: what the token belongs to, and only for its owner or team", { skip }, async () => {
+  const own = fakes.add({ owner: ANA, username: "mochi", description: "A cat", flags: 0, endpoint: "https://elsewhere.example.com/i" });
+  const found = await apps().inspect(ANA, own.token);
+  assert.equal(found.applicationId, own.id);
+  assert.equal(found.name, "mochi");
+  assert.equal(found.publicKey, own.keys.publicKeyHex);
+  assert.equal(found.messageContent, false);
+  assert.equal(found.interactionsEndpointUrl, "https://elsewhere.example.com/i");
+  await assert.rejects(apps().inspect(BO, own.token), (error: AppError) => error.code === "not_owner" && error.status === 403);
+
+  const team = fakes.add({ team: { owner_user_id: "300000000000000009", members: [
+    { membership_state: 2, role: "developer", user: { id: BO } }, { membership_state: 1, role: "admin", user: { id: ANA } },
+  ] } });
+  assert.equal((await apps().inspect(BO, team.token)).applicationId, team.id, "an accepted developer on the team");
+  await assert.rejects(apps().inspect(ANA, team.token), (error: AppError) => error.code === "not_owner", "an invite not yet accepted");
+
+  const before = rest.requests.length;
+  await assert.rejects(apps().inspect(ANA, "not a token"), (error: AppError) => error.code === "invalid_token");
+  assert.equal(rest.requests.length, before, "never sent to Discord");
+  await assert.rejects(apps().inspect(ANA, `${"Q".repeat(26)}.GaBcDe.${"z".repeat(38)}`), (error: AppError) => error.code === "invalid_token" && /reset/.test(error.message));
+  const shared = fakes.add({ id: SHARED, owner: ANA });
+  await assert.rejects(apps().inspect(ANA, shared.token), (error: AppError) => error.code === "reserved");
+});
+
+test("connect: seals the token, points the interactions endpoint at us, and a new token bumps the generation", { skip }, async () => {
+  const app = fakes.add({ owner: ANA, username: "mochi" });
+  const connected = await apps().connect(ANA, `Bot ${app.token}`);
+  assert.equal(connected.applicationId, app.id);
+  assert.equal(connected.status, "ready");
+  assert.equal(connected.generation, 1);
+  assert.equal(connected.bot, null);
+  assert.equal(app.endpoint, `https://bots.example.com/interactions/${app.id}`);
+  const { rows: [row] } = await pg!.db.query("select token from discord_apps where application_id = $1", [app.id]);
+  assert.ok(!row.token.includes(app.token), "the token is sealed");
+  assert.equal(await vault.open(app.id, row.token), app.token);
+
+  // Someone else can't take it over, even with its token.
+  await assert.rejects(apps().connect(BO, app.token), (error: AppError) => error.code === "not_owner");
+  app.team = { owner_user_id: BO, members: [] };
+  await assert.rejects(apps().connect(BO, app.token), (error: AppError) => error.code === "taken" && error.status === 409);
+  delete app.team;
+
+  // The token is reset in the portal: the old one stops working, the new one bumps the generation.
+  fakes.apps.delete(app.token);
+  app.token = `${app.token.slice(0, -1)}9`;
+  fakes.apps.set(app.token, app);
+  const other = fakes.add({ owner: ANA });
+  await assert.rejects(apps().connect(ANA, other.token, app.id), /different application/);
+  const replaced = await apps().connect(ANA, app.token, app.id);
+  assert.equal(replaced.generation, 2);
+  assert.equal(rest.find("PATCH", "/applications/@me").length, 1, "the endpoint was already ours");
+  assert.deepEqual((await apps().list(ANA)).map(entry => entry.applicationId), [app.id]);
+  assert.equal(await apps().get(BO, app.id), null);
+});
+
+test("connect: at most five apps per owner, and an endpoint Discord refuses leaves nothing behind", { skip }, async () => {
+  const made = [];
+  for (let i = 0; i < MAX_APPS_PER_OWNER; i++) made.push(await apps().connect(ANA, fakes.add({ owner: ANA }).token));
+  await assert.rejects(apps().connect(ANA, fakes.add({ owner: ANA }).token), (error: AppError) => error.code === "limit");
+  // Reconnecting one it already has is not a sixth.
+  assert.equal((await apps().connect(ANA, fakes.byId(made[0].applicationId)!.token)).generation, 2);
+
+  const refused = fakes.add({ owner: BO });
+  const handler = rest.handler;
+  rest.handler = req => req.method === "PATCH" && req.path === "/applications/@me"
+    ? { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { interactions_endpoint_url: { _errors: [{ code: "X", message: "The specified interactions endpoint url could not be verified." }] } } } }
+    : handler(req);
+  try {
+    await assert.rejects(apps().connect(BO, refused.token), (error: AppError) => error.code === "endpoint" && /could not be verified/.test(error.message));
+  } finally { rest.handler = handler; }
+  assert.equal(await apps().find(refused.id), null);
+});
+
+test("client: one REST client per token generation; a 401 marks only the generation that got it", { skip }, async () => {
+  const app = fakes.add({ owner: ANA });
+  const d = apps();
+  await d.connect(ANA, app.token);
+  const first = await d.client(app.id);
+  assert.equal(await d.client(app.id), first, "the same client while the token is the same");
+  await first.rest.get("/users/@me");
+  assert.equal(rest.requests.at(-1)!.headers.authorization, `Bot ${app.token}`);
+
+  // A new token: the next call gets a client with it.
+  fakes.apps.delete(app.token);
+  const old = app.token;
+  app.token = `${app.token.slice(0, -1)}7`;
+  fakes.apps.set(app.token, app);
+  await d.connect(ANA, app.token, app.id);
+  const second = await d.client(app.id);
+  assert.notEqual(second, first);
+  assert.equal(second.generation, 2);
+
+  // The old client's 401 doesn't mark the new token.
+  await assert.rejects(first.rest.get("/users/@me"), { status: 401 });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal((await d.find(app.id))!.status, "ready");
+  assert.notEqual(old, app.token);
+
+  // The current one's does; then the app is unavailable until a new token.
+  fakes.apps.delete(app.token);
+  await assert.rejects(second.rest.get("/users/@me"), { status: 401 });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const marked = (await d.find(app.id))!;
+  assert.equal(marked.status, "needs_token");
+  assert.match(marked.statusDetail!, /stopped accepting/);
+  await assert.rejects(d.client(app.id), AppUnavailable);
+  // Interaction webhooks (no bot token) answering 401 say nothing about the token.
+  fakes.apps.set(app.token, app);
+  await d.connect(ANA, app.token, app.id);
+  const third = await d.client(app.id);
+  rest.handler = req => req.path.startsWith("/webhooks/") ? { status: 401, body: { code: 50027, message: "Invalid Webhook Token" } } : fakes.handle(req);
+  try { await assert.rejects(third.rest.patch(`/webhooks/${app.id}/tok/messages/@original`, { auth: false, body: {} }), { status: 401 }); }
+  finally { rest.handler = req => fakes.handle(req); }
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal((await d.find(app.id))!.status, "ready");
+});
+
+test("remove: only an app that serves no bot; its commands and endpoint are cleared", { skip }, async () => {
+  const app = fakes.add({ owner: ANA });
+  const d = apps();
+  await d.connect(ANA, app.token);
+  app.commands = [{ id: "1", name: "roll", description: "Roll" }];
+  await pg!.db.query("insert into discord_bots (bot, name, app) values ('mochi', 'mochi', $1)", [app.id]);
+  await assert.rejects(d.remove(ANA, app.id), (error: AppError) => error.code === "attached");
+  await pg!.db.query("update discord_bots set app = null");
+  await assert.rejects(d.remove(BO, app.id), (error: AppError) => error.code === "not_found");
+  await d.remove(ANA, app.id);
+  assert.equal(await d.find(app.id), null);
+  assert.deepEqual(app.commands, []);
+  assert.equal(app.endpoint, null);
+});
