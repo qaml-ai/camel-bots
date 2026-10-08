@@ -5,6 +5,18 @@ import { filePath } from "./bots.ts";
 
 /** Where a builder agent sees its bot's draft. */
 export const DRAFT_MOUNT = "/bot";
+/**
+ * Mount the draft volume in a builder agent at /bot, unless it is: first, so relative paths are the draft's; the
+ * agent's other mounts (its own workspace, for the runtime's uploads and scratch) stay. Set apart from the agent's
+ * upsert, which refuses mounts that differ from an existing agent's and keeps the workspace only when given none.
+ */
+export async function mountDraft(runtime: AgentRuntime, agentId: string, volume: { id: string }): Promise<boolean> {
+  const mounts = await runtime.mounts(agentId);
+  if (mounts.some(mount => mount.path === DRAFT_MOUNT && mount.volumeId === volume.id && mount.mode === "rw")) return false;
+  await runtime.setMounts(agentId, [{ volumeId: volume.id, path: DRAFT_MOUNT, mode: "rw" }, ...mounts.filter(mount => mount.path !== DRAFT_MOUNT)]);
+  return true;
+}
+
 /** How many times a read starts over because the agent changed the draft while it was being read. */
 const READ_ATTEMPTS = 5;
 
