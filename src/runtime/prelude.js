@@ -147,7 +147,7 @@
 
   let outcome = { ok: true, handled: false };
   try {
-    // The bundle is a script that sets `__bot` to the module's exports (run.ts); its top level runs here too.
+    // The bundle is a script that sets `__bot` to the module's exports (bundleBot); its top level runs here too.
     const bot = new Function("console", `${source}\nreturn __bot;\n//# sourceURL=bot.js`)(console);
     const handlers = bot.default ?? {};
     if (handlerName === null) {

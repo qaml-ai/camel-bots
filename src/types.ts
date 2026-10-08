@@ -99,7 +99,7 @@ export interface BotManifest {
 export interface BotVersion {
   bot: string;
   version: number;
-  /** The bundled ES module (one script). */
+  /** The bot's ES module bundled to one script that sets `__bot` to its exports (`bundleBot`). */
   bundle: string;
   manifest: BotManifest;
   createdAt: number;

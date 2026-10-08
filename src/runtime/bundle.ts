@@ -50,7 +50,8 @@ function files(sources: Record<string, string>): Plugin {
 }
 
 /**
- * Bundle a bot's files (TypeScript or JavaScript, `entry` among them) to one ES module, and read its manifest
+ * Bundle a bot's files (TypeScript or JavaScript, `entry` among them) to one script that sets `__bot` to the entry's
+ * exports, compiled once here for every event the version runs (prelude.js loads it), and read its manifest
  * (`export const manifest = {...}`) by loading it in the sandbox: its top level is the bot's code, never run here.
  * Throws with what is wrong: a build error, a module that does not load, or an invalid manifest.
  */
@@ -62,7 +63,7 @@ export async function bundleBot(sources: Record<string, string>, entry: string, 
   }
   if (!Object.hasOwn(sources, entry)) throw new Error(`The entry ${entry} is not among the bot's files`);
   const built = await build({
-    entryPoints: [entry], bundle: true, write: false, format: "esm", platform: "neutral", target: "es2023",
+    entryPoints: [entry], bundle: true, write: false, format: "iife", globalName: "__bot", platform: "neutral", target: "es2023",
     plugins: [files(sources)], logLevel: "silent", legalComments: "none", charset: "utf8",
   }).catch((error: { errors?: { text: string; location?: { file: string; line: number } | null }[] }) => {
     throw new Error(`The bot does not build:\n${(error.errors ?? []).slice(0, 10).map(({ text, location }) => location ? `${location.file.replace(/^bot:\//, "")}:${location.line}: ${text}` : text).join("\n")}`);
