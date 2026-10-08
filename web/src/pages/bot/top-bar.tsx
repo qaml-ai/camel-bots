@@ -65,7 +65,7 @@ export function TopBar({ bot, tab, onTab, onAdd, onPanel }: { bot: Bot; tab: Tab
         <Button asChild variant="ghost" size="icon" className="shrink-0">
           <Link to="/" aria-label="Your bots"><ArrowLeft /></Link>
         </Button>
-        <BotAvatar emoji={bot.avatarEmoji} size="sm" />
+        <BotAvatar emoji={bot.avatarEmoji} imageUrl={bot.app?.avatarUrl} size="sm" />
         <div className="flex min-w-0 items-center gap-2">
           <h1 className="truncate font-semibold">{bot.name}</h1>
           <StatusPill bot={bot} className="hidden md:inline-flex" />

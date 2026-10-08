@@ -1,6 +1,6 @@
 import type { ChatSnapshot } from "@camelai/run/chat";
 import type {
-  Activity, Bot, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, Page, PreviewRequest, PreviewResult, Version,
+  Activity, AppCheck, AppGuild, AppPatch, Bot, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, Page, PreviewRequest, PreviewResult, Version,
 } from "./types";
 
 /** The builder chat: the part of `@camelai/run/chat`'s AgentChat the UI uses, so the mock can stand in for it. */
@@ -20,7 +20,8 @@ export interface Api {
   signIn(): void;
   signOut(): Promise<void>;
   guilds(): Promise<Guild[]>;
-  channels(guildId: string): Promise<Channel[]>;
+  /** As `botId`'s own Discord app sees them, when it has one. */
+  channels(guildId: string, botId?: string): Promise<Channel[]>;
 
   bots(): Promise<Bot[]>;
   bot(id: string): Promise<Bot>;
@@ -52,4 +53,21 @@ export interface Api {
   exportUrl(id: string): string;
 
   builder(id: string): Promise<BuilderChat>;
+
+  /** Bring your own Discord app: tokens go in, never come out. */
+  apps(): Promise<DiscordApp[]>;
+  app(appId: string): Promise<DiscordApp>;
+  checkAppToken(token: string): Promise<AppCheck>;
+  connectApp(token: string): Promise<DiscordApp>;
+  replaceAppToken(appId: string, token: string): Promise<DiscordApp>;
+  updateApp(appId: string, patch: AppPatch): Promise<DiscordApp>;
+  refreshApp(appId: string): Promise<DiscordApp>;
+  enableMessageContent(appId: string): Promise<DiscordApp>;
+  /** The servers the app's bot is in now. */
+  appGuilds(appId: string): Promise<AppGuild[]>;
+  /** The link that adds the app's bot to a server (preselected when given). */
+  appInstallUrl(app: DiscordApp, guildId?: string): Promise<string>;
+  disconnectApp(appId: string): Promise<void>;
+  /** Run the bot under one of the user's apps, or back under camel bots (null). */
+  setBotApp(botId: string, appId: string | null): Promise<Bot>;
 }

@@ -13,7 +13,7 @@ export function BotCard({ bot }: { bot: Bot }) {
       className="group flex h-full flex-col rounded-2xl border bg-card p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-foreground/15 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       <div className="flex items-start gap-3">
-        <BotAvatar emoji={bot.avatarEmoji} />
+        <BotAvatar emoji={bot.avatarEmoji} imageUrl={bot.app?.avatarUrl} />
         <div className="min-w-0 flex-1">
           <h3 className="truncate font-semibold">{bot.name}</h3>
           <StatusPill bot={bot} className="mt-1" />

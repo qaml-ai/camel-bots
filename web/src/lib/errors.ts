@@ -10,7 +10,9 @@ const COPY: Record<string, (message: string) => string> = {
   draft_invalid: (message) => `Your bot's code has a problem, so it can't run yet. Ask the builder to fix it. (${message})`,
   manifest_invalid: (message) => `Your bot's commands have a problem. Ask the builder to fix it. (${message})`,
   not_a_manager: () => "You need the Manage Server permission in that server.",
-  app_not_installed: () => "camel bots isn't in that server yet. Install it there first.",
+  app_not_installed: (message) => /bot's Discord app/.test(message) ? "Your bot's Discord app isn't in that server yet. Add it there first." : "camel bots isn't in that server yet. Install it there first.",
+  apps_unavailable: () => "Using your own Discord app isn't switched on here yet.",
+  app_unavailable: () => "That Discord app needs a new bot token first.",
   builder_unavailable: () => "The builder is taking a short break. Try again in a minute.",
 };
 

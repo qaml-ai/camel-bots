@@ -2,14 +2,14 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { toast } from "sonner";
 import { errorText } from "@/lib/errors";
 import { api } from "./index";
-import type { Bot, BotPatch } from "./types";
+import { ApiError, type AppPatch, type Bot, type BotPatch, type DiscordApp } from "./types";
 
 /** Server state: query keys and the hooks the screens use. */
 
 export const keys = {
   me: ["me"] as const,
   guilds: ["guilds"] as const,
-  channels: (guildId: string) => ["guilds", guildId, "channels"] as const,
+  channels: (guildId: string, botId?: string) => ["guilds", guildId, "channels", botId ?? ""] as const,
   bots: ["bots"] as const,
   bot: (id: string) => ["bots", id] as const,
   files: (id: string) => ["bots", id, "files"] as const,
@@ -18,12 +18,15 @@ export const keys = {
   versions: (id: string) => ["bots", id, "versions"] as const,
   events: (id: string) => ["bots", id, "events"] as const,
   logs: (id: string) => ["bots", id, "logs"] as const,
+  apps: ["apps"] as const,
+  app: (id: string) => ["apps", id] as const,
+  appGuilds: (id: string) => ["apps", id, "guilds"] as const,
 };
 
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.me(), staleTime: 5 * 60_000 });
 export const useGuilds = (enabled = true) => useQuery({ queryKey: keys.guilds, queryFn: () => api.guilds(), enabled });
-export const useChannels = (guildId: string | null) =>
-  useQuery({ queryKey: keys.channels(guildId ?? ""), queryFn: () => api.channels(guildId!), enabled: !!guildId });
+export const useChannels = (guildId: string | null, botId?: string) =>
+  useQuery({ queryKey: keys.channels(guildId ?? "", botId), queryFn: () => api.channels(guildId!, botId), enabled: !!guildId, retry: false });
 export const useBots = () => useQuery({ queryKey: keys.bots, queryFn: () => api.bots() });
 export function useBot(id: string) {
   const client = useQueryClient();
@@ -76,5 +79,36 @@ export function useUpdateBot(id: string) {
       toast.error(errorText(error));
     },
     onSuccess: (bot) => storeBot(client, bot),
+  });
+}
+
+export const useApps = (enabled = true) => useQuery({ queryKey: keys.apps, queryFn: () => api.apps(), enabled, retry: (count, error) => !(error instanceof ApiError && error.code === "apps_unavailable") && count < 2 });
+/** Whether this server offers bring-your-own Discord apps (off until it has a vault for their tokens). */
+export function useAppsAvailable(): boolean {
+  const apps = useApps();
+  return !!apps.data;
+}
+export const useApp = (id: string | null) => useQuery({ queryKey: keys.app(id ?? ""), queryFn: () => api.app(id!), enabled: !!id });
+/** The servers an app's bot is in; `poll` re-asks every few seconds (while waiting for it to be added somewhere). */
+export const useAppGuilds = (id: string | null, poll = false) =>
+  useQuery({ queryKey: keys.appGuilds(id ?? ""), queryFn: () => api.appGuilds(id!), enabled: !!id, refetchInterval: poll ? 3000 : false });
+
+/** Put an app the server returned everywhere it shows, and the summary its bot carries. */
+export function storeApp(client: QueryClient, app: DiscordApp) {
+  client.setQueryData(keys.app(app.id), app);
+  client.setQueryData<DiscordApp[]>(keys.apps, (apps) => apps && (apps.some((candidate) => candidate.id === app.id) ? apps.map((candidate) => (candidate.id === app.id ? app : candidate)) : [app, ...apps]));
+  if (app.botId) {
+    const summary = { id: app.id, name: app.name, avatarUrl: app.avatarUrl, status: app.status };
+    const bot = client.getQueryData<Bot>(keys.bot(app.botId));
+    if (bot) storeBot(client, { ...bot, app: summary });
+  }
+}
+
+export function useUpdateApp(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: AppPatch) => api.updateApp(id, patch),
+    onSuccess: (app) => storeApp(client, app),
+    onError: (error) => toast.error(errorText(error)),
   });
 }

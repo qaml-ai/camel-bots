@@ -1,6 +1,7 @@
 import { suggestIdentity } from "@/lib/naming";
 import type { Api } from "../contract";
 import { ApiError, type Activity, type Bot, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
+import { mockApps } from "./apps";
 import { mockBuilder } from "./builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
 import { CHANNELS, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
@@ -72,7 +73,10 @@ function simulateTraffic(entry: MockBot) {
   recordActivity(entry, { id, at, version: entry.bot.releasedVersion, kind: "command", name, user, channelName: entry.bot.bindings[0]?.channelName ?? "general", ok: true, wallMs: 15 + Math.round(Math.random() * 90) }, { id: `${id}-log`, at, level: "info", message: `/${name} by ${user.name}`, eventId: id });
 }
 
+const apps = mockApps(state, latency, find);
+
 export const mockApi: Api = {
+  ...apps,
   mode: "mock",
   async me() {
     await latency();
@@ -92,7 +96,11 @@ export const mockApi: Api = {
     await latency();
     return GUILDS.map((guild) => ({ ...guild, botInstalled: guild.botInstalled || state.installed.includes(guild.id) }));
   },
-  async channels(guildId) {
+  async channels(guildId, botId) {
+    const app = botId ? find(botId).bot.app : null;
+    if (app && !(await apps.appGuilds(app.id)).some((guild) => guild.id === guildId)) {
+      throw new ApiError(409, "app_not_installed", "The bot's Discord app is not in that server: add it first");
+    }
     await latency();
     return clone(CHANNELS[guildId] ?? []);
   },
@@ -112,7 +120,7 @@ export const mockApi: Api = {
     const id = `bot_${(state.seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const { emoji } = suggestIdentity(description);
     const entry: MockBot = {
-      bot: { id, name, description, avatarEmoji: emoji, status: "draft", releasedVersion: null, bindings: [], updatedAt: Date.now(), draftChanged: false, lastActivityAt: null },
+      bot: { id, name, description, avatarEmoji: emoji, status: "draft", releasedVersion: null, bindings: [], updatedAt: Date.now(), draftChanged: false, lastActivityAt: null, app: null },
       kind: kindOf(description), commands: [], files: sourceFor(name, []), versions: [], testData: {}, events: [], logs: [], turns: [],
     };
     state.bots.push(entry);

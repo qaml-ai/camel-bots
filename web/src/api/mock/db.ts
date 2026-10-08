@@ -1,4 +1,4 @@
-import type { Activity, Bot, Channel, Guild, LogLine, Me } from "../types";
+import type { Activity, Bot, Channel, DiscordApp, Guild, LogLine, Me } from "../types";
 import { COMMANDS } from "./commands";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
@@ -17,7 +17,9 @@ export interface MockBot {
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */
   turns: Array<{ user: string; steps: Array<{ name: string; args: Record<string, unknown>; result: string }>; reply: string; at: number }>;
 }
-export interface MockState { signedIn: boolean; bots: MockBot[]; installed: string[]; seq: number }
+/** A connected Discord app, with the token the mock "Discord" knows it by (the real server never shows one). */
+export interface MockApp { app: DiscordApp; token: string; nameChanges: number[] }
+export interface MockState { signedIn: boolean; bots: MockBot[]; installed: string[]; seq: number; apps: MockApp[] }
 
 export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";
 export const KIND_FEATURES: Record<Kind, string[]> = {
@@ -119,7 +121,7 @@ function seedBot(id: string, name: string, emoji: string, description: string, k
   const released = extra.releasedVersion ?? null;
   const activity = released ? seedActivity(id, latest?.commands ?? features, now, 14) : { events: [], logs: [] };
   return {
-    bot: { id, name, description, avatarEmoji: emoji, status: "draft", releasedVersion: null, bindings: [], updatedAt: now - 3 * 60 * MIN, draftChanged: false, lastActivityAt: activity.events[0]?.at ?? null, ...extra },
+    bot: { id, name, description, avatarEmoji: emoji, status: "draft", releasedVersion: null, bindings: [], updatedAt: now - 3 * 60 * MIN, draftChanged: false, lastActivityAt: activity.events[0]?.at ?? null, app: null, ...extra },
     kind,
     commands: latest?.commands ?? [],
     files: latest?.files ?? sourceFor(name, []),
@@ -144,10 +146,11 @@ function seedBot(id: string, name: string, emoji: string, description: string, k
 
 export function seedState(scenario: string | null): MockState {
   const now = Date.now();
-  if (scenario === "empty" || scenario === "new") return { signedIn: scenario === "empty", bots: [], installed: [], seq: 1 };
+  if (scenario === "empty" || scenario === "new") return { signedIn: scenario === "empty", bots: [], installed: [], seq: 1, apps: [] };
   return {
     signedIn: true,
     installed: [],
+    apps: [],
     seq: 10,
     bots: [
       seedBot("bot_mochi", "mochi", "🎲", "Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.", "dice", 2, now, {
@@ -189,7 +192,10 @@ export function load(): MockState {
   }
   try {
     const raw = window.sessionStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as MockState;
+    if (raw) {
+      const stored = JSON.parse(raw) as Partial<MockState>;
+      return { ...stored, apps: stored.apps ?? [] } as MockState;
+    }
   } catch {
     // Storage is off or corrupt: start over.
   }

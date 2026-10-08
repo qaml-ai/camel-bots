@@ -6,7 +6,8 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
 ## Run it
 
 - **Mock mode** (no server): `npm run dev`, then http://localhost:5178. `?mock=new` starts signed out with no bots,
-  `?mock=empty` signed in with none, `?mock=seeded` with three; `?fast` shortens every delay.
+  `?mock=empty` signed in with none, `?mock=seeded` with three; `?fast` shortens every delay. "Use your own Discord app" offers a sample
+  token in mock mode, and adding that app to a server goes through a pretend Discord page in a new tab.
 - **Against a local node:** `npm run dev:web-api` at the repo root runs the real node (Postgres from `DATABASE_URL`,
   v8-exec, SQLite, the web API) with Discord and camelRun faked at their HTTP edges; sign-in goes through the fake
   Discord as "rowan". Then `VITE_API=real npm run dev` here: /api and /auth are proxied to :8080 (or `API_TARGET`).
