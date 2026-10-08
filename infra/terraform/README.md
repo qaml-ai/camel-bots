@@ -15,6 +15,7 @@ the old EC2 deployment). Nothing here touches camelRun.
 | `s3.tf` | snapshots bucket and the task's statements for it |
 | `ecr.tf` | image repository |
 | `secrets.tf` | Secrets Manager entries the tasks get as environment variables |
+| `kms.tf` | the key that seals bring-your-own Discord apps' bot tokens, and the task's statement for it |
 | `alarms.tf` | alarms and their SNS topic |
 | `github-deploy.tf` | the role GitHub Actions deploys with |
 
@@ -85,7 +86,7 @@ the generated secrets have `prevent_destroy`. The ALB and the instance also have
   starts as root, runs the node as uid 1000 and each v8-exec as a uid of its own under its seccomp filter, and those
   default capabilities are what it needs. `stopTimeout` is 120 s, for the node's drain. Bots' SQLite files are under
   `/data`, on the task's 50 GiB of ephemeral storage. The environment is `PUBLIC_URL`, `S3_BUCKET`, `S3_PREFIX`,
-  `AWS_REGION`, `DISCORD_SHARDS` and `var.app_env`. Secrets are injected from Secrets Manager.
+  `AWS_REGION`, `TOKEN_KMS_KEY_ID`, `DISCORD_SHARDS` and `var.app_env`. Secrets are injected from Secrets Manager.
 - **INTERNAL_URL** is not set: each node reads its task's private IPv4 from the ECS metadata endpoint at startup
   (`src/app/main.ts`), and peers forward to it on 8080. Only the task security group (itself) and the ALB may reach
   8080, and the ALB answers `/internal/*` itself with a 404.
@@ -98,6 +99,9 @@ the generated secrets have `prevent_destroy`. The ALB and the instance also have
 - **Snapshots bucket** `camel-bots-snapshots-904534089871`. It is versioned, with all public access blocked, SSE-S3,
   ACLs disabled and TLS only. Noncurrent versions expire after 30 days and incomplete uploads after 7. The task role
   may get, put and delete objects under `snapshots/` and may list the bucket.
+- **App tokens key** `alias/camel-bots-app-tokens` (KMS, yearly rotation). Users' own Discord apps' bot tokens are
+  sealed with it in Postgres, each bound to its application by the encryption context. The task role may Encrypt and
+  Decrypt with it only when the context's `purpose` is `camel-bots app token`.
 - **ECR** `camel-bots` has immutable tags, scans on push and keeps the last 30 images.
 - **ALB** has `drop_invalid_header_fields` and deletion protection on. Access logs go to
   `camel-bots-alb-logs-904534089871/camel-bots/` and are kept for 90 days.
@@ -196,10 +200,11 @@ aws ecs execute-command --region us-west-2 --cluster camel-bots --task <id> --co
 | ALB hour + LCUs (light traffic) | ~$20 |
 | Public IPv4: NAT + 2 ALB addresses ($3.65 each) | ~$11 |
 | Secrets Manager, 10 secrets | ~$4 |
+| KMS key (app tokens), requests | ~$1 |
 | CloudWatch alarms and logs, S3, ECR | ~$5 |
-| **At 0 tasks** | **~$126** |
+| **At 0 tasks** | **~$127** |
 | Fargate ARM64 1 vCPU / 2 GB + 29 GiB extra disk, Container Insights, per task | ~$33 |
-| **At 2 tasks** | **~$192** |
+| **At 2 tasks** | **~$193** |
 
 ## Remote state
 
