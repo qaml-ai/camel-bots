@@ -270,7 +270,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/bots/{id}/preview", summary: "Run the draft for one event against the bot's preview database; Discord actions are recorded", body: S.PreviewRequest, response: S.PreviewResult },
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
   { method: "GET", path: "/api/bots/{id}/versions", summary: "Versions, newest first", response: S.Version.array() },
-  { method: "POST", path: "/api/bots/{id}/release", summary: "Release a version, or a new one bundled from the draft", body: S.Release, response: S.Version },
+  { method: "POST", path: "/api/bots/{id}/release", summary: "Release a version, or a new one from the draft: 422 draft_invalid, with its problems, unless it checks clean (types included)", body: S.Release, response: S.Version },
   { method: "POST", path: "/api/bots/{id}/rollback", summary: "Release an earlier version", body: S.Rollback, response: S.Version },
   { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the camel app to a server and comes back to /bots/:id?installed=1", query: { guildId: "Preselect this server" }, response: S.InstallLink },
   { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel", body: S.CreateBinding, response: S.Bot, status: 201 },

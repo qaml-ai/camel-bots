@@ -6,7 +6,10 @@ import { z } from "zod";
  */
 const snowflake = z.string().regex(/^\d{15,21}$/, "a Discord id");
 
-export const ApiErrorBody = z.object({ error: z.object({ code: z.string(), message: z.string() }) }).meta({ id: "Error" });
+export const Problem = z.object({ file: z.string().optional(), line: z.number().int().optional(), message: z.string() }).meta({ id: "Problem" });
+export const ApiErrorBody = z.object({
+  error: z.object({ code: z.string(), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found") }),
+}).meta({ id: "Error" });
 
 export const Me = z.object({ id: z.string(), name: z.string(), avatarUrl: z.string().nullable() }).meta({ id: "Me" });
 
@@ -43,7 +46,6 @@ export const FileEntry = z.object({ path: z.string(), size: z.number().int() }).
 export const FileContent = z.object({ path: z.string(), content: z.string() }).meta({ id: "FileContent" });
 export const PutFile = z.object({ content: z.string() }).meta({ id: "PutFile" });
 
-export const Problem = z.object({ file: z.string().optional(), line: z.number().int().optional(), message: z.string() }).meta({ id: "Problem" });
 export const ManifestSchema = z.object({
   commands: z.array(z.record(z.string(), z.unknown())).optional(),
   schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),

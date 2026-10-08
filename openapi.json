@@ -622,7 +622,7 @@
     },
     "/api/bots/{id}/release": {
       "post": {
-        "summary": "Release a version, or a new one bundled from the draft",
+        "summary": "Release a version, or a new one from the draft: 422 draft_invalid, with its problems, unless it checks clean (types included)",
         "operationId": "postApiBotsBy_idRelease",
         "parameters": [
           {
@@ -1070,6 +1070,25 @@
   },
   "components": {
     "schemas": {
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
       "Error": {
         "type": "object",
         "properties": {
@@ -1081,6 +1100,13 @@
               },
               "message": {
                 "type": "string"
+              },
+              "problems": {
+                "description": "draft_invalid: what check found",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Problem"
+                }
               }
             },
             "required": [
@@ -1322,25 +1348,6 @@
         },
         "required": [
           "content"
-        ]
-      },
-      "Problem": {
-        "type": "object",
-        "properties": {
-          "file": {
-            "type": "string"
-          },
-          "line": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "message"
         ]
       },
       "Manifest": {
