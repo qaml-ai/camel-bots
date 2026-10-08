@@ -257,6 +257,20 @@ aws ecs execute-command --region us-west-2 --cluster camel-bots --task "$task" -
 
 A script must be in the image that is running: one merged after the last deploy is not there yet.
 
+`scripts/drop-bot-builders.ts` deletes the per-bot builder agents from before one camel-builder per user (their old
+conversations and workspaces) and their definition. Bots' drafts, code, versions, data and apps stay, and so do the
+per-user agents. Each step is a dry run first (the `--command` as above):
+
+```sh
+node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts --dry-run
+node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts
+# per-bot agents whose bot is in no row here (deleted bots', dev environments'), then the per-bot definition
+node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts --orphans --dry-run
+node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts --orphans
+# a dev tunnel's leftover agents and definitions, by a host the dry run lists under "hosts"
+node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts --other-host <host> --dry-run
+```
+
 ## Alarms
 
 These go to the SNS topic `camel-bots-alerts`, which emails miguel@camelqa.com. Confirm the subscription from its

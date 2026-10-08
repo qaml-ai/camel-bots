@@ -159,6 +159,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       else if (canonical(known.fields) !== canonical(body)) Object.assign(known, { revision: known.revision + 1, updatedAt: now, fields: body });
       return [201, definitionView(definitions.get(key)!)];
     }
+    // The live agents made from a definition, as camelRun lists them (GET /v1/definitions/{id}/agents).
+    const madePath = /^\/v1\/definitions\/([^/]+)\/agents$/.exec(path);
+    if (madePath && method === "GET") {
+      const definition = [...definitions.values()].find(entry => entry.id === decodeURIComponent(madePath[1]));
+      if (!definition) return refuse(404, "not_found", "No such definition");
+      return [200, [...agents.values()].filter(agent => agent.body?.definition === definition.id).map(agent => ({ id: agent.id, revision: definition.revision }))];
+    }
     const definitionPath = /^\/v1\/definitions\/([^/]+)$/.exec(path);
     if (definitionPath) {
       const definition = [...definitions.values()].find(entry => entry.id === decodeURIComponent(definitionPath[1]));
