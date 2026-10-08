@@ -35,8 +35,9 @@ export function ChatPane({ bot, builder }: { bot: Bot; builder: ReturnType<typeo
         aria-busy={busy}
       >
         <div className="mx-auto max-w-2xl space-y-6 px-4 py-6">
-          {!chat && !problem ? (
-            <div className="space-y-4">
+          {/* The conversation is loading: never the empty state, which would say there is none. */}
+          {!problem && !(chat && snapshot.loaded) && snapshot.messages.length === 0 ? (
+            <div role="status" aria-label="Loading the conversation" className="space-y-4">
               <Skeleton className="ml-auto h-12 w-2/3 rounded-2xl" />
               <Skeleton className="h-24 w-5/6 rounded-2xl" />
             </div>
@@ -55,7 +56,7 @@ export function ChatPane({ bot, builder }: { bot: Bot; builder: ReturnType<typeo
               <Button size="sm" variant="outline" onClick={retry}>Try again</Button>
             </div>
           ) : null}
-          {chat && !problem && snapshot.messages.length === 0 && !busy ? (
+          {chat && snapshot.loaded && !problem && snapshot.messages.length === 0 && !busy ? (
             <div className="py-8 text-center">
               <BotAvatar emoji={bot.avatarEmoji} size="lg" className="mx-auto" />
               <h2 className="mt-4 font-semibold">What should {bot.name} do next?</h2>

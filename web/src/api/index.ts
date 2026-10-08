@@ -7,5 +7,5 @@ import type { Api } from "./contract";
  */
 export const api: Api = impl;
 
-export type { Api, BuilderChat } from "./contract";
+export type { Api, BuilderChat, BuilderSnapshot } from "./contract";
 export * from "./types";

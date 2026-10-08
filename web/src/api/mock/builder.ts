@@ -1,5 +1,5 @@
-import type { AssistantChatMessage, AssistantPart, ChatMessage, ChatSnapshot, ToolPart, UserChatMessage } from "@camelai/run/chat";
-import type { BuilderChat } from "../contract";
+import type { AssistantChatMessage, AssistantPart, ChatMessage, ToolPart, UserChatMessage } from "@camelai/run/chat";
+import type { BuilderChat, BuilderSnapshot } from "../contract";
 import { COMMANDS } from "./commands";
 import { fast, KIND_FEATURES, type MockBot } from "./db";
 
@@ -56,10 +56,10 @@ function history(entry: MockBot): ChatMessage[] {
 
 export function mockBuilder(entry: () => MockBot, commit: (change: { commands: string[]; turn: MockBot["turns"][number] }) => void): BuilderChat {
   const listeners = new Set<() => void>();
-  let snapshot: ChatSnapshot = { status: "ready", messages: history(entry()), inputs: [], error: null, hasOlder: false, connected: true, agentId: `agent_${entry().bot.id}` };
+  let snapshot: BuilderSnapshot = { loaded: true, status: "ready", messages: history(entry()), inputs: [], error: null, hasOlder: false, connected: true, agentId: `agent_${entry().bot.id}` };
   let stopped = false;
   let busy = false;
-  const set = (patch: Partial<ChatSnapshot>) => {
+  const set = (patch: Partial<BuilderSnapshot>) => {
     snapshot = { ...snapshot, ...patch };
     for (const listener of [...listeners]) listener();
   };

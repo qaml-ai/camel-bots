@@ -1,4 +1,5 @@
-import { createRootRoute, createRoute, createRouter, Link, Outlet } from "@tanstack/react-router";
+import type { QueryClient } from "@tanstack/react-query";
+import { createRootRouteWithContext, createRoute, createRouter, Link, Outlet } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 import { z } from "zod";
 import { Toaster } from "@/components/ui/sonner";
@@ -8,13 +9,16 @@ import { Landing } from "@/pages/landing";
 import { Home } from "@/pages/home/home";
 import { Describe } from "@/pages/describe";
 import { api } from "@/api";
+import { startBuilderChat } from "@/api/builder-start";
+import { keys } from "@/api/queries";
 
 // The bot page (builder, preview, dashboard) is most of the app: it loads when first opened.
-const BotPage = lazy(() => import("@/pages/bot/bot-page").then((module) => ({ default: module.BotPage })));
+const loadBotPage = () => import("@/pages/bot/bot-page");
+const BotPage = lazy(() => loadBotPage().then((module) => ({ default: module.BotPage })));
 import { signinErrorText } from "@/lib/errors";
 import { useNotice } from "@/lib/use-notice";
 
-const root = createRootRoute({
+const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: () => (
     <TooltipProvider delayDuration={300}>
       <Outlet />
@@ -56,6 +60,14 @@ export const botRoute = createRoute({
   getParentRoute: () => root,
   path: "/bots/$botId",
   validateSearch: botSearch,
+  // Everything the page needs starts now, side by side, not one after another as it renders: its code, the bot, and
+  // the builder's chat (whose conversation then loads while the rest does). Not for a preload (a hover).
+  loader: ({ params, context, preload }) => {
+    void loadBotPage();
+    if (preload) return;
+    void context.queryClient.prefetchQuery({ queryKey: keys.bot(params.botId), queryFn: () => api.bot(params.botId) });
+    startBuilderChat(params.botId);
+  },
   component: function Bot() {
     const { botId } = botRoute.useParams();
     return (
@@ -110,6 +122,8 @@ const mockAppInstall = createRoute({
 export const router = createRouter({
   routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, mockInstall, mockAppInstall] : [index, create, botRoute]),
   defaultPreload: "intent",
+  // Given by RouterProvider (main.tsx).
+  context: { queryClient: undefined! },
   scrollRestoration: true,
   // Plain query strings: Discord ids are too big for JSON numbers, so every value stays a string.
   parseSearch: (search) => Object.fromEntries(new URLSearchParams(search)),

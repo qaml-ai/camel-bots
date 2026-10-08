@@ -1,11 +1,12 @@
-import type { ChatSnapshot, ToolPart } from "@camelai/run/chat";
+import type { ToolPart } from "@camelai/run/chat";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { api, type Bot, type BuilderChat } from "@/api";
+import type { Bot, BuilderChat, BuilderSnapshot } from "@/api";
+import { takeBuilderChat } from "@/api/builder-start";
 import { errorText, invalidateDraft } from "@/api/queries";
 import { KICKOFF_KEY } from "@/pages/home/describe-box";
 
-const EMPTY: ChatSnapshot = { status: "connecting", messages: [], inputs: [], error: null, hasOlder: false, connected: false, agentId: null };
+const EMPTY: BuilderSnapshot = { loaded: false, status: "connecting", messages: [], inputs: [], error: null, hasOlder: false, connected: false, agentId: null };
 const noop = () => () => {};
 
 /** Tool calls that change the draft: when one finishes, the preview and versions refetch. */
@@ -23,7 +24,8 @@ export function useBuilderChat(bot: Bot) {
     let made: BuilderChat | null = null;
     setFailed(null);
     setChat(null);
-    api.builder(bot.id).then(
+    // Started by the route when it was opened, or now (again, after a retry).
+    takeBuilderChat(bot.id).then(
       (next) => {
         if (!alive) return next.destroy();
         made = next;
@@ -39,9 +41,9 @@ export function useBuilderChat(bot: Bot) {
 
   const snapshot = useSyncExternalStore(chat ? chat.subscribe : noop, () => chat?.getSnapshot() ?? EMPTY);
 
-  // A brand-new bot: start the builder on what was asked, once, when the chat is up (kept until then).
+  // A brand-new bot: start the builder on what was asked, once, when the chat is up and empty (kept until then).
   useEffect(() => {
-    if (!chat || !snapshot.connected || snapshot.status === "connecting" || snapshot.status === "error" || snapshot.messages.length > 0) return;
+    if (!chat || !snapshot.loaded || !snapshot.connected || snapshot.status === "connecting" || snapshot.status === "error" || snapshot.messages.length > 0) return;
     let ask: string | null = null;
     try {
       ask = window.sessionStorage.getItem(KICKOFF_KEY(bot.id));
@@ -50,7 +52,7 @@ export function useBuilderChat(bot: Bot) {
       // No storage: the person sends the first message.
     }
     if (ask) void chat.send(ask);
-  }, [chat, snapshot.connected, snapshot.status, snapshot.messages.length, bot.id]);
+  }, [chat, snapshot.loaded, snapshot.connected, snapshot.status, snapshot.messages.length, bot.id]);
 
   // Refetch the draft when a write finishes or a turn ends.
   const seen = useRef(new Set<string>());

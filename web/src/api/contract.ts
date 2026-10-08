@@ -3,9 +3,12 @@ import type {
   Activity, AppCheck, AppGuild, AppPatch, Bot, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, Page, PreviewRequest, PreviewResult, Version,
 } from "./types";
 
+/** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
+export type BuilderSnapshot = ChatSnapshot & { loaded: boolean };
+
 /** The builder chat: the part of `@camelai/run/chat`'s AgentChat the UI uses, so the mock can stand in for it. */
 export interface BuilderChat {
-  getSnapshot(): ChatSnapshot;
+  getSnapshot(): BuilderSnapshot;
   subscribe(listener: () => void): () => void;
   send(text: string): Promise<unknown>;
   stop(): Promise<void>;

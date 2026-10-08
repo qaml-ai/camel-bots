@@ -32,7 +32,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>
       <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
+        <RouterProvider router={router} context={{ queryClient: client }} />
       </QueryClientProvider>
     </ThemeProvider>
   </StrictMode>,

@@ -1,8 +1,8 @@
-import { createAgentChat } from "@camelai/run/chat";
 import type { z } from "zod";
+import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, appCheckSchema, appGuildSchema, discordAppSchema, botFileSchema, botSchema, builderSessionSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, ApiError, appCheckSchema, appGuildSchema, discordAppSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   meSchema, pageSchema, previewResultSchema, versionSchema,
 } from "./types";
 
@@ -104,10 +104,9 @@ export const realApi: Api = {
   exportUrl: (id) => `/api/bots/${enc(id)}/export`,
 
   async builder(id): Promise<BuilderChat> {
-    // The session names the agent handler for the bot's builder; the chat client mints its own short-lived browser
-    // tokens through it (with our session cookie) and streams from camelRun directly.
-    const session = await json(builderSessionSchema, "POST", `/api/bots/${enc(id)}/builder/session`, {});
-    return createAgentChat({ endpoint: session.endpoint, headers: { "X-Requested-With": "fetch" } });
+    // The bot's builder agent handler: the chat client mints its own short-lived browser tokens through it (with our
+    // session cookie), and streams from camelRun directly.
+    return builderChat({ endpoint: `/api/bots/${enc(id)}/builder`, headers: { "X-Requested-With": "fetch" } });
   },
 
   apps: () => json(discordAppSchema.array(), "GET", "/api/apps"),
