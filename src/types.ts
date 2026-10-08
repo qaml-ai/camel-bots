@@ -68,7 +68,9 @@ export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | Schedule
  */
 export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction"> & { interaction: { id: Snowflake } } : E extends ScheduleEvent ? Omit<E, "claim"> : E;
-export type HandlerName = "message" | "command" | "interaction" | "schedule";
+/** The handlers the runtime calls, in this order (what `check` reports). */
+export const HANDLERS = ["message", "command", "interaction", "schedule"] as const;
+export type HandlerName = (typeof HANDLERS)[number];
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = { message: "message", command: "command", interaction: "interaction", schedule: "schedule" };
 
 /** A Discord message a bot sends (validated by the host: sizes, embed and component shapes, namespaced custom ids). */

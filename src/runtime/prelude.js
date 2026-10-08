@@ -1,10 +1,11 @@
 // The runtime's side of an event, inside the sandbox (run.ts sends it with the event): it loads the bot's bundle,
 // builds `ctx` over the bridge's tools (the host's side is `bridge` in run.ts), calls the handler and returns what
-// happened. Without a handler name it returns the bundle's manifest and handlers instead (bundleBot).
+// happened. Without a handler name it returns the bundle's manifest and which of `handlerNames` (the runtime's
+// handlers, HANDLERS in types.ts) it has instead (bundleBot).
 //
 // It has no less-than sign anywhere: v8-exec runs code with one through its TypeScript stripper first, and this is
 // plain JavaScript (tests/runtime.test.ts checks). Globals here are v8-exec's: `tools`, `text` and the built-ins.
-(async function (event, source, handlerName, limits) {
+(async function (event, source, handlerName, limits, handlerNames) {
   "use strict";
   // Every call the bot makes, so the handler's end can wait for those it did not await (v8-exec fails an execution
   // that returns with calls in flight, and a forgotten `await ctx.reply(...)` is an easy mistake).
@@ -153,8 +154,11 @@
     const bot = new Function("console", `${source}\nreturn __bot;\n//# sourceURL=bot.js`)(console);
     const handlers = bot.default ?? {};
     if (handlerName === null) {
-      const names = typeof handlers === "object" ? Object.keys(handlers).filter(name => typeof handlers[name] === "function") : [];
-      outcome = { ok: true, manifest: bot.manifest ?? null, handlers: names };
+      // The runtime's handlers it has, found as an event finds them (inherited methods count), and a few of its other
+      // functions, which no event calls (so "No handlers" can say what it found).
+      const functions = name => typeof handlers[name] === "function";
+      const others = typeof handlers === "object" ? Object.keys(handlers).filter(name => functions(name) && !handlerNames.includes(name)).slice(0, 10) : [];
+      outcome = { ok: true, manifest: bot.manifest ?? null, handlers: handlerNames.filter(functions), others };
     } else if (typeof handlers[handlerName] === "function") {
       outcome.handled = true;
       await handlers[handlerName](event, ctx);

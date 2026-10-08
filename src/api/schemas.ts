@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HANDLERS } from "../types.ts";
 
 /**
  * The web API's shapes: requests are checked against these, and openapi.json is generated from them
@@ -61,8 +62,8 @@ export const ManifestSchema = z.object({
 }).loose().meta({ id: "Manifest" });
 export const CheckResult = z.object({
   ok: z.boolean(), manifest: ManifestSchema.optional(),
-  handlers: z.array(z.enum(["message", "command", "interaction", "schedule"])).optional()
-    .describe("When it bundles: which handlers its default export has, in the order listed. A `message` handler reads ordinary messages, whose text needs the app's Message Content intent"),
+  handlers: z.array(z.enum(HANDLERS)).optional()
+    .describe("When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot"),
   problems: z.array(Problem),
 }).meta({ id: "CheckResult" });
 

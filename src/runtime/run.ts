@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, type BotEvent, type BotHost, type BotVisibleEvent, type BotVersion, type EventOutcome, type HandlerName, type Json, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, HANDLERS, type BotEvent, type BotHost, type BotVisibleEvent, type BotVersion, type EventOutcome, type HandlerName, type Json, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { errorText } from "./rpc.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 
@@ -42,15 +42,18 @@ function visible(event: BotEvent): BotVisibleEvent {
 const literal = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 type Log = EventOutcome["logs"][number];
-type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: string[] } | { ok: false; error: { message: string; stack: string } };
+type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: unknown; others?: unknown } | { ok: false; error: { message: string; stack: string } };
 
-/** Load a bot's script in a fresh v8-exec process and call one handler (or, with `handler` null, describe it). */
+/**
+ * Load a bot's script in a fresh v8-exec process and call one handler (or, with `handler` null, describe it: its
+ * manifest, which of HANDLERS it has, and its default export's other functions).
+ */
 export async function execute(options: {
   script: string; event: unknown; handler: HandlerName | null; limits: EventLimits;
   bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }].map(literal).join(", ")});`;
+  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS].map(literal).join(", ")});`;
   let logs = 0;
   const run: CodeResult = await executeCode({
     code, bridge: options.bridge, timeoutMs: limits.wallMs, cpuMs: limits.cpuMs, maxOutputCharacters: limits.logCharacters + RESULT_CHARACTERS,

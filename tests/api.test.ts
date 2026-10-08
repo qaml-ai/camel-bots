@@ -545,7 +545,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await tool("preview", { kind: "command", command: "add" })).value.actions[0].message.content, "hi 2");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "add" })).body.actions[0].message.content, "count 3");
   const savedNow = (await tool("save", {})).value;
-  assert.deepEqual([savedNow.saved, savedNow.files], [true, ["NOTES.md", "bot.ts", "lib/words.ts"]]);
+  assert.deepEqual([savedNow.saved, savedNow.handlers, savedNow.files], [true, ["command"], ["NOTES.md", "bot.ts", "lib/words.ts"]]);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["NOTES.md", "bot.ts", "lib/words.ts"]);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, true);
   assert.equal((await db.query("select saved_seq from app_bots where bot = $1", [bot.id])).rows[0].saved_seq, String(volume.seq));
