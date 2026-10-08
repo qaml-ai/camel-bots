@@ -3,9 +3,12 @@
 # - `camel-bots` (node_count tasks): DISCORD_SHARDS=none. Interactions, the web app, bots, internal forwarding.
 # - `camel-bots-gateway` (gateway_count, 0 or 1 task): the same node holding every Discord gateway shard
 #   (DISCORD_SHARDS=all). Shards are assigned statically for now, and two nodes holding the same shard would both
-#   handle every gateway event; once shards are leased (PLAN.md), this collapses into the one service. Its deploys
-#   stop the old task before starting the new one (no overlap), so a deploy leaves a short gap in gateway events
-#   rather than duplicates.
+#   handle every gateway event's bots twice but for the claims below; once shards are leased (PLAN.md), this collapses
+#   into the one service. Its deploys start the new task before stopping the old one, as the nodes' do: while both run,
+#   both sessions receive every event, and a message is claimed in Postgres before its bots run
+#   (discord_gateway_events), so it runs once. The old task then drains, handing its session off resumably
+#   (discord_gateway_sessions); a gateway task that starts with no live predecessor (a stop-first restart, a crash
+#   replacement) resumes a session saved in the last 2 minutes, so nothing sent in between is lost.
 #
 # Both register in the same target group and are full nodes: any of them may own any bot. Terraform registers the
 # first task definition revisions (image_tag); deploys register later ones and roll the services, so the services
@@ -226,12 +229,11 @@ resource "aws_ecs_service" "app" {
   enable_execute_command = true
   propagate_tags         = "SERVICE"
 
-  # The gateway never runs two tasks at once (see the top of this file).
-  deployment_minimum_healthy_percent = each.key == "gateway" ? 0 : 100
-  deployment_maximum_percent         = each.key == "gateway" ? 100 : 200
+  # Start-before-stop for both, the gateway included (see the top of this file).
+  deployment_minimum_healthy_percent = 100
+  deployment_maximum_percent         = 200
   health_check_grace_period_seconds  = 60
-  # ECS refuses AZ rebalancing with maximumPercent <= 100, which the gateway needs (never two tasks at once).
-  availability_zone_rebalancing = each.key == "gateway" ? "DISABLED" : "ENABLED"
+  availability_zone_rebalancing      = "ENABLED"
 
   deployment_circuit_breaker {
     enable   = true
