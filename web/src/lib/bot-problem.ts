@@ -21,3 +21,18 @@ export function botProblem(bot: Pick<Bot, "status" | "app" | "bindings">, appSer
   for (const binding of bot.bindings) if (!appServers.includes(binding.guildId)) servers.set(binding.guildId, binding.guildName);
   return servers.size ? { kind: "not_in_server", app: bot.app.name, servers: [...servers].map(([id, name]) => ({ id, name })) } : null;
 }
+
+/** How long to keep asking Discord for a server after its add page was opened: it may have been closed or cancelled. */
+export const WAIT_MS = 5 * 60_000;
+
+/** Servers whose add page was opened, and when. */
+export interface Wait {
+  ids: string[];
+  since: number;
+}
+
+/** The servers still waited for: not in the app's servers yet, and asked for less than `WAIT_MS` ago. */
+export function stillWaiting(wait: Wait | null, servers: readonly string[] | undefined, now: number): string[] {
+  if (!wait || now - wait.since >= WAIT_MS) return [];
+  return wait.ids.filter((id) => !servers?.includes(id));
+}

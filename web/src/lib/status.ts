@@ -14,13 +14,21 @@ export interface StatusLine {
 /**
  * A bot's status, as one line beside its name, in the prototype's words (docs/discord-ui.md). The API's `error` (its
  * latest event failed) shows as live: it's still answering, and the failure shows where its activity does.
+ *
+ * `appServers`, the servers its own app is in once known, turns a live bot yellow where that app isn't: "Not answering
+ * in #tavern".
  */
-export function statusLine(bot: Pick<Bot, "status" | "bindings" | "releasedVersion" | "draftChanged" | "app">): StatusLine {
+export function statusLine(bot: Pick<Bot, "status" | "bindings" | "releasedVersion" | "draftChanged" | "app">, appServers?: readonly string[]): StatusLine {
   const changes = bot.releasedVersion !== null && bot.draftChanged ? "Unpublished changes" : null;
   if (bot.app?.status === "needs_token") return { text: "Needs a new token", dot: "yellow", changes };
   if (bot.app?.status === "disabled") return { text: "Discord app turned off", dot: "yellow", changes };
   if (bot.status === "paused") return { text: "Paused", dot: null, changes };
   if (bot.status === "draft") return { text: "Draft", dot: null, changes };
+  const unreached = bot.app && appServers ? bot.bindings.filter((binding) => !appServers.includes(binding.guildId)) : [];
+  if (unreached.length) {
+    const [first, ...rest] = unreached;
+    return { text: `Not answering in #${first.channelName}${rest.length ? ` +${rest.length}` : ""}`, dot: "yellow", changes };
+  }
   const [first, ...rest] = bot.bindings;
   const text = first ? `Live in #${first.channelName}${rest.length ? ` +${rest.length}` : ""}` : "Live";
   return { text, dot: "green", changes };

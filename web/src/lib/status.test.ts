@@ -39,4 +39,15 @@ describe("statusLine", () => {
     expect(statusLine(bot({ app: pebble("disabled") }))).toEqual({ text: "Discord app turned off", dot: "yellow", changes: null });
     expect(statusLine(bot({ app: pebble("ready") }))).toEqual({ text: "Live in #dice-tower", dot: "green", changes: null });
   });
+  it("says where its own app can't answer, once its servers are known", () => {
+    const tavern: Binding = { guildId: "900000000000000002", guildName: "Dice Goblins", channelId: "920000000000000001", channelName: "tavern" };
+    const two = bot({ app: pebble("ready"), bindings: [channel("dice-tower"), tavern] });
+    expect(statusLine(two, ["900000000000000001"])).toEqual({ text: "Not answering in #tavern", dot: "yellow", changes: null });
+    expect(statusLine(two, [])).toEqual({ text: "Not answering in #dice-tower +1", dot: "yellow", changes: null });
+    expect(statusLine(two, ["900000000000000001", "900000000000000002"])).toEqual({ text: "Live in #dice-tower +1", dot: "green", changes: null });
+    expect(statusLine(two)).toEqual({ text: "Live in #dice-tower +1", dot: "green", changes: null });
+    // On Camel's app, or paused, its servers don't change what it says.
+    expect(statusLine(bot(), [])).toEqual({ text: "Live in #dice-tower", dot: "green", changes: null });
+    expect(statusLine(bot({ app: pebble("ready"), status: "paused" }), []).text).toBe("Paused");
+  });
 });

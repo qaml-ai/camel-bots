@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Binding, BotApp } from "@/api/types";
-import { botProblem } from "./bot-problem";
+import { botProblem, stillWaiting, WAIT_MS } from "./bot-problem";
 
 const channel = (guildId: string, guildName: string, channelName = "general"): Binding => ({ guildId, guildName, channelId: `${guildId}-${channelName}`, channelName });
 const app = (status: BotApp["status"]): BotApp => ({ id: "1300000000000000077", name: "Pebble", avatarUrl: null, status });
@@ -29,5 +29,22 @@ describe("botProblem", () => {
     expect(botProblem(bot({ app: app("ready"), bindings }))).toBeNull();
     // On Camel's app, adding it to a server happens with its channels.
     expect(botProblem(bot({ bindings }), [])).toBeNull();
+  });
+});
+
+describe("stillWaiting", () => {
+  const since = Date.parse("2026-10-08T12:00:00Z");
+  const wait = { ids: ["dice-goblins", "study-hall"], since };
+  it("is nothing without a wait", () => {
+    expect(stillWaiting(null, [], since)).toEqual([]);
+  });
+  it("is the servers not in the app's yet, including before they're known", () => {
+    expect(stillWaiting(wait, undefined, since)).toEqual(["dice-goblins", "study-hall"]);
+    expect(stillWaiting(wait, ["study-hall"], since + 10_000)).toEqual(["dice-goblins"]);
+    expect(stillWaiting(wait, ["study-hall", "dice-goblins"], since + 10_000)).toEqual([]);
+  });
+  it("gives up after a few minutes", () => {
+    expect(stillWaiting(wait, [], since + WAIT_MS - 1)).toEqual(["dice-goblins", "study-hall"]);
+    expect(stillWaiting(wait, [], since + WAIT_MS)).toEqual([]);
   });
 });
