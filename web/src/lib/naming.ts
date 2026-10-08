@@ -29,6 +29,32 @@ export function suggestIdentity(description: string): { name: string; emoji: str
   return { name, emoji: theme.emoji, alternatives: [...theme.names.filter((other) => other !== name), `${name}-${2 + (description.length % 7)}`] };
 }
 
+const RESERVED = new Set(["camel", "help", "settings"]);
+const trimDashes = (name: string) => name.replace(/^[-_]+|[-_]+$/g, "");
+
+/**
+ * The name a bot under its own Discord app gets from the app's name, as the server makes it (src/api/names.ts):
+ * "Dicey Bot" is dicey-bot, "Café Olé" cafe-ole, "ナビ" bot, Camel camel-bot.
+ */
+export function nameFromApp(appName: string): string {
+  const slug = trimDashes(appName.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/-{2,}/g, "-"));
+  const name = trimDashes(slug.slice(0, 32)) || "bot";
+  return RESERVED.has(name) ? `${name}-bot` : name;
+}
+
+/** `base-<n>`, with `base` cut so it stays within 32 characters. */
+function numbered(base: string, n: number): string {
+  const suffix = `-${n}`;
+  return `${base.slice(0, 32 - suffix.length).replace(/[-_]+$/, "")}${suffix}`;
+}
+
+/** `base` when none of `taken` (the person's other bots' names) is it; otherwise the first free `base-2`, `base-3`, … */
+export function uniqueName(base: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n++) if (!used.has(numbered(base, n))) return numbered(base, n);
+}
+
 /** What a typed name becomes: lowercase, spaces as dashes, only letters, digits, - and _ (as the server takes it). */
 export function slugName(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "").slice(0, 32);

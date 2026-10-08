@@ -19,8 +19,9 @@ export interface BotProfile {
   /** An optional message prefix (`m!roll`). */
   prefix?: string;
   /**
-   * The bring-your-own Discord app it runs under (apps.ts), or absent for the shared camel app. Set with `setApp`;
-   * `upsertBot` leaves it as it is. Only shared bots share guilds' commands, names and prefixes, so only they collide.
+   * The bring-your-own Discord app it runs under (apps.ts), or absent for the shared camel app. Set with `setApp`, or
+   * by `upsertBot` for a new bot (which then never is the shared app's); `upsertBot` leaves an existing bot's as it is.
+   * Only shared bots share guilds' commands, names and prefixes, so only they collide.
    */
   app?: Snowflake;
 }
@@ -32,7 +33,11 @@ export interface GuildBot {
 }
 
 export interface BotDirectory {
-  /** Add or change a bot's profile (not its app); a shared bot's new name or prefix is checked against every guild it is in. */
+  /**
+   * Add or change a bot's profile; a shared bot's new name or prefix is checked against every guild it is in. A new bot
+   * starts under `profile.app` when it has one (one app serves one bot: `BindingConflict`); an existing bot's app is
+   * left as it is.
+   */
   upsertBot(profile: BotProfile): Promise<void>;
   /**
    * Move a bot to a bring-your-own app (one app serves one bot) or back to the shared app (null), where its name and
@@ -132,8 +137,10 @@ export class MemoryBotDirectory implements BotDirectory {
 
   async upsertBot(profile: BotProfile): Promise<void> {
     validateProfile(profile);
-    const { app: _, ...fields } = profile;
-    const app = this.#bots.get(profile.id)?.app;
+    const { app: wanted, ...fields } = profile;
+    const existing = this.#bots.get(profile.id);
+    const app = existing ? existing.app : wanted;
+    if (!existing && app && [...this.#bots.values()].some((b) => b.app === app)) throw new BindingConflict("that Discord app already serves another bot");
     if (!app) this.#checkGuilds({ ...fields });
     this.#bots.set(profile.id, { ...fields, ...(app ? { app } : {}) });
   }
