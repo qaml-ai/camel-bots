@@ -565,7 +565,7 @@ export interface paths {
         /** A bot token camel-builder asked the user for (request_bot_token: its url input's page is /connect/{requestId}): what it is for, and whether it is still open. The user's own only (404 otherwise) */
         get: operations["getApiBuilderTokenrequestsBy_requestId"];
         put?: never;
-        /** Add the token camel-builder asked for: the app is connected (or given it), and camel-builder's question is answered as the user, without the token (answered false: accept it from the chat). 409 request_closed when a token was added already, it expired, or camel-builder no longer waits on it; connect errors as POST /api/apps, and the request stays open */
+        /** Add the token camel-builder asked for: the app is connected (or given it), and camel-builder's question is answered as the user, without the token (answered false: accept it from the chat). 409 request_closed when a token was added already or is being added now, it expired, its app was removed, or camel-builder no longer waits on it; connect errors as POST /api/apps, and the request stays open */
         post: operations["postApiBuilderTokenrequestsBy_requestId"];
         delete?: never;
         options?: never;

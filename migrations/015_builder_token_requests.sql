@@ -4,10 +4,13 @@
 --   builder_token_requests.id: base64url(sha256(<agent>:<the call's idempotency key>)), 32 characters: the call made
 --     again (once answered) finds its row.
 --   builder_token_requests.agent: the owner's camel-builder agent whose input it answers.
---   builder_token_requests.bot: the bot it is for, when camel-builder named one.
---   builder_token_requests.app: replace: the app given a new token; connect: the app connected, once it is.
+--   builder_token_requests.bot: the bot it is for, when camel-builder named one (a label: null once the bot is gone).
+--   builder_token_requests.app: replace: the app given a new token; connect: the app connected, once it is. Null once
+--     the app is gone (a replace then can't be answered).
 --   builder_token_requests.purpose: connect (a new app) or replace (that app's token).
 --   builder_token_requests.expires_at: as the input does, a day after it was asked.
+--   builder_token_requests.claimed_until: while a token sent for it is being checked and connected: no other is taken
+--     until then.
 --   builder_token_requests.fulfilled_at: when the token was added (then closed); requires_code_grant: what Discord said
 --     of the app then (its bot can't be added with a plain link while it is on).
 
@@ -15,13 +18,13 @@ create table builder_token_requests (
   id text primary key,
   owner text not null references users (id) on delete cascade,
   agent text not null,
-  bot text references app_bots (bot) on delete cascade,
-  app text references discord_apps (application_id) on delete cascade,
+  bot text references app_bots (bot) on delete set null,
+  app text references discord_apps (application_id) on delete set null,
   purpose text not null check (purpose in ('connect', 'replace')),
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
+  claimed_until timestamptz,
   fulfilled_at timestamptz,
-  requires_code_grant boolean,
-  check (purpose = 'connect' or app is not null)
+  requires_code_grant boolean
 );
 create index builder_token_requests_owner on builder_token_requests (owner);

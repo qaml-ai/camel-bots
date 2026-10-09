@@ -4,7 +4,7 @@ import { Agents, schema, tool, type AgentInput, type DefinitionInput, type Mount
 import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { appInstallUrl, MAX_APPS_PER_OWNER, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { appInstallUrl, MAX_APPS_PER_OWNER, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
@@ -58,6 +58,8 @@ const LOCK_WAIT = "5s";
 const LOCKED_CALL_MS = 5_000;
 /** How long a call to camelRun's inputs (a token request's) waits for its answer. */
 const INPUTS_CALL_MS = 10_000;
+/** How long a token being added holds its request (submitToken), at most: Discord's checks and the connect fit in it. */
+const TOKEN_CLAIM = "1 minute";
 /** How long a call made again waits for the first attempt's result (once), and when a claim with none is let go. */
 const ONCE_WAIT_MS = 30_000;
 const ONCE_POLL_MS = 250;
@@ -135,11 +137,6 @@ function aliasOf(request: Request): string | undefined {
 function mentions(text: string, name: string) {
   const escaped = name.replace(/[^A-Za-z0-9_]/g, character => `\\${character}`);
   return new RegExp(`(^|[^A-Za-z0-9_-])@${escaped}(?![A-Za-z0-9_-])`, "i").test(text);
-}
-
-/** A URL's path; undefined for what is not a URL. */
-function pathOf(url: unknown): string | undefined {
-  try { return typeof url === "string" ? new URL(url).pathname : undefined; } catch { return undefined; }
 }
 
 const clip = (text: string | null, length: number) => text !== null && text.length > length ? `${text.slice(0, length)}…` : text;
@@ -420,28 +417,48 @@ export class Builder {
    * names). The app is connected (or given the token), the request closed, and the input accepted as the person, so
    * camel-builder carries on: `answered` false when that failed (the chat can accept it). Connect errors are thrown as
    * they are, and leave the request open. The token goes to Discord only: never to camelRun, nor to the model.
+   *
+   * One token at a time: the request is claimed (TOKEN_CLAIM) before camelRun or Discord is asked anything, so two sent
+   * at once can't connect two apps; the other is a 409. A failure lets the claim go, so the next token is taken.
    */
   async submitToken(owner: string, id: string, token: string): Promise<{ app: AppRecord; answered: boolean }> {
     const { apps, bots, db } = this.config;
     const row = await this.tokenRow(owner, id);
     if (row.fulfilled_at) throw new ApiError(409, "request_closed", "A token was added for this already.");
     if (row.expired) throw new ApiError(409, "request_closed", "This request expired. Ask camel-builder again.");
+    if (row.purpose === "replace" && !row.app) throw new ApiError(409, "request_closed", "The app this token was for has been removed.");
     if (!apps) throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord apps are not configured on this server");
-    let pending: unknown;
-    try { pending = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(row.agent)}/inputs?state=pending`, undefined, INPUTS_CALL_MS, "list the agent's questions"); }
-    catch (error) {
-      // An agent camelRun no longer has (made again since) waits on nothing.
-      if ((error as { status?: number }).status !== 404) {
-        console.error(JSON.stringify({ type: "builder_token_inputs_failed", request: id, error: (error as Error).message }));
-        throw new ApiError(503, "builder_unavailable", "camel-builder couldn't be reached. Try again in a minute.");
+    const { rows: [claim] } = await db.query(`
+      update builder_token_requests set claimed_until = now() + interval '${TOKEN_CLAIM}'
+      where id = $1 and owner = $2 and fulfilled_at is null and expires_at > now() and (claimed_until is null or claimed_until < now())
+      returning claimed_until::text as claim`, [id, owner]);
+    if (!claim) throw new ApiError(409, "request_closed", "A token is being added for this right now.");
+    let input: AgentInput | undefined, found: AppInspection, record: AppRecord;
+    try {
+      let pending: unknown;
+      try { pending = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(row.agent)}/inputs?state=pending`, undefined, INPUTS_CALL_MS, "list the agent's questions"); }
+      catch (error) {
+        // An agent camelRun no longer has (made again since) waits on nothing.
+        if ((error as { status?: number }).status !== 404) {
+          console.error(JSON.stringify({ type: "builder_token_inputs_failed", request: id, error: (error as Error).message }));
+          throw new ApiError(503, "builder_unavailable", "camel-builder couldn't be reached. Try again in a minute.");
+        }
       }
+      // The page the tool asked with, exactly (tokenPage): camel-builder's own question for this request, and no other.
+      input = (Array.isArray(pending) ? pending as AgentInput[] : []).find(entry => entry.kind === "url" && entry.detail?.url === this.tokenPage(id));
+      if (!input) throw new ApiError(409, "request_closed", "camel-builder isn't waiting for this token any more. Ask it again.");
+      // What Discord says of the app now (the call's answer says whether its bot needs the code grant off), and its checks.
+      found = await apps.inspect(owner, token);
+      record = row.purpose === "replace" ? await bots.replaceAppToken(owner, row.app, token) : await bots.connectApp(owner, token);
+    } catch (error) {
+      // Only its own claim (as Postgres wrote it, to the microsecond): one taken over since stays.
+      await db.query("update builder_token_requests set claimed_until = null where id = $1 and claimed_until = $2::timestamptz", [id, claim.claim])
+        .catch(release => console.error(JSON.stringify({ type: "builder_token_release_failed", request: id, error: (release as Error).message })));
+      throw error;
     }
-    const input = (Array.isArray(pending) ? pending as AgentInput[] : []).find(entry => entry.kind === "url" && pathOf(entry.detail?.url) === `${CONNECT_PATH}${id}`);
-    if (!input) throw new ApiError(409, "request_closed", "camel-builder isn't waiting for this token any more. Ask it again.");
-    // What Discord says of the app now (the call's answer says whether its bot needs the code grant off), and its checks.
-    const found = await apps.inspect(owner, token);
-    const record = row.purpose === "replace" ? await bots.replaceAppToken(owner, row.app, token) : await bots.connectApp(owner, token);
-    await db.query("update builder_token_requests set fulfilled_at = coalesce(fulfilled_at, now()), app = $2, requires_code_grant = $3 where id = $1", [id, record.applicationId, found.requiresCodeGrant]);
+    await db.query(`
+      update builder_token_requests set fulfilled_at = now(), app = $2, requires_code_grant = $3, claimed_until = null
+      where id = $1 and fulfilled_at is null`, [id, record.applicationId, found.requiresCodeGrant]);
     let answered = false;
     try {
       await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(row.agent)}/inputs/${encodeURIComponent(input.id)}`, { action: "accept", from: { id: owner } }, INPUTS_CALL_MS, "answer the agent's question");
@@ -621,9 +638,9 @@ export class Builder {
   private pruneCalls() {
     if (Date.now() - this.prunedAt < 3_600_000) return;
     this.prunedAt = Date.now();
-    for (const sql of [`delete from builder_calls where created_at < now() - interval '${ONCE_KEEP}'`, `delete from builder_token_requests where expires_at < now() - interval '${ONCE_KEEP}'`]) {
-      void this.config.db.query(sql).catch(error => console.error(JSON.stringify({ type: "builder_calls_prune_failed", error: (error as Error).message })));
-    }
+    const prune = (type: string, sql: string) => void this.config.db.query(sql).catch(error => console.error(JSON.stringify({ type, error: (error as Error).message })));
+    prune("builder_calls_prune_failed", `delete from builder_calls where created_at < now() - interval '${ONCE_KEEP}'`);
+    prune("builder_token_requests_prune_failed", `delete from builder_token_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
   }
 
   /** The owner's own Discord apps, or an error when they are off on this server. */
@@ -708,13 +725,16 @@ export class Builder {
         [id, caller.owner, caller.agent, bot?.id ?? null, app?.applicationId ?? null, app ? "replace" : "connect", INPUT_EXPIRES_SECONDS]);
     }
     // Made again, the call goes by its request, not its arguments: a bot renamed since is still the one it was for.
+    // The bot and the app are only labels to it: removed since, they are null (and the request for a removed app's token
+    // can't be answered any more).
     const row = await this.tokenRow(caller.owner, id).catch(error => { throw error instanceof ApiError ? new Error("This call's key is another call's") : error; });
-    const accepted = await context.requireUrl(new URL(`${CONNECT_PATH}${id}`, this.config.publicUrl).toString(),
+    if (!row.fulfilled_at && row.purpose === "replace" && !row.app) throw new Error("No token was added: the app it was for has been removed (list_apps)");
+    const accepted = await context.requireUrl(this.tokenPage(id),
       row.purpose === "replace" ? `Add a new bot token for ${row.app_name}` : `Connect your Discord app${row.bot ? ` for @${row.bot_name}` : ""}: add its bot token`);
     // Answered (the call made again).
     if (row.fulfilled_at) {
-      const app = await apps.get(caller.owner, row.app);
-      if (!app) throw new Error("The token was added, but its app was removed since");
+      const app = row.app ? await apps.get(caller.owner, row.app) : null;
+      if (!app) throw new Error("The token was added, but its app has been removed since (list_apps)");
       return {
         done: true, purpose: row.purpose, ...(row.bot ? { bot: { id: row.bot, name: row.bot_name } } : {}),
         app: { ...this.appBrief(app), requiresCodeGrant: row.requires_code_grant === true, installUrl: appInstallUrl(app.applicationId) },
@@ -722,6 +742,11 @@ export class Builder {
     }
     if (!accepted) return { done: false, reason: "The person chose not to add a token now" };
     throw new Error("No token was added: the person closed the card without one");
+  }
+
+  /** A token request's page, which its url input opens: `<publicUrl>/connect/<id>`. */
+  private tokenPage(id: string) {
+    return new URL(`${CONNECT_PATH}${id}`, this.config.publicUrl).toString();
   }
 
   /** The owner's bot `ref` names, open or not (for what reads no draft). */

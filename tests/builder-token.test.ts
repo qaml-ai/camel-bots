@@ -27,7 +27,13 @@ const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
 const v8 = new V8Exec({ prespawn: 0 });
 const apps = new FakeApps();
+// Discord misbehaving, when a test says so: slow to say what a token belongs to (to send two tokens at once), or
+// refusing camel's interactions endpoint.
+let slowInspect = 0;
+let refuseEndpoint = false;
 discord.handler = async req => {
+  if (slowInspect && req.method === "GET" && req.path === "/applications/@me") await new Promise(resolve => setTimeout(resolve, slowInspect));
+  if (refuseEndpoint && req.method === "PATCH" && req.path === "/applications/@me") return { status: 400, body: { code: 50035, message: "Invalid Form Body" } };
   const app = await apps.handle(req);
   if (app) return app;
   if (req.method === "POST" && req.path === "/oauth2/token") {
@@ -218,6 +224,11 @@ test("closed requests: expired, or no longer waited on, are refused before anyth
   const gone = await ask({}, "call-9");
   await db.query("update builder_token_requests set agent = 'agt_gone' where id = $1", [gone.id]);
   assert.equal((await submit(ana, gone.id, late.token)).body.error.code, "request_closed");
+  // A question for the same path at another address is not this request's.
+  const { asked: away } = await requestToken({}, { key: "call-15" });
+  const awayId = /\/connect\/(.+)$/.exec(away!.url)![1];
+  camelRun.ask(asAna.agent, { kind: "url", message: away!.message, detail: { url: `https://elsewhere.example/connect/${awayId}` }, audience: [USERS.ana.id] });
+  assert.equal((await submit(ana, awayId, late.token)).body.error.code, "request_closed");
   // camelRun failing to say what the agent waits on: try again later, and nothing connects meanwhile.
   const unsure = await ask({}, "call-10");
   camelRun.fail("GET", /\/inputs$/, 500);
@@ -259,6 +270,84 @@ test("declined, or accepted without a token: nothing connected, and the call say
   assert.deepEqual([empty.error, empty.value], [true, "Error: No token was added: the person closed the card without one"]);
   // A call camelRun gave no key: it couldn't find its answer, so it doesn't ask.
   assert.match((await requestToken({})).value, /no key to find its answer by/);
+});
+
+const claimOf = async (id: string) => (await db.query("select claimed_until from builder_token_requests where id = $1", [id])).rows[0].claimed_until;
+
+test("two tokens sent at once for one request: one is taken, the other is a 409, and only one app connects", async () => {
+  const [first, second] = [newApp({ username: "First" }), newApp({ username: "Second" })];
+  const { id, input } = await ask({}, "call-11");
+  slowInspect = 300;
+  let answers: Array<{ status: number; body: any }>;
+  try { answers = await Promise.all([submit(ana, id, first.token), submit(ana, id, second.token)]); }
+  finally { slowInspect = 0; }
+  assert.deepEqual(answers.map(answer => answer.status).sort(), [200, 409]);
+  const lost = answers.find(answer => answer.status === 409)!;
+  assert.deepEqual([lost.body.error.code, lost.body.error.message], ["request_closed", "A token is being added for this right now."]);
+  const won = answers.find(answer => answer.status === 200)!.body.app.id;
+  assert.deepEqual([first, second].filter(app => app.endpoint !== null).map(app => app.id), [won]);
+  assert.deepEqual((await api(ana, "GET", "/api/apps")).body.filter((app: { id: string }) => app.id === first.id || app.id === second.id).map((app: { id: string }) => app.id), [won]);
+  assert.equal(input.state, "answered");
+  assert.equal(await claimOf(id), null);
+
+  // A claim held (a token being added) refuses another; one whose time is up (its attempt died) doesn't.
+  const third = newApp({ username: "Third" });
+  const held = await ask({}, "call-12");
+  await db.query("update builder_token_requests set claimed_until = now() + interval '1 minute' where id = $1", [held.id]);
+  assert.equal((await submit(ana, held.id, third.token)).body.error.message, "A token is being added for this right now.");
+  await db.query("update builder_token_requests set claimed_until = now() - interval '1 second' where id = $1", [held.id]);
+  assert.equal((await submit(ana, held.id, third.token)).status, 200);
+  assert.equal(await claimOf(held.id), null);
+  // Not wanted any more: let it go (the person has five apps at most).
+  for (const app of [won, third.id]) assert.equal((await api(ana, "DELETE", `/api/apps/${app}`)).status, 204);
+  for (const token of tokens) assert.equal(camelRun.saw(token), false, "camelRun saw a token");
+});
+
+test("the bot and the app are labels: removed while it waits, the request and the call say so", async () => {
+  // The bot it was for is deleted: the request goes on without it.
+  const temp = (await api(ana, "POST", "/api/bots", { name: "temp", description: "Short-lived" })).body.id as string;
+  const forTemp = await ask({ bot: "temp" }, "call-13");
+  assert.equal((await api(ana, "DELETE", `/api/bots/${temp}`)).status, 204);
+  assert.equal((await api(ana, "GET", `/api/builder/token-requests/${forTemp.id}`)).body.bot, null);
+  const tempApp = newApp({ username: "Temp" });
+  assert.equal((await submit(ana, forTemp.id, tempApp.token)).status, 200);
+  // Its app removed after it was added: the call made again says so.
+  assert.equal((await api(ana, "DELETE", `/api/apps/${tempApp.id}`)).status, 204);
+  assert.deepEqual((await requestToken({ bot: "temp" }, { key: "call-13", answer: { action: "accept" } })).value, "Error: The token was added, but its app has been removed since (list_apps)");
+
+  // The app a new token was for is removed while it waits: closed, and the call made again says why.
+  const quiet = [...apps.apps.values()].find(app => app.username === "Quiet")!;
+  const forQuiet = await ask({ app: quiet.id }, "call-14");
+  assert.equal((await api(ana, "DELETE", `/api/apps/${quiet.id}`)).status, 204);
+  assert.deepEqual((await api(ana, "GET", `/api/builder/token-requests/${forQuiet.id}`)).body.app, null);
+  const removed = await submit(ana, forQuiet.id, quiet.token);
+  assert.deepEqual([removed.status, removed.body.error.message], [409, "The app this token was for has been removed."]);
+  assert.equal((await api(ana, "GET", "/api/apps")).body.some((app: { id: string }) => app.id === quiet.id), false, "not connected again");
+  assert.deepEqual((await requestToken({ app: quiet.id }, { key: "call-14", answer: { action: "accept" } })).value, "Error: No token was added: the app it was for has been removed (list_apps)");
+});
+
+test("Discord refusing the token (another's app, another account's, one too many, the endpoint): the request stays open", async () => {
+  const { id, input } = await ask({ bot: "dice" }, "call-16");
+  const refused = async (token: string, status: number, code: string) => {
+    const answer = await submit(ana, id, token);
+    assert.deepEqual([answer.status, answer.body.error.code], [status, code], JSON.stringify(answer.body));
+    assert.deepEqual([input.state, await claimOf(id)], ["pending", null]);
+  };
+  // An app ana doesn't own on Discord.
+  await refused(newApp({ username: "Bo's", owner: USERS.bo.id }).token, 403, "not_owner");
+  // One on a team of both, which bo connected first.
+  const shared = newApp({ username: "Shared", team: { owner_user_id: USERS.bo.id, members: [{ membership_state: 2, role: "admin", user: { id: USERS.ana.id } }] } });
+  assert.equal((await api(bo, "POST", "/api/apps", { token: shared.token })).status, 200);
+  await refused(shared.token, 409, "taken");
+  assert.equal((await api(bo, "DELETE", `/api/apps/${shared.id}`)).status, 204);
+  // Discord refusing camel's interactions endpoint.
+  refuseEndpoint = true;
+  try { await refused(newApp({ username: "Unreachable" }).token, 502, "endpoint"); }
+  finally { refuseEndpoint = false; }
+  // A sixth app.
+  while ((await api(ana, "GET", "/api/apps")).body.length < 5) assert.equal((await api(ana, "POST", "/api/apps", { token: newApp({}).token })).status, 200);
+  await refused(newApp({ username: "Sixth" }).token, 409, "limit");
+  for (const token of tokens) assert.equal(camelRun.saw(token), false, "camelRun saw a token");
 });
 
 test("connect asks nothing once the person has as many apps as there can be", async () => {
