@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BuilderSnapshot } from "@/api";
-import { KICKOFF_KEY, KICKOFF_SENDING_KEY, KICKOFF_WAIT_MS, kickoff, MAX_ASK, MAX_MESSAGE } from "./kickoff";
+import { KICKOFF_KEY, KICKOFF_SENDING_KEY, KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, MAX_ASK, MAX_MESSAGE } from "./kickoff";
 
 function memory(initial: Record<string, string> = {}) {
   const items = new Map(Object.entries(initial));
@@ -102,6 +102,12 @@ describe("kickoff", () => {
     expect(await kickoff(reloaded, b1, storage, 1_000 + KICKOFF_WAIT_MS)).toBe("sent");
     expect(reloaded.send).toHaveBeenCalledTimes(1);
     expect(storage.items.size).toBe(0);
+  });
+
+  it("says until when one on its way is waited for, so the page can look again then", () => {
+    expect(kickoffWaitsUntil("b1", memory({ [KICKOFF_SENDING_KEY("b1")]: "1000" }))).toBe(1_000 + KICKOFF_WAIT_MS);
+    expect(kickoffWaitsUntil("b1", memory())).toBeNull();
+    expect(kickoffWaitsUntil("b1", null)).toBeNull();
   });
 
   it("sends nothing for another bot, or without storage", async () => {

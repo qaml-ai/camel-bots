@@ -30,6 +30,16 @@ export function sessionStore(): Storage | null {
  */
 export type KickoffResult = "sent" | "none" | "waiting" | "failed" | "too-long";
 
+/** When a kickoff on its way from before a reload stops being waited for (and is sent again if it hasn't arrived). */
+export function kickoffWaitsUntil(botId: string, storage: Pick<Storage, "getItem"> | null): number | null {
+  try {
+    const since = Number(storage?.getItem(KICKOFF_SENDING_KEY(botId)));
+    return since ? since + KICKOFF_WAIT_MS : null;
+  } catch {
+    return null;
+  }
+}
+
 const tooLong = (error: unknown) => {
   const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown };
   return status === 413 || code === "message_too_long";

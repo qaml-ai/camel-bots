@@ -23,13 +23,14 @@ export function draftBot(text: string, bots: readonly BotRef[]): BotRef | null {
 }
 
 /**
- * Keeps `text` for a bot, unless it's only what the app put in the box, untouched, and that bot has a draft of the
- * person's already. Returns whether it kept it.
+ * Keeps `text` for a bot, unless it's only what the app put in the box, untouched, and that bot has a draft already.
+ * A bot with a draft kept gets this one after it, on a new line: neither is lost. Returns whether it kept it.
  */
 function keep(kept: Record<string, string>, bot: BotRef, text: string, draft: ChatDraft): boolean {
   const untouched = !!draft.generated && text === draft.generated.trim();
-  if (untouched && kept[bot.id]) return false;
-  kept[bot.id] = text;
+  const before = kept[bot.id];
+  if (before && (untouched || before === text || before.split("\n").includes(text))) return false;
+  kept[bot.id] = before ? `${before}\n${text}` : text;
   return true;
 }
 

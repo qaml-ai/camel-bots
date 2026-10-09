@@ -1,7 +1,7 @@
 import { SendHorizontal, Slash } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import type { CommandSpec } from "@/api";
-import { applySuggestion, parseSlash, suggest, type Suggestion, withoutBotName } from "@/lib/slash";
+import { applySuggestion, enterPicks as picksOnEnter, parseSlash, suggest, type Suggestion, withoutBotName } from "@/lib/slash";
 import { cn } from "@/lib/utils";
 
 /**
@@ -29,9 +29,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
   const open = suggestions.length > 0;
   const current = Math.min(active, suggestions.length - 1);
   // Enter completes a command name or a required option; with only optional options left, it sends.
-  const highlighted = open ? suggestions[current] : null;
-  const complete = highlighted?.kind === "command" && value.trim().slice(1).toLowerCase() === highlighted.command.name && !highlighted.command.options?.some((option) => option.required);
-  const enterPicks = open && !complete && suggestions.some((suggestion) => suggestion.kind === "command" || suggestion.option.required);
+  const enterPicks = open && picksOnEnter(value, suggestions, current, botName);
 
   const change = (next: string) => {
     setValue(next);
@@ -39,7 +37,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
     setDismissed(false);
     setProblem(null);
   };
-  const pick = (suggestion: Suggestion) => change(applySuggestion(value, suggestion));
+  const pick = (suggestion: Suggestion) => change(applySuggestion(value, suggestion, botName));
   const submit = () => {
     const text = value.trim();
     if (!text || disabled) return;

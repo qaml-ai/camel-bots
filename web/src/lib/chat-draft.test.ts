@@ -56,9 +56,21 @@ describe("the message box when a bot is opened for building", () => {
     expect(prefill(box(building), mochi, bots)).toMatchObject({ text: "@mochi make it louder" });
     // Once the person changes the request, it's theirs: it's kept as any draft is.
     const edited = prefill({ ...box(fixing), text: "@mochi the roll command is failing, and slow" }, quizzy, bots);
-    expect(edited).toMatchObject({ kept: { m: "@mochi the roll command is failing, and slow" }, keptFor: "mochi" });
+    expect(edited).toMatchObject({ kept: { m: "@mochi make it louder\n@mochi the roll command is failing, and slow" }, keptFor: "mochi" });
     // With nothing of the person's for that bot, the request is kept, as it's all there is.
     expect(prefill({ text: "@mochi fix it", kept: {}, generated: "@mochi fix it" }, quizzy, bots)).toMatchObject({ kept: { m: "@mochi fix it" } });
+  });
+
+  it("joins a second draft kept for a bot to the first, on a new line, rather than replacing it", () => {
+    const second = prefill({ text: "@mochi add stats", kept: { m: "@mochi make it louder" } }, quizzy, bots);
+    expect(second).toMatchObject({ kept: { m: "@mochi make it louder\n@mochi add stats" }, keptFor: "mochi" });
+    expect(prefill(box(second), mochi, bots)).toMatchObject({ text: "@mochi make it louder\n@mochi add stats" });
+    // The same draft again isn't doubled.
+    expect(prefill({ text: "@mochi add stats", kept: { m: "@mochi make it louder\n@mochi add stats" } }, quizzy, bots)).toMatchObject({ kept: { m: "@mochi make it louder\n@mochi add stats" }, keptFor: null });
+    // As with a request: what was written about this bot joins its kept draft.
+    expect(prefill({ text: "louder still", kept: { m: "@mochi make it louder" } }, mochi, bots, "fix it")).toMatchObject({ kept: { m: "@mochi make it louder\nlouder still" } });
+    // And Create's setting aside.
+    expect(setAside({ text: "@quizzy keep score", kept: { q: "@quizzy add a leaderboard" } }, clatter, bots)).toMatchObject({ kept: { q: "@quizzy add a leaderboard\n@quizzy keep score" }, keptFor: "quizzy" });
   });
 });
 

@@ -97,8 +97,26 @@ export function suggest(input: string, commands: CommandSpec[]): Suggestion[] {
     .map((option) => ({ kind: "option", command, option }));
 }
 
-/** The input after picking a suggestion. */
-export function applySuggestion(input: string, suggestion: Suggestion): string {
-  if (suggestion.kind === "command") return `/${suggestion.command.name} `;
+/**
+ * The input after picking a suggestion. Typed in Discord's form for a bot on Camel's app (`/mochi ro`, with `botName`),
+ * it stays in that form (`/mochi roll `).
+ */
+export function applySuggestion(input: string, suggestion: Suggestion, botName?: string): string {
+  const bare = withoutBotName(input, botName);
+  // What came before the command: "/mochi " as it was typed, or just "/".
+  const lead = input.slice(0, input.length - bare.length + 1);
+  if (suggestion.kind === "command") return `${lead}${suggestion.command.name} `;
   return input.replace(/(\w*)$/, `${suggestion.option.name}:`);
+}
+
+/**
+ * Whether Enter picks the highlighted suggestion rather than sending: it completes a command's name or a required
+ * option. A command typed in full, in either form (`/ping`, `/mochi ping`), with nothing required left, sends.
+ */
+export function enterPicks(input: string, suggestions: Suggestion[], current: number, botName?: string): boolean {
+  if (!suggestions.length) return false;
+  const highlighted = suggestions[current];
+  const typed = withoutBotName(input, botName).trim().slice(1).toLowerCase();
+  const complete = highlighted?.kind === "command" && typed === highlighted.command.name && !highlighted.command.options?.some((option) => option.required);
+  return !complete && suggestions.some((suggestion) => suggestion.kind === "command" || suggestion.option.required);
 }
