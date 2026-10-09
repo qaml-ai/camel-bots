@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { authorize } from "./mock-discord";
 
 /** The Discord-style UI's bot page (?ui=discord): its header, the notices with their fixes, and Activity. */
 
@@ -182,9 +183,11 @@ test("an own app that isn't in the bot's server: Add to server on Discord, and t
   await expect(waiting).toBeFocused();
   await expect(page.getByRole("link", { name: "Try again (opens in a new tab)" })).toHaveAttribute("href", /guildId=900000000000000002/);
   const discord = await popup;
-  await discord.getByRole("button", { name: "Authorize" }).click();
+  await authorize(discord);
   await expect(notice(page, /isn't in Dice Goblins yet/)).toHaveCount(0, { timeout: 10_000 });
   await expect(header).toContainText("Live in #tavern");
+  // The wait had the focus and went with the notice: the line that says how it's doing has it now, not the page.
+  await expect(page.locator("main p", { hasText: "Live in #tavern" })).toBeFocused();
 });
 
 test("closed or cancelled on Discord: Try again, and the link comes back after a few minutes", async ({ page, context }) => {
@@ -218,7 +221,7 @@ test("Discord is asked about the app's servers only while a page opened for one 
   const discord = await popup;
   await page.clock.fastForward(10_000);
   expect(await appGuildsCalls(page)).toBeGreaterThan(before);
-  await discord.getByRole("button", { name: "Authorize" }).click();
+  await authorize(discord);
   await page.clock.fastForward(4_000);
   await expect(notice(page, /isn't in Dice Goblins yet/)).toHaveCount(0);
   // It's in: no more asking.

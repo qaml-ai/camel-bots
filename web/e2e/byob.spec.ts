@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { authorize } from "./mock-discord";
 
 const TOKEN = "MTMwMDAwMDAwMDAwMDAwMDA0Mg.GmOcK1.mockSecretPartOfTheTokenDoNotU";
 
@@ -24,7 +25,7 @@ test("a live bot moves to its own Discord app, joins its server, gets a new prof
   const popup = context.waitForEvent("page");
   await row.getByRole("button", { name: "Add to server" }).click();
   const discord = await popup;
-  await discord.getByRole("button", { name: "Authorize" }).click();
+  await authorize(discord);
   await expect(row.getByText("Added")).toBeVisible({ timeout: 10_000 });
   await dialog.getByRole("button", { name: "Done" }).click();
 

@@ -31,7 +31,8 @@ function Notice({ icon = "warn", text, children, ref }: { icon?: "warn" | "info"
  * What stops the bot answering, with the fix right in the notice (docs/discord-ui.md): above the tabs, so every tab
  * shows it, one at a time (`botProblem`). `servers` are its own app's servers, once known, and `waiting` those whose
  * Discord page was opened (`useAppServers`). Once a fix makes the notice go, focus moves to the next notice, or to
- * `onFixed`'s choice when there's none.
+ * `onFixed`'s choice when there's none. The same goes when what had the focus in it goes by itself (its "Waiting for
+ * Discord…" once the app joins, say), so the focus never falls to the page.
  */
 export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixed }: {
   bot: Bot;
@@ -45,16 +46,30 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
   const problem = botProblem(bot, servers);
   const notice = useRef<HTMLDivElement>(null);
   const fixed = useRef(false);
+  // What in the notice has the focus, if anything does.
+  const focused = useRef<Element | null>(null);
+  const toNext = () => {
+    if (notice.current) notice.current.focus();
+    else onFixed();
+  };
   useEffect(() => {
     if (!fixed.current || problem?.kind === "token") return;
     fixed.current = false;
-    if (notice.current) notice.current.focus();
-    else onFixed();
+    toNext();
   }, [problem?.kind, onFixed]);
+  // What had the focus was taken off the page by this render (not left by the person): the focus fell to the page.
+  useEffect(() => {
+    const was = focused.current;
+    if (!was || was.isConnected) return;
+    focused.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    toNext();
+  });
   if (!problem) return null;
 
+  let shown: ReactNode;
   if (problem.kind === "token")
-    return (
+    shown = (
       <TokenNotice
         key={bot.app!.id}
         ref={notice}
@@ -66,16 +81,16 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         }}
       />
     );
-  if (problem.kind === "app_off")
-    return (
+  else if (problem.kind === "app_off")
+    shown = (
       <Notice ref={notice} text={`Its Discord app is turned off, so ${bot.name} isn't answering. Switch to another app to keep it going.`}>
         <Button variant="blurple" className={small} onClick={onSwitchApp}>
           Switch app
         </Button>
       </Notice>
     );
-  if (problem.kind === "paused")
-    return (
+  else if (problem.kind === "paused")
+    shown = (
       <Notice ref={notice} icon="info" text={`${bot.name} is paused. It ignores messages and commands until you resume it.`}>
         <Button
           variant="blurple"
@@ -90,10 +105,25 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         </Button>
       </Notice>
     );
+  else
+    shown = (
+      <Notice ref={notice} text={`${problem.app} isn't in ${problem.servers.map((server) => server.name).join(" or ")} yet, so it can't answer there.`}>
+        <AddToServers appId={bot.app!.id} servers={problem.servers} waiting={waiting} onWait={onWait} />
+      </Notice>
+    );
   return (
-    <Notice ref={notice} text={`${problem.app} isn't in ${problem.servers.map((server) => server.name).join(" or ")} yet, so it can't answer there.`}>
-      <AddToServers appId={bot.app!.id} servers={problem.servers} waiting={waiting} onWait={onWait} />
-    </Notice>
+    <div
+      className="contents"
+      onFocus={(event) => {
+        focused.current = event.target;
+      }}
+      onBlur={(event) => {
+        // Moved elsewhere on the page. (Removed, it has no next element: the effect above sees to that.)
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) focused.current = null;
+      }}
+    >
+      {shown}
+    </div>
   );
 }
 
