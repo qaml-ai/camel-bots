@@ -60,7 +60,7 @@ test("Channels: open one in Discord, take it out of one, add one, and how people
   await expect(how.locator("code")).toHaveText(["/mochi roll"]);
   await expect(how).not.toContainText("reply");
 
-  await panel.getByRole("button", { name: "Add a channel" }).click();
+  await panel.getByRole("button", { name: "Add to a channel" }).click();
   await expect(page.getByRole("dialog", { name: "Add mochi to another channel" })).toBeVisible();
   await page.keyboard.press("Escape");
 
@@ -68,6 +68,22 @@ test("Channels: open one in Discord, take it out of one, add one, and how people
   await expect(page.getByText("mochi left #dice-tower")).toBeVisible();
   await expect(panel).toContainText("mochi isn't in any channel right now.");
   await expect(how).toHaveCount(0);
+});
+
+test("Channels: each server's picture, else its initials", async ({ page }) => {
+  let panel = await open(page, "bot_mochi", "seeded", "Channels");
+  const goblins = panel.getByRole("listitem").filter({ hasText: "#dice-tower" });
+  await expect(goblins.locator("img")).toHaveAttribute("src", /^data:image\/svg\+xml/);
+  // One that doesn't load (gone from Discord since): its initials.
+  await goblins.locator("img").evaluate((img: HTMLImageElement) => (img.src = "data:image/png;base64,AAAA"));
+  await expect(goblins.locator("img")).toHaveCount(0);
+  await expect(goblins.getByText("DG", { exact: true })).toBeVisible();
+
+  // Cozy Corner has no picture.
+  panel = await open(page, "bot_quizzy", "seeded", "Channels");
+  const cozy = panel.getByRole("listitem").filter({ hasText: "#bot-playground" });
+  await expect(cozy.getByText("CC", { exact: true })).toBeVisible();
+  await expect(cozy.locator("img")).toHaveCount(0);
 });
 
 test("Channels: a second click on × takes it out of that channel only", async ({ page }) => {
@@ -132,12 +148,12 @@ test("Channels: a second click on × takes it out of that channel only", async (
   const next = panel.getByRole("button", { name: "Remove from #rolls" });
   await expect(next).toBeFocused();
   await expect(page.getByText("mochi left #rolls")).toHaveCount(0);
-  // Once that moment has passed, a double click on it is one request; the last one gone, Add a channel has the focus.
+  // Once that moment has passed, a double click on it is one request; the last one gone, Add to a channel has the focus.
   await page.waitForTimeout(600);
   await next.dblclick();
   await expect(page.getByText("mochi left #rolls")).toHaveCount(1);
   await expect(panel).toContainText("mochi isn't in any channel right now.");
-  await expect(panel.getByRole("button", { name: "Add a channel" })).toBeFocused();
+  await expect(panel.getByRole("button", { name: "Add to a channel" })).toBeFocused();
 });
 
 test("Channels on its own app: top-level commands, a mention, and its name once Message Content is on", async ({ page }) => {

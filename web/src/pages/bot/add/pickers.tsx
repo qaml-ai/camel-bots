@@ -7,8 +7,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
+/** A server's picture, else its initials (also when the picture doesn't load). `className` sizes and shapes either. */
 export function GuildIcon({ guild, className }: { guild: Pick<Guild, "name" | "iconUrl">; className?: string }) {
-  if (guild.iconUrl) return <img src={guild.iconUrl} alt="" className={cn("size-6 shrink-0 rounded-full", className)} />;
+  // The picture that didn't load (gone from Discord since): its initials, till the server has another.
+  const [broken, setBroken] = useState<string | null>(null);
+  const url = guild.iconUrl;
+  if (url && url !== broken) return <img src={url} alt="" onError={() => setBroken(url)} className={cn("size-6 shrink-0 rounded-full", className)} />;
   const initials = guild.name.split(/\s+/).map((word) => word[0]).join("").slice(0, 2);
   return <span aria-hidden className={cn("grid size-6 shrink-0 place-items-center rounded-full bg-[#5865f2] text-[10px] font-semibold text-white", className)}>{initials}</span>;
 }

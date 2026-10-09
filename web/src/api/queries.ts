@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { toast } from "sonner";
 import { errorText } from "@/lib/errors";
 import { api } from "./index";
-import { ApiError, type Bot, type BotPatch, type DiscordApp } from "./types";
+import { ApiError, type Bot, type BotPatch, type DiscordApp, type Guild } from "./types";
 
 /** Server state: query keys and the hooks the screens use. */
 
@@ -25,6 +25,14 @@ export const keys = {
 
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.me(), staleTime: 5 * 60_000 });
 export const useGuilds = (enabled = true) => useQuery({ queryKey: keys.guilds, queryFn: () => api.guilds(), enabled });
+const iconsById = (guilds: Guild[]) => new Map(guilds.map((guild) => [guild.id, guild.iconUrl ?? null]));
+/**
+ * The user's servers' pictures by id, for where a server only shows (a bot's channels): the same list as useGuilds,
+ * kept a while and not retried. Discord allows about one of these calls a second per user, and a server without its
+ * picture just shows its initials.
+ */
+export const useGuildIcons = (enabled = true) =>
+  useQuery({ queryKey: keys.guilds, queryFn: () => api.guilds(), enabled, staleTime: 5 * 60_000, retry: false, select: iconsById });
 export const useChannels = (guildId: string | null, botId?: string) =>
   useQuery({ queryKey: keys.channels(guildId ?? "", botId), queryFn: () => api.channels(guildId!, botId), enabled: !!guildId, retry: false });
 export const useBots = (enabled = true) => useQuery({ queryKey: keys.bots, queryFn: () => api.bots(), enabled });

@@ -78,9 +78,9 @@ test("Add to Discord, always in the header, picks the server and the channel on 
   await expect(page).not.toHaveURL(/added|channelId/);
   await expect(page.locator("main > div").first()).toContainText("#tavern");
 
-  // The in-app picker (Channels > Add a channel) starts on the server it was last added to, and suggests #general.
+  // The in-app picker (Channels > Add to a channel) starts on the server it was last added to, and suggests #general.
   await page.getByRole("tab", { name: "Channels" }).click();
-  await page.getByRole("tabpanel").getByRole("button", { name: "Add a channel" }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: "Add to a channel" }).click();
   const dialog = page.getByRole("dialog", { name: "Add penny to another channel" });
   await expect(dialog.getByRole("combobox", { name: "Server" })).toContainText("Dice Goblins");
   await dialog.getByRole("combobox", { name: "Server" }).click();
@@ -371,11 +371,11 @@ test("Versions (from the second), Channels and Settings", async ({ page }) => {
   await expect(page.getByRole("tab")).toHaveText(["Activity", "Channels", "Settings"]);
 });
 
-test("Add a channel: when a server's channels don't load, it says why and what to do", async ({ page }) => {
+test("Add to a channel: when a server's channels don't load, it says why and what to do", async ({ page }) => {
   const pick = async (mode: string) => {
     await page.goto(`/bots/bot_penny?mock=seeded&fast&mockChannels=${mode}`);
     await page.getByRole("tab", { name: "Channels" }).click();
-    await page.getByRole("tabpanel").getByRole("button", { name: "Add a channel" }).click();
+    await page.getByRole("tabpanel").getByRole("button", { name: "Add to a channel" }).click();
     const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
     await dialog.getByRole("combobox", { name: "Server" }).click();
     await page.getByRole("option", { name: /Cozy Corner/ }).click();
