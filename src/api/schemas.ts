@@ -75,7 +75,8 @@ export const CheckResult = z.object({
 }).meta({ id: "CheckResult" });
 
 export const PreviewRequest = z.object({
-  kind: z.enum(["message", "command", "interaction"]),
+  kind: z.enum(["message", "command", "interaction", "schedule"]),
+  schedule: z.string().max(64).optional().describe("schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's)"),
   content: z.string().max(4000).optional().describe("message: the message's text"),
   command: z.string().max(32).optional().describe("command: the subcommand's name"),
   options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe("command: its options"),
@@ -103,13 +104,15 @@ export const PreviewRun = z.object({
   code: z.enum(["saved", "draft"]).nullable().describe("What ran: the saved code, or the builder's working draft"),
   clientId: z.string().nullable(),
   request: z.object({
-    kind: z.enum(["message", "command", "interaction", "tool", "agent"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
+    kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
     content: z.string().optional(), command: z.string().optional(),
     options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
     customId: z.string().optional(), values: z.array(z.string()).optional(),
     tool: z.string().optional(), args: z.record(z.string(), z.unknown()).optional(),
     messageId: z.string().optional().describe("A message's own id, or the message whose component was used"),
     mentionsBot: z.boolean().optional().describe("A message: whether it addressed the bot"),
+    schedule: z.string().optional().describe("schedule: which fired"), once: z.boolean().optional().describe("schedule: an alarm"),
+    auto: z.boolean().optional().describe("schedule: an alarm that went off by itself, not fired by hand"),
     agent: z.string().optional().describe("agent, or a tool its agent called: the agent's name"),
     key: z.string().optional().describe("agent: the bot's key for its agent"),
     turn: z.string().optional().describe("agent: its turn"),
@@ -118,6 +121,13 @@ export const PreviewRun = z.object({
   actions: z.array(PreviewAction).nullable().describe("The Discord actions the bot took (recorded, not sent); null while it runs"),
   costUsd: z.number().describe("What its AI cost, from the owner's camel-builder budget"),
 }).meta({ id: "PreviewRun" });
+export const PreviewSchedule = z.object({
+  name: z.string(), kind: z.enum(["every", "at"]).describe("every: a schedule; at: an alarm"),
+  every: z.union([z.string(), z.number()]).optional().describe("every: its cron string or interval in ms"),
+  nextAt: z.number().describe("ms since the epoch"), data: z.unknown(),
+  code: z.enum(["saved", "draft"]), actor: z.enum(["person", "builder"]),
+  auto: z.boolean().optional().describe("at: it goes off by itself when due (it was set to go off within 15 minutes)"),
+}).meta({ id: "PreviewSchedule" });
 export const PreviewRuns = z.object({ runs: z.array(PreviewRun), rev: z.number().int().describe("Ask for runs after this next") }).meta({ id: "PreviewRuns" });
 
 export const ManifestSummary = z.object({ commands: z.array(z.string()), schedules: z.array(z.string()) });

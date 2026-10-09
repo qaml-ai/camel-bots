@@ -28,8 +28,8 @@ export interface PreviewEntry {
   costUsd?: number;
   /** An agent's answer still being written. */
   streaming?: boolean;
-  /** An agent's answer: its trigger line names the agent, not who asked. */
-  byAgent?: boolean;
+  /** Started by the bot, not someone (an agent's answer, an alarm going off): its trigger line names no one. */
+  byBot?: boolean;
 }
 
 /** A run of the page's own, until the server has it. */
@@ -61,7 +61,7 @@ function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?:
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent"; agent?: string; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string };
+type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent"; agent?: string; schedule?: string; once?: boolean; auto?: boolean; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {
@@ -74,6 +74,10 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
     return { trigger: `clicked ${shown ? `“${shown}”` : "a button"}`, failedOn: shown ? `“${shown}”` : "a button" };
   }
   if (request.kind === "agent") return { trigger: `The ${request.agent} agent's answer`, failedOn: `the ${request.agent} agent's answer` };
+  if (request.kind === "schedule") {
+    const what = `${request.once ? "alarm" : "schedule"} “${request.schedule}”`;
+    return { trigger: request.auto ? `⏰ The ${what} went off` : `ran the ⏰ ${what}`, failedOn: `the ${what}` };
+  }
   return { trigger: undefined, failedOn: "your message" };
 }
 
@@ -101,7 +105,7 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
     let labelled = false;
     // The first entry of the run says which code ran, and what its AI cost.
     const push = (entry: PreviewEntry) => {
-      const full = { ...entry, byBuilder, ...(request.kind === "agent" ? { byAgent: true } : {}), ...(labelled ? {} : { code, ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}) }) };
+      const full = { ...entry, byBuilder, ...(request.kind === "agent" || (request.kind === "schedule" && request.auto) ? { byBot: true } : {}), ...(labelled ? {} : { code, ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}) }) };
       labelled = true;
       out.push(full);
       if (full.messageId) byMessage.set(full.messageId, full);
@@ -145,6 +149,7 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
     if (first && !asked) {
       const content =
         request.kind === "agent" ? `The ${request.agent} agent's turn ended without a reply.`
+        : request.kind === "schedule" ? `${described(request, out, words).failedOn.replace(/^the/, "The")} ran without posting anything.`
         : request.kind !== "message" ? "The bot finished without replying."
         : request.mentionsBot === false ? `No reply. On Discord the bot only notices a message that addresses it, like “${words.address}”.`
         : "No reply.";

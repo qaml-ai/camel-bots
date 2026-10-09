@@ -71,7 +71,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
       {isBot && entry.trigger ? (
         <div className="mb-1 ml-5 flex items-center gap-1 text-xs text-dc-muted">
           <CornerUpRight aria-hidden className="size-3.5 -scale-y-100" />
-          {entry.byAgent ? null : <span className="font-medium text-dc-text/80">{asker}</span>} {entry.trigger}
+          {entry.byBot ? null : <span className="font-medium text-dc-text/80">{asker}</span>} {entry.trigger}
         </div>
       ) : null}
       <div className="flex gap-4">

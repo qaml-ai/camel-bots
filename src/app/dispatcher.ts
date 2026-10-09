@@ -11,6 +11,7 @@ import { previewSpent, type Ai } from "./ai.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
 import { RecordingDiscordHost, type PreviewAction } from "./preview.ts";
+import { PreviewSchedules } from "./preview-schedules.ts";
 import type { Schedules } from "./schedules.ts";
 import type { Versions } from "./versions.ts";
 
@@ -331,8 +332,10 @@ export class Dispatcher {
       ai: req => ai.run(payer, req),
       transcribe: (audio, options) => ai.transcribe(payer, audio, options),
       images: { generate: request => ai.image(payer, request) },
-      // A preview sets no schedules: they would fire the live bot.
-      schedule: { every: async () => {}, at: async () => {}, cancel: async () => {} },
+      // A preview's schedules are its test data's own: they never fire the live bot.
+      schedule: request.preview
+        ? new PreviewSchedules(this.options.db).host({ bot, generation: request.preview.generation, code: request.preview.code, actor: request.preview.actor })
+        : { every: async () => {}, at: async () => {}, cancel: async () => {} },
       // A preview's turns are real, on agents of its own, streamed into its test channel, never Discord.
       agent: this.previewAgents(request, discord, payer.left, previewLogs),
       log: () => {},

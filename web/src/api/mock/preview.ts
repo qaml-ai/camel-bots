@@ -1,4 +1,4 @@
-import type { EventOutcome, PreviewAction, PreviewRun, PreviewRuns } from "../types";
+import type { EventOutcome, PreviewAction, PreviewRun, PreviewRuns, PreviewSchedule } from "../types";
 
 /**
  * The bots' test channels, as the server keeps them (src/api/preview-runs.ts): each run by the person or the pretend
@@ -7,6 +7,14 @@ import type { EventOutcome, PreviewAction, PreviewRun, PreviewRuns } from "../ty
  */
 
 const runs = new Map<string, PreviewRun[]>();
+/** The schedules the bots set in their test channels: a dice bot has set a daily roll. */
+const schedules = new Map<string, PreviewSchedule[]>();
+const nineTomorrow = () => {
+  const at = new Date();
+  at.setUTCHours(9, 0, 0, 0);
+  if (at.getTime() < Date.now()) at.setUTCDate(at.getUTCDate() + 1);
+  return at.getTime();
+};
 const waiting = new Map<string, Set<() => void>>();
 let seq = 0;
 let rev = 0;
@@ -57,6 +65,18 @@ export const mockRuns = {
     if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const found = now();
     return { runs: found, rev: Math.max(after, ...found.map((run) => run.rev)) };
+  },
+  schedules(bot: string, kind: string): PreviewSchedule[] {
+    if (!schedules.has(bot)) schedules.set(bot, kind === "dice" ? [{ name: "daily-roll", kind: "every", every: "0 9 * * *", nextAt: nineTomorrow(), code: "saved", actor: "person" }] : []);
+    return structuredClone(schedules.get(bot)!);
+  },
+  /** One fired by hand: a schedule moves on (to the next day's, here). */
+  ran(bot: string, name: string) {
+    const schedule = schedules.get(bot)?.find((entry) => entry.name === name);
+    if (schedule) schedule.nextAt = nineTomorrow();
+  },
+  dropSchedules(bot: string) {
+    schedules.set(bot, []);
   },
   /** Today's camel-builder budget: the pretend builder's turns and the previews' AI. */
   budget() {

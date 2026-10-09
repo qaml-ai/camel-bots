@@ -99,6 +99,8 @@ export interface NodeConfig {
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
   turnsTickMs?: number;
+  /** How often previews' due alarms are looked for (5 s). */
+  previewAlarmsTickMs?: number;
   schedulerTickMs?: number;
   /** v8-exec processes; by default a runner with two started ahead. */
   pool?: CodeExecutor;
@@ -170,6 +172,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   };
   // A preview's ended agent turn goes to the previewed code's agent handler, which the web API's Bots runs.
   let previewDeliver: ((event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>) | undefined;
+  let fireAlarms: (() => Promise<void>) | undefined;
   const agents = new BotAgents({
     db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio),
     runs, previewDailyUsd,
@@ -297,6 +300,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const built = builder;
     previewBudget = owner => built.previewBudget(owner);
     previewDeliver = (event, preview, costUsd) => bots.previewAgentEvent(event, preview, costUsd);
+    // Previews' alarms set to go off soon go off when due (each claimed once, by whichever node is first).
+    fireAlarms = async () => {
+      for (const alarm of await bots.schedules.due()) {
+        void bots.firePreviewAlarm(alarm).catch(error => console.error(JSON.stringify({ type: "preview_alarm_failed", bot: alarm.bot, error: (error as Error).message })));
+      }
+    };
     builderDm = new BuilderDm({
       db, node: config.node, builder, bots, camelRun: new CamelRun(camelRunConfig), rest, applicationId: config.discord.applicationId, directory, publicUrl,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
@@ -398,12 +407,17 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       .catch(error => console.error(JSON.stringify({ type: "prune_gateway_events_failed", error: (error as Error).message })));
   }, 3600_000);
   prune.unref();
+  const previewAlarms = setInterval(() => {
+    void fireAlarms?.().catch(error => console.error(JSON.stringify({ type: "preview_alarms_failed", error: (error as Error).message })));
+  }, config.previewAlarmsTickMs ?? 5_000);
+  previewAlarms.unref();
 
   const closeServer = () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); });
   const stopTaking = () => {
     snapshotGc.stop();
     accepting = false;
     clearInterval(prune);
+    clearInterval(previewAlarms);
     scheduler.stop();
     appGateways?.stop();
   };

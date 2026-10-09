@@ -1066,6 +1066,47 @@
         }
       }
     },
+    "/api/bots/{id}/preview/schedules": {
+      "get": {
+        "summary": "The schedules and alarms the bot set in its preview (its test data's own), soonest first; its manifest's are in check",
+        "operationId": "getApiBotsBy_idPreviewSchedules",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PreviewSchedule"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/versions": {
       "get": {
         "summary": "Versions, newest first",
@@ -2302,8 +2343,14 @@
             "enum": [
               "message",
               "command",
-              "interaction"
+              "interaction",
+              "schedule"
             ]
+          },
+          "schedule": {
+            "description": "schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's)",
+            "type": "string",
+            "maxLength": 64
           },
           "content": {
             "description": "message: the message's text",
@@ -2513,7 +2560,8 @@
                   "command",
                   "interaction",
                   "tool",
-                  "agent"
+                  "agent",
+                  "schedule"
                 ],
                 "description": "agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"
               },
@@ -2561,6 +2609,18 @@
               },
               "mentionsBot": {
                 "description": "A message: whether it addressed the bot",
+                "type": "boolean"
+              },
+              "schedule": {
+                "description": "schedule: which fired",
+                "type": "string"
+              },
+              "once": {
+                "description": "schedule: an alarm",
+                "type": "boolean"
+              },
+              "auto": {
+                "description": "schedule: an alarm that went off by itself, not fired by hand",
                 "type": "boolean"
               },
               "agent": {
@@ -2614,6 +2674,64 @@
           "outcome",
           "actions",
           "costUsd"
+        ]
+      },
+      "PreviewSchedule": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "every",
+              "at"
+            ],
+            "description": "every: a schedule; at: an alarm"
+          },
+          "every": {
+            "description": "every: its cron string or interval in ms",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              }
+            ]
+          },
+          "nextAt": {
+            "type": "number",
+            "description": "ms since the epoch"
+          },
+          "data": {},
+          "code": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "draft"
+            ]
+          },
+          "actor": {
+            "type": "string",
+            "enum": [
+              "person",
+              "builder"
+            ]
+          },
+          "auto": {
+            "description": "at: it goes off by itself when due (it was set to go off within 15 minutes)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "nextAt",
+          "data",
+          "code",
+          "actor"
         ]
       },
       "PreviewRuns": {

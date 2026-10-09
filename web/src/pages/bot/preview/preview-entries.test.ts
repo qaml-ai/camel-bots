@@ -66,7 +66,7 @@ it("an agent's answer shows as it streams, under its name, then with what the ag
   const streaming = run({ request: { kind: "agent", agent: "support", key: "1" }, outcome: null, actions: [{ type: "reply", id: "51", message: { content: "Let me look" } }] });
   const tool = run({ request: { kind: "tool", tool: "lookup_order", agent: "support", key: "1" } });
   const entries = previewEntries([asked, streaming, tool], [], words);
-  expect(entries.slice(1).map((entry) => [entry.author, entry.message.content, entry.trigger, entry.streaming ?? false, entry.byAgent ?? false])).toEqual([
+  expect(entries.slice(1).map((entry) => [entry.author, entry.message.content, entry.trigger, entry.streaming ?? false, entry.byBot ?? false])).toEqual([
     ["bot", "Let me look", "The support agent's answer", true, true],
     ["system", "The support agent used the tool lookup_order", undefined, false, false],
   ]);
@@ -75,4 +75,14 @@ it("an agent's answer shows as it streams, under its name, then with what the ag
   // Done: what streamed and what the handler sent, no longer streaming.
   const done = { ...streaming, outcome: ok, actions: [{ type: "reply" as const, id: "51", message: { content: "Found it." } }, { type: "send" as const, id: "52", channel: "1", message: { content: "turn done" } }] };
   expect(previewEntries([done], [], words).map((entry) => [entry.message.content, entry.streaming ?? false])).toEqual([["Found it.", false], ["turn done", false]]);
+});
+
+it("a schedule run by hand says who ran it; an alarm that went off by itself, no one", () => {
+  const byHand = run({ request: { kind: "schedule", schedule: "daily" }, actions: [{ type: "send", id: "60", channel: "1", message: { content: "good morning" } }] });
+  const alarm = run({ actor: "builder", code: "draft", request: { kind: "schedule", schedule: "remind", once: true, auto: true } });
+  const entries = previewEntries([byHand, alarm], [], words);
+  expect(entries.map((entry) => [entry.author, entry.message.content, entry.trigger, entry.byBot ?? false])).toEqual([
+    ["bot", "good morning", "ran the ⏰ schedule “daily”", false],
+    ["system", "The alarm “remind” ran without posting anything.", undefined, true],
+  ]);
 });

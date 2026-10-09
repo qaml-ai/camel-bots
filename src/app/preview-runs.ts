@@ -25,7 +25,7 @@ export type PreviewCode = "saved" | "draft";
 /** The event as asked, with what the preview gave it: its message's id, and whether it got the bot's attention. */
 export interface PreviewRunRequest {
   /** agent: an agent turn's answer, streamed while it runs, then what the bot's `agent` handler did. */
-  kind: "message" | "command" | "interaction" | "tool" | "agent";
+  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule";
   content?: string;
   command?: string;
   options?: Record<string, string | number | boolean>;
@@ -37,6 +37,10 @@ export interface PreviewRunRequest {
   messageId?: Snowflake;
   /** A message: whether it addressed the bot, as Discord would tell it (`mentionsBot`). */
   mentionsBot?: boolean;
+  /** schedule: which schedule or alarm fired; `once`, an alarm; `auto`, one that went off by itself (not fired by hand). */
+  schedule?: string;
+  once?: boolean;
+  auto?: boolean;
   /** agent: which agent (its name and the bot's key for it), and its turn. */
   agent?: string;
   key?: string;
@@ -235,6 +239,7 @@ function triggerText(request: PreviewRunRequest): string {
     case "interaction": return `clicked ${request.customId}${request.values?.length ? ` (picked ${request.values.join(", ")})` : ""}`;
     case "tool": return `called tool ${request.tool}(${clip(JSON.stringify(request.args ?? {}), 120)})`;
     case "agent": return `agent ${request.agent} (key ${request.key}) answered`;
+    case "schedule": return request.auto ? `alarm ${request.schedule} went off` : `fired ${request.once ? "alarm" : "schedule"} ${request.schedule}`;
   }
 }
 
@@ -273,7 +278,7 @@ function resultText(run: PreviewRun): string {
 
 /** A run as a line of the transcript; the builder's own transcript says which code ran (`reader` "builder"). */
 export function runLine(run: PreviewRun, reader: "person" | "builder"): string {
-  const who = run.request?.kind === "agent" ? "the bot's" : run.request?.kind === "tool" && run.request.agent ? `the bot's agent ${run.request.agent}` : run.actor === "builder" ? "you" : "the person";
+  const who = run.request?.kind === "agent" ? "the bot's" : run.request?.kind === "schedule" && run.request.auto ? "the bot's" : run.request?.kind === "tool" && run.request.agent ? `the bot's agent ${run.request.agent}` : run.actor === "builder" ? "you" : "the person";
   if (run.kind === "reset") return `#${run.seq} ${who} reset the test data`;
   const code = reader === "builder" ? ` [${run.code === "draft" ? "draft" : "saved code"}]` : "";
   const logs = (run.outcome?.logs ?? []).slice(-4).map(log => `[${log.level}] ${clip(log.message.split("\n")[0], 160)}`);

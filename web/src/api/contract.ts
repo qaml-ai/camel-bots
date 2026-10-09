@@ -1,6 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  Activity, AppCheck, BotChanges, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewRequest, PreviewRun, PreviewRuns, TokenRequest, TokenRequestAnswer, Version,
+  Activity, AppCheck, BotChanges, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, TokenRequest, TokenRequestAnswer, Version,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -58,6 +58,8 @@ export interface Api {
   /** The test channel's runs written after `after` (a rev); with `wait`, waits a while for one (until `signal` aborts). */
   previewRuns(id: string, after: number, options?: { wait?: boolean; signal?: AbortSignal }): Promise<PreviewRuns>;
   resetPreview(id: string): Promise<void>;
+  /** The schedules and alarms the bot set in its test channel (its manifest's are in `check`). */
+  previewSchedules(id: string): Promise<PreviewSchedule[]>;
 
   versions(id: string): Promise<Version[]>;
   /** A version's files, as released (404 source_not_recorded for versions released before code was kept). */

@@ -1040,10 +1040,11 @@ export class Builder {
         published: ({ stored }) => stored,
       }),
       preview: tool({
-        description: "Run one event against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would. agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), so read it with preview_transcript once it has had time. Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camel (@ the app's name under its own app).",
+        description: "Run one event against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), so read it with preview_transcript once it has had time. Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camel (@ the app's name under its own app).",
         input: schema.Object({
           bot,
-          kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool")]),
+          kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("schedule")]),
+          schedule: schema.Optional(schema.String({ description: "schedule: which schedule or alarm to fire now: one the bot set in the preview (preview_transcript lists them), or its manifest's" })),
           content: schema.Optional(schema.String({ description: "message: its text" })),
           command: schema.Optional(schema.String({ description: "command: the command's name" })),
           options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options" })),
@@ -1063,7 +1064,7 @@ export class Builder {
         },
       }),
       preview_transcript: tool({
-        description: "A bot's test channel, newest last: what the person and you ran there (messages, commands, clicks; [saved code] is the person's, [draft] yours), what the bot did, errors and logs. Pass before (a run's #) for older runs.",
+        description: "A bot's test channel, newest last, and the schedules and alarms the bot set there: what the person and you ran there (messages, commands, clicks; [saved code] is the person's, [draft] yours), what the bot did, errors and logs. Pass before (a run's #) for older runs.",
         input: schema.Object({
           bot,
           before: schema.Optional(schema.Number({ description: "Only runs before this one (#)" })),
@@ -1073,8 +1074,11 @@ export class Builder {
           const { owner } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
           const limit = Math.max(1, Math.min(TRANSCRIPT_LIMIT, Math.floor(args.limit ?? 20)));
-          const { lines, more } = await bots.runs.transcript(found.id, limit, args.before);
-          return { bot: found, runs: lines.length ? lines.join("\n") : "(nothing run in its test channel yet)", ...(more ? { more: "older runs: pass before" } : {}) };
+          const [{ lines, more }, schedules] = await Promise.all([bots.runs.transcript(found.id, limit, args.before), bots.previewSchedules(owner, found.id)]);
+          return {
+            bot: found, runs: lines.length ? lines.join("\n") : "(nothing run in its test channel yet)", ...(more ? { more: "older runs: pass before" } : {}),
+            ...(schedules.length ? { schedules: schedules.map(entry => ({ name: entry.name, kind: entry.kind, ...(entry.every !== undefined ? { every: entry.every } : {}), next: new Date(entry.nextAt).toISOString(), ...(entry.auto ? { goesOffByItself: true } : {}) })) } : {}),
+          };
         },
       }),
       logs: tool({

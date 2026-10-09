@@ -1,4 +1,4 @@
-// Agent turns in previews (docs/agents.md, "In the test channel"), on a real node: Postgres and v8-exec, with Discord
+// Agent turns, schedules and alarms in previews (docs/agents.md, "In the test channel"; docs/discord-ui.md), on a real node: Postgres and v8-exec, with Discord
 // faked at its HTTP boundary and camelRun at its API and identity tokens (tests/camelrun.ts). A draft's agent.send
 // starts a real turn on an agent of the preview's own (never the live bot's), its answer streams into the test channel's
 // run, its tool calls run on the test data (and show in the channel), and the draft's agent handler finishes the run;
@@ -34,7 +34,7 @@ const node: BotsNode = await createNode({
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
-  turnsTickMs: 100,
+  turnsTickMs: 100, previewAlarmsTickMs: 100,
 });
 after(async () => {
   await node.crash().catch(() => {});
@@ -163,4 +163,65 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   await tool("preview", { bot: "helper", kind: "message", content: "helper, again?" });
   const next = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id && entry.body.context.preview === 2)!;
   assert.ok(next && next.id !== agent.id);
+});
+
+const TIMERS = `
+  import type { Bot, Manifest } from "camel-bots";
+  export const manifest = {
+    commands: [{ name: "remind", description: "Remind" }],
+    schedules: [{ name: "daily", every: "0 9 * * *" }],
+  } satisfies Manifest;
+  export default {
+    async command(event, ctx) {
+      await ctx.schedule.at("remind", 1500, { who: event.user.name });
+      await ctx.schedule.every("tick", 60000);
+      await ctx.reply("set");
+    },
+    async schedule(event, ctx) {
+      await ctx.discord.send("${PREVIEW_CHANNEL}", "fired " + event.name + " " + JSON.stringify(event.data ?? null) + " once=" + (event.once === true));
+    },
+  } satisfies Bot;`;
+
+test("a preview's schedules and alarms: its test data's own, listed, fired by hand, and an alarm due soon goes off by itself", async () => {
+  const bot = (await call("POST", "/api/bots", { name: "timer", description: "Times" })).body as { id: string; name: string };
+  const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
+  const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    return result.error ? result.text : JSON.parse(result.text);
+  };
+  await tool("open_bot", { bot: "timer" });
+  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
+  const volume = camelRun.volumes.get(volumeId)!;
+  volume.files.set("/bot.ts", { content: Buffer.from(TIMERS), version: ++volume.seq });
+
+  const set = await tool("preview", { bot: "timer", kind: "command", command: "remind" });
+  assert.equal(set.outcome.ok, true, set.outcome.error);
+  const listed = (await call("GET", `/api/bots/${bot.id}/preview/schedules`)).body as Array<{ name: string; kind: string; every?: number; auto?: boolean; code: string; actor: string }>;
+  assert.deepEqual(listed.map(entry => [entry.name, entry.kind, entry.every ?? null, entry.auto ?? false, entry.code, entry.actor]), [["remind", "at", null, true, "draft", "builder"], ["tick", "every", 60000, false, "draft", "builder"]]);
+  // Never the live bot's.
+  assert.equal((await db.query("select count(*)::int as n from bot_schedules where bot = $1", [bot.id])).rows[0].n, 0);
+
+  // The alarm goes off by itself when due, once, as a run of the channel.
+  const runs = async () => (await call("GET", `/api/bots/${bot.id}/preview`)).body.runs as Array<{ request: any; outcome: any; actions: any[]; actor: string }>;
+  await until(async () => (await runs()).some(run => run.request?.kind === "schedule" && run.outcome), 10_000);
+  const alarm = (await runs()).find(run => run.request?.kind === "schedule")!;
+  assert.deepEqual(alarm.request, { kind: "schedule", schedule: "remind", once: true, auto: true });
+  assert.deepEqual([alarm.actor, alarm.outcome.ok, alarm.actions[0].message.content], ["builder", true, `fired remind {"who":"Ana"} once=true`]);
+  assert.deepEqual((await call("GET", `/api/bots/${bot.id}/preview/schedules`)).body.map((entry: { name: string }) => entry.name), ["tick"]);
+
+  // Fired by hand: the bot's own schedule (it moves on), and its manifest's; a name it has neither of is refused.
+  const before = (await call("GET", `/api/bots/${bot.id}/preview/schedules`)).body[0].nextAt;
+  const tick = await tool("preview", { bot: "timer", kind: "schedule", schedule: "tick" });
+  assert.equal(tick.actions[0].message.content, "fired tick null once=false");
+  assert.ok((await call("GET", `/api/bots/${bot.id}/preview/schedules`)).body[0].nextAt >= before);
+  assert.equal((await tool("preview", { bot: "timer", kind: "schedule", schedule: "daily" })).actions[0].message.content, "fired daily null once=false");
+  assert.match(await tool("preview", { bot: "timer", kind: "schedule", schedule: "nope" }), /No schedule or alarm named "nope"/);
+  // The builder sees them with the transcript.
+  assert.deepEqual((await tool("preview_transcript", { bot: "timer" })).schedules.map((entry: { name: string }) => entry.name), ["tick"]);
+  assert.match((await tool("preview_transcript", { bot: "timer" })).runs, /the bot's alarm remind went off \[draft\] → sent to channel/);
+
+  // A reset drops them.
+  assert.equal((await call("DELETE", `/api/bots/${bot.id}/preview`)).status, 204);
+  assert.deepEqual((await call("GET", `/api/bots/${bot.id}/preview/schedules`)).body, []);
 });

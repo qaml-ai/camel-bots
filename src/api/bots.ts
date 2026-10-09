@@ -12,6 +12,7 @@ import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type Code
 import type { PreviewTurn } from "../app/agents.ts";
 import type { Dispatched, Dispatcher } from "../app/dispatcher.ts";
 import { previewMentionsBot, type PreviewAction } from "../app/preview.ts";
+import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
 import type { Versions } from "../app/versions.ts";
 import { avatarUrl } from "./apps.ts";
 import type { Draft, Drafts } from "./drafts.ts";
@@ -27,7 +28,9 @@ export const PREVIEW_CHANNEL = "100000000000000001";
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule";
+  /** schedule: which of its schedules or alarms (or its manifest's schedules) to fire. */
+  schedule?: string;
   content?: string;
   command?: string;
   options?: Record<string, string | number | boolean>;
@@ -117,9 +120,12 @@ export class Bots {
   private readonly deps: BotsDeps;
   /** The bots' test channels' transcripts. */
   readonly runs: PreviewRuns;
+  /** Their schedules and alarms. */
+  readonly schedules: PreviewSchedules;
   constructor(deps: BotsDeps) {
     this.deps = deps;
     this.runs = deps.runs ?? new PreviewRuns(deps.db);
+    this.schedules = new PreviewSchedules(deps.db);
   }
 
   /** The bot, when `user` owns it; else not found (whether or not it exists). */
@@ -453,7 +459,7 @@ export class Bots {
    * database, recorded in its test channel's transcript (preview_runs) as it starts and once it ends. Discord actions
    * are recorded, not sent. A draft that does not build is the run's outcome (reason "build").
    */
-  async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string } = {}): Promise<PreviewRun> {
+  async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun> {
     const { previewGeneration } = await this.owned(user.id, bot);
     const actor = options.actor ?? "person";
     const { draft } = options;
@@ -461,6 +467,7 @@ export class Bots {
     const base = { bot, guild: PREVIEW_GUILD, channel: PREVIEW_CHANNEL, user: { id: user.id, name: user.name }, at: Date.now() };
     // The event as asked, with the ids it gets: checked before anything is recorded.
     let event: (bundled: { manifest: BotManifest }) => BotEvent;
+    let taken: PreviewSchedule | null = null;
     let request: PreviewRunRequest;
     if (input.kind === "message") {
       const content = input.content ?? "";
@@ -473,6 +480,22 @@ export class Bots {
       const { command, options: values = {} } = input;
       request = { kind: "command", command, options: values };
       event = () => ({ ...base, kind: "command", name: command, options: values, interaction: { id: id(), token: "preview" } });
+    } else if (input.kind === "schedule") {
+      const name = input.schedule;
+      if (!name) throw badRequest("schedule: which schedule or alarm to fire");
+      // One the bot set (an alarm goes, a schedule moves on), else one of its code's manifest.
+      taken = options.alarm ?? await this.schedules.take(bot, previewGeneration, name);
+      const now = Date.now();
+      const set = taken;
+      request = { kind: "schedule", schedule: name, ...(set?.kind === "at" ? { once: true } : {}), ...(options.alarm ? { auto: true } : {}) };
+      event = bundled => {
+        if (!set && !bundled.manifest.schedules?.some(entry => entry.name === name)) throw badRequest(`No schedule or alarm named "${name}": the bot hasn't set it, and its manifest has none`);
+        return {
+          kind: "schedule", bot, name, guild: null, channel: null, user: null, at: now,
+          scheduledAt: set?.kind === "at" ? set.nextAt : now, firedAt: now,
+          ...(set?.kind === "at" ? { once: true as const } : {}), ...(set?.data !== undefined && set?.data !== null ? { data: set.data } : {}),
+        };
+      };
     } else if (input.kind === "tool") {
       if (!input.tool) throw badRequest("tool: which of the bot's tools to call");
       const { tool, args = {}, call } = input;
@@ -500,7 +523,9 @@ export class Bots {
       });
       return await runs.finish(bot, seq, result.outcome, result.actions, result.costUsd);
     } catch (error) {
-      await runs.finish(bot, seq, { ok: false, reason: "service", error: "The preview couldn't run: try again", wallMs: 0, logs: [] }, [])
+      // What was asked can't run (no such schedule): say so; anything else, that it couldn't run.
+      const asked = error instanceof ApiError && error.status < 500;
+      await runs.finish(bot, seq, { ok: false, reason: asked ? "request" : "service", error: asked ? error.message : "The preview couldn't run: try again", wallMs: 0, logs: [] }, [])
         .catch(() => undefined);
       throw error;
     }
@@ -552,6 +577,23 @@ export class Bots {
     return this.preview({ id: rows[0].id, name: rows[0].name }, bot, { kind: "tool", tool: input.name, args: input.args, call: input.call }, { ...(draft ? { draft } : {}), actor: preview.actor });
   }
 
+  /** The test data's schedules and alarms, soonest first (the manifest's are the code's: check lists them). */
+  async previewSchedules(user: string, bot: string): Promise<PreviewSchedule[]> {
+    const { previewGeneration } = await this.owned(user, bot);
+    return this.schedules.list(bot, previewGeneration);
+  }
+
+  /**
+   * An alarm a preview set to go off soon, now due (taken already): it fires in the test channel with the code that
+   * set it (the saved code, or the builder's draft as it is now), as who set it.
+   */
+  async firePreviewAlarm(alarm: PreviewSchedule & { bot: string; owner: string }): Promise<void> {
+    const { rows } = await this.deps.db.query("select id, name from users where id = $1", [alarm.owner]);
+    if (!rows[0]) return;
+    const draft = alarm.code === "draft" ? await this.deps.drafts.read(alarm.bot) : undefined;
+    await this.preview({ id: rows[0].id, name: rows[0].name }, alarm.bot, { kind: "schedule", schedule: alarm.name }, { ...(draft ? { draft } : {}), actor: alarm.actor, alarm });
+  }
+
   /** Whether a message in the bot's test channel addresses it, as Discord would tell the bot. */
   private async mentionsBot(bot: string, content: string): Promise<boolean> {
     const { rows } = await this.deps.db.query("select a.name as app_name from discord_bots d left join discord_apps a on a.application_id = d.app where d.bot = $1", [bot]);
@@ -572,6 +614,7 @@ export class Bots {
     // The old generation is never opened again: delete its storage. Failing that, the reset still holds.
     await this.deps.dispatcher.destroy(previewStore(bot, previous)).catch(error => console.error(JSON.stringify({ type: "preview_destroy_failed", bot, generation: previous, error: (error as Error).message })));
     await this.deps.onPreviewReset?.(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_agents_reset_failed", bot, generation: previous, error: (error as Error).message })));
+    await this.schedules.drop(bot, previous);
     return this.runs.reset(bot, user, actor);
   }
 

@@ -3,7 +3,7 @@ import { ArrowLeft, Check, ChevronDown, Hash, Lock, MoreHorizontal, Pencil, Pin,
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { Bot, Me } from "@/api";
-import { keys, useBuilderBudget, useCheck } from "@/api/queries";
+import { keys, useBuilderBudget, useCheck, usePreviewSchedules } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import { AddToDiscord } from "../../bot/add/add-to-discord";
 import { CAMEL_APP, type PreviewAuthor } from "../../bot/preview/author";
 import { DiscordMessage, dollars } from "../../bot/preview/discord-message";
 import { SlashInput } from "../../bot/preview/slash-input";
+import { Timers } from "../../bot/preview/timers";
 import { usePreview } from "../../bot/preview/use-preview";
 
 const menu = "min-w-[240px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
@@ -92,6 +93,12 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   useEffect(() => {
     if (spentHere > 0) void client.invalidateQueries({ queryKey: keys.builderBudget });
   }, [spentHere, client]);
+  // What the bot set while it ran (and its manifest's): read again as runs end.
+  const schedules = usePreviewSchedules(bot.id);
+  const ended = preview.entries.filter((entry) => !entry.pending && !entry.streaming).length;
+  useEffect(() => {
+    if (ended) void client.invalidateQueries({ queryKey: keys.previewSchedules(bot.id) });
+  }, [ended, bot.id, client]);
 
   return (
     <section aria-label={`${bot.name}'s test channel`} className={cn("flex min-h-0 min-w-0 flex-col bg-[#0c0c0e]", className)}>
@@ -157,6 +164,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
             </TooltipContent>
           </Tooltip>
         ) : null}
+        <Timers schedules={schedules.data ?? []} manifest={check.data?.manifest?.schedules ?? []} onFire={(name) => void preview.fire(name)} />
         <DropdownMenu>
           <DropdownMenuTrigger aria-label={`More for #${channel}`} className="grid size-8 place-items-center rounded-md outline-none hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-ring">
             <MoreHorizontal aria-hidden className="size-5" />

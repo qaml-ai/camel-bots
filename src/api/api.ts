@@ -321,6 +321,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!Number.isSafeInteger(after) || after < 0) throw badRequest("after: a rev, from 0");
     return ok(S.PreviewRuns, await bots.previewRuns(signedIn(context).user.id, params.id, after, query.get("wait") ? { waitMs: PREVIEW_WAIT_MS, signal: request.signal } : {}));
   });
+  route("GET", "/api/bots/:id/preview/schedules", async (_request, params, context) => ok(S.PreviewSchedule.array(), await bots.previewSchedules(signedIn(context).user.id, params.id)));
   route("DELETE", "/api/bots/:id/preview", async (_request, params, context) => {
     await bots.resetPreview(signedIn(context).user.id, params.id);
     return new Response(null, { status: 204 });
@@ -481,6 +482,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     method: "GET", path: "/api/bots/{id}/preview", summary: "The test channel's runs (the owner's and their camel-builder's) written after a rev", response: S.PreviewRuns,
     query: { after: "A rev: runs written after it (0, the default: every run kept)", wait: "Any value: wait up to 20 s for one when there are none yet" },
   },
+  { method: "GET", path: "/api/bots/{id}/preview/schedules", summary: "The schedules and alarms the bot set in its preview (its test data's own), soonest first; its manifest's are in check", response: S.PreviewSchedule.array() },
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
   { method: "GET", path: "/api/bots/{id}/versions", summary: "Versions, newest first", response: S.Version.array() },
   { method: "POST", path: "/api/bots/{id}/release", summary: "Release a version, or a new one from the saved code: 422 draft_invalid, with its problems, unless it checks clean (types included)", body: S.Release, response: S.Version },

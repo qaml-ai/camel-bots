@@ -137,6 +137,12 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
     return finish(runPreview(entry, (ctx) => command.run({ ...ctx, options: asked.options })));
   }
   if (asked.kind === "interaction") return finish(runPreview(entry, (ctx) => runInteraction(asked.customId, ctx)));
+  if (asked.kind === "schedule") {
+    const schedule = mockRuns.schedules(id, entry.kind).find((candidate) => candidate.name === asked.schedule);
+    if (!schedule) return finish({ outcome: { ok: false, error: `No schedule or alarm named "${asked.schedule}": the bot hasn't set it, and its manifest has none`, reason: "request", wallMs: 0, logs: [] }, actions: [] });
+    mockRuns.ran(id, schedule.name);
+    return finish(runPreview(entry, () => [{ type: "send", channel: "100000000000000001", message: { content: `⏰ Daily roll: 🎲 **${1 + Math.floor(Math.random() * 20)}**` } }]));
+  }
   const greeting = entry.kind === "welcome" && /\b(hi|hello|hey)\b/i.test(asked.content);
   const messageId = started.request?.messageId;
   return finish(runPreview(entry, (ctx) => {
@@ -262,6 +268,10 @@ export const mockApi: Api = {
   },
 
   preview: (id, request) => mockPreview(id, request, "person"),
+  async previewSchedules(id) {
+    await latency();
+    return mockRuns.schedules(id, find(id).kind);
+  },
   previewRuns: (id, after, options) => {
     find(id);
     return mockRuns.since(id, after, options);
@@ -271,6 +281,7 @@ export const mockApi: Api = {
     find(id).testData = {};
     save(state);
     mockRuns.reset(id, "person");
+    mockRuns.dropSchedules(id);
   },
 
   async versions(id) {

@@ -132,6 +132,8 @@ export const manifestSchema = z.object({
     const parsed = commandSchema.safeParse(command);
     return parsed.success ? [parsed.data] : [];
   })),
+  /** Its schedules: a cron string or an interval in ms each. */
+  schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),
 });
 export type Manifest = z.output<typeof manifestSchema>;
 export type CommandSpec = z.output<typeof commandSchema>;
@@ -223,7 +225,7 @@ export const previewRunSchema = z.object({
   request: z
     .object({
       /** agent: an agent turn's answer, streamed while it runs, then what the bot's agent handler did. */
-      kind: z.enum(["message", "command", "interaction", "tool", "agent"]),
+      kind: z.enum(["message", "command", "interaction", "tool", "agent", "schedule"]),
       content: z.string().optional(),
       command: z.string().optional(),
       options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
@@ -233,6 +235,10 @@ export const previewRunSchema = z.object({
       /** A message's own id, or the message whose component was used. */
       messageId: z.string().optional(),
       mentionsBot: z.boolean().optional(),
+      /** schedule: which fired; `once`, an alarm; `auto`, one that went off by itself. */
+      schedule: z.string().optional(),
+      once: z.boolean().optional(),
+      auto: z.boolean().optional(),
       /** agent, or a tool its agent called: which agent, and the bot's key for it. */
       agent: z.string().optional(),
       key: z.string().optional(),
@@ -253,7 +259,22 @@ export type PreviewRequest = { clientId?: string } & (
   | { kind: "message"; content: string }
   | { kind: "command"; command: string; options: Record<string, string | number | boolean> }
   | { kind: "interaction"; customId: string; values?: string[]; messageId?: string }
+  | { kind: "schedule"; schedule: string }
 );
+
+/** A schedule or alarm the bot set in its preview (its test data's own). */
+export const previewScheduleSchema = z.object({
+  name: z.string(),
+  kind: z.enum(["every", "at"]),
+  every: z.union([z.string(), z.number()]).optional(),
+  nextAt: z.number(),
+  data: z.unknown().optional(),
+  code: z.enum(["saved", "draft"]),
+  actor: z.enum(["person", "builder"]),
+  /** An alarm set to go off soon, which does by itself. */
+  auto: z.boolean().optional(),
+});
+export type PreviewSchedule = z.infer<typeof previewScheduleSchema>;
 
 export const versionSchema = z.object({
   version: z.number(),

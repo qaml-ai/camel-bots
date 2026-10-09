@@ -124,3 +124,16 @@ test("AI in the test channel is real and costs: each answer says what, and the d
   await expect(channel.getByText("AI $0.0031")).toHaveCount(2);
   await expect(channel.getByText("AI today: $0.43 of $5.00")).toBeVisible();
 });
+
+test("the test channel's ⏰ lists what the bot scheduled, and runs one now", async ({ page }) => {
+  await open(page);
+  await message(page).fill("@mochi ");
+  const channel = panel(page, "mochi");
+  await channel.getByRole("button", { name: "Schedules and alarms (1)" }).click();
+  const list = page.getByRole("list", { name: "Schedules and alarms" });
+  await expect(list).toContainText("daily-roll");
+  await expect(list).toContainText("cron 0 9 * * *, next");
+  await list.getByRole("button", { name: "Run daily-roll now" }).click();
+  await expect(channel).toContainText("ran the ⏰ schedule “daily-roll”");
+  await expect(channel).toContainText("Daily roll: 🎲");
+});

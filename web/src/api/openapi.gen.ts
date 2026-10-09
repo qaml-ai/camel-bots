@@ -319,6 +319,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/preview/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The schedules and alarms the bot set in its preview (its test data's own), soonest first; its manifest's are in check */
+        get: operations["getApiBotsBy_idPreviewSchedules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/versions": {
         parameters: {
             query?: never;
@@ -743,7 +760,9 @@ export interface components {
         };
         PreviewRequest: {
             /** @enum {string} */
-            kind: "message" | "command" | "interaction";
+            kind: "message" | "command" | "interaction" | "schedule";
+            /** @description schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's) */
+            schedule?: string;
             /** @description message: the message's text */
             content?: string;
             /** @description command: the subcommand's name */
@@ -818,7 +837,7 @@ export interface components {
                  * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
                  * @enum {string}
                  */
-                kind: "message" | "command" | "interaction" | "tool" | "agent";
+                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule";
                 content?: string;
                 command?: string;
                 options?: {
@@ -834,6 +853,12 @@ export interface components {
                 messageId?: string;
                 /** @description A message: whether it addressed the bot */
                 mentionsBot?: boolean;
+                /** @description schedule: which fired */
+                schedule?: string;
+                /** @description schedule: an alarm */
+                once?: boolean;
+                /** @description schedule: an alarm that went off by itself, not fired by hand */
+                auto?: boolean;
                 /** @description agent, or a tool its agent called: the agent's name */
                 agent?: string;
                 /** @description agent: the bot's key for its agent */
@@ -847,6 +872,25 @@ export interface components {
             actions: components["schemas"]["PreviewAction"][] | null;
             /** @description What its AI cost, from the owner's camel-builder budget */
             costUsd: number;
+        };
+        PreviewSchedule: {
+            name: string;
+            /**
+             * @description every: a schedule; at: an alarm
+             * @enum {string}
+             */
+            kind: "every" | "at";
+            /** @description every: its cron string or interval in ms */
+            every?: string | number;
+            /** @description ms since the epoch */
+            nextAt: number;
+            data: unknown;
+            /** @enum {string} */
+            code: "saved" | "draft";
+            /** @enum {string} */
+            actor: "person" | "builder";
+            /** @description at: it goes off by itself when due (it was set to go off within 15 minutes) */
+            auto?: boolean;
         };
         PreviewRuns: {
             runs: components["schemas"]["PreviewRun"][];
@@ -1925,6 +1969,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idPreviewSchedules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewSchedule"][];
+                };
             };
             /** @description An error */
             default: {

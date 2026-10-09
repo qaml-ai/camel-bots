@@ -109,6 +109,7 @@ export function usePreview(botId: string, words: EntryWords) {
     sendText: (content: string) => run({ kind: "message", content }),
     sendCommand: (command: string, options: Record<string, string | number | boolean>) => run({ kind: "command", command, options }),
     click: (customId: string, label: string, values?: string[], messageId?: string) => run({ kind: "interaction", customId, values, ...(messageId ? { messageId } : {}) }, label),
+    fire: (schedule: string) => run({ kind: "schedule", schedule }),
     async reset() {
       try {
         await api.resetPreview(botId);

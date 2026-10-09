@@ -14,10 +14,10 @@ export const SCHEDULE_LIMITS = Object.freeze({
   alarmLeaseMs: 30_000, alarmAttempts: 10,
 });
 
-type Spec = { cron: string; intervalMs: null } | { cron: null; intervalMs: number };
+export type Spec = { cron: string; intervalMs: null } | { cron: null; intervalMs: number };
 
 /** A schedule's spec, checked: a five-field cron string, or an interval of a minute to 31 days. */
-function spec(every: unknown): Spec {
+export function spec(every: unknown): Spec {
   if (typeof every === "string") {
     try { parseCron(every); } catch (error) { throw new HostError((error as Error).message); }
     return { cron: every.trim(), intervalMs: null };
@@ -55,14 +55,14 @@ export function scheduleData(data: unknown): string | null {
   return json;
 }
 
-function checkName(name: unknown): asserts name is string {
+export function checkName(name: unknown): asserts name is string {
   if (typeof name !== "string" || !name || name.length > SCHEDULE_LIMITS.nameLength) throw new HostError(`A schedule's name is 1-${SCHEDULE_LIMITS.nameLength} characters`);
 }
 
 /** The schedules and alarms one claim takes at most. */
 const CLAIM_BATCH = 50;
 
-const next = (schedule: Spec, after = new Date()) => schedule.cron !== null ? nextCron(parseCron(schedule.cron), after) : new Date(after.getTime() + schedule.intervalMs);
+export const next = (schedule: Spec, after = new Date()) => schedule.cron !== null ? nextCron(parseCron(schedule.cron), after) : new Date(after.getTime() + schedule.intervalMs);
 
 /**
  * `bot_schedules`: a released manifest's schedules (synced on release), those a bot sets with `ctx.schedule.every`, and
