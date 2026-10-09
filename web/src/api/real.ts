@@ -142,6 +142,9 @@ export const realApi: Api = {
   tokenRequest: (id) => json(tokenRequestSchema, "GET", `/api/builder/token-requests/${enc(id)}`),
   secretRequest: (id) => json(secretRequestSchema, "GET", `/api/builder/secret-requests/${enc(id)}`),
   submitSecretRequest: (id, secret) => json(tokenRequestAnswerSchema, "POST", `/api/builder/secret-requests/${enc(id)}`, { secret }),
+  async stopWorker(agentId) {
+    await request("POST", `/api/builder/workers/${enc(agentId)}/stop`);
+  },
   submitTokenRequest: (id, token) => json(tokenRequestAnswerSchema, "POST", `/api/builder/token-requests/${enc(id)}`, { token }),
 
   apps: () => json(discordAppSchema.array(), "GET", "/api/apps"),

@@ -1,13 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Agents, publishTool, schema, tool, type AgentInput, type DefinitionInput, type Mount, type ToolContext } from "@camelai/run";
-import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
+import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { appInstallUrl, MAX_APPS_PER_OWNER, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
+import { BotWorkers, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
 import { DraftProject, Drafts, draftOf, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
@@ -194,6 +195,8 @@ export class Builder {
   /** Each owner's turn at their lock in this process, by owner (forOwner): the last turn's end. */
   private readonly ownerQueues = new Map<string, Promise<void>>();
   readonly limits: Readonly<BuilderLimits>;
+  /** The per-bot workers camel-builder hands tasks to (work_on_bot). */
+  readonly workers: BotWorkers;
 
   /** /api/builder/chat: @camelai/run's agent handler. */
   readonly chat: AgentHandler;
@@ -203,6 +206,10 @@ export class Builder {
     this.limits = { ...BUILDER_LIMITS, ...config.limits };
     this.agents = new Agents({ apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
     this.drafts = config.drafts ?? new Drafts(config.db, this.agents.runtime, bot => draftKey(config.publicUrl, bot));
+    this.workers = new BotWorkers({
+      db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
+      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), ...(config.model ? { model: config.model } : {}),
+    });
     this.chat = createAgentHandler({
       apiKey: config.camelRun.apiKey,
       url: config.camelRun.url,
@@ -725,6 +732,7 @@ export class Builder {
    */
   async remove(bot: string) {
     const failures: unknown[] = [];
+    await this.workers.remove(bot).catch(error => failures.push(error));
     const { rows: [found] } = await this.config.db.query("select b.owner, b.draft_volume, a.agent from app_bots b left join builder_agents a on a.owner = b.owner where b.bot = $1", [bot]);
     if (found?.agent && found.draft_volume) {
       await this.forOwner(found.owner, async sql => {
@@ -742,10 +750,14 @@ export class Builder {
   toolServer(): Promise<(request: Request) => Promise<Response>> {
     return this.tools ??= (async () => {
       const tenant = await this.tenantId();
-      return serveTools(this.toolset(), {
+      const tools = this.toolset();
+      // A worker gets the tools about its draft only (WORKER_TOOLS).
+      const workerTools = Object.fromEntries(WORKER_TOOLS.map(name => [name, tools[name]]));
+      return serveTools(identity => identity.context?.builder === "worker" ? workerTools : tools, {
         runtime: this.config.camelRun.url, tenant,
-        // The stable name current definitions use, and the URLs that agents on older revisions still name.
-        audience: [builderAudience(tenant, this.config.publicUrl), ...[this.config.publicUrl, ...(this.config.publicAliases ?? [])].map(base => new URL(TOOLS_PATH, base).toString())],
+        // The stable names current definitions use (camel-builder's and its workers'), and the URLs that agents on older
+        // revisions still name.
+        audience: [builderAudience(tenant, this.config.publicUrl), workerAudience(tenant, this.config.publicUrl), ...[this.config.publicUrl, ...(this.config.publicAliases ?? [])].map(base => new URL(TOOLS_PATH, base).toString())],
         ...(this.config.camelRun.fetch ? { fetch: this.config.camelRun.fetch } : {}),
       });
     })().catch(error => { this.tools = undefined; throw error; });
@@ -760,6 +772,41 @@ export class Builder {
     const { rows } = await this.config.db.query("select agent from builder_agents where owner = $1", [identity.subject]);
     if (!rows[0] || rows[0].agent !== identity.agent) throw new Error("This agent is not its person's camel-builder, so these tools don't answer it");
     return { owner: identity.subject, agent: identity.agent };
+  }
+
+  /**
+   * Who a call of the tools about a draft (WORKER_TOOLS) is for: a camel-builder (caller), or one of its workers. A
+   * worker (context `{ builder: "worker", bot }`) is answered only as the one recorded for its bot, still its subject's,
+   * and only in a task its person's camel-builder started (the chain's first agent, which the runtime signs): then
+   * `bot`, the only one it may name.
+   */
+  private async actor(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string; bot?: string }> {
+    if (identity?.context?.builder !== "worker") return this.caller(identity);
+    const bot = identity.context.bot;
+    const { rows: [row] } = await this.config.db.query(`
+      select w.agent, a.agent as builder from bot_workers w join app_bots b on b.bot = w.bot and b.owner = w.owner
+        left join builder_agents a on a.owner = w.owner
+      where w.bot = $1 and w.owner = $2`, [typeof bot === "string" ? bot : "", identity.subject]);
+    if (!row || row.agent !== identity.agent) throw new Error("This agent is not the worker of one of its person's bots, so these tools don't answer it");
+    const root = identity.rootAgentId ?? identity.parentAgentId;
+    if (!root || root !== row.builder) throw new Error("A worker's tools answer only in a task its person's camel-builder gave it");
+    return { owner: identity.subject, agent: identity.agent, bot: bot as string };
+  }
+
+  /** The bot `ref` names, for `actor`: one of its owner's, and a worker's own only. */
+  private async actorBot(actor: { owner: string; bot?: string }, ref: string): Promise<{ id: string; name: string }> {
+    const found = await this.botFor(actor.owner, ref);
+    if (actor.bot !== undefined && found.id !== actor.bot) throw new Error(`You work on your own bot only, not ${found.name}`);
+    return found;
+  }
+
+  /**
+   * camel-builder's own work on a bot's draft waits while a worker holds it (work_on_bot): the two would edit one
+   * draft, which the worker's tools can't see. Not for a worker's own calls.
+   */
+  private async notHeld(actor: { bot?: string }, bot: { id: string; name: string }) {
+    if (actor.bot !== undefined) return;
+    if (await this.workers.holds(bot.id)) throw new Error(`A worker is working on ${bot.name} (work_on_bot): wait for its notification, or the person stops it, before working on it yourself`);
   }
 
   /**
@@ -792,9 +839,13 @@ export class Builder {
    * and the file tools edit what is mounted, so the two must be the same.
    */
   private async openBot(identity: RuntimeIdentity | undefined, ref: string) {
-    const { owner, agent } = await this.caller(identity);
-    const [bot, open] = await Promise.all([this.botFor(owner, ref), this.mounted(owner, agent)]);
-    if (typeof open === "object" && open.id === bot.id) return { owner, bot };
+    const actor = await this.actor(identity);
+    const { owner, agent } = actor;
+    const [bot, open] = await Promise.all([this.actorBot(actor, ref), this.mounted(owner, agent)]);
+    if (typeof open === "object" && open.id === bot.id) {
+      await this.notHeld(actor, bot);
+      return { owner, agent, bot };
+    }
     if (open === "none") throw new Error(`No bot is open at /bot: open_bot "${bot.name}" first`);
     throw new Error(`/bot holds ${open === "other" ? "no draft of this person's bots" : `${open.name}'s draft`}, not ${bot.name}'s: open_bot "${bot.name}" first`);
   }
@@ -804,10 +855,11 @@ export class Builder {
    * must be one of its person's bots.
    */
   private async openDraft(identity: RuntimeIdentity): Promise<DraftProject> {
-    const { owner, agent } = await this.caller(identity);
-    const open = await this.mounted(owner, agent);
+    const actor = await this.actor(identity);
+    const open = await this.mounted(actor.owner, actor.agent);
     if (open === "none") throw new Error("No bot is open at /bot: open_bot first");
-    if (open === "other") throw new Error("/bot holds no draft of this person's bots: open_bot first");
+    if (open === "other" || (actor.bot !== undefined && open.id !== actor.bot)) throw new Error("/bot holds no draft of this person's bots: open_bot first");
+    await this.notHeld(actor, open);
     return new DraftProject(this.agents.runtime.volume(open.volume), { id: open.id, name: open.name });
   }
 
@@ -826,6 +878,40 @@ export class Builder {
     });
     const [glance, [listed]] = await Promise.all([this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id)]);
     return { bot, ...glance, status: listed.status, app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) } };
+  }
+
+  /**
+   * work_on_bot: hand a task on one of the owner's bots to its worker (src/api/bot-workers.ts), which camelRun starts as
+   * a background sub-agent of this camel-builder (the spawn directive answered here); its answer comes back as a
+   * notification. Under the owner's lock: one worker per bot at a time, MAX_WORKERS at once per person, and the bot
+   * leaves camel-builder's /bot, so only the worker edits its draft. Made again (the same call's key), the call is the
+   * same task, not a second.
+   */
+  private async workOnBot(caller: { owner: string; agent: string }, args: { bot: string; task: string }, context: ToolContext) {
+    const task = args.task.trim();
+    if (!task) throw new Error("task: what the worker should do");
+    const found = await this.botFor(caller.owner, args.bot);
+    const draft = await this.drafts.volume(found.id);
+    const worker = await this.workers.ensure(caller.owner, found.id, draft);
+    const key = context.idempotencyKey === context.callId ? null : `${caller.agent}:${context.idempotencyKey}`;
+    await this.forOwner(caller.owner, async sql => {
+      if (context.signal?.aborted) throw new Error("The call was cancelled before the task was handed over");
+      const { rows } = await sql.query(`
+        select bot, agent, call_key, started_at > now() - make_interval(secs => $2) as starting from bot_workers
+        where owner = $1 and started_at > now() - interval '1 day'`, [caller.owner, STARTING_SECONDS]);
+      if (key && rows.some(row => row.bot === found.id && row.call_key === key)) return;
+      const live = await Promise.all(rows.map(async row => ({ bot: row.bot as string, live: row.starting || await this.workers.busy(row.agent) })));
+      if (live.some(row => row.bot === found.id && row.live)) throw new Error(`A worker is working on ${found.name} already: wait for its notification, then hand it the next task`);
+      if (live.filter(row => row.live).length >= MAX_WORKERS) throw new Error(`${MAX_WORKERS} workers are busy on this person's bots, the most at once: wait for a notification, or do this one yourself`);
+      // Out of camel-builder's /bot, so only the worker edits the draft.
+      if (await unmountDraft(this.lockedMounts, caller.agent, draft.id)) await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [caller.owner, found.id]);
+      await sql.query(`
+        insert into bot_workers (bot, owner, agent, call_key, started_at) values ($1, $2, $3, $4, now())
+        on conflict (bot) do update set owner = excluded.owner, agent = excluded.agent, call_key = excluded.call_key, started_at = excluded.started_at`,
+        [found.id, caller.owner, worker, key]);
+    });
+    await this.workers.limitSpend(caller.agent, worker);
+    return spawnAgent({ agent: worker, task, name: workerName(found.name), output: WORKER_OUTPUT });
   }
 
   /**
@@ -1091,8 +1177,7 @@ export class Builder {
 
   /** The owner's bot `ref` names, open or not (for what reads no draft). */
   private async ownedBot(identity: RuntimeIdentity | undefined, ref: string) {
-    const { owner } = await this.caller(identity);
-    return this.botFor(owner, ref);
+    return this.actorBot(await this.actor(identity), ref);
   }
 
   toolset() {
@@ -1123,8 +1208,14 @@ export class Builder {
         execute: async (args, context) => {
           const { owner, agent } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
+          await this.notHeld({}, found);
           return this.open(owner, agent, found, context.signal);
         },
+      }),
+      work_on_bot: tool({
+        description: `Hand a task on one bot to that bot's worker, which works on it in the background while you go on: its draft, check, preview and save (never a release, settings, an install or a token). Returns at once with the worker's name; its answer comes later as a notification (summary, checks, saved, questions). One worker per bot at a time, ${MAX_WORKERS} at once. Give it the whole task: it sees only what you write here (and the bot's NOTES.md), not the conversation. Until its notification, the bot is the worker's: you can't open, check, save or preview it.`,
+        input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }) }),
+        execute: async (args, context) => this.workOnBot(await this.caller(context.identity), args, context),
       }),
       read_sdk_reference: tool({
         description: `The bot SDK's types in full: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx), which check typechecks the draft against. Read it before writing a bot's code.`,
@@ -1132,7 +1223,7 @@ export class Builder {
         // The .d.ts as it is, not a JSON string of it.
         resultFormat: "content",
         execute: async (_args, context) => {
-          await this.caller(context.identity);
+          await this.actor(context.identity);
           return { content: [{ type: "text", text: BOT_SDK }] };
         },
       }),
@@ -1189,8 +1280,7 @@ export class Builder {
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,
         execute: async ({ bot: ref, attachments, ...event }, context) => {
-          const { owner, bot: found } = await this.openBot(context.identity, ref);
-          const { agent } = await this.caller(context.identity);
+          const { owner, agent, bot: found } = await this.openBot(context.identity, ref);
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);
           const ids: string[] = [];
           for (const file of (attachments ?? []).slice(0, 10)) {
@@ -1208,9 +1298,9 @@ export class Builder {
           sql: schema.Optional(schema.String({ description: "One SELECT (or WITH … SELECT) statement" })),
         }),
         execute: async (args, context) => {
-          const { owner } = await this.caller(context.identity);
-          const found = await this.botFor(owner, args.bot);
-          return { bot: found, ...await bots.previewData(owner, found.id, args.sql) };
+          const actor = await this.actor(context.identity);
+          const found = await this.actorBot(actor, args.bot);
+          return { bot: found, ...await bots.previewData(actor.owner, found.id, args.sql) };
         },
       }),
       preview_transcript: tool({
@@ -1221,8 +1311,9 @@ export class Builder {
           limit: schema.Optional(schema.Number({ description: `How many runs (at most ${TRANSCRIPT_LIMIT}; default 20)` })),
         }),
         execute: async (args, context) => {
-          const { owner } = await this.caller(context.identity);
-          const found = await this.botFor(owner, args.bot);
+          const actor = await this.actor(context.identity);
+          const { owner } = actor;
+          const found = await this.actorBot(actor, args.bot);
           const limit = Math.max(1, Math.min(TRANSCRIPT_LIMIT, Math.floor(args.limit ?? 20)));
           const [{ lines, more }, schedules] = await Promise.all([bots.runs.transcript(found.id, limit, args.before), bots.previewSchedules(owner, found.id)]);
           return {

@@ -57,6 +57,8 @@ export interface FakeAgent {
   /** As GET /v1/agents reports them: mid-turn, or with a live connection (tests set them). */
   running?: boolean;
   connected?: boolean;
+  /** How many times POST /v1/agents/:id/abort stopped it. */
+  aborts?: number;
   /** Its recorded messages, oldest first, as GET /v1/agents/:id/history pages them (tests set them). */
   history?: unknown[];
   /** Its spend limit, as PATCH /v1/agents/:id/configuration set it, and what it has spent since (tests set `spent`). */
@@ -303,7 +305,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         const types: Record<string, string> = { png: "image/png", ogg: "audio/ogg", txt: "text/plain" };
         return { content: file.content, version: file.version, contentType: types[at.split(".").pop()!] ?? "application/octet-stream" };
       }
-      if (rest === undefined && method === "GET") return [200, { id: agent.id, key: agent.key, spendLimit: agent.spendLimit ?? null }];
+      if (rest === undefined && method === "GET") return [200, { id: agent.id, key: agent.key, spendLimit: agent.spendLimit ?? null, busy: !!agent.running, queuedRuns: 0 }];
+      // Its running turn stops (tests read `aborts`).
+      if (rest === "abort" && method === "POST") {
+        agent.aborts = (agent.aborts ?? 0) + 1;
+        agent.running = false;
+        return [200, { aborted: true }];
+      }
       if (rest === "configuration" && method === "PATCH") {
         if (body?.spendLimit !== undefined) agent.spendLimit = body.spendLimit === null ? undefined : { usd: body.spendLimit.usd, spent: 0 };
         return [200, { id: agent.id }];

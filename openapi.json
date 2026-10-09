@@ -2035,6 +2035,37 @@
         }
       }
     },
+    "/api/builder/workers/{agentId}/stop": {
+      "post": {
+        "summary": "Stop one of camel-builder's workers (work_on_bot: the agent its call answered with): its task ends, and camel-builder hears so. The user's own only (404 otherwise)",
+        "operationId": "postApiBuilderWorkersBy_agentIdStop",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/builder/secret-requests/{requestId}": {
       "get": {
         "summary": "A Discord app's client secret camel-builder asked the user for (request_client_secret: its url input's page is /client-secret/{requestId}). The user's own only",

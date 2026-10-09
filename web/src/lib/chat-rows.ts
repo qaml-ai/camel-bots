@@ -1,6 +1,7 @@
 import type { ChatMessage, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { type BotRef, partBot } from "./current-bot";
 import { toolName } from "./steps";
+import { isWorkerCall, workerAgent } from "./workers";
 
 /**
  * camel-builder's chat laid out as Discord does (docs/discord-ui.md): messages from one author a few minutes apart
@@ -67,7 +68,14 @@ export type Row =
   | { kind: "user"; key: string; at: number; grouped: boolean; message: UserChatMessage }
   | { kind: "builder"; key: string; at: number; grouped: boolean; blocks: Block[] }
   /** A run of the builder's steps: `bot`, the one they're about (its name); `live` while it's the newest thing still going. */
-  | { kind: "work"; key: string; at: number; parts: ToolPart[]; bot: string | null; live: boolean };
+  | { kind: "work"; key: string; at: number; parts: ToolPart[]; bot: string | null; live: boolean }
+  /**
+   * A bot handed to its worker (work_on_bot): `bot`, its name; `agentId`, the worker; `notice`, its notification once it
+   * ended (folded in here, not a row of its own).
+   */
+  | { kind: "worker"; key: string; at: number; part: ToolPart; bot: string | null; agentId: string | null; notice: UserChatMessage | null }
+  /** A worker's notification or message no worker row above is for. */
+  | { kind: "notice"; key: string; at: number; message: UserChatMessage };
 
 /** Messages this close together, by the same author, share a header. */
 const GROUP_MS = 7 * 60_000;
@@ -88,6 +96,14 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
     const at = message.createdAt;
     if (lastAt === null || day(lastAt) !== day(at)) rows.push({ kind: "day", key: `day-${message.id}`, at });
     lastAt = at;
+    if (message.role === "user" && message.agent) {
+      // The runtime's, not the person's: a worker's notification ends its row.
+      const notice = message.agent;
+      const row = notice.kind === "notification" ? rows.findLast((entry): entry is Extract<Row, { kind: "worker" }> => entry.kind === "worker" && entry.agentId === notice.agentId && !entry.notice) : undefined;
+      if (row) row.notice = message;
+      else rows.push({ kind: "notice", key: message.id, at, message });
+      continue;
+    }
     if (message.role === "user") {
       rows.push({ kind: "user", key: message.id, at, grouped: header("user", at), message });
       continue;
@@ -109,6 +125,14 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
         continue;
       }
       if (part.type !== "tool") continue;
+      if (isWorkerCall(part)) {
+        open = null;
+        work = null;
+        const ref = typeof part.args?.bot === "string" ? part.args.bot.replace(/^@/, "").toLowerCase() : null;
+        const bot = bots.find((entry) => entry.id === part.args?.bot || entry.name.toLowerCase() === ref)?.name ?? (ref || null);
+        rows.push({ kind: "worker", key: part.id, at, part, bot, agentId: workerAgent(part), notice: null });
+        continue;
+      }
       current = partBot(part, bots) ?? current;
       const card = cardKind(part);
       if (card) {

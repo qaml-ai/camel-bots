@@ -1,7 +1,8 @@
 import type { ToolPart, UserChatMessage } from "@camelai/run/chat";
-import { Check, ChevronRight, FlaskConical, LoaderCircle, Wrench, X } from "lucide-react";
+import { Check, ChevronRight, FlaskConical, LoaderCircle, Square, Users, Wrench, X } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
-import type { Bot, BuilderChat, Me } from "@/api";
+import { api, type Bot, type BuilderChat, type Me } from "@/api";
+import { errorText } from "@/api/queries";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Markdown } from "@/components/markdown";
 import { UserAvatar } from "@/components/user-menu";
@@ -10,6 +11,7 @@ import { commandText } from "@/lib/commands";
 import { findMentions } from "@/lib/mentions";
 import { splitPreviewNews } from "@/lib/preview-news";
 import { stepLabel, workLine } from "@/lib/steps";
+import { workerLine } from "@/lib/workers";
 import { discordTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { releaseAnchors } from "@/lib/release-cards";
@@ -124,6 +126,86 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
   );
 }
 
+/**
+ * A bot handed to its worker (work_on_bot): one line, live while it works ("Updating 🎲 mochi… Trying /mochi roll",
+ * with a Stop for that worker only), then how it ended; what it answered inside.
+ */
+function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots: readonly Bot[] }) {
+  const [open, setOpen] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState<string | null>(null);
+  const bot = bots.find((candidate) => candidate.name === row.bot);
+  const words = { plain: true, command: (name: string) => (bot ? commandText(bot, name) : `/${name}`), bot: row.bot };
+  const name = bot ? `${bot.avatarEmoji} ${bot.name}` : (row.bot ?? "a bot");
+  const line = workerLine(row.part, row.notice, name, words);
+  const live = line.state === "live";
+  const stop = async () => {
+    if (!row.agentId) return;
+    setStopping(true);
+    setStopError(null);
+    try {
+      await api.stopWorker(row.agentId);
+    } catch (error) {
+      setStopError(errorText(error));
+      setStopping(false);
+    }
+  };
+  const output = line.output;
+  const detail = output?.summary || output?.questions?.length || row.notice?.agent?.error;
+  return (
+    <div className="mt-2 grid grid-cols-[72px_minmax(0,1fr)] py-[3px] pr-12 text-[15px] text-muted-foreground hover:bg-white/[0.025] max-md:pr-4 [&+&]:mt-0">
+      <span aria-hidden className="grid h-[22px] w-6 place-items-center justify-self-center">
+        <Users className="size-4" />
+      </span>
+      <div className="min-w-0">
+        <div className="flex max-w-full flex-wrap items-center gap-x-2">
+          <button type="button" aria-expanded={open} disabled={!detail} onClick={() => setOpen(!open)} className="flex max-w-full items-center gap-1.5 rounded-sm text-left enabled:hover:text-dc-text focus-visible:outline-2 focus-visible:outline-ring">
+            <ChevronRight aria-hidden className={cn("size-3.5 flex-none transition-transform", open && "rotate-90", !detail && "invisible")} />
+            {live ? <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin" /> : null}
+            <span className="min-w-0">{live && stopping ? `Stopping ${name}…` : line.text}</span>
+            {live ? null : line.state === "done" ? <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" /> : <X aria-hidden className="size-3.5 flex-none" />}
+          </button>
+          {live && row.agentId && !stopping ? (
+            <button type="button" onClick={() => void stop()} aria-label={`Stop working on ${row.bot ?? "this bot"}`} className="flex items-center gap-1 rounded-sm text-xs text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+              <Square aria-hidden className="size-3" />
+              Stop
+            </button>
+          ) : null}
+        </div>
+        {stopError ? <p className="text-xs text-dc-red-text">{stopError}</p> : null}
+        {open && detail ? (
+          <div className="mt-1.5 mb-0.5 grid max-w-[520px] gap-1 rounded-md border bg-dc-embed px-3 py-2 text-[13px] text-dc-text">
+            {output?.summary ? <p>{output.summary}</p> : null}
+            {output?.questions?.length ? (
+              <ul className="list-disc pl-4">
+                {output.questions.map((question) => (
+                  <li key={question}>{question}</li>
+                ))}
+              </ul>
+            ) : null}
+            {row.notice?.agent?.error ? <p className="text-muted-foreground">{row.notice.agent.error}</p> : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** A worker's notification or message with no line above it (its call scrolled out of what's loaded). */
+function NoticeRow({ row }: { row: Extract<Row, { kind: "notice" }> }) {
+  const status = row.message.agent?.status;
+  return (
+    <div className="mt-2 grid grid-cols-[72px_minmax(0,1fr)] py-[3px] pr-12 text-[15px] text-muted-foreground max-md:pr-4 [&+&]:mt-0">
+      <span aria-hidden className="grid h-[22px] w-6 place-items-center justify-self-center">
+        <Users className="size-4" />
+      </span>
+      <p className="min-w-0">
+        {row.message.agent?.kind === "message" ? `A worker wrote to camel-builder (${row.message.agent.name})` : `A worker ${status === "completed" ? "finished" : status === "aborted" ? "was stopped" : "stopped"} (${row.message.agent?.name})`}
+      </p>
+    </div>
+  );
+}
+
 function UserText({ message, mentions, onRetry }: { message: UserChatMessage; mentions: ReturnType<typeof withMentions>; onRetry: () => void }) {
   // What the person tried in a test channel went along with it, for camel-builder: folded away under their words.
   const { news, text } = splitPreviewNews(message.text);
@@ -184,6 +266,8 @@ export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Par
         </div>
       );
     if (row.kind === "work") return <WorkRow key={row.key} row={row} bots={bots} />;
+    if (row.kind === "worker") return <WorkerRow key={row.key} row={row} bots={bots} />;
+    if (row.kind === "notice") return <NoticeRow key={row.key} row={row} />;
     if (row.kind === "user")
       return (
         <Message key={row.key} who={me.name} label={me.name} at={row.at} grouped={row.grouped} avatar={<UserAvatar me={me} className="size-10 text-[40px]" initialClassName={initial} />}>

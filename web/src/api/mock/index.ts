@@ -472,6 +472,9 @@ export const mockApi: Api = {
     await latency();
     return mockRuns.budget();
   },
+  async stopWorker() {
+    await latency();
+  },
   async tokenRequest(id) {
     await latency();
     const row = state.tokenRequests?.find((entry) => entry.id === id);

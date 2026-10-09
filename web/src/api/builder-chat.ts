@@ -41,7 +41,8 @@ export function builderChat(options: AgentChatOptions): BuilderChat {
       settle();
     }
   };
-  const chat = createAgentChat({ ...options, fetch });
+  // Workers' progress (work_on_bot's sub-agents) as `part.subagent`, for their lines in the chat.
+  const chat = createAgentChat({ ...options, fetch, watch: { ...options.watch, subagents: true } });
 
   let source: ChatSnapshot | null = null;
   let snapshot: BuilderSnapshot | null = null;
