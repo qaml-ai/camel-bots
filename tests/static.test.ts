@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { serveWeb } from "../src/app/static.ts";
+import { publishAssets, serveWeb } from "../src/app/static.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
 
 test("the web app: files, the SPA fallback, and never the server's own paths", async () => {
   const dir = await mkdtemp(join(tmpdir(), "web-"));
@@ -32,4 +33,36 @@ test("the web app: files, the SPA fallback, and never the server's own paths", a
   assert.equal(await get("/", "POST"), null);
   assert.equal(await get("/..%2fsecret.txt"), null);
   assert.equal(await (await get("/", "HEAD"))?.text(), "");
+});
+
+test("every build's code files stay reachable: kept in the object store as a node starts, and read from there", async () => {
+  const objects = new MemoryObjectStore();
+  const build = async (files: Record<string, string>) => {
+    const dir = await mkdtemp(join(tmpdir(), "web-"));
+    await mkdir(join(dir, "assets"));
+    await writeFile(join(dir, "index.html"), "<!doctype html>");
+    for (const [name, content] of Object.entries(files)) await writeFile(join(dir, "assets", name), content);
+    return dir;
+  };
+  const old = await build({ "add-to-discord-OLD.js": "old()", "index-OLD.js": "1" });
+  const next = await build({ "add-to-discord-NEW.js": "next()", "index-NEW.js": "2" });
+  assert.deepEqual(await publishAssets(old, objects), { added: 2, removed: 0 });
+  assert.deepEqual(await publishAssets(next, objects), { added: 2, removed: 0 });
+  // Started again: nothing to add.
+  assert.deepEqual(await publishAssets(next, objects), { added: 0, removed: 0 });
+
+  // A node of the new build answers for the old build's file (a page loaded before the deploy), and the other way.
+  const fromNew = await serveWeb(next, { objects })(new Request("http://app/assets/add-to-discord-OLD.js"));
+  assert.equal(fromNew?.status, 200);
+  assert.equal(await fromNew?.text(), "old()");
+  assert.match(fromNew?.headers.get("cache-control") ?? "", /immutable/);
+  assert.equal(fromNew?.headers.get("content-type"), "text/javascript; charset=utf-8");
+  assert.equal(await (await serveWeb(old, { objects })(new Request("http://app/assets/add-to-discord-NEW.js")))?.text(), "next()");
+  // Nobody's: a 404 nobody keeps; and nothing outside /assets comes from there.
+  assert.equal((await serveWeb(next, { objects })(new Request("http://app/assets/gone.js")))?.status, 404);
+  assert.equal((await serveWeb(next, { objects })(new Request("http://app/assets/../index-OLD.js")))?.status, 404);
+
+  // A build not deployed for a month: its files go; the current one's stay.
+  assert.deepEqual(await publishAssets(next, objects, Date.now() + 31 * 24 * 3600_000), { added: 2, removed: 2 });
+  assert.deepEqual([...objects.objects.keys()].sort(), ["web-assets/add-to-discord-NEW.js", "web-assets/index-NEW.js"]);
 });

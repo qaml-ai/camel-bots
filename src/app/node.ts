@@ -32,7 +32,7 @@ import { Agents } from "@camelai/run";
 import { BUILDER_LIMITS, Builder, draftKey, type BuilderLimits } from "../api/builder.ts";
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer } from "../api/issue-reports.ts";
-import { serveWeb } from "./static.ts";
+import { publishAssets, serveWeb } from "./static.ts";
 
 export interface NodeConfig {
   /** This node's name in the cluster (ownership, events). */
@@ -268,7 +268,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
   if (config.web) {
-    web = serveWeb(config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname);
+    const staticDir = config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname;
+    web = serveWeb(staticDir, { objects: config.objects });
+    // This build's code files beside earlier builds', for pages of either during and after a deploy.
+    void publishAssets(staticDir, config.objects)
+      .then(result => console.log(JSON.stringify({ type: "web_assets_published", ...result })))
+      .catch(error => console.error(JSON.stringify({ type: "web_assets_publish_failed", error: (error as Error).message })));
     if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
     const auth = new Auth({ db, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     let builder: Builder | undefined;

@@ -1,5 +1,6 @@
-import { readFile, stat } from "node:fs/promises";
-import { extname, join, normalize, sep } from "node:path";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { basename, extname, join, normalize, sep } from "node:path";
+import type { ObjectStore } from "../storage/index.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -9,11 +10,45 @@ const TYPES: Record<string, string> = {
 /** Paths the app answers itself: never the web app's index.html. */
 const SERVER_PATHS = /^\/(api|auth|builder|interactions|internal|healthz)(\/|$)/;
 
+/** Where every build's /assets files are kept, by name (hashed names: one name, one content). */
+const ASSETS = "web-assets/";
+const ASSET_NAME = /^[A-Za-z0-9._-]{1,200}$/;
+/** Older builds' files are kept this long after their last deploy: an open page of one still loads its code. */
+const ASSETS_KEEP_MS = 30 * 24 * 3600_000;
+
+/**
+ * Keep this build's /assets files in the object store, beside earlier builds': during a rolling deploy, and for pages
+ * opened before one, a node answers for files of a build it doesn't have (servePage reads them from there). Files of
+ * builds not deployed for ASSETS_KEEP_MS go. Run as a node starts; files there already are left alone.
+ */
+export async function publishAssets(dir: string, objects: ObjectStore, now = Date.now()): Promise<{ added: number; removed: number }> {
+  const local = await readdir(join(normalize(dir), "assets")).catch(() => [] as string[]);
+  const stored = new Map<string, Date>();
+  for await (const object of objects.list(ASSETS)) stored.set(object.key.slice(ASSETS.length), object.modified);
+  let added = 0, removed = 0;
+  for (const name of local) {
+    if (!ASSET_NAME.test(name)) continue;
+    // Written again when old: its date says it's still deployed, so it is kept.
+    const modified = stored.get(name);
+    if (modified && now - modified.getTime() < ASSETS_KEEP_MS / 2) continue;
+    await objects.put(ASSETS + name, await readFile(join(normalize(dir), "assets", name)));
+    added++;
+  }
+  const mine = new Set(local);
+  for (const [name, modified] of stored) {
+    if (mine.has(name) || now - modified.getTime() < ASSETS_KEEP_MS) continue;
+    await objects.delete(ASSETS + name);
+    removed++;
+  }
+  return { added, removed };
+}
+
 /**
  * The web app (`web/`, built to dist/web): its files under /, and index.html for any other GET a browser navigates to
- * (the app routes on the client). Hashed files under /assets are cached for good; index.html never is.
+ * (the app routes on the client). Hashed files under /assets are cached for good; index.html never is. A hashed file
+ * of another build comes from the object store (publishAssets), when it's there.
  */
-export function serveWeb(dir: string): (request: Request) => Promise<Response | null> {
+export function serveWeb(dir: string, options: { objects?: ObjectStore } = {}): (request: Request) => Promise<Response | null> {
   const root = normalize(dir);
   const send = async (file: string, method: string) => {
     const body = method === "HEAD" ? null : await readFile(file);
@@ -37,6 +72,15 @@ export function serveWeb(dir: string): (request: Request) => Promise<Response | 
     const file = normalize(join(root, path));
     if (!file.startsWith(root + sep) && file !== root) return null;
     if (await isFile(file)) return send(file, request.method);
+    // Another build's file (a page from before a deploy, or of the node that answered a moment ago).
+    if (options.objects && path.startsWith("/assets/") && ASSET_NAME.test(basename(path)) && basename(path) === path.slice("/assets/".length)) {
+      const body = await options.objects.get(ASSETS + basename(path)).catch(() => undefined);
+      if (body) {
+        return new Response(request.method === "HEAD" ? null : new Uint8Array(body), {
+          headers: { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" },
+        });
+      }
+    }
     // A missing asset is a 404, not the app. Never cached (Cloudflare keeps 404s of files for minutes by default):
     // during a rolling deploy a node of the other build may answer for a moment, and the next ask should find it.
     if (extname(path)) return new Response("not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
