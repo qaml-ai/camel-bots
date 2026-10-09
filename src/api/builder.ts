@@ -10,6 +10,7 @@ import { appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
 import { DraftProject, Drafts, draftOf, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
+import { recentTools, type IssueReports } from "./issue-reports.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
@@ -42,6 +43,8 @@ export interface BuilderConfig {
   drafts?: Drafts;
   /** Bring-your-own Discord apps, for the tools about them; absent when they are off. */
   apps?: DiscordApps;
+  /** Bug reports and feedback about camel-bots (report_issue); absent, the tool says it is off. */
+  reports?: IssueReports;
 }
 
 /** The chat's route: @camelai/run's agent handler, for the chat client's sends, answers, stops and tokens. */
@@ -56,7 +59,7 @@ const INPUT_EXPIRES_SECONDS = 86_400;
 /** How long a turn at an owner's lock waits for another node's (forOwner), and each camelRun call made under it. */
 const LOCK_WAIT = "5s";
 const LOCKED_CALL_MS = 5_000;
-/** How long a call to camelRun's inputs (a token request's) waits for its answer. */
+/** How long a call to camelRun's inputs (a token request's) waits for its answer, and report_issue for the history. */
 const INPUTS_CALL_MS = 10_000;
 /**
  * How long a token being added holds its request (submitToken) at each step, at most: well past the steps' own
@@ -1035,6 +1038,29 @@ export class Builder {
             ...(args.description !== undefined ? { description: args.description } : {}), ...(args.activity !== undefined ? { activity: args.activity || null } : {}),
           });
           return { ...(target.bot ? { bot: target.bot } : {}), app: { ...this.appBrief(app), description: app.description, activity: app.activity } };
+        },
+      }),
+
+      report_issue: tool({
+        description: "Send the camel-bots team a bug report or feedback about camel-bots itself: when the person reports a problem with it or gives feedback on it, or when one of your tools fails unexpectedly or the platform misbehaves. Never for bugs in the bot's own code. The report attaches who they are, the bot, and this turn's tool calls itself. Returns the report's id: tell the person it was sent.",
+        input: schema.Object({
+          kind: schema.Union([schema.Literal("bug"), schema.Literal("feedback")]),
+          summary: schema.String({ description: "What went wrong, or the feedback, in a sentence (200 characters at most)" }),
+          details: schema.Optional(schema.String({ description: "What happened, what was expected, the steps and the errors (4,000 characters at most)" })),
+          bot: schema.Optional(schema.String({ description: "The bot it is about, if any: its name or id" })),
+        }),
+        execute: async (args, context) => {
+          const caller = await this.caller(context.identity);
+          if (!this.config.reports) throw new Error("Reports are off on this server");
+          // Only one of their own bots is attached; another name is left out, not an error.
+          const found = args.bot === undefined ? null : await this.botFor(caller.owner, args.bot).catch(() => null);
+          const history = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(caller.agent)}/history?limit=30`, undefined, INPUTS_CALL_MS, "read the agent's history")
+            .then(page => recentTools(page as { entries?: { message: unknown }[] }), () => null);
+          const report = await this.config.reports.report({
+            owner: caller.owner, agent: caller.agent, ...(context.idempotencyKey !== context.callId ? { key: context.idempotencyKey } : {}),
+            kind: args.kind, summary: args.summary, ...(args.details !== undefined ? { details: args.details } : {}), bot: found, recentTools: history,
+          });
+          return { sent: true, reportId: report.id, ...(found ? { bot: found } : {}) };
         },
       }),
 

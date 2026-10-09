@@ -24,6 +24,7 @@ import { Bots } from "../api/bots.ts";
 import { Agents } from "@camelai/run";
 import { Builder, draftKey } from "../api/builder.ts";
 import { Drafts } from "../api/drafts.ts";
+import { IssueReports, type Mailer } from "../api/issue-reports.ts";
 import { serveWeb } from "./static.ts";
 
 export interface NodeConfig {
@@ -74,6 +75,11 @@ export interface NodeConfig {
    */
   apps?: { vault: TokenVault };
   /**
+   * camel-builder's bug reports and feedback (report_issue; src/api/issue-reports.ts), with the web API: stored, and
+   * emailed `to` (comma separated) `from` through `mailer` when all three are set. `release`: what this node runs.
+   */
+  issueReports?: { to?: string; from?: string; mailer?: Mailer; release?: { version: string; sha: string | null }; retryMs?: number };
+  /**
    * The apps' gateway connections: `run` says whether this node holds them (by default, when it holds the shared app's
    * shard 0); the rest is how they reconcile and reconnect (tests use short intervals).
    */
@@ -98,6 +104,8 @@ export interface BotsNode {
   /** Bots' camelRun agents, and the turns this node watches. */
   readonly agents: BotAgents;
   readonly turns: Turns;
+  /** camel-builder's bug reports and feedback, with the web API. */
+  readonly reports?: IssueReports;
   /** Release a stored version (or roll back to one): point the bot at it, sync its schedules, then its manifest and commands. */
   release(bot: string, version: number): Promise<void>;
   /** Stop taking work, finish what runs, snapshot and release every bot, and leave the cluster. */
@@ -209,6 +217,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     return new Response("not found", { status: 404 });
   };
   let api: ((request: Request) => Promise<Response | null>) | undefined;
+  let reports: IssueReports | undefined;
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
   if (config.web) {
@@ -216,6 +225,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
     const auth = new Auth({ db, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     let builder: Builder | undefined;
+    reports = new IssueReports({ db, node: config.node, ...config.issueReports });
     // Bots' source, in camelRun (src/api/drafts.ts): the web API's and the builder's.
     const camelRun = { apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
     const publicUrl = config.web.publicUrl;
@@ -236,7 +246,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
       ...(apps ? { apps } : {}),
-      drafts,
+      drafts, reports,
     });
     // The definition now, not on the first chat opened (when that fails, the first chat opened tries again).
     void builder.definitionId().catch(error => console.error(JSON.stringify({ type: "builder_definition_failed", error: (error as Error).message })));
@@ -329,7 +339,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     appGateways?.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns,
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns, ...(reports ? { reports } : {}),
     async drain() {
       stopTaking();
       // Resumable, so the next node to start the shared app's shards resumes them and misses nothing.
@@ -342,6 +352,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       // Snapshots first, so the next owner of each bot replays little.
       await store.close();
       await ownership.close();
+      reports?.close();
+      await reports?.settled();
       if (!config.pool) (pool as V8Exec).close();
       if (ownsPool) await db.end();
     },
@@ -350,6 +362,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       turns!.crash();
       gateway?.stop();
       ownership.stop();
+      reports?.close();
       await closeServer();
       if (!config.pool) (pool as V8Exec).close();
     },

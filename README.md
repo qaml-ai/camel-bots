@@ -49,6 +49,7 @@ npm start
 | `TOKEN_KMS_KEY_ID` or `TOKEN_ENCRYPTION_KEY` | Turns on bring-your-own Discord apps (with `PUBLIC_URL`): their bot tokens are sealed with this KMS key, or locally with this AES key (64 hex characters, `openssl rand -hex 32`). |
 | `PUBLIC_URL` | Turns on the web API (`/api`, `/auth`, `/builder/mcp`; [openapi.json](openapi.json)): where browsers reach the app, and camelRun the builder's tools. Needs `DISCORD_CLIENT_SECRET` and `SESSION_SECRET` (32+ characters). `BUILDER_MODEL` picks the builder's model (default camelRun's). |
 | `PUBLIC_ALIASES` | Other URLs the app answers at, comma-separated (`https://bots-next.camelai.com`): the builder's tools also accept identity tokens for them. |
+| `ISSUE_REPORT_TO`, `ISSUE_REPORT_FROM` | Where camel-builder's bug reports and feedback (`report_issue`) are emailed (comma-separated), and the sender, through Amazon SES (the AWS credentials, `AWS_REGION`). Without both, reports are only stored (`issue_reports`). `GIT_SHA` names the commit in them (default on ECS the image's tag). |
 
 Release a bot from a folder: it is bundled, stored as a new version and released through the node at `NODE_URL`
 (default `http://127.0.0.1:8080`), which registers its commands and schedules.

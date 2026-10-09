@@ -52,6 +52,8 @@ export interface FakeAgent {
   /** As GET /v1/agents reports them: mid-turn, or with a live connection (tests set them). */
   running?: boolean;
   connected?: boolean;
+  /** Its recorded messages, oldest first, as GET /v1/agents/:id/history pages them (tests set them). */
+  history?: unknown[];
 }
 export interface FakeSnapshot { name: string; seq: number; createdAt: number; pinned?: boolean; labels?: Record<string, string>; files: Map<string, { content: Buffer; version: number }> }
 export interface FakeVolume {
@@ -248,6 +250,11 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         return [200, { deleted: true }];
       }
       if (rest === "mounts" && method === "GET") return [200, agent.mounts];
+      if (rest === "history" && method === "GET") {
+        const messages = agent.history ?? [];
+        const from = Math.max(0, messages.length - Number(query.get("limit") ?? 50));
+        return [200, { entries: messages.slice(from).map((message, index) => ({ index: from + index, message })), next: from > 0 ? from : null, total: messages.length }];
+      }
       if (rest === "mounts" && method === "PUT") return [200, agent.mounts = checkMounts(body?.mounts)];
       if (rest === "browser-tokens" && method === "POST") return [201, { token: `browser-${agent.id}`, expiresAt: Date.now() + 900_000, agentId: agent.id, url: "http://camelrun.test" }];
       if (rest === "prompt" && method === "POST") {

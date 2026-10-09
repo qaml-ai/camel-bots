@@ -1,8 +1,10 @@
 // A camel-bots node from its environment (README, "Run locally"). SIGTERM or SIGINT drains it: no new work, running
 // events finish, every bot is snapshotted and released, then it leaves the cluster.
+import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { S3Client } from "@aws-sdk/client-s3";
+import { sesMailer } from "../api/issue-reports.ts";
 import { vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
 import { createNode } from "./node.ts";
@@ -23,11 +25,15 @@ function shards(value = "all") {
   return { shardIds: match[1].split(",").map(Number), totalShards: Number(match[2]) };
 }
 
+/** On ECS (Fargate), this container's metadata: its networks, and its image. */
+const ecsMetadata = env.ECS_CONTAINER_METADATA_URI_V4
+  ? await (await fetch(env.ECS_CONTAINER_METADATA_URI_V4)).json() as { Image?: string; Networks?: { IPv4Addresses?: string[] }[] }
+  : undefined;
+
 /** On ECS (Fargate), how peers reach this task: its private IPv4, from the task metadata endpoint. */
-async function ecsInternalUrl(port: number) {
-  const uri = env.ECS_CONTAINER_METADATA_URI_V4;
-  if (!uri) return undefined;
-  const { Networks } = await (await fetch(uri)).json() as { Networks?: { IPv4Addresses?: string[] }[] };
+function ecsInternalUrl(port: number) {
+  if (!ecsMetadata) return undefined;
+  const { Networks } = ecsMetadata;
   const address = Networks?.find(network => network.IPv4Addresses?.length)?.IPv4Addresses![0];
   if (!address) throw new Error("ECS container metadata has no private IPv4 address; set INTERNAL_URL");
   return `http://${address}:${port}`;
@@ -35,7 +41,12 @@ async function ecsInternalUrl(port: number) {
 
 const dir = resolve(env.DATA_DIR ?? "data");
 const port = Number(env.PORT ?? 8080);
-const internalUrl = env.INTERNAL_URL || await ecsInternalUrl(port);
+const internalUrl = env.INTERNAL_URL || ecsInternalUrl(port);
+// What this node runs: GIT_SHA, or on ECS its image's tag (the commit's first 12 characters, infra/ecs-deploy.sh).
+const release = {
+  version: (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version,
+  sha: env.GIT_SHA || ecsMetadata?.Image?.split(":").pop() || null,
+};
 // Bring-your-own Discord apps, when there is a vault for their tokens and the web API.
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 const node = await createNode({
@@ -56,6 +67,11 @@ const node = await createNode({
   // The web app's API, when PUBLIC_URL is set.
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
   ...(vault ? { apps: { vault } } : {}),
+  // camel-builder's bug reports, emailed through SES when ISSUE_REPORT_TO and ISSUE_REPORT_FROM are set; stored either way.
+  issueReports: {
+    release,
+    ...(env.ISSUE_REPORT_TO && env.ISSUE_REPORT_FROM ? { to: env.ISSUE_REPORT_TO, from: env.ISSUE_REPORT_FROM, mailer: sesMailer() } : {}),
+  },
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
 });

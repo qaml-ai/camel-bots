@@ -17,6 +17,7 @@ the old EC2 deployment). Nothing here touches camelRun.
 | `secrets.tf` | Secrets Manager entries the tasks get as environment variables |
 | `kms.tf` | the key that seals bring-your-own Discord apps' bot tokens, and the task's statement for it |
 | `alarms.tf` | alarms and their SNS topic |
+| `mail.tf` | issue reports' email: the task's SES send permission and its settings |
 | `github-deploy.tf` | the role GitHub Actions deploys with |
 
 ## Prerequisites
@@ -89,7 +90,7 @@ the generated secrets have `prevent_destroy`. The ALB and the instance also have
   starts as root, runs the node as uid 1000 and each v8-exec as a uid of its own under its seccomp filter, and those
   default capabilities are what it needs. `stopTimeout` is 120 s, for the node's drain. Bots' SQLite files are under
   `/data`, on the task's 50 GiB of ephemeral storage. The environment is `PUBLIC_URL`, `S3_BUCKET`, `S3_PREFIX`,
-  `AWS_REGION`, `TOKEN_KMS_KEY_ID`, `DISCORD_SHARDS` and `var.app_env`. Secrets are injected from Secrets Manager.
+  `AWS_REGION`, `TOKEN_KMS_KEY_ID`, `ISSUE_REPORT_TO`, `ISSUE_REPORT_FROM`, `DISCORD_SHARDS` and `var.app_env`. Secrets are injected from Secrets Manager.
 - **INTERNAL_URL** is not set: each node reads its task's private IPv4 from the ECS metadata endpoint at startup
   (`src/app/main.ts`), and peers forward to it on 8080. Only the task security group (itself) and the ALB may reach
   8080, and the ALB answers `/internal/*` itself with a 404.
@@ -271,6 +272,19 @@ first email.
 - `camel-bots-database-cpu`: above 80% for 15 minutes.
 - `camel-bots-database-cpu-credits`: the burstable instance is running out of credits.
 - `camel-bots-database-storage`: under 5 GB free.
+
+## Issue reports' email
+
+camel-builder's `report_issue` stores each bug report or feedback in Postgres (`issue_reports`), then emails it to
+`issue_report_to` (default `alert_email`) from `camel-bots@mail.camelai.com` (`mail.tf`). It sends through Amazon SES
+with camelRun's domain identity `mail.camelai.com`, which is in this account and region, verified with DKIM and out of
+the sandbox: nothing to verify or add to DNS. The task role may send from that one address only. A failed send is
+logged (`issue_report_email_failed`), kept, and tried again (3 tries in all); the report itself never waits on it.
+
+```sh
+aws logs filter-log-events --region us-west-2 --log-group-name /ecs/camel-bots --filter-pattern issue_report_email_failed \
+  --start-time $(( ($(date +%s) - 86400) * 1000 )) --query 'events[].message' --output text
+```
 
 ## Logs
 
