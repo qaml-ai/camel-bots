@@ -33,7 +33,10 @@ password or a token.
   metadata, dynamic client registration (stateless, signed client ids), PKCE S256, rotating refresh tokens,
   revocation, `iss` on the redirect. Its keys derive from `SESSION_SECRET`. The page offers **Sign in with Discord**
   (everyone) and an email and password form, which only accounts made by `infra/reviewer.sh` can use. There is no
-  sign-up and no reset by email. The pages send `Referrer-Policy: same-origin` (never `no-referrer`, which makes Chrome
+  sign-up and no reset by email. Failed sign-ins are limited per client address (30 in 15 minutes, by Cloudflare's
+  CF-Connecting-IP), per address and email (10 in 15 minutes) and, as a backstop, per email (100 in an hour), so no
+  one can lock the reviewers out from one address. An unknown email and a wrong password get the same answer. At most
+  4 password checks (scrypt) run at once and 16 wait; past that a sign-in is told to try again. The pages send `Referrer-Policy: same-origin` (never `no-referrer`, which makes Chrome
   post forms with `Origin: null`) and no `form-action` CSP (it would block the redirect back to ChatGPT).
 - **Tools.**
   - `create_bot`: makes the bot, then has camel-builder build it.
@@ -51,6 +54,24 @@ password or a token.
 - **Widget.** One bot card (`text/html;profile=mcp-app`, empty CSP domain lists, nothing loaded from elsewhere). It
   shows the emoji, the name, draft or live, where the bot is installed, **Add to Discord** and **Open in camelBots**
   buttons, and the last lines of its test channel.
+
+## If SESSION_SECRET changes
+
+The OAuth server's keys derive from `SESSION_SECRET`: client ids are signed with it, and client secrets are made from
+it. Rotating it (`infra/terraform`, a new `random_password`) ends every connection:
+
+- every web session cookie stops verifying, so everyone signs in again (Discord, or the reviewers' password, which is
+  unchanged);
+- every registered client's id stops verifying, and with it its secret. `/oauth/token` refuses its refresh tokens
+  (`invalid_client`), and `/oauth/authorize` says the application isn't registered. ChatGPT's connection fails at its
+  next refresh, at most an hour later, when its last access token expires (access tokens are checked by their hash
+  in `mcp_tokens`, not with the secret). The person disconnects and connects again; ChatGPT registers anew. The OpenAI
+  dashboard's connection for the tool scan needs the same.
+- Grants (`mcp_grants`) and tokens stay in the database until they expire; they can't be used. To end them at once,
+  `delete from mcp_grants;` (every token goes with its grant).
+
+Install links already handed out (valid 30 minutes) stop working too. Passwords' hashes don't depend on it. Tell the
+reviewers (Review details) if it happens during a review.
 
 ## Submitting it
 

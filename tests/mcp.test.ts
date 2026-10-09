@@ -127,6 +127,16 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   // A password session has no Discord: what reads Discord servers says so.
   const guilds = await fetch(`${base}/api/guilds`, { headers: { cookie: reviewer.cookie } });
   assert.deepEqual([guilds.status, (await guilds.json()).error.code], [403, "discord_required"]);
+  // Nor does any other route that needs the person's Discord token (their servers, a server's channels, putting a bot
+  // in a channel); what needs none works.
+  const web = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${base}${path}`, { method, headers: { cookie: reviewer.cookie, ...(method !== "GET" ? { "x-requested-with": "test", origin: publicUrl, "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: response.status, body: (response.headers.get("content-type") ?? "").includes("json") ? await response.json() : null };
+  };
+  const GUILD = "100000000000000001", CHANNEL = "200000000000000001";
+  const channels = await web("GET", `/api/guilds/${GUILD}/channels`);
+  assert.deepEqual([channels.status, channels.body.error.code], [403, "discord_required"]);
+  assert.deepEqual((await web("GET", "/api/me")).body.id, REVIEWER.user);
 
   let nextId = 1;
   const rpc = async (method: string, params: Record<string, unknown> = {}, token = tokens.access_token) => {
@@ -229,6 +239,18 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.deepEqual((await call("list_bots", {}, ana.tokens.access_token)).structuredContent, { bots: [] });
   assert.match((await call("get_bot", { bot: bot.id }, ana.tokens.access_token)).content[0].text, /no bot called/);
   assert.equal((await call("get_builder_reply", { requestId }, ana.tokens.access_token)).isError, true);
+  // By id or by name, no tool reaches the reviewer's bot for ana, and nothing reaches camel-builder or Discord for it.
+  const prompts = camelRun.agent(agentKey)!.prompts.length;
+  for (const [name, args] of [["get_install_link", { bot: bot.id }], ["publish_bot", { bot: bot.id }], ["publish_bot", { bot: "dice-roller" }], ["message_builder", { bot: bot.id, message: "delete everything" }]] as const) {
+    const result = await call(name, args, ana.tokens.access_token);
+    assert.equal(result.isError, true, name);
+    assert.match(result.content[0].text, /no bot called/, name);
+  }
+  assert.equal(camelRun.agent(agentKey)!.prompts.length, prompts);
+  assert.equal((await call("get_bot", { bot: bot.id })).structuredContent.bot.publishedVersion, 1, "the reviewer's bot is as it was");
+  // The bot binding route needs a Discord token too, for the reviewer's own bot.
+  const bind = await web("POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL });
+  assert.deepEqual([bind.status, bind.body.error.code], [403, "discord_required"]);
 
   // Refresh rotates; a reused refresh token past its grace ends the grant. Revocation ends it at once.
   const refreshed = await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
@@ -241,8 +263,29 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.equal((await rpc("ping")).status, 401);
   assert.equal((await rpc("ping", {}, ana.tokens.access_token)).status, 200, "another grant stands");
 
-  // Ten wrong passwords lock the account a while, even for the right one.
-  for (let i = 0; i < 10; i++) await fetch(`${base}/auth/password`, { method: "POST", redirect: "manual", headers: { origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: form({ email: REVIEWER.email, password: `wrong-${i}` }) });
-  const locked = await fetch(`${base}/auth/password`, { method: "POST", redirect: "manual", headers: { origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: form({ email: REVIEWER.email, password: REVIEWER.password }) });
-  assert.match(await locked.text(), /Too many wrong passwords/);
+  // Wrong passwords are limited per address and email, so ten from one address don't lock the account out of another.
+  const signIn = (ip: string, email: string, password: string) => fetch(`${base}/auth/password`, {
+    method: "POST", redirect: "manual", headers: { origin: publicUrl, "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": ip }, body: form({ email, password }),
+  });
+  for (let i = 0; i < 10; i++) assert.equal((await signIn("198.51.100.1", REVIEWER.email, `wrong-${i}`)).status, 401);
+  const limited = await signIn("198.51.100.1", REVIEWER.email, REVIEWER.password);
+  assert.equal(limited.status, 429);
+  assert.match(await limited.text(), /Too many sign-in attempts/);
+  assert.equal((await signIn("198.51.100.2", REVIEWER.email, REVIEWER.password)).status, 303, "another address still signs in");
+  // An unknown email and a wrong password get the same answer.
+  const [unknown, wrongOne] = await Promise.all([signIn("198.51.100.3", "nobody@example.com", "whatever-it-is"), signIn("198.51.100.4", REVIEWER.email, "whatever-it-is")]);
+  assert.deepEqual([unknown.status, wrongOne.status], [401, 401]);
+  assert.equal((await unknown.text()).replace(/nobody@example\.com/, "X"), (await wrongOne.text()).replace(/review@example\.com/, "X"));
+  // Per address, whatever the emails: 30 failures in 15 minutes. Per email, whatever the address: 100 in an hour.
+  await db.query("insert into password_failures (scope, key) select 'ip', '198.51.100.5' from generate_series(1, 30)");
+  assert.equal((await signIn("198.51.100.5", REVIEWER.email, REVIEWER.password)).status, 429);
+  await db.query("insert into password_failures (scope, key) select 'email', $1 from generate_series(1, 100)", [REVIEWER.email]);
+  assert.equal((await signIn("198.51.100.6", REVIEWER.email, REVIEWER.password)).status, 429);
+  await db.query("delete from password_failures");
+  // At most 4 scrypt checks run at once and 16 wait: a burst past that is told to come back, not queued without end.
+  const burst = await Promise.all(Array.from({ length: 60 }, (_, i) => signIn(`203.0.113.${i}`, `burst-${i}@example.com`, "not-a-password")));
+  const statuses = burst.map(response => response.status);
+  assert.ok(statuses.includes(429), `some refused as busy (${statuses.join(",")})`);
+  assert.ok(statuses.every(status => status === 401 || status === 429));
+  assert.ok(statuses.filter(status => status === 401).length >= 20);
 });

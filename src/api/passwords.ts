@@ -5,11 +5,9 @@ import type { Db } from "../db.ts";
  * Email and password sign-in, for accounts an operator makes (scripts/reviewer-account.ts): the people who review the
  * app connector have no Discord account of ours. There is no sign-up and no reset by email; only the operator's script
  * sets a password. Hashes are scrypt (N 2^15, r 8, p 1) with a random salt: `scrypt$<N>$<r>$<p>$<salt>$<hash>`.
- * After MAX_FAILURES wrong passwords in a row an account takes none for LOCK_MINUTES.
+ * Failed sign-ins are limited per client address, per address and email, and (a high backstop) per email: checkPassword.
  */
 export const MIN_PASSWORD = 16;
-const MAX_FAILURES = 10;
-const LOCK_MINUTES = 15;
 const PARAMS = { N: 1 << 15, r: 8, p: 1 };
 
 const derive = (password: string, salt: Buffer, params: ScryptOptions & { N: number }) => new Promise<Buffer>((resolve, reject) =>
@@ -40,22 +38,69 @@ export function normalizeEmail(value: unknown): string | null {
 /** A hash every unknown email is checked against, so a wrong email takes as long as a wrong password. */
 let decoy: Promise<string> | undefined;
 
-/** Whose password this is: the user's id, or why not (one message for an unknown email and a wrong password). */
-export async function checkPassword(db: Db, email: unknown, password: unknown): Promise<{ user: string } | { error: string }> {
-  const address = normalizeEmail(email);
+/**
+ * How many failed sign-ins each scope takes in its window before refusing more: per client address, per address and
+ * email, and per email whatever the address (a backstop high enough that no one address can lock an account out).
+ */
+export const PASSWORD_LIMITS = Object.freeze({
+  ip: { failures: 30, minutes: 15 },
+  ip_email: { failures: 10, minutes: 15 },
+  email: { failures: 100, minutes: 60 },
+});
+/** scrypt checks running at once in this process at most, and waiting at most: past both, a sign-in is refused. */
+export const PASSWORD_CONCURRENCY = Object.freeze({ running: 4, waiting: 16 });
+const LIMITED = "Too many sign-in attempts. Try again in a few minutes.";
+const BUSY = "Sign-in is busy right now. Try again in a moment.";
+
+let running = 0;
+const waiting: Array<() => void> = [];
+/** `work` once a slot is free, or null when PASSWORD_CONCURRENCY is used up (it burns CPU and memory each time). */
+async function limited<T>(work: () => Promise<T>): Promise<T | null> {
+  if (running >= PASSWORD_CONCURRENCY.running) {
+    if (waiting.length >= PASSWORD_CONCURRENCY.waiting) return null;
+    await new Promise<void>(resolve => waiting.push(resolve));
+  } else running++;
+  try { return await work(); }
+  finally {
+    const next = waiting.shift();
+    if (next) next(); else running--;
+  }
+}
+
+let prunedAt = 0;
+
+/**
+ * Whose password this is: the user's id, or why not. An unknown email and a wrong password get the same answer, after
+ * the same work. `ip` is the client's address; past PASSWORD_LIMITS for it, it and the email, or the email alone,
+ * every try is refused (`limited`) without checking the password.
+ */
+export async function checkPassword(db: Db, ip: string, email: unknown, password: unknown): Promise<{ user: string } | { error: string; limited?: boolean }> {
   const wrong = { error: "That email and password don't match an account." };
+  const address = normalizeEmail(email);
   if (!address || typeof password !== "string" || !password || password.length > 1024) return wrong;
-  const { rows: [row] } = await db.query(
-    "select user_id, hash, failures >= $2 and failed_at > now() - make_interval(mins => $3) as locked from user_passwords where email = $1", [address, MAX_FAILURES, LOCK_MINUTES]);
-  if (!row) {
-    await verifyPassword(password, await (decoy ??= hashPassword(randomBytes(24).toString("base64url"))));
+  const keys = { ip, ip_email: `${ip} ${address}`, email: address };
+  const { rows: [counts] } = await db.query(`
+    select
+      count(*) filter (where scope = 'ip' and key = $1 and at > now() - make_interval(mins => $4)) >= $5 as ip,
+      count(*) filter (where scope = 'ip_email' and key = $2 and at > now() - make_interval(mins => $6)) >= $7 as ip_email,
+      count(*) filter (where scope = 'email' and key = $3 and at > now() - make_interval(mins => $8)) >= $9 as email
+    from password_failures where (scope, key) in (('ip', $1), ('ip_email', $2), ('email', $3))`,
+  [keys.ip, keys.ip_email, keys.email, PASSWORD_LIMITS.ip.minutes, PASSWORD_LIMITS.ip.failures, PASSWORD_LIMITS.ip_email.minutes, PASSWORD_LIMITS.ip_email.failures, PASSWORD_LIMITS.email.minutes, PASSWORD_LIMITS.email.failures]);
+  if (counts.ip || counts.ip_email || counts.email) {
+    console.log(JSON.stringify({ type: "password_signin_limited", scope: counts.ip_email ? "ip_email" : counts.ip ? "ip" : "email" }));
+    return { error: LIMITED, limited: true };
+  }
+  const { rows: [row] } = await db.query("select user_id, hash from user_passwords where email = $1", [address]);
+  const ok = await limited(async () => verifyPassword(password, row?.hash ?? await (decoy ??= hashPassword(randomBytes(24).toString("base64url")))));
+  if (ok === null) return { error: BUSY, limited: true };
+  if (!row || !ok) {
+    await db.query("insert into password_failures (scope, key) values ('ip', $1), ('ip_email', $2), ('email', $3)", [keys.ip, keys.ip_email, keys.email]);
+    if (Date.now() - prunedAt > 600_000) {
+      prunedAt = Date.now();
+      void db.query("delete from password_failures where at < now() - interval '1 hour'").catch(() => {});
+    }
     return wrong;
   }
-  if (row.locked) return { error: `Too many wrong passwords. Try again in ${LOCK_MINUTES} minutes.` };
-  if (!(await verifyPassword(password, row.hash))) {
-    await db.query("update user_passwords set failures = case when failed_at > now() - make_interval(mins => $2) then failures + 1 else 1 end, failed_at = now() where user_id = $1", [row.user_id, LOCK_MINUTES]);
-    return wrong;
-  }
-  await db.query("update user_passwords set failures = 0, failed_at = null where user_id = $1", [row.user_id]);
+  await db.query("delete from password_failures where scope = 'ip_email' and key = $1", [keys.ip_email]);
   return { user: row.user_id };
 }

@@ -132,8 +132,8 @@ export class Auth {
    * a session like Discord's, but with no Discord tokens, so what reads the person's Discord servers asks them to sign
    * in with Discord.
    */
-  async passwordSession(email: unknown, password: unknown): Promise<{ cookie: string; user: string } | { error: string }> {
-    const checked = await checkPassword(this.config.db, email, password);
+  async passwordSession(ip: string, email: unknown, password: unknown): Promise<{ cookie: string; user: string } | { error: string; limited?: boolean }> {
+    const checked = await checkPassword(this.config.db, ip, email, password);
     if ("error" in checked) return checked;
     const id = base64url(randomBytes(32));
     await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, null, now() + make_interval(secs => $3))", [id, checked.user, SESSION_MS / 1000]);

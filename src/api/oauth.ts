@@ -360,14 +360,15 @@ export class OAuth {
       const params = new URLSearchParams(await request.text());
       const next = localPath(params.get("next")) ?? "/";
       const email = params.get("email") ?? "";
-      const signedIn = await this.config.auth.passwordSession(email, params.get("password"));
+      const signedIn = await this.config.auth.passwordSession(clientIp(request), email, params.get("password"));
       if ("error" in signedIn) {
-        console.log(JSON.stringify({ type: "password_signin_failed" }));
+        if (!signedIn.limited) console.log(JSON.stringify({ type: "password_signin_failed" }));
+        const status = signedIn.limited ? 429 : 401;
         if (next.startsWith("/oauth/authorize?")) {
-          try { return this.signInPage(this.authorization(new URLSearchParams(next.slice("/oauth/authorize?".length))), next, signedIn.error, email, 401); }
+          try { return this.signInPage(this.authorization(new URLSearchParams(next.slice("/oauth/authorize?".length))), next, signedIn.error, email, status); }
           catch { /* an expired or forged request: the plain page */ }
         }
-        return this.passwordPage(next, signedIn.error, email, 401);
+        return this.passwordPage(next, signedIn.error, email, status);
       }
       console.log(JSON.stringify({ type: "password_signin", user: signedIn.user }));
       return new Response(null, { status: 303, headers: { location: next, "set-cookie": signedIn.cookie, "cache-control": "no-store" } });
@@ -397,6 +398,17 @@ ${this.passwordForm(here, email, false)}`);
 <p class="muted">With the email and password you were given. Everyone else: <a href="/auth/discord?next=${encodeURIComponent(next)}">sign in with Discord</a>.</p>
 ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ""}${this.passwordForm(next, email, true)}`);
   }
+}
+
+/**
+ * The client's address: Cloudflare's CF-Connecting-IP (the load balancer takes connections from Cloudflare's ranges
+ * only, infra/terraform/alb.tf), else the address the load balancer appended last to X-Forwarded-For, else "local".
+ */
+export function clientIp(request: Request): string {
+  const cloudflare = request.headers.get("cf-connecting-ip")?.trim();
+  if (cloudflare) return cloudflare.slice(0, 64);
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  return forwarded ? forwarded.slice(0, 64) : "local";
 }
 
 /** https anywhere, http only on a loopback address, or a native app's own scheme; never a fragment. */

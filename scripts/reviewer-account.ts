@@ -39,8 +39,9 @@ try {
     await db.query("insert into users (id, name) values ($1, $2) on conflict (id) do update set name = excluded.name, updated_at = now()", [user, name]);
     await db.query(`
       insert into user_passwords (user_id, email, hash) values ($1, $2, $3)
-      on conflict (user_id) do update set hash = excluded.hash, failures = 0, failed_at = null, updated_at = now()`, [user, email, hash]);
+      on conflict (user_id) do update set hash = excluded.hash, updated_at = now()`, [user, email, hash]);
     const { rowCount } = await db.query("delete from sessions where user_id = $1 and discord_tokens is null", [user]);
+    await db.query("delete from password_failures where key = $1 or key like '% ' || $1", [email]);
     console.log(`${email} (user ${user}) signs in with the new password; ${rowCount} password session(s) ended.`);
   } else if (command === "remove") {
     const email = normalizeEmail(args[0]) ?? fail("Usage: remove <email>");
