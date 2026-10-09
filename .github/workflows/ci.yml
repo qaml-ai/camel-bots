@@ -105,6 +105,8 @@ jobs:
     # as production runs. A failure here fails nothing: Deploy then builds the image itself.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     continue-on-error: true
+    # Two CI runs of one commit (a push of it again) build it once: the second waits, then finds it in ECR.
+    concurrency: { group: "image-${{ github.sha }}" }
     runs-on: ubuntu-24.04-arm
     # The deploy role (infra/terraform/github-deploy.tf) admits only the production environment. Its deployments are
     # Deploy's: this job records none.
