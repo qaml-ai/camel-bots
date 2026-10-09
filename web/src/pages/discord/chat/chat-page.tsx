@@ -6,11 +6,11 @@ import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cardPrompt } from "@/lib/cards";
 import { waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
 import { kickoff, sessionStore } from "@/lib/kickoff";
 import { cn } from "@/lib/utils";
-import { cardPrompt } from "./cards";
 import { ChatLog } from "./chat-log";
 import { buildInChat, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
 import { Composer } from "./composer";
@@ -149,7 +149,7 @@ export function ChatPage({ me }: { me: Me }) {
           ) : null}
         </header>
         <p aria-live="polite" className="sr-only">
-          {asking ? `camel-builder is asking: ${asking}` : ""}
+          {asking ?? ""}
         </p>
         <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" aria-label="Messages with camel-builder" className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:thin]">
           <div className="mt-auto pb-4">

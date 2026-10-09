@@ -145,7 +145,7 @@ test("publishing waits for the person's click on a card, in plain words", async 
   await expect(page.locator("p[aria-live=polite]").filter({ hasText: "camel-builder is asking:" })).toHaveText("camel-builder is asking: Publish mochi's changes?");
   const card = page.getByRole("article", { name: "camel-builder" }).last();
   await expect(card).toContainText("Publish mochi's changes?");
-  await expect(card).toContainText("mochi in #dice-tower switches to the changes you just tried.");
+  await expect(card).toContainText("mochi in #dice-tower switches to its saved changes.");
   await expect(card).not.toContainText("bot__publish_bot");
   await card.getByRole("button", { name: "Publish" }).click();
   await expect(card).toContainText("You published v3");
@@ -271,8 +271,13 @@ test("an approval for a bot that's gone offers nothing", async ({ page }) => {
   await rail.getByRole("link", { name: /^camel-builder/ }).click();
   const card = page.getByRole("article", { name: "camel-builder" }).last();
   await expect(card).toContainText("This bot is gone.");
-  await expect(card.getByRole("button")).toHaveCount(0);
+  // Nothing to approve: only Cancel, which tells camel-builder no.
+  await expect(card.getByRole("button")).toHaveText(["Cancel"]);
+  await expect(page.locator("p[aria-live=polite]").filter({ hasText: "camel-builder is asking" })).toHaveText("camel-builder is asking about a bot that isn't in your list.");
   await expect(rail.getByRole("link", { name: /^penny,/ })).toHaveCount(0);
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByText("OK, @penny stays.")).toBeVisible();
+  await expect(card.getByRole("button")).toHaveCount(0);
 });
 
 test("deleting your last bot in the chat keeps you in the chat", async ({ page }) => {

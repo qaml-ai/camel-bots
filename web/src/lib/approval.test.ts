@@ -6,14 +6,18 @@ const mochi = { name: "mochi", status: "live" as const, releasedVersion: 2, bind
 it("words publishing from the call, never the input's message", () => {
   expect(approvalWords("bot__publish_bot", { bot: "b1" }, mochi)).toMatchObject({
     title: "Publish mochi's changes?",
-    detail: "mochi in #dice-tower switches to the changes you just tried.",
+    detail: "mochi in #dice-tower switches to its saved changes.",
     confirm: "Publish",
     tone: "green",
     declined: "Not published",
   });
-  expect(approvalWords("bot__publish_bot", { bot: "b1" }, mochi, { bot: { id: "b1", name: "mochi" }, version: 3 }).done).toBe("You published v3");
-  expect(approvalWords("bot__publish_bot", { bot: "b1" }, { ...mochi, status: "paused" }).detail).toBe("Saves the changes as a new version. mochi stays paused until you resume it.");
-  expect(approvalWords("bot__publish_bot", { bot: "b1" }, { ...mochi, status: "draft", releasedVersion: null, bindings: [] }).detail).toBe("Saves the changes as a new version, ready to add to Discord.");
+  // publish_bot answers with the version itself ({version, …}), and whether the draft changed since the last save.
+  const published = approvalWords("bot__publish_bot", { bot: "b1" }, mochi, { bot: { id: "b1", name: "mochi" }, version: { version: 4, createdAt: "2026-10-08T09:00:00Z" }, unsavedDraft: false });
+  expect(published).toMatchObject({ done: "You published v4", note: undefined });
+  expect(approvalWords("bot__publish_bot", { bot: "b1" }, mochi, { version: { version: 4 }, unsavedDraft: true }).note).toBe("Changes since the last save aren't in it.");
+  expect(approvalWords("bot__publish_bot", { bot: "b1" }, mochi, { version: 3 }).done).toBe("You published v3");
+  expect(approvalWords("bot__publish_bot", { bot: "b1" }, { ...mochi, status: "paused" }).detail).toBe("Makes its saved changes a new version. mochi stays paused until you resume it.");
+  expect(approvalWords("bot__publish_bot", { bot: "b1" }, { ...mochi, status: "draft", releasedVersion: null, bindings: [] }).detail).toBe("Makes its saved changes a new version, ready to add to Discord.");
 });
 
 it("words publishing an earlier version as putting it live again", () => {
@@ -28,6 +32,7 @@ it("words publishing an earlier version as putting it live again", () => {
 
 it("words rolling back and deleting, a deleted bot's name from its result", () => {
   expect(approvalWords("bot__rollback_bot", { bot: "b1", version: 1 }, mochi)).toMatchObject({ title: "Go back to v1?", confirm: "Go back to v1", done: "You went back to v1", tone: "blurple" });
+  expect(approvalWords("bot__rollback_bot", { bot: "b1", version: 1 }, mochi, { version: { version: 5 } }).done).toBe("You went back to v1 (as v5)");
   expect(approvalWords("bot__delete_bot", { bot: "b1" }, mochi)).toMatchObject({ title: "Delete mochi?", confirm: "Delete mochi", tone: "danger", done: "You deleted mochi" });
   // delete_bot answers {deleted: {id, name}}, and the bot is gone from the list.
   expect(approvalWords("bot__delete_bot", { bot: "b1" }, null, { deleted: { id: "b1", name: "mochi" } }).done).toBe("You deleted mochi");

@@ -23,6 +23,8 @@ export interface ApprovalWords {
   declined: string;
   /** It ran and failed. */
   failed: string;
+  /** Once it ran, anything else worth knowing ("Changes since the last save aren't in it."). */
+  note?: string;
 }
 
 type CardBot = Pick<Bot, "name" | "status" | "bindings" | "releasedVersion">;
@@ -46,7 +48,11 @@ function where(bot: CardBot, name: string): string | null {
 export function approvalWords(tool: string, args: Record<string, unknown>, bot: CardBot | null, result?: Record<string, unknown>): ApprovalWords {
   const name = bot?.name ?? resultName(result) ?? "this bot";
   const asked = typeof args.version === "number" ? args.version : null;
-  const made = typeof result?.version === "number" ? result.version : null;
+  // The version it made: the tools answer with the version itself ({version, …}); a number, as some did.
+  const version = result?.version as { version?: unknown } | number | undefined;
+  const made = typeof version === "number" ? version : typeof version?.version === "number" ? version.version : null;
+  // A release is built from the saved code: a draft with changes since isn't in it.
+  const unsaved = result?.unsavedDraft === true ? "Changes since the last save aren't in it." : undefined;
   const live = bot ? where(bot, name) : null;
   switch (toolName(tool)) {
     case "publish_bot": {
@@ -71,16 +77,17 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         title: `Publish ${name}'s changes?`,
         detail:
           bot?.status === "paused"
-            ? `Saves the changes as a new version. ${name} stays paused until you resume it.`
+            ? `Makes its saved changes a new version. ${name} stays paused until you resume it.`
             : live
-              ? `${live} switches to the changes you just tried.`
-              : "Saves the changes as a new version, ready to add to Discord.",
+              ? `${live} switches to its saved changes.`
+              : "Makes its saved changes a new version, ready to add to Discord.",
         confirm: "Publish",
         tone: "green",
         busy: "Publishing…",
         done: made === null ? "You published it" : `You published v${made}`,
         declined: "Not published",
         failed: "Didn't publish",
+        note: unsaved,
       };
     }
     case "rollback_bot":
@@ -90,7 +97,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         confirm: asked === null ? "Go back" : `Go back to v${asked}`,
         tone: "blurple",
         busy: "Going back…",
-        done: asked === null ? "You went back" : `You went back to v${asked}`,
+        done: asked === null ? "You went back" : made === null ? `You went back to v${asked}` : `You went back to v${asked} (as v${made})`,
         declined: "Kept the current version",
         failed: "Didn't go back",
       };
