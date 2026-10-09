@@ -6,7 +6,7 @@ const message = (page: Page) => page.getByRole("combobox", { name: "Message came
 const panel = (page: Page, bot: string) => page.getByRole("region", { name: `${bot}'s test channel` });
 const asked = (page: Page) => page.getByRole("article", { name: "Rowan" }).filter({ hasText: "@penny Post the rules too" });
 const open = async (page: Page) => {
-  await page.goto("/?ui=discord&mock=seeded&fast");
+  await page.goto("/?mock=seeded&fast");
   await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
 };
 /** penny's first message, kept from before a reload and marked on its way `ago` ms before now. */
