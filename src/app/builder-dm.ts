@@ -15,7 +15,10 @@
  * - After a bot is published, its card offers to add it to a server; after a save that leaves a bot's code ahead of
  *   what's live, a card offers to publish it (its button, `cb:p:<bot>`, is the owner's approval).
  *
- * Only turns started here stream here: the web chat shows them all.
+ * - A turn that hands bots to their workers (work_on_bot) follows each on: a status line per worker ("Working on
+ *   @mochi in the background…", then how it ended), and camel-builder's answer to its notification streams in turn.
+ *
+ * Only turns started here (and their workers') stream here: the web chat shows them all.
  */
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
@@ -38,6 +41,10 @@ export const BUILDER_DM_LIMITS = Object.freeze({
   waitMs: 26 * 3600_000,
   /** How long an answered input's resuming run may take to appear before the turn is taken as closed. */
   resumeGraceMs: 30_000,
+  /** How long camel-builder's run for a worker's notification may take to appear once the worker ended. */
+  noticeGraceMs: 10 * 60_000,
+  /** How often a queued worker turn looks at its worker while it hasn't started. */
+  workerPollMs: 5_000,
   /** Questions a card shows (one select each, and a submit button: Discord allows 5 rows), and options per select. */
   questions: 4,
   options: 25,
@@ -81,6 +88,7 @@ export function builderToolStatus(name: string, args: unknown): string {
     case "rollback_bot": return "⏪ rolling back";
     case "delete_bot": return "🗑 deleting";
     case "report_issue": return "📨 sending a report";
+    case "work_on_bot": return `🧑‍🔧 handing${bot || " a bot"} to its worker`;
     default: return toolStatus(name, args);
   }
 }
@@ -88,9 +96,12 @@ export function builderToolStatus(name: string, args: unknown): string {
 /** A card's state, as builder_dm_turns.inputs keeps it, by input id. */
 interface CardRow { message: Snowflake; content: string; picks?: Record<string, string[]>; state?: string; answering?: string }
 
+/** A worker a DM turn handed a bot to (builder_dm_turns.worker): its agent and run, its bot, its status line. */
+interface WorkerFollow { agent: string; request: string; bot: string; message: Snowflake | null; endedAt?: number }
+
 interface TurnRow {
-  id: string; owner: string; agent: string; channel: Snowflake; request: string; state: "running" | "waiting" | "ended";
-  stream: StreamState | null; inputs: Record<string, CardRow>; created_at: Date;
+  id: string; owner: string; agent: string; channel: Snowflake; request: string; state: "running" | "waiting" | "queued" | "ended";
+  stream: StreamState | null; inputs: Record<string, CardRow>; created_at: Date; worker?: WorkerFollow | null;
 }
 
 export interface BuilderDmOptions {
@@ -473,7 +484,7 @@ export class BuilderDm {
       }
       await db.query(`
         update builder_dm_turns set state = 'ended', lease_node = null, lease_until = null, updated_at = now()
-        where state = 'waiting' and created_at < now() - $1 * interval '1 millisecond'`, [BUILDER_DM_LIMITS.waitMs]);
+        where state in ('waiting', 'queued') and created_at < now() - $1 * interval '1 millisecond'`, [BUILDER_DM_LIMITS.waitMs]);
       // Stopped meanwhile: take over nothing it wouldn't follow.
       if (this.stopped) return;
       const { rows } = await db.query(`
@@ -546,10 +557,12 @@ export class BuilderDm {
       stream.start();
       folded = new TurnText();
     };
+    // A worker's turn: its notification's run streams once the worker ended (or the turn ends there).
+    if (turn.state === "queued" && !await this.workerEnded(turn, signal)) return;
     if (turn.state === "running") begin();
     try {
       while (!signal.aborted) {
-        const polled = await camelRun.events(turn.agent, cursor, ending ? 1 : 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+        const polled = await camelRun.events(turn.agent, cursor, ending ? 1 : 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)]), { subagents: true });
         cursor = polled.cursor;
         let settled = false, resolved = false;
         for (const { data } of polled.events) {
@@ -560,6 +573,12 @@ export class BuilderDm {
           if (event.type === "input_resolved" && turn.inputs[event.id]) {
             await this.settleCard(turn, event.id, String(event.state), BuilderDm.outcome(String(event.state)));
             resolved = true;
+            continue;
+          }
+          if (event.type === "subagent_start" && event.background && data.requestId === turn.request && typeof event.agentId === "string" && typeof event.requestId === "string") {
+            const bot = (calls.get(event.toolCallId)?.args as { bot?: unknown } | undefined)?.bot;
+            await this.followWorker(turn, { agent: event.agentId, request: event.requestId, bot: typeof bot === "string" ? bot : null })
+              .catch(error => console.error(JSON.stringify({ type: "builder_dm_worker_follow_failed", turn: turn.id, error: (error as Error).message })));
             continue;
           }
           if (data.requestId !== turn.request || turn.state !== "running") continue;
@@ -630,6 +649,83 @@ export class BuilderDm {
       // Stopped (the node is leaving, or the turn was taken): another node goes on from the row.
       stream?.close();
     }
+  }
+
+  /**
+   * A worker the turn handed a bot to: its status line posted, and a turn of its own (queued) that follows it on, and
+   * then camel-builder's answer to its notification. Once per worker run: seen again (another node took the turn over),
+   * nothing more is posted.
+   */
+  private async followWorker(turn: TurnRow, worker: { agent: string; request: string; bot: string | null }) {
+    const { db, node } = this.options;
+    const { rows: [found] } = worker.bot === null ? { rows: [] } : await db.query(`
+      select d.name from app_bots b join discord_bots d using (bot) where b.owner = $1 and (b.bot = $2 or d.name = lower($3)) limit 1`, [turn.owner, worker.bot, worker.bot.replace(/^@/, "")]);
+    const bot = (found?.name as string | undefined) ?? worker.bot?.replace(/^@/, "") ?? "a bot";
+    const id = `dmw_${createHash("sha256").update(worker.request).digest("hex").slice(0, 24)}`;
+    const follow: WorkerFollow = { agent: worker.agent, request: worker.request, bot, message: null };
+    const { rowCount } = await db.query(`
+      insert into builder_dm_turns (id, owner, agent, channel, request, state, worker, lease_node, lease_until)
+      values ($1, $2, $3, $4, $5, 'queued', $6, $7, now() + $8 * interval '1 millisecond') on conflict (id) do nothing`,
+      [id, turn.owner, turn.agent, turn.channel, `child_${worker.request}`, JSON.stringify(follow), node, BUILDER_DM_LIMITS.leaseMs]);
+    if (!rowCount) return;
+    const sent = await this.say(turn.channel, `🧑‍🔧 Working on **@${bot}** in the background…`).catch(() => null);
+    if (sent) await db.query("update builder_dm_turns set worker = jsonb_set(worker, '{message}', to_jsonb($2::text)) where id = $1", [id, sent.id]);
+    await this.watch(id);
+  }
+
+  /**
+   * A worker's turn, while its worker works: when the worker's run ended, its status line says how (from its output),
+   * and the turn becomes camel-builder's run for the notification, once that appears (true). False when the turn ended
+   * here (the notification never came) or stopped following.
+   */
+  private async workerEnded(turn: TurnRow, signal: AbortSignal): Promise<boolean> {
+    const { camelRun } = this.options;
+    const worker = turn.worker!;
+    const pause = () => new Promise(resolve => setTimeout(resolve, BUILDER_DM_LIMITS.workerPollMs)).then(() => !signal.aborted);
+    while (!signal.aborted && worker.endedAt === undefined) {
+      const record = await camelRun.requestOrNull(worker.agent, worker.request, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+      if (record && record.state !== "completed") {
+        // Running: wait for it to settle (or come back in a while).
+        if (record.state === "running") await camelRun.request(worker.agent, worker.request, 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)])).catch(() => {});
+        else if (!await pause()) return false;
+        continue;
+      }
+      if (!record && !await pause()) return false;
+      if (!record) continue;
+      worker.endedAt = Date.now();
+      // Only while this node holds the turn.
+      await this.options.db.query("update builder_dm_turns set worker = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(worker), this.options.node]);
+      if (worker.message) {
+        await this.options.rest.patch(`/channels/${turn.channel}/messages/${worker.message}`, { body: { content: BuilderDm.workerStatus(worker.bot, record), allowed_mentions: NONE } })
+          .catch(error => console.error(JSON.stringify({ type: "builder_dm_worker_line_failed", turn: turn.id, error: (error as Error).message })));
+      }
+    }
+    while (!signal.aborted) {
+      if (await camelRun.requestOrNull(turn.agent, turn.request, AbortSignal.any([signal, AbortSignal.timeout(40_000)]))) {
+        turn.state = "running";
+        await this.save(turn);
+        return true;
+      }
+      if (Date.now() - worker.endedAt! > BUILDER_DM_LIMITS.noticeGraceMs) {
+        turn.state = "ended";
+        await this.save(turn);
+        return false;
+      }
+      if (!await pause()) return false;
+    }
+    return false;
+  }
+
+  /** A worker's status line once its run ended: how, and what it did (its output, docs/bot-worker.md). */
+  static workerStatus(bot: string, record: RequestRecord): string {
+    const result = record.outcome?.result;
+    const output = (result?.output ?? {}) as { checks?: string; saved?: boolean };
+    const stopped = result?.stopped ?? record.stopped;
+    if (result?.code === "aborted" || result?.code === "cancelled" || stopped === "aborted") return `⏹ **@${bot}**: stopped`;
+    if (stopped === "spend_limit" || result?.code === "spend_limit") return `⏹ **@${bot}**: stopped, today's camel-builder budget is used`;
+    if (record.status === "failed" || record.outcome?.error || result?.error) return `❌ **@${bot}**: couldn't finish`;
+    const done = [output.checks === "passed" ? "checks passed" : output.checks === "failed" ? "checks failed" : null, output.saved ? "saved" : null].filter(Boolean);
+    return `${output.checks === "failed" ? "⚠️" : "✅"} **@${bot}** updated${done.length ? ` · ${done.join(" · ")}` : ""}`;
   }
 
   /** A run of the turn ended: its answer written, then its cards posted (it waits on them), or the turn ended. */

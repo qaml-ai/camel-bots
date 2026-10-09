@@ -16,3 +16,11 @@ create table bot_workers (
 );
 create index bot_workers_owner on bot_workers (owner);
 create index bot_workers_agent on bot_workers (agent);
+
+-- A DM turn that handed bots to workers is followed on (src/app/builder-dm.ts): each worker gets a turn of its own,
+-- `queued` while the worker works, whose status line in the DM says how it ended; then `request` is camel-builder's run
+-- for the worker's notification (child_<the worker's request>), which streams into the DM as any turn.
+--   builder_dm_turns.worker: { agent, request (the worker's run), bot, message (the status line), endedAt }.
+alter table builder_dm_turns add column worker jsonb;
+alter table builder_dm_turns drop constraint builder_dm_turns_state_check;
+alter table builder_dm_turns add constraint builder_dm_turns_state_check check (state in ('running', 'waiting', 'queued', 'ended'));

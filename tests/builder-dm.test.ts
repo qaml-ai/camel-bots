@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, userAgentKey } from "../src/api/builder.ts";
-import { builderToolStatus } from "../src/app/builder-dm.ts";
+import { BuilderDm, builderToolStatus } from "../src/app/builder-dm.ts";
 import { BUILDER } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -521,6 +521,46 @@ test("routing: a DM goes to the bot the person last used, a reply to camel-build
   const closed = await create({ ...inServer, member: { user: USERS.bo, permissions: "0" } });
   assert.match(closed.data.content, /^I can't DM you\. .*integration_type=1/);
   closedDms.delete("bo");
+});
+
+test("a turn that hands bots to workers follows each on: a status line per worker, then camel-builder's answer to its notification", async () => {
+  dm("ed", "update dice and mochi");
+  const prompt = await prompted("ed", "update dice and mochi");
+  const agent = agentOf("ed")!;
+  // The worker camel-builder's work_on_bot prepared (here: an agent of the fake's), with its task running.
+  const worker = (await (await fetch(`${camelRun.url}/v1/agents`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json", "idempotency-key": "bot-worker-dice" }, body: "{}" })).json()).id as string;
+  camelRun.agent(worker)!.requests.set("spawn_k1", { id: "spawn_k1", state: "running" });
+  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_start", toolCallId: "c1", toolName: "bot__work_on_bot", args: { bot: "dice", task: "Add /roll" } });
+  camelRun.emit(agent.id, prompt.requestId, { type: "subagent_start", toolCallId: "c1", agentId: worker, requestId: "spawn_k1", name: "bot-dice", depth: 1, background: true });
+  await until(() => posts("ed").some(post => post.body.content === "🧑‍🔧 Working on **@dice** in the background…"), 8000);
+  const line = posts("ed").find(post => post.body.content === "🧑‍🔧 Working on **@dice** in the background…")!;
+  // The turn itself ends as any does.
+  await camelRun.say(agent.id, prompt.requestId, "dice's worker is on it.");
+  camelRun.end(agent.id, prompt.requestId, { reply: "dice's worker is on it." });
+  await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
+  const follow = (await db.query("select * from builder_dm_turns where request = 'child_spawn_k1'")).rows[0];
+  assert.equal(follow.state, "queued");
+  assert.equal(follow.worker.bot, "dice");
+
+  // The worker ends: its line says how; then camel-builder's run for its notification streams in turn.
+  agent.requests.set("child_spawn_k1", { id: "child_spawn_k1", state: "running" });
+  camelRun.end(worker, "spawn_k1", { reply: "", output: { summary: "Added /roll", checks: "passed", saved: true, questions: [] } });
+  await until(() => contentOf("ed", line).content === "✅ **@dice** updated · checks passed · saved", 8000);
+  await camelRun.say(agent.id, "child_spawn_k1", "dice has /roll now, saved and checked. Publish it?");
+  camelRun.end(agent.id, "child_spawn_k1", { reply: "dice has /roll now, saved and checked. Publish it?" });
+  await until(() => posts("ed").some(post => contentOf("ed", post).content === "dice has /roll now, saved and checked. Publish it?"), 8000);
+  await eventually(async () => (await turnOf(follow.id))?.state === "ended", 8000);
+  // Once per worker run: one line.
+  assert.equal(posts("ed").filter(post => post.body.content.startsWith("🧑‍🔧 Working on **@dice**")).length, 1);
+});
+
+test("a worker's status line says how it ended", () => {
+  const ended = (result: Record<string, unknown>, extra: Record<string, unknown> = {}) => BuilderDm.workerStatus("dice", { id: "r", state: "completed", status: "completed", outcome: { result }, ...extra });
+  assert.equal(ended({ output: { checks: "failed", saved: false } }), "⚠️ **@dice** updated · checks failed");
+  assert.equal(ended({ code: "aborted" }), "⏹ **@dice**: stopped");
+  assert.equal(ended({ stopped: "spend_limit" }), "⏹ **@dice**: stopped, today's camel-builder budget is used");
+  assert.equal(ended({ error: "boom" }, { status: "failed" }), "❌ **@dice**: couldn't finish");
+  assert.equal(builderToolStatus("bot__work_on_bot", { bot: "dice" }), "🧑‍🔧 handing @dice to its worker");
 });
 
 test("a turn whose node died goes on from its row on another node", async () => {

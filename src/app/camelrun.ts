@@ -33,6 +33,8 @@ export interface RunResult {
   code?: string;
   stopped?: string;
   usage?: { costUsd?: number; subagentCostUsd?: number; imageCostUsd?: number } | null;
+  /** A run asked for `output` (a schema): its answer in that shape. */
+  output?: unknown;
 }
 
 /** One frame of an agent's event stream, from a long poll. */
@@ -80,9 +82,12 @@ export class CamelRun {
     return this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}`, { ok404: true, ...(signal ? { signal } : {}) });
   }
 
-  /** The agent's events after `cursor`, waiting up to `wait` seconds for one (a snapshot first where it cannot replay). */
-  async events(agentId: string, cursor: string | null, wait: number, signal?: AbortSignal): Promise<{ cursor: string | null; events: EventFrame[] }> {
-    const answer = await this.call<{ cursor?: string | number | null; events?: Array<{ id?: string | number; data: unknown }> }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/events?poll=1&wait=${wait}`, {
+  /**
+   * The agent's events after `cursor`, waiting up to `wait` seconds for one (a snapshot first where it cannot replay);
+   * with `subagents`, its sub-agents' too (subagent_start, subagent_end, ...).
+   */
+  async events(agentId: string, cursor: string | null, wait: number, signal?: AbortSignal, options: { subagents?: boolean } = {}): Promise<{ cursor: string | null; events: EventFrame[] }> {
+    const answer = await this.call<{ cursor?: string | number | null; events?: Array<{ id?: string | number; data: unknown }> }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/events?poll=1&wait=${wait}${options.subagents ? "&subagents=1" : ""}`, {
       headers: cursor ? { "last-event-id": cursor } : {},
       ...(signal ? { signal } : {}),
     });
