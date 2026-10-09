@@ -6,7 +6,7 @@ import { activitySchema, botSchema, checkSchema, logSchema, previewRunSchema, ve
 it("reads a bot: ISO times to ms, unnamed guilds and channels filled in", () => {
   const bot = botSchema.parse({
     id: "b0123", name: "mochi", description: "Rolls dice", avatarEmoji: "🎲", status: "live", releasedVersion: 2,
-    bindings: [{ guildId: "900000000000000001", guildName: null, channelId: "910000000000000001", channelName: "general" }],
+    bindings: [{ guildId: "900000000000000001", guildName: null, channelId: "910000000000000001", channelName: "general", camelInstalled: true }],
     updatedAt: "2026-10-07T12:00:00.000Z", draftChanged: true, lastActivityAt: null,
   });
   expect(bot.updatedAt).toBe(Date.parse("2026-10-07T12:00:00.000Z"));

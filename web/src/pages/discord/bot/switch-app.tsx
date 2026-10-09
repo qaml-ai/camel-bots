@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Loader2, Plus } from "lucide-react";
+import { Check, ExternalLink, Loader2, Lock, Plus } from "lucide-react";
 import { useEffect, useId, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type DiscordApp } from "@/api";
@@ -532,74 +532,98 @@ function NewToken({ app, autoFocus, onSaved }: { app: DiscordApp; autoFocus: boo
 
 /** "It keeps its channels." and the servers it'll need adding to, where its new app isn't yet. */
 function KeepsChannels({ bot, target }: { bot: Bot; target: DiscordApp | null }) {
-  const missing = useMissingServers(bot, target?.id ?? null);
+  const missing = (useServers(bot, target?.id ?? null) ?? []).filter((server) => !server.added);
+  const name = target ? target.name : "camel";
+  const where = missing.map((server) => server.name).join(" or ");
   return (
     <li>
       It keeps its channels.
-      {missing.length ? ` ${target ? target.name : "camel"} isn't in ${missing.map((server) => server.name).join(" or ")} yet: you'll add it next.` : ""}
+      {!missing.length ? "" : missing.every((server) => server.canAdd) ? ` ${name} isn't in ${where} yet: you'll add it next.` : ` ${name} isn't in ${where} yet. Adding it there needs Manage Server.`}
     </li>
   );
 }
 
-/** Its channels' servers that an app (or Camel's, when null) isn't in yet. */
-function useMissingServers(bot: Bot, appId: string | null): Array<{ id: string; name: string }> {
-  const own = useAppGuilds(appId);
-  const camel = useGuilds(appId === null);
-  const inServer = new Set(appId ? (own.data ?? []).map((guild) => guild.id) : (camel.data ?? []).filter((guild) => guild.botInstalled).map((guild) => guild.id));
-  const known = appId ? !!own.data : !!camel.data;
-  const servers = new Map(bot.bindings.map((binding) => [binding.guildId, binding.guildName]));
-  return known ? [...servers].filter(([id]) => !inServer.has(id)).map(([id, name]) => ({ id, name })) : [];
+type Server = { id: string; name: string; added: boolean; canAdd: boolean };
+
+/**
+ * Its channels' servers, and whether an app (Camel's, when null) is in each: Camel's as camel last heard (its bindings
+ * say), the person's own app's as Discord says now. Adding an app to a server needs Manage Server there, so `canAdd`:
+ * one the person manages (GET /api/guilds lists only those; a bot can be in others, put there with /camel add), or any
+ * when that list doesn't load. Null until it's all known.
+ */
+function useServers(bot: Bot, appId: string | null, poll = false): Server[] | null {
+  const own = useAppGuilds(appId, poll);
+  const managed = useGuilds();
+  if ((appId && !own.data) || (!managed.data && !managed.isError)) return null;
+  const inOwn = new Set((own.data ?? []).map((guild) => guild.id));
+  const servers = new Map<string, Server>();
+  for (const binding of bot.bindings) {
+    if (servers.has(binding.guildId)) continue;
+    const added = appId ? inOwn.has(binding.guildId) : binding.camelInstalled;
+    servers.set(binding.guildId, { id: binding.guildId, name: binding.guildName, added, canAdd: !managed.data || managed.data.some((guild) => guild.id === binding.guildId && guild.canManage) });
+  }
+  return [...servers.values()];
 }
 
 /** After the switch: the servers its app still needs adding to, each on Discord's page in a new tab. */
 function ServersToAdd({ bot }: { bot: Bot }) {
   const appId = bot.app?.id ?? null;
   const [opened, setOpened] = useState(false);
-  const own = useAppGuilds(appId, opened);
-  const camel = useGuilds(appId === null);
+  const servers = useServers(bot, appId, opened);
+  // Whether Camel's app is in them comes with the bot: ask for it again meanwhile (useServers does an own app's).
+  useQuery({ queryKey: keys.bot(bot.id), queryFn: () => api.bot(bot.id), enabled: opened && !appId, refetchInterval: 3000 });
   const app = useQuery({ queryKey: keys.app(appId ?? ""), queryFn: () => api.app(appId!), enabled: !!appId });
-  const servers = [...new Map(bot.bindings.map((binding) => [binding.guildId, binding.guildName]))].map(([id, name]) => ({ id, name }));
-  const inServer = new Set(appId ? (own.data ?? []).map((guild) => guild.id) : (camel.data ?? []).filter((guild) => guild.botInstalled).map((guild) => guild.id));
+  const ids = [...new Set(bot.bindings.map((binding) => binding.guildId))];
   const links = useQuery({
-    queryKey: ["switch-install", appId ?? CAMEL, ...servers.map((server) => server.id)],
-    queryFn: () => Promise.all(servers.map((server) => (appId ? api.appInstallUrl(app.data!, server.id) : api.installUrl(bot.id, server.id)))),
+    queryKey: ["switch-install", appId ?? CAMEL, ...ids],
+    queryFn: () => Promise.all(ids.map((id) => (appId ? api.appInstallUrl(app.data!, id) : api.installUrl(bot.id, id)))),
     enabled: !appId || !!app.data,
   });
-  // Ask again every few seconds while Discord's page is open, until it's in all of them; the list stays, with each one
-  // marked Added.
-  const known = appId ? !!own.data : !!camel.data;
-  const missing = known ? servers.filter((server) => !inServer.has(server.id)) : [];
+  // Ask again every few seconds while Discord's page is open, until it's in all those the person can add it to; the
+  // list stays, with each one marked Added.
+  const known = !!servers;
+  const missing = (servers ?? []).filter((server) => !server.added);
+  const addable = missing.filter((server) => server.canAdd).length;
   const [listed, setListed] = useState(false);
   useEffect(() => {
     if (missing.length) setListed(true);
-    if (opened && known && !missing.length) setOpened(false);
-  }, [opened, known, missing.length]);
+    if (opened && known && !addable) setOpened(false);
+  }, [opened, known, missing.length, addable]);
   const name = bot.app?.name ?? "camel";
-  if (!servers.length || !known) return null;
+  if (!servers?.length) return null;
   if (!missing.length && !listed) return <p className="text-sm text-muted-foreground">{bot.app ? "Its own Discord app" : "camel"} is already in all its servers.</p>;
   return (
     <div className="grid gap-2 text-sm">
       <p>Add {name} to these servers so it can answer there:</p>
       <ul className="grid gap-1.5">
-        {servers.map((server, index) => (
-          <li key={server.id} className="flex items-center gap-3 rounded-md bg-muted px-3 py-2">
-            <span className="min-w-0 flex-1 truncate font-medium text-dc-strong">{server.name}</span>
-            {inServer.has(server.id) ? (
-              <span className="inline-flex items-center gap-1 text-[13px] font-medium text-success">
-                <Check aria-hidden className="size-3.5" />
-                Added
-              </span>
-            ) : links.data ? (
-              <Button asChild variant="blurple" className={small}>
-                <a href={links.data[index]} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
-                  Add to server
-                  <ExternalLink aria-hidden className="size-3.5" />
-                  <span className="sr-only"> {server.name} (opens in a new tab)</span>
-                </a>
-              </Button>
-            ) : null}
-          </li>
-        ))}
+        {servers.map((server) => {
+          const link = links.data?.[ids.indexOf(server.id)];
+          return (
+            <li key={server.id} className="flex items-center gap-3 rounded-md bg-muted px-3 py-2">
+              <span className="min-w-0 flex-1 truncate font-medium text-dc-strong">{server.name}</span>
+              {server.added ? (
+                <span className="inline-flex items-center gap-1 text-[13px] font-medium text-success">
+                  <Check aria-hidden className="size-3.5" />
+                  Added
+                </span>
+              ) : !server.canAdd ? (
+                // Discord's page wouldn't offer it: someone who manages it adds the app.
+                <span className="inline-flex items-center gap-1 text-[13px] text-muted-foreground">
+                  <Lock aria-hidden className="size-3" />
+                  Needs Manage Server
+                </span>
+              ) : link ? (
+                <Button asChild variant="blurple" className={small}>
+                  <a href={link} target="_blank" rel="noreferrer" onClick={() => setOpened(true)}>
+                    Add to server
+                    <ExternalLink aria-hidden className="size-3.5" />
+                    <span className="sr-only"> {server.name} (opens in a new tab)</span>
+                  </a>
+                </Button>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

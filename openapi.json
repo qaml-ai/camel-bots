@@ -2376,13 +2376,18 @@
           "channelName": {
             "nullable": true,
             "type": "string"
+          },
+          "camelInstalled": {
+            "type": "boolean",
+            "description": "Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead"
           }
         },
         "required": [
           "guildId",
           "guildName",
           "channelId",
-          "channelName"
+          "channelName",
+          "camelInstalled"
         ]
       },
       "BotApp": {

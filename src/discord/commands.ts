@@ -355,7 +355,7 @@ export class CommandRegistrar {
     } catch (error) {
       // The shared app is not in that guild (any more): Missing Access, or no such guild. There are no commands of its
       // there to change; a bot under its own app can be bound in a guild the shared app has left, or never joined.
-      // TODO: show "camel isn't in this server" on such bindings, from discord_guilds.installed.
+      // TODO: show "camel isn't in this server" on a camel bot's such bindings: the API has it (a binding's camelInstalled).
       if (!(error instanceof DiscordApiError) || !((error.status === 403 && error.code === 50001) || (error.status === 404 && error.code === 10004))) throw error;
       console.log(JSON.stringify({ type: "guild_sync_skipped", guild, bot: bot ?? null, status: error.status, code: error.code }));
       return { ...result, skipped: error.message };

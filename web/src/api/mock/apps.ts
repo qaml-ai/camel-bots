@@ -1,7 +1,7 @@
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
 import type { Api } from "../contract";
 import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
-import { appPicture, countCall, GUILDS, oauthFields, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";
+import { appPicture, botView, countCall, GUILDS, oauthFields, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";
 
 /**
  * Bring your own Discord app, imitated: a pasted token stands for an application whose id is the token's first part
@@ -248,7 +248,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       failingSwitch = null;
       if (failing === "discord") throw new ApiError(502, "discord", "The bot moved, but its Discord app didn't take its commands. Discord said: Missing Access. Move it there again to retry.");
       if (failing === "manifest") throw new ApiError(422, "manifest_invalid", "The bot moved, but its Discord app didn't take its commands: commands[0] (Roll): the name must be 1-32 lowercase letters, digits, - or _");
-      return clone(bot.bot);
+      return botView(state, bot.bot);
     },
   };
 }

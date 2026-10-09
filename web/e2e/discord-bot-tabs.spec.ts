@@ -526,6 +526,52 @@ test("Switch app: confirm what changes, switch, then add its app to its servers"
   await expect(page.getByRole("heading", { level: 2, name: "pebble" })).toBeVisible();
 });
 
+test("Switch app to Camel's app: a server camel is in but you don't manage asks for nothing; one it isn't in, you add it to", async ({ page, context }) => {
+  // juniper is in Cozy Corner, Study Hall, and Book Club, where Rowan has only Manage Channels (their servers' list
+  // leaves it out); camel is in Cozy Corner and Book Club.
+  const panel = await open(page, "bot_juniper", "book-club", "Settings");
+  await panel.getByRole("button", { name: "Change" }).click();
+  const dialog = picker(page, "juniper");
+  await dialog.getByRole("radio", { name: /^Camel's app/ }).click();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("listitem").filter({ hasText: "It keeps its channels." })).toHaveText("It keeps its channels. camel isn't in Study Hall yet: you'll add it next.");
+  await dialog.getByRole("button", { name: "Switch to Camel's app" }).click();
+
+  await expect(dialog.getByText("Add camel to these servers so it can answer there:")).toBeVisible();
+  const row = (name: string) => dialog.getByRole("listitem").filter({ hasText: name });
+  await expect(row("Book Club")).toContainText("Added");
+  await expect(dialog.getByRole("link", { name: /^Add to server/ })).toHaveCount(1);
+  // Discord's page adds camel to Study Hall (and a channel there): it says so once camel has heard.
+  const popup = context.waitForEvent("page");
+  await row("Study Hall").getByRole("link", { name: /^Add to server/ }).click();
+  await (await popup).getByRole("button", { name: "Authorize" }).click();
+  await expect(row("Study Hall")).toContainText("Added", { timeout: 10_000 });
+});
+
+test("Switch app to your own app: a server you don't manage needs someone who does to add it", async ({ page, context }) => {
+  // mochi is in Dice Goblins and in Book Club, which Rowan doesn't manage; Pebble is in neither.
+  const panel = await open(page, "bot_mochi", "book-club", "Settings");
+  await panel.getByRole("button", { name: "Change" }).click();
+  const dialog = picker(page, "mochi");
+  await dialog.getByRole("radio", { name: /^Pebble/ }).click();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("listitem").filter({ hasText: "It keeps its channels." })).toHaveText(
+    "It keeps its channels. Pebble isn't in Dice Goblins or Book Club yet. Adding it there needs Manage Server.",
+  );
+  await dialog.getByRole("button", { name: "Switch to Pebble" }).click();
+
+  await expect(dialog.getByText("Add Pebble to these servers so it can answer there:")).toBeVisible();
+  const row = (name: string) => dialog.getByRole("listitem").filter({ hasText: name });
+  // Discord's page wouldn't offer Book Club: no link there.
+  await expect(row("Book Club")).toContainText("Needs Manage Server");
+  await expect(row("Book Club").getByRole("link")).toHaveCount(0);
+  const popup = context.waitForEvent("page");
+  await row("Dice Goblins").getByRole("link", { name: /^Add to server/ }).click();
+  await authorize(await popup);
+  await expect(row("Dice Goblins")).toContainText("Added", { timeout: 10_000 });
+  await expect(row("Book Club")).toContainText("Needs Manage Server");
+});
+
 test("Switch app back to Camel's app: it keeps its name, and its old app is free to disconnect", async ({ page }) => {
   const panel = await open(page, "bot_juniper", "apps", "Settings");
   await panel.getByRole("button", { name: "Change" }).click();

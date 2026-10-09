@@ -11,7 +11,7 @@ it("turns every server code into words people can act on", () => {
     [409, "conflict", /clashes/],
     [422, "draft_invalid", /Ask the builder to fix it/],
     [422, "manifest_invalid", /commands have a problem/],
-    [403, "not_a_manager", /Manage Server/],
+    [403, "not_a_manager", /Manage Server in that server\. With Manage Channels, use \/camel add/],
     [409, "app_not_installed", /Install it there first/],
     [503, "builder_unavailable", /short break/],
     [500, "internal", /on our side/],

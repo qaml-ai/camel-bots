@@ -21,6 +21,7 @@ const THREAD = "200000000000000099";
 const ANA = { id: "300000000000000001", username: "ana", global_name: "Ana" };
 const BO: { id: string; username: string; global_name: string | null } = { id: "300000000000000002", username: "bo", global_name: null };
 const CY = { id: "300000000000000003", username: "cy", global_name: "Cy" };
+const ADMINISTRATOR = String(1n << 3n);
 const MANAGE_CHANNELS = String(1n << 4n);
 const MANAGE_GUILD = String(1n << 5n);
 const SEND_MESSAGES = String(1n << 11n);
@@ -107,7 +108,7 @@ test("/camel is created once, edited when it changes, left alone when it matches
   fake.handler = () => undefined;
 });
 
-test("/camel add: the invoker's own bots only, in a server, with Manage Server or Manage Channels", async () => {
+test("/camel add: the invoker's own bots only, in a server, with Manage Server, Manage Channels or Administrator", async () => {
   const { bots, calls, bindings, installRex } = fakeBots();
   const handle = createCamelHandler({ subcommands: [addCommand(bots), removeCommand(bots)], rest });
 
@@ -134,6 +135,8 @@ test("/camel add: the invoker's own bots only, in a server, with Manage Server o
   // Manage Channels is enough; in a thread, the bot goes in its channel.
   assert.equal((await run("mochi1", { permissions: MANAGE_CHANNELS, thread: true })).content, `mochi is in <#${CHANNEL}> now. Type / here to use its commands.`);
   assert.deepEqual(calls, [`add ${ANA.id} mochi1 ${GUILD} ${CHANNEL}`]);
+  // So is Administrator, whichever other bits come with it.
+  assert.match((await run("mochi1", { permissions: ADMINISTRATOR })).content!, /mochi is in/);
   // A name typed without choosing works too; an unknown one says so.
   assert.match((await run("Mochi")).content!, /mochi is in/);
   assert.match((await run("nope")).content!, /no bot called nope/);

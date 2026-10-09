@@ -1,8 +1,10 @@
 /**
  * `/camel add bot:<one of yours>` and `/camel remove bot:<one here>`: a server admin puts one of their camel bots in the
  * channel they are in, or takes one out, without leaving Discord. Anyone with Manage Server or Manage Channels there
- * may; `add` only offers the invoker's own bots (signing in to camel bots with Discord makes their Discord id theirs),
- * while `remove` offers every camel bot in the channel, since it is the admin's channel.
+ * may (or Administrator, which has both); `add` only offers the invoker's own bots (signing in to camel bots with
+ * Discord makes their Discord id theirs), while `remove` offers every camel bot in the channel, since it is the admin's
+ * channel. The web asks for more, Manage Server or Administrator (src/api/api.ts), since it adds to any of a server's
+ * channels and Discord tells it only the server-wide permissions; here Discord sends this channel's.
  */
 
 import type { Snowflake } from "../../types.ts";

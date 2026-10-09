@@ -123,7 +123,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   assert.equal(await back(ana, first.searchParams.get("state")!), `/bots/${bot.id}?added=1&guildId=${GUILD}&channelId=${GENERAL}`);
   let current = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
   assert.equal(current.releasedVersion, 1);
-  assert.deepEqual(current.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: GENERAL, channelName: "general" }]);
+  assert.deepEqual(current.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: GENERAL, channelName: "general", camelInstalled: true }]);
   await until(() => discord.find("DELETE", "/webhooks/700000000000000001/hook-token").length === 1);
   assert.equal(discord.find("DELETE", "/webhooks/700000000000000001/hook-token")[0]!.headers.authorization, undefined);
   assert.equal((await pool().query("select installed from discord_guilds where guild = $1", [GUILD])).rows[0].installed, true);

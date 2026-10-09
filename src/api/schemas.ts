@@ -21,7 +21,10 @@ export const Guild = z.object({
 
 export const Channel = z.object({ id: snowflake, name: z.string(), category: z.string().nullable().describe("Its category's name") }).meta({ id: "Channel" });
 
-export const Binding = z.object({ guildId: snowflake, guildName: z.string().nullable(), channelId: snowflake, channelName: z.string().nullable() }).meta({ id: "Binding" });
+export const Binding = z.object({
+  guildId: snowflake, guildName: z.string().nullable(), channelId: snowflake, channelName: z.string().nullable(),
+  camelInstalled: z.boolean().describe("Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead"),
+}).meta({ id: "Binding" });
 
 export const BotStatus = z.enum(["draft", "live", "paused", "error"]);
 
