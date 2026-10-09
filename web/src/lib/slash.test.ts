@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CommandSpec } from "@/api/types";
-import { applySuggestion, parseSlash, suggest, withoutBotName } from "./slash";
+import { applySuggestion, enterPicks, parseSlash, suggest, withoutBotName } from "./slash";
 
 const commands: CommandSpec[] = [
   { name: "roll", description: "Roll dice", options: [{ name: "sides", description: "Sides", type: "integer" }, { name: "count", description: "Dice", type: "integer" }] },
@@ -48,4 +48,52 @@ describe("suggest", () => {
 it("takes Discord's /bot command form too", () => {
   expect(withoutBotName("/mochi roll sides:6", "mochi")).toBe("/roll sides:6");
   expect(withoutBotName("/roll", "mochi")).toBe("/roll");
+});
+
+describe("Discord's /bot command form, on Camel's app", () => {
+  const bot = "claude-smoke";
+  const offered = (input: string) => suggest(withoutBotName(input, bot), commands);
+
+  it("sends a command typed in full at once, in either form", () => {
+    expect(enterPicks("/claude-smoke ping", offered("/claude-smoke ping"), 0, bot)).toBe(false);
+    expect(enterPicks("/ping", offered("/ping"), 0, bot)).toBe(false);
+    expect(parseSlash(withoutBotName("/claude-smoke ping", bot), commands)).toMatchObject({ name: "ping", problems: [] });
+  });
+
+  it("completes a command's name, or one with a required option, keeping the form typed", () => {
+    expect(enterPicks("/claude-smoke pi", offered("/claude-smoke pi"), 0, bot)).toBe(true);
+    const [ping] = offered("/claude-smoke pi");
+    expect(applySuggestion("/claude-smoke pi", ping, bot)).toBe("/claude-smoke ping ");
+    expect(applySuggestion("/Claude-Smoke pi", ping, bot)).toBe("/Claude-Smoke ping ");
+    expect(applySuggestion("/pi", ping, bot)).toBe("/ping ");
+    // /poll needs a question: Enter picks it, then its option.
+    expect(enterPicks("/claude-smoke poll", offered("/claude-smoke poll"), 0, bot)).toBe(true);
+    const [question] = offered("/claude-smoke poll ");
+    expect(applySuggestion("/claude-smoke poll ", question, bot)).toBe("/claude-smoke poll question:");
+  });
+});
+
+it("offers the command typed in full first, so Enter takes it, not a longer one", () => {
+  const both: CommandSpec[] = [{ name: "rollall", description: "Roll for everyone" }, { name: "roll", description: "Roll dice" }];
+  const offered = suggest(withoutBotName("/dice roll", "dice"), both);
+  expect(offered.map((s) => (s.kind === "command" ? s.command.name : ""))).toEqual(["roll", "rollall"]);
+  expect(enterPicks("/dice roll", offered, 0, "dice")).toBe(false);
+  expect(applySuggestion("/dice rol", suggest("/rol", both)[0], "dice")).toBe("/dice rollall ");
+  expect(applySuggestion("/dice roll", offered[0], "dice")).toBe("/dice roll ");
+});
+
+it("takes an option named with nothing after it as not given", () => {
+  // /poll picked, then its option picked, then Enter: the question is missing, not "question:".
+  expect(parseSlash("/poll question:", commands)).toMatchObject({ options: {}, problems: ["question is required"] });
+  expect(parseSlash(withoutBotName("/claude-smoke poll question:", "claude-smoke"), commands)?.problems).toEqual(["question is required"]);
+  expect(parseSlash("/roll sides: count:2", commands)).toMatchObject({ options: { count: 2 }, problems: [] });
+  // A value, quoted or not, still counts.
+  expect(parseSlash('/poll question:"pizza?"', commands)?.options).toEqual({ question: "pizza?" });
+  // The option named, then its words: they're its value.
+  expect(parseSlash("/poll question: what for lunch", commands)).toMatchObject({ options: { question: "what for lunch" }, problems: [] });
+});
+
+it("keeps any other word with a colon as part of the words", () => {
+  expect(parseSlash("/poll Lunch options: pizza or tacos", commands)).toMatchObject({ options: { question: "Lunch options: pizza or tacos" }, problems: [] });
+  expect(parseSlash("/poll Note: what for lunch?", commands)).toMatchObject({ options: { question: "Note: what for lunch?" }, problems: [] });
 });

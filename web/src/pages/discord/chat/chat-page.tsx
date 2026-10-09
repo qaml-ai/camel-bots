@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Bot, BuilderChat, Me } from "@/api";
 import { errorText, useBots } from "@/api/queries";
@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cardPrompt } from "@/lib/cards";
 import { waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
-import { kickoff, sessionStore } from "@/lib/kickoff";
+import { KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, sessionStore } from "@/lib/kickoff";
 import { cn } from "@/lib/utils";
 import { ChatLog } from "./chat-log";
 import { buildInChat, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
@@ -90,9 +90,23 @@ export function ChatPage({ me }: { me: Me }) {
   }, [ui.request, bots.data, snapshot.loaded, newest]);
 
   // A bot just made: camel-builder starts on what was asked, "@mochi <what it should do>", once (lib/kickoff.ts). Each
-  // bot is tried once per chat, as soon as the chat is up and the bot is in the list.
+  // bot is tried once per chat, as soon as the chat is up and the bot is in the list. One still on its way from before a
+  // reload is looked at again as the chat's history changes (it may have arrived), and once its minute is up.
   const ready = !!chat && snapshot.loaded && snapshot.connected && snapshot.status !== "connecting" && snapshot.status !== "error";
   const tried = useRef<{ chat: BuilderChat | null; ids: Set<string> }>({ chat: null, ids: new Set() });
+  const [recheck, setRecheck] = useState(0);
+  const timers = useRef(new Map<string, number>());
+  // Gone (the page left): what's still running sets no timer.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    const waiting = timers.current;
+    return () => {
+      mounted.current = false;
+      for (const timer of waiting.values()) window.clearTimeout(timer);
+      waiting.clear();
+    };
+  }, []);
   useEffect(() => {
     if (!ready || !chat) return;
     if (tried.current.chat !== chat) tried.current = { chat, ids: new Set() };
@@ -101,12 +115,22 @@ export function ChatPage({ me }: { me: Me }) {
     void (async () => {
       for (const bot of fresh) {
         const named = { getSnapshot: chat.getSnapshot, send: (text: string) => chat.send(`@${bot.name} ${text}`, { data: { viewing: bot.id } }) };
+        const result = await kickoff(named, bot, sessionStore());
         // Too long to send (it would fail every time): dropped, and said.
-        if ((await kickoff(named, bot, sessionStore())) === "too-long")
-          toast.error(`What you asked ${bot.name} to do was too long to send. Tell camel-builder again in fewer words.`);
+        if (result === "too-long") toast.error(`What you asked ${bot.name} to do was too long to send. Tell camel-builder again in fewer words.`);
+        window.clearTimeout(timers.current.get(bot.id));
+        timers.current.delete(bot.id);
+        if (result !== "waiting") continue;
+        // Waiting: tried again as the history or camel-builder's state changes, and once its minute is up (never more
+        // than a minute away, whatever the clock says). Past the minute, it waits for camel-builder's turn to end.
+        tried.current.ids.delete(bot.id);
+        const until = kickoffWaitsUntil(bot.id, sessionStore());
+        const delay = until === null ? null : until - Date.now();
+        if (!mounted.current || delay === null || delay <= 0) continue;
+        timers.current.set(bot.id, window.setTimeout(() => setRecheck((count) => count + 1), Math.min(delay, KICKOFF_WAIT_MS) + 50));
       }
     })();
-  }, [ready, chat, list]);
+  }, [ready, chat, list, recheck, messages.length, snapshot.status]);
 
   // The bot the panel shows: pinned, else being @mentioned in the box, else the one the chat is about (since the bot
   // last opened for building, if there was one), else the first.

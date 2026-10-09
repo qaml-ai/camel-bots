@@ -50,7 +50,9 @@ export function parseSlash(input: string, commands: CommandSpec[]): Parsed | nul
   const problems: string[] = [];
   if (!command) return { command, name, options, problems: name ? [`There's no /${name} yet`] : [] };
   const specs = command.options ?? [];
-  const rest = match[2];
+  // One of its options named with nothing after it (`question:`, as picking it leaves it) isn't given: it's no value
+  // either. Any other word with a colon ("Lunch options: pizza") is just words.
+  const rest = match[2].replace(/(^|\s)(\w+):(?=\s|$)/g, (all, lead: string, word: string) => (specs.some((option) => option.name === word.toLowerCase()) ? lead : all));
   let consumed = "";
   for (const found of rest.matchAll(OPTION)) {
     consumed += found[0];
@@ -84,7 +86,10 @@ export function suggest(input: string, commands: CommandSpec[]): Suggestion[] {
   const space = input.indexOf(" ");
   if (space === -1) {
     const prefix = input.slice(1).toLowerCase();
-    return commands.filter((command) => command.name.startsWith(prefix)).map((command) => ({ kind: "command", command }));
+    // The command typed in full first (`/roll` before `/rollall`), so Enter takes it rather than a longer one.
+    const matches = commands.filter((command) => command.name.startsWith(prefix));
+    const exact = matches.filter((command) => command.name === prefix);
+    return [...exact, ...matches.filter((command) => command.name !== prefix)].map((command) => ({ kind: "command", command }));
   }
   const command = commands.find((candidate) => candidate.name === input.slice(1, space).toLowerCase());
   if (!command) return [];
@@ -97,8 +102,26 @@ export function suggest(input: string, commands: CommandSpec[]): Suggestion[] {
     .map((option) => ({ kind: "option", command, option }));
 }
 
-/** The input after picking a suggestion. */
-export function applySuggestion(input: string, suggestion: Suggestion): string {
-  if (suggestion.kind === "command") return `/${suggestion.command.name} `;
+/**
+ * The input after picking a suggestion. Typed in Discord's form for a bot on Camel's app (`/mochi ro`, with `botName`),
+ * it stays in that form (`/mochi roll `).
+ */
+export function applySuggestion(input: string, suggestion: Suggestion, botName?: string): string {
+  const bare = withoutBotName(input, botName);
+  // What came before the command: "/mochi " as it was typed, or just "/".
+  const lead = input.slice(0, input.length - bare.length + 1);
+  if (suggestion.kind === "command") return `${lead}${suggestion.command.name} `;
   return input.replace(/(\w*)$/, `${suggestion.option.name}:`);
+}
+
+/**
+ * Whether Enter picks the highlighted suggestion rather than sending: it completes a command's name or a required
+ * option. A command typed in full, in either form (`/ping`, `/mochi ping`), with nothing required left, sends.
+ */
+export function enterPicks(input: string, suggestions: Suggestion[], current: number, botName?: string): boolean {
+  if (!suggestions.length) return false;
+  const highlighted = suggestions[current];
+  const typed = withoutBotName(input, botName).trim().slice(1).toLowerCase();
+  const complete = highlighted?.kind === "command" && typed === highlighted.command.name && !highlighted.command.options?.some((option) => option.required);
+  return !complete && suggestions.some((suggestion) => suggestion.kind === "command" || suggestion.option.required);
 }
