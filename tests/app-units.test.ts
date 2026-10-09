@@ -447,13 +447,10 @@ test("ai: images through camelRun (ctx.images.generate), billed to the bot's day
     assert.equal(await spent("b"), 0.01037);
 
     replies.push({ status: 400, body: { type: "error", error: "OpenAI's safety system refused this request (violence)", code: "IMAGE_REFUSED", stage: "input", categories: ["violence"] } });
-    await assert.rejects(ai.image("b", { prompt: "x" }), /refused by the safety system \(violence\): the prompt or images given broke its rules/);
-    replies.push({ status: 400, body: { error: "refused", code: "IMAGE_REFUSED", stage: "output", categories: [] } });
-    await assert.rejects(ai.image("b", { prompt: "x" }), /refused by the safety system: the image made broke its rules/);
+    await assert.rejects(ai.image("b", { prompt: "x" }), /^HostError: The image was refused: OpenAI's safety system refused this request \(violence\)$/);
     replies.push({ status: 402, body: { error: "This tenant has reached its monthly spend limit", code: "SPEND_LIMIT" } });
     await assert.rejects(ai.image("b", { prompt: "x" }), /AI service's spending limit/);
-    replies.push({ status: 429, body: { error: "slow down", code: "RATE_LIMITED" } });
-    await assert.rejects(ai.image("b", { prompt: "x" }), /busy; try again in a moment/);
+    // (A 429 the SDK retries, as camelRun's Retry-After says: the request was not taken.)
     replies.push({ status: 415, body: { error: "images[0] is image/gif; images are PNG, JPEG or WebP", code: "UNSUPPORTED_IMAGE" } });
     await assert.rejects(ai.image("b", { prompt: "x" }), /The image could not be made: images\[0\] is image\/gif/);
     replies.push({ status: 400, body: { error: "No OpenAI key", code: "IMAGE_UNAVAILABLE" } });

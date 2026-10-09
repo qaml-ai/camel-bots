@@ -156,8 +156,8 @@ export class CamelRunAi implements Ai {
   }
 
   /**
-   * `ctx.images.generate`: camelRun's `POST /v1/images` (one image, as base64), its cost added to the bot's day. A
-   * request whose most it can cost is more than the budget left is refused first.
+   * `ctx.images.generate`: camelRun's `images.generate` (or `images.edit`, with images given), one image as base64, its
+   * cost added to the bot's day. A request whose most it can cost is more than the budget left is refused first.
    */
   async image(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage> {
     const wallet = this.wallet(payer);
@@ -166,42 +166,32 @@ export class CamelRunAi implements Ai {
     if (left <= 0) throw new HostError(wallet.used);
     const estimate = imageEstimate(request);
     if (estimate > left) throw new HostError(`This image costs up to $${estimate.toFixed(4)}, more than the $${left.toFixed(4)} left of ${wallet.name}`);
-    const body = {
-      prompt: request.prompt, context: { bot },
+    const options = {
+      context: { bot }, signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
       ...(request.size ? { size: request.size } : {}), ...(request.quality ? { quality: request.quality } : {}),
-      ...(request.images?.length ? { images: request.images.map(image => "url" in image ? { url: image.url } : { data: Buffer.from(image.data).toString("base64") }) } : {}),
     };
-    let response: Response;
-    let answer: any;
+    let result;
     try {
-      response = await (this.options.fetch ?? fetch)(new URL("/v1/images", this.options.url), {
-        method: "POST", headers: { authorization: `Bearer ${this.options.apiKey}`, "content-type": "application/json" },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
-      });
-      answer = await response.json().catch(() => null);
+      result = request.images?.length
+        ? await this.agents.images.edit(request.prompt, request.images.map(image => "url" in image ? { url: image.url } : image.data), options)
+        : await this.agents.images.generate(request.prompt, options);
     } catch (error) {
-      console.error(JSON.stringify({ type: "image_failed", bot, error: (error as Error).message }));
-      throw new HostError("Making the image failed; try again");
-    }
-    if (!response.ok) {
-      const code = typeof answer?.code === "string" ? answer.code : undefined;
-      const message = typeof answer?.error === "string" ? answer.error : "";
-      console.error(JSON.stringify({ type: "image_failed", bot, status: response.status, code, error: message }));
-      if (code === "IMAGE_REFUSED") {
-        const categories = Array.isArray(answer.categories) && answer.categories.length ? ` (${answer.categories.join(", ")})` : "";
-        throw new HostError(`The image was refused by the safety system${categories}: ${answer.stage === "output" ? "the image made" : "the prompt or images given"} broke its rules`);
-      }
-      if (response.status === 402) throw new HostError(SERVICE_LIMIT);
-      if (response.status === 429) throw new HostError("The AI service is busy; try again in a moment");
+      const { status, code } = error as { status?: number; code?: string };
+      const message = (error as Error).message;
+      console.error(JSON.stringify({ type: "image_failed", bot, status, code, error: message }));
+      // camelRun's words for a refusal name the categories, never the prompt.
+      if (code === "IMAGE_REFUSED") throw new HostError(`The image was refused: ${message}`);
+      if (status === 402) throw new HostError(SERVICE_LIMIT);
+      if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
       if (code === "IMAGE_UNAVAILABLE") throw new HostError("Making images is not available right now");
       // camelRun's own words for a request it won't take: an image to edit too large, of a type it can't read, a URL it can't fetch.
-      if (response.status === 400 || response.status === 413 || response.status === 415) throw new HostError(`The image could not be made: ${message || code || response.status}`);
+      if (status === 400 || status === 413 || status === 415) throw new HostError(`The image could not be made: ${message}`);
       throw new HostError("Making the image failed; try again");
     }
-    await wallet.record(Number(answer?.costUsd ?? 0));
-    const image = answer?.images?.[0];
+    await wallet.record(Number(result.costUsd ?? 0));
+    const image = result.images[0];
     if (typeof image?.data !== "string") throw new HostError("Making the image failed; try again");
-    return { data: new Uint8Array(Buffer.from(image.data, "base64")), contentType: image.contentType ?? "image/png", width: image.width, height: image.height };
+    return { data: new Uint8Array(Buffer.from(image.data, "base64")), contentType: image.contentType ?? "image/png", width: image.width ?? 0, height: image.height ?? 0 };
   }
 
   private async spent(bot: string): Promise<number> {

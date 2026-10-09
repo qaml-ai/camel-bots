@@ -112,8 +112,8 @@ function preamble(botName: string, images: boolean) {
   ].join("\n");
 }
 
-/** camelRun's builtins for a bot agent's: `images` is generate_image (the 0.18 SDK's Builtin type predates it). */
-const BUILTINS = { web: ["web_search", "web_fetch"], images: ["generate_image" as Builtin] } as const;
+/** camelRun's builtins for a bot agent's. */
+const BUILTINS = { web: ["web_search", "web_fetch"], images: ["generate_image"] } satisfies Record<string, Builtin[]>;
 
 /** The manifest agent `name` names (its only one, when null), and its configuration. */
 function pickAgent(manifest: BotManifest, name: string | null): { name: string; config: BotAgentConfig; manifest: BotManifest } {

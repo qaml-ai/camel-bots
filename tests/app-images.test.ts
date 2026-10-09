@@ -100,6 +100,6 @@ test("the draw bot: /draw posts an image its embed shows, Redo redraws it, a men
     assert.ok(refused.ran && refused.outcome.ok, JSON.stringify(refused));
   } finally { console.error = errors; }
   assert.equal(rest.find("POST", `/channels/${CHANNEL}/messages`).at(-1)!.body.content,
-    "I couldn't draw that: The image was refused by the safety system (violence): the prompt or images given broke its rules");
+    "I couldn't draw that: The image was refused: OpenAI's safety system refused this request (violence)");
   assert.ok(Math.abs(await spent() - 0.0133 * 3) < 1e-9);
 });

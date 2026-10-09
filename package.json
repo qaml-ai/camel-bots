@@ -22,7 +22,7 @@
     "@aws-sdk/client-kms": "^3.1147.0",
     "@aws-sdk/client-s3": "^3.1147.0",
     "@aws-sdk/client-sesv2": "^3.1148.0",
-    "@camelai/run": "^0.18.0",
+    "@camelai/run": "^0.19.0",
     "esbuild": "^0.28.2",
     "pg": "^8.23.1",
     "typescript": "^5.8.0",
