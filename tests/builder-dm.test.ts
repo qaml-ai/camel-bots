@@ -518,7 +518,18 @@ test("a turn whose node died goes on from its row on another node", async () => 
   const agent = agentOf("di")!;
   await camelRun.say(agent.id, prompt.requestId, "Starting on the quiz.");
   await eventually(async () => ((await turnOf(prompt.requestId))?.stream?.messages ?? []).length === 1, 8000);
-  await node.crash();
+  // The crash comes with a tick of dm-a's under way: its lease renewal waits on this row's lock until after the crash.
+  // A crashed node's last renewal must not land after the lease ran out (it held the turn for another minute).
+  const lock = await db.connect();
+  try {
+    await lock.query("begin");
+    await lock.query("select 1 from builder_dm_turns where id = $1 for update", [prompt.requestId]);
+    await eventually(async () => (await db.query(`select 1 from pg_stat_activity
+      where datname = current_database() and wait_event_type = 'Lock' and query like '%update builder_dm_turns set lease_until = now() +%'`)).rowCount === 1, 8000);
+    const crashed = node.crash();
+    await lock.query("commit");
+    await crashed;
+  } finally { lock.release(); }
   await db.query("update builder_dm_turns set lease_until = now() where id = $1", [prompt.requestId]);
   await eventually(async () => (await turnOf(prompt.requestId)).lease_node === "dm-b", 8000);
   await camelRun.say(agent.id, prompt.requestId, "The quiz bot is ready.");

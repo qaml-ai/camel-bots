@@ -123,6 +123,8 @@ export class BuilderDm {
   private readonly options: BuilderDmOptions;
   private readonly following = new Map<string, { controller: AbortController; done: Promise<void> }>();
   private timer?: ReturnType<typeof setTimeout>;
+  /** The tick under way, if any: stop and crash wait for it, so none of its lease writes lands after theirs. */
+  private ticking: Promise<void> = Promise.resolve();
   private stopped = true;
 
   constructor(options: BuilderDmOptions) { this.options = options; }
@@ -450,7 +452,7 @@ export class BuilderDm {
 
   private schedule() {
     if (this.stopped) return;
-    this.timer = setTimeout(() => void this.tick().finally(() => this.schedule()), this.options.tickMs ?? 5_000);
+    this.timer = setTimeout(() => { this.ticking = this.tick().finally(() => this.schedule()); }, this.options.tickMs ?? 5_000);
     this.timer.unref();
   }
 
@@ -469,6 +471,8 @@ export class BuilderDm {
       await db.query(`
         update builder_dm_turns set state = 'ended', lease_node = null, lease_until = null, updated_at = now()
         where state = 'waiting' and created_at < now() - $1 * interval '1 millisecond'`, [BUILDER_DM_LIMITS.waitMs]);
+      // Stopped meanwhile: take over nothing it wouldn't follow.
+      if (this.stopped) return;
       const { rows } = await db.query(`
         update builder_dm_turns set lease_node = $1, lease_until = now() + $2 * interval '1 millisecond'
         where id in (
@@ -728,15 +732,17 @@ export class BuilderDm {
     this.stopped = true;
     clearTimeout(this.timer);
     for (const { controller } of this.following.values()) controller.abort();
-    await Promise.allSettled([...this.following.values()].map(entry => entry.done));
+    await Promise.allSettled([this.ticking, ...[...this.following.values()].map(entry => entry.done)]);
     await this.options.db.query("update builder_dm_turns set lease_until = now() where lease_node = $1 and state <> 'ended'", [this.options.node])
       .catch(error => console.error(JSON.stringify({ type: "builder_dm_release_failed", error: (error as Error).message })));
   }
 
   /** As if the process died: stop everything at once, releasing nothing (tests of takeover). */
-  crash() {
+  /** Stop following, as a dead node would, without releasing leases; resolves once the tick under way is done. */
+  crash(): Promise<void> {
     this.stopped = true;
     clearTimeout(this.timer);
     for (const { controller } of this.following.values()) controller.abort();
+    return this.ticking.catch(() => {});
   }
 }

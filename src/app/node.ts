@@ -465,7 +465,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     async crash() {
       stopTaking();
       turns!.crash();
-      builderDm?.crash();
+      await builderDm?.crash();
       gateway?.stop();
       ownership.stop();
       reports?.close();
