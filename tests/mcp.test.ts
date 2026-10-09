@@ -1,0 +1,248 @@
+// The MCP endpoint (/mcp, src/api/mcp.ts) and its OAuth server (src/api/oauth.ts) on a real node: Postgres, Discord
+// faked at its REST boundary, camelRun faked at its HTTP API (tests/camelrun.ts), whose camel-builder turns the tests
+// play. The path an app directory's client takes: discovery from the 401, dynamic registration, sign-in (an operator's
+// email and password account, or Discord), consent, PKCE, the tools, refresh and revocation.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import { userAgentKey } from "../src/api/builder.ts";
+import { hashPassword } from "../src/api/passwords.ts";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { AI_PLATFORMS, MODEL_ID } from "../plugins/chatgpt/build.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const APP = "500000000000000001";
+const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
+const publicUrl = "https://bots.example";
+const ANA = { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null };
+const REVIEWER = { email: "review@example.com", password: "correct-horse-battery-staple-42", user: "pw_0123456789abcdef" };
+
+test("MCP over OAuth: discovery, registration, password and Discord sign-in, consent, the tools, the widget, refresh, revocation", { skip, timeout: 120_000 }, async () => {
+  const discord = await new FakeRest().start();
+  const camelRun = await fakeCamelRun();
+  const v8 = new V8Exec({ prespawn: 0 });
+  let node: BotsNode | undefined;
+  after(async () => {
+    await node?.crash().catch(() => {});
+    v8.close();
+    await Promise.all([discord.stop(), camelRun.close()]);
+  });
+  discord.handler = req => {
+    if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: "token-ana", refresh_token: "refresh-ana", expires_in: 3600 } };
+    if (req.path === "/users/@me" && req.headers.authorization === "Bearer token-ana") return { body: ANA };
+    if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+    return undefined;
+  };
+  const { pool } = await testDatabase();
+  const db = pool();
+  node = await createNode({
+    node: "mcp-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
+    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+    web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test", mcpTurnWaitMs: 2500 },
+  });
+  const base = node.url;
+  // The operator's account (scripts/reviewer-account.ts set): a user without Discord, and its password's hash.
+  await db.query("insert into users (id, name) values ($1, 'camelBots reviewer')", [REVIEWER.user]);
+  await db.query("insert into user_passwords (user_id, email, hash) values ($1, $2, $3)", [REVIEWER.user, REVIEWER.email, await hashPassword(REVIEWER.password)]);
+
+  // Discovery, as a client with nothing but the URL finds it.
+  const challenge = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  assert.equal(challenge.status, 401);
+  const resourceUrl = /resource_metadata="([^"]+)"/.exec(challenge.headers.get("www-authenticate") ?? "")![1];
+  assert.equal(resourceUrl, `${publicUrl}/.well-known/oauth-protected-resource/mcp`);
+  const resource = await (await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).json();
+  assert.deepEqual([resource.resource, resource.authorization_servers], [`${publicUrl}/mcp`, [publicUrl]]);
+  const server = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json();
+  assert.equal(server.issuer, publicUrl);
+  assert.deepEqual(server.code_challenge_methods_supported, ["S256"]);
+  assert.equal(server.authorization_response_iss_parameter_supported, true);
+  // Nothing at the directory's challenge until its token is set.
+  assert.equal((await fetch(`${base}/.well-known/openai-apps-challenge`)).status, 404);
+
+  // Registration, as ChatGPT registers: a confidential client posting its secret.
+  const registered = await fetch(`${base}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+    client_name: "Test client", redirect_uris: [REDIRECT], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "client_secret_post",
+  }) });
+  assert.equal(registered.status, 201);
+  const client = await registered.json();
+  assert.ok(client.client_secret);
+  assert.equal((await fetch(`${base}/oauth/register`, { method: "POST", body: JSON.stringify({ redirect_uris: ["javascript:alert(1)"] }) })).status, 400);
+
+  const authorize = (verifier: string, state: string) => new URLSearchParams({
+    response_type: "code", client_id: client.client_id, redirect_uri: REDIRECT, scope: "bots", state,
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", resource: `${publicUrl}/mcp`,
+  });
+  const form = (body: Record<string, string>) => new URLSearchParams(body);
+  const exchange = async (body: Record<string, string>) => {
+    const response = await fetch(`${base}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form({ client_id: client.client_id, client_secret: client.client_secret, resource: `${publicUrl}/mcp`, ...body }) });
+    return { status: response.status, body: await response.json() };
+  };
+
+  /** Sign in on the consent page with `cookie` (or the reviewer's password), allow, and exchange the code. */
+  const connect = async (cookie?: string) => {
+    const verifier = randomBytes(32).toString("base64url"), state = randomBytes(8).toString("hex");
+    const query = authorize(verifier, state);
+    if (!cookie) {
+      const page = await fetch(`${base}/oauth/authorize?${query}`);
+      const html = await page.text();
+      assert.equal(page.status, 200);
+      assert.match(html, /Sign in with Discord/);
+      assert.match(html, /action="\/auth\/password"[\s\S]*name="email"[\s\S]*name="password"/);
+      assert.equal(page.headers.get("referrer-policy"), "same-origin");
+      assert.equal(page.headers.get("x-frame-options"), "DENY");
+      const next = `/oauth/authorize?${query}`;
+      // Another site's form is refused; a wrong password says so and keeps the email.
+      assert.equal((await fetch(`${base}/auth/password`, { method: "POST", redirect: "manual", headers: { origin: "https://evil.example", "content-type": "application/x-www-form-urlencoded" }, body: form({ next, email: REVIEWER.email, password: REVIEWER.password }) })).status, 403);
+      const wrong = await fetch(`${base}/auth/password`, { method: "POST", redirect: "manual", headers: { origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: form({ next, email: REVIEWER.email, password: "not-the-password-at-all" }) });
+      assert.equal(wrong.status, 401);
+      assert.match(await wrong.text(), /don&#39;t match an account[\s\S]*review@example\.com/);
+      const login = await fetch(`${base}/auth/password`, { method: "POST", redirect: "manual", headers: { origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: form({ next, email: REVIEWER.email.toUpperCase(), password: REVIEWER.password }) });
+      assert.equal(login.status, 303);
+      assert.equal(login.headers.get("location"), next);
+      cookie = login.headers.get("set-cookie")!.split(";")[0];
+    }
+    const consent = await fetch(`${base}/oauth/authorize?${query}`, { headers: { cookie } });
+    assert.match(await consent.text(), /Connect an application\?[\s\S]*Allow/);
+    const allowed = await fetch(`${base}/oauth/authorize`, { method: "POST", redirect: "manual", headers: { cookie, origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: form({ ...Object.fromEntries(query), decision: "allow" }) });
+    const back = new URL(allowed.headers.get("location")!);
+    assert.deepEqual([`${back.origin}${back.pathname}`, back.searchParams.get("state"), back.searchParams.get("iss")], [REDIRECT, state, publicUrl]);
+    // The code is single-use and bound to its verifier.
+    assert.equal((await exchange({ grant_type: "authorization_code", code: back.searchParams.get("code")!, redirect_uri: REDIRECT, code_verifier: randomBytes(32).toString("base64url") })).status, 400);
+    const verifier2 = randomBytes(32).toString("base64url");
+    const again = await fetch(`${base}/oauth/authorize`, { method: "POST", redirect: "manual", headers: { cookie, origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: form({ ...Object.fromEntries(authorize(verifier2, state)), decision: "allow" }) });
+    const tokens = await exchange({ grant_type: "authorization_code", code: new URL(again.headers.get("location")!).searchParams.get("code")!, redirect_uri: REDIRECT, code_verifier: verifier2 });
+    assert.equal(tokens.status, 200, JSON.stringify(tokens.body));
+    return { tokens: tokens.body, cookie };
+  };
+
+  const reviewer = await connect();
+  let tokens = reviewer.tokens;
+  // A password session has no Discord: what reads Discord servers says so.
+  const guilds = await fetch(`${base}/api/guilds`, { headers: { cookie: reviewer.cookie } });
+  assert.deepEqual([guilds.status, (await guilds.json()).error.code], [403, "discord_required"]);
+
+  let nextId = 1;
+  const rpc = async (method: string, params: Record<string, unknown> = {}, token = tokens.access_token) => {
+    const response = await fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }) });
+    return { status: response.status, body: response.status === 200 ? await response.json() : null };
+  };
+  const call = async (name: string, args: Record<string, unknown> = {}, token?: string) => {
+    const { body } = await rpc("tools/call", { name, arguments: args }, token);
+    return body.result as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: any };
+  };
+
+  const init = (await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } })).body.result;
+  assert.equal(init.protocolVersion, "2025-06-18");
+  assert.match(init.instructions, /camel-builder/);
+  assert.equal((await fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${tokens.access_token}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) })).status, 202);
+  const listed = (await rpc("tools/list")).body.result.tools as any[];
+  assert.deepEqual(listed.map(tool => tool.name).sort(), ["create_bot", "get_bot", "get_builder_reply", "get_install_link", "list_bots", "message_builder", "publish_bot"]);
+  for (const tool of listed) for (const hint of ["readOnlyHint", "destructiveHint", "openWorldHint"]) assert.equal(typeof tool.annotations[hint], "boolean", `${tool.name} ${hint}`);
+  // The directory's scan reads the tools and the instructions: no AI platform's name or model id in them.
+  const scanned = JSON.stringify([init.instructions, init.serverInfo, listed.map(({ _meta, ...tool }) => tool)]);
+  assert.equal(AI_PLATFORMS.exec(scanned)?.[0], undefined);
+  assert.equal(MODEL_ID.exec(scanned)?.[0], undefined);
+  const hints = Object.fromEntries(listed.map(tool => [tool.name, [tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint]]));
+  assert.deepEqual(hints.publish_bot, [false, true, true]);
+  assert.deepEqual(hints.list_bots, [true, false, false]);
+  assert.deepEqual(hints.create_bot, [false, false, true]);
+  const widgetUri = listed.find(tool => tool.name === "get_bot")._meta["openai/outputTemplate"];
+  assert.equal(listed.find(tool => tool.name === "get_bot")._meta.ui.resourceUri, widgetUri);
+  const widget = (await rpc("resources/read", { uri: widgetUri })).body.result.contents[0];
+  assert.equal(widget.mimeType, "text/html;profile=mcp-app");
+  assert.match(widget.text, /Add to Discord/);
+  assert.deepEqual(widget._meta["openai/widgetCSP"], { connect_domains: [], resource_domains: [] });
+
+  assert.deepEqual((await call("list_bots")).structuredContent, { bots: [] });
+
+  // create_bot: the bot, then camel-builder's turn, as the reviewer, which camelRun (the fake) answers.
+  const agentKey = userAgentKey(publicUrl, REVIEWER.user);
+  const playTurn = async (text: RegExp, finish: (agent: string, request: string) => void) => {
+    for (let at = Date.now(); Date.now() - at < 5000; await new Promise(resolve => setTimeout(resolve, 20))) {
+      const prompt = camelRun.agent(agentKey)?.prompts.find(entry => text.test(entry.text));
+      if (prompt) return finish(camelRun.agent(agentKey)!.id, prompt.requestId);
+    }
+    throw new Error(`no prompt ${text}`);
+  };
+  const creating = call("create_bot", { description: "Roll dice for our tabletop game: /roll 2d6", name: "Dice Roller", emoji: "🎲" });
+  await playTurn(/dice-roller is a new bot/, (agent, request) => camelRun.end(agent, request, { reply: "Built @dice-roller: try /dice-roller roll 2d6." }));
+  const created = await creating;
+  assert.ok(!created.isError, created.content[0].text);
+  const bot = created.structuredContent.bot;
+  assert.deepEqual([bot.name, bot.emoji, bot.status, created.structuredContent.builder.status, created.structuredContent.builder.reply], ["dice-roller", "🎲", "draft", "done", "Built @dice-roller: try /dice-roller roll 2d6."]);
+  const firstPrompt = camelRun.agent(agentKey)!.prompts[0];
+  assert.deepEqual([firstPrompt.from?.id, firstPrompt.metadata], [REVIEWER.user, { via: "app" }]);
+
+  // A turn longer than the tool waits: working, then get_builder_reply.
+  const working = await call("message_builder", { bot: "dice-roller", message: "Add a /flip command too" });
+  assert.equal(working.structuredContent.builder.status, "working");
+  const requestId = working.structuredContent.builder.requestId;
+  assert.match(camelRun.agent(agentKey)!.prompts.at(-1)!.text, /^@dice-roller Add a \/flip command too$/);
+  camelRun.end(camelRun.agent(agentKey)!.id, requestId, { reply: "Added /dice-roller flip." });
+  assert.deepEqual((await call("get_builder_reply", { requestId })).structuredContent.builder, { requestId, status: "done", reply: "Added /dice-roller flip." });
+
+  // camel-builder asks a question: the next message answers it, and the run that resumes the turn is followed.
+  const asking = call("message_builder", { message: "Make the dice prettier" });
+  await playTurn(/^Make the dice prettier$/, (agent, request) => {
+    camelRun.suspend(agent, request, [{ kind: "question", message: "Which style?", detail: { questions: [{ question: "Which style?", options: [{ label: "Emoji" }, { label: "Embed" }], multiSelect: false, allowOther: true }] } }]);
+  });
+  const asked = (await asking).structuredContent.builder;
+  assert.equal(asked.status, "needs_you");
+  assert.deepEqual(asked.asks[0].questions, [{ question: "Which style?", options: ["Emoji", "Embed"], ownWords: true }]);
+  const answering = call("message_builder", { message: "embed" });
+  const resume = camelRun.resumeOf(asked.requestId);
+  for (let at = Date.now(); !camelRun.agent(agentKey)!.requests.has(resume) && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
+  camelRun.end(camelRun.agent(agentKey)!.id, resume, { reply: "Dice now come in an embed." });
+  const answered = (await answering).structuredContent.builder;
+  assert.deepEqual([answered.requestId, answered.status, answered.reply], [asked.requestId, "done", "Dice now come in an embed."]);
+  assert.deepEqual(camelRun.agent(agentKey)!.inputs[0].answer?.content, { answers: { "Which style?": "Embed" } });
+
+  // An approval it asks for points at publish_bot.
+  const approving = call("message_builder", { bot: "dice-roller", message: "ship it" });
+  await playTurn(/ship it$/, (agent, request) => camelRun.suspend(agent, request, [{ kind: "approval", message: "Publish?", detail: { tool: "bot__publish_bot", arguments: { bot: bot.id } } }]));
+  assert.match((await approving).structuredContent.builder.asks[0].message, /publish @dice-roller[\s\S]*publish_bot/);
+
+  // The card, the install link and publishing.
+  const card = (await call("get_bot", { bot: "@Dice-Roller" })).structuredContent;
+  assert.equal(card.bot.id, bot.id);
+  const link = new URL(card.install.url);
+  assert.deepEqual([link.origin, link.searchParams.get("client_id")], ["https://discord.com", APP]);
+  assert.match((await call("get_install_link", { bot: bot.id })).structuredContent.install.url, /^https:\/\/discord\.com\/oauth2\/authorize\?/);
+  const published = await call("publish_bot", { bot: "dice-roller" });
+  assert.ok(!published.isError, published.content[0].text);
+  assert.deepEqual([published.structuredContent.published, published.structuredContent.bot.status, published.structuredContent.bot.publishedVersion], [1, "live", 1]);
+  assert.match((await call("get_bot", { bot: "nope" })).content[0].text, /no bot called nope/);
+  assert.equal((await call("create_bot", {})).isError, true);
+
+  // Someone signed in with Discord connects too, and sees only their own bots; the reviewer's request isn't theirs.
+  const state = new URL((await fetch(`${base}/auth/discord?next=${encodeURIComponent("/oauth/authorize?x=1")}`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
+  const signedIn = await fetch(`${base}/auth/discord/callback?code=ana&state=${state}`, { redirect: "manual" });
+  assert.equal(signedIn.headers.get("location"), "/oauth/authorize?x=1");
+  const ana = await connect(signedIn.headers.get("set-cookie")!.split(";")[0]);
+  assert.deepEqual((await call("list_bots", {}, ana.tokens.access_token)).structuredContent, { bots: [] });
+  assert.match((await call("get_bot", { bot: bot.id }, ana.tokens.access_token)).content[0].text, /no bot called/);
+  assert.equal((await call("get_builder_reply", { requestId }, ana.tokens.access_token)).isError, true);
+
+  // Refresh rotates; a reused refresh token past its grace ends the grant. Revocation ends it at once.
+  const refreshed = await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+  assert.equal(refreshed.status, 200);
+  assert.deepEqual((await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token })).body, refreshed.body, "a retry within the grace gets the same tokens");
+  tokens = refreshed.body;
+  assert.equal((await rpc("ping")).status, 200);
+  const revoked = await fetch(`${base}/oauth/revoke`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form({ client_id: client.client_id, client_secret: client.client_secret, token: tokens.refresh_token }) });
+  assert.equal(revoked.status, 200);
+  assert.equal((await rpc("ping")).status, 401);
+  assert.equal((await rpc("ping", {}, ana.tokens.access_token)).status, 200, "another grant stands");
+
+  // Ten wrong passwords lock the account a while, even for the right one.
+  for (let i = 0; i < 10; i++) await fetch(`${base}/auth/password`, { method: "POST", redirect: "manual", headers: { origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: form({ email: REVIEWER.email, password: `wrong-${i}` }) });
+  const locked = await fetch(`${base}/auth/password`, { method: "POST", redirect: "manual", headers: { origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: form({ email: REVIEWER.email, password: REVIEWER.password }) });
+  assert.match(await locked.text(), /Too many wrong passwords/);
+});

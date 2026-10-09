@@ -28,6 +28,7 @@ import { Scheduler, Schedules } from "./schedules.ts";
 import { Versions } from "./versions.ts";
 import { createApi } from "../api/api.ts";
 import { Ideas } from "../api/ideas.ts";
+import { OAuth } from "../api/oauth.ts";
 import { Auth } from "../api/auth.ts";
 import { Bots } from "../api/bots.ts";
 import { Agents } from "@camelai/run";
@@ -70,7 +71,7 @@ export interface NodeConfig {
     builderLimits?: Partial<BuilderLimits>;
   };
   /**
-   * The web app's API (/api, /auth, /builder/mcp; src/api): sign-in with Discord, bots, the builder. Off without it.
+   * The web app's API (/api, /auth, /builder/mcp, and /mcp with its OAuth server; src/api): sign-in with Discord, bots, the builder. Off without it.
    * Needs the Postgres directory.
    */
   web?: {
@@ -84,6 +85,8 @@ export interface NodeConfig {
     oauthBase?: string;
     /** The built web app (`npm run build:web`), served at /: dist/web by default. */
     staticDir?: string;
+    /** How long an MCP tool waits for camel-builder's turn (src/api/mcp.ts; 40 s): tests shorten it. */
+    mcpTurnWaitMs?: number;
   };
   /**
    * Bring-your-own Discord apps (src/discord/apps.ts): bots under their owners' own Discord applications. Off without
@@ -320,8 +323,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         void bots.firePreviewAlarm(alarm).catch(error => console.error(JSON.stringify({ type: "preview_alarm_failed", bot: alarm.bot, error: (error as Error).message })));
       }
     };
+    const builderCamelRun = new CamelRun(camelRunConfig);
     builderDm = new BuilderDm({
-      db, node: config.node, builder, bots, camelRun: new CamelRun(camelRunConfig), rest, applicationId: config.discord.applicationId, directory, publicUrl,
+      db, node: config.node, builder, bots, camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
     });
     // The definition now, not on the first chat opened (when that fails, the first chat opened tries again).
@@ -346,7 +350,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     void syncCamelCommand(rest, config.discord.applicationId, subcommands)
       .then(result => console.log(JSON.stringify({ type: "camel_command_synced", result })))
       .catch(error => console.error(JSON.stringify({ type: "camel_command_sync_failed", error: (error as Error).message })));
-    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
+    // The MCP endpoint (/mcp) and the OAuth server it signs in with: keys derived from the session secret.
+    const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret });
+    const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
+    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
   }
 
   const handler = async (request: Request): Promise<Response> => {

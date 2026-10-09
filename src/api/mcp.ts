@@ -1,0 +1,409 @@
+import { randomBytes } from "node:crypto";
+import { z } from "zod";
+import type { AgentInput } from "@camelai/run";
+import type { Db } from "../db.ts";
+import type { CamelRun } from "../app/camelrun.ts";
+import { resumeId } from "../app/builder-dm.ts";
+import { MAX_MESSAGE, type Builder } from "./builder.ts";
+import type { Bots } from "./bots.ts";
+import { ApiError } from "./http.ts";
+import { nameFromApp, uniqueName } from "./names.ts";
+import type { OAuth } from "./oauth.ts";
+import { WIDGET_HTML } from "./mcp-widget.ts";
+
+/**
+ * camel bots as an MCP server at /mcp, for apps that build Discord bots from a conversation (the ChatGPT app,
+ * plugins/chatgpt): describe a bot, and camel-builder builds it; publish it; get its link to add it to Discord. Callers
+ * sign in with OAuth (src/api/oauth.ts) and act as that person, on their own bots only, through the same code as the
+ * web app: Bots for bots, Builder for camel-builder (its budget, its rate, its one conversation per person, which the
+ * web chat shows whatever started a turn), and the same install link.
+ *
+ * Stateless JSON-RPC over HTTP POST (Streamable HTTP without sessions or streams): any node answers any request.
+ * camel-builder's turns take minutes, longer than a tool call may: a tool that starts one waits up to `turnWaitMs` for
+ * it, then answers with its request id, and get_builder_reply waits again. A turn that asks the person something ends
+ * there: a question is answered by the next message (message_builder), a publish by publish_bot, anything else on the
+ * bot's page in the web app.
+ *
+ * One widget, the bot card (src/api/mcp-widget.ts): get_bot and publish_bot show it.
+ */
+export interface McpConfig {
+  db: Db;
+  oauth: OAuth;
+  bots: Bots;
+  builder: Builder;
+  camelRun: CamelRun;
+  publicUrl: string;
+  /** The link to Discord's one screen for a bot (src/api/api.ts installLink): valid INSTALL_MINUTES. */
+  installLink(user: string, bot: string, guild?: string): Promise<string>;
+  /** How long a tool waits for camel-builder's turn before answering that it is still working (40 s). */
+  turnWaitMs?: number;
+}
+
+/** The tools, in the order tools/list gives them (plugins/chatgpt/build.ts checks the review cases name only these). */
+export const TOOL_NAMES = ["list_bots", "get_bot", "create_bot", "message_builder", "get_builder_reply", "publish_bot", "get_install_link"] as const;
+const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const WIDGET_URI = "ui://widget/bot-card-v1.html";
+const WIDGET_MIME = "text/html;profile=mcp-app";
+const INSTALL_MINUTES = 30;
+/** Lines of a bot's test channel a card shows. */
+const TRANSCRIPT_LINES = 6;
+const TRANSCRIPT_CHARS = 240;
+const REQUEST_ID = /^[A-Za-z0-9_-]{1,120}$/;
+const CORS = {
+  "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
+  "access-control-allow-headers": "Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID",
+  "access-control-expose-headers": "WWW-Authenticate, Mcp-Session-Id, MCP-Protocol-Version",
+};
+
+const INSTRUCTIONS = `camelBots builds, hosts and installs Discord bots. camel-builder, camelBots' own builder agent, writes each bot's code, tries it in a test channel and saves it; the person publishes it and adds it to a Discord server with its install link.
+- To make a bot, call create_bot with what it should do, in the person's words. To change or ask about a bot, call message_builder.
+- camel-builder's turns take a minute or more. When a tool answers status "working", call get_builder_reply with its requestId until it is done; tell the person it is still building meanwhile.
+- Show camel-builder's reply as it wrote it; don't invent what the bot does.
+- When camel-builder asks a question, ask the person, then send their answer with message_builder. When it asks to publish, call publish_bot only if the person wants it live.
+- Never ask for or pass on Discord bot tokens, client secrets or other credentials: camelBots asks for them on its own pages.
+- Adding a bot to a server happens on Discord's own screen: give the person the install link (get_install_link).`;
+
+type Owner = { id: string; name: string };
+type Annotations = { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean; idempotentHint?: boolean };
+interface ToolDef<S extends z.ZodType> {
+  name: string; title: string; description: string; input: S; annotations: Annotations; widget?: boolean;
+  invoking: string; invoked: string;
+  run(owner: Owner, args: z.infer<S>): Promise<{ text?: string; structured: Record<string, unknown> }>;
+}
+
+/** An error the tool answers with, as text for the model (not a protocol error). */
+class ToolError extends Error {}
+
+const botArg = z.string().trim().min(1).max(64).describe("The bot's name (as list_bots shows it, with or without @) or id");
+const clip = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
+
+export function createMcp(config: McpConfig): (request: Request) => Promise<Response> {
+  const { db, oauth, bots, builder, camelRun, publicUrl } = config;
+  const turnWaitMs = config.turnWaitMs ?? 40_000;
+  const origin = new URL(publicUrl).origin;
+
+  /** The person's bot named `ref` (its id, or its name with or without @). */
+  const botOf = async (owner: Owner, ref: string) => {
+    const name = ref.replace(/^@/, "").toLowerCase();
+    const found = (await bots.list(owner.id)).find(bot => bot.id === ref || bot.name.toLowerCase() === name);
+    if (!found) throw new ToolError(`You have no bot called ${ref}. list_bots lists them.`);
+    return found;
+  };
+  type Bot = Awaited<ReturnType<Bots["list"]>>[number];
+
+  /** A bot as tools show it. */
+  const view = (bot: Bot) => ({
+    id: bot.id, name: bot.name, emoji: bot.avatarEmoji, description: bot.description,
+    status: bot.status, publishedVersion: bot.releasedVersion,
+    unpublishedChanges: bot.releasedVersion === null ? true : bot.draftChanged,
+    app: bot.app ? `its own Discord app, ${bot.app.name}` : "the shared camel app",
+    installedIn: bot.bindings.map(binding => ({ server: binding.guildName ?? binding.guildId, channel: binding.channelName ? `#${binding.channelName}` : binding.channelId })),
+    page: `${origin}/bots/${bot.id}`,
+  });
+
+  /** The bot's install link, or why there is none (a bot under its own app without a client secret). */
+  const install = async (owner: Owner, bot: Bot, guild?: string) => {
+    try { return { url: await config.installLink(owner.id, bot.id, guild), expiresInMinutes: INSTALL_MINUTES }; }
+    catch (error) {
+      if (error instanceof ApiError && error.code === "needs_client_secret") return { url: null, why: `${bot.name} runs under its own Discord app, which needs its client secret first: add it on the bot's page (${origin}/bots/${bot.id}), or pick the channel there.` };
+      throw error;
+    }
+  };
+
+  /** The bot card's data: the bot, its install link, and its test channel's last lines. */
+  const card = async (owner: Owner, bot: Bot) => {
+    const [link, transcript] = await Promise.all([install(owner, bot), bots.runs.transcript(bot.id, TRANSCRIPT_LINES).catch(() => ({ lines: [] as string[] }))]);
+    return { bot: view(bot), install: link, testChannel: transcript.lines.map(line => clip(line, TRANSCRIPT_CHARS)) };
+  };
+
+  // --- camel-builder's turns ---
+
+  /** What an input asks, for the model to relay. */
+  const asked = async (owner: Owner, input: AgentInput) => {
+    const detail = input.detail as Record<string, any>;
+    if (input.kind === "approval") {
+      const tool = String(detail.tool ?? "").replace(/^bot__/, "");
+      const bot = typeof detail.arguments?.bot === "string" ? (await bots.list(owner.id)).find(entry => entry.id === detail.arguments.bot) : undefined;
+      const named = bot ? `@${bot.name}` : "a bot";
+      if (tool === "publish_bot") return { kind: "approval", action: "publish", bot: bot?.name ?? null, message: `camel-builder asks to publish ${named}. If the person wants it live, call publish_bot.` };
+      const verb = ({ rollback_bot: "roll back", delete_bot: "delete", uninstall: "remove from a channel" } as Record<string, string>)[tool] ?? tool;
+      return { kind: "approval", action: verb, bot: bot?.name ?? null, message: `camel-builder asks to ${verb} ${named}. That is confirmed on the bot's page: ${bot ? `${origin}/bots/${bot.id}` : origin}.` };
+    }
+    if (input.kind === "question") {
+      const questions = (detail.questions ?? []) as Array<{ question: string; options?: Array<{ label: string }>; allowOther?: boolean }>;
+      return {
+        kind: "question", message: input.message || "camel-builder has a question",
+        questions: questions.map(question => ({ question: question.question, options: (question.options ?? []).map(option => option.label), ownWords: question.allowOther !== false })),
+        next: "Ask the person, then send their answer with message_builder.",
+      };
+    }
+    if (input.kind === "url") return { kind: "link", message: input.message, url: String(detail.url ?? ""), next: "Give the person this link; it opens in their browser." };
+    return { kind: input.kind, message: input.message, next: `Answer it in camelBots: ${origin}` };
+  };
+
+  /** Follow a turn (and the runs that resume it) until it ends, asks the person, or `deadline` passes. */
+  const follow = async (owner: Owner, agent: string, requestId: string, deadline: number) => {
+    let current = requestId;
+    for (;;) {
+      const left = deadline - Date.now();
+      const record = await camelRun.request(agent, current, Math.max(0, Math.min(25, Math.floor(left / 1000))));
+      const reply = typeof record.outcome?.result?.reply === "string" && record.outcome.result.reply.trim() ? record.outcome.result.reply : undefined;
+      if (record.state === "running") {
+        if (deadline - Date.now() < 1000) return { requestId, status: "working", next: "camel-builder is still working: call get_builder_reply with this requestId." };
+        continue;
+      }
+      if (record.status === "input_required") {
+        const pending = (await builder.pendingInputs(agent)).filter(input => input.requestId === current);
+        if (pending.length) return { requestId, status: "needs_you", ...(reply ? { reply } : {}), asks: await Promise.all(pending.map(input => asked(owner, input))) };
+        const resumed = await camelRun.requestOrNull(agent, resumeId(current));
+        if (resumed) { current = resumed.id; continue; }
+        return { requestId, status: "done", ...(reply ? { reply } : {}), note: "What camel-builder asked was closed unanswered." };
+      }
+      const failed = record.status === "failed" || record.outcome?.error || record.outcome?.result?.error;
+      if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed") };
+      return { requestId, status: "done", reply: reply ?? "" };
+    }
+  };
+
+  /** A message to the person's camel-builder, as the web chat and DMs send one: within their limits. */
+  const send = async (owner: Owner, text: string) => {
+    let agent = await builder.ensureAgent(owner.id);
+    const refused = await builder.admit(owner.id, agent);
+    if (refused) throw new ToolError(refused);
+    // A plain reply while camel-builder waits on its question answers the question, as in DMs.
+    const answering = await answer(owner, agent, text);
+    if (answering) return { agent, requestId: answering };
+    const requestId = `mcp_${randomBytes(12).toString("hex")}`;
+    const news = await builder.previewNews(owner.id);
+    const prompt = (to: string) => camelRun.prompt(to, { text: news ? `${news}\n\n${text}` : text, requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" } });
+    try {
+      try { await prompt(agent); }
+      catch (error) {
+        if ((error as { status?: number }).status !== 404) throw error;
+        // camelRun no longer has the agent (deleted, say): made again, and sent once more.
+        await builder.forgetAgent(owner.id, agent);
+        agent = await builder.ensureAgent(owner.id);
+        await prompt(agent);
+      }
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      console.error(JSON.stringify({ type: "mcp_builder_send_failed", owner: owner.id, status, error: (error as Error).message }));
+      throw new ToolError(status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
+        : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.");
+    }
+    return { agent, requestId };
+  };
+
+  /** Answer camel-builder's pending question with `text` when it fits every question; the turn it resumes, or null. */
+  const answer = async (owner: Owner, agent: string, text: string): Promise<string | null> => {
+    const question = (await builder.pendingInputs(agent)).find(input => input.kind === "question");
+    const questions = ((question?.detail as { questions?: Array<{ question: string; options: Array<{ label: string }>; multiSelect?: boolean; allowOther?: boolean }> })?.questions ?? []);
+    if (!question || !questions.length) return null;
+    const answers: Record<string, string | string[]> = {};
+    for (const entry of questions) {
+      const label = entry.options.find(option => option.label.toLowerCase() === text.trim().toLowerCase())?.label;
+      if (!label && entry.allowOther === false) return null;
+      const value = label ?? clip(text.trim(), 2_000);
+      answers[entry.question] = entry.multiSelect ? [value] : value;
+    }
+    try { await builder.answerInput(agent, question.id, { action: "accept", content: { answers } }, { id: owner.id, name: owner.name }); }
+    catch (error) {
+      // Answered or closed just now: the reply goes to camel-builder as a message instead.
+      if ((error as { status?: number }).status === 409) return null;
+      throw error;
+    }
+    return question.requestId;
+  };
+
+  /** Start a turn (or answer camel-builder's question) and follow it a while. */
+  const turn = async (owner: Owner, text: string) => {
+    const { agent, requestId } = await send(owner, text);
+    console.log(JSON.stringify({ type: "mcp_builder_turn", owner: owner.id, request: requestId }));
+    return follow(owner, agent, requestId, Date.now() + turnWaitMs);
+  };
+
+  // --- Tools ---
+
+  const tools: ToolDef<any>[] = [];
+  const define = <S extends z.ZodType>(tool: ToolDef<S>) => { tools.push(tool); };
+  const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
+
+  define({
+    name: "list_bots", title: "List my bots", invoking: "Looking at your bots", invoked: "Your bots",
+    description: "List the person's Discord bots on camelBots: each one's name, what it does, whether it is a draft or live (and its published version), unpublished changes, and the servers and channels it is in.",
+    input: z.object({}), annotations: READ,
+    async run(owner) {
+      const list = (await bots.list(owner.id)).map(view);
+      return { structured: { bots: list }, text: list.length ? undefined : "No bots yet: create_bot makes one." };
+    },
+  });
+
+  define({
+    name: "get_bot", title: "Show a bot", invoking: "Opening the bot", invoked: "Bot status", widget: true,
+    description: "One of the person's bots: whether it is a draft or live and its published version, unpublished changes, where it is installed, its link to add it to Discord, and the last lines of its test channel (what camel-builder and the person tried). Shows a card with an Add to Discord button.",
+    input: z.object({ bot: botArg }), annotations: READ,
+    async run(owner, args) { return { structured: await card(owner, await botOf(owner, args.bot)) }; },
+  });
+
+  define({
+    name: "create_bot", title: "Create a bot", invoking: "Creating the bot", invoked: "camel-builder is on it",
+    description: "Create a new Discord bot from a description of what it should do, and have camel-builder build it: write its code, try it in a test channel and save it. Returns the bot and camel-builder's reply, or status working with a requestId for get_builder_reply. The bot is a draft until published.",
+    input: z.object({
+      description: z.string().trim().min(1).max(MAX_MESSAGE - 100).describe("What the bot should do, in the person's words"),
+      name: z.string().trim().max(32).optional().describe("Its name and slash command, e.g. dice-roller (lowercase letters, digits, - and _). Made from the description when left out"),
+      emoji: z.string().trim().min(1).max(16).optional().describe("One emoji for its picture"),
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    async run(owner, args) {
+      const taken = (await bots.list(owner.id)).map(bot => bot.name);
+      const base = nameFromApp(args.name || args.description.split(/\s+/).filter(word => word.length > 2).slice(0, 2).join(" ") || "bot");
+      const name = uniqueName(base, taken);
+      const summary = clip(args.description.replace(/\s+/g, " "), 100);
+      const created = await bots.create(owner.id, { name, description: summary, ...(args.emoji ? { avatarEmoji: args.emoji } : {}) });
+      console.log(JSON.stringify({ type: "mcp_bot_created", owner: owner.id, bot: created.id }));
+      const builderTurn = await turn(owner, `@${created.name} is a new bot. Build it: ${args.description}`);
+      return { structured: { bot: view(created), builder: builderTurn } };
+    },
+  });
+
+  define({
+    name: "message_builder", title: "Message camel-builder", invoking: "Asking camel-builder", invoked: "camel-builder answered",
+    description: "Send camel-builder a message: change a bot, fix it, try it, ask how it works, or answer camel-builder's question. Returns its reply, or status working with a requestId for get_builder_reply. camel-builder edits and saves the bot's draft; publishing, rolling back and deleting always wait for the person.",
+    input: z.object({
+      message: z.string().trim().min(1).max(MAX_MESSAGE - 100).describe("The person's message, in their words"),
+      bot: botArg.optional().describe("The bot it is about (name or id), when there is one"),
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    async run(owner, args) {
+      let text = args.message;
+      if (args.bot) {
+        const bot = await botOf(owner, args.bot);
+        if (!new RegExp(`@${bot.name}\\b`, "i").test(text)) text = `@${bot.name} ${text}`;
+      }
+      return { structured: { builder: await turn(owner, text) } };
+    },
+  });
+
+  define({
+    name: "get_builder_reply", title: "Get camel-builder's reply", invoking: "Checking on camel-builder", invoked: "camel-builder's reply",
+    description: "Wait for camel-builder's reply to a turn create_bot or message_builder started (status working): up to about 40 seconds, then its reply, what it asks, or status working again.",
+    input: z.object({ requestId: z.string().regex(REQUEST_ID).describe("The requestId a tool answered") }),
+    annotations: READ,
+    async run(owner, args) {
+      const { rows: [row] } = await db.query("select agent from builder_agents where owner = $1", [owner.id]);
+      if (!row) throw new ToolError("No such request");
+      const known = await camelRun.requestOrNull(row.agent, args.requestId);
+      if (!known) throw new ToolError("No such request: it is from another account, or too old.");
+      return { structured: { builder: await follow(owner, row.agent, args.requestId, Date.now() + turnWaitMs) } };
+    },
+  });
+
+  define({
+    name: "publish_bot", title: "Publish a bot", invoking: "Publishing", invoked: "Published", widget: true,
+    description: "Publish a bot: release its saved code as a new version, which then runs live in every server and channel it is in. Refused, with the problems, when the saved code doesn't check clean. Returns its card, with the link to add it to Discord.",
+    input: z.object({ bot: botArg }),
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    async run(owner, args) {
+      const bot = await botOf(owner, args.bot);
+      const version = await bots.release(bot.id, undefined, owner.id);
+      console.log(JSON.stringify({ type: "mcp_bot_published", owner: owner.id, bot: bot.id, version: version.version }));
+      return { structured: { published: version.version, ...(await card(owner, await bots.get(owner.id, bot.id))) } };
+    },
+  });
+
+  define({
+    name: "get_install_link", title: "Get the install link", invoking: "Making the link", invoked: "Install link",
+    description: `The link that adds a bot to a Discord server: it opens Discord's own screen, where the person picks a server they manage and a channel. Valid ${INSTALL_MINUTES} minutes. A draft is published as it is added.`,
+    input: z.object({ bot: botArg, serverId: z.string().regex(/^\d{15,21}$/).optional().describe("Only this Discord server's id, when the person named one") }),
+    annotations: READ,
+    async run(owner, args) {
+      const bot = await botOf(owner, args.bot);
+      return { structured: { bot: { id: bot.id, name: bot.name }, install: await install(owner, bot, args.serverId) } };
+    },
+  });
+
+  if (tools.map(tool => tool.name).join() !== TOOL_NAMES.join()) throw new Error("TOOL_NAMES is out of date");
+  const toolList = tools.map(tool => ({
+    name: tool.name, title: tool.title, description: tool.description,
+    inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>),
+    annotations: { title: tool.title, ...tool.annotations },
+    _meta: {
+      "openai/toolInvocation/invoking": tool.invoking, "openai/toolInvocation/invoked": tool.invoked,
+      ...(tool.widget ? { ui: { resourceUri: WIDGET_URI }, "openai/outputTemplate": WIDGET_URI, "openai/widgetAccessible": true } : {}),
+    },
+  }));
+  const widgetMeta = {
+    ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } },
+    "openai/widgetDescription": "A camelBots bot: its name, whether it is live, where it is installed, and an Add to Discord button.",
+    "openai/widgetPrefersBorder": true,
+    "openai/widgetCSP": { connect_domains: [], resource_domains: [] },
+  };
+
+  const call = async (owner: Owner, name: string, args: unknown) => {
+    const tool = tools.find(entry => entry.name === name);
+    if (!tool) return { content: [{ type: "text", text: `No tool ${name}` }], isError: true };
+    const parsed = tool.input.safeParse(args ?? {});
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return { content: [{ type: "text", text: `${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}` }], isError: true };
+    }
+    try {
+      const { text, structured } = await tool.run(owner, parsed.data);
+      return { content: [{ type: "text", text: text ? `${text}\n${JSON.stringify(structured)}` : JSON.stringify(structured) }], structuredContent: structured };
+    } catch (error) {
+      if (error instanceof ToolError || error instanceof ApiError) return { content: [{ type: "text", text: error.message }], isError: true };
+      console.error(JSON.stringify({ type: "mcp_tool_failed", tool: name, owner: owner.id, error: (error as Error).message }));
+      return { content: [{ type: "text", text: "Something went wrong in camelBots. Try again in a moment." }], isError: true };
+    }
+  };
+
+  /** One JSON-RPC message's answer (null for a notification). */
+  const answerMessage = async (owner: Owner, message: any): Promise<object | null> => {
+    if (!message || typeof message !== "object" || typeof message.method !== "string") return { jsonrpc: "2.0", id: message?.id ?? null, error: { code: -32600, message: "Invalid request" } };
+    if (message.id === undefined || message.id === null) return null;
+    const ok = (result: unknown) => ({ jsonrpc: "2.0", id: message.id, result });
+    const params = message.params ?? {};
+    switch (message.method) {
+      case "initialize": {
+        const asked = typeof params.protocolVersion === "string" && PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0];
+        return ok({ protocolVersion: asked, capabilities: { tools: { listChanged: false }, resources: { listChanged: false } }, serverInfo: { name: "camelbots", title: "camelBots", version: "1.0.0" }, instructions: INSTRUCTIONS });
+      }
+      case "ping": return ok({});
+      case "tools/list": return ok({ tools: toolList });
+      case "tools/call": return ok(await call(owner, String(params.name ?? ""), params.arguments));
+      case "resources/list": return ok({ resources: [{ uri: WIDGET_URI, name: "bot-card", title: "Bot card", mimeType: WIDGET_MIME, _meta: widgetMeta }] });
+      case "resources/templates/list": return ok({ resourceTemplates: [] });
+      case "resources/read":
+        if (params.uri !== WIDGET_URI) return { jsonrpc: "2.0", id: message.id, error: { code: -32002, message: "Resource not found" } };
+        return ok({ contents: [{ uri: WIDGET_URI, mimeType: WIDGET_MIME, text: WIDGET_HTML, _meta: widgetMeta }] });
+      case "prompts/list": return ok({ prompts: [] });
+      default: return { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } };
+    }
+  };
+
+  const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+    new Response(body === null ? null : JSON.stringify(body), { status, headers: { ...(body === null ? {} : { "content-type": "application/json" }), "cache-control": "no-store", ...CORS, ...headers } });
+
+  return async request => {
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...CORS, "access-control-max-age": "86400" } });
+    const authorization = request.headers.get("authorization");
+    const principal = await oauth.authenticate(authorization);
+    if (!principal) {
+      const metadata = `${oauth.reached(request)}/.well-known/oauth-protected-resource/mcp`;
+      return reply({ error: authorization ? "invalid_token" : "unauthorized", error_description: authorization ? "The token is invalid, expired or revoked" : "Sign in with OAuth" }, 401, {
+        "www-authenticate": `Bearer resource_metadata="${metadata}"${authorization ? ", error=\"invalid_token\"" : ""}, scope="bots"`,
+      });
+    }
+    // Stateless: no session, and no stream to open between requests.
+    if (request.method !== "POST") return reply({ jsonrpc: "2.0", error: { code: -32000, message: "This server is stateless: POST each message" }, id: null }, 405, { allow: "POST" });
+    let body: any;
+    try { body = await request.json(); } catch { return reply({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400); }
+    const { rows: [user] } = await db.query("select id, name from users where id = $1", [principal.owner]);
+    if (!user) return reply({ error: "invalid_token", error_description: "The account no longer exists" }, 401);
+    const owner = { id: user.id as string, name: user.name as string };
+    const messages = Array.isArray(body) ? body : [body];
+    const answers = (await Promise.all(messages.map(message => answerMessage(owner, message)))).filter(answer => answer !== null);
+    if (!answers.length) return reply(null, 202);
+    return reply(Array.isArray(body) ? answers : answers[0]);
+  };
+}

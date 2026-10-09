@@ -256,6 +256,10 @@ aws ecs execute-command --region us-west-2 --cluster camel-bots --task "$task" -
   --command "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/<script>.ts"
 ```
 
+`infra/reviewer.sh <email>` does this for `scripts/reviewer-account.ts`: an email and password sign-in for the app
+directory's reviewers (plugins/chatgpt/README.md), whose password stays in a local 0600 file and only its hash reaches
+the task.
+
 A script must be in the image that is running: one merged after the last deploy is not there yet. The session can
 drop a script's last lines: write its output to a file and `cat` it, in one `sh -c '…'`.
 

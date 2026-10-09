@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import { ApiError, cookies } from "./http.ts";
+import { checkPassword } from "./passwords.ts";
 
 /**
  * Signing in with Discord (OAuth2 with PKCE, scopes identify and guilds) and the sessions it starts. The cookie holds a
@@ -126,6 +127,19 @@ export class Auth {
     };
   }
 
+  /**
+   * Sign in with an email and password (src/api/passwords.ts: accounts an operator made, such as the app reviewers'):
+   * a session like Discord's, but with no Discord tokens, so what reads the person's Discord servers asks them to sign
+   * in with Discord.
+   */
+  async passwordSession(email: unknown, password: unknown): Promise<{ cookie: string; user: string } | { error: string }> {
+    const checked = await checkPassword(this.config.db, email, password);
+    if ("error" in checked) return checked;
+    const id = base64url(randomBytes(32));
+    await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, null, now() + make_interval(secs => $3))", [id, checked.user, SESSION_MS / 1000]);
+    return { cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user: checked.user };
+  }
+
   cookie(value: string, maxAgeSeconds: number) {
     return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
   }
@@ -149,6 +163,7 @@ export class Auth {
   async accessToken(session: Session): Promise<string> {
     const { rows } = await this.config.db.query("select discord_tokens from sessions where id = $1", [session.id]);
     if (!rows[0]) throw new ApiError(401, "unauthenticated", "Sign in again");
+    if (rows[0].discord_tokens === null) throw new ApiError(403, "discord_required", "This account signed in with a password: sign in with Discord to use your Discord servers");
     let tokens = this.decrypt(rows[0].discord_tokens);
     if (tokens.expiresAt - Date.now() < 60_000) {
       if (!tokens.refresh) throw new ApiError(401, "unauthenticated", "Sign in again");
@@ -181,7 +196,10 @@ export class Auth {
   }
 }
 
-/** A path of this app (`/bots/b1/add?request=x`), or null: never another origin, nor `//host`. */
+/**
+ * A path of this app (`/bots/b1/add?request=x`), or null: never another origin, nor `//host`. Up to 6,000 characters:
+ * an OAuth authorization request (/oauth/authorize?…, src/api/oauth.ts) carries a long client id.
+ */
 export function localPath(path: string | null | undefined): string | null {
-  return typeof path === "string" && /^\/(?![/\\])[^\s]{0,500}$/.test(path) ? path : null;
+  return typeof path === "string" && /^\/(?![/\\])[^\s]{0,6000}$/.test(path) ? path : null;
 }

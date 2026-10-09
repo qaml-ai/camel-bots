@@ -8,6 +8,11 @@ import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
+import type { CamelRun } from "../app/camelrun.ts";
+import type { Db } from "../db.ts";
+import { createMcp } from "./mcp.ts";
+import type { OAuth } from "./oauth.ts";
+import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import * as S from "./schemas.ts";
 
 export interface ApiConfig {
@@ -21,6 +26,11 @@ export interface ApiConfig {
   apps?: DiscordApps;
   publicUrl: string;
   discord: { clientId: string; clientSecret: string; apiBase?: string };
+  /**
+   * The MCP endpoint (/mcp, src/api/mcp.ts) and its OAuth server (src/api/oauth.ts), with camelRun's REST calls for
+   * camel-builder's turns. Absent: neither is served.
+   */
+  mcp?: { db: Db; oauth: OAuth; camelRun: CamelRun; turnWaitMs?: number };
 }
 
 const MANAGE_GUILD = 1n << 5n;
@@ -88,6 +98,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: user, e: Date.now() + INSTALL_MS, ...(app ? { a: app.id } : {}), ...(request ? { r: request } : {}) })).toString("base64url"));
     return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, ...(start ? { guildId: start, lockGuild: !!guild } : {}) });
   };
+
+  const mcp = config.mcp && config.builder
+    ? createMcp({ db: config.mcp.db, oauth: config.mcp.oauth, bots, builder: config.builder, camelRun: config.mcp.camelRun, publicUrl: config.publicUrl, installLink, ...(config.mcp.turnWaitMs ? { turnWaitMs: config.mcp.turnWaitMs } : {}) })
+    : undefined;
 
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
@@ -491,6 +505,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     try {
       // The builder's tools: camelRun calls them with its identity tokens, which serveTools checks.
       if (path === "/builder/mcp") return await (await builder().toolServer())(request);
+      // The MCP endpoint and its OAuth server, with their own checks (bearer tokens; the pages' same-origin forms).
+      if (mcp && path === "/mcp") return await mcp(request);
+      const oauthAnswer = config.mcp && await config.mcp.oauth.handle(request);
+      if (oauthAnswer) return oauthAnswer;
+      // The app directory's domain check: a public token, answered as plain text.
+      if (path === "/.well-known/openai-apps-challenge" && request.method === "GET") {
+        return OPENAI_APPS_CHALLENGE ? new Response(OPENAI_APPS_CHALLENGE, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }) : new Response("not found", { status: 404 });
+      }
       // /bots/:id/add is a page's address, which this answers with a redirect (the app's other pages are the web's).
       // So are /add, and /new with an idea or a source (without, /new is the web's create flow).
       const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
