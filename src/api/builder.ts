@@ -58,8 +58,12 @@ const LOCK_WAIT = "5s";
 const LOCKED_CALL_MS = 5_000;
 /** How long a call to camelRun's inputs (a token request's) waits for its answer. */
 const INPUTS_CALL_MS = 10_000;
-/** How long a token being added holds its request (submitToken), at most: Discord's checks and the connect fit in it. */
-const TOKEN_CLAIM = "1 minute";
+/**
+ * How long a token being added holds its request (submitToken) at each step, at most: well past the steps' own
+ * deadlines (camelRun's inputs 10 s, two token checks at 15 s each, Discord taking the endpoint 30 s, the vault, the
+ * owner's apps lock).
+ */
+const TOKEN_CLAIM = "3 minutes";
 /** How long a call made again waits for the first attempt's result (once), and when a claim with none is let go. */
 const ONCE_WAIT_MS = 30_000;
 const ONCE_POLL_MS = 250;
@@ -418,8 +422,11 @@ export class Builder {
    * camel-builder carries on: `answered` false when that failed (the chat can accept it). Connect errors are thrown as
    * they are, and leave the request open. The token goes to Discord only: never to camelRun, nor to the model.
    *
-   * One token at a time: the request is claimed (TOKEN_CLAIM) before camelRun or Discord is asked anything, so two sent
-   * at once can't connect two apps; the other is a 409. A failure lets the claim go, so the next token is taken.
+   * One token at a time: the request is claimed (its `claim`, for TOKEN_CLAIM) before camelRun or Discord is asked
+   * anything, so two sent at once can't connect two apps; the other is a 409. The claim is checked again (and renewed)
+   * before Discord is asked and before the app is connected, and closing the request needs it too: an attempt so slow
+   * that its claim lapsed and another took the request over stops there. A failure lets its own claim go (never one
+   * taken over since), so the next token is taken.
    */
   async submitToken(owner: string, id: string, token: string): Promise<{ app: AppRecord; answered: boolean }> {
     const { apps, bots, db } = this.config;
@@ -428,11 +435,17 @@ export class Builder {
     if (row.expired) throw new ApiError(409, "request_closed", "This request expired. Ask camel-builder again.");
     if (row.purpose === "replace" && !row.app) throw new ApiError(409, "request_closed", "The app this token was for has been removed.");
     if (!apps) throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord apps are not configured on this server");
-    const { rows: [claim] } = await db.query(`
-      update builder_token_requests set claimed_until = now() + interval '${TOKEN_CLAIM}'
-      where id = $1 and owner = $2 and fulfilled_at is null and expires_at > now() and (claimed_until is null or claimed_until < now())
-      returning claimed_until::text as claim`, [id, owner]);
-    if (!claim) throw new ApiError(409, "request_closed", "A token is being added for this right now.");
+    const busy = () => new ApiError(409, "request_closed", "A token is being added for this right now.");
+    const claim = randomBytes(12).toString("base64url");
+    const claimed = await db.query(`
+      update builder_token_requests set claim = $3, claimed_until = now() + interval '${TOKEN_CLAIM}'
+      where id = $1 and owner = $2 and fulfilled_at is null and expires_at > now() and (claimed_until is null or claimed_until < now())`, [id, owner, claim]);
+    if (!claimed.rowCount) throw busy();
+    // Still this attempt's (none other took it over after it lapsed): renewed for the next step.
+    const held = async () => {
+      const renewed = await db.query(`update builder_token_requests set claimed_until = now() + interval '${TOKEN_CLAIM}' where id = $1 and claim = $2 and fulfilled_at is null`, [id, claim]);
+      if (!renewed.rowCount) throw busy();
+    };
     let input: AgentInput | undefined, found: AppInspection, record: AppRecord;
     try {
       let pending: unknown;
@@ -448,17 +461,24 @@ export class Builder {
       input = (Array.isArray(pending) ? pending as AgentInput[] : []).find(entry => entry.kind === "url" && entry.detail?.url === this.tokenPage(id));
       if (!input) throw new ApiError(409, "request_closed", "camel-builder isn't waiting for this token any more. Ask it again.");
       // What Discord says of the app now (the call's answer says whether its bot needs the code grant off), and its checks.
+      await held();
       found = await apps.inspect(owner, token);
+      await held();
       record = row.purpose === "replace" ? await bots.replaceAppToken(owner, row.app, token) : await bots.connectApp(owner, token);
     } catch (error) {
-      // Only its own claim (as Postgres wrote it, to the microsecond): one taken over since stays.
-      await db.query("update builder_token_requests set claimed_until = null where id = $1 and claimed_until = $2::timestamptz", [id, claim.claim])
+      // Only its own claim: one taken over since stays.
+      await db.query("update builder_token_requests set claim = null, claimed_until = null where id = $1 and claim = $2", [id, claim])
         .catch(release => console.error(JSON.stringify({ type: "builder_token_release_failed", request: id, error: (release as Error).message })));
       throw error;
     }
-    await db.query(`
-      update builder_token_requests set fulfilled_at = now(), app = $2, requires_code_grant = $3, claimed_until = null
-      where id = $1 and fulfilled_at is null`, [id, record.applicationId, found.requiresCodeGrant]);
+    const closed = await db.query(`
+      update builder_token_requests set fulfilled_at = now(), app = $2, requires_code_grant = $3, claim = null, claimed_until = null
+      where id = $1 and claim = $4 and fulfilled_at is null`, [id, record.applicationId, found.requiresCodeGrant, claim]);
+    if (!closed.rowCount) {
+      // Its claim lapsed while it connected (TOKEN_CLAIM is well past the steps' deadlines), and another took over.
+      console.error(JSON.stringify({ type: "builder_token_claim_lost", request: id, app: record.applicationId }));
+      throw new ApiError(409, "request_closed", "This app was connected, but another token finished this request first.");
+    }
     let answered = false;
     try {
       await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(row.agent)}/inputs/${encodeURIComponent(input.id)}`, { action: "accept", from: { id: owner } }, INPUTS_CALL_MS, "answer the agent's question");

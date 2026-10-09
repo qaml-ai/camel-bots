@@ -30,9 +30,14 @@ const apps = new FakeApps();
 // Discord misbehaving, when a test says so: slow to say what a token belongs to (to send two tokens at once), or
 // refusing camel's interactions endpoint.
 let slowInspect = 0;
+/** How many token checks have reached Discord while it was slow. */
+let atDiscord = 0;
 let refuseEndpoint = false;
 discord.handler = async req => {
-  if (slowInspect && req.method === "GET" && req.path === "/applications/@me") await new Promise(resolve => setTimeout(resolve, slowInspect));
+  if (slowInspect && req.method === "GET" && req.path === "/applications/@me") {
+    atDiscord++;
+    await new Promise(resolve => setTimeout(resolve, slowInspect));
+  }
   if (refuseEndpoint && req.method === "PATCH" && req.path === "/applications/@me") return { status: 400, body: { code: 50035, message: "Invalid Form Body" } };
   const app = await apps.handle(req);
   if (app) return app;
@@ -300,6 +305,63 @@ test("two tokens sent at once for one request: one is taken, the other is a 409,
   assert.equal(await claimOf(held.id), null);
   // Not wanted any more: let it go (the person has five apps at most).
   for (const app of [won, third.id]) assert.equal((await api(ana, "DELETE", `/api/apps/${app}`)).status, 204);
+  for (const token of tokens) assert.equal(camelRun.saw(token), false, "camelRun saw a token");
+});
+
+const claimNow = async (id: string) => (await db.query("select claim from builder_token_requests where id = $1", [id])).rows[0].claim as string | null;
+const until = async (check: () => Promise<boolean>) => {
+  for (const end = Date.now() + 5_000; !(await check());) {
+    if (Date.now() > end) throw new Error("Timed out waiting");
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+};
+/**
+ * Two tokens for one request, the first so slow (Discord slow to check tokens) that its claim lapses and the second
+ * takes the request over while the first is still at Discord: both answers, and the second's claim.
+ */
+const overtaken = async (id: string, first: string, second: string) => {
+  slowInspect = 600;
+  try {
+    // The first has claimed the request and is at Discord: its claim lapses.
+    const before = atDiscord;
+    const slow = submit(ana, id, first);
+    await until(async () => atDiscord > before);
+    const lapsed = await claimNow(id);
+    await db.query("update builder_token_requests set claimed_until = now() - interval '1 second' where id = $1", [id]);
+    // The second takes the request over, and is at Discord too.
+    const meanwhile = atDiscord;
+    const fast = submit(ana, id, second);
+    await until(async () => atDiscord > meanwhile);
+    const taken = await claimNow(id);
+    assert.ok(taken && taken !== lapsed, "the second took the request over");
+    const slowAnswer = await slow;
+    // The second is still at Discord (two slow checks): its claim is untouched by the first's end.
+    return { slow: slowAnswer, claimAfterSlow: await claimNow(id), taken, fast: await fast };
+  } finally { slowInspect = 0; }
+};
+
+test("an attempt whose claim lapsed and was taken over changes nothing: its failure keeps the other's claim, and it connects nothing", async () => {
+  // It fails (a bad token): letting its claim go leaves the one that took over.
+  const failing = await ask({}, "call-17");
+  const bad = `${Buffer.from("700000000000009998").toString("base64url")}.Nope.${"z".repeat(30)}`;
+  tokens.push(bad);
+  const later = newApp({ username: "Later" });
+  const first = await overtaken(failing.id, bad, later.token);
+  assert.equal(first.slow.status, 400);
+  assert.equal(first.claimAfterSlow, first.taken, "the failed attempt let go of its own claim only");
+  assert.equal(first.fast.status, 200, JSON.stringify(first.fast.body));
+  assert.equal(failing.input.state, "answered");
+
+  // Its token is good: it stops before connecting (its claim is not its own any more), and only the other's app connects.
+  const racing = await ask({}, "call-18");
+  const [slowApp, fastApp] = [newApp({ username: "Slow" }), newApp({ username: "Fast" })];
+  const second = await overtaken(racing.id, slowApp.token, fastApp.token);
+  assert.deepEqual([second.slow.status, second.slow.body.error.message], [409, "A token is being added for this right now."]);
+  assert.equal(second.claimAfterSlow, second.taken);
+  assert.equal(second.fast.status, 200, JSON.stringify(second.fast.body));
+  assert.deepEqual([slowApp.endpoint, fastApp.endpoint], [null, `${publicUrl}/interactions/${fastApp.id}`]);
+  assert.equal(racing.input.state, "answered");
+  for (const app of [later.id, fastApp.id]) assert.equal((await api(ana, "DELETE", `/api/apps/${app}`)).status, 204);
   for (const token of tokens) assert.equal(camelRun.saw(token), false, "camelRun saw a token");
 });
 
