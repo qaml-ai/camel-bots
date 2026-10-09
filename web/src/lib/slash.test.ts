@@ -89,4 +89,11 @@ it("takes an option named with nothing after it as not given", () => {
   expect(parseSlash("/roll sides: count:2", commands)).toMatchObject({ options: { count: 2 }, problems: [] });
   // A value, quoted or not, still counts.
   expect(parseSlash('/poll question:"pizza?"', commands)?.options).toEqual({ question: "pizza?" });
+  // The option named, then its words: they're its value.
+  expect(parseSlash("/poll question: what for lunch", commands)).toMatchObject({ options: { question: "what for lunch" }, problems: [] });
+});
+
+it("keeps any other word with a colon as part of the words", () => {
+  expect(parseSlash("/poll Lunch options: pizza or tacos", commands)).toMatchObject({ options: { question: "Lunch options: pizza or tacos" }, problems: [] });
+  expect(parseSlash("/poll Note: what for lunch?", commands)).toMatchObject({ options: { question: "Note: what for lunch?" }, problems: [] });
 });

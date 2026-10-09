@@ -50,8 +50,9 @@ export function parseSlash(input: string, commands: CommandSpec[]): Parsed | nul
   const problems: string[] = [];
   if (!command) return { command, name, options, problems: name ? [`There's no /${name} yet`] : [] };
   const specs = command.options ?? [];
-  // An option named with nothing after it (`question:`, as picking it leaves it) isn't given: it's no value either.
-  const rest = match[2].replace(/(^|\s)\w+:(?=\s|$)/g, "$1");
+  // One of its options named with nothing after it (`question:`, as picking it leaves it) isn't given: it's no value
+  // either. Any other word with a colon ("Lunch options: pizza") is just words.
+  const rest = match[2].replace(/(^|\s)(\w+):(?=\s|$)/g, (all, lead: string, word: string) => (specs.some((option) => option.name === word.toLowerCase()) ? lead : all));
   let consumed = "";
   for (const found of rest.matchAll(OPTION)) {
     consumed += found[0];
