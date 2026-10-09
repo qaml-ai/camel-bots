@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, HANDLERS, type BotEvent, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type Json, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, HANDLERS, type BotEvent, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { FILE_LIMITS } from "../discord/files.ts";
 import { errorText } from "./rpc.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 
@@ -127,7 +128,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 }
 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
-export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe"] as const;
+export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -139,7 +140,6 @@ const record = (value: unknown, name: string) => {
   return value as Record<string, unknown>;
 };
 const agentName = (value: unknown) => optional(value, "name", string) ?? null;
-const message = (value: unknown) => typeof value === "string" ? value : record(value, "message") as OutgoingMessage;
 const sqlValue = (value: unknown): SqlValue => {
   if (value === null || typeof value === "string" || typeof value === "number") return value;
   if (typeof value === "boolean") return value ? 1 : 0;
@@ -154,14 +154,19 @@ const sqlParams = (value: unknown) => {
 };
 /** camelRun's limits on one audio file, and on the audio of one ctx.ai call or agent turn. */
 export const AUDIO_LIMITS = Object.freeze({ bytes: 25_000_000, seconds: 30 * 60, files: 5 });
-const AUDIO_HOSTS = ["cdn.discordapp.com", "media.discordapp.net"];
-/** An attachment of a message event, as audio to transcribe: its URL on Discord's CDN, and what it says of itself. */
-const audioInput = (value: unknown, name: string): AudioInput => {
-  const given = record(value, name);
+const DISCORD_CDN = ["cdn.discordapp.com", "media.discordapp.net"];
+/** An attachment's URL: on Discord's CDN, over https. */
+const attachmentUrl = (given: Record<string, unknown>, name: string) => {
   const url = string(given.url, `${name}.url`);
   let host;
   try { const parsed = new URL(url); host = parsed.protocol === "https:" ? parsed.hostname : null; } catch { host = null; }
-  if (!host || !AUDIO_HOSTS.includes(host)) throw new TypeError(`${name} must be an attachment of a Discord message (its url on cdn.discordapp.com)`);
+  if (!host || !DISCORD_CDN.includes(host)) throw new TypeError(`${name} must be an attachment of a Discord message (its url on cdn.discordapp.com)`);
+  return url;
+};
+/** An attachment of a message event, as audio to transcribe: its URL on Discord's CDN, and what it says of itself. */
+const audioInput = (value: unknown, name: string): AudioInput => {
+  const given = record(value, name);
+  const url = attachmentUrl(given, name);
   const contentType = optional(given.contentType, `${name}.contentType`, string);
   if (contentType && !/^(audio|video)\//.test(contentType)) throw new TypeError(`${name} is ${contentType}, not audio`);
   if (typeof given.size === "number" && given.size > AUDIO_LIMITS.bytes) throw new TypeError(`${name} is over 25 MB, the most transcription takes`);
@@ -179,8 +184,100 @@ const audioList = (value: unknown) => {
 const encodeRow = (row: SqlRow) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key,
   typeof value === "bigint" ? { $bigint: String(value) } : value instanceof Uint8Array ? { $bytes: Buffer.from(value).toString("base64") } : value]));
 
+/** One event's files, held here while it runs and gone with it: at most this many, and bytes in all. */
+export const EVENT_FILES = Object.freeze({ files: 32, bytes: 48 * 1024 * 1024 });
+/** camelRun's limits on images to edit: 4, PNG, JPEG or WebP, 25 MB each. */
+export const IMAGE_INPUT = Object.freeze({ images: 4, bytes: 25_000_000, types: ["image/png", "image/jpeg", "image/webp"] });
+const IMAGE_OPTIONS = { size: ["1024x1024", "1536x1024", "1024x1536"], quality: ["low", "medium", "high"] } as const;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+const EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
+
+/**
+ * The files a bot uses in one event, by handle: the bytes it uploads (`file_put`, in chunks small enough for the
+ * bridge), and the images it makes. Its messages and image edits name them by handle, so their bytes cross the bridge
+ * once, or (an image made) never.
+ */
+class EventFiles {
+  readonly #files = new Map<string, { chunks: Buffer[]; bytes: number; name?: string; contentType?: string }>();
+  #bytes = 0;
+
+  #room(bytes: number) {
+    if (this.#bytes + bytes > EVENT_FILES.bytes) throw new RangeError(`an event's files are ${EVENT_FILES.bytes / 1024 / 1024} MiB at most`);
+    this.#bytes += bytes;
+  }
+
+  #create(entry: { chunks: Buffer[]; bytes: number; name?: string; contentType?: string }) {
+    if (this.#files.size >= EVENT_FILES.files) throw new RangeError(`an event has ${EVENT_FILES.files} files at most`);
+    const handle = `file-${this.#files.size + 1}`;
+    this.#files.set(handle, entry);
+    return handle;
+  }
+
+  /** Add a chunk of base64 to an upload (a new one without a handle); its handle. */
+  put(handle: string | null, base64: string): string {
+    if (!BASE64.test(base64) || base64.length % 4) throw new TypeError("a file's data must be base64 (or a Uint8Array)");
+    const chunk = Buffer.from(base64, "base64");
+    const entry = handle === null ? undefined : this.#files.get(handle);
+    if (handle !== null && !entry) throw new TypeError(`no file ${handle} in this event`);
+    if ((entry?.bytes ?? 0) + chunk.length > FILE_LIMITS.bytes) throw new RangeError(`a file is ${FILE_LIMITS.bytes / 1024 / 1024} MiB at most`);
+    this.#room(chunk.length);
+    if (entry) { entry.chunks.push(chunk); entry.bytes += chunk.length; return handle!; }
+    return this.#create({ chunks: [chunk], bytes: chunk.length });
+  }
+
+  add(data: Uint8Array, name: string, contentType: string): string {
+    this.#room(data.byteLength);
+    return this.#create({ chunks: [Buffer.from(data.buffer, data.byteOffset, data.byteLength)], bytes: data.byteLength, name, contentType });
+  }
+
+  get(handle: unknown, name: string): { data: Uint8Array; name?: string; contentType?: string } {
+    const entry = typeof handle === "string" ? this.#files.get(handle) : undefined;
+    if (!entry) throw new TypeError(`${name} is no file of this event: an image or file is used in the event that made it`);
+    if (entry.chunks.length > 1) entry.chunks = [Buffer.concat(entry.chunks)];
+    const chunk = entry.chunks[0]!;
+    const data = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    return { data, ...(entry.name ? { name: entry.name } : {}), ...(entry.contentType ? { contentType: entry.contentType } : {}) };
+  }
+}
+
 /** The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. */
 function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }): ToolBridge {
+  const files = new EventFiles();
+  /** A message's files, by handle (the prelude uploads a file's bytes first), as their bytes. */
+  const message = (value: unknown): OutgoingMessage | string => {
+    if (typeof value === "string") return value;
+    const given = record(value, "message");
+    if (given.files === undefined) return given as OutgoingMessage;
+    if (!Array.isArray(given.files)) throw new TypeError("files must be an array");
+    if (given.files.length > FILE_LIMITS.files) throw new TypeError(`files has ${given.files.length} items; the limit is ${FILE_LIMITS.files}`);
+    return { ...given, files: given.files.map((entry, index): OutgoingFile => {
+      const at = `files[${index}]`;
+      const file = record(entry, at);
+      const stored = files.get(file.handle, at);
+      const name = optional(file.name, `${at}.name`, string) ?? stored.name;
+      if (!name) throw new TypeError(`${at} needs a name`);
+      const contentType = optional(file.contentType, `${at}.contentType`, string) ?? stored.contentType;
+      return { name, data: stored.data, ...(contentType ? { contentType } : {}) };
+    }) } as OutgoingMessage;
+  };
+  /** An image to edit: an attachment (camelRun fetches its URL) or an event's file, PNG, JPEG or WebP. */
+  const imageInput = (value: unknown, at: string): NonNullable<ImageRequest["images"]>[number] => {
+    const given = record(value, at);
+    const contentType = optional(given.contentType, `${at}.contentType`, string);
+    if (given.handle === undefined) {
+      const url = attachmentUrl(given, at);
+      if (contentType && !IMAGE_INPUT.types.includes(contentType)) throw new TypeError(`${at} is ${contentType}; images to edit are PNG, JPEG or WebP`);
+      if (typeof given.size === "number" && given.size > IMAGE_INPUT.bytes) throw new TypeError(`${at} is over 25 MB, the most an image to edit may be`);
+      return { url };
+    }
+    const stored = files.get(given.handle, at);
+    const name = (optional(given.name, `${at}.name`, string) ?? stored.name)?.toLowerCase();
+    const type = contentType ?? stored.contentType ?? (name ? Object.entries(EXTENSIONS).find(([, ext]) => name.endsWith(`.${ext}`))?.[0] : undefined);
+    if (!type || !IMAGE_INPUT.types.includes(type)) throw new TypeError(`${at} is ${type ?? "of no known type"}; images to edit are PNG, JPEG or WebP (give its contentType)`);
+    if (stored.data.byteLength > IMAGE_INPUT.bytes) throw new TypeError(`${at} is over 25 MB, the most an image to edit may be`);
+    return { data: stored.data, contentType: type };
+  };
+  let made = 0;
   // One statement at a time, in the order the bot made them (BotHost.sql): the guest sends its calls in order, and
   // each starts only once the one before it has settled, so a Promise.all keeps its order, in a transaction or out.
   let statements: Promise<unknown> = Promise.resolve();
@@ -265,6 +362,25 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
       return host.agent.send(agentName(args.name), string(args.key, "key"), string(args.text, "text"), {
         ...(stream ? { stream } : {}), ...(user ? { user } : {}), ...(maxUsd !== undefined ? { maxUsd } : {}), ...(data ? { data } : {}), ...(audio?.length ? { audio } : {}),
       });
+    },
+    file_put: async args => files.put(optional(args.handle, "handle", string) ?? null, string(args.data, "data")),
+    images_generate: async args => {
+      const prompt = string(args.prompt, "prompt");
+      if (!prompt.trim()) throw new TypeError("prompt must not be empty");
+      if (prompt.length > 32_000) throw new TypeError("prompt is 32,000 characters at most");
+      const size = optional(args.size, "size", string), quality = optional(args.quality, "quality", string);
+      if (size && !(IMAGE_OPTIONS.size as readonly string[]).includes(size)) throw new TypeError(`size must be ${IMAGE_OPTIONS.size.join(", ")}`);
+      if (quality && !(IMAGE_OPTIONS.quality as readonly string[]).includes(quality)) throw new TypeError(`quality must be ${IMAGE_OPTIONS.quality.join(", ")}`);
+      const images = optional(args.images, "images", value => {
+        if (!Array.isArray(value)) throw new TypeError("images must be an array of attachments or files");
+        if (value.length > IMAGE_INPUT.images) throw new TypeError(`images takes at most ${IMAGE_INPUT.images}`);
+        return value.map((entry, index) => imageInput(entry, `images[${index}]`));
+      });
+      const image = await host.images.generate({
+        prompt, ...(size ? { size: size as ImageRequest["size"] } : {}), ...(quality ? { quality: quality as ImageRequest["quality"] } : {}), ...(images?.length ? { images } : {}),
+      });
+      const name = `image-${++made}.${EXTENSIONS[image.contentType] ?? "png"}`;
+      return { handle: files.add(image.data, name, image.contentType), name, contentType: image.contentType, size: image.data.byteLength, width: image.width, height: image.height };
     },
     agent_stop: args => host.agent.stop(agentName(args.name), string(args.key, "key")),
     agent_reset: args => host.agent.reset(agentName(args.name), string(args.key, "key")),

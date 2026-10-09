@@ -10,7 +10,7 @@ import { MessageFlags, isSnowflake } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
-import { ValidationError, parseEmoji, toDiscordMessage } from "./validate.ts";
+import { ValidationError, parseEmoji, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
 
 /** An error the bot sees (a refused action, not an infrastructure failure). */
 export class HostError extends Error {
@@ -59,6 +59,9 @@ export interface DiscordHostOptions {
 }
 
 type DiscordHost = BotHost["discord"];
+
+/** A request's files, when its message has any. */
+const uploading = (files: DiscordMessagePayload["files"]) => (files?.length ? { files } : {});
 
 export class DiscordBotHost implements DiscordHost {
   readonly #rest: DiscordRest;
@@ -132,12 +135,12 @@ export class DiscordBotHost implements DiscordHost {
     if (e.kind === "agent") throw new HostError("an agent event has nothing to reply to; use ctx.discord.send(event.channel, message)");
     if (e.kind === "tool") throw new HostError("a tool call answers its agent with what run returns, not with ctx.reply");
     const interactive = e.kind === "command" || e.kind === "interaction";
-    const payload = this.#message(message, interactive);
+    const { files, ...payload } = this.#message(message, interactive);
     this.#take();
 
     if (e.kind === "message") {
       const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
-        body: { ...payload, message_reference: { message_id: e.message.id, fail_if_not_exists: false } },
+        body: { ...payload, message_reference: { message_id: e.message.id, fail_if_not_exists: false } }, ...uploading(files),
       });
       return { id: await this.#record(e.channel, sent) };
     }
@@ -152,20 +155,20 @@ export class DiscordBotHost implements DiscordHost {
       // reply to a public deferral removes it and follows up privately instead.
       if (privately || payload.flags === undefined) {
         const { flags: _, ...edit } = payload;
-        const sent = await this.#rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body: edit });
+        const sent = await this.#rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body: edit, ...uploading(files) });
         return { id: await this.#record(e.channel, sent) };
       }
       await this.#rest.delete(`${hook}/messages/@original`, { auth: false }).catch(() => undefined);
     }
-    const sent = await this.#rest.post<{ id: Snowflake }>(hook, { auth: false, body: payload });
+    const sent = await this.#rest.post<{ id: Snowflake }>(hook, { auth: false, body: payload, ...uploading(files) });
     return { id: await this.#record(e.channel, sent) };
   }
 
   async send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
     const target = await this.#checkChannel(channel);
-    const payload = this.#message(message, false);
+    const { files, ...payload } = this.#message(message, false);
     this.#take();
-    const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: payload });
+    const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: payload, ...uploading(files) });
     const id = await this.#record(target, sent);
     if (!id) throw new HostError("Discord didn't return the message");
     return { id };
@@ -178,14 +181,15 @@ export class DiscordBotHost implements DiscordHost {
     // A component's message is the bot's own: its custom id was namespaced to this bot and checked on the way in.
     const componentMessage = e.kind === "interaction" && e.message?.id === messageId && target === e.channel;
     if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only edit its own messages");
-    const { flags: _, ...payload } = this.#message(message, false);
+    // With files, the payload's `attachments` lists only them: they replace the message's.
+    const { flags: _, files, ...payload } = this.#message(message, false);
     this.#take();
     if (componentMessage) {
       // After a deferred update, @original is the message the component is on (this also works for ephemeral ones).
-      await this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body: payload });
+      await this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body: payload, ...uploading(files) });
       return;
     }
-    await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body: payload });
+    await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body: payload, ...uploading(files) });
   }
 
   async react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void> {

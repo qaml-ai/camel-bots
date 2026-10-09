@@ -58,6 +58,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
     fetch: async (url, init) => (record("fetch", url, init), { status: 201, headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }),
     ai: overrides.ai ?? (async request => (record("ai", request), { text: `echo: ${request.prompt}` })),
     transcribe: async (audio, options) => (record("transcribe", audio, options), { text: "heard", language: "en", seconds: audio.seconds ?? 1 }),
+    images: { generate: async request => (record("image", request), { data: new Uint8Array([137, 80, 78, 71, request.images?.length ?? 0]), contentType: "image/png", width: 1024, height: 1024 }) },
     schedule: { every: async (name, spec, data) => record("every", name, spec, data), at: async (name, when, data) => record("at", name, when, data), cancel: async name => record("cancel", name) },
     agent: {
       send: async (name, key, text, options) => (record("agent_send", name, key, text, options), { turn: "t1" }),
@@ -487,6 +488,59 @@ test("audio: a message's attachments reach the bot, and ctx.transcribe, ctx.ai a
     "the attachment is over 30 minutes, the most transcription takes",
     "the attachment is over 25 MB, the most transcription takes",
     "audio takes at most 5 attachments",
+  ]);
+});
+
+test("files: a message's files cross by handle, uploaded in chunks; images made and edited are handles too", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const [photo] = event.message.attachments;
+        const image = await ctx.images.generate({ prompt: "a camel", size: "1536x1024", quality: "low" });
+        ctx.log(JSON.stringify(image));
+        const edited = await ctx.images.generate({ prompt: "on a beach", images: [image, photo, { name: "x.png", data: new Uint8Array([1, 2]) }] });
+        const big = new Uint8Array(300_000).map((_, i) => i % 251);
+        await ctx.reply({ content: "here", files: [image, { ...edited, name: "beach.png" }, { name: "notes.txt", data: "aGVsbG8=" }], embeds: [{ image: { url: "attachment://beach.png" } }] });
+        await ctx.discord.send("c2", { files: [{ name: "data.bin.csv", data: big, contentType: "text/csv" }] });
+        const refuse = async (fn) => { try { await fn(); } catch (error) { ctx.log(error.message); } };
+        await refuse(() => ctx.reply({ files: [{ handle: "file-99", name: "a.png" }] }));
+        await refuse(() => ctx.reply({ files: [{ name: "a.txt", data: "not base64!" }] }));
+        await refuse(() => ctx.reply({ files: [photo] }));
+        await refuse(() => ctx.images.generate({ prompt: "x", size: "10x10" }));
+        await refuse(() => ctx.images.generate({ prompt: "x", images: [{ ...photo, url: "https://example.com/a.png" }] }));
+        await refuse(() => ctx.images.generate({ prompt: "x", images: [{ name: "a.gif", data: new Uint8Array([1]) }] }));
+        await refuse(() => ctx.images.generate({ prompt: "x", images: [image, image, image, image, image] }));
+        await refuse(() => ctx.discord.send("c2", { files: [{ name: "huge.txt", data: new Uint8Array(10 * 1024 * 1024 + 1) }] }));
+      },
+    };
+  `);
+  const url = "https://cdn.discordapp.com/attachments/c1/2/cat.png?ex=1";
+  const event = { ...events.message, message: { ...events.message.message, attachments: [{ id: "2", name: "cat.png", url, contentType: "image/png", size: 100 }] } } satisfies BotEvent;
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const png = (n: number) => new Uint8Array([137, 80, 78, 71, n]);
+  assert.deepEqual(calls.slice(0, 2), [
+    ["image", { prompt: "a camel", size: "1536x1024", quality: "low" }],
+    ["image", { prompt: "on a beach", images: [{ data: png(0), contentType: "image/png" }, { url }, { data: new Uint8Array([1, 2]), contentType: "image/png" }] }],
+  ]);
+  const [, , reply, send] = calls as any[];
+  assert.equal(reply[0], "reply");
+  assert.deepEqual(reply[2].files.map((file: any) => [file.name, file.contentType, [...file.data]]), [["image-1.png", "image/png", [...png(0)]], ["beach.png", "image/png", [...png(3)]], ["notes.txt", undefined, [...Buffer.from("hello")]]]);
+  assert.deepEqual(reply[2].embeds, [{ image: { url: "attachment://beach.png" } }]);
+  assert.equal(send[0], "send");
+  assert.deepEqual(Buffer.from(send[2].files[0].data), Buffer.from(new Uint8Array(300_000).map((_, i) => i % 251)));
+  assert.equal(calls.length, 4);
+  assert.deepEqual(JSON.parse(logs[0].slice("info: ".length)), { handle: "file-1", name: "image-1.png", contentType: "image/png", size: 5, width: 1024, height: 1024 });
+  assert.deepEqual(logs.slice(1).map(line => line.slice("info: ".length)), [
+    "files[0] is no file of this event: an image or file is used in the event that made it",
+    "a file's data must be base64 (or a Uint8Array)",
+    "files[0] is no file of this event: an image or file is used in the event that made it",
+    "size must be 1024x1024, 1536x1024, 1024x1536",
+    "images[0] must be an attachment of a Discord message (its url on cdn.discordapp.com)",
+    "images[0] is of no known type; images to edit are PNG, JPEG or WebP (give its contentType)",
+    "images takes at most 4",
+    "a file is 10 MiB at most",
   ]);
 });
 

@@ -163,6 +163,8 @@ export const outgoingMessageSchema = z.object({
   })).optional(),
   components: z.array(z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema])) })).optional(),
   ephemeral: z.boolean().optional(),
+  /** A preview's files: their names, types and sizes, not their bytes. */
+  files: z.array(z.object({ name: z.string(), contentType: z.string(), size: z.number() })).optional(),
 });
 export type OutgoingMessage = z.infer<typeof outgoingMessageSchema>;
 export type MessageButton = z.infer<typeof buttonSchema>;

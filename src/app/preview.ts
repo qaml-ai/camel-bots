@@ -2,11 +2,14 @@ import { randomInt } from "node:crypto";
 import type { BotEvent, BotHost, OutgoingMessage, Snowflake } from "../types.ts";
 import { HostError, ValidationError, isSnowflake, parseEmoji, toDiscordMessage } from "../discord/index.ts";
 
+/** A previewed message: the payload Discord would get, its files by name, type and size (not their bytes). */
+export type PreviewMessage = Omit<ReturnType<typeof toDiscordMessage>, "files"> & { files?: Array<{ name: string; contentType: string; size: number }> };
+
 /** What a previewed handler did on Discord, instead of doing it. */
 export type PreviewAction =
-  | { type: "reply"; id: Snowflake; message: ReturnType<typeof toDiscordMessage> }
-  | { type: "send"; id: Snowflake; channel: Snowflake; message: ReturnType<typeof toDiscordMessage> }
-  | { type: "edit"; channel: Snowflake; messageId: Snowflake; message: ReturnType<typeof toDiscordMessage> }
+  | { type: "reply"; id: Snowflake; message: PreviewMessage }
+  | { type: "send"; id: Snowflake; channel: Snowflake; message: PreviewMessage }
+  | { type: "edit"; channel: Snowflake; messageId: Snowflake; message: PreviewMessage }
   | { type: "react"; channel: Snowflake; messageId: Snowflake; emoji: string };
 
 /** A message id for a message that was never sent: a snowflake for now, so it reads like one. */
@@ -22,9 +25,12 @@ export class RecordingDiscordHost implements Pick<BotHost["discord"], "reply" | 
   private readonly event: BotEvent;
   constructor(event: BotEvent) { this.event = event; }
 
-  private message(message: OutgoingMessage | string, ephemeral: boolean) {
-    try { return toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral }); }
+  private message(message: OutgoingMessage | string, ephemeral: boolean): PreviewMessage {
+    let payload;
+    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
+    const { files, ...rest } = payload;
+    return files ? { ...rest, files: files.map(file => ({ name: file.name, contentType: file.contentType, size: file.data.byteLength })) } : rest;
   }
 
   private channel(channel: unknown): Snowflake {

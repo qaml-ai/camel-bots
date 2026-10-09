@@ -16,7 +16,7 @@ test("a string becomes content; mentions never reach roles or @everyone", () => 
 test("content length: 2000 is fine, 2001 is not; an empty message is refused", () => {
   ok("x".repeat(2000));
   bad("x".repeat(2001), /2001 characters; the limit is 2000/);
-  bad({}, /needs content, embeds or components/);
+  bad({}, /needs content, embeds, components or files/);
   bad({ content: "" }, /needs content/);
   bad(42, /must be an object/);
 });

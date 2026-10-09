@@ -400,6 +400,61 @@ test("ai: transcription through camelRun (ctx.transcribe, and audio in ctx.ai), 
   } finally { console.error = errors; server.close(); }
 });
 
+test("ai: images through camelRun (ctx.images.generate), billed to the bot's day; its refusals in words for people", async () => {
+  const replies: Array<{ status: number; body: unknown }> = [];
+  const calls: Array<{ path: string; body: any; authorization?: string }> = [];
+  const png = Buffer.from([137, 80, 78, 71]);
+  const server = await serve(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    calls.push({ path: req.url!, body: JSON.parse(text), authorization: req.headers.authorization });
+    res.setHeader("content-type", "application/json");
+    const reply = replies.shift() ?? { status: 200, body: { images: [{ contentType: "image/png", width: 1536, height: 1024, data: png.toString("base64") }], model: "openai/gpt-image-2.5-flare", usage: { inputTokens: 16, outputTokens: 343 }, costUsd: 0.01037 } };
+    res.statusCode = reply.status;
+    res.end(JSON.stringify(reply.body));
+  });
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const spent = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1", [bot])).rows[0]?.usd ?? 0);
+    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
+    const url = "https://cdn.discordapp.com/attachments/1/2/cat.png?ex=1";
+    const image = await ai.image("b", { prompt: "a camel", size: "1536x1024", quality: "low", images: [{ url }, { data: new Uint8Array([1, 2, 3]), contentType: "image/png" }] });
+    assert.deepEqual(image, { data: new Uint8Array(png), contentType: "image/png", width: 1536, height: 1024 });
+    assert.deepEqual(calls[0], { path: "/v1/images", authorization: "Bearer k", body: { prompt: "a camel", context: { bot: "b" }, size: "1536x1024", quality: "low", images: [{ url }, { data: "AQID" }] } });
+    assert.equal(await spent("b"), 0.01037);
+
+    replies.push({ status: 400, body: { type: "error", error: "OpenAI's safety system refused this request (violence)", code: "IMAGE_REFUSED", stage: "input", categories: ["violence"] } });
+    await assert.rejects(ai.image("b", { prompt: "x" }), /refused by the safety system \(violence\): the prompt or images given broke its rules/);
+    replies.push({ status: 400, body: { error: "refused", code: "IMAGE_REFUSED", stage: "output", categories: [] } });
+    await assert.rejects(ai.image("b", { prompt: "x" }), /refused by the safety system: the image made broke its rules/);
+    replies.push({ status: 402, body: { error: "This tenant has reached its monthly spend limit", code: "SPEND_LIMIT" } });
+    await assert.rejects(ai.image("b", { prompt: "x" }), /AI service's spending limit/);
+    replies.push({ status: 429, body: { error: "slow down", code: "RATE_LIMITED" } });
+    await assert.rejects(ai.image("b", { prompt: "x" }), /busy; try again in a moment/);
+    replies.push({ status: 415, body: { error: "images[0] is image/gif; images are PNG, JPEG or WebP", code: "UNSUPPORTED_IMAGE" } });
+    await assert.rejects(ai.image("b", { prompt: "x" }), /The image could not be made: images\[0\] is image\/gif/);
+    replies.push({ status: 400, body: { error: "No OpenAI key", code: "IMAGE_UNAVAILABLE" } });
+    await assert.rejects(ai.image("b", { prompt: "x" }), /Making images is not available right now/);
+    replies.push({ status: 502, body: { error: "provider down", code: "IMAGE_FAILED" } });
+    await assert.rejects(ai.image("b", { prompt: "x" }), /Making the image failed; try again/);
+    assert.equal(await spent("b"), 0.01037);
+
+    // The budget: checked against the most the image can cost before camelRun is asked.
+    const before = calls.length;
+    await db.query("update bot_ai_spend set usd = 0.96 where bot = 'b'");
+    await assert.rejects(ai.image("b", { prompt: "x", quality: "high" }), /costs up to \$0\.0527, more than the \$0\.0400 left of today's AI budget/);
+    assert.equal(calls.length, before);
+    await ai.image("b", { prompt: "x" });
+    await db.query("update bot_ai_spend set usd = 1 where bot = 'b'");
+    await assert.rejects(ai.image("b", { prompt: "x", quality: "low" }), /used today's AI budget/);
+    assert.equal(calls.length, before + 1);
+  } finally { console.error = errors; server.close(); }
+});
+
 test("a failed commit's reason: what the bot's writes ran into is code, losing the bot is host", () => {
   const failed = (code?: string) => Object.assign(new Error("x"), code ? { code } : {});
   assert.deepEqual(["quota", "timeout", "refused", "ERR_SQLITE_ERROR", "lost_claim", undefined].map(code => commitReason(failed(code))), ["code", "code", "code", "code", "host", "host"]);

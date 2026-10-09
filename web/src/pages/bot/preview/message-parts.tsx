@@ -1,4 +1,4 @@
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Paperclip } from "lucide-react";
 import type { MessageButton, MessageSelect, OutgoingMessage } from "@/api";
 import { Markdown } from "@/components/markdown";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -32,10 +32,39 @@ export function EmbedView({ embed }: { embed: Embed }) {
             </div>
           ) : null}
         </div>
-        {embed.thumbnail ? <img src={embed.thumbnail.url} alt="" className="size-16 rounded object-cover" /> : null}
+        {embed.thumbnail ? <EmbedImage url={embed.thumbnail.url} thumbnail /> : null}
       </div>
-      {embed.image ? <img src={embed.image.url} alt="" className="max-h-72 rounded object-cover" /> : null}
+      {embed.image ? <EmbedImage url={embed.image.url} /> : null}
       {embed.footer ? <div className="text-xs text-dc-muted">{embed.footer.text}</div> : null}
+    </div>
+  );
+}
+
+/** An embed's image; one of the message's files (`attachment://`) has no URL in a preview, so it shows its name. */
+function EmbedImage({ url, thumbnail }: { url: string; thumbnail?: boolean }) {
+  if (url.startsWith("attachment://")) {
+    return (
+      <div className={cn("grid place-items-center rounded bg-dc-muted/15 p-2 text-center text-xs break-all text-dc-muted", thumbnail ? "size-16" : "h-40")}>
+        {url.slice("attachment://".length)}
+      </div>
+    );
+  }
+  return <img src={url} alt="" className={thumbnail ? "size-16 rounded object-cover" : "max-h-72 rounded object-cover"} />;
+}
+
+const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} bytes`);
+
+/** A message's files, by name and size (a preview has no bytes). */
+export function FilesView({ files }: { files: NonNullable<OutgoingMessage["files"]> }) {
+  return (
+    <div className="mt-1 flex flex-wrap gap-2">
+      {files.map((file, index) => (
+        <div key={index} className="flex max-w-[432px] items-center gap-2 rounded-md border border-dc-muted/20 bg-dc-embed px-3 py-2 text-sm">
+          <Paperclip aria-hidden className="size-4 shrink-0 text-dc-muted" />
+          <span className="truncate text-[#00a8fc]">{file.name}</span>
+          <span className="shrink-0 text-xs text-dc-muted">{size(file.size)}</span>
+        </div>
+      ))}
     </div>
   );
 }

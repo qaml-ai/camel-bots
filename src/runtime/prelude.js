@@ -104,12 +104,45 @@
     },
   });
 
+  // A file's bytes cross the bridge as base64 in chunks under its 128 KB a call (a multiple of 4 characters), and the
+  // host holds them for the event under a handle, which messages and image edits name instead.
+  const CHUNK = 96 * 1024;
+  const upload = async data => {
+    const base64 = typeof data === "string" ? data.replace(/^data:[^,]*;base64,/, "").replace(/\s+/g, "")
+      : data instanceof Uint8Array ? data.toBase64()
+      : data instanceof ArrayBuffer ? new Uint8Array(data).toBase64() : null;
+    if (base64 === null) throw new TypeError("a file's data is a Uint8Array or a base64 string");
+    let handle = null;
+    for (let at = 0; at === 0 || base64.length > at; at += CHUNK) handle = await call("file_put", { handle, data: base64.slice(at, at + CHUNK) });
+    return handle;
+  };
+  // A file as the bridge takes it: by handle (an image the bot made, or bytes uploaded first), with its name and type.
+  const fileRef = async file => {
+    if (!file || typeof file !== "object") return file;
+    if (file.data !== undefined && file.handle === undefined) return { handle: await upload(file.data), name: file.name, contentType: file.contentType };
+    if (file.handle !== undefined) return { handle: file.handle, name: file.name, contentType: file.contentType };
+    return file;
+  };
+  const fileRefs = async list => {
+    if (!Array.isArray(list)) return list;
+    const refs = [];
+    for (const file of list) refs.push(await fileRef(file));
+    return refs;
+  };
+  // A message with files uploads them first; one without is called at once, so calls keep the order they were made in.
+  const withMessage = (name, args, message) => {
+    if (!message || typeof message !== "object" || message.files === undefined) return call(name, { ...args, message });
+    const sent = fileRefs(message.files).then(files => call(name, { ...args, message: { ...message, files } }));
+    calls.push(sent);
+    return sent;
+  };
+
   const ctx = Object.freeze({
-    reply: message => call("reply", { message }),
+    reply: message => withMessage("reply", {}, message),
     discord: Object.freeze({
-      send: (channel, message) => call("discord_send", { channel, message }),
-      edit: (messageId, message, channel) => call("discord_edit", { messageId, message, channel }),
-      react: (emoji, messageId, channel) => call("discord_react", { emoji, messageId, channel }),
+      send: (channel, message) => withMessage("discord_send", { channel }, message),
+      edit: (messageId, message, channel) => withMessage("discord_edit", { messageId, channel }, message),
+    react: (emoji, messageId, channel) => call("discord_react", { emoji, messageId, channel }),
     }),
     sql,
     kv,
@@ -124,6 +157,11 @@
     },
     ai: request => call("ai", typeof request === "string" ? { prompt: request } : request),
     transcribe: (attachment, options = {}) => call("transcribe", { audio: attachment, options }),
+    images: Object.freeze({
+      generate: async (request = {}) => Object.freeze(await call("images_generate", {
+        prompt: request.prompt, size: request.size, quality: request.quality, images: await fileRefs(request.images),
+      })),
+    }),
     schedule: Object.freeze({
       every: (name, spec, data) => call("schedule_every", { name, spec, data }),
       // A Date crosses as its ISO string (an invalid one throws here).

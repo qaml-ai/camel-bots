@@ -40,6 +40,8 @@ export async function fakeAgentRuntime() {
     refusePrompt: 0,
     /** POST /v1/transcriptions answers this status and body (a transcript of the URL by default). */
     transcription: null as null | { status: number; body: unknown },
+    /** POST /v1/images answers this status and body (a 4-byte "PNG" of the asked size by default). */
+    image: null as null | { status: number; body: unknown },
     /** Where the bots' MCP endpoint is, and the public URL its tokens are for. */
     toolsUrl: "", publicUrl: "",
   };
@@ -76,6 +78,11 @@ export async function fakeAgentRuntime() {
     if (req.method === "POST" && path === "/v1/transcriptions") {
       if (state.transcription) return send(state.transcription.status, state.transcription.body);
       return send(200, { text: `What ${new URL(body.url).pathname.split("/").at(-1)} said.`, language: "en", durationSeconds: 8, model: "openai/gpt-transcribe", costUsd: 0.0006 });
+    }
+    if (req.method === "POST" && path === "/v1/images") {
+      if (state.image) return send(state.image.status, state.image.body);
+      const [width, height] = String(body.size ?? "1024x1024").split("x").map(Number);
+      return send(200, { images: [{ contentType: "image/png", width, height, data: Buffer.from([137, 80, 78, 71, body.images?.length ?? 0]).toString("base64") }], model: "openai/gpt-image-2.5-flare", usage: { inputTokens: 16, outputTokens: 439 }, costUsd: 0.0133 });
     }
     if (req.method === "POST" && path === "/v1/definitions") {
       const key = String(req.headers["idempotency-key"]);

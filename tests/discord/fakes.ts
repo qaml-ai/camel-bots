@@ -10,6 +10,8 @@ export interface RecordedRequest {
   path: string;
   headers: IncomingMessage["headers"];
   body: any;
+  /** A multipart request's files (its body is its payload_json). */
+  files?: Array<{ field: string; name: string; type: string; data: Buffer }>;
   at: number;
 }
 
@@ -40,12 +42,23 @@ export class FakeRest {
     this.#server = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
-      const text = Buffer.concat(chunks).toString("utf8");
+      const raw = Buffer.concat(chunks);
+      const text = raw.toString("utf8");
       let body: any = text;
-      try {
-        body = text ? JSON.parse(text) : null;
-      } catch {}
-      const recorded: RecordedRequest = { method: req.method!, path: req.url!.replace(/^\/api\/v10/, ""), headers: req.headers, body, at: Date.now() };
+      let files: RecordedRequest["files"];
+      if (String(req.headers["content-type"]).startsWith("multipart/form-data")) {
+        const form = await new Request("http://fake", { method: "POST", headers: { "content-type": req.headers["content-type"]! }, body: raw }).formData();
+        body = JSON.parse(String(form.get("payload_json")));
+        files = [];
+        for (const [field, value] of form) {
+          if (typeof value !== "string") files.push({ field, name: value.name, type: value.type, data: Buffer.from(await value.arrayBuffer()) });
+        }
+      } else {
+        try {
+          body = text ? JSON.parse(text) : null;
+        } catch {}
+      }
+      const recorded: RecordedRequest = { method: req.method!, path: req.url!.replace(/^\/api\/v10/, ""), headers: req.headers, body, ...(files ? { files } : {}), at: Date.now() };
       this.requests.push(recorded);
       const out = (await this.handler(recorded)) ?? { body: { id: this.nextId() } };
       if (out.hang) return;

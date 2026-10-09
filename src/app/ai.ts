@@ -1,21 +1,35 @@
 import type pg from "pg";
 import { Agents } from "@camelai/run";
-import type { AudioInput, BotHost, Transcript } from "../types.ts";
+import type { AudioInput, BotHost, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type TranscribeOptions = Parameters<BotHost["transcribe"]>[1];
 
-/** `ctx.ai` and `ctx.transcribe` for a bot: what the dispatcher calls. */
+/** `ctx.ai`, `ctx.transcribe` and `ctx.images` for a bot: what the dispatcher calls. */
 export interface Ai {
   run(bot: string, request: AiRequest): Promise<{ text: string; json?: unknown }>;
   transcribe(bot: string, audio: AudioInput, options?: TranscribeOptions): Promise<Transcript>;
+  image(bot: string, request: ImageRequest): Promise<GeneratedImage>;
 }
 
 /** camelRun's price for transcription (gpt-transcribe, $0.0045 a minute), to refuse audio the budget left can't pay for. */
 const USD_PER_AUDIO_SECOND = 0.0045 / 60;
 /** One transcription, waited for past the event's end so its cost is still recorded (camelRun gives up at 5 minutes). */
 const TRANSCRIBE_TIMEOUT_MS = 310_000;
+
+/**
+ * The most one image costs on camelRun (gpt-image-2.5-flare at OpenAI's prices, docs/guides/images.md): the larger of
+ * its sizes' output at the quality, each image given to edit (1,536 image tokens at most, $8 per million), and the
+ * prompt's text ($5 per million tokens, at most a token a character).
+ */
+const IMAGE_USD = { low: 0.0059, medium: 0.0132, high: 0.0527 } as const;
+const USD_PER_IMAGE_INPUT = 1_536 * 8e-6;
+const USD_PER_PROMPT_CHARACTER = 5e-6;
+export const imageEstimate = (request: ImageRequest) =>
+  IMAGE_USD[request.quality ?? "medium"] + (request.images?.length ?? 0) * USD_PER_IMAGE_INPUT + request.prompt.length * USD_PER_PROMPT_CHARACTER;
+/** One image request, waited for past the event's end so its cost is still recorded (camelRun gives the provider 3 minutes). */
+const IMAGE_TIMEOUT_MS = 200_000;
 
 const clock = (seconds: number) => { const s = Math.round(seconds); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
@@ -89,6 +103,53 @@ export class CamelRunAi implements Ai {
     }
     await this.record(bot, Number(result.costUsd ?? 0));
     return { text: result.text, language: result.language ?? null, seconds: result.durationSeconds };
+  }
+
+  /**
+   * `ctx.images.generate`: camelRun's `POST /v1/images` (one image, as base64), its cost added to the bot's day. A
+   * request whose most it can cost is more than the budget left is refused first.
+   */
+  async image(bot: string, request: ImageRequest): Promise<GeneratedImage> {
+    const left = this.options.dailyUsd - await this.spent(bot);
+    if (left <= 0) throw new HostError(`This bot has used today's AI budget ($${this.options.dailyUsd}); it resets at midnight UTC`);
+    const estimate = imageEstimate(request);
+    if (estimate > left) throw new HostError(`This image costs up to $${estimate.toFixed(4)}, more than the $${left.toFixed(4)} left of today's AI budget`);
+    const body = {
+      prompt: request.prompt, context: { bot },
+      ...(request.size ? { size: request.size } : {}), ...(request.quality ? { quality: request.quality } : {}),
+      ...(request.images?.length ? { images: request.images.map(image => "url" in image ? { url: image.url } : { data: Buffer.from(image.data).toString("base64") }) } : {}),
+    };
+    let response: Response;
+    let answer: any;
+    try {
+      response = await (this.options.fetch ?? fetch)(new URL("/v1/images", this.options.url), {
+        method: "POST", headers: { authorization: `Bearer ${this.options.apiKey}`, "content-type": "application/json" },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
+      });
+      answer = await response.json().catch(() => null);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "image_failed", bot, error: (error as Error).message }));
+      throw new HostError("Making the image failed; try again");
+    }
+    if (!response.ok) {
+      const code = typeof answer?.code === "string" ? answer.code : undefined;
+      const message = typeof answer?.error === "string" ? answer.error : "";
+      console.error(JSON.stringify({ type: "image_failed", bot, status: response.status, code, error: message }));
+      if (code === "IMAGE_REFUSED") {
+        const categories = Array.isArray(answer.categories) && answer.categories.length ? ` (${answer.categories.join(", ")})` : "";
+        throw new HostError(`The image was refused by the safety system${categories}: ${answer.stage === "output" ? "the image made" : "the prompt or images given"} broke its rules`);
+      }
+      if (response.status === 402) throw new HostError(SERVICE_LIMIT);
+      if (response.status === 429) throw new HostError("The AI service is busy; try again in a moment");
+      if (code === "IMAGE_UNAVAILABLE") throw new HostError("Making images is not available right now");
+      // camelRun's own words for a request it won't take: an image to edit too large, of a type it can't read, a URL it can't fetch.
+      if (response.status === 400 || response.status === 413 || response.status === 415) throw new HostError(`The image could not be made: ${message || code || response.status}`);
+      throw new HostError("Making the image failed; try again");
+    }
+    await this.record(bot, Number(answer?.costUsd ?? 0));
+    const image = answer?.images?.[0];
+    if (typeof image?.data !== "string") throw new HostError("Making the image failed; try again");
+    return { data: new Uint8Array(Buffer.from(image.data, "base64")), contentType: image.contentType ?? "image/png", width: image.width, height: image.height };
   }
 
   private async spent(bot: string): Promise<number> {

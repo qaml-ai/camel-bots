@@ -32,7 +32,12 @@ export interface RequestOptions {
   auth?: boolean;
   /** Retries after a 429 or a 5xx, instead of the client's `maxRetries` (0: fail at once, with the wait in the error). */
   retries?: number;
+  /** Upload these with `body` as multipart: `files[n]`, the body as `payload_json` (with its `attachments`). */
+  files?: Array<{ name: string; data: Uint8Array; contentType: string }>;
 }
+
+/** An upload's attempt gets this many times the client's per-attempt time (still within the request's deadline). */
+const UPLOAD_TIME = 3;
 
 export class DiscordApiError extends Error {
   readonly status: number;
@@ -219,7 +224,8 @@ export class DiscordRest {
     for (const [k, v] of Object.entries(options.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
     const headers: Record<string, string> = { "user-agent": this.#userAgent };
     if (options.auth !== false) headers.authorization = `Bot ${this.#token}`;
-    if (options.body !== undefined) headers["content-type"] = "application/json";
+    // Multipart sets its own content type, with the boundary.
+    if (options.body !== undefined && !options.files?.length) headers["content-type"] = "application/json";
     const maxRetries = options.retries ?? this.#maxRetries;
 
     for (let attempt = 0; ; attempt++) {
@@ -229,14 +235,14 @@ export class DiscordRest {
       if (bucket && bucket.remaining <= 0) await this.#waitUntil(bucket.resetAt, deadline, route);
       if (bucket && bucket.remaining > 0) bucket.remaining--;
 
-      const timeout = Math.min(this.#timeoutMs, deadline - Date.now());
+      const timeout = Math.min(this.#timeoutMs * (options.files?.length ? UPLOAD_TIME : 1), deadline - Date.now());
       if (timeout <= 0) throw new RateLimitedError(route, 0);
       let response: Response;
       try {
         response = await fetch(url, {
           method,
           headers,
-          body: options.body === undefined ? undefined : JSON.stringify(options.body),
+          body: options.files?.length ? multipart(options.body, options.files) : options.body === undefined ? undefined : JSON.stringify(options.body),
           signal: AbortSignal.timeout(timeout),
         });
       } catch (error) {
@@ -294,6 +300,13 @@ export class DiscordRest {
     const now = Date.now();
     for (const [key, bucket] of this.#buckets) if (bucket.resetAt <= now) this.#buckets.delete(key);
   }
+}
+
+function multipart(body: unknown, files: NonNullable<RequestOptions["files"]>): FormData {
+  const form = new FormData();
+  form.append("payload_json", JSON.stringify(body ?? {}));
+  files.forEach((file, i) => form.append(`files[${i}]`, new Blob([file.data as Uint8Array<ArrayBuffer>], { type: file.contentType }), file.name));
+  return form;
 }
 
 function retryAfter(headers: Headers, body: unknown): number {

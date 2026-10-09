@@ -142,7 +142,23 @@ export interface OutgoingMessage {
   components?: Array<{ type: "row"; components: Array<{ type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean } | { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number }> }>;
   /** Only for interaction replies. */
   ephemeral?: boolean;
+  /** Uploaded with it, as attachments (an embed's `attachment://<name>` shows one); an edit's replace the message's. */
+  files?: OutgoingFile[];
 }
+
+/** A file on a bot's message, as the bridge resolved it (the bot's bytes, or an image it made): src/discord/files.ts checks it. */
+export interface OutgoingFile { name: string; data: Uint8Array; contentType?: string }
+
+/** `ctx.images.generate`'s request, as the bridge checked it: images to edit are an attachment's URL or bytes. */
+export interface ImageRequest {
+  prompt: string;
+  size?: "1024x1024" | "1536x1024" | "1024x1536";
+  quality?: "low" | "medium" | "high";
+  images?: Array<{ url: string } | { data: Uint8Array; contentType: string }>;
+}
+
+/** An image camelRun made. */
+export interface GeneratedImage { data: Uint8Array; contentType: string; width: number; height: number }
 
 export type SqlValue = string | number | bigint | null | Uint8Array;
 export type SqlRow = Record<string, SqlValue>;
@@ -176,6 +192,8 @@ export interface BotHost {
   ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean; audio?: AudioInput[] }): Promise<{ text: string; json?: unknown }>;
   /** camelRun's transcription of one audio attachment, billed to the bot's daily AI budget. */
   transcribe(audio: AudioInput, options: { language?: string; prompt?: string }): Promise<Transcript>;
+  /** An image camelRun makes (or edits), billed to the bot's daily AI budget. */
+  images: { generate(request: ImageRequest): Promise<GeneratedImage> };
   /** `at`'s `when` is a delay in ms or an ISO-8601 time; `data` is JSON. */
   schedule: { every(name: string, spec: string | number, data?: Json): Promise<void>; at(name: string, when: string | number, data?: Json): Promise<void>; cancel(name: string): Promise<void> };
   /** The bot's agents (docs/agents.md): `name` is a manifest agent (its only one when null), `key` the bot's own. */

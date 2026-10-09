@@ -135,8 +135,38 @@ declare module "camel-bots" {
     components?: Row[];
     /** Only the user sees it: replies to commands and components only. */
     ephemeral?: boolean;
+    /**
+     * Attached: 10 at most, 10 MiB each and 24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav
+     * or mp4, by the name's extension. An embed shows one as `image: { url: "attachment://<name>" }`. An edit's replace
+     * the message's files.
+     */
+    files?: BotFile[];
   }
   export type Message = string | OutgoingMessage;
+
+  /** A file to attach: its bytes (a Uint8Array, or base64), or an image the bot made. */
+  export type BotFile = { name: string; data: Uint8Array | string; contentType?: string } | Image;
+
+  /** An image `ctx.images.generate` made: attach it (rename it with `{ ...image, name }`) or edit it again, in the same event. */
+  export interface Image {
+    handle: string;
+    name: string;
+    contentType: string;
+    size: number;
+    width: number;
+    height: number;
+  }
+
+  export interface ImageRequest {
+    /** What to make, or how to change `images`: 32,000 characters at most. */
+    prompt: string;
+    /** "1024x1024" by default. */
+    size?: "1024x1024" | "1536x1024" | "1024x1536";
+    /** "medium" by default; "high" can take over a minute. */
+    quality?: "low" | "medium" | "high";
+    /** Images to edit or combine (4 at most, PNG, JPEG or WebP): a message's attachments, or files. */
+    images?: Array<Attachment | BotFile>;
+  }
 
   export type SqlValue = string | number | bigint | null | Uint8Array;
   export type SqlRow = Record<string, SqlValue>;
@@ -203,6 +233,10 @@ declare module "camel-bots" {
      * `language` (ISO 639-1) is detected when left out; `prompt` hints names and jargon.
      */
     transcribe(attachment: Attachment, options?: { language?: string; prompt?: string }): Promise<Transcript>;
+    images: {
+      /** Make an image, or edit `images`, billed to the AI budget (about $0.01 at medium, $0.05 at high); about 10 s. */
+      generate(request: ImageRequest): Promise<Image>;
+    };
     /**
      * Schedules and alarms the bot sets itself, each running the `schedule` handler with its name. Schedules and alarms
      * share names: setting a name replaces what had it (but a manifest schedule's), and `cancel` removes either.

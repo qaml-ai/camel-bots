@@ -4,8 +4,9 @@
  * come back to it and never to another bot.
  */
 
-import type { OutgoingMessage } from "../types.ts";
+import type { OutgoingFile, OutgoingMessage } from "../types.ts";
 import { ButtonStyle, ComponentType, Limits, MessageFlags } from "./api.ts";
+import { checkFiles } from "./files.ts";
 
 export class ValidationError extends Error {
   constructor(message: string) {
@@ -47,12 +48,18 @@ export interface DiscordMessagePayload {
   flags?: number;
   allowed_mentions: { parse: string[]; replied_user?: boolean };
   message_reference?: { message_id: string; fail_if_not_exists: false };
+  /** The files' metadata, `id` their index in `files` (an edit's replace the message's attachments). */
+  attachments?: Array<{ id: number; filename: string }>;
+  /** Uploaded with the payload as multipart `files[n]`; never part of its JSON. */
+  files?: Array<Required<OutgoingFile>>;
 }
 
 /** Bot output may ping users it names, never roles, @everyone or @here. */
 export const ALLOWED_MENTIONS = { parse: ["users"], replied_user: true };
 
 type Context = { bot: string; allowEphemeral: boolean };
+/** The message's file names, which an embed's image or thumbnail may show as `attachment://<name>`. */
+type Attached = ReadonlySet<string>;
 
 function str(value: unknown, field: string, max: number, { min = 1 } = {}): string {
   if (typeof value !== "string") throw new ValidationError(`${field} must be a string`);
@@ -106,7 +113,16 @@ export function parseEmoji(value: unknown, field = "emoji"): { name: string; id?
   return { name: raw };
 }
 
-function embed(value: unknown, i: number, total: { chars: number }): Record<string, unknown> {
+/** An embed's image URL: https, or one of the message's files. */
+function imageUrl(value: unknown, field: string, attached: Attached): string {
+  if (typeof value === "string" && value.startsWith("attachment://")) {
+    if (!attached.has(value.slice("attachment://".length))) throw new ValidationError(`${field} names no file of this message`);
+    return value;
+  }
+  return httpsUrl(value, field);
+}
+
+function embed(value: unknown, i: number, total: { chars: number }, attached: Attached): Record<string, unknown> {
   const e = object(value, `embeds[${i}]`);
   const at = `embeds[${i}]`;
   const out: Record<string, unknown> = {};
@@ -132,8 +148,8 @@ function embed(value: unknown, i: number, total: { chars: number }): Record<stri
     });
   }
   if (e.footer !== undefined) out.footer = { text: count(str(object(e.footer, `${at}.footer`).text, `${at}.footer.text`, Limits.embedFooter)) };
-  if (e.image !== undefined) out.image = { url: httpsUrl(object(e.image, `${at}.image`).url, `${at}.image.url`) };
-  if (e.thumbnail !== undefined) out.thumbnail = { url: httpsUrl(object(e.thumbnail, `${at}.thumbnail`).url, `${at}.thumbnail.url`) };
+  if (e.image !== undefined) out.image = { url: imageUrl(object(e.image, `${at}.image`).url, `${at}.image.url`, attached) };
+  if (e.thumbnail !== undefined) out.thumbnail = { url: imageUrl(object(e.thumbnail, `${at}.thumbnail`).url, `${at}.thumbnail.url`, attached) };
   if (Object.keys(out).length === 0) throw new ValidationError(`${at} is empty`);
   return out;
 }
@@ -216,9 +232,17 @@ export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context):
   const message: Record<string, unknown> = typeof input === "string" ? { content: input } : object(input, "message");
   const out: DiscordMessagePayload = { allowed_mentions: ALLOWED_MENTIONS };
   if (message.content !== undefined) out.content = str(message.content, "content", Limits.content, { min: 0 });
+  if (message.files !== undefined) {
+    const files = checkFiles(message.files);
+    if (files.length) {
+      out.files = files;
+      out.attachments = files.map((file, id) => ({ id, filename: file.name }));
+    }
+  }
   if (message.embeds !== undefined) {
     const total = { chars: 0 };
-    out.embeds = array(message.embeds, "embeds", Limits.embeds).map((e, i) => embed(e, i, total));
+    const attached = new Set(out.files?.map(file => file.name));
+    out.embeds = array(message.embeds, "embeds", Limits.embeds).map((e, i) => embed(e, i, total, attached));
     if (total.chars > Limits.embedTotal) throw new ValidationError(`embeds have ${total.chars} characters in all; the limit is ${Limits.embedTotal}`);
   }
   if (message.components !== undefined) out.components = components(message.components, ctx);
@@ -226,6 +250,6 @@ export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context):
     if (!ctx.allowEphemeral) throw new ValidationError("ephemeral is only for replies to commands and interactions");
     out.flags = MessageFlags.EPHEMERAL;
   }
-  if (!out.content && !out.embeds?.length && !out.components?.length) throw new ValidationError("a message needs content, embeds or components");
+  if (!out.content && !out.embeds?.length && !out.components?.length && !out.files?.length) throw new ValidationError("a message needs content, embeds, components or files");
   return out;
 }

@@ -17,7 +17,9 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
     type Same<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
     type Visible<K> = Extract<Host.BotVisibleEvent, { kind: K }>;
     export const checks: [
-      Same<Host.OutgoingMessage, Sdk.OutgoingMessage>,
+      // Files cross as handles: the host gets their bytes.
+      Same<Omit<Host.OutgoingMessage, "files">, Omit<Sdk.OutgoingMessage, "files">>,
+      Same<Host.ImageRequest["size"] | Host.ImageRequest["quality"], Sdk.ImageRequest["size"] | Sdk.ImageRequest["quality"]>,
       // tools comes from the tools export, never the manifest.
       Same<Omit<Host.BotManifest, "tools">, Sdk.Manifest>,
       Same<Host.BotAgentConfig, Sdk.AgentConfig>,
@@ -38,7 +40,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Host.Json, Sdk.Json>,
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
-    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];`;
+    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];`;
   const host = ts.createCompilerHost({});
   const read = host.readFile.bind(host);
   host.readFile = name => name === probe ? source : read(name);
@@ -96,7 +98,9 @@ test("the builder's example module typechecks as it is", async () => {
   assert.deepEqual(await typecheck({ "bot.ts": example }), []);
 });
 
-test("the support agent example typechecks against the SDK (tsconfig leaves it to this)", async () => {
-  const source = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8");
-  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
+test("the support agent and draw bot examples typecheck against the SDK (tsconfig leaves them to this)", async () => {
+  for (const example of ["support-agent", "draw-bot"]) {
+    const source = readFileSync(new URL(`../examples/${example}/bot.ts`, import.meta.url), "utf8");
+    assert.deepEqual(await typecheck({ "bot.ts": source }), [], example);
+  }
 });

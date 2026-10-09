@@ -49,6 +49,42 @@ test("replying to a message references it and records the bot as its sender", as
   assert.equal(await directory.sentBy(EVENT_CHANNEL, id!), "mochi1");
 });
 
+test("files go up as multipart: files[n] and their attachments in payload_json; an edit's replace the message's", async () => {
+  const event = messageEvent();
+  const png = new Uint8Array([137, 80, 78, 71]);
+  const h = host(event);
+  await h.reply(event, { content: "look", files: [{ name: "cat.png", data: png }, { name: "notes.txt", data: Buffer.from("hi"), contentType: "text/plain" }], embeds: [{ image: { url: "attachment://cat.png" } }] });
+  const [req] = fake.requests;
+  assert.match(String(req!.headers["content-type"]), /^multipart\/form-data; boundary=/);
+  assert.deepEqual(req!.body.attachments, [{ id: 0, filename: "cat.png" }, { id: 1, filename: "notes.txt" }]);
+  assert.deepEqual(req!.body.embeds, [{ image: { url: "attachment://cat.png" } }]);
+  assert.equal(req!.body.files, undefined);
+  assert.deepEqual(req!.files!.map(file => [file.field, file.name, file.type, [...file.data]]), [["files[0]", "cat.png", "image/png", [...png]], ["files[1]", "notes.txt", "text/plain", [...Buffer.from("hi")]]]);
+
+  const { id } = await h.send(BOUND, { files: [{ name: "a.png", data: png }] });
+  await h.edit(BOUND, id, { content: "new", files: [{ name: "b.png", data: png }] });
+  const edit = fake.requests.at(-1)!;
+  assert.equal(`${edit.method} ${edit.path}`, `PATCH /channels/${BOUND}/messages/${id}`);
+  assert.deepEqual([edit.body.attachments, edit.files!.map(file => file.name)], [[{ id: 0, filename: "b.png" }], ["b.png"]]);
+  await h.edit(BOUND, id, "text only");
+  assert.equal(fake.requests.at(-1)!.files, undefined);
+
+  // Checked before anything is sent.
+  fake.requests.length = 0;
+  const bad = async (files: unknown, pattern: RegExp, embeds?: unknown) => assert.rejects(h.send(BOUND, { files, ...(embeds ? { embeds } : {}) } as never), refused(pattern));
+  await bad(Array.from({ length: 11 }, (_, i) => ({ name: `${i}.png`, data: png })), /files has 11 items; the limit is 10/);
+  await bad([{ name: "a.png", data: png }, { name: "a.png", data: png }], /used twice/);
+  await bad([{ name: "../a.png", data: png }], /files\[0\]\.name must be/);
+  await bad([{ name: "run.exe", data: png }], /a \.exe file; files are png/);
+  await bad([{ name: "a.png", data: png, contentType: "text/html" }], /is text\/html/);
+  await bad([{ name: "a.png", data: new Uint8Array() }], /is empty/);
+  await bad([{ name: "a.png", data: new Uint8Array(10 * 1024 * 1024 + 1) }], /the limit is 10 MiB a file/);
+  await bad([1, 2, 3].map(i => ({ name: `${i}.png`, data: new Uint8Array(9 * 1024 * 1024) })), /over 24 MiB in all/);
+  await bad([{ name: "a.png", data: png }], /names no file of this message/, [{ image: { url: "attachment://b.png" } }]);
+  await assert.rejects(h.send(BOUND, { embeds: [{ thumbnail: { url: "attachment://a.png" } }] }), refused(/names no file/));
+  assert.equal(fake.requests.length, 0);
+});
+
 test("reply only answers the event being handled", async () => {
   const event = messageEvent();
   const forged = { ...messageEvent("rex1") };

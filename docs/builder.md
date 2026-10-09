@@ -155,6 +155,9 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   "secondary" | "success" | "danger" }` (or `{ type: "button", url, label, style: "link" }`) and selects
   `{ type: "select", customId, placeholder, options: [{ label, value, description }], min, max }`. `ephemeral`
   only on replies to commands and components.
+- `files: [{ name, data, contentType? }]` attaches files (`data` a Uint8Array or base64; 10 at most, 10 MiB each,
+  24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav, mp4 by extension). An embed shows one
+  with `image: { url: "attachment://<name>" }`. An edit's files replace the message's.
 - `ctx.sql` and `ctx.kv`: the bot's own SQLite database (below).
 - `ctx.fetch(url, { method, headers, body })`: https only, to the public internet; 10 s and 1 MB at most; returns
   `{ status, ok, headers, body, text(), json() }`.
@@ -164,6 +167,11 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   (25 MB and 30 min at most; billed to the same budget). Only when the bot needs it: nothing is transcribed unasked.
   `ctx.ai({ prompt, audio: [attachment] })` and `agent.send(text, { audio: [attachment] })` transcribe it for you (5
   at most; `text` may be ""): `send(event.message.content, { audio: event.message.attachments?.filter(a => a.voice) })`.
+- `ctx.images.generate({ prompt, size?, quality?, images? })`: an image (about 10 s; billed to the AI budget, about
+  $0.01, $0.05 at `quality: "high"`, which can take over a minute). `size` `"1024x1024"`, `"1536x1024"` or
+  `"1024x1536"`; `images` (4 at most: attachments or files, PNG, JPEG or WebP) to edit or combine. It returns an
+  image `{ name, contentType, width, height, … }` to put in `files` (as it is, or `{ ...image, name }`) or edit
+  again, in the same event: `const image = await ctx.images.generate({ prompt }); await ctx.reply({ files: [image] })`.
 - `ctx.schedule.at(name, when, data?)`: run the `schedule` handler once, later: for reminders, timeouts and
   follow-ups. `when` is a delay in ms, a `Date` or an ISO-8601 string, 1 s to a year ahead (a past time is refused),
   precise to the second. `data` (JSON, 4 KB at most) comes back as `event.data`, so the handler knows whom to remind

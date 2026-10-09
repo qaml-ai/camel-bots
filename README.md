@@ -41,7 +41,7 @@ npm start
 | `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY` | The shared camel app, from the developer portal. |
 | `DISCORD_SHARDS` | `all` (default), `none`, or `<ids>/<total>` (`0,1/4`). Give each shard to exactly one node. |
 | `DISCORD_APP_GATEWAYS` | `on` or `off`: whether this node holds bring-your-own apps' gateway connections (default: the node holding shard 0). One node only. |
-| `CAMELRUN_API_KEY` | For `ctx.ai`, `ctx.transcribe` and agents; `CAMELRUN_URL` (default https://run.camelai.com), `AI_DAILY_USD` per bot (default 1). |
+| `CAMELRUN_API_KEY` | For `ctx.ai`, `ctx.transcribe`, `ctx.images` and agents; `CAMELRUN_URL` (default https://run.camelai.com), `AI_DAILY_USD` per bot (default 1). |
 | `PORT`, `HOST` | The node's server (default `0.0.0.0:8080`): `POST /interactions`, `/internal/*`, `/healthz`. |
 | `INTERNAL_URL` | How other nodes reach this one (default on ECS the task's private IPv4 from its metadata endpoint, elsewhere `http://<hostname>:<port>`). |
 | `NODE_NAME` | Its name in the cluster (default the hostname). |
