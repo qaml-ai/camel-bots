@@ -301,6 +301,11 @@ export class Bots {
     if ((await this.otherNames(user, except)).includes(name)) throw new ApiError(409, "name_taken", `You already have a bot called ${name}. Pick another name.`);
   }
 
+  /** `base`, or the first of `base-2`, `base-3`, … that none of the owner's bots is called. */
+  async freeName(user: string, base: string): Promise<string> {
+    return uniqueName(base, await this.otherNames(user));
+  }
+
   private async otherNames(user: string, except?: string): Promise<string[]> {
     const { rows } = await this.deps.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.owner = $1 and b.bot is distinct from $2", [user, except ?? null]);
     return rows.map(row => row.name);

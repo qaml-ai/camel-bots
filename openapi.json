@@ -1865,6 +1865,92 @@
         }
       }
     },
+    "/api/ideas/{ideaId}": {
+      "get": {
+        "summary": "A new bot's idea the user opened a link with (GET /new?prompt=…&ref=…, which answers /new?idea={ideaId}): its prompt, and the bot made from it if one was. 404 when it is someone else's or a day old",
+        "operationId": "getApiIdeasBy_ideaId",
+        "parameters": [
+          {
+            "name": "ideaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Idea"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ideas/{ideaId}/start": {
+      "post": {
+        "summary": "Make the idea's bot on the camel app, once (named `name`, numbered when taken): 201 with created true; again, 200 with the bot made the first time; 409 idea_starting while the first call is still making it; 410 idea_used once that bot was deleted",
+        "operationId": "postApiIdeasBy_ideaIdStart",
+        "parameters": [
+          {
+            "name": "ideaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartIdea"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaStarted"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/builder": {
       "get": {
         "summary": "The user's camel-builder chat: its route, its agent (null until the chat first opens) and the bot open in it",
@@ -2407,6 +2493,66 @@
           "description"
         ],
         "description": "Exactly one of name and appId"
+      },
+      "Idea": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "The idea, as plain text (2,000 characters at most)"
+          },
+          "botId": {
+            "nullable": true,
+            "description": "The bot made from it already, if one was (and still is)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt",
+          "botId"
+        ],
+        "description": "A new bot's idea, from a link (/new?prompt=…)"
+      },
+      "StartIdea": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Its name: numbered (name-2, …) when the user has a bot by that name",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "avatarEmoji": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ]
+      },
+      "IdeaStarted": {
+        "type": "object",
+        "properties": {
+          "bot": {
+            "$ref": "#/components/schemas/Bot"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "This call made the bot (false: an earlier call did, and this is that bot)"
+          }
+        },
+        "required": [
+          "bot",
+          "created"
+        ]
       },
       "UpdateBot": {
         "type": "object",

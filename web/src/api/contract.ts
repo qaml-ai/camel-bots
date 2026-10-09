@@ -1,6 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  Activity, AppCheck, BotChanges, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, Version,
+  Activity, AppCheck, BotChanges, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, StartIdea, Version,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -48,6 +48,10 @@ export interface Api {
   createBot(input: NewBot): Promise<Bot>;
   updateBot(id: string, patch: BotPatch): Promise<Bot>;
   deleteBot(id: string): Promise<void>;
+  /** A new bot's idea, from a link (`/new?idea=<id>`). */
+  idea(id: string): Promise<Idea>;
+  /** Make the idea's bot, once: again, the bot made the first time (`created: false`). */
+  startIdea(id: string, input: StartIdea): Promise<IdeaStarted>;
 
   files(id: string): Promise<BotFile[]>;
   file(id: string, path: string): Promise<string>;

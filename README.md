@@ -60,6 +60,15 @@ npm run release -- examples/counter-bot --bot counter --guild <guild id> --chann
 
 `--guild` and `--channel` bind the bot there first (and `--name` sets the slash command it gets, `/counter`).
 
+Links to share (the sales site's, say), with the web API on:
+
+- `/new?prompt=<idea>&ref=<source>`: a new bot on the camel app, with the idea (plain text, cut to 2,000 characters)
+  sent as camel-builder's first message. Signed out, it signs in with Discord first and keeps the idea through it;
+  opening it makes nothing until the person is signed in, and the bot is made once (`src/api/ideas.ts`). Without
+  `prompt`, the create flow.
+- `/add?ref=<source>`: Discord's screen adding the shared camel app to the person's apps (a user install), for
+  `/camel create` anywhere.
+
 SIGTERM drains a node: it stops taking work, finishes running events, snapshots and releases its bots, and leaves.
 
 ### Against a real test guild

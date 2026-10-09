@@ -27,6 +27,7 @@ import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
 import { Versions } from "./versions.ts";
 import { createApi } from "../api/api.ts";
+import { Ideas } from "../api/ideas.ts";
 import { Auth } from "../api/auth.ts";
 import { Bots } from "../api/bots.ts";
 import { Agents } from "@camelai/run";
@@ -345,7 +346,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     void syncCamelCommand(rest, config.discord.applicationId, subcommands)
       .then(result => console.log(JSON.stringify({ type: "camel_command_synced", result })))
       .catch(error => console.error(JSON.stringify({ type: "camel_command_sync_failed", error: (error as Error).message })));
-    api = createApi({ auth, bots, builder, directory, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
+    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
   }
 
   const handler = async (request: Request): Promise<Response> => {
