@@ -84,6 +84,7 @@ export const PreviewRequest = z.object({
   values: z.array(z.string()).optional().describe("interaction: a select's values"),
   messageId: z.string().max(20).optional().describe("interaction: the id of the message the component is on"),
   clientId: z.string().max(64).optional().describe("The page's own id for the run, echoed in it (so the page knows its own runs)"),
+  attachments: z.array(z.string().max(40)).max(10).optional().describe("message: files uploaded to the test channel (POST …/preview/files), by id"),
 }).meta({ id: "PreviewRequest" });
 
 export const LogLine = z.object({ level: z.enum(["info", "warn", "error"]), message: z.string(), at: z.number() });
@@ -111,6 +112,10 @@ export const PreviewRun = z.object({
     tool: z.string().optional(), args: z.record(z.string(), z.unknown()).optional(),
     messageId: z.string().optional().describe("A message's own id, or the message whose component was used"),
     mentionsBot: z.boolean().optional().describe("A message: whether it addressed the bot"),
+    attachments: z.array(z.object({
+      id: z.string(), name: z.string(), url: z.string(), contentType: z.string().nullable(), size: z.number(),
+      voice: z.object({ seconds: z.number() }).optional(),
+    })).optional().describe("A message: its files, as the bot got them"),
     schedule: z.string().optional().describe("schedule: which fired"), once: z.boolean().optional().describe("schedule: an alarm"),
     auto: z.boolean().optional().describe("schedule: an alarm that went off by itself, not fired by hand"),
     agent: z.string().optional().describe("agent, or a tool its agent called: the agent's name"),
@@ -121,6 +126,11 @@ export const PreviewRun = z.object({
   actions: z.array(PreviewAction).nullable().describe("The Discord actions the bot took (recorded, not sent); null while it runs"),
   costUsd: z.number().describe("What its AI cost, from the owner's camel-builder budget"),
 }).meta({ id: "PreviewRun" });
+export const PreviewFile = z.object({
+  id: z.string(), name: z.string(), contentType: z.string(), size: z.number().int(),
+  url: z.string().describe("Where the bot (and anyone with the link) reads it, for a week"),
+  voice: z.object({ seconds: z.number() }).optional(),
+}).meta({ id: "PreviewFile" });
 export const PreviewSchedule = z.object({
   name: z.string(), kind: z.enum(["every", "at"]).describe("every: a schedule; at: an alarm"),
   every: z.union([z.string(), z.number()]).optional().describe("every: its cron string or interval in ms"),

@@ -2,14 +2,16 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-export function nodeListener(handler: (request: Request) => Promise<Response>, { maxBodyBytes = 1 << 20 } = {}) {
+export function nodeListener(handler: (request: Request) => Promise<Response>, { maxBodyBytes = 1 << 20 }: { maxBodyBytes?: number | ((url: string) => number) } = {}) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const chunks: Buffer[] = [];
       let size = 0;
+      // A route that takes files may take more.
+      const limit = typeof maxBodyBytes === "function" ? maxBodyBytes(req.url ?? "/") : maxBodyBytes;
       for await (const chunk of req) {
         size += (chunk as Buffer).length;
-        if (size > maxBodyBytes) {
+        if (size > limit) {
           res.writeHead(413).end("too large");
           req.destroy();
           return;

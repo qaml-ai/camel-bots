@@ -1066,6 +1066,44 @@
         }
       }
     },
+    "/api/bots/{id}/preview/files": {
+      "post": {
+        "summary": "A file for the bot's test channel (the request's body, 10 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
+        "operationId": "postApiBotsBy_idPreviewFiles",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewFile"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/preview/schedules": {
       "get": {
         "summary": "The schedules and alarms the bot set in its preview (its test data's own), soonest first; its manifest's are in check",
@@ -2400,6 +2438,15 @@
             "description": "The page's own id for the run, echoed in it (so the page knows its own runs)",
             "type": "string",
             "maxLength": 64
+          },
+          "attachments": {
+            "description": "message: files uploaded to the test channel (POST …/preview/files), by id",
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 40
+            }
           }
         },
         "required": [
@@ -2611,6 +2658,49 @@
                 "description": "A message: whether it addressed the bot",
                 "type": "boolean"
               },
+              "attachments": {
+                "description": "A message: its files, as the bot got them",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "contentType": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "size": {
+                      "type": "number"
+                    },
+                    "voice": {
+                      "type": "object",
+                      "properties": {
+                        "seconds": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "seconds"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "url",
+                    "contentType",
+                    "size"
+                  ]
+                }
+              },
               "schedule": {
                 "description": "schedule: which fired",
                 "type": "string"
@@ -2674,6 +2764,47 @@
           "outcome",
           "actions",
           "costUsd"
+        ]
+      },
+      "PreviewFile": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "url": {
+            "type": "string",
+            "description": "Where the bot (and anyone with the link) reads it, for a week"
+          },
+          "voice": {
+            "type": "object",
+            "properties": {
+              "seconds": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "seconds"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "contentType",
+          "size",
+          "url"
         ]
       },
       "PreviewSchedule": {

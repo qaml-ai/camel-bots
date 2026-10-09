@@ -1,4 +1,4 @@
-import type { EventOutcome, PreviewAction, PreviewRun, PreviewRuns, PreviewSchedule } from "../types";
+import type { EventOutcome, PreviewAction, PreviewFile, PreviewRun, PreviewRuns, PreviewSchedule } from "../types";
 
 /**
  * The bots' test channels, as the server keeps them (src/api/preview-runs.ts): each run by the person or the pretend
@@ -7,6 +7,8 @@ import type { EventOutcome, PreviewAction, PreviewRun, PreviewRuns, PreviewSched
  */
 
 const runs = new Map<string, PreviewRun[]>();
+/** Files uploaded to test channels: the page's own blobs, by id. */
+const files = new Map<string, PreviewFile>();
 /** The schedules the bots set in their test channels: a dice bot has set a daily roll. */
 const schedules = new Map<string, PreviewSchedule[]>();
 const nineTomorrow = () => {
@@ -66,6 +68,15 @@ export const mockRuns = {
     const found = now();
     return { runs: found, rev: Math.max(after, ...found.map((run) => run.rev)) };
   },
+  upload(blob: Blob, options: { name: string; voiceSeconds?: number }): PreviewFile {
+    const file: PreviewFile = {
+      id: `pf_${(ids++).toString(16).padStart(32, "0")}`, name: options.name, contentType: blob.type || "application/octet-stream", size: blob.size,
+      url: URL.createObjectURL(blob), ...(options.voiceSeconds !== undefined ? { voice: { seconds: options.voiceSeconds } } : {}),
+    };
+    files.set(file.id, file);
+    return file;
+  },
+  file: (id: string) => files.get(id),
   schedules(bot: string, kind: string): PreviewSchedule[] {
     if (!schedules.has(bot)) schedules.set(bot, kind === "dice" ? [{ name: "daily-roll", kind: "every", every: "0 9 * * *", nextAt: nineTomorrow(), code: "saved", actor: "person" }] : []);
     return structuredClone(schedules.get(bot)!);

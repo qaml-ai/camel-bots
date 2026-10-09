@@ -1,4 +1,4 @@
-import { ExternalLink, Paperclip } from "lucide-react";
+import { Download, ExternalLink, Mic, Paperclip } from "lucide-react";
 import type { MessageButton, MessageSelect, OutgoingMessage } from "@/api";
 import { Markdown } from "@/components/markdown";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -10,7 +10,9 @@ type Embed = NonNullable<OutgoingMessage["embeds"]>[number];
 
 const hex = (color?: number) => (color === undefined ? "var(--border)" : `#${color.toString(16).padStart(6, "0")}`);
 
-export function EmbedView({ embed }: { embed: Embed }) {
+type File = NonNullable<OutgoingMessage["files"]>[number];
+
+export function EmbedView({ embed, files }: { embed: Embed; files?: readonly File[] }) {
   return (
     <div className="mt-1 grid max-w-[432px] gap-2 rounded-[4px] border-l-4 bg-dc-embed p-3 pr-4 text-sm" style={{ borderLeftColor: hex(embed.color) }}>
       <div className="flex gap-3">
@@ -32,17 +34,19 @@ export function EmbedView({ embed }: { embed: Embed }) {
             </div>
           ) : null}
         </div>
-        {embed.thumbnail ? <EmbedImage url={embed.thumbnail.url} thumbnail /> : null}
+        {embed.thumbnail ? <EmbedImage url={embed.thumbnail.url} files={files} thumbnail /> : null}
       </div>
-      {embed.image ? <EmbedImage url={embed.image.url} /> : null}
+      {embed.image ? <EmbedImage url={embed.image.url} files={files} /> : null}
       {embed.footer ? <div className="text-xs text-dc-muted">{embed.footer.text}</div> : null}
     </div>
   );
 }
 
-/** An embed's image; one of the message's files (`attachment://`) has no URL in a preview, so it shows its name. */
-function EmbedImage({ url, thumbnail }: { url: string; thumbnail?: boolean }) {
-  if (url.startsWith("attachment://")) {
+/** An embed's image: one of the message's files (`attachment://`) where it's kept, or its name when it isn't. */
+function EmbedImage({ url, thumbnail, files }: { url: string; thumbnail?: boolean; files?: readonly File[] }) {
+  const attached = url.startsWith("attachment://") ? files?.find((file) => file.name === url.slice("attachment://".length))?.url : undefined;
+  if (attached) url = attached;
+  else if (url.startsWith("attachment://")) {
     return (
       <div className={cn("grid place-items-center rounded bg-dc-muted/15 p-2 text-center text-xs break-all text-dc-muted", thumbnail ? "size-16" : "h-40")}>
         {url.slice("attachment://".length)}
@@ -54,17 +58,44 @@ function EmbedImage({ url, thumbnail }: { url: string; thumbnail?: boolean }) {
 
 const size = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} bytes`);
 
-/** A message's files, by name and size (a preview has no bytes). */
-export function FilesView({ files }: { files: NonNullable<OutgoingMessage["files"]> }) {
+const clockOf = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
+
+/** A message's files: images shown, audio (a voice message too) playable, the rest by name, to download once kept. */
+export function FilesView({ files }: { files: readonly File[] }) {
   return (
-    <div className="mt-1 flex flex-wrap gap-2">
-      {files.map((file, index) => (
-        <div key={index} className="flex max-w-[432px] items-center gap-2 rounded-md border border-dc-muted/20 bg-dc-embed px-3 py-2 text-sm">
-          <Paperclip aria-hidden className="size-4 shrink-0 text-dc-muted" />
-          <span className="truncate text-[#00a8fc]">{file.name}</span>
-          <span className="shrink-0 text-xs text-dc-muted">{size(file.size)}</span>
-        </div>
-      ))}
+    <div className="mt-1 flex flex-col items-start gap-2">
+      {files.map((file, index) => {
+        if (file.url && /^image\/(png|jpeg|gif|webp)$/.test(file.contentType)) {
+          return (
+            <a key={index} href={file.url} target="_blank" rel="noreferrer" className="block max-w-[400px] overflow-hidden rounded-lg">
+              <img src={file.url} alt={file.name} className="max-h-72 object-contain" />
+            </a>
+          );
+        }
+        if (file.url && file.contentType.startsWith("audio/")) {
+          return (
+            <div key={index} className="flex max-w-[432px] flex-col gap-1 rounded-lg border border-dc-muted/20 bg-dc-embed px-3 py-2 text-sm">
+              <span className="flex items-center gap-1.5 text-dc-text">
+                {file.voice ? <Mic aria-hidden className="size-4 text-dc-muted" /> : <Paperclip aria-hidden className="size-4 text-dc-muted" />}
+                {file.voice ? `Voice message · ${clockOf(file.voice.seconds)}` : file.name}
+              </span>
+              <audio controls preload="none" src={file.url} aria-label={file.voice ? "Voice message" : file.name} className="h-8 w-[280px]" />
+            </div>
+          );
+        }
+        return (
+          <div key={index} className="flex max-w-[432px] items-center gap-2 rounded-md border border-dc-muted/20 bg-dc-embed px-3 py-2 text-sm">
+            <Paperclip aria-hidden className="size-4 shrink-0 text-dc-muted" />
+            {file.url ? (
+              <a href={file.url} download={file.name} className="truncate text-[#00a8fc] hover:underline">{file.name}</a>
+            ) : (
+              <span className="truncate text-[#00a8fc]">{file.name}</span>
+            )}
+            <span className="shrink-0 text-xs text-dc-muted">{size(file.size)}</span>
+            {file.url ? <Download aria-hidden className="size-3.5 shrink-0 text-dc-muted" /> : null}
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -319,6 +319,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/preview/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A file for the bot's test channel (the request's body, 10 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week */
+        post: operations["postApiBotsBy_idPreviewFiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/preview/schedules": {
         parameters: {
             query?: never;
@@ -779,6 +796,8 @@ export interface components {
             messageId?: string;
             /** @description The page's own id for the run, echoed in it (so the page knows its own runs) */
             clientId?: string;
+            /** @description message: files uploaded to the test channel (POST …/preview/files), by id */
+            attachments?: string[];
         };
         Outcome: {
             ok: boolean;
@@ -853,6 +872,17 @@ export interface components {
                 messageId?: string;
                 /** @description A message: whether it addressed the bot */
                 mentionsBot?: boolean;
+                /** @description A message: its files, as the bot got them */
+                attachments?: {
+                    id: string;
+                    name: string;
+                    url: string;
+                    contentType: string | null;
+                    size: number;
+                    voice?: {
+                        seconds: number;
+                    };
+                }[];
                 /** @description schedule: which fired */
                 schedule?: string;
                 /** @description schedule: an alarm */
@@ -872,6 +902,17 @@ export interface components {
             actions: components["schemas"]["PreviewAction"][] | null;
             /** @description What its AI cost, from the owner's camel-builder budget */
             costUsd: number;
+        };
+        PreviewFile: {
+            id: string;
+            name: string;
+            contentType: string;
+            size: number;
+            /** @description Where the bot (and anyone with the link) reads it, for a week */
+            url: string;
+            voice?: {
+                seconds: number;
+            };
         };
         PreviewSchedule: {
             name: string;
@@ -1969,6 +2010,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idPreviewFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewFile"];
+                };
             };
             /** @description An error */
             default: {

@@ -22,6 +22,7 @@ import { CamelRun } from "./camelrun.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type Dispatched, type PreviewRequest } from "./dispatcher.ts";
 import { PreviewRuns } from "./preview-runs.ts";
+import { PREVIEW_FILE_LIMITS, PreviewFiles } from "./preview-files.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
 import { Versions } from "./versions.ts";
@@ -33,6 +34,9 @@ import { BUILDER_LIMITS, Builder, draftKey, type BuilderLimits } from "../api/bu
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer } from "../api/issue-reports.ts";
 import { publishAssets, serveWeb } from "./static.ts";
+
+/** The route that takes a test channel's file uploads (src/api/api.ts). */
+const PREVIEW_UPLOAD = /^\/api\/bots\/[^/?]+\/preview\/files(\?|$)/;
 
 export interface NodeConfig {
   /** This node's name in the cluster (ownership, events). */
@@ -164,6 +168,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
+  // And their files, served with the web app.
+  const previewFiles = config.web ? new PreviewFiles({ db, objects: config.objects, publicUrl: config.web.publicUrl }) : undefined;
   // Previews' AI comes out of their owner's camel-builder budget: the builder, with the web API, knows it.
   let previewBudget: ((owner: string) => Promise<number>) | undefined;
   const builderBudget = async (owner: string) => {
@@ -185,6 +191,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     outbound: new Outbound(config.outbound),
     ai,
     previewBudget: builderBudget,
+    ...(previewFiles ? { previewFiles } : {}),
     agents,
     discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), threads, ...(apps ? { apps } : {}) },
   });
@@ -197,7 +204,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   };
   turns = new Turns({
     db, node: config.node, agents, dailyUsd, dispatch: event => dispatcher.dispatch(event), discord: restOf, directory, ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
-    runs, previewDailyUsd,
+    runs, previewDailyUsd, ...(previewFiles ? { previewFiles } : {}),
     previewDeliver: (event, preview, costUsd) => previewDeliver ? previewDeliver(event, preview, costUsd) : Promise.resolve({ ran: false, reason: "Previews are not served on this node", retry: true }),
   });
   const dispatch = (event: BotEvent) => dispatcher.dispatch(event).then(result => {
@@ -283,7 +290,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const publicUrl = config.web.publicUrl;
     const drafts = new Drafts(db, new Agents(camelRun).runtime, bot => draftKey(publicUrl, bot));
     const bots = new Bots({
-      db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs,
+      db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}),
       onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
       // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
       // mounted from here, where its owner's agent may be in a turn.
@@ -344,6 +351,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const path = new URL(request.url).pathname;
     const answered = api && await api(request);
     if (answered) return answered;
+    if (previewFiles && request.method === "GET" && path.startsWith("/preview-files/")) return previewFiles.serve(path.slice("/preview-files/".length));
     const toolsBot = agentTools && AGENT_TOOLS_PATH.exec(path)?.[1];
     if (toolsBot) return accepting ? agentTools!(request, toolsBot) : new Response("draining", { status: 503 });
     if (path === "/healthz") return new Response(accepting ? "ok" : "draining", { status: accepting ? 200 : 503 });
@@ -357,7 +365,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     if (page) return page;
     return new Response("not found", { status: 404 });
   };
-  const server: Server = createServer(nodeListener(handler));
+  // A test channel's file uploads take up to a file's limit; everything else a megabyte.
+  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: url => PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : 1 << 20 }));
   await new Promise<void>(resolve => server.listen(config.port, config.host ?? "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   // Bound to every interface, peers reach it by the machine's name; set internalUrl where that does not resolve.
@@ -412,8 +421,14 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       .catch(error => console.error(JSON.stringify({ type: "prune_gateway_events_failed", error: (error as Error).message })));
   }, 3600_000);
   prune.unref();
+  let filesSweptAt = 0;
   const previewAlarms = setInterval(() => {
     void fireAlarms?.().catch(error => console.error(JSON.stringify({ type: "preview_alarms_failed", error: (error as Error).message })));
+    // Hourly: previews' files past their week go.
+    if (previewFiles && Date.now() - filesSweptAt > 3600_000) {
+      filesSweptAt = Date.now();
+      void previewFiles.sweep().catch(error => console.error(JSON.stringify({ type: "preview_files_sweep_failed", error: (error as Error).message })));
+    }
   }, config.previewAlarmsTickMs ?? 5_000);
   previewAlarms.unref();
 

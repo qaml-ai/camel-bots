@@ -225,3 +225,72 @@ test("a preview's schedules and alarms: its test data's own, listed, fired by ha
   assert.equal((await call("DELETE", `/api/bots/${bot.id}/preview`)).status, 204);
   assert.deepEqual((await call("GET", `/api/bots/${bot.id}/preview/schedules`)).body, []);
 });
+
+const FILES = `
+  import type { Bot } from "camel-bots";
+  export default {
+    async message(event, ctx) {
+      const got = (event.message.attachments ?? []).map(file => file.name + ":" + file.contentType + ":" + (file.voice ? file.voice.seconds : "-")).join(",");
+      await ctx.reply({ content: "got " + got, files: [{ name: "echo.txt", data: new Uint8Array([104, 105]), contentType: "text/plain" }] });
+    },
+  } satisfies Bot;`;
+
+test("files in previews: uploads attached to a message (a voice message too), the bot's files kept and served, a reset drops them", async () => {
+  const bot = (await call("POST", "/api/bots", { name: "filer", description: "Files" })).body as { id: string; name: string };
+  const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
+  const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    return result.error ? result.text : JSON.parse(result.text);
+  };
+  await tool("open_bot", { bot: "filer" });
+  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
+  const volume = camelRun.volumes.get(volumeId)!;
+  volume.files.set("/bot.ts", { content: Buffer.from(FILES), version: ++volume.seq });
+  volume.files.set("/cat.png", { content: Buffer.from([137, 80, 78, 71]), version: ++volume.seq });
+
+  // The person's uploads: raw bytes, named, typed; a voice message has its length.
+  const upload = async (bytes: Uint8Array<ArrayBuffer>, name: string, type: string, extra: Record<string, string> = {}) => {
+    const response = await fetch(`${node.url}/api/bots/${bot.id}/preview/files`, {
+      method: "POST", body: bytes as Uint8Array<ArrayBuffer>, headers: { cookie: ana, "x-requested-with": "fetch", origin: publicUrl, "content-type": type, "x-file-name": encodeURIComponent(name), ...extra },
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  const image = await upload(new Uint8Array([137, 80, 78, 71]), "my cat.png", "image/png");
+  assert.equal(image.status, 201, JSON.stringify(image.body));
+  assert.match(image.body.url, new RegExp(`^${publicUrl}/preview-files/pf_[0-9a-f]{32}$`));
+  const voice = await upload(new Uint8Array(64), "voice-message.ogg", "audio/ogg", { "x-voice-seconds": "4.5" });
+  assert.deepEqual(voice.body.voice, { seconds: 4.5 });
+  // Served to anyone with the link: shown when a browser may show it, else as a download.
+  const served = await fetch(`${node.url}${new URL(image.body.url).pathname}`);
+  assert.deepEqual([served.status, served.headers.get("content-type"), served.headers.get("content-disposition"), [...new Uint8Array(await served.arrayBuffer())]],
+    [200, "image/png", "inline; filename*=UTF-8''my%20cat.png", [137, 80, 78, 71]]);
+  const page = await upload(new TextEncoder().encode("<script>alert(1)</script>"), "x.html", "text/html");
+  const html = await fetch(`${node.url}${new URL(page.body.url).pathname}`);
+  assert.deepEqual([html.headers.get("content-type"), html.headers.get("content-disposition")?.split(";")[0], html.headers.get("x-content-type-options")], ["application/octet-stream", "attachment", "nosniff"]);
+  assert.equal((await fetch(`${node.url}/preview-files/pf_${"0".repeat(32)}`)).status, 404);
+  // Too large for Discord: refused.
+  assert.equal((await upload(new Uint8Array(10 * 1024 * 1024 + 1), "big.bin", "application/octet-stream")).status, 413);
+
+  // Sent with a message: the bot gets them as attachments; what it attaches is kept and served too.
+  const sent = (await call("POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "filer, look", attachments: [image.body.id, voice.body.id] })).body;
+  // (The person's runs the saved code: here, the template, which answers anyway.)
+  assert.equal(sent.outcome.ok, true, sent.outcome.error);
+  assert.deepEqual(sent.request.attachments.map((file: { name: string; voice?: unknown }) => [file.name, file.voice ?? null]), [["my cat.png", null], ["voice-message.ogg", { seconds: 4.5 }]]);
+  assert.equal((await call("POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "x", attachments: ["pf_gone"] })).status, 400);
+  const tried = await tool("preview", { bot: "filer", kind: "message", content: "filer, look", attachments: [{ path: "/bot/cat.png" }] });
+  assert.equal(tried.outcome.ok, true, tried.outcome.error);
+  assert.equal(tried.request.attachments[0].name, "cat.png");
+  assert.equal(tried.actions[0].message.content, "got cat.png:image/png:-");
+  const echo = tried.actions[0].message.files[0];
+  assert.deepEqual([echo.name, echo.contentType, echo.size], ["echo.txt", "text/plain", 2]);
+  assert.equal(await (await fetch(`${node.url}${new URL(echo.url).pathname}`)).text(), "hi");
+  assert.match(await tool("preview", { bot: "filer", kind: "message", content: "x", attachments: [{ path: "/etc/passwd" }] }), /attach a file under \/workspace or \/bot/);
+  const voiced = await tool("preview", { bot: "filer", kind: "message", content: "", attachments: [{ path: "/bot/cat.png", voice: 3 }] });
+  assert.equal(voiced.actions[0].message.content, "got cat.png:image/png:3");
+  assert.match((await tool("preview_transcript", { bot: "filer", limit: 1 })).runs, /you sent a voice message \(3 s\)/);
+
+  // A reset drops the test data's files.
+  assert.equal((await call("DELETE", `/api/bots/${bot.id}/preview`)).status, 204);
+  assert.equal((await fetch(`${node.url}${new URL(image.body.url).pathname}`)).status, 404);
+});

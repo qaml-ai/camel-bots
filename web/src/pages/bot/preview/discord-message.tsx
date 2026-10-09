@@ -95,7 +95,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
           ) : null}
           {entry.outcome && !entry.outcome.ok ? <OutcomeError outcome={entry.outcome} on={entry.failedOn ?? "that"} onFix={onFix} /> : null}
           {message.content ? <div className="text-[15px] leading-[1.375rem] break-words whitespace-pre-wrap text-dc-text [&_strong]:font-semibold"><Markdown text={message.content} /></div> : null}
-          {message.embeds?.map((embed, index) => <EmbedView key={index} embed={embed} />)}
+          {message.embeds?.map((embed, index) => <EmbedView key={index} embed={embed} files={message.files} />)}
           {message.files?.length ? <FilesView files={message.files} /> : null}
           {message.components?.length ? <ComponentsView rows={message.components} onClick={(customId, label, values) => onClick(customId, label, values, entry.messageId)} /> : null}
           {entry.reactions?.length ? (

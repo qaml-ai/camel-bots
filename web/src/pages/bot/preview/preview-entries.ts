@@ -39,6 +39,8 @@ export interface LocalRun {
   request: PreviewRequest;
   /** What the person clicked, in words. */
   label?: string;
+  /** A message's files, as uploaded. */
+  files?: NonNullable<OutgoingMessage["files"]>;
 }
 
 export interface EntryWords {
@@ -112,7 +114,10 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
       return full;
     };
     let own: PreviewEntry | undefined;
-    if (request.kind === "message") own = push({ id: `${run.seq}-me`, at: run.at, author: "me", message: { content: request.content ?? "" }, messageId: request.messageId });
+    if (request.kind === "message") {
+      const files = (request.attachments ?? []).map((file) => ({ name: file.name, contentType: file.contentType ?? "application/octet-stream", size: file.size, url: file.url, ...(file.voice ? { voice: file.voice } : {}) }));
+      own = push({ id: `${run.seq}-me`, at: run.at, author: "me", message: { content: request.content ?? "", ...(files.length ? { files } : {}) }, messageId: request.messageId });
+    }
     const { trigger, failedOn } = described(request, out, words);
     if (!run.outcome) {
       // An agent's answer shows as it streams; anything else, as the bot thinking.
@@ -161,7 +166,7 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
   for (const local of locals) {
     if (shown.has(local.clientId)) continue;
     const { request } = local;
-    if (request.kind === "message") out.push({ id: `local-${local.clientId}-me`, at: local.at, author: "me", message: { content: request.content } });
+    if (request.kind === "message") out.push({ id: `local-${local.clientId}-me`, at: local.at, author: "me", message: { content: request.content, ...(local.files?.length ? { files: local.files } : {}) } });
     out.push({ id: `local-${local.clientId}`, at: local.at, author: "bot", message: {}, pending: true, trigger: described(request, out, words, local.label).trigger });
   }
   return out;

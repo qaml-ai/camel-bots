@@ -194,7 +194,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
 
   /** The answer to one request: a status and its JSON, or a volume file's content. */
-  async function route(req: IncomingMessage, raw: Buffer, body: any): Promise<[number, unknown] | { content: Buffer; version: number; partial?: boolean }> {
+  async function route(req: IncomingMessage, raw: Buffer, body: any): Promise<[number, unknown] | { content: Buffer; version: number; partial?: boolean; contentType?: string }> {
     const path = req.url!.split("?")[0];
     const query = new URLSearchParams(req.url!.split("?")[1] ?? "");
     const method = req.method!;
@@ -293,6 +293,16 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         return [200, { deleted: true }];
       }
       if (rest === "mounts" && method === "GET") return [200, agent.mounts];
+      // One of its files, at the path it sees it: in a mounted volume this fake keeps (not its own workspace).
+      const agentFile = rest && method === "GET" && /^files(\/.+)$/.exec(rest)?.[1];
+      if (agentFile) {
+        const at = decodeURIComponent(agentFile);
+        const mount = agent.mounts.find(entry => at.startsWith(`${entry.path}/`));
+        const file = mount && volumes.get(mount.volumeId)?.files.get(at.slice(mount.path.length));
+        if (!file) return refuse(404, "not_found", "No such file");
+        const types: Record<string, string> = { png: "image/png", ogg: "audio/ogg", txt: "text/plain" };
+        return { content: file.content, version: file.version, contentType: types[at.split(".").pop()!] ?? "application/octet-stream" };
+      }
       if (rest === undefined && method === "GET") return [200, { id: agent.id, key: agent.key, spendLimit: agent.spendLimit ?? null }];
       if (rest === "configuration" && method === "PATCH") {
         if (body?.spendLimit !== undefined) agent.spendLimit = body.spendLimit === null ? undefined : { usd: body.spendLimit.usd, spent: 0 };
@@ -448,7 +458,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       const later = answerDelayOf(req.method!, req.url!.split("?")[0], body);
       if (later > 0) await new Promise(resolve => setTimeout(resolve, later));
       if (Array.isArray(answer)) return send(...answer);
-      res.writeHead(answer.partial ? 206 : 200, { "content-type": "text/plain", "x-file-version": String(answer.version) });
+      res.writeHead(answer.partial ? 206 : 200, { "content-type": answer.contentType ?? "text/plain", "x-file-version": String(answer.version) });
       res.end(answer.content);
     } catch (error) {
       // camelRun's error body: { error: <message>, code }.

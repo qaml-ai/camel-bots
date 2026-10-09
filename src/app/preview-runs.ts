@@ -37,6 +37,8 @@ export interface PreviewRunRequest {
   messageId?: Snowflake;
   /** A message: whether it addressed the bot, as Discord would tell it (`mentionsBot`). */
   mentionsBot?: boolean;
+  /** A message's files, as the bot got them. */
+  attachments?: Array<{ id: string; name: string; url: string; contentType: string | null; size: number; voice?: { seconds: number } }>;
   /** schedule: which schedule or alarm fired; `once`, an alarm; `auto`, one that went off by itself (not fired by hand). */
   schedule?: string;
   once?: boolean;
@@ -234,7 +236,11 @@ const quote = (text: string, length = 160) => `“${clip(text.replace(/\s+/g, " 
 /** What the run was asked, in a few words: “hi”, /roll sides=6, clicked roll-again. */
 function triggerText(request: PreviewRunRequest): string {
   switch (request.kind) {
-    case "message": return `said ${quote(request.content ?? "")}`;
+    case "message": {
+      const files = request.attachments ?? [];
+      const attached = files.map(file => file.voice ? `a voice message (${Math.round(file.voice.seconds)} s)` : `${file.name} (${file.contentType ?? "file"})`).join(", ");
+      return request.content ? `said ${quote(request.content)}${attached ? ` with ${attached}` : ""}` : `sent ${attached}`;
+    }
     case "command": return `used /${request.command}${Object.entries(request.options ?? {}).map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("")}`;
     case "interaction": return `clicked ${request.customId}${request.values?.length ? ` (picked ${request.values.join(", ")})` : ""}`;
     case "tool": return `called tool ${request.tool}(${clip(JSON.stringify(request.args ?? {}), 120)})`;

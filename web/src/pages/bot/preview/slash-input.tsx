@@ -1,5 +1,5 @@
 import { SendHorizontal, Slash } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 import type { CommandSpec } from "@/api";
 import { applySuggestion, enterPicks as picksOnEnter, parseSlash, suggest, type Suggestion, withoutBotName } from "@/lib/slash";
 import { cn } from "@/lib/utils";
@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
  * command as people type it in Discord (`/mochi roll`); with it (the Discord-style UI) the box says just "Message
  * #channel" and leaves the hints to the channel's welcome.
  */
-export function SlashInput({ commands, channel, botName, disabled, onText, onCommand, command }: {
+export function SlashInput({ commands, channel, botName, disabled, onText, onCommand, command, above, start, end, ready, onFiles }: {
   commands: CommandSpec[];
   channel: string;
   botName: string;
@@ -17,6 +17,14 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
   onText: (text: string) => void;
   onCommand: (name: string, options: Record<string, string | number | boolean>) => void;
   command?: (name: string) => string;
+  /** Over the box (the files to send), at its start (attach) and its end (record a voice message). */
+  above?: ReactNode;
+  start?: ReactNode;
+  end?: ReactNode;
+  /** Files are ready to send: a message may then have no text. */
+  ready?: boolean;
+  /** Files pasted into the box. */
+  onFiles?: (files: File[]) => void;
 }) {
   const [value, setValue] = useState("");
   const shown = command ?? ((name: string) => `/${name}`);
@@ -40,7 +48,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
   const pick = (suggestion: Suggestion) => change(applySuggestion(value, suggestion, botName));
   const submit = () => {
     const text = value.trim();
-    if (!text || disabled) return;
+    if ((!text && !ready) || disabled) return;
     if (text.startsWith("/")) {
       const parsed = parseSlash(withoutBotName(text, botName), commands);
       if (!parsed?.command) return setProblem(parsed?.name ? `${botName} doesn't have /${parsed.name}. Type / to see its commands.` : "Type a command name after /");
@@ -82,6 +90,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
           })}
         </ul>
       ) : null}
+      {above}
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -90,6 +99,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
         }}
         className="flex items-center gap-2 rounded-lg bg-dc-input px-3 focus-within:ring-2 focus-within:ring-ring"
       >
+        {start}
         <button type="button" aria-label="Show commands" onClick={() => change("/")} className="grid size-6 shrink-0 place-items-center rounded-full bg-dc-muted/25 text-dc-text hover:bg-dc-muted/40">
           <Slash className="size-3.5" />
         </button>
@@ -107,6 +117,12 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
           disabled={disabled}
           value={value}
           onChange={(event) => change(event.target.value)}
+          onPaste={(event) => {
+            const files = [...event.clipboardData.files];
+            if (!files.length || !onFiles) return;
+            event.preventDefault();
+            onFiles(files);
+          }}
           onKeyDown={(event) => {
             if (!open) return;
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -124,7 +140,8 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
           placeholder={command ? `Message #${channel}` : `Message #${channel} — type / for commands`}
           className="h-11 min-w-0 flex-1 bg-transparent text-[15px] text-dc-text outline-none placeholder:text-dc-muted"
         />
-        <button type="submit" aria-label="Send" disabled={!value.trim() || disabled} className="grid size-8 shrink-0 place-items-center rounded-md text-dc-muted hover:text-dc-text disabled:opacity-40">
+        {end}
+        <button type="submit" aria-label="Send" disabled={(!value.trim() && !ready) || disabled} className="grid size-8 shrink-0 place-items-center rounded-md text-dc-muted hover:text-dc-text disabled:opacity-40">
           <SendHorizontal className="size-4" />
         </button>
       </form>

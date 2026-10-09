@@ -321,6 +321,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!Number.isSafeInteger(after) || after < 0) throw badRequest("after: a rev, from 0");
     return ok(S.PreviewRuns, await bots.previewRuns(signedIn(context).user.id, params.id, after, query.get("wait") ? { waitMs: PREVIEW_WAIT_MS, signal: request.signal } : {}));
   });
+  route("POST", "/api/bots/:id/preview/files", async (request, params, context) => {
+    const name = decodeURIComponent(request.headers.get("x-file-name") ?? "") || "file";
+    const seconds = request.headers.get("x-voice-seconds");
+    return ok(S.PreviewFile, await bots.uploadPreviewFile(signedIn(context).user.id, params.id, {
+      name, contentType: request.headers.get("content-type") ?? undefined, data: new Uint8Array(await request.arrayBuffer()),
+      ...(seconds ? { voiceSeconds: Number(seconds) } : {}),
+    }), 201);
+  });
   route("GET", "/api/bots/:id/preview/schedules", async (_request, params, context) => ok(S.PreviewSchedule.array(), await bots.previewSchedules(signedIn(context).user.id, params.id)));
   route("DELETE", "/api/bots/:id/preview", async (_request, params, context) => {
     await bots.resetPreview(signedIn(context).user.id, params.id);
@@ -481,6 +489,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   {
     method: "GET", path: "/api/bots/{id}/preview", summary: "The test channel's runs (the owner's and their camel-builder's) written after a rev", response: S.PreviewRuns,
     query: { after: "A rev: runs written after it (0, the default: every run kept)", wait: "Any value: wait up to 20 s for one when there are none yet" },
+  },
+  {
+    method: "POST", path: "/api/bots/{id}/preview/files", status: 201, response: S.PreviewFile,
+    summary: "A file for the bot's test channel (the request's body, 10 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
   },
   { method: "GET", path: "/api/bots/{id}/preview/schedules", summary: "The schedules and alarms the bot set in its preview (its test data's own), soonest first; its manifest's are in check", response: S.PreviewSchedule.array() },
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },

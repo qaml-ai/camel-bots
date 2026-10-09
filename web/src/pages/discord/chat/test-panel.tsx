@@ -2,8 +2,9 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, ChevronDown, Hash, Lock, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import type { Bot, Me } from "@/api";
-import { keys, useBuilderBudget, useCheck, usePreviewSchedules } from "@/api/queries";
+import { toast } from "sonner";
+import { api, type Bot, type Me } from "@/api";
+import { errorText, keys, useBuilderBudget, useCheck, usePreviewSchedules } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,7 @@ import { CAMEL_APP, type PreviewAuthor } from "../../bot/preview/author";
 import { DiscordMessage, dollars } from "../../bot/preview/discord-message";
 import { SlashInput } from "../../bot/preview/slash-input";
 import { Timers } from "../../bot/preview/timers";
+import { AttachButton, StagedFiles, VoiceButton, useStaged } from "../../bot/preview/attachments";
 import { usePreview } from "../../bot/preview/use-preview";
 
 const menu = "min-w-[240px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
@@ -78,6 +80,19 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   const channel = `try-${slugName(bot.name)}`;
   const status = statusLine(bot);
   const [adding, setAdding] = useState(false);
+  // Files for the next message, and voice messages (sent as soon as they're recorded and uploaded).
+  const staged = useStaged(bot.id);
+  const sendText = (text: string) => {
+    void preview.sendText(text, staged.files);
+    staged.clear();
+  };
+  const sendVoice = async (file: File, seconds: number) => {
+    try {
+      void preview.sendText("", [await api.uploadPreviewFile(bot.id, file, { name: file.name, voiceSeconds: seconds })]);
+    } catch (error) {
+      toast.error(errorText(error));
+    }
+  };
   const navigate = useNavigate();
   // Under its own Discord app, its replies come from that app; else from camel, as Discord will show them.
   const author: PreviewAuthor = bot.app ? { name: bot.app.name, avatar: bot.app.avatarUrl ? { url: bot.app.avatarUrl } : { emoji: bot.avatarEmoji } } : CAMEL_APP;
@@ -101,7 +116,19 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   }, [ended, bot.id, client]);
 
   return (
-    <section aria-label={`${bot.name}'s test channel`} className={cn("flex min-h-0 min-w-0 flex-col bg-[#0c0c0e]", className)}>
+    <section
+      aria-label={`${bot.name}'s test channel`}
+      className={cn("flex min-h-0 min-w-0 flex-col bg-[#0c0c0e]", className)}
+      // Files dropped on the channel go with the next message.
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        staged.add([...event.dataTransfer.files]);
+      }}
+    >
       <div className="flex min-h-[52px] flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b px-3 py-2">
         <Button variant="ghost" size="icon-sm" aria-label="Back to the chat" onClick={onBack} className="-ml-1 min-[901px]:hidden">
           <ArrowLeft />
@@ -199,7 +226,19 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
           ))}
         </div>
       </div>
-      <SlashInput commands={commands} channel={channel} botName={bot.name} onText={preview.sendText} onCommand={preview.sendCommand} command={(name) => commandText(bot, name)} />
+      <SlashInput
+        commands={commands}
+        channel={channel}
+        botName={bot.name}
+        onText={sendText}
+        onCommand={preview.sendCommand}
+        command={(name) => commandText(bot, name)}
+        above={<StagedFiles staged={staged.staged} onRemove={staged.remove} />}
+        start={<AttachButton onFiles={staged.add} />}
+        end={<VoiceButton onRecorded={(file, seconds) => void sendVoice(file, seconds)} />}
+        ready={staged.ready}
+        onFiles={staged.add}
+      />
       <AddToDiscord bot={bot} open={adding} returned={null} onOpenChange={setAdding} onDashboard={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })} />
     </section>
   );

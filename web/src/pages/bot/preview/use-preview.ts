@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { api, type PreviewRequest, type PreviewRun } from "@/api";
+import { api, type PreviewFile, type PreviewRequest, type PreviewRun } from "@/api";
 import { errorText } from "@/api/queries";
 import { previewEntries, type EntryWords, type LocalRun, type PreviewEntry } from "./preview-entries";
 
@@ -88,9 +88,10 @@ export function usePreview(botId: string, words: EntryWords) {
   const entries = useSyncExternalStore(subscribe, () => target.entries);
 
   const run = useCallback(
-    async (request: PreviewRequest, label?: string) => {
+    async (request: PreviewRequest, label?: string, files?: readonly PreviewFile[]) => {
       const clientId = nextClientId();
-      target.locals = [...target.locals, { clientId, at: Date.now(), request, label }];
+      const shown = files?.map((file) => ({ name: file.name, contentType: file.contentType, size: file.size, url: file.url, ...(file.voice ? { voice: file.voice } : {}) }));
+      target.locals = [...target.locals, { clientId, at: Date.now(), request, label, ...(shown?.length ? { files: shown } : {}) }];
       changed(target);
       try {
         take(target, [await api.preview(botId, { ...request, clientId })]);
@@ -106,7 +107,8 @@ export function usePreview(botId: string, words: EntryWords) {
 
   return {
     entries,
-    sendText: (content: string) => run({ kind: "message", content }),
+    /** A message, with files uploaded for it (a voice message is one file and no text). */
+    sendText: (content: string, files: readonly PreviewFile[] = []) => run({ kind: "message", content, ...(files.length ? { attachments: files.map((file) => file.id) } : {}) }, undefined, files),
     sendCommand: (command: string, options: Record<string, string | number | boolean>) => run({ kind: "command", command, options }),
     click: (customId: string, label: string, values?: string[], messageId?: string) => run({ kind: "interaction", customId, values, ...(messageId ? { messageId } : {}) }, label),
     fire: (schedule: string) => run({ kind: "schedule", schedule }),

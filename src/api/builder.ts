@@ -15,6 +15,7 @@ import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
 import { previewSpent } from "../app/ai.ts";
+import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
@@ -385,6 +386,21 @@ export class Builder {
     // A redirect is never followed (the API key goes nowhere else), and is no answer.
     if (!response.ok) throw Object.assign(new Error(`camelRun refused to ${what} (${response.status}${typeof value?.error === "string" ? `: ${value.error}` : ""})`), { status: response.status });
     return value;
+  }
+
+  /**
+   * One of the agent's files, at the path it sees it (`/workspace/cat.png`, `/bot/…`), with its type: at most `maxBytes`.
+   */
+  private async agentFile(agent: string, path: string, maxBytes: number): Promise<{ data: Uint8Array; contentType: string }> {
+    if (!/^\/(workspace|bot)\/[^\0]+$/.test(path) || path.split("/").includes("..")) throw new Error(`${path}: attach a file under /workspace or /bot`);
+    const response = await (this.config.camelRun.fetch ?? fetch)(new URL(`/v1/agents/${encodeURIComponent(agent)}/files/${path.slice(1).split("/").map(encodeURIComponent).join("/")}`, this.config.camelRun.url), {
+      headers: { authorization: `Bearer ${this.config.camelRun.apiKey}` }, redirect: "manual", signal: AbortSignal.timeout(30_000),
+    }).catch(error => { throw new Error(`camelRun didn't answer for ${path} (${(error as Error).message}); try again`); });
+    if (response.status === 404) throw new Error(`${path}: no such file`);
+    if (!response.ok) throw new Error(`camelRun refused to read ${path} (${response.status})`);
+    const data = new Uint8Array(await response.arrayBuffer());
+    if (data.byteLength > maxBytes) throw new Error(`${path} is over ${maxBytes / 1024 / 1024} MB, the most a file can be`);
+    return { data, contentType: response.headers.get("content-type") ?? "application/octet-stream" };
   }
 
   /**
@@ -1053,13 +1069,23 @@ export class Builder {
           messageId: schema.Optional(schema.String({ description: "interaction: the id of the message the component is on (an action's id)" })),
           tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
           args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),
+          attachments: schema.Optional(schema.Array(schema.Object({
+            path: schema.String({ description: "A file of yours, under /workspace or /bot" }),
+            voice: schema.Optional(schema.Number({ description: "Send it as a voice message this many seconds long (an audio file)" })),
+          }), { description: "message: files to attach (10 at most, 10 MB each), as the person would in Discord" })),
         }),
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,
-        execute: async ({ bot: ref, ...event }, context) => {
+        execute: async ({ bot: ref, attachments, ...event }, context) => {
           const { owner, bot: found } = await this.openBot(context.identity, ref);
+          const { agent } = await this.caller(context.identity);
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);
-          const run = await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, event, { draft: await this.drafts.read(found.id), actor: "builder" });
+          const ids: string[] = [];
+          for (const file of (attachments ?? []).slice(0, 10)) {
+            const { data, contentType } = await this.agentFile(agent, file.path, PREVIEW_FILE_LIMITS.bytes);
+            ids.push((await bots.uploadPreviewFile(owner, found.id, { name: file.path.split("/").pop()!, contentType, data, ...(file.voice ? { voiceSeconds: file.voice } : {}) })).id);
+          }
+          const run = await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, { ...event, ...(ids.length ? { attachments: ids } : {}) }, { draft: await this.drafts.read(found.id), actor: "builder" });
           return { bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}) };
         },
       }),

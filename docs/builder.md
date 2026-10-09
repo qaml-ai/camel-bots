@@ -46,6 +46,8 @@ Discord app of their own, with top-level commands (`/<command>`).
   calls run on the test data, and the draft's `agent` handler finishes it. Read it with `preview_transcript` once it
   has had time to answer.
   `kind: "tool"` (`tool`, `args`) calls one of the bot's tools.
+- A preview's message can carry files of yours (`attachments: [{ path }]`, under `/workspace` or `/bot`; `voice:
+  seconds` sends an audio file as a voice message), as the person's can; the bot gets them as attachments.
 - In a preview, `ctx.schedule` sets the test data's own schedules and alarms (never the live bot's): `preview` with
   `kind: "schedule"` and `schedule` (its name, or a manifest schedule's) runs one now; an alarm due within 15 minutes of
   being set goes off by itself. `preview_transcript` lists them.

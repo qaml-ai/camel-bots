@@ -12,6 +12,7 @@ import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
 import { RecordingDiscordHost, type PreviewAction } from "./preview.ts";
 import { PreviewSchedules } from "./preview-schedules.ts";
+import type { PreviewFiles } from "./preview-files.ts";
 import type { Schedules } from "./schedules.ts";
 import type { Versions } from "./versions.ts";
 
@@ -41,6 +42,8 @@ export interface DispatcherOptions {
    * turns spent): what previews' AI comes out of. Without it, AI is not available in previews here.
    */
   previewBudget?(owner: string): Promise<number>;
+  /** Where previews' files are kept, to show in the test channel; without it, only their names are. */
+  previewFiles?: PreviewFiles;
 }
 
 /** `retry`: it did not run for a reason that may pass (its owner could not be reached), not one that will stay. */
@@ -354,6 +357,12 @@ export class Dispatcher {
       catch (error) { outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` }; }
     } else database.abortEvent();
     if (previewLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...previewLogs].sort((a, b) => a.at - b.at) };
+    // The files it attached, kept where the test channel can show them.
+    const { previewFiles } = this.options;
+    if (outcome.ok && previewFiles && request.preview) {
+      const generation = request.preview.generation;
+      await discord.keep(async file => (await previewFiles.put(bot, generation, file)).url);
+    }
     return { outcome, actions: discord.actions, costUsd };
   }
 

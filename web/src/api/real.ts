@@ -3,7 +3,7 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  meSchema, pageSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, versionSchema, botChangesSchema,
+  meSchema, pageSchema, previewFileSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, versionSchema, botChangesSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -65,6 +65,20 @@ export const realApi: Api = {
   async previewRuns(id, after, options = {}) {
     const response = await request("GET", `/api/bots/${enc(id)}/preview?after=${after}${options.wait ? "&wait=1" : ""}`, undefined, options.signal);
     return previewRunsSchema.parse(await response.json());
+  },
+  async uploadPreviewFile(id, file, options) {
+    const response = await fetch(`/api/bots/${enc(id)}/preview/files`, {
+      method: "POST", credentials: "same-origin", body: file,
+      headers: {
+        "X-Requested-With": "fetch", "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(options.name),
+        ...(options.voiceSeconds !== undefined ? { "X-Voice-Seconds": String(options.voiceSeconds) } : {}),
+      },
+    });
+    if (!response.ok) {
+      const value = (await response.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+      throw new ApiError(response.status, value.error?.code ?? `http_${response.status}`, value.error?.message ?? (response.status === 413 ? "That file is too large: 10 MB at most, as on Discord." : "The file didn't upload. Try again."));
+    }
+    return previewFileSchema.parse(await response.json());
   },
   previewSchedules: (id) => json(previewScheduleSchema.array(), "GET", `/api/bots/${enc(id)}/preview/schedules`),
   async resetPreview(id) {

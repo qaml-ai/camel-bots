@@ -122,9 +122,11 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
   const { clientId, ...asked } = request;
   const mention = entry.bot.app ? `@${entry.bot.app.name}` : "@camel";
   const mentionsBot = asked.kind === "message" && (asked.content.toLowerCase().startsWith(mention.toLowerCase()) || new RegExp(`^${entry.bot.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s,:]|$)`, "i").test(asked.content));
+  // A message's files, as the bot gets them.
+  const attachments = asked.kind === "message" ? (asked.attachments ?? []).flatMap((file) => mockRuns.file(file) ?? []) : [];
   const started = mockRuns.start(id, {
     actor, code: actor === "builder" ? "draft" : "saved", clientId: clientId ?? null,
-    request: asked.kind === "message" ? { ...asked, messageId: snowflake(), mentionsBot } : asked,
+    request: asked.kind === "message" ? { kind: "message", content: asked.content, messageId: snowflake(), mentionsBot, ...(attachments.length ? { attachments } : {}) } : asked,
   });
   await latency();
   // A bot answers a message addressed to it with ctx.ai, at about what a short answer costs.
@@ -147,7 +149,11 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
   const messageId = started.request?.messageId;
   return finish(runPreview(entry, (ctx) => {
     if (greeting) return [{ type: "react", emoji: "👋", messageId }, { type: "reply", message: { content: `Welcome aboard, **${ctx.user.name}**! 🎉` } }];
-    if (!mentionsBot) return [];
+    if (!mentionsBot && !attachments.length) return [];
+    // Files: what it got, by name (a voice message by its length).
+    if (attachments.length) {
+      return [{ type: "reply", message: { content: `Got ${attachments.map((file) => (file.voice ? `your voice message (${Math.round(file.voice.seconds)} s)` : `**${file.name}**`)).join(" and ")}.` } }];
+    }
     return [{ type: "reply", message: { content: `Hi ${ctx.user.name}! Type **/** to see what I can do.` } }];
   }), mentionsBot && !greeting ? 0.0031 : 0);
 }
@@ -268,6 +274,12 @@ export const mockApi: Api = {
   },
 
   preview: (id, request) => mockPreview(id, request, "person"),
+  async uploadPreviewFile(id, file, options) {
+    await latency();
+    find(id);
+    if (file.size > 10 * 1024 * 1024) throw new ApiError(413, "file_too_large", "A file is 10 MB at most, as on Discord");
+    return mockRuns.upload(file, options);
+  },
   async previewSchedules(id) {
     await latency();
     return mockRuns.schedules(id, find(id).kind);

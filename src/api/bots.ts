@@ -13,6 +13,7 @@ import type { PreviewTurn } from "../app/agents.ts";
 import type { Dispatched, Dispatcher } from "../app/dispatcher.ts";
 import { previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
+import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
 import { avatarUrl } from "./apps.ts";
 import type { Draft, Drafts } from "./drafts.ts";
@@ -29,6 +30,8 @@ export const PREVIEW_CHANNEL = "100000000000000001";
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
   kind: "message" | "command" | "interaction" | "tool" | "schedule";
+  /** message: files uploaded to the test channel (uploadPreviewFile), by id, as its attachments. */
+  attachments?: string[];
   /** schedule: which of its schedules or alarms (or its manifest's schedules) to fire. */
   schedule?: string;
   content?: string;
@@ -91,6 +94,8 @@ export interface BotsDeps {
   onPreviewReset?(bot: string, generation: number): Promise<void>;
   /** The test channels' runs, shared with the node's agent turns (one per process, so its readers wake at once). */
   runs?: PreviewRuns;
+  /** Their files: attachments sent to the bot, and the files it attached. */
+  previewFiles?: PreviewFiles;
   /** Bots' source: their camelRun projects (src/api/drafts.ts), which the saved code and each version are snapshots of. */
   drafts: Drafts;
 }
@@ -236,6 +241,7 @@ export class Bots {
     // Its live and preview databases, before its row: a failure leaves the bot to delete again (destroy is idempotent).
     await this.deps.dispatcher.destroy(bot);
     await this.deps.dispatcher.destroy(previewStore(bot, previewGeneration));
+    await this.deps.previewFiles?.drop(bot);
     await this.deps.db.query("delete from bot_schedules where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);
@@ -473,8 +479,11 @@ export class Bots {
       const content = input.content ?? "";
       const messageId = id();
       const mentionsBot = await this.mentionsBot(bot, content);
-      request = { kind: "message", content, messageId, mentionsBot };
-      event = () => ({ ...base, kind: "message", message: { id: messageId, content, mentionsBot } });
+      const files = await this.attachments(bot, previewGeneration, input.attachments);
+      if (!content.trim() && !files.length) throw badRequest("A message needs some text or a file");
+      const attachments = files.map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size, ...(file.voice ? { voice: file.voice } : {}) }));
+      request = { kind: "message", content, messageId, mentionsBot, ...(attachments.length ? { attachments } : {}) };
+      event = () => ({ ...base, kind: "message", message: { id: messageId, content, mentionsBot, ...(attachments.length ? { attachments } : {}) } });
     } else if (input.kind === "command") {
       if (!input.command) throw badRequest("command: which subcommand to run");
       const { command, options: values = {} } = input;
@@ -594,6 +603,26 @@ export class Bots {
     await this.preview({ id: rows[0].id, name: rows[0].name }, alarm.bot, { kind: "schedule", schedule: alarm.name }, { ...(draft ? { draft } : {}), actor: alarm.actor, alarm });
   }
 
+  /** A file for the bot's test channel, to attach to a message there (its id), kept a week. */
+  async uploadPreviewFile(user: string, bot: string, file: { name: string; contentType?: string; data: Uint8Array; voiceSeconds?: number }): Promise<PreviewFile> {
+    const { previewGeneration } = await this.owned(user, bot);
+    if (!this.deps.previewFiles) throw new ApiError(503, "files_unavailable", "Files in the test channel are not set up on this server");
+    if (!file.data.byteLength) throw badRequest("The file is empty");
+    if (file.data.byteLength > PREVIEW_FILE_LIMITS.bytes) throw new ApiError(413, "file_too_large", `A file is ${PREVIEW_FILE_LIMITS.bytes / 1024 / 1024} MB at most, as on Discord`);
+    if (file.voiceSeconds !== undefined && !(file.voiceSeconds > 0 && file.voiceSeconds <= 1200)) throw badRequest("A voice message is up to 20 minutes");
+    return this.deps.previewFiles.put(bot, previewGeneration, file);
+  }
+
+  /** A message's attachments: files of the bot's test data (10 at most, as on Discord). */
+  private async attachments(bot: string, generation: number, ids: string[] | undefined): Promise<PreviewFile[]> {
+    if (!ids?.length) return [];
+    if (ids.length > PREVIEW_FILE_LIMITS.files) throw badRequest(`A message has ${PREVIEW_FILE_LIMITS.files} files at most`);
+    if (!this.deps.previewFiles) throw new ApiError(503, "files_unavailable", "Files in the test channel are not set up on this server");
+    const found = await this.deps.previewFiles.find(bot, generation, ids);
+    if (found.length !== ids.length) throw badRequest("A file is gone (files are kept a week, and a reset drops them): attach it again");
+    return found;
+  }
+
   /** Whether a message in the bot's test channel addresses it, as Discord would tell the bot. */
   private async mentionsBot(bot: string, content: string): Promise<boolean> {
     const { rows } = await this.deps.db.query("select a.name as app_name from discord_bots d left join discord_apps a on a.application_id = d.app where d.bot = $1", [bot]);
@@ -615,6 +644,7 @@ export class Bots {
     await this.deps.dispatcher.destroy(previewStore(bot, previous)).catch(error => console.error(JSON.stringify({ type: "preview_destroy_failed", bot, generation: previous, error: (error as Error).message })));
     await this.deps.onPreviewReset?.(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_agents_reset_failed", bot, generation: previous, error: (error as Error).message })));
     await this.schedules.drop(bot, previous);
+    await this.deps.previewFiles?.drop(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_files_drop_failed", bot, error: (error as Error).message })));
     return this.runs.reset(bot, user, actor);
   }
 

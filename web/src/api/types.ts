@@ -178,8 +178,8 @@ export const outgoingMessageSchema = z.object({
   })).optional(),
   components: z.array(z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema])) })).optional(),
   ephemeral: z.boolean().optional(),
-  /** A preview's files: their names, types and sizes, not their bytes. */
-  files: z.array(z.object({ name: z.string(), contentType: z.string(), size: z.number() })).optional(),
+  /** A preview's files: their names, types and sizes, and where they are kept (when they are). */
+  files: z.array(z.object({ name: z.string(), contentType: z.string(), size: z.number(), url: z.string().optional(), voice: z.object({ seconds: z.number() }).optional() })).optional(),
 });
 export type OutgoingMessage = z.infer<typeof outgoingMessageSchema>;
 export type MessageButton = z.infer<typeof buttonSchema>;
@@ -235,6 +235,10 @@ export const previewRunSchema = z.object({
       /** A message's own id, or the message whose component was used. */
       messageId: z.string().optional(),
       mentionsBot: z.boolean().optional(),
+      /** A message's files, as the bot got them. */
+      attachments: z
+        .array(z.object({ id: z.string(), name: z.string(), url: z.string(), contentType: z.string().nullable(), size: z.number(), voice: z.object({ seconds: z.number() }).optional() }))
+        .optional(),
       /** schedule: which fired; `once`, an alarm; `auto`, one that went off by itself. */
       schedule: z.string().optional(),
       once: z.boolean().optional(),
@@ -256,11 +260,22 @@ export type PreviewRuns = { runs: PreviewRun[]; rev: number };
 
 /** `clientId`: the page's own id for the run, echoed in it. */
 export type PreviewRequest = { clientId?: string } & (
-  | { kind: "message"; content: string }
+  | { kind: "message"; content: string; attachments?: string[] }
   | { kind: "command"; command: string; options: Record<string, string | number | boolean> }
   | { kind: "interaction"; customId: string; values?: string[]; messageId?: string }
   | { kind: "schedule"; schedule: string }
 );
+
+/** A file uploaded to a test channel, to attach to a message there. */
+export const previewFileSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  contentType: z.string(),
+  size: z.number(),
+  url: z.string(),
+  voice: z.object({ seconds: z.number() }).optional(),
+});
+export type PreviewFile = z.infer<typeof previewFileSchema>;
 
 /** A schedule or alarm the bot set in its preview (its test data's own). */
 export const previewScheduleSchema = z.object({

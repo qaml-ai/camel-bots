@@ -6,7 +6,12 @@ import {
 } from "../discord/index.ts";
 
 /** A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not their bytes). */
-export type PreviewMessage = Omit<OutgoingMessage, "files"> & { files?: Array<{ name: string; contentType: string; size: number }> };
+export type PreviewMessage = Omit<OutgoingMessage, "files"> & { files?: PreviewFileMeta[] };
+/** A previewed message's file: its name, type and size, and once kept (PreviewFiles), where it is. */
+export interface PreviewFileMeta { name: string; contentType: string; size: number; url?: string }
+
+/** Where a preview's files are kept, to show (src/app/preview-files.ts): a file's URL. */
+export type KeepFile = (file: { name: string; contentType: string; data: Uint8Array }) => Promise<string>;
 
 /** What a previewed handler did on Discord, instead of doing it. */
 export type PreviewAction =
@@ -27,6 +32,8 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
  */
 export class RecordingDiscordHost implements Pick<BotHost["discord"], "reply" | "send" | "edit" | "react"> {
   readonly actions: PreviewAction[] = [];
+  /** The files the bot attached, with their bytes, by the message they are on: kept after the event (keep). */
+  private readonly attached: Array<{ message: PreviewMessage; files: Array<{ name: string; contentType: string; data: Uint8Array }> }> = [];
   private readonly event: BotEvent;
   private responded = false;
   constructor(event: BotEvent) { this.event = event; }
@@ -45,7 +52,19 @@ export class RecordingDiscordHost implements Pick<BotHost["discord"], "reply" | 
     let payload;
     try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
-    return asWritten(payload);
+    const written = asWritten(payload);
+    if (payload.files?.length) this.attached.push({ message: written, files: payload.files });
+    return written;
+  }
+
+  /** Keep the files the bot attached (their bytes, where the panel can show them): each file's meta gets its URL. */
+  async keep(keep: KeepFile) {
+    for (const { message, files } of this.attached.splice(0)) {
+      for (const [index, file] of files.entries()) {
+        try { message.files![index].url = await keep(file); }
+        catch (error) { console.error(JSON.stringify({ type: "preview_file_keep_failed", bot: this.event.bot, error: (error as Error).message })); }
+      }
+    }
   }
 
   private channel(channel: unknown): Snowflake {
@@ -140,11 +159,13 @@ export class PreviewRest {
   private readonly runs: PreviewProgress;
   private readonly bot: string;
   private readonly seq: number;
+  private readonly keepFile?: KeepFile;
   private actions?: PreviewAction[];
-  constructor(runs: PreviewProgress, bot: string, seq: number) {
+  constructor(runs: PreviewProgress, bot: string, seq: number, keep?: KeepFile) {
     this.runs = runs;
     this.bot = bot;
     this.seq = seq;
+    this.keepFile = keep;
   }
 
   private async load() {
@@ -155,11 +176,18 @@ export class PreviewRest {
     await this.runs.progress(this.bot, this.seq, this.actions ?? []);
   }
 
-  private message(body: Payload | undefined, files: Files | undefined, before?: PreviewMessage): PreviewMessage {
+  private async message(body: Payload | undefined, files: Files | undefined, before?: PreviewMessage): Promise<PreviewMessage> {
     const message: PreviewMessage = { ...before };
     if (body?.content !== undefined) message.content = body.content;
     if ((body?.flags ?? 0) & MessageFlags.EPHEMERAL) message.ephemeral = true;
-    if (files?.length) message.files = files.map(file => ({ name: file.name, contentType: file.contentType ?? "application/octet-stream", size: file.data.byteLength }));
+    if (files?.length) {
+      message.files = [];
+      for (const file of files) {
+        const contentType = file.contentType ?? "application/octet-stream";
+        const url = this.keepFile && await this.keepFile({ name: file.name, contentType, data: file.data }).catch(() => undefined);
+        message.files.push({ name: file.name, contentType, size: file.data.byteLength, ...(url ? { url } : {}) });
+      }
+    }
     return message;
   }
 
@@ -174,8 +202,8 @@ export class PreviewRest {
     const channel = /^\/channels\/(\d+)\/messages$/.exec(path)?.[1];
     const body = options.body as Payload | undefined;
     // A channel message (a reply, when it names one), or an interaction's follow-up.
-    if (channel && !body?.message_reference) actions.push({ type: "send", id, channel, message: this.message(body, options.files) });
-    else actions.push({ type: "reply", id, message: this.message(body, options.files) });
+    if (channel && !body?.message_reference) actions.push({ type: "send", id, channel, message: await this.message(body, options.files) });
+    else actions.push({ type: "reply", id, message: await this.message(body, options.files) });
     await this.save();
     return { id } as T;
   }
@@ -185,8 +213,8 @@ export class PreviewRest {
     const target = path.split("/").pop()!;
     // An interaction's response is the run's first message, made by its first write.
     const found = target === "@original" ? actions[0] as Extract<PreviewAction, { type: "reply" | "send" }> | undefined : this.find(target);
-    if (found) found.message = this.message(options.body as Payload, options.files, found.message);
-    else actions.push({ type: "reply", id: target === "@original" ? fakeId() : target, message: this.message(options.body as Payload, options.files) });
+    if (found) found.message = await this.message(options.body as Payload, options.files, found.message);
+    else actions.push({ type: "reply", id: target === "@original" ? fakeId() : target, message: await this.message(options.body as Payload, options.files) });
     await this.save();
     return { id: (found ?? actions[actions.length - 1] as { id: Snowflake }).id } as T;
   }

@@ -12,6 +12,7 @@ import type { BotDirectory, DiscordRest } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
 import { previewBudgetUsed } from "./ai.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
+import type { PreviewFiles } from "./preview-files.ts";
 import type { RequestRecord } from "./camelrun.ts";
 import type { Dispatched } from "./dispatcher.ts";
 import { STREAM_LIMITS, TurnStream, type StreamState } from "./stream.ts";
@@ -35,6 +36,8 @@ export interface TurnsOptions {
   runs?: PreviewProgress;
   /** Each person's camel-builder budget per UTC day, as a preview's turn stopped at it says. */
   previewDailyUsd?: number;
+  /** Where previews' files are kept (an agent's presented images), to show in the test channel. */
+  previewFiles?: PreviewFiles;
   /**
    * Deliver a preview's ended turn to the previewed code's `agent` handler on its test data (Bots.previewAgentEvent),
    * finishing its run: `costUsd` is what the turn cost.
@@ -218,7 +221,10 @@ export class Turns {
     if (!row.stream) return undefined;
     // A preview's streams into its run in the test channel, never Discord.
     const { runs } = this.options;
-    const rest = row.preview ? (runs ? new PreviewRest(runs, row.bot, row.preview.run) : undefined) : await this.options.discord(row.bot);
+    const { previewFiles } = this.options;
+    const preview = row.preview;
+    const keep = previewFiles && preview ? async (file: { name: string; contentType: string; data: Uint8Array }) => (await previewFiles.put(row.bot, preview.generation, file)).url : undefined;
+    const rest = preview ? (runs ? new PreviewRest(runs, row.bot, preview.run, keep) : undefined) : await this.options.discord(row.bot);
     if (!rest) return undefined;
     const until = new Date(row.created_at).getTime() + STREAM_LIMITS.interactionMs;
     return new TurnStream({
