@@ -280,7 +280,9 @@ export class BuilderDm {
     }
     if (input.kind === "url") {
       const url = String(input.detail.url ?? "");
-      return { content: `**${clipText(input.message, 300)}**\n-# It opens in your browser.`, components: url.startsWith("https://") ? [row([button("Open", ButtonStyle.link, { url })])] : [] };
+      // The app's own install page (request_install) is Discord's "add to a server" screen.
+      const label = /^\/bots\/[^/]+\/add$/.test(URL.canParse(url) ? new URL(url).pathname : "") ? "Add to Discord" : "Open";
+      return { content: `**${clipText(input.message, 300)}**\n-# It opens in your browser.`, components: url.startsWith("https://") ? [row([button(label, ButtonStyle.link, { url })])] : [] };
     }
     const questions = (input.detail.questions ?? []) as Question[];
     const fits = input.kind === "question" && questions.length > 0 && questions.length <= BUILDER_DM_LIMITS.questions && questions.every(question => question.options.length <= BUILDER_DM_LIMITS.options);
@@ -623,16 +625,20 @@ export class BuilderDm {
     console.log(JSON.stringify({ type: "builder_dm_turn_ended", turn: turn.id, stopped: stopped ?? null, error: failed ? String(result?.code ?? "failed") : null }));
   }
 
-  /** After a bot is published (released since the turn began, by a publish_bot call of it): a card to add it to a server. */
+  /**
+   * After a bot is published (released since the turn began, by a publish_bot call of it) while it is in no channel: a
+   * card to add it to a server (/bots/:id/add: Discord's install screen, through sign-in when the browser has none).
+   */
   private async offerAdd(turn: TurnRow, published: string[]) {
     for (const id of new Set(published)) {
       const { rows } = await this.options.db.query(`
         select d.bot, d.name from app_bots b join discord_bots d using (bot) join bot_releases r using (bot)
         where b.bot = $1 and b.owner = $2 and r.released_at >= $3`, [id, turn.owner, turn.created_at]);
-      if (!rows[0]) continue;
+      // Only a bot in no channel yet: one that is somewhere already is where its person put it.
+      if (!rows[0] || (await this.options.directory.botGuilds(id)).length) continue;
       const bot = { id: rows[0].bot as string, name: rows[0].name as string };
-      const url = this.options.addUrl?.(bot) ?? new URL(`/bots/${bot.id}`, this.options.publicUrl).toString();
-      await this.say(turn.channel, `**@${bot.name}** is live. Add it to a server, or run \`/camel add\` there.`, [row([button("Add to a server", ButtonStyle.link, { url })])])
+      const url = this.options.addUrl?.(bot) ?? new URL(`/bots/${bot.id}/add`, this.options.publicUrl).toString();
+      await this.say(turn.channel, `**@${bot.name}** is live. Add it to a server, or run \`/camel add bot:${bot.name}\` in your server.`, [row([button("Add to Discord", ButtonStyle.link, { url })])])
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_offer_failed", turn: turn.id, error: (error as Error).message })));
     }
   }

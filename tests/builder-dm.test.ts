@@ -21,10 +21,11 @@ const USERS = {
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
   cy: { id: "300000000000000003", username: "cy", global_name: "Cy", avatar: null },
   di: { id: "300000000000000004", username: "di", global_name: "Di", avatar: null },
+  ed: { id: "300000000000000005", username: "ed", global_name: "Ed", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
-const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004" };
+const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005" };
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -221,8 +222,8 @@ test("publishing waits on the person's click in the DM: a card, approved as them
   camelRun.end(agent.id, resumed, { reply: "dice is live, version 1." });
   await until(() => posts("ana").some(request => /is live\. Add it to a server/.test(request.body.content)), 8000);
   const offer = posts("ana").find(request => /is live\. Add it to a server/.test(request.body.content))!;
-  assert.equal(offer.body.content, "**@dice** is live. Add it to a server, or run `/camel add` there.");
-  assert.deepEqual(offer.body.components[0].components[0], { type: 2, label: "Add to a server", style: 5, url: `${publicUrl}/bots/${bot.id}` });
+  assert.equal(offer.body.content, "**@dice** is live. Add it to a server, or run `/camel add bot:dice` in your server.");
+  assert.deepEqual(offer.body.components[0].components[0], { type: 2, label: "Add to Discord", style: 5, url: `${publicUrl}/bots/${bot.id}/add` });
   assert.ok(posts("ana").some(request => contentOf("ana", request).content === "dice is live, version 1."));
   await eventually(async () => (await turnOf(prompt.requestId)).state === "ended");
 });
@@ -254,6 +255,20 @@ test("a decline goes through the same path; a card answered in the web chat says
   await until(() => contentOf("ana", card2).content.endsWith("✅ Answered"), 8000);
   camelRun.end(agent.id, camelRun.resumeOf(again.requestId), { reply: "Rolled back." });
   await eventually(async () => (await turnOf(again.requestId)).state === "ended", 8000);
+});
+
+test("a page to open (a token's, an install's) is a link button; the app's install page reads Add to Discord", async () => {
+  dm("ed", "add it to my server");
+  const prompt = await prompted("ed", "add it to my server");
+  const agent = agentOf("ed")!;
+  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "url", message: "Add @dice to a server", detail: { url: `${publicUrl}/bots/b0000000000000001/add?request=r1` } }]);
+  await carded(prompt.requestId, input.id);
+  const card = posts("ed").find(request => request.body.content?.startsWith("**Add @dice to a server**"))!;
+  assert.deepEqual(card.body.components[0].components[0], { type: 2, label: "Add to Discord", style: 5, url: `${publicUrl}/bots/b0000000000000001/add?request=r1` });
+  dm("ed", "never mind");
+  const next = await prompted("ed", "never mind");
+  camelRun.end(agent.id, next.requestId, { reply: "OK." });
+  await eventually(async () => (await turnOf(next.requestId)).state === "ended", 8000);
 });
 
 test("questions: buttons for a few options, a plain reply answers in the person's own words, and selects with a send button", async () => {
