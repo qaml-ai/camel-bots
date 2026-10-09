@@ -139,7 +139,7 @@ export class Builds {
   private spawn(): ChildProcess {
     this.count++;
     const worker = fork(new URL("./typecheck-worker.ts", import.meta.url), [], {
-      execArgv: [...process.execArgv.filter(arg => !arg.startsWith("--max-old-space-size")), `--max-old-space-size=${this.limits.memoryMb}`],
+      execArgv: [...workerArgv(), `--max-old-space-size=${this.limits.memoryMb}`],
       stdio: ["ignore", "ignore", "pipe", "ipc"],
     });
     hold(worker, false);
@@ -176,6 +176,21 @@ export class Builds {
     this.count -= workers.length;
     await Promise.all(workers.map(worker => new Promise(resolve => { hold(worker, true); worker.once("exit", resolve); worker.kill("SIGKILL"); })));
   }
+}
+
+/**
+ * This process's node flags for a worker (--experimental-strip-types and the like), less its heap size and any code
+ * it was given to run (`node -e`, `-p`): the worker runs typecheck-worker.ts and nothing else.
+ */
+function workerArgv() {
+  const argv: string[] = [];
+  for (let index = 0; index < process.execArgv.length; index++) {
+    const arg = process.execArgv[index];
+    if (["-e", "--eval", "-p", "--print", "-pe"].includes(arg)) { index++; continue; }
+    if (/^(--eval|--print|--input-type|--max-old-space-size)(=|$)/.test(arg)) continue;
+    argv.push(arg);
+  }
+  return argv;
 }
 
 /** Whether a worker process keeps this one alive: while it runs a typecheck. */
