@@ -12,7 +12,7 @@
 import type { BotManifest, BotModal, Snowflake } from "../types.ts";
 import { ComponentType, Limits, OptionType, ResponseType, type RawApplicationCommand, type RawCommandOptionDef } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
-import { DiscordApiError, type DiscordRest } from "./rest.ts";
+import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export class ManifestError extends Error {
   readonly problems: string[];
@@ -295,13 +295,26 @@ export class CommandRegistrar {
 
   /**
    * On a release (or rollback, rename, move) of a bot: sync every guild it is bound to. Each is tried, so one that fails
-   * doesn't keep the others behind; the first failure is thrown after.
+   * doesn't keep the others behind; the first failure is thrown after. But when Discord didn't answer in time, or is
+   * limiting all of the token's requests (its global limit), the rest aren't tried (each would wait as long, or fail
+   * the same, one after another): they are logged as not attempted, and a sync (the next release, or moving the bot
+   * where it is) catches them up. One server's limit (commands are limited per server: a day's creates, say) is that
+   * server's alone, and the others go on.
    */
   async registerBot(bot: string): Promise<SyncResult[]> {
     const results: SyncResult[] = [];
     const failures: unknown[] = [];
-    for (const guild of await this.#directory.botGuilds(bot)) {
-      try { results.push(await this.syncGuild(guild, bot)); } catch (error) { failures.push(error); }
+    const guilds = await this.#directory.botGuilds(bot);
+    for (const [index, guild] of guilds.entries()) {
+      try { results.push(await this.syncGuild(guild, bot)); }
+      catch (error) {
+        failures.push(error);
+        const reason = error instanceof DiscordTimeoutError ? "timeout" : error instanceof RateLimitedError && error.global ? "global rate limit" : null;
+        if (reason) {
+          if (index + 1 < guilds.length) console.error(JSON.stringify({ type: "register_bot_stopped", bot, after: guild, reason, notAttempted: guilds.slice(index + 1) }));
+          break;
+        }
+      }
     }
     if (failures.length) throw failures[0];
     return results;

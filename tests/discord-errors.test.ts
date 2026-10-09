@@ -1,0 +1,67 @@
+// What people read when Discord fails (src/discord/apps.ts discordMessage and discordFailure; src/api/bots.ts
+// refusalError): Discord's own answer, or what happened (a rate limit, no answer), never our internal text, which is
+// logged instead.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { refusalError } from "../src/api/bots.ts";
+import { ApiError } from "../src/api/http.ts";
+import { DiscordApiError, DiscordTimeoutError, ManifestError, MoveIncomplete, QueueFullError, RateLimitedError, discordFailure, discordMessage } from "../src/discord/index.ts";
+
+/** What `work` logged with console.error, as parsed JSON lines. */
+function logged(work: () => void): Array<Record<string, unknown>> {
+  const lines: string[] = [];
+  const error = console.error;
+  console.error = (line: string) => void lines.push(line);
+  try { work(); } finally { console.error = error; }
+  return lines.map(line => JSON.parse(line));
+}
+
+const refused = new DiscordApiError("PUT", "/applications/1/commands", 400, { code: 50035, message: "Invalid Form Body", errors: { 0: { name: { _errors: [{ message: "Must be 32 or fewer in length." }] } } } });
+const limited = new RateLimitedError("/applications/1/commands", 30_000);
+const silent = new DiscordTimeoutError("GET /applications/1/commands", 15_000);
+
+test("Discord's answer as it said it; a rate limit or no answer said plainly; anything else said generically, and logged", () => {
+  assert.equal(discordMessage(refused), "Must be 32 or fewer in length.");
+  assert.equal(discordMessage(new DiscordApiError("GET", "/x", 503, null)), "Discord answered 503");
+  assert.equal(discordMessage(limited), "Discord is rate limiting this; try again in 30 s");
+  assert.equal(discordMessage(silent), "Discord didn't answer in time; try again");
+  for (const internal of [new TypeError("fetch failed"), new QueueFullError(1000)]) {
+    let said = "";
+    const lines = logged(() => { said = discordMessage(internal); });
+    assert.equal(said, "Something went wrong talking to Discord; try again");
+    assert.deepEqual(lines, [{ type: "discord_call_failed", error: `${internal.name}: ${internal.message}` }]);
+  }
+  // With what failed: Discord's answer follows it; anything else says "Discord" itself, once.
+  assert.equal(discordFailure("Discord couldn't check the token", refused), "Discord couldn't check the token: Must be 32 or fewer in length.");
+  assert.equal(discordFailure("Discord couldn't check the token", silent), "Discord didn't answer in time; try again");
+  assert.equal(discordFailure("Discord couldn't list the bot's servers", limited), "Discord is rate limiting this; try again in 30 s");
+  // Which call, and whose app, are in the log.
+  let said = "";
+  const lines = logged(() => { said = discordFailure("Discord couldn't be asked", new TypeError("fetch failed"), "700000000000000001"); });
+  assert.equal(said, "Something went wrong talking to Discord; try again");
+  assert.deepEqual(lines, [{ type: "discord_call_failed", what: "Discord couldn't be asked", app: "700000000000000001", error: "TypeError: fetch failed" }]);
+  assert.deepEqual(logged(() => discordFailure("Discord couldn't check the token", new TypeError("fetch failed"))), [{ type: "discord_call_failed", what: "Discord couldn't check the token", error: "TypeError: fetch failed" }]);
+});
+
+test("after a move: Discord's answer quoted, a rate limit said once, and an unknown failure logged with its step", () => {
+  const message = (error: unknown) => (refusalError(error, "b1") as ApiError).message;
+  assert.equal(message(new MoveIncomplete("app", refused)), "The bot moved, but its Discord app didn't take its commands. Discord said: Must be 32 or fewer in length. Move it there again to retry.");
+  const rateLimited = message(new MoveIncomplete("servers", limited));
+  assert.equal(rateLimited, "The bot moved, but its commands in its servers couldn't be updated. Discord is rate limiting this; try again in 30 s. Move it there again to retry.");
+  assert.doesNotMatch(rateLimited, /Discord said: Discord/);
+  assert.equal(message(new MoveIncomplete("old app", silent)), "The bot moved, with its commands where it is now, but its old Discord app's commands couldn't be removed (they reach no bot). Discord didn't answer in time.");
+  // Not after a move (creating a bot under an app, say): "Discord" once, too.
+  assert.equal(message(refused), "The bot's commands couldn't be set up. Discord said: Must be 32 or fewer in length.");
+  assert.equal(message(limited), "The bot's commands couldn't be set up. Discord is rate limiting this; try again in 30 s.");
+  assert.equal(message(silent), "The bot's commands couldn't be set up. Discord didn't answer in time; try again.");
+  for (const error of [refused, limited, silent]) assert.doesNotMatch(message(error), /Discord.*Discord/);
+
+  // Ours to look into: logged with the bot and the step; the person reads only that something went wrong.
+  let error: unknown;
+  const lines = logged(() => { error = refusalError(new MoveIncomplete("servers", new TypeError("Cannot read properties of undefined")), "b1"); });
+  assert.deepEqual([(error as ApiError).status, (error as ApiError).message], [502, "The bot moved, but its commands in its servers couldn't be updated. Something went wrong on our side. Move it there again to retry."]);
+  assert.deepEqual(lines, [{ type: "move_sync_failed", bot: "b1", step: "servers", error: "TypeError: Cannot read properties of undefined" }]);
+  // Discord's answers, timeouts and the bot's own manifest are not ours to log.
+  assert.deepEqual(logged(() => { refusalError(new MoveIncomplete("app", refused), "b1"); refusalError(new MoveIncomplete("app", silent), "b1"); refusalError(new MoveIncomplete("app", new ManifestError(["too many commands"])), "b1"); }), []);
+  assert.equal((refusalError(new MoveIncomplete("app", new ManifestError(["too many commands"])), "b1") as ApiError).status, 422);
+});
