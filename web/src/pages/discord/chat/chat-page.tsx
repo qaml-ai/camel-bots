@@ -101,7 +101,9 @@ export function ChatPage({ me }: { me: Me }) {
     void (async () => {
       for (const bot of fresh) {
         const named = { getSnapshot: chat.getSnapshot, send: (text: string) => chat.send(`@${bot.name} ${text}`, { data: { viewing: bot.id } }) };
-        await kickoff(named, bot, sessionStore());
+        // Too long to send (it would fail every time): dropped, and said.
+        if ((await kickoff(named, bot, sessionStore())) === "too-long")
+          toast.error(`What you asked ${bot.name} to do was too long to send. Tell camel-builder again in fewer words.`);
       }
     })();
   }, [ready, chat, list]);

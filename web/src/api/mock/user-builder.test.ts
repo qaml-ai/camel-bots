@@ -78,6 +78,9 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
   it("needs some text, and shows a message sent while it works at once, after the turn that's running", async () => {
     const { chat, settle } = setup();
     await expect(chat.send("  ")).rejects.toThrow("Send some text");
+    // Too long: refused as the server does (413), on the message.
+    const long = await chat.send("x".repeat(8001));
+    expect(chat.getSnapshot().messages.find((message) => message.id === long!.id)).toMatchObject({ status: "failed", error: { code: "message_too_long", status: 413 } });
     const first = await chat.send("@mochi add stats");
     const second = await chat.send("@mochi and a help command");
     const users = chat.getSnapshot().messages.filter((message) => message.role === "user");

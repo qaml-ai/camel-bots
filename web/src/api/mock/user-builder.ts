@@ -1,5 +1,6 @@
 import { answerValue, type AssistantChatMessage, type AssistantPart, type ChatError, type ChatInput, type ChatMessage, type InputAnswer, type InputValue, type ToolPart, type UserChatMessage } from "@camelai/run/chat";
 import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs";
+import { MAX_MESSAGE } from "@/lib/kickoff";
 import { findMentions } from "@/lib/mentions";
 import type { BuilderChat, BuilderSnapshot } from "../contract";
 import type { BuilderState } from "../types";
@@ -415,6 +416,12 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       const id = `u${Date.now()}${Math.random().toString(36).slice(2, 5)}`;
       const at = Date.now();
       const viewing = options?.data?.viewing;
+      // Too long: the server refuses it (413), and the chat client says so on the message.
+      if (text.length > MAX_MESSAGE) {
+        const error: ChatError = { code: "message_too_long", message: `A message is at most ${MAX_MESSAGE} characters`, status: 413 };
+        set({ messages: [...snapshot.messages, { ...userMessage(id, text, at, viewing, "failed"), error }] });
+        return { id };
+      }
       // A new message closes what the agent waits on.
       if (waiting) settle({ closed: SUPERSEDED });
       set({ messages: [...snapshot.messages, userMessage(id, text, at, viewing, "sending")] });
