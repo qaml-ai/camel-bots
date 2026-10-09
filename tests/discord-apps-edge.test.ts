@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import {
   APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, MemoryBotDirectory, NOT_AVAILABLE, NOT_OURS, PgBotDirectory,
-  DiscordTimeoutError, MoveIncomplete, appCommands, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
+  DiscordTimeoutError, MoveIncomplete, RateLimitedError, appCommands, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
 } from "../src/discord/index.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -242,6 +242,51 @@ test("one guild failing to sync keeps no other behind; the first failure is thro
   } finally {
     rest.handler = working;
   }
+});
+
+test("Discord not answering, or limiting all of the bot's requests, stops a bot's sync there; one server's limit doesn't", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  // A client of its own each time: one remembers a limit it was told.
+  const admin = () => ({ directory, registrar: new CommandRegistrar({ rest: new DiscordRest({ token: "shared-token", baseUrl: rest.url, timeoutMs: 300, deadlineMs: 2_000, maxRetries: 0 }), applicationId: SHARED, directory }) });
+  // Synced in id order: the first one is in trouble.
+  const [first, second, third] = ["100000000000000020", "100000000000000021", "100000000000000022"];
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  for (const guild of [first, second, third]) await directory.bind("mochi", guild, [CHANNEL]);
+  const working = rest.handler;
+  const limited = (global: boolean) => ({ status: 429, headers: { "retry-after": "60", ...(global ? { "x-ratelimit-global": "true" } : {}) }, body: { message: "You are being rate limited.", retry_after: 60, global } });
+  const cases = [
+    // The guilds after it aren't tried: each would wait as long, or be refused the same.
+    { trouble: { hang: true }, thrown: (error: unknown) => error instanceof DiscordTimeoutError, stopped: "timeout" },
+    { trouble: limited(true), thrown: (error: unknown) => error instanceof RateLimitedError && error.global, stopped: "global rate limit" },
+    // Commands are limited per server (a day's creates, say): the others go on, and the limit is thrown after.
+    { trouble: limited(false), thrown: (error: unknown) => error instanceof RateLimitedError && !error.global, stopped: null },
+  ];
+  for (const { trouble, thrown, stopped } of cases) {
+    rest.handler = async req => req.path.startsWith(`/applications/${SHARED}/guilds/${first}/`) ? trouble : working(req);
+    rest.requests.length = 0;
+    const lines: string[] = [];
+    const error = console.error;
+    console.error = (line: string) => void lines.push(line);
+    const started = Date.now();
+    try { await assert.rejects(releaseBot(admin(), "mochi", manifest), thrown); }
+    finally {
+      console.error = error;
+      rest.handler = working;
+    }
+    assert.ok(Date.now() - started < 1_000, String(stopped));
+    const later = rest.requests.filter(request => request.path.includes(second) || request.path.includes(third));
+    if (stopped) {
+      assert.deepEqual(later, [], stopped);
+      assert.deepEqual(lines.map(line => JSON.parse(line)), [{ type: "register_bot_stopped", bot: "mochi", after: first, reason: stopped, notAttempted: [second, third] }]);
+    } else {
+      assert.ok(later.length > 0);
+      assert.deepEqual([second, third].map(guild => shared.get(guild)?.map(c => c.name)), [["mochi"], ["mochi"]]);
+      assert.deepEqual(lines, []);
+    }
+  }
+  // Discord back: every guild is synced.
+  await releaseBot(admin(), "mochi", manifest);
+  assert.deepEqual([first, second, third].map(guild => shared.get(guild)?.map(c => c.name)), [["mochi"], ["mochi"], ["mochi"]]);
 });
 
 test("an app's interactions are verified with its own key and go to its one bot", async () => {

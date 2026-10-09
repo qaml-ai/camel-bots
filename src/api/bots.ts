@@ -170,7 +170,7 @@ export class Bots {
       await this.deps.admin.directory.removeBot(bot)
         .then(() => this.deps.db.query("delete from app_bots where bot = $1", [bot]))
         .catch(cleanup => console.error(JSON.stringify({ type: "bot_create_cleanup_failed", bot, error: (cleanup as Error).message })));
-      throw this.refused(error);
+      throw this.refused(error, bot);
     }
     await this.deps.onCreate?.(bot, user);
     return this.get(user, bot);
@@ -229,7 +229,7 @@ export class Bots {
         const fix = error.collision === "name" ? "Rename its Discord app first (its name follows the app's), or take it out of that server" : "Take it out of that server first";
         throw new ApiError(409, "conflict", `It can't go back to the camel app: ${error.message}. ${fix}, then move it back.`);
       }
-      throw this.refused(error);
+      throw this.refused(error, bot);
     }
     // Renamed once it is under the app, where no guild's other bots constrain its name.
     if (app) await this.nameAfterApp(user, bot, app, { keep: false });
@@ -322,34 +322,9 @@ export class Bots {
     return this.appNamed(user, await this.apps().refresh(user, app));
   }
 
-  private conflict(error: unknown) {
-    if (error instanceof AppError) return new ApiError(error.status, error.code, error.message);
-    if (error instanceof AppUnavailable) return new ApiError(409, "app_unavailable", "That Discord application needs a new bot token first");
-    return error instanceof BindingConflict || error instanceof ManifestError ? new ApiError(409, "conflict", error.message) : error;
-  }
+  private conflict(error: unknown) { return conflictError(error); }
 
-  /**
-   * As `conflict`, and what a move or a create under an app says when Discord (or a step after a move) failed: Discord's own answer, a
-   * timeout, or the commands' problem, and never internal text. A move that stands with a sync after it failed is never
-   * reported as nothing having happened: its message says the bot moved, and whether moving it there again retries.
-   */
-  private refused(error: unknown) {
-    const discord = (cause: unknown) => cause instanceof DiscordApiError || cause instanceof RateLimitedError;
-    const why = (cause: unknown) => discord(cause) ? `Discord said: ${discordMessage(cause).replace(/\.$/, "")}`
-      : cause instanceof DiscordTimeoutError ? "Discord didn't answer in time" : "Something went wrong on our side";
-    if (error instanceof MoveIncomplete) {
-      const moved = {
-        servers: "The bot moved, but its commands in its servers couldn't be updated",
-        app: "The bot moved, but its Discord app didn't take its commands",
-        "old app": "The bot moved, with its commands where it is now, but its old Discord app's commands couldn't be removed (they reach no bot)",
-      }[error.step];
-      // Its commands themselves (its released manifest) are what its app can't take: moving it again won't help.
-      if (error.cause instanceof ManifestError) return new ApiError(422, "manifest_invalid", `${moved}: ${error.cause.message}`);
-      return new ApiError(502, "discord", `${moved}. ${why(error.cause)}.${error.step === "old app" ? "" : " Move it there again to retry."}`);
-    }
-    if (discord(error) || error instanceof DiscordTimeoutError) return new ApiError(502, "discord", `Discord didn't take the bot's commands. ${why(error)}.`);
-    return this.conflict(error);
-  }
+  private refused(error: unknown, bot: string) { return refusalError(error, bot); }
 
   // The saved code (the builder saves it; the web app reads it).
 
@@ -638,6 +613,47 @@ export class Bots {
   }
 
   exportDatabase(bot: string) { return this.deps.dispatcher.exportDatabase(bot); }
+}
+
+/** A Discord-side refusal as the API's error: an app's own error, an unusable app, a name or manifest that won't do. */
+export function conflictError(error: unknown) {
+  if (error instanceof AppError) return new ApiError(error.status, error.code, error.message);
+  if (error instanceof AppUnavailable) return new ApiError(409, "app_unavailable", "That Discord application needs a new bot token first");
+  return error instanceof BindingConflict || error instanceof ManifestError ? new ApiError(409, "conflict", error.message) : error;
+}
+
+/**
+ * As `conflictError`, and what a move or a create under an app says when Discord (or a step after a move) failed:
+ * Discord's own answer, a rate limit, a timeout, or the commands' problem, and never internal text (that is logged). A
+ * move that stands with a sync after it failed is never reported as nothing having happened: its message says the bot
+ * moved, and whether moving it there again retries.
+ */
+export function refusalError(error: unknown, bot: string) {
+  const discord = (cause: unknown) => cause instanceof DiscordApiError || cause instanceof RateLimitedError;
+  // Discord's own answer is quoted; a rate limit or no answer says so itself ("Discord is rate limiting…").
+  const why = (cause: unknown) => cause instanceof DiscordApiError ? `Discord said: ${discordMessage(cause).replace(/\.$/, "")}`
+    : cause instanceof RateLimitedError ? discordMessage(cause)
+    : cause instanceof DiscordTimeoutError ? "Discord didn't answer in time" : "Something went wrong on our side";
+  if (error instanceof MoveIncomplete) {
+    // What failed, when it is ours to look into (the person is told only that something went wrong).
+    if (!discord(error.cause) && !(error.cause instanceof DiscordTimeoutError) && !(error.cause instanceof ManifestError)) {
+      console.error(JSON.stringify({ type: "move_sync_failed", bot, step: error.step, error: error.cause instanceof Error ? `${error.cause.name}: ${error.cause.message}` : String(error.cause) }));
+    }
+    const moved = {
+      servers: "The bot moved, but its commands in its servers couldn't be updated",
+      app: "The bot moved, but its Discord app didn't take its commands",
+      "old app": "The bot moved, with its commands where it is now, but its old Discord app's commands couldn't be removed (they reach no bot)",
+    }[error.step];
+    // Its commands themselves (its released manifest) are what its app can't take: moving it again won't help.
+    if (error.cause instanceof ManifestError) return new ApiError(422, "manifest_invalid", `${moved}: ${error.cause.message}`);
+    return new ApiError(502, "discord", `${moved}. ${why(error.cause)}.${error.step === "old app" ? "" : " Move it there again to retry."}`);
+  }
+  if (discord(error) || error instanceof DiscordTimeoutError) {
+    // "Discord" once: its answer ("Discord said: …"), or what happened, with when to try again.
+    const said = error instanceof DiscordApiError ? why(error) : discordMessage(error);
+    return new ApiError(502, "discord", `The bot's commands couldn't be set up. ${said}.`);
+  }
+  return conflictError(error);
 }
 
 /** The storage id of a bot's preview database, never its live one's: generated bot ids have no "--". */
