@@ -178,7 +178,8 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
 - `ctx.fetch(url, { method, headers, body })`: https only, to the public internet; 10 s and 1 MB at most; returns
   `{ status, ok, headers, body, text(), json() }`.
 - `ctx.ai(prompt)` or `ctx.ai({ prompt | messages, system, model, json })`: a language model's answer,
-  `{ text, json? }` (`json: true` asks for a JSON object). Billed to the bot's owner, within a daily budget.
+  `{ text, json? }` (`json: true` asks for a JSON object). Billed to the bot's owner, within a daily budget (in a
+  preview, the person's camel-builder budget, never the bot's).
 - `ctx.transcribe(attachment, { language?, prompt? })`: what an audio attachment says, `{ text, language, seconds }`
   (25 MB and 30 min at most; billed to the same budget). Only when the bot needs it: nothing is transcribed unasked.
   `ctx.ai({ prompt, audio: [attachment] })` and `agent.send(text, { audio: [attachment] })` transcribe it for you (5

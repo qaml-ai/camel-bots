@@ -112,6 +112,7 @@ export const PreviewRun = z.object({
   }).nullable(),
   outcome: Outcome.nullable().describe("Null while it runs"),
   actions: z.array(PreviewAction).nullable().describe("The Discord actions the bot took (recorded, not sent); null while it runs"),
+  costUsd: z.number().describe("What its AI cost, from the owner's camel-builder budget"),
 }).meta({ id: "PreviewRun" });
 export const PreviewRuns = z.object({ runs: z.array(PreviewRun), rev: z.number().int().describe("Ask for runs after this next") }).meta({ id: "PreviewRuns" });
 
@@ -147,6 +148,12 @@ export const BuilderSession = z.object({
   expiresAt: z.number().describe("Unix ms"),
   endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
 }).meta({ id: "BuilderSession" });
+export const BuilderBudget = z.object({
+  dailyUsd: z.number().describe("The day's budget (UTC)"),
+  spentUsd: z.number().describe("What the builder's turns and the previews' AI spent of it today"),
+  previewsUsd: z.number().describe("What the previews' AI spent of it today"),
+}).meta({ id: "BuilderBudget" });
+
 export const BuilderState = z.object({
   endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
   agentId: z.string().nullable().describe("The user's camel-builder agent; null until the chat first opens"),

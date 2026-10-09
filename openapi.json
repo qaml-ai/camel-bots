@@ -1730,6 +1730,34 @@
         }
       }
     },
+    "/api/builder/budget": {
+      "get": {
+        "summary": "The user's camel-builder budget today (UTC), and what their builder's turns and their bots' previews (their AI) spent of it",
+        "operationId": "getApiBuilderBudget",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderBudget"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/builder/session": {
       "post": {
         "summary": "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint",
@@ -2543,6 +2571,10 @@
             "items": {
               "$ref": "#/components/schemas/PreviewAction"
             }
+          },
+          "costUsd": {
+            "type": "number",
+            "description": "What its AI cost, from the owner's camel-builder budget"
           }
         },
         "required": [
@@ -2555,7 +2587,8 @@
           "clientId",
           "request",
           "outcome",
-          "actions"
+          "actions",
+          "costUsd"
         ]
       },
       "PreviewRuns": {
@@ -2865,6 +2898,28 @@
           "token",
           "expiresAt",
           "endpoint"
+        ]
+      },
+      "BuilderBudget": {
+        "type": "object",
+        "properties": {
+          "dailyUsd": {
+            "type": "number",
+            "description": "The day's budget (UTC)"
+          },
+          "spentUsd": {
+            "type": "number",
+            "description": "What the builder's turns and the previews' AI spent of it today"
+          },
+          "previewsUsd": {
+            "type": "number",
+            "description": "What the previews' AI spent of it today"
+          }
+        },
+        "required": [
+          "dailyUsd",
+          "spentUsd",
+          "previewsUsd"
         ]
       },
       "BuilderState": {

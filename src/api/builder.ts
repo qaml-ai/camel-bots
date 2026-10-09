@@ -14,6 +14,7 @@ import { recentTools, type IssueReports } from "./issue-reports.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
+import { previewSpent } from "../app/ai.ts";
 
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
@@ -397,10 +398,11 @@ export class Builder {
 
   /**
    * Whether the owner may send their camel-builder (`agent`) a message now, from the web or Discord: null, or why not,
-   * in a sentence for them. At most `limits.messages` in `limits.windowMs`, and `limits.dailyUsd` of spend per UTC day.
-   * The spend is camelRun's to count and stop: the agent's own spend limit, set afresh (and so counted from zero) on the
-   * first message of each day, counts every turn's model calls and transcriptions, wherever the turn came from. A
-   * message that is let through counts towards the rate.
+   * in a sentence for them. At most `limits.messages` in `limits.windowMs`, and `limits.dailyUsd` of spend per UTC day:
+   * their builder's turns and their previews' AI together. The turns' spend is camelRun's to count and stop: the agent's
+   * own spend limit, set afresh (and so counted from zero) on the first message of each day to what previews left of
+   * the day's, counts every turn's model calls and transcriptions, wherever the turn came from. A message that is let
+   * through counts towards the rate.
    */
   async admit(owner: string, agent: string): Promise<string | null> {
     const { db } = this.config;
@@ -410,19 +412,45 @@ export class Builder {
       const wait = Math.max(1, Math.ceil((new Date(recent.first).getTime() + windowMs - Date.now()) / 60_000));
       return `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`;
     }
+    const previews = await previewSpent(db, owner);
     const { rows: [limit] } = await db.query(
       "select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current from builder_agents where owner = $1", [owner, agent]);
     if (limit?.current) {
-      const found = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}`, undefined, INPUTS_CALL_MS, "read the agent") as { spendLimit?: { usd: number; spent: number } | null };
-      if (found.spendLimit && found.spendLimit.spent >= found.spendLimit.usd) return dailyBuilderLimit(dailyUsd);
+      const spent = await this.agentSpent(agent);
+      if (spent + previews >= dailyUsd) return dailyBuilderLimit(dailyUsd);
     } else {
-      // A new day (or a new agent): the limit set again, counting from zero.
-      await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: dailyUsd } }, INPUTS_CALL_MS, "set the agent's spend limit");
+      if (previews >= dailyUsd) return dailyBuilderLimit(dailyUsd);
+      // A new day (or a new agent): the limit set again, counting from zero, to what previews left of the day's.
+      await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.round((dailyUsd - previews) * 1e6) / 1e6 } }, INPUTS_CALL_MS, "set the agent's spend limit");
       await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2 where owner = $1", [owner, agent]);
     }
     await db.query("insert into builder_sends (owner) values ($1)", [owner]);
     this.pruneSends();
     return null;
+  }
+
+  /** What the agent's turns spent against its spend limit (set afresh each day). */
+  private async agentSpent(agent: string): Promise<number> {
+    const found = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}`, undefined, INPUTS_CALL_MS, "read the agent") as { spendLimit?: { usd: number; spent: number } | null };
+    return Number(found.spendLimit?.spent ?? 0);
+  }
+
+  /** What the owner's camel-builder turns spent today: none until its limit is set for the day (admit). */
+  private async builderSpent(owner: string): Promise<number> {
+    const { rows: [row] } = await this.config.db.query(
+      "select agent from builder_agents where owner = $1 and spend_agent = agent and spend_day = (now() at time zone 'utc')::date", [owner]);
+    return row ? this.agentSpent(row.agent) : 0;
+  }
+
+  /** The owner's camel-builder budget left today before their previews' own spend: what previews' AI comes out of. */
+  async previewBudget(owner: string): Promise<number> {
+    return this.limits.dailyUsd - await this.builderSpent(owner);
+  }
+
+  /** GET /api/builder/budget: the owner's camel-builder budget today, and what their builder and previews spent of it. */
+  async budget(owner: string): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number }> {
+    const [builder, previews] = await Promise.all([this.builderSpent(owner), previewSpent(this.config.db, owner)]);
+    return { dailyUsd: this.limits.dailyUsd, spentUsd: Math.round((builder + previews) * 1e6) / 1e6, previewsUsd: Math.round(previews * 1e6) / 1e6 };
   }
 
   /** builder_sends kept a day, deleted now and then. */
@@ -1012,7 +1040,7 @@ export class Builder {
         published: ({ stored }) => stored,
       }),
       preview: tool({
-        description: "Run one event against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; agent turns (agent.send) are not run in a preview. A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camel (@ the app's name under its own app).",
+        description: "Run one event against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; agent turns (agent.send) are not run in a preview. Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camel (@ the app's name under its own app).",
         input: schema.Object({
           bot,
           kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool")]),
@@ -1031,7 +1059,7 @@ export class Builder {
           const { owner, bot: found } = await this.openBot(context.identity, ref);
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);
           const run = await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, event, { draft: await this.drafts.read(found.id), actor: "builder" });
-          return { bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions };
+          return { bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}) };
         },
       }),
       preview_transcript: tool({

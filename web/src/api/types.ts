@@ -235,6 +235,8 @@ export const previewRunSchema = z.object({
   /** Null while it runs. */
   outcome: outcomeSchema.nullable(),
   actions: z.array(previewActionSchema).nullable(),
+  /** What its AI cost, from the person's camel-builder budget. */
+  costUsd: z.number(),
 });
 export type PreviewRun = Omit<z.output<typeof previewRunSchema>, "actions"> & { actions: PreviewAction[] | null };
 export const previewRunsSchema = z.object({ runs: z.array(previewRunSchema), rev: z.number() });
@@ -308,6 +310,10 @@ export const builderSessionSchema = z.object({ agentId: z.string(), token: z.str
 export type BuilderSession = z.infer<typeof builderSessionSchema>;
 
 /** The person's camel-builder chat: its route, its agent (null until it first opens), and the bot whose draft it has open. */
+/** The person's camel-builder budget today (UTC): what their builder's turns and their previews' AI spent of it. */
+export const builderBudgetSchema = z.object({ dailyUsd: z.number(), spentUsd: z.number(), previewsUsd: z.number() });
+export type BuilderBudget = z.infer<typeof builderBudgetSchema>;
+
 export const builderStateSchema = z.object({ endpoint: z.string(), agentId: z.string().nullable(), openBot: z.string().nullable() });
 export type BuilderState = z.infer<typeof builderStateSchema>;
 

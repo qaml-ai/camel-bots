@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { CamelRunAi } from "../src/app/ai.ts";
+import { CamelRunAi, previewSpent } from "../src/app/ai.ts";
 import { commitReason } from "../src/app/dispatcher.ts";
 import { nextCron, parseCron } from "../src/app/cron.ts";
 import { Outbound } from "../src/app/outbound.ts";
@@ -318,6 +318,25 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     assert.equal(runs.length, 3);
     // Another bot has its own.
     await ai.run("c", { prompt: "hi" });
+
+    // A preview's come out of its owner's camel-builder budget (what their builder's turns left of it), never the bot's.
+    await db.query("insert into users (id, name) values ('ana', 'Ana')");
+    const previews = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, previewDailyUsd: 5 });
+    const heard: number[] = [];
+    let builderLeft = 0.5;
+    const preview = { bot: "c", preview: { owner: "ana", budget: async () => builderLeft }, spent: (usd: number) => heard.push(usd) };
+    const botSpend = async () => Number((await db.query("select usd from bot_ai_spend where bot = 'c'")).rows[0].usd);
+    const before = await botSpend();
+    await previews.run(preview, { prompt: "try it" });
+    assert.equal(runs.at(-1)!.body.spendLimit.usd, 0.5);
+    assert.deepEqual(heard, [0.35]);
+    assert.equal(await previewSpent(db, "ana"), 0.35);
+    assert.equal(await botSpend(), before);
+    // What is left is the builder's left less the previews' own: 0.5 - 0.35.
+    await previews.run(preview, { prompt: "again" });
+    assert.equal(runs.at(-1)!.body.spendLimit.usd, 0.15);
+    builderLeft = 0.6;
+    await assert.rejects(previews.run(preview, { prompt: "more" }), /You've used today's camel-builder budget \(\$5\), which pays for AI in previews/);
   } finally { server.close(); }
 });
 

@@ -7,7 +7,7 @@ import type { BotEvent } from "../types.ts";
 import {
   AppGateways, CommandRegistrar, DiscordApps, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ThreadMap, bindBot, botCommand, createAppInteractionHandler,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type RawMessage, type TokenVault, appInstallUrl,
-  InteractionType, MessageFlags, ResponseType,
+  HostError, InteractionType, MessageFlags, ResponseType,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
 import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
@@ -28,7 +28,7 @@ import { createApi } from "../api/api.ts";
 import { Auth } from "../api/auth.ts";
 import { Bots } from "../api/bots.ts";
 import { Agents } from "@camelai/run";
-import { Builder, draftKey, type BuilderLimits } from "../api/builder.ts";
+import { BUILDER_LIMITS, Builder, draftKey, type BuilderLimits } from "../api/builder.ts";
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer } from "../api/issue-reports.ts";
 import { serveWeb } from "./static.ts";
@@ -157,16 +157,23 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const dailyUsd = config.camelRun.dailyUsd ?? 1;
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
   let turns: Turns | undefined;
-  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
+  const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
+  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   const agents = new BotAgents({
     db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
   });
+  // Previews' AI comes out of their owner's camel-builder budget: the builder, with the web API, knows it.
+  let previewBudget: ((owner: string) => Promise<number>) | undefined;
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,
     outbound: new Outbound(config.outbound),
     ai,
+    previewBudget: async owner => {
+      if (!previewBudget) throw new HostError("AI is not available in previews here");
+      return previewBudget(owner);
+    },
     agents,
     discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), threads, ...(apps ? { apps } : {}) },
   });
@@ -274,6 +281,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(apps ? { apps } : {}),
       drafts, reports,
     });
+    const built = builder;
+    previewBudget = owner => built.previewBudget(owner);
     builderDm = new BuilderDm({
       db, node: config.node, builder, camelRun: new CamelRun(camelRunConfig), rest, applicationId: config.discord.applicationId, directory, publicUrl,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),

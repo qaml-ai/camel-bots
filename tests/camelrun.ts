@@ -92,6 +92,9 @@ export type FakeCamelRun = Awaited<ReturnType<typeof fakeCamelRun>>;
 export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const apiKey = options.apiKey ?? "camelrun-key";
   const calls: FakeCall[] = [];
+  /** The stateless runs asked for (ctx.ai), and what each costs. */
+  const runs: any[] = [];
+  const settings = { runCostUsd: 0.02 };
   const toolCalls: FakeToolCall[] = [];
   /** By key (the upsert's Idempotency-Key). */
   const definitions = new Map<string, FakeDefinition>();
@@ -200,6 +203,11 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     const fault = faults.findIndex(entry => entry.method === method && entry.path.test(path));
     if (fault >= 0) refuse(faults.splice(fault, 1)[0]!.status, "injected", `fake camelRun refuses ${method} ${path}`);
     if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
+    // A stateless run (ctx.ai): finished at once, its answer naming its input, at `runCostUsd`.
+    if (path === "/v1/runs" && method === "POST") {
+      runs.push(body);
+      return [200, { id: `run_${runs.length}`, status: "completed", text: `answered: ${body.input}`, output: null, error: null, usage: { costUsd: settings.runCostUsd }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null }];
+    }
 
     // Definitions: an upsert by key makes one, or a new revision when what it is given differs.
     if (path === "/v1/definitions" && method === "GET") return [200, [...definitions.values()].map(definitionView)];
@@ -474,7 +482,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
 
   return {
-    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime,
+    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, settings,
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
     /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */

@@ -1,8 +1,9 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, ChevronDown, Hash, Lock, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { Bot, Me } from "@/api";
-import { useCheck } from "@/api/queries";
+import { keys, useBuilderBudget, useCheck } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
@@ -14,7 +15,7 @@ import { statusLine } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { AddToDiscord } from "../../bot/add/add-to-discord";
 import { CAMEL_APP, type PreviewAuthor } from "../../bot/preview/author";
-import { DiscordMessage } from "../../bot/preview/discord-message";
+import { DiscordMessage, dollars } from "../../bot/preview/discord-message";
 import { SlashInput } from "../../bot/preview/slash-input";
 import { usePreview } from "../../bot/preview/use-preview";
 
@@ -84,6 +85,13 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [preview.entries]);
+  // What previews' AI costs comes out of the person's camel-builder budget: read again as runs here spend.
+  const budget = useBuilderBudget();
+  const client = useQueryClient();
+  const spentHere = preview.entries.reduce((sum, entry) => sum + (entry.costUsd ?? 0), 0);
+  useEffect(() => {
+    if (spentHere > 0) void client.invalidateQueries({ queryKey: keys.builderBudget });
+  }, [spentHere, client]);
 
   return (
     <section aria-label={`${bot.name}'s test channel`} className={cn("flex min-h-0 min-w-0 flex-col bg-[#0c0c0e]", className)}>
@@ -137,6 +145,18 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
           <TooltipContent>Only you see this. Nothing goes to Discord.</TooltipContent>
         </Tooltip>
         <span className="flex-1" />
+        {budget.data ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span tabIndex={0} className="rounded-sm text-xs whitespace-nowrap tabular-nums outline-none focus-visible:outline-2 focus-visible:outline-ring">
+                AI today: {dollars(budget.data.spentUsd)} of {dollars(budget.data.dailyUsd)}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-[260px]">
+              AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used {dollars(budget.data.previewsUsd)} of it today. It resets at midnight UTC.
+            </TooltipContent>
+          </Tooltip>
+        ) : null}
         <DropdownMenu>
           <DropdownMenuTrigger aria-label={`More for #${channel}`} className="grid size-8 place-items-center rounded-md outline-none hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-ring">
             <MoreHorizontal aria-hidden className="size-5" />

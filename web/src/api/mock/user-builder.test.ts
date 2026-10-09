@@ -27,7 +27,7 @@ function setup() {
   });
   const preview = vi.fn(async (_bot: string, request: PreviewRequest, _commands: readonly string[]): Promise<PreviewRun> => ({
     seq: 1, rev: 1, at: 0, actor: "builder", kind: "run", code: "draft", clientId: null, request: request.kind === "command" ? { kind: "command", command: request.command } : null,
-    outcome: { ok: true, wallMs: 1, logs: [] }, actions: [],
+    outcome: { ok: true, wallMs: 1, logs: [] }, actions: [], costUsd: 0,
   }));
   const news = vi.fn((): string | null => null);
   const chat = mockUserBuilder(state, { release, rollback, remove, preview, news });

@@ -127,7 +127,8 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
     request: asked.kind === "message" ? { ...asked, messageId: snowflake(), mentionsBot } : asked,
   });
   await latency();
-  const finish = (result: Result) => mockRuns.finish(id, started, result.outcome, result.actions);
+  // A bot answers a message addressed to it with ctx.ai, at about what a short answer costs.
+  const finish = (result: Result, costUsd = 0) => mockRuns.finish(id, started, result.outcome, result.actions, costUsd);
   const has = commands ?? entry.commands;
   if (!has.length && asked.kind !== "message") return finish({ outcome: { ok: false, error: "The saved code does not build yet: the builder is still writing it.", reason: "build", wallMs: 0, logs: [] }, actions: [] });
   if (asked.kind === "command") {
@@ -142,7 +143,7 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
     if (greeting) return [{ type: "react", emoji: "👋", messageId }, { type: "reply", message: { content: `Welcome aboard, **${ctx.user.name}**! 🎉` } }];
     if (!mentionsBot) return [];
     return [{ type: "reply", message: { content: `Hi ${ctx.user.name}! Type **/** to see what I can do.` } }];
-  }));
+  }), mentionsBot && !greeting ? 0.0031 : 0);
 }
 
 const apps = mockApps(state, latency, find);
@@ -399,6 +400,10 @@ export const mockApi: Api = {
   async builderState() {
     await latency();
     return mockBuilderState(state);
+  },
+  async builderBudget() {
+    await latency();
+    return mockRuns.budget();
   },
   async tokenRequest(id) {
     await latency();

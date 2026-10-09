@@ -1,6 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  Activity, AppCheck, BotChanges, AppGuild, AppPatch, Bot, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewRequest, PreviewRun, PreviewRuns, TokenRequest, TokenRequestAnswer, Version,
+  Activity, AppCheck, BotChanges, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewRequest, PreviewRun, PreviewRuns, TokenRequest, TokenRequestAnswer, Version,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -87,6 +87,8 @@ export interface Api {
   builder(): Promise<BuilderChat>;
   /** The chat's agent and the bot it has open (`GET /api/builder`); nothing is made by asking. */
   builderState(): Promise<BuilderState>;
+  /** Today's camel-builder budget, and what the builder and the previews' AI spent of it (`GET /api/builder/budget`). */
+  builderBudget(): Promise<BuilderBudget>;
   /** A bot token camel-builder asked for (the url input at /connect/<id>). */
   tokenRequest(id: string): Promise<TokenRequest>;
   /** Adds the token: connects (or re-tokens) the app, and answers camel-builder's call when the server can. */

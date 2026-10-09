@@ -12,6 +12,9 @@ let seq = 0;
 let rev = 0;
 /** The last run the pretend builder was told about. */
 let told = 0;
+/** What the pretend camel-builder's own turns spent today, and the day's budget. */
+const BUILDER_SPENT = 0.42;
+const DAILY_USD = 5;
 
 /** An id that reads like Discord's. */
 let ids = 0;
@@ -26,13 +29,13 @@ function write(bot: string, run: PreviewRun) {
 
 export const mockRuns = {
   start(bot: string, run: Pick<PreviewRun, "actor" | "code" | "clientId" | "request">): PreviewRun {
-    return write(bot, { ...run, seq: ++seq, rev: ++rev, at: Date.now(), kind: "run", outcome: null, actions: null });
+    return write(bot, { ...run, seq: ++seq, rev: ++rev, at: Date.now(), kind: "run", outcome: null, actions: null, costUsd: 0 });
   },
-  finish(bot: string, run: PreviewRun, outcome: EventOutcome, actions: PreviewAction[]): PreviewRun {
-    return write(bot, { ...run, rev: ++rev, outcome, actions });
+  finish(bot: string, run: PreviewRun, outcome: EventOutcome, actions: PreviewAction[], costUsd = 0): PreviewRun {
+    return write(bot, { ...run, rev: ++rev, outcome, actions, costUsd });
   },
   reset(bot: string, actor: PreviewRun["actor"]): PreviewRun {
-    return write(bot, { seq: ++seq, rev: ++rev, at: Date.now(), actor, kind: "reset", code: null, clientId: null, request: null, outcome: null, actions: null });
+    return write(bot, { seq: ++seq, rev: ++rev, at: Date.now(), actor, kind: "reset", code: null, clientId: null, request: null, outcome: null, actions: null, costUsd: 0 });
   },
   /** Runs written after `after`; with `wait`, the first news (or none after a while). */
   async since(bot: string, after: number, options: { wait?: boolean; signal?: AbortSignal } = {}): Promise<PreviewRuns> {
@@ -54,6 +57,11 @@ export const mockRuns = {
     if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const found = now();
     return { runs: found, rev: Math.max(after, ...found.map((run) => run.rev)) };
+  },
+  /** Today's camel-builder budget: the pretend builder's turns and the previews' AI. */
+  budget() {
+    const previewsUsd = Math.round([...runs.values()].flat().reduce((sum, run) => sum + run.costUsd, 0) * 1e6) / 1e6;
+    return { dailyUsd: DAILY_USD, spentUsd: Math.round((BUILDER_SPENT + previewsUsd) * 1e6) / 1e6, previewsUsd };
   },
   /** What the person tried since the builder was last told, as the block that leads their next message; marks it told. */
   news(nameOf: (bot: string) => string | undefined): string | null {

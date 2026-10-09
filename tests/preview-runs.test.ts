@@ -46,7 +46,7 @@ test("a message in the test channel addresses the bot as on Discord: its name, p
 });
 
 test("a run reads as a line of the transcript: who, what, what the bot did, errors and logs", () => {
-  const base: PreviewRun = { seq: 7, rev: 9, at: 0, actor: "person", kind: "run", code: "saved", clientId: null, request: null, outcome: null, actions: null };
+  const base: PreviewRun = { seq: 7, rev: 9, at: 0, actor: "person", kind: "run", code: "saved", clientId: null, request: null, outcome: null, actions: null, costUsd: 0 };
   assert.equal(runLine({ ...base, request: { kind: "command", command: "roll", options: { sides: 0 } } }, "builder"), "#7 the person used /roll sides=0 [saved code] → still running");
   assert.equal(runLine({
     ...base, request: { kind: "command", command: "roll", options: { sides: 0 } },

@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, appCheckSchema, appGuildSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   meSchema, pageSchema, previewRunSchema, previewRunsSchema, versionSchema, botChangesSchema,
 } from "./types";
 
@@ -119,6 +119,7 @@ export const realApi: Api = {
     return builderChat({ endpoint: "/api/builder/chat", headers: { "X-Requested-With": "fetch" } });
   },
   builderState: () => json(builderStateSchema, "GET", "/api/builder"),
+  builderBudget: () => json(builderBudgetSchema, "GET", "/api/builder/budget"),
   tokenRequest: (id) => json(tokenRequestSchema, "GET", `/api/builder/token-requests/${enc(id)}`),
   submitTokenRequest: (id, token) => json(tokenRequestAnswerSchema, "POST", `/api/builder/token-requests/${enc(id)}`, { token }),
 

@@ -487,8 +487,8 @@ export class Bots {
       if (!bundled.ok) {
         return await runs.finish(bot, seq, { ok: false, reason: "build", error: `The ${draft ? "draft" : "saved code"} does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`, wallMs: 0, logs: [] }, []);
       }
-      const result = await this.deps.dispatcher.preview({ bot, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled) });
-      return await runs.finish(bot, seq, result.outcome, result.actions);
+      const result = await this.deps.dispatcher.preview({ bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled) });
+      return await runs.finish(bot, seq, result.outcome, result.actions, result.costUsd);
     } catch (error) {
       await runs.finish(bot, seq, { ok: false, reason: "service", error: "The preview couldn't run: try again", wallMs: 0, logs: [] }, [])
         .catch(() => undefined);

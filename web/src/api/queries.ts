@@ -19,6 +19,7 @@ export const keys = {
   apps: ["apps"] as const,
   app: (id: string) => ["apps", id] as const,
   appGuilds: (id: string) => ["apps", id, "guilds"] as const,
+  builderBudget: ["builder", "budget"] as const,
 };
 
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.me(), staleTime: 5 * 60_000 });
@@ -35,6 +36,8 @@ export function useBot(id: string) {
     placeholderData: () => client.getQueryData<Bot[]>(keys.bots)?.find((bot) => bot.id === id),
   });
 }
+/** Today's camel-builder budget: what the builder and the previews' AI spent of it. */
+export const useBuilderBudget = () => useQuery({ queryKey: keys.builderBudget, queryFn: () => api.builderBudget(), retry: false });
 /** The draft's commands (for the preview's autocomplete) and any problems. */
 export const useCheck = (id: string) => useQuery({ queryKey: keys.check(id), queryFn: () => api.check(id) });
 export const useVersions = (id: string) => useQuery({ queryKey: keys.versions(id), queryFn: () => api.versions(id) });

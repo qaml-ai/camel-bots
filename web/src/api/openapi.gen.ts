@@ -574,6 +574,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/builder/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The user's camel-builder budget today (UTC), and what their builder's turns and their bots' previews (their AI) spent of it */
+        get: operations["getApiBuilderBudget"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/builder/session": {
         parameters: {
             query?: never;
@@ -813,6 +830,8 @@ export interface components {
             outcome: components["schemas"]["Outcome"] | null;
             /** @description The Discord actions the bot took (recorded, not sent); null while it runs */
             actions: components["schemas"]["PreviewAction"][] | null;
+            /** @description What its AI cost, from the owner's camel-builder budget */
+            costUsd: number;
         };
         PreviewRuns: {
             runs: components["schemas"]["PreviewRun"][];
@@ -896,6 +915,14 @@ export interface components {
             expiresAt: number;
             /** @description The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint }) */
             endpoint: string;
+        };
+        BuilderBudget: {
+            /** @description The day's budget (UTC) */
+            dailyUsd: number;
+            /** @description What the builder's turns and the previews' AI spent of it today */
+            spentUsd: number;
+            /** @description What the previews' AI spent of it today */
+            previewsUsd: number;
         };
         BuilderState: {
             /** @description The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint }) */
@@ -2367,6 +2394,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BuilderState"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBuilderBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuilderBudget"];
                 };
             };
             /** @description An error */

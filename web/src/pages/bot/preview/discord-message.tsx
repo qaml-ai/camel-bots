@@ -28,6 +28,18 @@ function CodeTag({ code }: { code: "saved" | "draft" }) {
   );
 }
 
+/** Dollars as people read them: cents, or a fraction of one. */
+export const dollars = (usd: number) => `$${usd >= 0.01 ? usd.toFixed(2) : usd.toFixed(4)}`;
+
+/** What a run's AI cost, from the person's camel-builder budget. */
+function CostTag({ usd }: { usd: number }) {
+  return (
+    <span title="AI this cost (ctx.ai, images, transcription), from your camel-builder budget" className="text-[10px] text-dc-muted tabular-nums">
+      AI {dollars(usd)}
+    </span>
+  );
+}
+
 export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
   entry: PreviewEntry;
   /** Who the bot's messages come from (the camel app, for now). */
@@ -45,6 +57,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
         <span className="h-px flex-1 bg-dc-muted/20" />
         {entry.message.content}
         {entry.code ? <CodeTag code={entry.code} /> : null}
+        {entry.costUsd ? <CostTag usd={entry.costUsd} /> : null}
         <span className="h-px flex-1 bg-dc-muted/20" />
       </div>
     );
@@ -70,6 +83,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
             {!isBot && entry.byBuilder ? <span className="text-xs text-dc-muted">sent by camel-builder</span> : null}
             <time className="text-xs text-dc-muted">{discordTime(entry.at)}</time>
             {entry.code ? <CodeTag code={entry.code} /> : null}
+            {entry.costUsd ? <CostTag usd={entry.costUsd} /> : null}
           </div>
           {entry.pending ? (
             <div className="flex items-center gap-1.5 py-1 text-sm text-dc-muted">

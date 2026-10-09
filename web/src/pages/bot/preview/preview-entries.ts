@@ -24,6 +24,8 @@ export interface PreviewEntry {
   byBuilder?: boolean;
   /** On the first entry of a run: what ran, the saved code or the builder's working draft. */
   code?: "saved" | "draft";
+  /** On the first entry of a run: what its AI cost, from the person's camel-builder budget. */
+  costUsd?: number;
 }
 
 /** A run of the page's own, until the server has it. */
@@ -85,9 +87,9 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
     if (!request || request.kind === "tool") continue;
     const code = run.code ?? undefined;
     let labelled = false;
-    // The first entry of the run says which code ran.
+    // The first entry of the run says which code ran, and what its AI cost.
     const push = (entry: PreviewEntry) => {
-      const full = { ...entry, byBuilder, ...(labelled ? {} : { code }) };
+      const full = { ...entry, byBuilder, ...(labelled ? {} : { code, ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}) }) };
       labelled = true;
       out.push(full);
       if (full.messageId) byMessage.set(full.messageId, full);

@@ -35,14 +35,23 @@ export interface DispatcherOptions {
   discord: { rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; threads?: ThreadMap; apps?: DiscordApps };
   internalSecret: string;
   pool?: CodeExecutor;
+  /**
+   * A person's camel-builder budget left today before their previews' own spend (the day's, less what their builder's
+   * turns spent): what previews' AI comes out of. Without it, AI is not available in previews here.
+   */
+  previewBudget?(owner: string): Promise<number>;
 }
 
 /** `retry`: it did not run for a reason that may pass (its owner could not be reached), not one that will stay. */
 export type Dispatched = { ran: false; reason: string; retry?: boolean } | { ran: true; node: string; outcome: EventOutcome };
 
-/** A draft's event run against the bot's preview database (`store`), never its live one. */
-export interface PreviewRequest { bot: string; store: string; script: string; manifest: BotManifest; event: BotEvent }
-export interface PreviewResult { outcome: EventOutcome; actions: PreviewAction[] }
+/**
+ * A draft's event run against the bot's preview database (`store`), never its live one. Its AI is paid from `owner`'s
+ * camel-builder budget, not the bot's.
+ */
+export interface PreviewRequest { bot: string; owner?: string; store: string; script: string; manifest: BotManifest; event: BotEvent }
+/** `costUsd`: what its AI cost. */
+export interface PreviewResult { outcome: EventOutcome; actions: PreviewAction[]; costUsd: number }
 
 /**
  * EventOutcome.reason for a commit that failed, from its StorageErrorCode: what the bot's writes ran into (a quota, a
@@ -266,14 +275,28 @@ export class Dispatcher {
     const database = await store.open(request.store);
     const discord = new RecordingDiscordHost(event);
     const previewLogs: EventOutcome["logs"] = [];
+    // Real calls, paid from the owner's camel-builder budget, never the bot's: testing leaves the live bot's budget be.
+    let costUsd = 0;
+    const { previewBudget } = this.options;
+    const owner = request.owner;
+    const payer = {
+      bot,
+      preview: {
+        owner: owner ?? "",
+        budget: async () => {
+          if (!owner || !previewBudget) throw new HostError("AI is not available in previews here");
+          return previewBudget(owner);
+        },
+      },
+      spent: (usd: number) => { costUsd += usd; },
+    };
     const host: BotHost = {
       discord,
       sql: database.sql,
-      // Real, and billed to the bot, as its live events are.
       fetch: (url, init) => outbound.fetch(bot, url, init),
-      ai: req => ai.run(bot, req),
-      transcribe: (audio, options) => ai.transcribe(bot, audio, options),
-      images: { generate: request => ai.image(bot, request) },
+      ai: req => ai.run(payer, req),
+      transcribe: (audio, options) => ai.transcribe(payer, audio, options),
+      images: { generate: request => ai.image(payer, request) },
       // A preview sets no schedules: they would fire the live bot.
       schedule: { every: async () => {}, at: async () => {}, cancel: async () => {} },
       // A preview starts no turns: they would be real, and stream into Discord.
@@ -298,7 +321,7 @@ export class Dispatcher {
       catch (error) { outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` }; }
     } else database.abortEvent();
     if (previewLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...previewLogs].sort((a, b) => a.at - b.at) };
-    return { outcome, actions: discord.actions };
+    return { outcome, actions: discord.actions, costUsd };
   }
 
   private async record(version: BotVersion, event: BotEvent, outcome: EventOutcome) {

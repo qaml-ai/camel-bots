@@ -49,9 +49,11 @@ export interface PreviewRun {
   /** Null while it runs. */
   outcome: EventOutcome | null;
   actions: PreviewAction[] | null;
+  /** What its AI cost, from its owner's camel-builder budget. */
+  costUsd: number;
 }
 
-const COLUMNS = "seq, rev, bot, actor, kind, code, client_id, request, outcome, actions, at";
+const COLUMNS = "seq, rev, bot, actor, kind, code, client_id, request, outcome, actions, cost_usd, at";
 
 function runOf(row: Record<string, unknown>): PreviewRun {
   const at = new Date(row.at as string).getTime();
@@ -62,6 +64,7 @@ function runOf(row: Record<string, unknown>): PreviewRun {
     request: (row.request as PreviewRunRequest | null) ?? null,
     outcome: stale ? { ok: false, reason: "interrupted", error: "The preview was cut short before it finished", wallMs: 0, logs: [] } : (row.outcome as EventOutcome | null) ?? null,
     actions: stale ? [] : (row.actions as PreviewAction[] | null) ?? null,
+    costUsd: Number(row.cost_usd ?? 0),
   };
 }
 
@@ -82,13 +85,13 @@ export class PreviewRuns {
   }
 
   /** What came of a run. */
-  async finish(bot: string, seq: number, outcome: EventOutcome, actions: PreviewAction[]): Promise<PreviewRun> {
+  async finish(bot: string, seq: number, outcome: EventOutcome, actions: PreviewAction[], costUsd = 0): Promise<PreviewRun> {
     const { rows } = await this.db.query(
-      `update preview_runs set outcome = $3, actions = $4, rev = nextval('preview_runs_rev') where bot = $1 and seq = $2 returning ${COLUMNS}`,
-      [bot, seq, JSON.stringify(outcome), JSON.stringify(actions)]);
+      `update preview_runs set outcome = $3, actions = $4, cost_usd = $5, rev = nextval('preview_runs_rev') where bot = $1 and seq = $2 returning ${COLUMNS}`,
+      [bot, seq, JSON.stringify(outcome), JSON.stringify(actions), costUsd]);
     this.wake(bot);
     // Pruned meanwhile (hundreds of runs while it ran): it is still the caller's answer.
-    return rows[0] ? runOf(rows[0]) : { seq, rev: 0, at: Date.now(), actor: "person", kind: "run", code: null, clientId: null, request: null, outcome, actions };
+    return rows[0] ? runOf(rows[0]) : { seq, rev: 0, at: Date.now(), actor: "person", kind: "run", code: null, clientId: null, request: null, outcome, actions, costUsd };
   }
 
   /** A reset of the bot's test data, in its transcript. */
@@ -200,6 +203,9 @@ function clip(text: string, length: number, ending = "…") {
   return text.length > length ? `${text.slice(0, length - ending.length)}${ending}` : text;
 }
 
+/** Dollars as people read them: cents, or a fraction of one. */
+export const usd = (value: number) => value >= 0.01 ? value.toFixed(2) : value.toFixed(4);
+
 const quote = (text: string, length = 160) => `“${clip(text.replace(/\s+/g, " ").trim(), length)}”`;
 
 /** What the run was asked, in a few words: “hi”, /roll sides=6, clicked roll-again. */
@@ -250,5 +256,6 @@ export function runLine(run: PreviewRun, reader: "person" | "builder"): string {
   if (run.kind === "reset") return `#${run.seq} ${who} reset the test data`;
   const code = reader === "builder" ? ` [${run.code === "draft" ? "draft" : "saved code"}]` : "";
   const logs = (run.outcome?.logs ?? []).slice(-4).map(log => `[${log.level}] ${clip(log.message.split("\n")[0], 160)}`);
-  return clip(`#${run.seq} ${who} ${run.request ? triggerText(run.request) : "ran an event"}${code} → ${resultText(run)}${logs.length ? ` | logs: ${logs.join(" ")}` : ""}`, 900);
+  const cost = run.costUsd > 0 ? ` (AI cost $${usd(run.costUsd)})` : "";
+  return clip(`#${run.seq} ${who} ${run.request ? triggerText(run.request) : "ran an event"}${code} → ${resultText(run)}${cost}${logs.length ? ` | logs: ${logs.join(" ")}` : ""}`, 900);
 }

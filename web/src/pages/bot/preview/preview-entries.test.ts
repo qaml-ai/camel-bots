@@ -6,11 +6,11 @@ const words = { command: (name: string) => `/mochi ${name}`, address: "mochi, hi
 const ok = { ok: true, wallMs: 3, logs: [] };
 let seq = 0;
 const run = (patch: Partial<PreviewRun>): PreviewRun => ({
-  seq: ++seq, rev: seq, at: 1_000 + seq, actor: "person", kind: "run", code: "saved", clientId: null, request: null, outcome: ok, actions: [], ...patch,
+  seq: ++seq, rev: seq, at: 1_000 + seq, actor: "person", kind: "run", code: "saved", clientId: null, request: null, outcome: ok, actions: [], costUsd: 0, ...patch,
 });
 
 it("draws each run: what was asked, what the bot answered, and which code ran", () => {
-  const roll = run({ request: { kind: "command", command: "roll" }, actions: [{ type: "reply", id: "11", message: { content: "🎲 4", components: [{ type: "row", components: [{ type: "button", customId: "again", label: "Roll again" }] }] } }] });
+  const roll = run({ costUsd: 0.0132, request: { kind: "command", command: "roll" }, actions: [{ type: "reply", id: "11", message: { content: "🎲 4", components: [{ type: "row", components: [{ type: "button", customId: "again", label: "Roll again" }] }] } }] });
   const said = run({ request: { kind: "message", content: "mochi, hi", messageId: "20", mentionsBot: true }, actions: [{ type: "react", emoji: "👋", messageId: "20" }, { type: "reply", id: "21", message: { content: "hey" } }] });
   const entries = previewEntries([said, roll], [], words);
   expect(entries.map((entry) => [entry.author, entry.message.content, entry.trigger, entry.code, entry.reactions])).toEqual([
@@ -19,6 +19,8 @@ it("draws each run: what was asked, what the bot answered, and which code ran", 
     ["bot", "hey", undefined, undefined, undefined],
   ]);
   expect(entries[0].messageId).toBe("11");
+  // What its AI cost, once, on its first entry.
+  expect(entries.map((entry) => entry.costUsd)).toEqual([0.0132, undefined, undefined]);
 });
 
 it("edits and reactions land on the message they name, in any earlier run; a click is labelled from its button", () => {
