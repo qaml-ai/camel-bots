@@ -77,7 +77,8 @@ test("a typecheck past its memory is stopped, and the next one runs on a new wor
 });
 
 test("typechecks run side by side on the pool's workers, and bundles beside them", async () => {
-  const builds = new Builds({ workers: 2, wallMs: 1_500, memoryMb: 8_192 });
+  // Limits loose enough for a busy CI runner's cold starts: the bomb holds its worker for seconds before its memory runs out.
+  const builds = new Builds({ workers: 2, wallMs: 60_000, memoryMb: 512 });
   try {
     // Both workers started, and the library parsed on each (a cold start is slow on a busy machine).
     await Promise.all([builds.typecheck({ "bot.ts": TEMPLATE }), builds.typecheck({ "bot.ts": TEMPLATE })]);
@@ -88,7 +89,7 @@ test("typechecks run side by side on the pool's workers, and bundles beside them
     assert.deepEqual(await builds.typecheck({ "bot.ts": TEMPLATE }), []);
     assert.match(await builds.bundle({ "bot.ts": TEMPLATE }, "bot.ts"), /__bot/);
     assert.equal(stopped, false);
-    await assert.rejects(bomb, /took too long/);
+    await assert.rejects(bomb, /used too much memory/);
   } finally {
     await builds.close();
   }

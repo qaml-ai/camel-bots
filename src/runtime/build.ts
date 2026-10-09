@@ -1,12 +1,12 @@
+import { fork, type ChildProcess } from "node:child_process";
 import { posix } from "node:path";
-import { Worker } from "node:worker_threads";
 import { context, type Plugin } from "esbuild";
 import type { Job, Response } from "./typecheck-worker.ts";
 
 /** What a bot's files may add up to, checked before any work: their number, each file's size and their total size, and the bundled script's size. */
 export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, totalBytes: 2 * 1024 * 1024, scriptBytes: 512 * 1024 });
 
-/** What one bundle or typecheck may take: wall time, and (a typecheck) its worker's heap. */
+/** What one bundle or typecheck may take: wall time, and (a typecheck) its worker process's heap. */
 export const BUILD_LIMITS = Object.freeze({ wallMs: 15_000, memoryMb: 384 });
 
 export type Problem = { file?: string; line?: number; message: string };
@@ -66,18 +66,19 @@ type Settle = (outcome: { result: Problem[] } | { error: Error }, keep: boolean)
 
 /**
  * How a process bundles and typechecks bots' files, within limits and off its event loop. Bundling is esbuild's, in
- * its own process, and is cancelled past `wallMs`. Typechecking runs on worker threads (typecheck-worker.ts): one that
- * runs past `wallMs`, or whose heap grows past `memoryMb`, is stopped, and the next typecheck starts a new one. At most
- * `workers` of them (default 2), started on first use and kept; typechecks past them wait their turn. A limit fails
- * either with a BundleError.
+ * its own process, and is cancelled past `wallMs`. Typechecking runs in worker processes (typecheck-worker.ts), not
+ * threads: a thread's heap limit is not a hard one, and V8 can abort the whole process when a thread runs out. A worker
+ * that runs past `wallMs`, or whose heap grows past `memoryMb`, is killed, and the next typecheck starts a new one. At
+ * most `workers` of them (default 2), started on first use and kept; typechecks past them wait their turn. A limit
+ * fails either with a BundleError.
  */
 export class Builds {
   readonly limits: { wallMs: number; memoryMb: number };
   private readonly size: number;
   private count = 0;
-  private readonly idle: Worker[] = [];
-  private readonly running = new Map<Worker, Settle>();
-  private readonly waiting: Array<(worker: Worker) => void> = [];
+  private readonly idle: ChildProcess[] = [];
+  private readonly running = new Map<ChildProcess, Settle>();
+  private readonly waiting: Array<(worker: ChildProcess) => void> = [];
 
   constructor(options: { workers?: number; wallMs?: number; memoryMb?: number } = {}) {
     this.size = options.workers ?? 2;
@@ -119,8 +120,8 @@ export class Builds {
       const settle: Settle = (outcome, keep) => {
         if (!this.running.delete(worker)) return;
         clearTimeout(timer);
-        worker.unref();
-        if (!keep) { this.count--; void worker.terminate(); }
+        hold(worker, false);
+        if (!keep) { this.count--; worker.kill("SIGKILL"); }
         // Room for the next: this worker, or a new one in place of a stopped one.
         const next = this.waiting.shift();
         if (next) next(keep ? worker : this.spawn());
@@ -130,31 +131,39 @@ export class Builds {
       };
       this.running.set(worker, settle);
       // A running typecheck keeps the process alive; an idle worker does not.
-      worker.ref();
-      worker.postMessage({ sources, limit } satisfies Job);
+      hold(worker, true);
+      worker.send({ sources, limit } satisfies Job);
     });
   }
 
-  private spawn(): Worker {
+  private spawn(): ChildProcess {
     this.count++;
-    const worker = new Worker(new URL("./typecheck-worker.ts", import.meta.url), { resourceLimits: { maxOldGenerationSizeMb: this.limits.memoryMb } });
-    worker.unref();
+    const worker = fork(new URL("./typecheck-worker.ts", import.meta.url), [], {
+      execArgv: [...process.execArgv.filter(arg => !arg.startsWith("--max-old-space-size")), `--max-old-space-size=${this.limits.memoryMb}`],
+      stdio: ["ignore", "ignore", "pipe", "ipc"],
+    });
+    hold(worker, false);
+    // What it says on its way out: V8's report of a heap out of memory, or an error worth logging.
+    let said = "";
+    worker.stderr!.setEncoding("utf8").on("data", (chunk: string) => { said = (said + chunk).slice(-4096); });
     worker.on("message", (response: Response) => {
       this.running.get(worker)?.("error" in response ? { error: Object.assign(new Error(response.error.message), { name: response.error.name }) } : response, true);
     });
-    worker.on("error", error => {
-      const memory = (error as { code?: string }).code === "ERR_WORKER_OUT_OF_MEMORY";
-      this.running.get(worker)?.({ error: memory ? tooBig(this.limits.memoryMb) : error }, false);
-    });
-    worker.on("exit", code => {
-      this.running.get(worker)?.({ error: new Error(`The typecheck worker stopped (exit code ${code})`) }, false);
+    worker.on("error", error => this.running.get(worker)?.({ error }, false));
+    worker.on("exit", (code, signal) => {
+      const settle = this.running.get(worker);
+      if (settle) {
+        const memory = /heap out of memory|Allocation failed/.test(said) || signal === "SIGABRT";
+        if (!memory) console.error(JSON.stringify({ type: "typecheck_worker_died", code, signal, stderr: said.slice(-1000) }));
+        settle({ error: memory ? tooBig(this.limits.memoryMb) : new Error(`The typecheck worker stopped (${signal ?? `exit code ${code}`})`) }, false);
+      }
       const at = this.idle.indexOf(worker);
       if (at >= 0) { this.idle.splice(at, 1); this.count--; }
     });
     return worker;
   }
 
-  private take(): Promise<Worker> {
+  private take(): Promise<ChildProcess> {
     const worker = this.idle.pop();
     if (worker) return Promise.resolve(worker);
     if (this.count < this.size) return Promise.resolve(this.spawn());
@@ -165,8 +174,14 @@ export class Builds {
   async close() {
     const workers = this.idle.splice(0);
     this.count -= workers.length;
-    await Promise.all(workers.map(worker => worker.terminate()));
+    await Promise.all(workers.map(worker => new Promise(resolve => { hold(worker, true); worker.once("exit", resolve); worker.kill("SIGKILL"); })));
   }
+}
+
+/** Whether a worker process keeps this one alive: while it runs a typecheck. */
+function hold(worker: ChildProcess, held: boolean) {
+  const handles = [worker, worker.channel, worker.stderr] as Array<{ ref?(): void; unref?(): void } | null | undefined>;
+  for (const handle of handles) held ? handle?.ref?.() : handle?.unref?.();
 }
 
 /** The process's builds. */
