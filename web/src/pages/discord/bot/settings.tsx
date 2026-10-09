@@ -4,7 +4,7 @@ import { ChevronRight, Download, ExternalLink, Info, Loader2, MoreHorizontal, Tr
 import { useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, type AppPatch, type Bot, type DiscordApp } from "@/api";
-import { errorText, keys, storeApp, storeBot, useApp, useBots, useCheck, useUpdateBot } from "@/api/queries";
+import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, useBots, useCheck, useUpdateBot } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { TokenField } from "@/components/discord/token-field";
@@ -77,7 +77,20 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
   const check = useCheck(bot.id);
   const own = bot.app;
   const [pasting, setPasting] = useState(false);
+  // Chosen from the menu: the field takes the focus, not the menu's button.
+  const toField = useRef(false);
+  const tokenBox = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  // The field goes once it's done with: the focus goes back to the menu's button.
+  const donePasting = () => {
+    setPasting(false);
+    more.current?.focus();
+  };
   const newToken = useNewToken(own?.id ?? "", own?.name ?? "");
+  // On a server that doesn't offer people's own apps, Camel's app is the only one: nothing to change to. (A list that
+  // only failed to load still offers Change: the picker says so, with Try again.)
+  const apps = useApps();
+  const canChange = !!own || !appsUnavailable(apps.error);
   const refresh = useMutation({
     mutationFn: () => api.refreshApp(own!.id),
     onSuccess: (fresh) => {
@@ -117,19 +130,37 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
           </p>
         </div>
         <div className="flex flex-none items-center gap-2 max-md:basis-full max-md:pl-[52px]">
-          <Button variant="grey" className={small} onClick={onSwitchApp}>
-            Change
-          </Button>
+          {canChange ? (
+            <Button variant="grey" className={small} onClick={onSwitchApp}>
+              Change
+            </Button>
+          ) : null}
           {own ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`More for ${own.name}`}>
+                <Button ref={more} variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`More for ${own.name}`}>
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-[260px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]">
+              <DropdownMenuContent
+                align="end"
+                className="min-w-[260px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]"
+                onCloseAutoFocus={(event) => {
+                  if (!toField.current) return;
+                  toField.current = false;
+                  event.preventDefault();
+                  tokenBox.current?.querySelector("input")?.focus();
+                }}
+              >
                 <DropdownMenuItem onSelect={() => refresh.mutate()}>Update from Discord</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setPasting(true)}>Paste a new token</DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    toField.current = true;
+                    setPasting(true);
+                  }}
+                >
+                  Paste a new token
+                </DropdownMenuItem>
                 <DropdownMenuItem asChild>
                   <a href={app?.portalUrl ?? `${PORTAL}/${own.id}/bot`} target="_blank" rel="noreferrer">
                     Open Discord's developer site
@@ -155,17 +186,18 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
         ) : null}
       </div>
       {own && pasting ? (
-        <TokenField
-          appId={own.id}
-          submitLabel="Save"
-          autoFocus
-          onCancel={() => setPasting(false)}
-          onToken={async (token) => {
-            const saved = await newToken(token);
-            setPasting(false);
-            toast.success(`New token saved for ${saved.name}`);
-          }}
-        />
+        <div ref={tokenBox}>
+          <TokenField
+            appId={own.id}
+            submitLabel="Save"
+            onCancel={donePasting}
+            onToken={async (token) => {
+              const saved = await newToken(token);
+              donePasting();
+              toast.success(`New token saved for ${saved.name}`);
+            }}
+          />
+        </div>
       ) : null}
       {own?.status === "ready" && app && !app.messageContent && readsMessages ? (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm">
@@ -372,7 +404,7 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
           Upload a picture
         </Button>
       </div>
-      {!locked && app ? <ProfileMore key={app.updatedAt} bot={bot} app={app} /> : null}
+      {!locked && app ? <ProfileMore key={app.id} bot={bot} app={app} /> : null}
     </Row>
   );
 }

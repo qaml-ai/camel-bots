@@ -6,21 +6,40 @@ const pebble: BotApp = { id: "1300000000000000077", name: "Pebble", avatarUrl: n
 const dicey: BotApp = { id: "1300000000000000078", name: "Dicey Bot", avatarUrl: null, status: "ready" };
 
 describe("howToUse", () => {
+  const reads = { reads: true, content: true };
   it("on Camel's app: its commands under its name, and its name first", () => {
-    expect(howToUse({ name: "mochi", app: null }, "roll")).toEqual([
-      { text: "/mochi roll", note: "its commands" },
-      { text: "mochi, roll", note: "say its name first, anywhere in those servers" },
-    ]);
+    expect(howToUse({ name: "mochi", app: null }, "roll", reads)).toEqual({
+      lines: [
+        { text: "/mochi roll", note: "its commands" },
+        { text: "mochi, roll", note: "say its name first, anywhere in those servers" },
+      ],
+      nameNeedsContent: null,
+      replies: true,
+    });
   });
   it("on its own app: top-level commands, a mention, and the app's name with a comma", () => {
-    expect(howToUse({ name: "dicey-bot", app: dicey }, "roll")).toEqual([
+    expect(howToUse({ name: "dicey-bot", app: dicey }, "roll", reads).lines).toEqual([
       { text: "/roll", note: "its commands" },
       { text: "@Dicey Bot roll", note: "mention it, anywhere it's in" },
       { text: "Dicey Bot, roll", note: "or say its name first" },
     ]);
   });
+  it("on its own app without Message Content: only what reaches it, and what turning it on adds", () => {
+    expect(howToUse({ name: "dicey-bot", app: dicey }, "roll", { reads: true, content: false })).toEqual({
+      lines: [
+        { text: "/roll", note: "its commands" },
+        { text: "@Dicey Bot roll", note: "mention it, anywhere it's in" },
+      ],
+      nameNeedsContent: "Dicey Bot, roll",
+      replies: true,
+    });
+  });
+  it("a bot that doesn't read messages: just its commands", () => {
+    expect(howToUse({ name: "mochi", app: null }, "roll", { reads: false, content: true })).toEqual({ lines: [{ text: "/mochi roll", note: "its commands" }], nameNeedsContent: null, replies: false });
+    expect(howToUse({ name: "dicey-bot", app: dicey }, "roll", { reads: false, content: false }).lines).toEqual([{ text: "/roll", note: "its commands" }]);
+  });
   it("without commands yet, just its name", () => {
-    expect(howToUse({ name: "penny", app: null }, null)).toEqual([{ text: "penny, hi", note: "say its name first, anywhere in those servers" }]);
+    expect(howToUse({ name: "penny", app: null }, null, reads).lines).toEqual([{ text: "penny, hi", note: "say its name first, anywhere in those servers" }]);
   });
 });
 
@@ -57,7 +76,8 @@ describe("switchPlan", () => {
       command: { before: "/poll", after: "/pebble poll" },
     });
   });
-  it("from one of its apps to another", () => {
-    expect(switchPlan({ name: "pebble", app: pebble }, dicey, null, [])).toMatchObject({ name: "dicey-bot", renamed: true, from: "Pebble", to: "Dicey Bot", command: null });
+  it("from one of its apps to another: its commands don't change, so there's nothing to say about them", () => {
+    expect(switchPlan({ name: "pebble", app: pebble }, dicey, "roll", [])).toMatchObject({ name: "dicey-bot", renamed: true, from: "Pebble", to: "Dicey Bot", command: null });
+    expect(switchPlan({ name: "pebble", app: pebble }, dicey, null, []).command).toBeNull();
   });
 });

@@ -43,6 +43,12 @@ test("phone: the Switch app picker, each step", async ({ page }) => {
   await dialog.getByRole("radio", { name: /^Sprocket/ }).tap();
   await expect(dialog.getByLabel("Bot token")).toBeVisible();
   await noSideScroll(page);
+  // Connect another app, once there's room: its token field, in its row.
+  await dialog.getByRole("button", { name: "Disconnect Waffles…" }).tap();
+  await dialog.getByRole("group", { name: "Disconnect Waffles?" }).getByRole("button", { name: "Disconnect", exact: true }).tap();
+  await dialog.getByRole("radio", { name: /^Connect another app/ }).tap();
+  await expect(dialog.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+  await noSideScroll(page);
   await dialog.getByRole("radio", { name: /^Pebble/ }).tap();
   // The footer stays in view while the list scrolls.
   await expect(dialog.getByRole("button", { name: "Continue" })).toBeInViewport();

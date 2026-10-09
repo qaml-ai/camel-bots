@@ -1,8 +1,9 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Plus, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ExternalLink, Loader2, Plus, X } from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type Binding, type Bot } from "@/api";
-import { errorText, keys, storeBot, useCheck, useVersions } from "@/api/queries";
+import { errorText, keys, storeBot, useApp, useCheck, useVersions } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { howToUse } from "@/lib/bot-settings";
 import { GuildIcon } from "../../bot/add/pickers";
@@ -19,44 +20,60 @@ export function useFirstCommand(bot: Bot): string | null {
 /** Where it is: its channels (open one in Discord, or take it out of one), Add a channel, and how people use it there. */
 export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
   const client = useQueryClient();
-  const command = useFirstCommand(bot);
-  const remove = useMutation({
-    mutationFn: (binding: Binding) => api.unbind(bot.id, binding.guildId, binding.channelId),
-    onMutate: (binding) => {
-      storeBot(client, { ...bot, bindings: bot.bindings.filter((item) => item.channelId !== binding.channelId) });
-      return { previous: bot };
-    },
-    onSuccess: (_result, binding) => {
-      void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
+  // A channel being taken out keeps its row, marked, until the server says (so a second click can't land on the next).
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
+  const pending = useRef(new Set<string>());
+  const remove = async (binding: Binding) => {
+    if (pending.current.has(binding.channelId)) return;
+    pending.current.add(binding.channelId);
+    setRemoving(new Set(pending.current));
+    await client.cancelQueries({ queryKey: keys.bot(bot.id), exact: true });
+    try {
+      await api.unbind(bot.id, binding.guildId, binding.channelId);
+      const now = client.getQueryData<Bot>(keys.bot(bot.id)) ?? bot;
+      storeBot(client, { ...now, bindings: now.bindings.filter((item) => item.channelId !== binding.channelId) });
+      void client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true });
       toast(`${bot.name} left #${binding.channelName}`);
-    },
-    onError: (error, _binding, context) => {
-      if (context) storeBot(client, context.previous);
+    } catch (error) {
       toast.error(errorText(error));
-    },
-  });
+    } finally {
+      pending.current.delete(binding.channelId);
+      setRemoving(new Set(pending.current));
+    }
+  };
   return (
     <div className="grid gap-3">
       <ul aria-label="Its channels" className="rounded-xl border bg-card">
-        {bot.bindings.map((binding) => (
-          <li key={binding.channelId} className="flex items-center gap-3 border-t px-3.5 py-2.5 text-sm first:border-t-0">
-            <GuildIcon guild={{ name: binding.guildName, iconUrl: null }} className="size-8 rounded-[30%] text-xs" />
-            <div className="grid min-w-0 flex-1">
-              <b className="truncate font-semibold text-dc-strong">#{binding.channelName}</b>
-              <span className="truncate text-[13px] text-muted-foreground">{binding.guildName}</span>
-            </div>
-            <Button asChild variant="grey" className={small}>
-              <a href={`https://discord.com/channels/${binding.guildId}/${binding.channelId}`} target="_blank" rel="noreferrer">
-                <span className="max-sm:sr-only">Open in Discord</span>
-                <ExternalLink aria-hidden className="size-3.5" />
-                <span className="sr-only"> #{binding.channelName} (opens in a new tab)</span>
-              </a>
-            </Button>
-            <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`Remove from #${binding.channelName}`} title={`Remove from #${binding.channelName}`} onClick={() => remove.mutate(binding)}>
-              <X />
-            </Button>
-          </li>
-        ))}
+        {bot.bindings.map((binding) => {
+          const leaving = removing.has(binding.channelId);
+          return (
+            <li key={binding.channelId} aria-busy={leaving} className="flex items-center gap-3 border-t px-3.5 py-2.5 text-sm first:border-t-0">
+              <GuildIcon guild={{ name: binding.guildName, iconUrl: null }} className="size-8 rounded-[30%] text-xs" />
+              <div className="grid min-w-0 flex-1">
+                <b className="truncate font-semibold text-dc-strong">#{binding.channelName}</b>
+                <span className="truncate text-[13px] text-muted-foreground">{leaving ? "Removing…" : binding.guildName}</span>
+              </div>
+              <Button asChild variant="grey" className={small}>
+                <a href={`https://discord.com/channels/${binding.guildId}/${binding.channelId}`} target="_blank" rel="noreferrer">
+                  <span className="max-sm:sr-only">Open in Discord</span>
+                  <ExternalLink aria-hidden className="size-3.5" />
+                  <span className="sr-only"> #{binding.channelName} (opens in a new tab)</span>
+                </a>
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground"
+                aria-label={`Remove from #${binding.channelName}`}
+                title={`Remove from #${binding.channelName}`}
+                disabled={leaving}
+                onClick={() => void remove(binding)}
+              >
+                {leaving ? <Loader2 className="animate-spin" /> : <X />}
+              </Button>
+            </li>
+          );
+        })}
         {!bot.bindings.length ? <li className="p-6 text-center text-sm text-muted-foreground">{bot.name} isn't in any channel right now.</li> : null}
       </ul>
       <div>
@@ -65,25 +82,43 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
           Add a channel
         </Button>
       </div>
-      {bot.bindings.length ? (
-        <section aria-labelledby="how-to-use" className="rounded-xl border bg-card px-4 py-3.5">
-          <h3 id="how-to-use" className="mb-1 text-[15px] font-semibold text-dc-strong">
-            How people use it
-          </h3>
-          <p className="text-[13px] text-muted-foreground">
-            {bot.app ? `People reach ${bot.app.name} like this, in its servers:` : `In its channels, ${bot.name} sees every message. Anywhere else in those servers:`}
-          </p>
-          <ul className="mt-2.5 grid gap-1.5">
-            {howToUse(bot, command).map((line) => (
-              <li key={line.text} className="flex flex-wrap items-center gap-2.5">
-                <code className="rounded border border-input bg-muted px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{line.text}</code>
-                <span className="text-[13px] text-muted-foreground">{line.note}</span>
-              </li>
-            ))}
-            <li className="text-[13px] text-muted-foreground">or reply to one of its messages</li>
-          </ul>
-        </section>
-      ) : null}
+      {bot.bindings.length ? <HowToUse bot={bot} /> : null}
     </div>
+  );
+}
+
+/**
+ * How people reach it in its servers, only the ways that work for it now: messages only when it reads them (check's
+ * handlers), and its name first on its own app only with Message Content on.
+ */
+function HowToUse({ bot }: { bot: Bot }) {
+  const command = useFirstCommand(bot);
+  const check = useCheck(bot.id);
+  const app = useApp(bot.app?.id ?? null);
+  const how = howToUse(bot, command, { reads: check.data?.handlers?.includes("message") ?? false, content: app.data?.messageContent ?? false });
+  if (!how.lines.length) return null;
+  return (
+    <section aria-labelledby="how-to-use" className="rounded-xl border bg-card px-4 py-3.5">
+      <h3 id="how-to-use" className="mb-1 text-[15px] font-semibold text-dc-strong">
+        How people use it
+      </h3>
+      <p className="text-[13px] text-muted-foreground">
+        {!how.replies ? `People use ${bot.app ? bot.app.name : bot.name}'s commands:` : bot.app ? `People reach ${bot.app.name} like this, in its servers:` : `In its channels, ${bot.name} sees every message. Anywhere else in those servers:`}
+      </p>
+      <ul className="mt-2.5 grid gap-1.5">
+        {how.lines.map((line) => (
+          <li key={line.text} className="flex flex-wrap items-center gap-2.5">
+            <code className="rounded border border-input bg-muted px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{line.text}</code>
+            <span className="text-[13px] text-muted-foreground">{line.note}</span>
+          </li>
+        ))}
+        {how.replies ? <li className="text-[13px] text-muted-foreground">or reply to one of its messages</li> : null}
+      </ul>
+      {how.nameNeedsContent ? (
+        <p className="mt-2.5 text-[13px] text-muted-foreground">
+          Turn on Message Content in Settings and people can also start with its name: <code className="font-mono text-foreground">{how.nameNeedsContent}</code>.
+        </p>
+      ) : null}
+    </section>
   );
 }

@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Plus } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { Check, ExternalLink, Loader2, Plus } from "lucide-react";
+import { useEffect, useId, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { toast } from "sonner";
 import { api, ApiError, type Bot, type DiscordApp } from "@/api";
-import { errorText, keys, storeBot, useAppGuilds, useApps, useBots, useGuilds } from "@/api/queries";
+import { appsUnavailable, errorText, keys, storeApp, storeBot, useAppGuilds, useApps, useBots, useGuilds } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { TokenField } from "@/components/discord/token-field";
@@ -11,51 +12,51 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { switchPlan } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
 import { cn } from "@/lib/utils";
-import { ConnectAppDialog } from "../../bot/identity/connect-dialog";
 import { useFirstCommand } from "./channels";
+import { useConfirmFocus } from "./confirm-focus";
 import { small } from "./problems";
 import { AppTag, StatusChip } from "./settings";
 import { useNewToken } from "./use-token";
 
 /**
  * Why a switch didn't go through, plainly: the server's own words for a conflict (409: the app runs another bot, or
- * needs a new token, or a name clashes) and for Discord refusing part of it (502: what moved and what to do).
+ * needs a new token, or a name clashes), and for a move that stands although a step after it failed (502, 422).
  */
-const switchError = (error: unknown) => (error instanceof ApiError && (error.status === 409 || error.status === 502) ? error.message : errorText(error));
+const switchError = (error: unknown) => (error instanceof ApiError && [409, 422, 502].includes(error.status) ? error.message : errorText(error));
+
+/**
+ * A switch that went through although syncing its commands after it didn't (src/api/bots.ts `refused`): the server's
+ * message starts "The bot moved", and says when moving it there again retries (a 502 from Discord; not a 422, its
+ * commands themselves, nor its old app's commands).
+ */
+function movedAnyway(error: unknown): { retry: boolean } | null {
+  if (!(error instanceof ApiError) || (error.status !== 502 && error.status !== 422) || !error.message.startsWith("The bot moved")) return null;
+  return { retry: error.status === 502 && error.message.includes("Move it there again to retry") };
+}
 
 const CAMEL = "camel";
 const NEW = "new";
 /** The most Discord apps one account can connect (the server's limit). */
 const MAX_APPS = 5;
+const PORTAL = "https://discord.com/developers/applications";
+
+/** The bot as it was when the switch was asked for. */
+type Before = { name: string; app: Bot["app"] };
 
 /**
  * The Switch app picker (docs/discord-ui.md): which Discord app a bot runs on, Camel's or one of the person's, one app
  * per bot. It opens on the app it uses now ("Now"), so a careless tap changes nothing; then what switching changes, and
- * the servers its new app still needs adding to (PUT /api/bots/{id}/app).
+ * the servers its new app still needs adding to (PUT /api/bots/{id}/app). Another app is connected right in its row.
  */
 export function SwitchAppDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; onOpenChange: (open: boolean) => void }) {
-  const [connecting, setConnecting] = useState(false);
   return (
-    <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        {open ? (
-          <Picker
-            bot={bot}
-            onClose={() => onOpenChange(false)}
-            onConnect={() => {
-              onOpenChange(false);
-              setConnecting(true);
-            }}
-          />
-        ) : null}
-      </Dialog>
-      {/* For now, connecting another app is the current dialog. */}
-      <ConnectAppDialog bot={bot} open={connecting} onOpenChange={setConnecting} />
-    </>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {open ? <Picker bot={bot} onClose={() => onOpenChange(false)} /> : null}
+    </Dialog>
   );
 }
 
-function Picker({ bot, onClose, onConnect }: { bot: Bot; onClose: () => void; onConnect: () => void }) {
+function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const client = useQueryClient();
   const apps = useApps();
   const bots = useBots();
@@ -63,37 +64,124 @@ function Picker({ bot, onClose, onConnect }: { bot: Bot; onClose: () => void; on
   const current = bot.app?.id ?? CAMEL;
   const [step, setStep] = useState<"app" | "confirm" | "done">("app");
   const [choice, setChoice] = useState(current);
+  // Picked with a click (or Space): a token field under it takes the focus. Arrowing through the rows only selects.
+  const [grab, setGrab] = useState(false);
   // An unused app's Disconnect asks in its row; the footer waits meanwhile.
   const [confirming, setConfirming] = useState<string | null>(null);
-  // What it was before switching, for the last step.
-  const [from, setFrom] = useState<{ app: DiscordApp | null; name: string } | null>(null);
+  // What the confirm and the last step say: the bot as it was when Continue was pressed, which stays so even once it
+  // has moved (a move that stands although a step after it failed changes the bot under them).
+  const [before, setBefore] = useState<Before | null>(null);
+  // A move that stands, with something after it that moving again won't fix: the last step says what.
+  const [incomplete, setIncomplete] = useState<string | null>(null);
+  const [retryingApps, setRetryingApps] = useState(false);
+  const content = useRef<HTMLDivElement>(null);
+  const group = useRef<HTMLDivElement>(null);
+  // Each step's first line, which takes the focus when the step changes (so a second Enter can't act on the next step).
+  const lead = useRef<HTMLDivElement>(null);
+  const confirmFocus = useConfirmFocus();
+  const question = useId();
+  // Focus to move once what it's for is on screen: tried after each render until it can be (it says false till then).
+  const next = useRef<(() => boolean) | null>(null);
+  const [, rendered] = useReducer((count: number) => count + 1, 0);
+  const later = (focus: () => boolean) => {
+    next.current = focus;
+    rendered();
+  };
+  useEffect(() => {
+    if (next.current?.() !== false) next.current = null;
+  });
+
   const all = apps.data ?? [];
   const full = all.length >= MAX_APPS;
+  // Own apps aren't offered here: Camel's app is the only one, and there's nothing to connect.
+  const noOwnApps = appsUnavailable(apps.error);
+  const appsFailed = (apps.isError && !noOwnApps) || retryingApps;
   const picked = all.find((app) => app.id === choice);
+  const target = choice === CAMEL ? null : picked ?? null;
+  const usedBy = (app: DiscordApp) => (bots.data ?? []).find((candidate) => candidate.app?.id === app.id) ?? null;
+  const others = (bots.data ?? []).filter((candidate) => candidate.id !== bot.id).map((candidate) => candidate.name);
+
+  const radio = (id: string) => group.current?.querySelector<HTMLElement>(`[role="radio"][data-row="${id}"]`);
+  const focusOn = (element: HTMLElement | null | undefined) => {
+    element?.focus();
+    return !!element;
+  };
+  const focusPicked = () => focusOn(group.current?.querySelector<HTMLElement>('[role="radio"][tabindex="0"]') ?? content.current);
+  // Opened before its apps were known: the app it uses now takes the focus once they are.
+  useEffect(() => {
+    if (apps.data && document.activeElement === content.current) focusPicked();
+  }, [apps.data]);
+  const shown = useRef(step);
+  useEffect(() => {
+    if (shown.current === step) return;
+    shown.current = step;
+    if (step === "app") focusPicked();
+    else lead.current?.focus();
+  }, [step]);
+
+  const pick = (id: string, byClick: boolean) => {
+    setChoice(id);
+    setGrab(byClick);
+  };
+  const toConfirm = () => {
+    setBefore({ name: bot.name, app: bot.app });
+    move.reset();
+    setStep("confirm");
+  };
   const move = useMutation({
     mutationFn: () => api.setBotApp(bot.id, choice === CAMEL ? null : choice),
     onSuccess: (moved) => {
-      // The app it moved off, as it was: it stays on the last step even once it's disconnected there.
-      setFrom({ app: all.find((app) => app.id === bot.app?.id) ?? null, name: bot.name });
       storeBot(client, moved);
       void client.invalidateQueries({ queryKey: keys.apps });
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+      setIncomplete(null);
       setStep("done");
     },
-    // A move that Discord only partly took (a 502) still moved: what's shown follows the server.
-    onError: () => void client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true }),
+    // A move that stands: what's shown follows the server (waited for, so the bot shown is the moved one).
+    onError: async (error) => {
+      const stands = movedAnyway(error);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true }),
+        stands ? client.invalidateQueries({ queryKey: keys.apps }) : null,
+        stands ? client.invalidateQueries({ queryKey: keys.bots, exact: true }) : null,
+      ]);
+      if (stands && !stands.retry) {
+        setIncomplete(switchError(error));
+        setStep("done");
+      }
+    },
   });
   const disconnect = useMutation({
     mutationFn: (app: DiscordApp) => api.disconnectApp(app.id),
     onSuccess: (_result, app) => {
       client.setQueryData<DiscordApp[]>(keys.apps, (list) => list?.filter((candidate) => candidate.id !== app.id));
       setConfirming(null);
-      setChoice(current);
+      pick(current, false);
+      later(focusPicked);
     },
   });
-  const usedBy = (app: DiscordApp) => (bots.data ?? []).find((candidate) => candidate.app?.id === app.id) ?? null;
-  const target = choice === CAMEL ? null : picked ?? null;
-  const others = (bots.data ?? []).filter((candidate) => candidate.id !== bot.id).map((candidate) => candidate.name);
+  /** Another app, connected right here with its token; then it's picked, and switching to it is the next step. */
+  const connect = async (token: string) => {
+    const app = await api.connectApp(token);
+    storeApp(client, app);
+    void client.invalidateQueries({ queryKey: keys.apps, exact: true });
+    toast.success(`${app.name} is connected`);
+    const free = (!app.botId || app.botId === bot.id) && app.status === "ready";
+    if (app.id === current || !free) {
+      // Already this bot's, or running another bot: it's in the list, with what it's doing.
+      pick(current, false);
+      later(() => focusOn(radio(app.id)));
+      return;
+    }
+    pick(app.id, false);
+    toConfirm();
+  };
+  const retryApps = async () => {
+    setRetryingApps(true);
+    const result = await apps.refetch();
+    setRetryingApps(false);
+    if (result.data) later(focusPicked);
+  };
 
   let body: ReactNode;
   let footer: ReactNode;
@@ -128,27 +216,44 @@ function Picker({ bot, onClose, onConnect }: { bot: Bot; onClose: () => void; on
           app,
         };
       }),
-      {
-        id: NEW,
-        picture: (
-          <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full border border-dashed border-input text-success">
-            <Plus className="size-5" />
-          </span>
-        ),
-        name: <>Connect another app</>,
-        sub: !full
-          ? "Its own name, picture and commands. You make it in Discord (about 5 minutes)."
-          : all.some((app) => !usedBy(app))
-            ? `You have ${MAX_APPS} apps, the most one account can have. Disconnect one you don't use first.`
-            : `You have ${MAX_APPS} apps, the most one account can have.`,
-        pickable: !full,
-        app: null,
-      },
+      ...(apps.data
+        ? [
+            {
+              id: NEW,
+              picture: (
+                <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full border border-dashed border-input text-success">
+                  <Plus className="size-5" />
+                </span>
+              ),
+              name: <>Connect another app</>,
+              sub: !full
+                ? "Its own name, picture and commands. You make it in Discord (about 5 minutes)."
+                : all.some((app) => !usedBy(app))
+                  ? `You have ${MAX_APPS} apps, the most one account can have. Disconnect one you don't use first.`
+                  : `You have ${MAX_APPS} apps, the most one account can have.`,
+              pickable: !full,
+              app: null,
+            },
+          ]
+        : []),
     ];
+    // One Tab stop for the rows: the picked one (or the first that can be picked); arrows move between them.
+    const pickable = rows.filter((row) => row.pickable).map((row) => row.id);
+    const stop = pickable.includes(choice) ? choice : pickable[0];
+    const arrows = (event: KeyboardEvent<HTMLButtonElement>, id: string) => {
+      const delta = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[event.key];
+      if (!delta || confirming) return;
+      event.preventDefault();
+      const to = pickable[(pickable.indexOf(id) + delta + pickable.length) % pickable.length];
+      pick(to, false);
+      radio(to)?.focus();
+    };
     body = (
       <>
-        <p className="text-sm">Which Discord app should {bot.name} use?</p>
-        <div role="radiogroup" aria-label="Discord app" className="grid gap-2">
+        <div ref={lead} tabIndex={-1} className="text-sm outline-none">
+          Which Discord app should {bot.name} use?
+        </div>
+        <div ref={group} role="radiogroup" aria-label="Discord app" className="grid gap-2">
           {rows.map((row) => {
             const on = choice === row.id;
             const unused = row.app && !usedBy(row.app) ? row.app : null;
@@ -157,9 +262,12 @@ function Picker({ bot, onClose, onConnect }: { bot: Bot; onClose: () => void; on
                 <button
                   type="button"
                   role="radio"
+                  data-row={row.id}
                   aria-checked={on}
+                  tabIndex={row.id === stop ? 0 : -1}
                   disabled={!row.pickable || !!confirming}
-                  onClick={() => setChoice(row.id)}
+                  onClick={() => pick(row.id, true)}
+                  onKeyDown={(event) => arrows(event, row.id)}
                   className={cn(
                     "flex items-center gap-3 rounded-[10px] border px-3 py-2.5 text-left outline-none focus-visible:outline-2 focus-visible:outline-ring",
                     on ? "border-brand bg-brand/12" : "border-input bg-muted enabled:hover:border-[#46474f]",
@@ -175,17 +283,34 @@ function Picker({ bot, onClose, onConnect }: { bot: Bot; onClose: () => void; on
                     <span className="text-[13px] text-muted-foreground">{row.sub}</span>
                   </span>
                 </button>
-                {on && row.app && row.id !== current && row.app.status === "needs_token" ? <NewToken app={row.app} /> : null}
-                {on && unused && confirming !== unused.id ? (
+                {on && row.app && row.id !== current && row.app.status === "needs_token" ? (
+                  <NewToken key={row.app.id} app={row.app} autoFocus={grab} onSaved={() => later(() => focusOn(radio(row.id)))} />
+                ) : null}
+                {on && row.id === NEW && !full ? (
+                  <div className="grid gap-2 sm:pl-[64px]">
+                    <p className="text-[13px] text-muted-foreground">
+                      Make one on{" "}
+                      <a href={PORTAL} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">
+                        Discord's Developer Portal
+                        <ExternalLink aria-hidden className="ml-0.5 inline size-3 align-[-1px]" />
+                        <span className="sr-only"> (opens in a new tab)</span>
+                      </a>{" "}
+                      (New Application), then paste its bot token here.
+                    </p>
+                    <TokenField submitLabel="Connect" autoFocus={grab} onToken={connect} />
+                  </div>
+                ) : null}
+                {/* Unused: it can be disconnected, under the row when it's picked, or always when it can't be used now. */}
+                {unused && confirming !== unused.id && (on || unused.status !== "ready") ? (
                   <div className="pl-[64px] max-sm:pl-0">
-                    <Button variant="grey" className={small} onClick={() => setConfirming(unused.id)}>
+                    <Button ref={confirmFocus.asker} variant="grey" className={small} disabled={!!confirming} onClick={() => setConfirming(unused.id)}>
                       Disconnect {unused.name}…
                     </Button>
                   </div>
                 ) : null}
                 {unused && confirming === unused.id ? (
                   <div role="group" aria-label={`Disconnect ${unused.name}?`} className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
-                    <p>
+                    <p id={question}>
                       <strong className="text-dc-strong">Disconnect {unused.name} from Camel?</strong> Its commands are cleared. You can connect it again with its
                       token.
                     </p>
@@ -194,7 +319,17 @@ function Picker({ bot, onClose, onConnect }: { bot: Bot; onClose: () => void; on
                       <Button variant="danger" className={small} disabled={disconnect.isPending} onClick={() => disconnect.mutate(unused)}>
                         Disconnect
                       </Button>
-                      <Button variant="text-link" className={small} onClick={() => setConfirming(null)}>
+                      <Button
+                        ref={confirmFocus.safe}
+                        variant="text-link"
+                        className={small}
+                        aria-describedby={question}
+                        onClick={() => {
+                          confirmFocus.return();
+                          disconnect.reset();
+                          setConfirming(null);
+                        }}
+                      >
                         Keep it
                       </Button>
                     </div>
@@ -204,6 +339,22 @@ function Picker({ bot, onClose, onConnect }: { bot: Bot; onClose: () => void; on
             );
           })}
         </div>
+        {apps.isPending && !retryingApps ? (
+          <p className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
+            <Loader2 aria-hidden className="size-3 animate-spin" />
+            Loading your apps…
+          </p>
+        ) : null}
+        {appsFailed ? (
+          <div className="flex flex-wrap items-center gap-2.5 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2 text-[13px]">
+            <p role="alert" className="min-w-[180px] flex-1 text-dc-red-text">
+              Your Discord apps didn't load{apps.error ? `: ${errorText(apps.error)}` : "."}
+            </p>
+            <Button variant="grey" className={cn(small, "aria-disabled:opacity-60")} aria-disabled={retryingApps || undefined} onClick={() => !retryingApps && void retryApps()}>
+              {retryingApps ? "Trying again…" : "Try again"}
+            </Button>
+          </div>
+        ) : null}
       </>
     );
     footer = (
@@ -215,30 +366,32 @@ function Picker({ bot, onClose, onConnect }: { bot: Bot; onClose: () => void; on
           variant="blurple"
           size="sm"
           className="px-3.5"
-          disabled={!!confirming || choice === current || (!!picked && picked.status !== "ready") || (choice === NEW && full)}
-          onClick={() => (choice === NEW ? onConnect() : setStep("confirm"))}
+          disabled={!!confirming || choice === current || choice === NEW || !pickable.includes(choice) || (!!picked && picked.status !== "ready")}
+          onClick={toConfirm}
         >
           Continue
         </Button>
       </>
     );
   } else if (step === "confirm") {
-    const plan = switchPlan(bot, target, command, others);
+    const was = before ?? { name: bot.name, app: bot.app };
+    const plan = switchPlan(was, target, command, others);
+    const stands = move.isError ? movedAnyway(move.error) : null;
     body = (
       <>
-        <p className="text-sm">
+        <div ref={lead} tabIndex={-1} className="text-sm outline-none">
           <strong className="text-dc-strong">
-            Switch {bot.name} to {target ? target.name : "Camel's app"}?
+            Switch {was.name} to {target ? target.name : "Camel's app"}?
           </strong>
-        </p>
+        </div>
         <ul className="grid list-disc gap-2 pl-5 text-sm">
           {plan.renamed ? (
             <li>
-              {bot.name} will be renamed <strong className="text-dc-strong">{plan.name}</strong>, after its Discord app's name. It follows the app's name from then on.
+              {was.name} will be renamed <strong className="text-dc-strong">{plan.name}</strong>, after its Discord app's name. It follows the app's name from then on.
             </li>
           ) : null}
           <li>
-            Replies come from {plan.to} instead of {bot.app ? bot.app.name : "camel"}.
+            Replies come from {plan.to} instead of {plan.from}.
           </li>
           {plan.command ? (
             <li>
@@ -247,7 +400,7 @@ function Picker({ bot, onClose, onConnect }: { bot: Bot; onClose: () => void; on
             </li>
           ) : null}
           {bot.bindings.length ? <KeepsChannels bot={bot} target={target} /> : null}
-          {bot.app ? <li>Its old Discord app stays connected, free for another bot.</li> : null}
+          {was.app ? <li>Its old Discord app stays connected, free for another bot.</li> : null}
         </ul>
         {move.isError ? (
           <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2 text-[13px] text-dc-red-text">
@@ -258,25 +411,50 @@ function Picker({ bot, onClose, onConnect }: { bot: Bot; onClose: () => void; on
     );
     footer = (
       <>
-        <Button variant="text-link" size="sm" disabled={move.isPending} onClick={() => setStep("app")}>
-          Back
-        </Button>
-        <Button variant="blurple" size="sm" className="px-3.5" disabled={move.isPending} onClick={() => move.mutate()}>
-          Switch to {target ? target.name : "Camel's app"}
+        {/* Once it has moved, there's no going back a step: leave it for now, or try the rest again. */}
+        {stands ? (
+          <Button key="later" variant="text-link" size="sm" disabled={move.isPending} onClick={onClose}>
+            Not now
+          </Button>
+        ) : (
+          <Button
+            key="back"
+            variant="text-link"
+            size="sm"
+            disabled={move.isPending}
+            onClick={() => {
+              move.reset();
+              setBefore(null);
+              setStep("app");
+            }}
+          >
+            Back
+          </Button>
+        )}
+        {/* Stays focusable while it works (so the focus isn't lost), and says so. */}
+        <Button key="go" variant="blurple" size="sm" className="px-3.5 aria-disabled:opacity-70" aria-disabled={move.isPending || undefined} onClick={() => !move.isPending && move.mutate()}>
+          {move.isPending ? "Switching…" : stands ? "Try again" : `Switch to ${target ? target.name : "Camel's app"}`}
         </Button>
       </>
     );
   } else {
     // Moved off one of the person's apps: it's free now.
-    const was = from?.app && from.app.id !== bot.app?.id ? from.app : undefined;
+    const freed = before?.app && before.app.id !== bot.app?.id ? before.app : undefined;
     body = (
       <>
-        <p role="status" className="rounded-md border border-success/40 bg-success/10 px-3 py-2 text-sm">
-          Done. It now uses {bot.app ? "its own Discord app" : "Camel's app"}
-          {from && from.name !== bot.name ? `, so it's called ${bot.name}` : ""}. It keeps its channels.
-        </p>
+        <div
+          ref={lead}
+          tabIndex={-1}
+          className={cn("grid gap-1 rounded-md border px-3 py-2 text-sm outline-none", incomplete ? "border-warning/40 bg-warning/10" : "border-success/40 bg-success/10")}
+        >
+          {incomplete ? <p>{incomplete}</p> : null}
+          <p>
+            {incomplete ? "" : "Done. "}It now uses {bot.app ? "its own Discord app" : "Camel's app"}
+            {before && before.name !== bot.name ? `, so it's called ${bot.name}` : ""}. It keeps its channels.
+          </p>
+        </div>
         <ServersToAdd bot={bot} />
-        {was ? <Freed app={was} /> : null}
+        {freed ? <Freed app={freed} /> : null}
       </>
     );
     footer = (
@@ -288,28 +466,41 @@ function Picker({ bot, onClose, onConnect }: { bot: Bot; onClose: () => void; on
 
   return (
     // Its top edge stays put while rows open below (it grows downward), and only its middle scrolls.
-    <DialogContent className="top-4 flex max-h-[calc(100dvh-2rem)] translate-y-0 flex-col gap-0 border-input bg-popover p-0 sm:top-[8vh] sm:max-h-[84vh] sm:max-w-lg">
+    <DialogContent
+      ref={content}
+      onOpenAutoFocus={(event) => {
+        // The app it uses now has the focus (once its apps are known).
+        event.preventDefault();
+        focusPicked();
+      }}
+      className="top-4 flex max-h-[calc(100dvh-2rem)] translate-y-0 flex-col gap-0 border-input bg-popover p-0 sm:top-[8vh] sm:max-h-[84vh] sm:max-w-lg"
+    >
       <DialogHeader className="border-b px-5 py-4 text-left">
-        <DialogTitle className="text-dc-strong">Switch {from?.name ?? bot.name}'s app</DialogTitle>
+        <DialogTitle className="text-dc-strong">Switch {before?.name ?? bot.name}'s app</DialogTitle>
         <DialogDescription className="sr-only">Pick the Discord app it runs on, see what changes, then switch.</DialogDescription>
       </DialogHeader>
       <div className="grid min-h-0 gap-3 overflow-y-auto px-5 py-4">{body}</div>
-      <DialogFooter className="flex-row justify-end gap-2 border-t px-5 py-3">{footer}</DialogFooter>
+      {/* A new footer for each step: a button that had the focus doesn't become the next step's (Enter twice). */}
+      <DialogFooter key={step} className="flex-row justify-end gap-2 border-t px-5 py-3">
+        {footer}
+      </DialogFooter>
     </DialogContent>
   );
 }
 
 /** A new token for an app that needs one, right in its row: once Discord takes it, it can be picked. */
-function NewToken({ app }: { app: DiscordApp }) {
+function NewToken({ app, autoFocus, onSaved }: { app: DiscordApp; autoFocus: boolean; onSaved: () => void }) {
   const save = useNewToken(app.id, app.name);
   return (
     <div className="sm:pl-[64px]">
       <TokenField
         appId={app.id}
         submitLabel="Save"
-        autoFocus
+        autoFocus={autoFocus}
         onToken={async (token) => {
-          await save(token);
+          const saved = await save(token);
+          toast.success(`New token saved. ${saved.name} can be used now.`);
+          onSaved();
         }}
       />
     </div>
@@ -392,26 +583,34 @@ function ServersToAdd({ bot }: { bot: Bot }) {
 }
 
 /** After moving off one of the person's apps: it's free now, and can be disconnected right here. */
-function Freed({ app }: { app: DiscordApp }) {
+function Freed({ app }: { app: Pick<DiscordApp, "id" | "name"> }) {
   const client = useQueryClient();
   const [sure, setSure] = useState(false);
+  const focus = useConfirmFocus();
+  const question = useId();
   const disconnect = useMutation({
     mutationFn: () => api.disconnectApp(app.id),
     onSuccess: () => client.setQueryData<DiscordApp[]>(keys.apps, (list) => list?.filter((candidate) => candidate.id !== app.id)),
   });
-  if (disconnect.isSuccess) return <p className="text-[13px] text-muted-foreground">{app.name} is disconnected.</p>;
+  if (disconnect.isSuccess)
+    return (
+      // Takes the focus from the button that did it.
+      <p ref={(element) => element?.focus()} tabIndex={-1} className="text-[13px] text-muted-foreground outline-none">
+        {app.name} is disconnected.
+      </p>
+    );
   if (!sure)
     return (
       <div className="flex flex-wrap items-center gap-2.5">
         <span className="text-[13px] text-muted-foreground">Its old Discord app, {app.name}, is free now.</span>
-        <Button variant="grey" className={small} onClick={() => setSure(true)}>
+        <Button ref={focus.asker} variant="grey" className={small} onClick={() => setSure(true)}>
           Disconnect {app.name}…
         </Button>
       </div>
     );
   return (
     <div role="group" aria-label={`Disconnect ${app.name}?`} className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
-      <p>
+      <p id={question}>
         <strong className="text-dc-strong">Disconnect {app.name} from Camel?</strong> Its commands are cleared. You can connect it again with its token.
       </p>
       {disconnect.isError ? <p role="alert" className="text-[13px] text-dc-red-text">{errorText(disconnect.error)}</p> : null}
@@ -419,7 +618,17 @@ function Freed({ app }: { app: DiscordApp }) {
         <Button variant="danger" className={small} disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
           Disconnect
         </Button>
-        <Button variant="text-link" className={small} onClick={() => setSure(false)}>
+        <Button
+          ref={focus.safe}
+          variant="text-link"
+          className={small}
+          aria-describedby={question}
+          onClick={() => {
+            focus.return();
+            disconnect.reset();
+            setSure(false);
+          }}
+        >
           Keep it
         </Button>
       </div>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { Bot, Version } from "@/api";
 import { useVersions } from "@/api/queries";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { commandText } from "@/lib/commands";
 import { cn } from "@/lib/utils";
 import { usePending, useRelease, useRollback } from "../../bot/use-publish";
+import { useConfirmFocus } from "./confirm-focus";
 import { small } from "./problems";
 
 const day = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -25,6 +26,8 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
   const rollback = useRollback(bot);
   const pending = usePending(bot) > 0;
   const [confirming, setConfirming] = useState<number | null>(null);
+  const focus = useConfirmFocus();
+  const question = useId();
   const inDiscord = bot.bindings.length > 0 && bot.releasedVersion !== null;
   if (versions.isPending) return <Skeleton className="h-40 rounded-xl" />;
   const list = versions.data ?? [];
@@ -46,7 +49,7 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
     if (confirming === version.version)
       return (
         <span role="group" aria-label={`Roll back to version ${version.version}?`} className="flex basis-full flex-wrap items-center justify-end gap-2">
-          <span className="text-[13px] text-muted-foreground">
+          <span id={question} className="text-[13px] text-muted-foreground">
             Discord switches to version {version.version}'s code now, as a new version. Saved data stays.{pending ? " Your unpublished changes are replaced." : ""}
           </span>
           <Button
@@ -54,19 +57,29 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
             className={small}
             disabled={rollback.isPending}
             onClick={() => {
+              focus.return();
               setConfirming(null);
               rollback.mutate(version.version);
             }}
           >
             Roll back
           </Button>
-          <Button variant="text-link" className={small} onClick={() => setConfirming(null)}>
+          <Button
+            ref={focus.safe}
+            variant="text-link"
+            className={small}
+            aria-describedby={question}
+            onClick={() => {
+              focus.return();
+              setConfirming(null);
+            }}
+          >
             Cancel
           </Button>
         </span>
       );
     return (
-      <Button variant="grey" className={small} onClick={() => setConfirming(version.version)}>
+      <Button ref={focus.asker} variant="grey" className={small} onClick={() => setConfirming(version.version)}>
         Roll back
       </Button>
     );

@@ -60,8 +60,26 @@ export function mockInstallApp(appId: string, guildId: string) {
 export function mockApps(state: MockState, latency: () => Promise<unknown>, find: (id: string) => MockBot): Pick<Api,
   "apps" | "app" | "checkAppToken" | "connectApp" | "replaceAppToken" | "updateApp" | "refreshApp" | "enableMessageContent" | "appGuilds" | "appInstallUrl" | "disconnectApp" | "setBotApp"> {
   const clone = <T>(value: T): T => structuredClone(value);
-  /** `?fail=switch`: the first switch of a bot's app fails as Discord refusing its commands would (a 502). */
-  let failingSwitch = new URLSearchParams(window.location.search).get("fail") === "switch" ? 1 : 0;
+  /**
+   * `?fail=switch`: a bot's first switch of app moves it, then its new app doesn't take its commands, as when Discord
+   * refuses them (a 502, and moving it there again retries); `?fail=switch-manifest`: the same, but its commands are
+   * what the app can't take (a 422: moving it again won't help). Both in the server's words (src/api/bots.ts).
+   */
+  const params = new URLSearchParams(window.location.search);
+  const failFlag = params.get("fail");
+  /**
+   * `?mockApps=off`: this server doesn't offer people's own apps (503 apps_unavailable); `=fail`: listing them fails,
+   * until sessionStorage has `camel-bots:mock:apps-back` (a test's way of fixing the server, to try again).
+   */
+  const appsMode = params.get("mockApps");
+  const appsBack = () => {
+    try {
+      return window.sessionStorage.getItem("camel-bots:mock:apps-back") === "1";
+    } catch {
+      return false;
+    }
+  };
+  let failingSwitch: "discord" | "manifest" | null = failFlag === "switch" ? "discord" : failFlag === "switch-manifest" ? "manifest" : null;
   const get = (appId: string): MockApp => {
     const entry = state.apps.find((candidate) => candidate.app.id === appId);
     if (!entry) throw new ApiError(404, "not_found", "No such Discord application");
@@ -89,6 +107,8 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
   return {
     async apps() {
       await latency();
+      if (appsMode === "off") throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord applications are not enabled on this server");
+      if (appsMode === "fail" && !appsBack()) throw new ApiError(500, "internal", "Listing the Discord applications failed");
       return clone(state.apps.map((entry) => entry.app));
     },
     async app(appId) {
@@ -196,10 +216,6 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
     },
     async setBotApp(botId, appId) {
       await latency();
-      if (failingSwitch > 0) {
-        failingSwitch--;
-        throw new ApiError(502, "discord", "Discord didn't take the bot's commands: Missing Access. Move it there again to retry.");
-      }
       const bot = find(botId);
       const previous = bot.bot.app ? state.apps.find((entry) => entry.app.id === bot.bot.app!.id) : undefined;
       if (appId) {
@@ -217,6 +233,10 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       }
       bot.bot.updatedAt = Date.now();
       save(state);
+      const failing = failingSwitch;
+      failingSwitch = null;
+      if (failing === "discord") throw new ApiError(502, "discord", "The bot moved, but its Discord app didn't take its commands. Discord said: Missing Access. Move it there again to retry.");
+      if (failing === "manifest") throw new ApiError(422, "manifest_invalid", "The bot moved, but its Discord app didn't take its commands: commands[0] (Roll): the name must be 1-32 lowercase letters, digits, - or _");
       return clone(bot.bot);
     },
   };

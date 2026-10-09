@@ -91,6 +91,8 @@ export function useUpdateBot(id: string) {
 }
 
 export const useApps = (enabled = true) => useQuery({ queryKey: keys.apps, queryFn: () => api.apps(), enabled, retry: (count, error) => !(error instanceof ApiError && error.code === "apps_unavailable") && count < 2 });
+/** This server doesn't offer bring-your-own Discord apps (GET /api/apps says so), as opposed to failing to list them. */
+export const appsUnavailable = (error: unknown) => error instanceof ApiError && error.code === "apps_unavailable";
 /** Whether this server offers bring-your-own Discord apps (off until it has a vault for their tokens). */
 export function useAppsAvailable(): boolean {
   const apps = useApps();

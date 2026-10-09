@@ -10,22 +10,35 @@ export interface UseLine {
   note: string;
 }
 
+/** How people reach a bot, and what would add a way (`note`, with its example). */
+export interface HowToUse {
+  lines: UseLine[];
+  /** Its own app with Message Content off: turning it on lets people start with its name too. */
+  nameNeedsContent: string | null;
+  /** It reads messages: replying to one of its messages reaches it. */
+  replies: boolean;
+}
+
 /**
- * "How people use it", as the server routes messages (src/discord: `addresses`): its commands (`commandText`), and its
- * name at the start of a message. On Camel's app that's its name ("mochi, roll"); on its own app, people @mention it,
- * or start with the app's name as Discord shows it, then a comma ("Pebble, poll"). `command`: its first command.
+ * "How people use it", as the server routes messages (src/discord: `addresses`). Its commands (`commandText`) always;
+ * messages only when it has a `message` handler (`reads`, from check's handlers). Then on Camel's app people start with
+ * its name ("mochi, roll"); on its own app they @mention it, or start with the app's name as Discord shows it and a
+ * comma ("Pebble, poll"), which needs the app's Message Content intent (`content`): without it Discord only sends a
+ * bot messages that mention it or reply to it. `command`: its first command.
  */
-export function howToUse(bot: NamedBot, command: string | null): UseLine[] {
+export function howToUse(bot: NamedBot, command: string | null, { reads, content }: { reads: boolean; content: boolean }): HowToUse {
   const lines: UseLine[] = [];
   if (command) lines.push({ text: commandText(bot, command), note: "its commands" });
+  if (!reads) return { lines, nameNeedsContent: null, replies: false };
   const ask = command ?? "hi";
-  if (bot.app) {
-    lines.push({ text: `@${bot.app.name} ${ask}`, note: "mention it, anywhere it's in" });
-    lines.push({ text: `${bot.app.name}, ${ask}`, note: "or say its name first" });
-  } else {
+  if (!bot.app) {
     lines.push({ text: `${bot.name}, ${ask}`, note: "say its name first, anywhere in those servers" });
+    return { lines, nameNeedsContent: null, replies: true };
   }
-  return lines;
+  lines.push({ text: `@${bot.app.name} ${ask}`, note: "mention it, anywhere it's in" });
+  const byName = `${bot.app.name}, ${ask}`;
+  if (content) lines.push({ text: byName, note: "or say its name first" });
+  return { lines, nameNeedsContent: content ? null : byName, replies: true };
 }
 
 const RESERVED = ["camel", "help", "settings"];
@@ -59,11 +72,14 @@ export interface SwitchPlan {
 export function switchPlan(bot: NamedBot, to: Pick<BotApp, "id" | "name"> | null, command: string | null, otherNames: readonly string[]): SwitchPlan {
   const name = to ? uniqueName(nameFromApp(to.name), otherNames) : bot.name;
   const after: NamedBot = { name, app: to ? { id: to.id, name: to.name, avatarUrl: null, status: "ready" } : null };
+  const before = command ? commandText(bot, command) : null;
+  const then = command ? commandText(after, command) : null;
   return {
     name,
     renamed: name !== bot.name,
     from: bot.app?.name ?? "camel",
     to: to?.name ?? "camel",
-    command: command ? { before: commandText(bot, command), after: commandText(after, command) } : null,
+    // Only when they change (from one of its apps to another, they don't).
+    command: before && then && before !== then ? { before, after: then } : null,
   };
 }

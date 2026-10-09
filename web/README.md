@@ -11,7 +11,9 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
   server yet and one whose app is turned off, `?mock=free-app` with a Discord app connected before and running no bot,
   `?mock=apps-full` with five (the most), `?mock=apps` with juniper on its own app and four apps no bot uses (five apps,
   the most one account can have); `?fast` shortens every delay, `?mockBots=slow` or `=fail` makes the list of your bots
-  slow or fail, and `?fail=switch` fails a bot's first switch of app (as Discord refusing its commands would).
+  slow or fail, and `?fail=switch` moves a bot on its first switch of app but says Discord refused its commands (a 502;
+  switching again retries), `?fail=switch-manifest` the same with its commands at fault (a 422); `?mockApps=off` is a
+  server without people's own Discord apps, and `?mockApps=fail` one whose list of them fails.
   "Use your own Discord app" offers a sample
   token in mock mode, and adding that app to a server goes through a pretend Discord page in a new tab.
 - **Against a local node:** `npm run dev:web-api` at the repo root runs the real node (Postgres from `DATABASE_URL`,
