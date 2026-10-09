@@ -67,7 +67,22 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const challenges = new Map<string, string>();
   const apps = new FakeApps();
   let failProfile = false;
+  // How the shared app's channel list fails next: kicked from the server, or a 403 for something else. (A rate limit
+  // would hold the route's bucket for the rest of the test: tests/discord-errors.test.ts has it.)
+  let channelsFail: "kicked" | "denied" | null = null;
+  // The user's guild list answers 429 this many times first.
+  let guildsLimited = 0;
   discord.handler = async req => {
+    if (channelsFail && req.path === `/guilds/${GUILD}/channels` && req.headers.authorization === "Bot bot-token") {
+      const fail = channelsFail;
+      channelsFail = null;
+      if (fail === "kicked") return { status: 403, body: { message: "Missing Access", code: 50001 } };
+      return { status: 403, body: { message: "Missing Permissions", code: 50013 } };
+    }
+    if (guildsLimited > 0 && req.path === "/users/@me/guilds") {
+      guildsLimited--;
+      return { status: 429, headers: { "retry-after": "0.05" }, body: { message: "You are being rate limited.", retry_after: 0.05, global: false } };
+    }
     if (failProfile && req.method === "PATCH" && req.path === "/users/@me") return { status: 429, headers: { "retry-after": "1800" }, body: { message: "You are being rate limited.", retry_after: 1800, global: false } };
     const app = await apps.handle(req);
     if (app) return app;
@@ -437,6 +452,21 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     { id: "200000000000000011", name: "commands", category: "Bots" },
   ]);
   assert.equal((await call(bo, "GET", `/api/guilds/${GUILD}/channels`)).status, 403);
+  // A short limit on the user's guild list is waited out.
+  guildsLimited = 1;
+  assert.equal((await call(ana, "GET", `/api/guilds/${GUILD}/channels`)).body.length, 2);
+  // Why Discord didn't list them, each its own way; when the app was kicked, the server shows Install again.
+  const failed = async (fail: NonNullable<typeof channelsFail>) => {
+    channelsFail = fail;
+    const answer = await call(ana, "GET", `/api/guilds/${GUILD}/channels`);
+    return [answer.status, answer.body.error.code];
+  };
+  assert.deepEqual(await failed("denied"), [502, "discord_error"]);
+  const installed = async () => (await call(ana, "GET", "/api/guilds")).body.find((guild: { id: string }) => guild.id === GUILD).botInstalled;
+  assert.equal(await installed(), true);
+  assert.deepEqual(await failed("kicked"), [409, "app_not_installed"]);
+  assert.equal(await installed(), false);
+  await pool().query("update discord_guilds set installed = true where guild = $1", [GUILD]);
   const bound = await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL });
   assert.equal(bound.status, 201, JSON.stringify(bound.body));
   assert.deepEqual(bound.body.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: CHANNEL, channelName: "general" }]);

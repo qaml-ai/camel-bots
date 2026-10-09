@@ -343,3 +343,31 @@ test("Versions (from the second), Channels and Settings", async ({ page }) => {
   await page.goto("/bots/bot_penny?fast");
   await expect(page.getByRole("tab")).toHaveText(["Activity", "Channels", "Settings"]);
 });
+
+test("Add to Discord: when a server's channels don't load, it says why and what to do", async ({ page }) => {
+  const pick = async (mode: string) => {
+    await page.goto(`/bots/bot_penny?mock=seeded&fast&mockChannels=${mode}`);
+    await page.getByRole("button", { name: "Add to Discord" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
+    await dialog.getByRole("combobox", { name: "Server" }).click();
+    await page.getByRole("option", { name: /Cozy Corner/ }).click();
+    return dialog;
+  };
+
+  // Rate limited: why, and Try again brings the channels.
+  let dialog = await pick("limited");
+  await expect(dialog.getByRole("alert")).toContainText("Discord asked us to slow down. Try again in 2 s.");
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await dialog.getByRole("combobox", { name: "Channel" }).click();
+  await expect(page.getByRole("option", { name: "general" })).toBeVisible();
+
+  // No text channels: says so, and that forums don't work yet.
+  dialog = await pick("empty");
+  await expect(dialog.getByRole("alert")).toContainText("Cozy Corner has no text channels camel bots can see");
+  await expect(dialog.getByRole("alert")).toContainText("forum and voice channels don't work with bots yet");
+
+  // Kicked from the server since the list loaded: the server shows Install again.
+  dialog = await pick("gone");
+  await expect(dialog.getByRole("button", { name: "Install in Cozy Corner" })).toBeVisible();
+  await expect(dialog.getByRole("combobox", { name: "Channel" })).toHaveCount(0);
+});

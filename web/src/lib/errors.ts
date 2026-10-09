@@ -10,12 +10,16 @@ const COPY: Record<string, (message: string) => string> = {
   draft_invalid: (message) => `Your bot's code has a problem, so it can't run yet. Ask the builder to fix it. (${message})`,
   manifest_invalid: (message) => `Your bot's commands have a problem. Ask the builder to fix it. (${message})`,
   not_a_manager: () => "You need the Manage Server permission in that server.",
-  app_not_installed: (message) => /bot's Discord app/.test(message) ? "Your bot's Discord app isn't in that server yet. Add it there first." : "camel bots isn't in that server yet. Install it there first.",
+  app_not_installed: (message) => /bot's Discord app/.test(message) ? "Your bot's Discord app isn't in that server yet. Add it there first."
+    : /anymore/.test(message) ? "camel bots isn't in that server anymore. Install it there again." : "camel bots isn't in that server yet. Install it there first.",
   apps_unavailable: () => "Using your own Discord app isn't switched on here yet.",
   app_unavailable: () => "That Discord app needs a new bot token first.",
   builder_unavailable: () => "The builder is taking a short break. Try again in a minute.",
   // Discord refused or didn't answer: the server's message says what happened (a move that stands: "The bot moved…").
   discord: (message) => message,
+  discord_error: (message) => message,
+  discord_unavailable: () => "Discord didn't answer. Try again in a moment.",
+  rate_limited: (message) => `${message.replace(/^Discord is rate limiting this; try again in/, "Discord asked us to slow down. Try again in")}.`,
 };
 
 export function errorText(error: unknown): string {

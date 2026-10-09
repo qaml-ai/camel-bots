@@ -3,7 +3,7 @@
 // logged instead.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { refusalError } from "../src/api/bots.ts";
+import { channelsError, refusalError } from "../src/api/bots.ts";
 import { ApiError } from "../src/api/http.ts";
 import { DiscordApiError, DiscordTimeoutError, ManifestError, MoveIncomplete, QueueFullError, RateLimitedError, discordFailure, discordMessage } from "../src/discord/index.ts";
 
@@ -64,4 +64,16 @@ test("after a move: Discord's answer quoted, a rate limit said once, and an unkn
   // Discord's answers, timeouts and the bot's own manifest are not ours to log.
   assert.deepEqual(logged(() => { refusalError(new MoveIncomplete("app", refused), "b1"); refusalError(new MoveIncomplete("app", silent), "b1"); refusalError(new MoveIncomplete("app", new ManifestError(["too many commands"])), "b1"); }), []);
   assert.equal((refusalError(new MoveIncomplete("app", new ManifestError(["too many commands"])), "b1") as ApiError).status, 422);
+});
+
+test("a guild's channels Discord didn't list: not in the server, a rate limit, Discord's other answers, no answer", () => {
+  const answer = (error: unknown, own = false) => { const failure = channelsError(error, own); return [failure.status, failure.code, failure.message]; };
+  const kicked = new DiscordApiError("GET", "/guilds/1/channels", 403, { code: 50001, message: "Missing Access" });
+  assert.deepEqual(answer(kicked), [409, "app_not_installed", "camel bots is not in that server anymore: install it again"]);
+  assert.deepEqual(answer(kicked, true), [409, "app_not_installed", "The bot's Discord app is not in that server: add it first"]);
+  assert.equal(answer(new DiscordApiError("GET", "/guilds/1/channels", 404, { code: 10004, message: "Unknown Guild" }))[1], "app_not_installed");
+  assert.deepEqual(answer(new DiscordApiError("GET", "/guilds/1/channels", 403, { code: 50013, message: "Missing Permissions" })), [502, "discord_error", "Discord said: Missing Permissions"]);
+  assert.deepEqual(answer(new RateLimitedError("/guilds/1/channels", 4_200)), [429, "rate_limited", "Discord is rate limiting this; try again in 5 s"]);
+  assert.deepEqual(answer(new DiscordTimeoutError("/guilds/1/channels", 10_000)).slice(0, 2), [503, "discord_unavailable"]);
+  assert.deepEqual(answer(new TypeError("fetch failed")), [503, "discord_unavailable", "Couldn't reach Discord; try again"]);
 });

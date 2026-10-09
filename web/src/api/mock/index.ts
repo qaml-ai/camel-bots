@@ -28,6 +28,11 @@ const botsBack = () => {
  */
 const failing = /^fail(\d*)$/.exec(new URLSearchParams(window.location.search).get("mockAnswer") ?? "");
 if (failing) failNextAnswers(Number(failing[1] || 1));
+/**
+ * `?mockChannels=gone|limited|empty` (this page load): a server's channels don't load the first time, because the app
+ * was kicked from it (it shows Install again) or Discord rate limited it, or the server has no text channels.
+ */
+let channelsMode = new URLSearchParams(window.location.search).get("mockChannels");
 const latency = () => new Promise((resolve) => setTimeout(resolve, fast() ? 30 : 180 + Math.random() * 220));
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -135,6 +140,16 @@ export const mockApi: Api = {
       throw new ApiError(409, "app_not_installed", "The bot's Discord app is not in that server: add it first");
     }
     await latency();
+    const mode = channelsMode;
+    channelsMode = null;
+    if (mode === "gone") {
+      state.installed = state.installed.filter((id) => id !== guildId);
+      const guild = GUILDS.find((candidate) => candidate.id === guildId);
+      if (guild) guild.botInstalled = false;
+      throw new ApiError(409, "app_not_installed", "camel bots is not in that server anymore: install it again");
+    }
+    if (mode === "limited") throw new ApiError(429, "rate_limited", "Discord is rate limiting this; try again in 2 s");
+    if (mode === "empty") return [];
     return clone(CHANNELS[guildId] ?? []);
   },
 

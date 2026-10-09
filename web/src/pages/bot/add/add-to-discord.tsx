@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Loader2 } from "lucide-react";
+import { ExternalLink, Loader2, RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type Channel, type Guild } from "@/api";
@@ -35,10 +35,16 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
   const appName = bot.app?.name ?? "camel bots";
   const adjust = (guild: Guild): Guild => (bot.app ? { ...guild, botInstalled: !!ownGuilds.data?.some((entry) => entry.id === guild.id) } : guild);
   const guilds = { data: shared.data?.map(adjust), isPending: shared.isPending || (!!bot.app && ownGuilds.isPending) };
-  const guild = picked && adjust(picked);
+  // As the list says now (it changes when the app joins or leaves), not as it was when picked.
+  const guild = picked && (guilds.data?.find((entry) => entry.id === picked.id) ?? adjust(picked));
   const channels = useChannels(guild?.botInstalled ? guild.id : null, bot.app ? bot.id : undefined);
   const pending = usePending(bot);
   const client = useQueryClient();
+  // The app left that server since the list was loaded: fetch the list again, which shows its Install button.
+  const gone = channels.error instanceof ApiError && channels.error.code === "app_not_installed";
+  useEffect(() => {
+    if (gone) void client.invalidateQueries({ queryKey: bot.app ? keys.appGuilds(bot.app.id) : keys.guilds });
+  }, [gone, client, bot.app]);
 
   // Back from installing the app: that server is picked already.
   const installedIn = returned && "guildId" in returned ? returned.guildId : null;
@@ -128,7 +134,17 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
               {guild?.botInstalled ? (
                 <div className="space-y-1.5">
                   <label htmlFor="pick-channel" className="text-sm font-medium">Channel</label>
-                  <ChannelPicker channels={channels.data ?? []} loading={channels.isPending} value={channel} taken={taken} onChange={setChannel} />
+                  {channels.isError ? (
+                    <ChannelsProblem text={gone ? `${appName} isn't in ${guild.name} anymore. Add it again to pick a channel.` : errorText(channels.error)} retrying={channels.isFetching} onRetry={() => void channels.refetch()} />
+                  ) : channels.data && !channels.data.length ? (
+                    <ChannelsProblem
+                      text={`${guild.name} has no text channels ${appName} can see. Create one (forum and voice channels don't work with bots yet), or let ${appName} view one, then try again.`}
+                      retrying={channels.isFetching}
+                      onRetry={() => void channels.refetch()}
+                    />
+                  ) : (
+                    <ChannelPicker channels={channels.data ?? []} loading={channels.isPending} value={channel} taken={taken} onChange={setChannel} />
+                  )}
                   <p className="text-xs text-muted-foreground">{bot.name} reads messages there and answers its commands.</p>
                 </div>
               ) : null}
@@ -146,5 +162,18 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Why there's no channel to pick, and Try again. */
+function ChannelsProblem({ text, retrying, onRetry }: { text: string; retrying: boolean; onRetry: () => void }) {
+  return (
+    <div role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">
+      <p>{text}</p>
+      <Button variant="outline" size="sm" className="mt-2 gap-1.5" onClick={onRetry} disabled={retrying}>
+        {retrying ? <Loader2 className="animate-spin" /> : <RotateCw />}
+        Try again
+      </Button>
+    </div>
   );
 }

@@ -20,6 +20,11 @@ it("turns every server code into words people can act on", () => {
   // Discord's refusals are 502s whose message says what happened, not "on our side".
   expect(errorText(new ApiError(502, "discord", "The bot moved, but its Discord app didn't take its commands. Discord said: Nope."))).toMatch(/^The bot moved/);
   expect(errorText(new TypeError("Failed to fetch"))).toMatch(/couldn't reach/);
+  // Why a server's channels didn't load.
+  expect(errorText(new ApiError(409, "app_not_installed", "camel bots is not in that server anymore: install it again"))).toMatch(/isn't in that server anymore/);
+  expect(errorText(new ApiError(429, "rate_limited", "Discord is rate limiting this; try again in 5 s"))).toBe("Discord asked us to slow down. Try again in 5 s.");
+  expect(errorText(new ApiError(502, "discord_error", "Discord said: Missing Permissions"))).toBe("Discord said: Missing Permissions");
+  expect(errorText(new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again"))).toMatch(/Discord didn't answer/);
   expect(signinErrorText("access_denied")).toMatch(/cancelled/);
   expect(signinErrorText("state_mismatch")).toMatch(/didn't finish/);
 });

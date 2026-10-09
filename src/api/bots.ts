@@ -586,7 +586,17 @@ export class Bots {
     }
     let channels: Array<{ id: string; name: string; type: number; position?: number; parent_id?: string | null }>;
     try { channels = await rest.get(`/guilds/${guild}/channels`); }
-    catch { throw new ApiError(409, "app_not_installed", app ? "The bot's Discord app is not in that server: add it first" : "The camel app is not in that server: install it first"); }
+    catch (error) {
+      const failure = channelsError(error, !!app);
+      console.error(JSON.stringify({
+        type: "channels_failed", guild, app: app ?? null, code: failure.code,
+        discordStatus: error instanceof DiscordApiError ? error.status : null, discordCode: error instanceof DiscordApiError ? error.code ?? null : null,
+        error: error instanceof DiscordApiError ? null : error instanceof Error ? error.name : String(error),
+      }));
+      // The shared app left (the gateway missed it, or the row is older than it): say so where the UI looks.
+      if (failure.code === "app_not_installed" && !app) await this.deps.admin.directory.guildRemoved(guild);
+      throw failure;
+    }
     const categories = new Map(channels.filter(channel => channel.type === 4).map(channel => [channel.id, channel]));
     // Text and announcement channels, under their categories in Discord's order (uncategorized ones first).
     const order = (channel: { position?: number; parent_id?: string | null }) => [channel.parent_id ? (categories.get(channel.parent_id)?.position ?? 0) + 1 : 0, channel.position ?? 0];
@@ -641,6 +651,20 @@ export class Bots {
 }
 
 /** A Discord-side refusal as the API's error: an app's own error, an unusable app, a name or manifest that won't do. */
+/**
+ * Why Discord didn't list a guild's channels: the app isn't in it (403 Missing Access or 404 Unknown Guild: 409
+ * app_not_installed), a rate limit (429), no answer (503), or anything else Discord said (502). `own`: the bot's own app.
+ */
+export function channelsError(error: unknown, own: boolean): ApiError {
+  if (error instanceof DiscordApiError && (error.status === 404 || (error.status === 403 && (error.code === 50001 || error.code === undefined)))) {
+    return new ApiError(409, "app_not_installed", own ? "The bot's Discord app is not in that server: add it first" : "camel bots is not in that server anymore: install it again");
+  }
+  if (error instanceof RateLimitedError) return new ApiError(429, "rate_limited", discordMessage(error));
+  if (error instanceof DiscordApiError) return new ApiError(502, "discord_error", `Discord said: ${discordMessage(error).replace(/\.$/, "")}`);
+  if (error instanceof DiscordTimeoutError) return new ApiError(503, "discord_unavailable", discordMessage(error));
+  return new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again");
+}
+
 export function conflictError(error: unknown) {
   if (error instanceof AppError) return new ApiError(error.status, error.code, error.message);
   if (error instanceof AppUnavailable) return new ApiError(409, "app_unavailable", "That Discord application needs a new bot token first");

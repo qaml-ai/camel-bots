@@ -149,10 +149,24 @@ export class Auth {
     return tokens.access;
   }
 
-  /** GET a Discord API path as the user. */
-  async discord<T>(accessToken: string, path: string): Promise<T> {
-    const response = await fetch(`${this.apiBase}${path}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) });
+  /**
+   * GET a Discord API path as the user. A user's routes have tight limits (/users/@me/guilds: about one call a second),
+   * so a short wait is waited out once, and a longer one comes back as 429.
+   */
+  async discord<T>(accessToken: string, path: string, retries = 1): Promise<T> {
+    let response: Response;
+    try { response = await fetch(`${this.apiBase}${path}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) }); }
+    catch { throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again"); }
     if (response.status === 401) throw new ApiError(401, "unauthenticated", "Discord no longer accepts this sign-in: sign in again");
+    if (response.status === 429) {
+      const body = await response.json().catch(() => null) as { retry_after?: number } | null;
+      const wait = Math.max(0, Number(body?.retry_after ?? response.headers.get("retry-after") ?? 1) * 1000);
+      if (retries > 0 && wait <= 3000) {
+        await new Promise(resolve => setTimeout(resolve, wait));
+        return this.discord<T>(accessToken, path, retries - 1);
+      }
+      throw new ApiError(429, "rate_limited", `Discord is rate limiting this; try again in ${Math.max(1, Math.ceil(wait / 1000))} s`);
+    }
     if (!response.ok) throw new ApiError(502, "discord_error", `Discord answered ${response.status}`);
     return await response.json() as T;
   }
