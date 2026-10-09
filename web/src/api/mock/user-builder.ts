@@ -344,17 +344,17 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       state.tokenRequests!.push({ id: request, purpose: "connect", bot: { id: target.bot.id, name: target.bot.name }, app: null, state: "pending", expiresAt: Date.now() + 86_400_000 });
       save(state);
       const part = { name: "bot__request_bot_token", args: { bot: target.bot.name } };
-      const since = Date.now();
       // The token card answers it from the server once the token is in (`answerTokenRequest`).
       tokenWaits.set(request, () => waiting && respond(waiting.input, { action: "accept" }));
-      const settled = await ask(part, { kind: "url", message: `Connect a Discord app for ${target.bot.name}`, detail: { url: `${window.location.origin}/connect/${request}`, origin: window.location.origin } });
+      const settled = await ask(part, { kind: "url", message: `Connect your Discord app for @${target.bot.name}: add its bot token`, detail: { url: `${window.location.origin}/connect/${request}`, origin: window.location.origin } });
       tokenWaits.delete(request);
       if (settled.closed !== undefined) {
         record.parts.push({ ...part, result: settled.closed, error: true });
         return null;
       }
+      // A url input that's declined doesn't fail the call: it runs again, and says no token came (src/api/builder.ts).
       if (settled.answer.action !== "accept") {
-        record.parts.push({ ...part, result: declinedCall(note(since)), error: true });
+        record.parts.push({ ...part, result: about(target, { done: false, reason: "The person chose not to add a token now" }) });
         return `OK, @${target.bot.name} stays on Camel's app.`;
       }
       // The call runs again, and reads what came of the request.

@@ -226,7 +226,7 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     expect(answerTokenRequest(id)).toBe(false);
   });
 
-  it("closes a token request with camelRun's words when a new message comes, or when it's declined", async () => {
+  it("closes a token request with camelRun's words when a new message comes; declined, it runs again and says no token came", async () => {
     const { chat, allTools, settle } = setup();
     await chat.send("@penny use my own app");
     await settle();
@@ -237,7 +237,8 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     await settle();
     await act(chat.decline(chat.getSnapshot().inputs[0]));
     await settle();
-    expect(allTools().filter((part) => part.name === "bot__request_bot_token").at(-1)).toMatchObject({ state: "error", result: { text: declinedCall(note) } });
+    // As request_bot_token answers (src/api/builder.ts): a url input that's declined doesn't fail the call.
+    expect(allTools().filter((part) => part.name === "bot__request_bot_token").at(-1)).toMatchObject({ state: "done", result: { data: { bot: { name: "penny" }, done: false } } });
     expect(chat.getSnapshot().status).toBe("ready");
   });
 
