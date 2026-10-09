@@ -54,7 +54,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
     instructions: z.string().min(1).max(AGENT_LIMITS.instructions),
     model: z.string().min(1).max(200).optional(),
     thinking: z.enum(["off", "minimal", "low", "medium", "high"]).optional(),
-    builtins: z.array(z.enum(["web", "code", "files"])).refine(list => new Set(list).size === list.length, "built-ins must be unique").optional(),
+    builtins: z.array(z.enum(["web", "code", "files", "images"])).refine(list => new Set(list).size === list.length, "built-ins must be unique").optional(),
     tools: z.array(z.string()).max(AGENT_LIMITS.tools).optional(),
     limits: z.strictObject({
       maxSeconds: z.number().int().min(30).max(AGENT_LIMITS.maxSeconds).optional(),

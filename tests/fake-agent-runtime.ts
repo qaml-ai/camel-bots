@@ -22,7 +22,7 @@ export interface FakeTurn {
 
 export interface FakeAgent { id: string; key: string; body: Record<string, any>; deleted: boolean }
 
-type Script = (turn: FakeTurn) => Promise<{ reply?: string; costUsd?: number; stopped?: string; code?: string; error?: string } | void>;
+type Script = (turn: FakeTurn) => Promise<{ reply?: string; costUsd?: number; imageCostUsd?: number; stopped?: string; code?: string; error?: string } | void>;
 
 export async function fakeAgentRuntime() {
   const calls: Array<{ method: string; path: string; body: any; headers: IncomingMessage["headers"] }> = [];
@@ -42,6 +42,8 @@ export async function fakeAgentRuntime() {
     transcription: null as null | { status: number; body: unknown },
     /** POST /v1/images answers this status and body (a 4-byte "PNG" of the asked size by default). */
     image: null as null | { status: number; body: unknown },
+    /** Files the agents have, by path: served at a signed link (`/signed<path>`) and at /v1/agents/:id/files<path>. */
+    files: new Map<string, Buffer>(),
     /** Where the bots' MCP endpoint is, and the public URL its tokens are for. */
     toolsUrl: "", publicUrl: "",
   };
@@ -75,6 +77,13 @@ export async function fakeAgentRuntime() {
       return res.end(await answer.text());
     }
     if (path === "/v1/me") return send(200, { tenant: "test", via: "key" });
+    const fileAt = path.startsWith("/signed/") ? path.slice("/signed".length) : /^\/v1\/agents\/[^/]+\/files(\/.*)$/.exec(path)?.[1];
+    if (req.method === "GET" && fileAt !== undefined) {
+      const file = state.files.get(decodeURIComponent(fileAt));
+      if (!file) return send(404, { error: "No such file" });
+      res.writeHead(200, { "content-type": "image/png" });
+      return res.end(file);
+    }
     if (req.method === "POST" && path === "/v1/transcriptions") {
       if (state.transcription) return send(state.transcription.status, state.transcription.body);
       return send(200, { text: `What ${new URL(body.url).pathname.split("/").at(-1)} said.`, language: "en", durationSeconds: 8, model: "openai/gpt-transcribe", costUsd: 0.0006 });
@@ -185,7 +194,7 @@ export async function fakeAgentRuntime() {
     catch (error) { result = { error: (error as Error).message, code: "failed" }; }
     const outcome = turn.aborted
       ? { result: { error: "aborted", code: "aborted", usage: { costUsd: 0 } } }
-      : { result: { reply: result?.reply, ...(result?.stopped ? { stopped: result.stopped, code: result.stopped } : {}), ...(result?.code ? { code: result.code } : {}), ...(result?.error ? { error: result.error } : {}), usage: { costUsd: result?.costUsd ?? 0 } } };
+      : { result: { reply: result?.reply, ...(result?.stopped ? { stopped: result.stopped, code: result.stopped } : {}), ...(result?.code ? { code: result.code } : {}), ...(result?.error ? { error: result.error } : {}), usage: { costUsd: result?.costUsd ?? 0, ...(result?.imageCostUsd ? { imageCostUsd: result.imageCostUsd } : {}) } } };
     requests.set(requestId, { state: "completed", outcome, ...(result?.stopped ? { stopped: result.stopped } : {}) });
     publish(agent.id, { type: "response", id: requestId, outcome });
   }

@@ -22,7 +22,7 @@ export const manifest = {
       instructions: "You are Acme's support agent. Look orders up with lookup_order before answering about one.",
       model: "anthropic/claude-sonnet-5",      // optional: camelRun's default otherwise
       thinking: "low",                          // optional: off | minimal | low | medium | high
-      builtins: ["web"],                        // optional: web (search + fetch), code (js_exec), files (file tools)
+      builtins: ["web"],                        // optional: web (search + fetch), code (js_exec), files (file tools), images
       tools: ["lookup_order"],                  // optional: which of the bot's tools; all of them by default
       limits: { maxSeconds: 300, maxUsd: 0.25 }, // optional: per turn
     },
@@ -150,6 +150,7 @@ export const tools = {
 | `web` | `web_search`, `web_fetch` | camelRun fetches the pages: the bot's outbound policy (`ctx.fetch`) does not apply to them |
 | `code` | `js_exec` (code mode) | the model's code can call the agent's other tools |
 | `files` | file tools over the agent's own `/workspace` | per agent, deleted with it; nothing shared between channels |
+| `images` | `generate_image` | an image the model presents (`present_file`) is attached to the turn's streamed answer when it ends (10 at most, 10 MiB each; PNG, JPEG, WebP, GIF), or is the answer alone; its cost (`usage.imageCostUsd`) counts with the turn's. A turn that does not stream shows no images |
 
 None by default: an agent with no built-ins and no tools is a plain conversation (codeMode off), the cheapest kind.
 A per-bot shared volume (and `ctx.files` for the bot's own code) is **later**: per-agent files keep one channel's files

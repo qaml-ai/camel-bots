@@ -5,7 +5,7 @@
  * no mentions allowed.
  */
 import type { Snowflake } from "../types.ts";
-import { MessageFlags, type BotDirectory, type DiscordRest } from "../discord/index.ts";
+import { FILE_LIMITS, MessageFlags, checkFiles, type BotDirectory, type DiscordRest } from "../discord/index.ts";
 import type { StreamTarget } from "./agents.ts";
 
 export const STREAM_LIMITS = Object.freeze({
@@ -47,10 +47,19 @@ export function splitMessage(text: string, size: number = STREAM_LIMITS.chunk): 
   return pieces;
 }
 
+/** An image the turn presented (present_file, `file_presented`): attached to its answer when it finishes. */
+export interface PresentedImage { name: string; path: string; contentType: string; size: number; url?: string }
+
+/** The images Discord shows inline, which a turn's answer takes. */
+const IMAGE_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
+
 /** What a stream has written, as the turn's row keeps it (so another node can go on with it). */
 export interface StreamState {
   target: StreamTarget;
   messages: Array<{ id: Snowflake; via: "hook" | "channel" }>;
+  /** Images presented so far, and whether they are attached (once, when the turn finishes). */
+  images?: PresentedImage[];
+  attached?: boolean;
 }
 
 export interface TurnStreamOptions {
@@ -62,6 +71,8 @@ export interface TurnStreamOptions {
   interaction?: { applicationId: Snowflake; token: string; until: number };
   /** Keep the state (a new message was written). */
   save: (state: StreamState) => Promise<void>;
+  /** A presented image's bytes (its signed link), at most `maxBytes`. */
+  download?: (image: PresentedImage, maxBytes: number) => Promise<Uint8Array>;
   now?: () => number;
 }
 
@@ -126,6 +137,70 @@ export class TurnStream {
     this.stopped = true;
     this.stopTyping();
     await this.flushing;
+    await this.attach().catch(error => console.error(JSON.stringify({ type: "agent_stream_images_failed", bot: this.options.bot, error: (error as Error).message })));
+  }
+
+  /**
+   * A file the turn presented: an image (PNG, JPEG, WebP or GIF) is kept to attach to the answer, up to Discord's
+   * count; other files are not shown.
+   */
+  async present(file: { path?: unknown; contentType?: unknown; size?: unknown } | undefined, url?: unknown) {
+    const contentType = typeof file?.contentType === "string" ? file.contentType.split(";")[0]!.trim() : "";
+    const images = this.state.images ??= [];
+    if (typeof file?.path !== "string" || !IMAGE_TYPES[contentType] || images.length >= FILE_LIMITS.files || images.some(image => image.path === file.path)) return;
+    // A name Discord takes (files.ts): the path's last part, its extension the type's.
+    const base = (file.path.split("/").pop() ?? "").replace(/\.[^.]*$/, "").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "image";
+    let name = `${base}.${IMAGE_TYPES[contentType]}`;
+    for (let n = 2; images.some(image => image.name === name); n++) name = `${base}-${n}.${IMAGE_TYPES[contentType]}`;
+    images.push({ name, path: file.path, contentType, size: typeof file.size === "number" ? file.size : 0, ...(typeof url === "string" ? { url } : {}) });
+    await this.options.save(this.state).catch(() => {});
+  }
+
+  /** The presented images, on the answer's first message (or a message of their own where that can't be edited). */
+  private async attach() {
+    const images = this.state.images ?? [];
+    if (!images.length || this.state.attached || !this.options.download) return;
+    const { rest, bot } = this.options;
+    const target = this.state.target;
+    const files = [];
+    let total = 0;
+    let skipped = 0;
+    for (const image of images) {
+      if (image.size > FILE_LIMITS.bytes || total + image.size > FILE_LIMITS.totalBytes) { skipped++; continue; }
+      try {
+        const data = await this.options.download(image, FILE_LIMITS.bytes);
+        if (total + data.byteLength > FILE_LIMITS.totalBytes) { skipped++; continue; }
+        total += data.byteLength;
+        files.push({ name: image.name, data, contentType: image.contentType });
+      } catch (error) {
+        skipped++;
+        console.error(JSON.stringify({ type: "agent_image_download_failed", bot, error: (error as Error).message }));
+      }
+    }
+    this.state.attached = true;
+    if (files.length) {
+      const checked = checkFiles(files);
+      const body = { attachments: checked.map((file, id) => ({ id, filename: file.name })) };
+      const first = this.state.messages[0];
+      const hook = this.hook;
+      if ((first ? first.via === "hook" : target.kind === "interaction") && hook) {
+        const sent = await rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body, files: checked });
+        if (!first) {
+          this.state.messages.push({ id: sent.id, via: "hook" });
+          await this.options.directory.recordSent(bot, target.channel, sent.id).catch(() => {});
+        }
+      } else if (first?.via === "channel") await rest.patch(`/channels/${target.channel}/messages/${first.id}`, { body, files: checked });
+      // The interaction's token has run out (or nothing was written): a message of their own, unless it was private.
+      else if (!(target.kind === "interaction" && target.ephemeral)) {
+        const sent = await rest.post<{ id: Snowflake }>(`/channels/${target.channel}/messages`, {
+          body: { ...body, allowed_mentions: NONE, ...(target.kind === "reply" && target.replyTo ? { message_reference: { message_id: target.replyTo, fail_if_not_exists: false } } : {}) }, files: checked,
+        });
+        this.state.messages.push({ id: sent.id, via: "channel" });
+        await this.options.directory.recordSent(bot, target.channel, sent.id).catch(() => {});
+      } else skipped += files.length;
+    }
+    console.log(JSON.stringify({ type: "agent_stream_images", bot, attached: files.length, skipped }));
+    await this.options.save(this.state);
   }
 
   /** Stop without writing more (the node is leaving: another one goes on from the turn's row). */
@@ -134,6 +209,9 @@ export class TurnStream {
     clearTimeout(this.timer);
     this.stopTyping();
   }
+
+  /** Whether the turn presented an image: its answer may then be the image alone. */
+  get hasImages(): boolean { return !!this.state.images?.length; }
 
   /** The messages written, by id. */
   get messages(): Snowflake[] { return this.state.messages.map(message => message.id); }

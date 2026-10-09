@@ -44,7 +44,7 @@ interface TurnRow {
 /** How an ended request reads to the bot: its phase, text, and the stop or error. */
 export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: number): TurnEnd & { costUsd: number } {
   const result = record.outcome?.result;
-  const costUsd = Number(result?.usage?.costUsd ?? 0) + Number(result?.usage?.subagentCostUsd ?? 0);
+  const costUsd = Number(result?.usage?.costUsd ?? 0) + Number(result?.usage?.subagentCostUsd ?? 0) + Number(result?.usage?.imageCostUsd ?? 0);
   const text = result?.reply ?? "";
   const failed = (code: "budget" | "service" | "failed" | "stopped", message: string) => ({ phase: "error" as const, text, error: { code, message }, costUsd });
   if (record.outcome?.error) return failed("failed", "The agent could not run this turn");
@@ -63,14 +63,14 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
 }
 
 /** What a stream shows under the answer, or instead of one, for how the turn ended. */
-function streamNote(end: TurnEnd): { text: string; note: string } {
+function streamNote(end: TurnEnd, images = false): { text: string; note: string } {
   if (end.phase === "error") {
     const message = end.error?.code === "failed" ? "Something went wrong answering this; try again." : end.error?.code === "stopped" ? "Stopped." : end.error!.message;
     return end.text ? { text: end.text, note: message } : { text: message, note: "" };
   }
   if (end.stopped === "time") return { text: end.text, note: "stopped: this answer reached its time limit" };
   if (end.stopped === "budget") return { text: end.text, note: "stopped: this answer reached its budget" };
-  return { text: end.text || "(no answer)", note: "" };
+  return { text: end.text || (images ? "" : "(no answer)"), note: "" };
 }
 
 /** A tool call as a stream's status line. */
@@ -80,6 +80,7 @@ export function toolStatus(name: string, args: unknown): string {
     try { return `🌐 reading ${new URL(String((args as { url?: unknown })?.url)).host}`; } catch { return "🌐 reading a page"; }
   }
   if (name === "js_exec") return "⚙️ running code";
+  if (name === "generate_image") return "🎨 drawing an image";
   if (["read", "write", "edit", "ls", "glob", "grep", "present_file"].includes(name)) return "📄 working with files";
   return `🛠 ${name.replace(/^bot__/, "")}`;
 }
@@ -210,6 +211,7 @@ export class Turns {
       bot: row.bot, rest, directory: this.options.directory, state: row.stream,
       ...(row.interaction_token && row.interaction_app ? { interaction: { applicationId: row.interaction_app, token: row.interaction_token, until } } : {}),
       save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1", [row.id, JSON.stringify(state)]); },
+      download: (image, maxBytes) => this.options.agents.camelRun.download(row.agent_id, image, maxBytes),
     });
   }
 
@@ -234,6 +236,7 @@ export class Turns {
         let responded = false;
         for (const { data } of polled.events) {
           if (data.type === "snapshot" && data.requestId === row.id) folded.snapshot(data.turn);
+          else if (data.type === "event" && data.event?.type === "file_presented" && (data.requestId === row.id || !data.requestId)) await stream.present(data.event.file, data.event.url);
           else if (data.type === "event" && data.requestId === row.id) folded.take(data.event);
           else if (data.type === "response" && data.id === row.id) responded = true;
         }
@@ -258,7 +261,7 @@ export class Turns {
     const { db, node, dailyUsd } = this.options;
     const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd);
     if (stream) {
-      const shown = streamNote(end);
+      const shown = streamNote(end, stream.hasImages);
       await stream.finish(shown.text, shown.note);
     }
     const ended = await transaction(db, async sql => {

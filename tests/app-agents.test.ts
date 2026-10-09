@@ -252,6 +252,59 @@ test("a voice message: camelRun transcribes it, its transcript leads the turn's 
   assert.equal((await env.turnRows()).length, 1);
 });
 
+test("an agent with images: generate_image in its definition, presented images attached to its streamed answer, their cost on the day", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, rest, a } = env;
+  const source = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace(`builtins: ["web"],`, `builtins: ["web", "images"],`);
+  const next = await bundleBot({ "bot.ts": source }, "bot.ts", { pool: env.v8 });
+  await a.release(BOT, (await a.versions.create(BOT, next.script, next.manifest)).version);
+  const definition = [...camelRun.definitions.entries()].find(([key]) => key.startsWith("cb-"))![1];
+  assert.deepEqual(definition.body.builtins, ["web_search", "web_fetch", "generate_image"]);
+  assert.match(definition.body.systemPrompt, /present it with present_file: it is attached to your reply in Discord/);
+
+  // A reply: text streams, the image the turn presents (by its signed link) is attached to its first message once it
+  // ends; a file that is no image is not.
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+  camelRun.state.files.set("/workspace/tool-outputs/generate_image/c1/camel at dawn.png", png);
+  camelRun.state.script = async turn => {
+    turn.emit({ type: "tool_execution_start", toolCallId: "g1", toolName: "generate_image", args: { prompt: "a camel" } });
+    turn.emit({ type: "tool_execution_end", toolCallId: "g1", toolName: "generate_image", result: {}, isError: false });
+    turn.emit({ type: "file_presented", file: { type: "file", path: "/workspace/tool-outputs/generate_image/c1/camel at dawn.png", volume: "v1", version: 1, size: png.length, contentType: "image/png" }, url: `${camelRun.url}/signed/workspace/tool-outputs/generate_image/c1/camel%20at%20dawn.png`, expiresAt: Date.now() + 3600_000 });
+    turn.emit({ type: "file_presented", file: { type: "file", path: "/workspace/notes.pdf", volume: "v1", version: 1, size: 10, contentType: "application/pdf" } });
+    await turn.say("Here is your camel.");
+    return { reply: "Here is your camel.", costUsd: 0.002, imageCostUsd: 0.0133 };
+  };
+  const event = env.message("Draw me a camel");
+  const dispatched = await a.dispatcher.dispatch(event);
+  assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
+  const [row] = await env.delivered(1);
+  assert.equal(Number(row.cost_usd), 0.0153);
+  const [reply] = rest.find("POST", `/channels/${CHANNEL}/messages`);
+  const texts = rest.find("PATCH", `/channels/${CHANNEL}/messages/${row.stream.messages[0].id}`).filter(edit => !edit.files);
+  assert.equal((texts.at(-1) ?? reply!).body.content, "Here is your camel.");
+  const attached = rest.find("PATCH", `/channels/${CHANNEL}/messages/${row.stream.messages[0].id}`).filter(edit => edit.files);
+  assert.equal(attached.length, 1);
+  assert.deepEqual(attached[0]!.body, { attachments: [{ id: 0, filename: "camel-at-dawn.png" }] });
+  assert.deepEqual(attached[0]!.files!.map(file => [file.name, file.type, [...file.data]]), [["camel-at-dawn.png", "image/png", [...png]]]);
+  assert.equal(row.stream.attached, true);
+  assert.ok(Math.abs(Number((await a.db.query("select usd from bot_ai_spend where bot = $1", [BOT])).rows[0].usd) - 0.0153) < 1e-9);
+
+  // A command answered with an image alone (no link: read from the agent's files): it replaces "thinking…", with no
+  // "(no answer)".
+  camelRun.state.files.set("/workspace/out/a.webp", png);
+  camelRun.state.script = async turn => {
+    turn.emit({ type: "file_presented", file: { type: "file", path: "/workspace/out/a.webp", volume: "v1", version: 1, size: png.length, contentType: "image/webp" } });
+    return { reply: "", costUsd: 0.001, imageCostUsd: 0.0133 };
+  };
+  const ask = env.ask("draw");
+  await env.interact(ask);
+  await env.delivered(2);
+  const original = rest.find("PATCH", `/webhooks/${APP}/${ask.token}/messages/@original`);
+  assert.equal(original.length, 1, JSON.stringify(original.map(edit => edit.body)));
+  assert.deepEqual([original[0]!.body, original[0]!.files!.map(file => file.name)], [{ attachments: [{ id: 0, filename: "a.webp" }] }, ["a.webp"]]);
+});
+
 test("a command's answer streams into its response, past 2,000 characters in follow-ups; reset forgets the agent", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   after(env.cleanup);

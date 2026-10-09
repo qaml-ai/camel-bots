@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
-import { AgentRuntime, type DefinitionInput } from "@camelai/run";
+import { AgentRuntime, type Builtin, type DefinitionInput } from "@camelai/run";
 import { transaction } from "../db.ts";
 import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
@@ -82,15 +82,17 @@ export function toolsAudience(tenant: string, bot: string, publicUrl: string | u
 }
 
 /** What every bot agent is told before its bot's instructions. */
-function preamble(botName: string) {
+function preamble(botName: string, images: boolean) {
   return [
     `You are an agent of "${botName}", a Discord bot. People talk with you in Discord; each message says who sent it, and several people may share one conversation.`,
     "Write Discord markdown: no tables, headings of ### at most, short paragraphs and lists. Keep answers short (well under 1,500 characters) unless asked for more.",
     "Never claim to have done something a tool did not do.",
+    ...(images ? ["To show an image you made with generate_image, present it with present_file: it is attached to your reply in Discord (10 at most, 10 MB each). Don't paste its path or link."] : []),
   ].join("\n");
 }
 
-const BUILTINS = { web: ["web_search", "web_fetch"] } as const;
+/** camelRun's builtins for a bot agent's: `images` is generate_image (the 0.18 SDK's Builtin type predates it). */
+const BUILTINS = { web: ["web_search", "web_fetch"], images: ["generate_image" as Builtin] } as const;
 
 /**
  * A bot's camelRun agents (docs/agents.md): its manifest agents' definitions (upserted and applied on release), the
@@ -132,10 +134,10 @@ export class BotAgents {
     const longest = Math.max(0, ...tools.map(tool => tool.timeoutMs ?? 30_000));
     return {
       name: `${botName}: ${name}`.slice(0, 100),
-      systemPrompt: `${preamble(botName)}\n\n${config.instructions}`,
+      systemPrompt: `${preamble(botName, builtins.has("images"))}\n\n${config.instructions}`,
       ...(config.model ? { model: config.model } : {}),
       ...(config.thinking ? { thinkingLevel: config.thinking } : {}),
-      builtins: builtins.has("web") ? [...BUILTINS.web] : [],
+      builtins: [...builtins.has("web") ? BUILTINS.web : [], ...builtins.has("images") ? BUILTINS.images : []],
       codeMode: builtins.has("code"),
       fileTools: builtins.has("files"),
       runLimits: { maxSeconds: config.limits?.maxSeconds ?? TURN_LIMITS.defaultMaxSeconds },

@@ -32,7 +32,7 @@ export interface RunResult {
   error?: string | null;
   code?: string;
   stopped?: string;
-  usage?: { costUsd?: number; subagentCostUsd?: number } | null;
+  usage?: { costUsd?: number; subagentCostUsd?: number; imageCostUsd?: number } | null;
 }
 
 /** One frame of an agent's event stream, from a long poll. */
@@ -81,6 +81,23 @@ export class CamelRun {
       return { id: String(event.id ?? ""), data: (data ?? {}) as Record<string, any> };
     });
     return { cursor: answer?.cursor !== undefined && answer?.cursor !== null ? String(answer.cursor) : cursor, events };
+  }
+
+  /**
+   * A file the agent presented: through its signed link (`file_presented`'s url), else the agent's files with the
+   * node's key. At most `maxBytes`, or it throws.
+   */
+  async download(agentId: string, file: { url?: string; path: string }, maxBytes: number): Promise<Uint8Array> {
+    const response = file.url
+      ? await (this.config.fetch ?? fetch)(new URL(file.url, this.config.url), { signal: AbortSignal.timeout(30_000) })
+      : await (this.config.fetch ?? fetch)(new URL(`/v1/agents/${encodeURIComponent(agentId)}/files/${file.path.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/")}`, this.config.url), {
+        headers: { authorization: `Bearer ${this.config.apiKey}` }, signal: AbortSignal.timeout(30_000),
+      });
+    if (!response.ok) throw new CamelRunError(response.status, `camelRun answered ${response.status} for a presented file`);
+    if (Number(response.headers.get("content-length") ?? 0) > maxBytes) throw new Error(`the file is over ${maxBytes} bytes`);
+    const data = new Uint8Array(await response.arrayBuffer());
+    if (data.byteLength > maxBytes) throw new Error(`the file is over ${maxBytes} bytes`);
+    return data;
   }
 
   /** Stop the agent's running turn and the ones queued behind it. */

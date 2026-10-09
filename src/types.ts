@@ -272,7 +272,7 @@ export interface BotAgentConfig {
   instructions: string;
   model?: string;
   thinking?: "off" | "minimal" | "low" | "medium" | "high";
-  builtins?: Array<"web" | "code" | "files">;
+  builtins?: Array<"web" | "code" | "files" | "images">;
   /** Which of the bot's tools it may call; all of them when left out. */
   tools?: string[];
   limits?: { maxSeconds?: number; maxUsd?: number };

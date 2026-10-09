@@ -208,7 +208,7 @@ export const manifest = {
   agents: {
     support: {
       instructions: "You are Acme's support agent. Look orders up with lookup_order.",
-      builtins: ["web"],           // web: search, read pages; code: run JavaScript; files: a workspace
+      builtins: ["web"],           // web: search, read pages; code: run JavaScript; files: a workspace; images: draw (shown when streamed)
       tools: ["lookup_order"],     // all of the bot's tools by default
       limits: { maxSeconds: 300 }, // per turn; maxUsd too
     },

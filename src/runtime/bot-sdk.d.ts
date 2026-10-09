@@ -303,7 +303,8 @@ declare module "camel-bots" {
     instructions: string;
     model?: string;
     thinking?: "off" | "minimal" | "low" | "medium" | "high";
-    builtins?: Array<"web" | "code" | "files">;
+    /** images: `generate_image`; an image the agent presents is attached to its streamed reply. */
+    builtins?: Array<"web" | "code" | "files" | "images">;
     tools?: string[];
     /** Per turn: maxSeconds 30-1,800 (600 by default), maxUsd. */
     limits?: { maxSeconds?: number; maxUsd?: number };
