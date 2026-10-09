@@ -207,7 +207,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     ["GET", `/api/bots/${bot.id}/versions/1/files`], ["GET", `/api/bots/${bot.id}/versions/1/files/bot.ts`], ["GET", `/api/bots/${bot.id}/versions/1/download`],
     ["POST", `/api/bots/${bot.id}/versions/1/rollback`],
     ["GET", `/api/bots/${bot.id}/install`], ["POST", `/api/bots/${bot.id}/bindings`, { guildId: OTHER_GUILD, channelId: CHANNEL }],
-    ["GET", `/api/bots/${bot.id}/events`], ["GET", `/api/bots/${bot.id}/logs`], ["GET", `/api/bots/${bot.id}/export`], ["POST", `/api/bots/${bot.id}/builder/session`],
+    ["GET", `/api/bots/${bot.id}/events`], ["GET", `/api/bots/${bot.id}/logs`], ["GET", `/api/bots/${bot.id}/export`],
   ] as Array<[string, string, unknown?]>) {
     const answer = await call(bo, method, path, json);
     assert.equal(answer.status, 404, `${method} ${path}`);
@@ -427,13 +427,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await reader.cancel();
   assert.equal((await fetch(`${base}/api/bots/${bot.id}/live`, { headers: { cookie: bo } })).status, 404);
 
-  // The bot's old chat route answers only the bot's owner, with the owner's own camel-builder.
-  assert.equal((await call(bo, "POST", `/api/bots/${bot.id}/builder`, { action: "token" })).status, 401);
-  assert.equal((await call(null, "POST", `/api/bots/${bot.id}/builder`, { action: "token" })).status, 401);
-  const chatToken = await call(ana, "POST", `/api/bots/${bot.id}/builder`, { action: "token" });
-  assert.equal(chatToken.status, 200, JSON.stringify(chatToken.body));
-  assert.equal(chatToken.body.agentId, agent.id);
-  assert.equal(camelRun.agents.size, 1);
+  // The bots' old per-bot chat routes are gone.
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/builder`, { action: "token" })).status, 404);
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/builder/session`)).status, 404);
 
   // Bindings: a channel of a guild the user manages; channels come from the app's view of the guild.
   assert.deepEqual((await call(ana, "GET", `/api/guilds/${GUILD}/channels`)).body, [
@@ -461,10 +457,10 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const stolen = await fetch(`${base}/auth/install/callback?code=install-1&state=${encodeURIComponent(state)}&guild_id=${GUILD}`, { headers: { cookie: bo }, redirect: "manual" });
   assert.match(stolen.headers.get("location")!, /installError/);
 
-  // The builder: a browser token for the owner (the old per-bot session route gives the owner's own), and the tools,
-  // answered only for the owner's own agent, about their own bots.
-  const session = (await call(ana, "POST", `/api/bots/${bot.id}/builder/session`)).body;
-  assert.deepEqual({ ...session, expiresAt: undefined }, { agentId: agent.id, token: `browser-${agent.id}`, expiresAt: undefined, endpoint: `/api/bots/${bot.id}/builder` });
+  // The builder: a browser token for the owner's own agent, and the tools, answered only for the owner's own agent,
+  // about their own bots.
+  const session = (await call(ana, "POST", "/api/builder/session")).body;
+  assert.deepEqual({ ...session, expiresAt: undefined }, { agentId: agent.id, token: `browser-${agent.id}`, expiresAt: undefined, endpoint: "/api/builder/chat" });
   // Opened again with nothing changed, camelRun is asked only for the token; an agent with no setup recorded (or a
   // different one) is set up again, its open bot's draft still at /bot.
   const camelRunCalls = async (work: () => Promise<unknown>) => {

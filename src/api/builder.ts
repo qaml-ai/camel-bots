@@ -144,19 +144,6 @@ const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot"] as const;
 /** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
 const BOT_ID = BOT_ID_SHAPE;
 
-/** The bot a request to the old per-bot chat route is about (/api/bots/:id/builder), or undefined for any other. */
-function aliasOf(request: Request): string | undefined {
-  const bot = /^\/api\/bots\/([^/]+)\/builder(?:\/|$)/.exec(new URL(request.url).pathname)?.[1];
-  if (bot === undefined) return undefined;
-  try { return decodeURIComponent(bot); } catch { return ""; }
-}
-
-/** Whether `text` names the bot `@name` (any case), as a word of its own. */
-function mentions(text: string, name: string) {
-  const escaped = name.replace(/[^A-Za-z0-9_]/g, character => `\\${character}`);
-  return new RegExp(`(^|[^A-Za-z0-9_-])@${escaped}(?![A-Za-z0-9_-])`, "i").test(text);
-}
-
 const clip = (text: string | null, length: number) => text !== null && text.length > length ? `${text.slice(0, length)}…` : text;
 
 /** A check's result with at most MAX_PROBLEMS problems and ignored files, and how many more there were. */
@@ -183,8 +170,7 @@ function capped<T extends { problems: unknown[]; ignored?: string[] }>(result: T
  * owner's lock (forOwner). It never releases or rolls back: those are the user's clicks.
  *
  * Browsers read the conversation with a short-lived browser token and send through `chat`, the SDK's agent handler at
- * /api/builder/chat, which checks the session on every request. The old per-bot route, /api/bots/:id/builder, reaches
- * the same agent (for the bot's owner only), naming the bot in each message it sends.
+ * /api/builder/chat, which checks the session on every request.
  */
 export class Builder {
   private readonly config: BuilderConfig;
@@ -202,7 +188,7 @@ export class Builder {
   /** Each owner's turn at their lock in this process, by owner (forOwner): the last turn's end. */
   private readonly ownerQueues = new Map<string, Promise<void>>();
 
-  /** /api/builder/chat (and the old /api/bots/:id/builder): @camelai/run's agent handler. */
+  /** /api/builder/chat: @camelai/run's agent handler. */
   readonly chat: AgentHandler;
 
   constructor(config: BuilderConfig) {
@@ -216,11 +202,6 @@ export class Builder {
       authorize: async request => {
         const session = await this.config.auth.session(request);
         if (!session) return null;
-        // The old per-bot route: only for the bot's owner, and to the owner's own agent.
-        const alias = aliasOf(request);
-        if (alias !== undefined) {
-          try { await this.config.bots.owned(session.user.id, alias); } catch { return null; }
-        }
         return { userId: session.user.id, name: session.user.name, agentKey: userAgentKey(this.config.publicUrl, session.user.id), subject: session.user.id };
       },
       // The agent is set up (its open bot's draft mounted) before the handler's first use of it; unchanged, that is
@@ -239,24 +220,15 @@ export class Builder {
   /**
    * Before a message reaches the agent: too long a one is refused (413). `data.viewing`, the bot the person has open
    * in the app, goes along as the message's metadata when it is theirs (the model never sees metadata); the text is
-   * the person's own. Sent on the old per-bot route, the message names that bot (`@name`) unless it does already, and
-   * is viewing it.
+   * the person's own.
    */
-  private async onSend({ auth, text, data, request }: SendEvent) {
+  private async onSend({ auth, text, data }: SendEvent) {
     if (text.length > MAX_MESSAGE) {
       throw new Response(JSON.stringify({ error: { code: "message_too_long", message: `A message is at most ${MAX_MESSAGE} characters` } }), { status: 413, headers: { "content-type": "application/json" } });
     }
-    const alias = aliasOf(request);
-    const asked = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
-    const viewing = typeof asked === "string" ? asked : alias;
-    const metadata: Record<string, string> = {};
-    if (viewing && (await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount) metadata.viewing = viewing;
-    let named: string | undefined;
-    if (alias) {
-      const name = (await this.config.db.query("select name from discord_bots where bot = $1", [alias])).rows[0]?.name as string | undefined;
-      if (name && !mentions(text, name)) named = `@${name} ${text}`;
-    }
-    return { ...(named !== undefined ? { text: named } : {}), ...(Object.keys(metadata).length ? { metadata } : {}) };
+    const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
+    if (typeof viewing === "string" && (await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount) return { metadata: { viewing } };
+    return {};
   }
 
   /**
@@ -406,10 +378,10 @@ export class Builder {
    * POST /api/builder/session: a browser token to read the user's agent, and the route to send through. (The web app
    * opens its chat on the route directly, which mints its own tokens.)
    */
-  async session(owner: string, endpoint = CHAT_PATH) {
+  async session(owner: string) {
     const agentId = await this.ensureAgent(owner);
     const { token, expiresAt } = await this.agents.runtime.browserToken(agentId, { ttlSeconds: 900, redact: ["usage.cost"] });
-    return { agentId, token, expiresAt, endpoint };
+    return { agentId, token, expiresAt, endpoint: CHAT_PATH };
   }
 
   /**

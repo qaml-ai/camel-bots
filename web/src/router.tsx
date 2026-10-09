@@ -1,43 +1,31 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, Link, Navigate, Outlet } from "@tanstack/react-router";
-import { lazy, Suspense, useRef, type ReactNode } from "react";
+import { lazy, Suspense, useRef } from "react";
 import { z } from "zod";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DiscordLayout } from "@/components/discord/shell";
 import { RequireMe } from "@/pages/require-me";
-import { Home } from "@/pages/home/home";
-import { Describe } from "@/pages/describe";
 import { CreateFlow } from "@/pages/discord/create/create-flow";
 import { chatUi } from "@/pages/discord/chat/chat-store";
 import { BotsFailed } from "@/pages/discord/bots-failed";
 import { api, type Me } from "@/api";
-import { startBuilderChat } from "@/api/builder-start";
 import { keys, useBots } from "@/api/queries";
 
-// The bot page (builder, preview, dashboard) is most of the app: it loads when first opened.
-const loadBotPage = () => import("@/pages/bot/bot-page");
-const BotPage = lazy(() => loadBotPage().then((module) => ({ default: module.BotPage })));
-// The Discord-style UI's bot page (its dashboard); its builder is still the page above, at ?tab=build.
+// The bot page (its dashboard): it loads when first opened.
 const loadDiscordBotPage = () => import("@/pages/discord/bot/bot-page");
 const DiscordBotPage = lazy(() => loadDiscordBotPage().then((module) => ({ default: module.DiscordBotPage })));
-// The Discord-style UI's home: the chat with camel-builder.
+// Home: the chat with camel-builder.
 const ChatPage = lazy(() => import("@/pages/discord/chat/chat-page").then((module) => ({ default: module.ChatPage })));
-/** Whether this bot page is the Discord-style UI's own, rather than a builder. */
-const discordBotPage = (tab: string | undefined) => pageUi() === "discord" && tab !== "build";
 import { signinErrorText } from "@/lib/errors";
-import { pageUi } from "@/lib/ui-flag";
 import { useNotice } from "@/lib/use-notice";
-
-/** With the Discord-style UI on, signed-in pages show inside its shell (components/discord/shell.tsx). */
-const Layout = ({ children }: { children: ReactNode }) => (pageUi() === "discord" ? <DiscordLayout>{children}</DiscordLayout> : children);
 
 const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: () => (
     <TooltipProvider delayDuration={300}>
-      <Layout>
+      <DiscordLayout>
         <Outlet />
-      </Layout>
+      </DiscordLayout>
       <Toaster position="bottom-right" />
     </TooltipProvider>
   ),
@@ -61,12 +49,12 @@ const index = createRoute({
     const search = index.useSearch();
     useNotice(search.installError ? `Adding camel bots to a server didn't finish: ${search.installError}` : null);
     const notice = search.signinError ? signinErrorText(search.signinError) : undefined;
-    return <RequireMe notice={notice}>{(me) => (pageUi() === "discord" ? <DiscordHome me={me} /> : <Home me={me} />)}</RequireMe>;
+    return <RequireMe notice={notice}>{(me) => <DiscordHome me={me} />}</RequireMe>;
   },
 });
 
 /**
- * In the Discord-style UI, home is the chat with camel-builder; someone with no bots yet lands in the create flow
+ * Home is the chat with camel-builder; someone with no bots yet lands in the create flow
  * (without a glimpse of the chat). When the bots didn't load, one steady screen says so, with Try again, until a list
  * comes (while it tries too): not the chat, which asks again each time it mounts, and back to busy, and so on.
  */
@@ -90,13 +78,12 @@ const create = createRoute({
   getParentRoute: () => root,
   path: "/new",
   staticData: { shell: true },
-  /** The Discord-style UI's create flow is stepped: `?step=app|connect|name` (none: the first step). */
+  /** The create flow is stepped: `?step=app|connect|name` (none: the first step). */
   validateSearch: z.object({ step: z.enum(["describe", "app", "connect", "name"]).optional().catch(undefined) }),
-  component: () => <RequireMe>{(me) => (pageUi() === "discord" ? <CreateFlow me={me} /> : <Describe me={me} />)}</RequireMe>,
+  component: () => <RequireMe>{(me) => <CreateFlow me={me} />}</RequireMe>,
 });
 
 const botSearch = z.object({
-  tab: z.enum(["build", "dashboard"]).optional().catch(undefined),
   /** Back from installing the app in a server (`installed=1&guildId=…`): "Add to Discord" opens on it. */
   installed: z.string().optional(),
   guildId: z.string().optional(),
@@ -107,24 +94,19 @@ export const botRoute = createRoute({
   path: "/bots/$botId",
   staticData: { shell: true },
   validateSearch: botSearch,
-  // Everything the page needs starts now, side by side, not one after another as it renders: its code, the bot, and
-  // the builder's chat (whose conversation then loads while the rest does). Not for a preload (a hover). The
-  // Discord-style UI's own bot page has no builder chat.
-  loader: ({ params, context, preload, location }) => {
-    const dashboard = discordBotPage((location.search as { tab?: string }).tab);
-    void (dashboard ? loadDiscordBotPage() : loadBotPage());
+  // Its code and the bot start now, side by side, not one after another as it renders. Not for a preload (a hover).
+  loader: ({ params, context, preload }) => {
+    void loadDiscordBotPage();
     if (preload) return;
     void context.queryClient.prefetchQuery({ queryKey: keys.bot(params.botId), queryFn: () => api.bot(params.botId) });
-    if (!dashboard) startBuilderChat(params.botId);
   },
   component: function Bot() {
     const { botId } = botRoute.useParams();
-    const { tab } = botRoute.useSearch();
     return (
       <RequireMe>
-        {(me) => (
+        {() => (
           <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
-            {discordBotPage(tab) ? <DiscordBotPage botId={botId} /> : <BotPage me={me} botId={botId} />}
+            <DiscordBotPage botId={botId} />
           </Suspense>
         )}
       </RequireMe>

@@ -1,13 +1,8 @@
 import { useMatches, useMatchRoute } from "@tanstack/react-router";
-import { createContext, useContext, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useBots, useMe } from "@/api/queries";
 import { cn } from "@/lib/utils";
 import { Rail } from "./rail";
-
-const InShell = createContext(false);
-
-/** Inside the Discord-style shell, whose rail has the account menu and the way home: a page's own header steps aside. */
-export const useInShell = () => useContext(InShell);
 
 /**
  * The Discord-style UI's frame (docs/discord-ui.md): the rail on the left, the page on the right, for signed-in pages
@@ -26,14 +21,12 @@ export function DiscordLayout({ children }: { children: ReactNode }) {
   const bots = useBots(on);
   const aside = making && (bots.data?.length === 0 ? "hidden" : "max-md:hidden");
   return (
-    <InShell.Provider value={on}>
-      <div className={on ? "flex min-h-dvh" : "contents"}>
-        {on ? <Rail me={me.data!} className={cn("sticky top-0 h-dvh self-start", aside)} /> : null}
-        <div className={on ? "min-w-0 flex-1" : "contents"}>{children}</div>
-        {/* The page's edge beside the rail, as in Discord: a hairline down its left and along its top, rounded where
-            they meet. Drawn over the page, so it takes no room and stays put while the page scrolls. */}
-        {on ? <div aria-hidden className={cn("pointer-events-none fixed inset-y-0 right-0 left-[72px] z-40 rounded-tl-[12px] border-t border-l", aside)} /> : null}
-      </div>
-    </InShell.Provider>
+    <div className={on ? "flex min-h-dvh" : "contents"}>
+      {on ? <Rail me={me.data!} className={cn("sticky top-0 h-dvh self-start", aside)} /> : null}
+      <div className={on ? "min-w-0 flex-1" : "contents"}>{children}</div>
+      {/* The page's edge beside the rail, as in Discord: a hairline down its left and along its top, rounded where
+          they meet. Drawn over the page, so it takes no room and stays put while the page scrolls. */}
+      {on ? <div aria-hidden className={cn("pointer-events-none fixed inset-y-0 right-0 left-[72px] z-40 rounded-tl-[12px] border-t border-l", aside)} /> : null}
+    </div>
   );
 }

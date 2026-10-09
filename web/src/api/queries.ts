@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { toast } from "sonner";
 import { errorText } from "@/lib/errors";
 import { api } from "./index";
-import { ApiError, type AppPatch, type Bot, type BotPatch, type DiscordApp } from "./types";
+import { ApiError, type Bot, type BotPatch, type DiscordApp } from "./types";
 
 /** Server state: query keys and the hooks the screens use. */
 
@@ -12,12 +12,8 @@ export const keys = {
   channels: (guildId: string, botId?: string) => ["guilds", guildId, "channels", botId ?? ""] as const,
   bots: ["bots"] as const,
   bot: (id: string) => ["bots", id] as const,
-  files: (id: string) => ["bots", id, "files"] as const,
-  file: (id: string, path: string) => ["bots", id, "files", path] as const,
   check: (id: string) => ["bots", id, "check"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
-  versionFiles: (id: string, version: number) => ["bots", id, "versions", version, "files"] as const,
-  versionFile: (id: string, version: number, path: string) => ["bots", id, "versions", version, "files", path] as const,
   events: (id: string) => ["bots", id, "events"] as const,
   logs: (id: string) => ["bots", id, "logs"] as const,
   apps: ["apps"] as const,
@@ -39,20 +35,10 @@ export function useBot(id: string) {
     placeholderData: () => client.getQueryData<Bot[]>(keys.bots)?.find((bot) => bot.id === id),
   });
 }
-export const useFiles = (id: string, enabled = true) => useQuery({ queryKey: keys.files(id), queryFn: () => api.files(id), enabled });
-export const useFile = (id: string, path: string | null) =>
-  useQuery({ queryKey: keys.file(id, path ?? ""), queryFn: () => api.file(id, path!), enabled: !!path });
 /** The draft's commands (for the preview's autocomplete) and any problems. */
 export const useCheck = (id: string) => useQuery({ queryKey: keys.check(id), queryFn: () => api.check(id) });
 export const useVersions = (id: string) => useQuery({ queryKey: keys.versions(id), queryFn: () => api.versions(id) });
-/** A released version never changes: its files are fetched once. */
-export const useVersionFiles = (id: string, version: number | null) =>
-  useQuery({ queryKey: keys.versionFiles(id, version ?? 0), queryFn: () => api.versionFiles(id, version!), enabled: version !== null, staleTime: Infinity, retry: false });
-export const versionFileQuery = (id: string, version: number, path: string) =>
-  ({ queryKey: keys.versionFile(id, version, path), queryFn: () => api.versionFile(id, version, path), staleTime: Infinity });
-export const fileQuery = (id: string, path: string) => ({ queryKey: keys.file(id, path), queryFn: () => api.file(id, path) });
 export const useEvents = (id: string) => useQuery({ queryKey: keys.events(id), queryFn: () => api.events(id) });
-export const useLogs = (id: string) => useQuery({ queryKey: keys.logs(id), queryFn: () => api.logs(id) });
 
 /** Put a bot the server returned everywhere it shows. */
 export function storeBot(client: QueryClient, bot: Bot) {
@@ -93,11 +79,6 @@ export function useUpdateBot(id: string) {
 export const useApps = (enabled = true) => useQuery({ queryKey: keys.apps, queryFn: () => api.apps(), enabled, retry: (count, error) => !(error instanceof ApiError && error.code === "apps_unavailable") && count < 2 });
 /** This server doesn't offer bring-your-own Discord apps (GET /api/apps says so), as opposed to failing to list them. */
 export const appsUnavailable = (error: unknown) => error instanceof ApiError && error.code === "apps_unavailable";
-/** Whether this server offers bring-your-own Discord apps (off until it has a vault for their tokens). */
-export function useAppsAvailable(): boolean {
-  const apps = useApps();
-  return !!apps.data;
-}
 export const useApp = (id: string | null) => useQuery({ queryKey: keys.app(id ?? ""), queryFn: () => api.app(id!), enabled: !!id });
 /** The servers an app's bot is in; `poll` re-asks every few seconds (while waiting for it to be added somewhere). */
 export const useAppGuilds = (id: string | null, poll = false) =>
@@ -117,11 +98,3 @@ export function storeApp(client: QueryClient, app: DiscordApp) {
   }
 }
 
-export function useUpdateApp(id: string) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (patch: AppPatch) => api.updateApp(id, patch),
-    onSuccess: (app) => storeApp(client, app),
-    onError: (error) => toast.error(errorText(error)),
-  });
-}

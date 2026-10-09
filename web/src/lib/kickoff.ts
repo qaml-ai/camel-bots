@@ -50,7 +50,7 @@ const tooLong = (error: unknown) => {
  * One that failed (refused, or the connection dropped) stays in storage, for the next time the chat opens; one too
  * long to send is dropped. It's marked as on its way before it goes, so a reload before the answer doesn't send it
  * twice: it's waited for, and sent again only if it hasn't arrived after a minute. `send` names the bot itself (the
- * chat page's sends "@name <ask>"; the classic builder's route names it on the server); the chat holds it as "@name ask".
+ * chat page's sends "@name <ask>"); the chat holds it as "@name ask".
  */
 export async function kickoff(chat: Pick<BuilderChat, "send" | "getSnapshot">, bot: { id: string; name: string }, storage: Storage | null, now = Date.now()): Promise<KickoffResult> {
   const key = KICKOFF_KEY(bot.id);

@@ -1665,44 +1665,6 @@
           }
         }
       }
-    },
-    "/api/bots/{id}/builder/session": {
-      "post": {
-        "summary": "Deprecated: the user's camel-builder session, through the bot's own chat route (/api/bots/{id}/builder), which names the bot in each message",
-        "operationId": "postApiBotsBy_idBuilderSession",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BuilderSession"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
     }
   },
   "components": {

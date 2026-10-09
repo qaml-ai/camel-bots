@@ -2,7 +2,6 @@ import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import type { Api, BuilderChat } from "../contract";
 import { ApiError, type Activity, type Bot, type CheckResult, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
 import { appInServer, mockApps } from "./apps";
-import { mockBuilder } from "./builder";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
 import { CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
@@ -369,38 +368,28 @@ export const mockApi: Api = {
   },
   exportUrl: (id) => `data:application/json,${encodeURIComponent(JSON.stringify({ bot: id, testData: find(id).testData }))}`,
 
-  async builder(id) {
+  async builder() {
     await latency();
     // The person's one chat, about all their bots: the same one each time the page opens it (until a reload), as the
     // real one lives on the server, with what it's waiting on.
-    if (!id) {
-      const chat = (userChat ??= mockUserBuilder(state, { release: (bot, version) => mockApi.release(bot, version), rollback: (bot, version) => mockApi.rollback(bot, version), remove: (bot) => mockApi.deleteBot(bot) }));
-      // Each page that opens it lets go of its own listeners only, not another's.
-      const mine = new Set<() => void>();
-      return {
-        ...chat,
-        subscribe(listener) {
-          const off = chat.subscribe(listener);
-          mine.add(off);
-          return () => {
-            off();
-            mine.delete(off);
-          };
-        },
-        destroy() {
-          for (const off of mine) off();
-          mine.clear();
-        },
-      };
-    }
-    // The classic UI's builder for one bot.
-    return mockBuilder(() => find(id), ({ commands, turn }) => {
-      const entry = find(id);
-      entry.commands = commands;
-      entry.files = sourceFor(entry.bot.name, commands);
-      entry.turns.push(turn);
-      touch(entry);
-    });
+    const chat = (userChat ??= mockUserBuilder(state, { release: (bot, version) => mockApi.release(bot, version), rollback: (bot, version) => mockApi.rollback(bot, version), remove: (bot) => mockApi.deleteBot(bot) }));
+    // Each page that opens it lets go of its own listeners only, not another's.
+    const mine = new Set<() => void>();
+    return {
+      ...chat,
+      subscribe(listener) {
+        const off = chat.subscribe(listener);
+        mine.add(off);
+        return () => {
+          off();
+          mine.delete(off);
+        };
+      },
+      destroy() {
+        for (const off of mine) off();
+        mine.clear();
+      },
+    };
   },
 };
 

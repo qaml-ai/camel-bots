@@ -103,7 +103,7 @@
 }
 
 /*
- * The Discord-style UI (the default; src/lib/ui-flag.ts): the Discord colours of the prototype
+ * The Discord-style UI: the Discord colours of the prototype
  * (web/prototype/style.css, docs/discord-ui.md), on <html>
  * beside .dark (dark only), so dialogs and menus get them too. The --dc-* tokens after the preview's
  * are Discord's own button colours and text; :root and .dark have stand-ins, so those kinds work outside it too.
@@ -231,17 +231,6 @@
     font-feature-settings: "cv11", "ss01";
   }
 }
-
-/* Syntax colors for the code viewer. */
-.tok-k { color: oklch(0.5 0.2 300); }
-.tok-s { color: oklch(0.5 0.13 150); }
-.tok-c { color: var(--muted-foreground); font-style: italic; }
-.tok-n { color: oklch(0.55 0.15 50); }
-.tok-f { color: oklch(0.5 0.17 250); }
-.dark .tok-k { color: oklch(0.75 0.15 300); }
-.dark .tok-s { color: oklch(0.8 0.13 150); }
-.dark .tok-n { color: oklch(0.8 0.13 60); }
-.dark .tok-f { color: oklch(0.78 0.12 240); }
 
 /* Discord's loading dots (the private token field, while Discord checks a token). */
 @keyframes dc-dots {

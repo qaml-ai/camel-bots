@@ -231,13 +231,6 @@ test("+ opens the flow beside the rail; Close goes back", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
 });
 
-test("with ?ui=classic, /new is the classic page", async ({ page }) => {
-  await page.goto("/new?ui=classic&mock=seeded&fast");
-  await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Create bot" })).toBeVisible();
-  await expect(dots(page)).toHaveCount(0);
-});
-
 test("a double click or double tap never skips a step, or makes the bot twice", async ({ page }) => {
   await page.goto("/new?mock=seeded&fast");
   await box(page).fill("Post a trivia question when asked");

@@ -6,18 +6,9 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { toast } from "sonner";
 import { ApiError } from "@/api";
-import { ThemeProvider } from "@/lib/theme";
-import { pageUi } from "@/lib/ui-flag";
 import { router } from "./router";
 
-// The Discord-style UI, the default (?ui=classic picks the classic one for now): its colours apply under `.discord`,
-// and it's dark only. On <html>, so dialogs and menus (portalled to <body>) get them too (index.html adds them before
-// the first paint). It's called Camel (index.html's title). The classic UI keeps its theme toggle and its old name.
-const discord = pageUi() === "discord";
-if (discord) document.documentElement.classList.add("discord", "dark");
-else document.title = "camel bots";
-
-// A session that ended (401 anywhere): back to the landing page, with a word about why.
+// A session that ended (401 anywhere): back to the sign-in page, with a word about why.
 const signedOut = (error: unknown) => {
   if (!(error instanceof ApiError && error.status === 401) || client.getQueryData(["me"]) === null) return;
   client.setQueryData(["me"], null);
@@ -38,10 +29,8 @@ const client: QueryClient = new QueryClient({
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ThemeProvider forced={discord ? "dark" : undefined}>
-      <QueryClientProvider client={client}>
-        <RouterProvider router={router} context={{ queryClient: client }} />
-      </QueryClientProvider>
-    </ThemeProvider>
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} context={{ queryClient: client }} />
+    </QueryClientProvider>
   </StrictMode>,
 );

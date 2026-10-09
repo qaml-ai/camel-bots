@@ -62,7 +62,7 @@ const made = (result: Record<string, unknown>) => (result.version as { version: 
 const about = (entry: MockBot, rest: Record<string, unknown> = {}) => JSON.stringify({ bot: { id: entry.bot.id, name: entry.bot.name }, ...rest });
 const note = (since: number) => ({ answeredBy: ME.name, waited: `${Math.max(1, Math.round((Date.now() - since) / 1000))}s` });
 
-/** The person's chat, made from the bots' own builder turns (as the classic UI recorded them), oldest first. */
+/** The person's chat, made from the bots' seeded builder turns, oldest first. */
 function seedChat(state: MockState): MockTurn[] {
   const turns = state.bots.flatMap((entry) =>
     entry.turns.map((turn, index): MockTurn => ({

@@ -77,11 +77,8 @@ export interface Api {
   live(id: string, onMessage: (message: LiveMessage) => void): () => void;
   exportUrl(id: string): string;
 
-  /**
-   * The person's camel-builder chat (`/api/builder/chat`), about all their bots. With `bot`, the same chat through that
-   * bot's deprecated route, which names the bot in each message: the classic UI's builder.
-   */
-  builder(bot?: string): Promise<BuilderChat>;
+  /** The person's camel-builder chat (`/api/builder/chat`), about all their bots. */
+  builder(): Promise<BuilderChat>;
   /** The chat's agent and the bot it has open (`GET /api/builder`); nothing is made by asking. */
   builderState(): Promise<BuilderState>;
   /** A bot token camel-builder asked for (the url input at /connect/<id>). */

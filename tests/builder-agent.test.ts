@@ -130,20 +130,14 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   assert.notEqual(boSession.agentId, agentId);
 });
 
-test("the chat route, and each of the user's bots' old routes, reach the user's own agent; nobody else's", async () => {
+test("the chat route reaches the user's own agent; nobody else's", async () => {
   assert.equal((await call(ana, "POST", CHAT_PATH, { action: "token" })).body.agentId, agentId);
-  for (const bot of [counter, dice]) assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/builder`, { action: "token" })).body.agentId, agentId);
-  assert.equal((await call(bo, "POST", `/api/bots/${counter.id}/builder`, { action: "token" })).status, 401);
   assert.equal((await call(null, "POST", CHAT_PATH, { action: "token" })).status, 401);
   assert.notEqual((await call(bo, "POST", CHAT_PATH, { action: "token" })).body.agentId, agentId);
-  // The old session route: the user's agent, through the bot's route.
-  const old = (await call(ana, "POST", `/api/bots/${dice.id}/builder/session`)).body;
-  assert.deepEqual([old.agentId, old.endpoint], [agentId, `/api/bots/${dice.id}/builder`]);
-  assert.equal((await call(bo, "POST", `/api/bots/${dice.id}/builder/session`)).status, 404);
   assert.equal(camelRun.agents.size, 2);
 });
 
-test("messages: the person's own words, with the bot they view as metadata; the old route names its bot; at most 8,000 characters", async () => {
+test("messages: the person's own words, with the bot they view as metadata; at most 8,000 characters", async () => {
   const prompts = camelRun.agent(agentId)!.prompts;
   assert.equal((await send(ana, CHAT_PATH, "make it count by two", { viewing: counter.id })).status, 200);
   assert.deepEqual(prompts.at(-1), { text: "make it count by two", requestId: prompts.at(-1)!.requestId, from: { id: USERS.ana.id, name: "Ana" }, metadata: { viewing: counter.id } });
@@ -152,13 +146,6 @@ test("messages: the person's own words, with the bot they view as metadata; the 
   assert.deepEqual([prompts.at(-1)!.text, prompts.at(-1)!.metadata], ["hello", undefined]);
   await send(ana, CHAT_PATH, "hello again");
   assert.equal(prompts.at(-1)!.metadata, undefined);
-  // From a bot's old page: the message names the bot, unless it does already.
-  await send(ana, `/api/bots/${dice.id}/builder`, "roll two dice");
-  assert.deepEqual([prompts.at(-1)!.text, prompts.at(-1)!.metadata], ["@dice-bot roll two dice", { viewing: dice.id }]);
-  await send(ana, `/api/bots/${dice.id}/builder`, "make @Dice-Bot louder");
-  assert.equal(prompts.at(-1)!.text, "make @Dice-Bot louder");
-  await send(ana, `/api/bots/${dice.id}/builder`, "and @dice-botty too");
-  assert.equal(prompts.at(-1)!.text, "@dice-bot and @dice-botty too");
 
   const sent = prompts.length;
   const long = await send(ana, CHAT_PATH, "x".repeat(MAX_MESSAGE + 1));

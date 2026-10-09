@@ -343,10 +343,3 @@ test("Versions (from the second), Channels and Settings", async ({ page }) => {
   await page.goto("/bots/bot_penny?fast");
   await expect(page.getByRole("tab")).toHaveText(["Activity", "Channels", "Settings"]);
 });
-
-test("with ?ui=classic, the bot page is the classic one", async ({ page }) => {
-  await page.goto("/bots/bot_mochi?ui=classic&mock=seeded&fast");
-  await expect(page.getByRole("button", { name: /Up to date/ })).toBeVisible();
-  await expect(page.getByLabel("Message the builder")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Build mochi in the chat" })).toHaveCount(0);
-});

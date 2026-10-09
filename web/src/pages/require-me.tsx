@@ -2,13 +2,11 @@ import type { ReactNode } from "react";
 import type { Me } from "@/api";
 import { useMe } from "@/api/queries";
 import { Button } from "@/components/ui/button";
-import { pageUi } from "@/lib/ui-flag";
 import { SignedOut } from "./discord/signed-out";
-import { Landing } from "./landing";
 
 /**
- * Renders its children with the signed-in person, or the page to sign in on: the landing page, or the Discord-style
- * UI's own. `notice`: why the last sign-in didn't finish.
+ * Renders its children with the signed-in person, or the page to sign in on. `notice`: why the last sign-in didn't
+ * finish.
  */
 export function RequireMe({ children, notice }: { children: (me: Me) => ReactNode; notice?: string }) {
   const me = useMe();
@@ -24,5 +22,5 @@ export function RequireMe({ children, notice }: { children: (me: Me) => ReactNod
       </div>
     );
   if (me.data) return children(me.data);
-  return pageUi() === "discord" ? <SignedOut notice={notice} /> : <Landing notice={notice} />;
+  return <SignedOut notice={notice} />;
 }

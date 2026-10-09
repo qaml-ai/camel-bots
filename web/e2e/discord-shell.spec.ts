@@ -192,13 +192,3 @@ test("an own app's picture that doesn't load shows the bot's emoji instead", asy
   await page.reload();
   await expect(juniper.locator("img")).toHaveAttribute("src", "/mock-avatars/juniper.png");
 });
-
-test("with ?ui=classic there's no rail (remembered for the next page)", async ({ page }) => {
-  await page.goto("/?ui=classic&mock=seeded&fast");
-  await expect(page.getByRole("heading", { name: "Your bots" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Account: Rowan" })).toBeVisible();
-  await expect(rail(page)).toHaveCount(0);
-  await page.goto("/bots/bot_mochi?fast");
-  await expect(page.getByRole("heading", { name: "mochi", exact: true })).toBeVisible();
-  await expect(rail(page)).toHaveCount(0);
-});

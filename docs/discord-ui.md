@@ -215,7 +215,7 @@ The choices show three plain sentences each; **See every difference** shows ever
 ## Building it into the app (decided 2026-10-08)
 
 - Claude builds it, backend included, as small reviewed PRs. The new UI was built behind a switch (`?ui=discord`).
-- **It's the default now** (the owner's decision). `?ui=classic` still reaches the classic UI, remembered per browser until `?ui=discord`, with its light/dark toggle; the Discord-style UI stays dark only. The classic screens and the prototype are removed in a later step.
+- **It's the only UI now** (the owner's decision): the classic UI and its `?ui=` switch are removed. Dark only. The prototype (`web/prototype`) is removed in a later step.
 - One camel-builder agent per user. Old per-bot conversations aren't carried over; bots keep their code, versions and data.
 - camel-builder acts by itself (rename, pause and resume, switch app, settings). Only publishing and deleting wait for the user's click on a card.
 - camel-builder asks for a bot token with a private input (camelRun's URL input) that shows the token field; the token never reaches the model. A token typed into the chat is sent like any message.

@@ -1,29 +1,11 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="discord dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Describe a Discord bot in plain words, try it, and add it to your server." />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐫</text></svg>" />
     <title>Camel</title>
-    <script>
-      // The classic UI's light theme, if picked there (the Discord-style UI is dark only).
-      try {
-        if (localStorage.getItem("camel-bots:theme") === "light") document.documentElement.classList.remove("dark");
-      } catch {}
-      // Which UI (src/lib/ui-flag.ts, which also remembers the choice): the Discord-style one, dark only, unless
-      // ?ui=classic picked the classic one. Its look from the first paint, not once the app has loaded.
-      (function () {
-        try {
-          var ui = new URLSearchParams(location.search).get("ui");
-          var saved = null;
-          try {
-            saved = localStorage.getItem("camel-bots:ui");
-          } catch {}
-          if (ui === "discord" || (ui !== "classic" && saved !== "classic")) document.documentElement.classList.add("discord", "dark");
-        } catch {}
-      })();
-    </script>
   </head>
   <body>
     <div id="root"></div>

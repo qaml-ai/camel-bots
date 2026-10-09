@@ -11,7 +11,7 @@ import { AccountMenu } from "./account-menu";
 import { BotPicture } from "./bot-picture";
 import { CamelMark } from "./camel-mark";
 
-// An icon's page is open at exactly its address, whatever the query string says (?tab=dashboard, ?installed=1): for
+// An icon's page is open at exactly its address, whatever the query string says (?installed=1): for
 // its link's own aria-current, and for its pill.
 const exact = { exact: true, includeSearch: false } as const;
 const onPage = { includeSearch: false } as const;
