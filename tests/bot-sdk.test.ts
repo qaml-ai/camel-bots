@@ -91,7 +91,7 @@ test("check typechecks a bot against the SDK, quickly, with no DOM and no Node",
 
 test("the builder's example module typechecks as it is", () => {
   const docs = readFileSync(new URL("../docs/builder.md", import.meta.url), "utf8");
-  const example = /```ts\n(import type \{ Bot, Manifest \}[\s\S]*?)```/.exec(docs)![1];
+  const example = /```ts\n(import type \{ Bot, Manifest, Tools \}[\s\S]*?)```/.exec(docs)![1];
   assert.deepEqual(typecheck({ "bot.ts": example }), []);
 });
 

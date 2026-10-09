@@ -82,7 +82,7 @@ Import them with `import type`, and type the manifest and the handlers with `sat
 typed and `check` catches mistakes:
 
 ```ts
-import type { Bot, Manifest } from "camel-bots";
+import type { Bot, Manifest, Tools } from "camel-bots";
 
 export const manifest = {
   commands: [
