@@ -351,3 +351,49 @@ test("who and where: others in the server, the other channel, replies to the bot
   await db.query("update discord_apps set flags = $1 where application_id = '900000000000000001'", [1 << 18]);
   assert.equal(await said({ content: "Pebble, hi" }), `Ana in ${PREVIEW_CHANNEL} mentions=true reply=- text="Pebble, hi"`);
 });
+
+const DATA = `
+  import type { Bot, Manifest } from "camel-bots";
+  export const manifest = { commands: [{ name: "add", description: "Add" }] } satisfies Manifest;
+  export default {
+    async command(event, ctx) {
+      await ctx.sql.exec("create table if not exists notes (id integer primary key, text text not null)");
+      await ctx.sql.exec("insert into notes (text) values (?)", "note " + Date.now());
+      await ctx.kv.set("count", ((await ctx.kv.get<number>("count")) ?? 0) + 1);
+      await ctx.reply("added");
+    },
+  } satisfies Bot;`;
+
+test("the test data, read: its tables and rows, a SELECT, and nothing changed by reading", async () => {
+  const bot = (await call("POST", "/api/bots", { name: "noter", description: "Notes" })).body as { id: string; name: string };
+  const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
+  const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    return result.error ? result.text : JSON.parse(result.text);
+  };
+  await tool("open_bot", { bot: "noter" });
+  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
+  const volume = camelRun.volumes.get(volumeId)!;
+  volume.files.set("/bot.ts", { content: Buffer.from(DATA), version: ++volume.seq });
+
+  // Nothing saved yet.
+  assert.deepEqual((await call("GET", `/api/bots/${bot.id}/preview/data`)).body, { tables: [] });
+  await tool("preview", { bot: "noter", kind: "command", command: "add" });
+  await tool("preview", { bot: "noter", kind: "command", command: "add" });
+  const tables = (await call("GET", `/api/bots/${bot.id}/preview/data`)).body.tables as Array<{ name: string; rows: number; columns: Array<{ name: string }> }>;
+  assert.deepEqual(tables.map(table => [table.name, table.rows]), [["kv", 1], ["notes", 2]]);
+  assert.deepEqual(tables.find(table => table.name === "notes")!.columns.map(column => column.name), ["id", "text"]);
+  const read = (await call("POST", `/api/bots/${bot.id}/preview/data`, { sql: "select id, text from notes order by id" })).body;
+  assert.deepEqual([read.columns, read.rows.length, read.rows[0][0]], [["id", "text"], 2, 1]);
+  // Only reads; and what a read does is not kept.
+  const refused = await call("POST", `/api/bots/${bot.id}/preview/data`, { sql: "delete from notes" });
+  assert.deepEqual([refused.status, refused.body.error.message], [400, "Only one SELECT (or WITH … SELECT) statement: the test data is read here, not changed"]);
+  assert.equal((await call("POST", `/api/bots/${bot.id}/preview/data`, { sql: "select 1; delete from notes" })).status, 400);
+  const bad = await call("POST", `/api/bots/${bot.id}/preview/data`, { sql: "select nope from notes" });
+  assert.deepEqual([bad.status, bad.body.error.code], [400, "query_failed"]);
+  assert.deepEqual((await tool("preview_data", { bot: "noter", sql: "select count(*) as n from notes" })).rows, [[2]]);
+  assert.deepEqual((await tool("preview_data", { bot: "noter" })).tables.map((table: { name: string }) => table.name), ["kv", "notes"]);
+  // Someone else's bot is not theirs to read.
+  assert.equal((await fetch(`${node.url}/api/bots/${bot.id}/preview/data`)).status, 401);
+});

@@ -292,6 +292,17 @@ export const mockApi: Api = {
     if (file.size > 10 * 1024 * 1024) throw new ApiError(413, "file_too_large", "A file is 10 MB at most, as on Discord");
     return mockRuns.upload(file, options);
   },
+  // The test data, as a kv table of what the mock bot keeps.
+  async previewData(id) {
+    await latency();
+    const data = find(id).testData;
+    return { tables: Object.keys(data).length ? [{ name: "kv", columns: [{ name: "key", type: "TEXT" }, { name: "value", type: "TEXT" }], rows: Object.keys(data).length }] : [] };
+  },
+  async queryPreviewData(id, sql) {
+    await latency();
+    if (!/^\s*(select|with)\b/i.test(sql)) throw new ApiError(400, "bad_request", "Only one SELECT (or WITH … SELECT) statement: the test data is read here, not changed");
+    return { columns: ["key", "value"], rows: Object.entries(find(id).testData).map(([key, value]) => [key, JSON.stringify(value)]) };
+  },
   async previewSchedules(id) {
     await latency();
     return mockRuns.schedules(id, find(id).kind);

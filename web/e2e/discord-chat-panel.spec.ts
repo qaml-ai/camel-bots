@@ -182,3 +182,21 @@ test("in the test channel you can talk as someone else, in #general, reply to th
   await expect(replies.last()).toContainText("Thanks for the feedback, Alex: “love it”");
   await expect(channel).toContainText("filled in /mochi feedback's form as Alex in #general");
 });
+
+test("the test channel's ⋯ shows the test data: its tables, a table's rows, a SELECT", async ({ page }) => {
+  await open(page);
+  await message(page).fill("@mochi ");
+  const channel = panel(page, "mochi");
+  const field = channel.getByRole("combobox", { name: "Message #try-mochi" });
+  await field.fill("/mochi roll");
+  await field.press("Enter");
+  await expect(channel.getByRole("article", { name: "camel" })).toHaveCount(1);
+  await channel.getByRole("button", { name: "More for #try-mochi" }).click();
+  await page.getByRole("menuitem", { name: "Look at test data" }).click();
+  const dialog = page.getByRole("dialog", { name: "mochi's test data" });
+  await dialog.getByRole("list", { name: "Tables" }).getByRole("button", { name: /kv/ }).click();
+  await expect(dialog.getByRole("table", { name: "Rows" })).toContainText("rolls");
+  await dialog.getByLabel("A SELECT to run on the test data").fill("delete from kv");
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Only one SELECT");
+});

@@ -414,3 +414,12 @@ export class ApiError extends Error {
     this.code = code;
   }
 }
+
+/** A bot's test data: its tables, their columns and how many rows. */
+export const previewTablesSchema = z.object({
+  tables: z.array(z.object({ name: z.string(), columns: z.array(z.object({ name: z.string(), type: z.string() })), rows: z.number() })),
+});
+export type PreviewTables = z.infer<typeof previewTablesSchema>;
+/** What a read of it found: columns and rows (200 at most, long text cut). */
+export const previewQueryResultSchema = z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.union([z.string(), z.number(), z.null()]))), more: z.number().optional() });
+export type PreviewQueryResult = z.infer<typeof previewQueryResultSchema>;

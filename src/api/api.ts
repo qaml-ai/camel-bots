@@ -329,6 +329,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       ...(seconds ? { voiceSeconds: Number(seconds) } : {}),
     }), 201);
   });
+  route("GET", "/api/bots/:id/preview/data", async (_request, params, context) => ok(S.PreviewTables, await bots.previewData(signedIn(context).user.id, params.id)));
+  route("POST", "/api/bots/:id/preview/data", async (request, params, context) =>
+    ok(S.PreviewQueryResult, await bots.previewData(signedIn(context).user.id, params.id, (await body(request, S.PreviewQuery)).sql)));
   route("GET", "/api/bots/:id/preview/schedules", async (_request, params, context) => ok(S.PreviewSchedule.array(), await bots.previewSchedules(signedIn(context).user.id, params.id)));
   route("DELETE", "/api/bots/:id/preview", async (_request, params, context) => {
     await bots.resetPreview(signedIn(context).user.id, params.id);
@@ -494,6 +497,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     method: "POST", path: "/api/bots/{id}/preview/files", status: 201, response: S.PreviewFile,
     summary: "A file for the bot's test channel (the request's body, 10 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
   },
+  { method: "GET", path: "/api/bots/{id}/preview/data", summary: "The bot's test data: its tables, their columns and how many rows", response: S.PreviewTables },
+  { method: "POST", path: "/api/bots/{id}/preview/data", summary: "Read the bot's test data: one SELECT statement, run and rolled back (nothing it does is kept)", body: S.PreviewQuery, response: S.PreviewQueryResult },
   { method: "GET", path: "/api/bots/{id}/preview/schedules", summary: "The schedules and alarms the bot set in its preview (its test data's own), soonest first; its manifest's are in check", response: S.PreviewSchedule.array() },
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
   { method: "GET", path: "/api/bots/{id}/versions", summary: "Versions, newest first", response: S.Version.array() },

@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Check, ChevronDown, Hash, Lock, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Database, Hash, Lock, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -21,6 +21,7 @@ import { SlashInput } from "../../bot/preview/slash-input";
 import { Timers } from "../../bot/preview/timers";
 import { AttachButton, StagedFiles, VoiceButton, useStaged } from "../../bot/preview/attachments";
 import { CommandForm, PlacePicker, ReplyingTo } from "../../bot/preview/place";
+import { TestData } from "../../bot/preview/test-data";
 import type { PreviewEntry } from "../../bot/preview/use-preview";
 import { plain } from "../../bot/preview/preview-entries";
 import { usePreview } from "../../bot/preview/use-preview";
@@ -89,6 +90,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   const [place, setPlace] = useState<PreviewPlace>({});
   const [replying, setReplying] = useState<PreviewEntry | null>(null);
   const [form, setForm] = useState<{ command: string; modal: CommandModal } | null>(null);
+  const [looking, setLooking] = useState(false);
   const sendText = (text: string) => {
     void preview.sendText(text, staged.files, { ...place, ...(replying?.messageId ? { replyTo: replying.messageId } : {}) });
     staged.clear();
@@ -210,6 +212,10 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
             <MoreHorizontal aria-hidden className="size-5" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className={menu}>
+            <DropdownMenuItem onSelect={() => setLooking(true)} className="gap-2.5">
+              <Database aria-hidden />
+              Look at test data
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void preview.reset()} title={`Clear what ${bot.name} saved while you tried it`} className="gap-2.5">
               <RotateCcw aria-hidden />
               Reset test data
@@ -270,6 +276,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         ready={staged.ready}
         onFiles={staged.add}
       />
+      <TestData botId={bot.id} botName={bot.name} open={looking} onOpenChange={setLooking} />
       {form ? (
         <CommandForm
           command={commandText(bot, form.command)}

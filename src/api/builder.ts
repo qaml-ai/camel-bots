@@ -1093,6 +1093,18 @@ export class Builder {
           return { bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}) };
         },
       }),
+      preview_data: tool({
+        description: "Read a bot's test data (its preview database, what its previews saved): without sql, its tables, their columns and row counts; with sql, what one SELECT finds (200 rows at most). Nothing is changed.",
+        input: schema.Object({
+          bot,
+          sql: schema.Optional(schema.String({ description: "One SELECT (or WITH … SELECT) statement" })),
+        }),
+        execute: async (args, context) => {
+          const { owner } = await this.caller(context.identity);
+          const found = await this.botFor(owner, args.bot);
+          return { bot: found, ...await bots.previewData(owner, found.id, args.sql) };
+        },
+      }),
       preview_transcript: tool({
         description: "A bot's test channel, newest last, and the schedules and alarms the bot set there: what the person and you ran there (messages, commands, clicks; [saved code] is the person's, [draft] yours), what the bot did, errors and logs. Pass before (a run's #) for older runs.",
         input: schema.Object({

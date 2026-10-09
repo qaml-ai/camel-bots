@@ -10,7 +10,7 @@ import {
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import type { PreviewTurn } from "../app/agents.ts";
-import type { Dispatched, Dispatcher } from "../app/dispatcher.ts";
+import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
@@ -644,6 +644,30 @@ export class Bots {
     if (!rows[0]) return;
     const draft = alarm.code === "draft" ? await this.deps.drafts.read(alarm.bot) : undefined;
     await this.preview({ id: rows[0].id, name: rows[0].name }, alarm.bot, { kind: "schedule", schedule: alarm.name }, { ...(draft ? { draft } : {}), actor: alarm.actor, alarm });
+  }
+
+  /**
+   * The bot's test data: its tables (columns, how many rows) without `sql`; with it, what a read-only statement
+   * (SELECT or WITH) finds, run on its owner in an event that is rolled back, so nothing it does is kept.
+   */
+  async previewData(user: string, bot: string, sql?: string): Promise<{ tables: Array<{ name: string; columns: Array<{ name: string; type: string }>; rows: number }> } | PreviewQueryResult> {
+    const { previewGeneration } = await this.owned(user, bot);
+    const store = previewStore(bot, previewGeneration);
+    const query = (text: string) => this.deps.dispatcher.previewQuery({ store, sql: text }).catch(error => {
+      throw new ApiError(400, "query_failed", `The query failed: ${(error as Error).message}`);
+    });
+    if (sql !== undefined) {
+      const text = sql.trim().replace(/;\s*$/, "");
+      if (!/^(select|with)\b/i.test(text) || text.includes(";")) throw badRequest("Only one SELECT (or WITH … SELECT) statement: the test data is read here, not changed");
+      return query(text);
+    }
+    const columns = await query(`select m.name as tbl, p.name as col, p.type as type from sqlite_schema m join pragma_table_info(m.name) p where m.type = 'table' and m.name not like 'sqlite\\_%' escape '\\' order by m.name, p.cid`);
+    const tables = new Map<string, Array<{ name: string; type: string }>>();
+    for (const [table, column, type] of columns.rows) tables.set(String(table), [...(tables.get(String(table)) ?? []), { name: String(column), type: String(type ?? "") }]);
+    if (!tables.size) return { tables: [] };
+    const counts = await query([...tables.keys()].map(name => `select '${name.replace(/'/g, "''")}' as tbl, count(*) as n from "${name.replace(/"/g, '""')}"`).join(" union all "));
+    const rows = new Map(counts.rows.map(([table, count]) => [String(table), Number(count)]));
+    return { tables: [...tables].map(([name, cols]) => ({ name, columns: cols, rows: rows.get(name) ?? 0 })) };
   }
 
   /** A file for the bot's test channel, to attach to a message there (its id), kept a week. */

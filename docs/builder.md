@@ -55,6 +55,7 @@ Discord app of their own, with top-level commands (`/<command>`).
 - In a preview, `ctx.schedule` sets the test data's own schedules and alarms (never the live bot's): `preview` with
   `kind: "schedule"` and `schedule` (its name, or a manifest schedule's) runs one now; an alarm due within 15 minutes of
   being set goes off by itself. `preview_transcript` lists them.
+- `preview_data`: the bot's test data (what its previews saved): its tables without `sql`, or what one SELECT finds.
 - Your previews run in the bot's test channel, the one the person tries it in beside the chat: they see each one
   there as yours, on your draft (theirs run the saved code). `preview_transcript` reads that channel: what the person
   and you ran, what the bot did, errors and logs. When the person tried something since their last message, their

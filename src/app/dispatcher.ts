@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
-import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome } from "../types.ts";
+import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, SqlValue } from "../types.ts";
 import { DiscordBotHost, HostError, isSnowflake, type BotDirectory, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
@@ -58,6 +58,19 @@ export interface PreviewRequest {
   /** Which test data and code, and who ran it: what a turn its agent.send starts carries (src/app/agents.ts). */
   preview?: { generation: number; code: "saved" | "draft"; actor: "person" | "builder" };
 }
+/** A read of a preview's database: its columns, and rows of values (capped), `more` when there were more rows. */
+export interface PreviewQueryResult { columns: string[]; rows: Array<Array<string | number | null>>; more?: number }
+export const PREVIEW_QUERY_LIMITS = Object.freeze({ rows: 200, valueCharacters: 500 });
+
+/** A value as shown: text cut to its limit, a blob by its size, a bigint as text. */
+function shownValue(value: SqlValue | undefined): string | number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "bigint") return value.toString();
+  if (value instanceof Uint8Array) return `<blob, ${value.byteLength} bytes>`;
+  if (typeof value === "string" && value.length > PREVIEW_QUERY_LIMITS.valueCharacters) return `${value.slice(0, PREVIEW_QUERY_LIMITS.valueCharacters)}…`;
+  return value;
+}
+
 /** `costUsd`: what its AI cost. */
 export interface PreviewResult { outcome: EventOutcome; actions: PreviewAction[]; costUsd: number }
 
@@ -120,6 +133,25 @@ export class Dispatcher {
   /** Run a draft's event on the owner of its preview database: the handler's actions are recorded, not sent. */
   preview(request: PreviewRequest, hops = 0): Promise<PreviewResult> {
     return this.onOwner(request.store, hops, () => this.previewHere(request), "/internal/preview", request, response => response.json() as Promise<PreviewResult>);
+  }
+
+  /**
+   * A read of a preview's database (its test data), on its owner: the statement runs inside an event that is then
+   * rolled back, so nothing it does is kept, with the store's own statement limits. Rows and values are capped.
+   */
+  previewQuery(request: { store: string; sql: string; params?: SqlValue[] }, hops = 0): Promise<PreviewQueryResult> {
+    return this.onOwner(request.store, hops, async () => {
+      const database = await this.options.store.open(request.store);
+      await database.beginEvent();
+      try {
+        const rows = await database.sql.query(request.sql, request.params ?? []);
+        const columns = rows.length ? Object.keys(rows[0]) : [];
+        const shown = rows.slice(0, PREVIEW_QUERY_LIMITS.rows).map(row => columns.map(column => shownValue(row[column])));
+        return { columns, rows: shown, ...(rows.length > shown.length ? { more: rows.length - shown.length } : {}) };
+      } finally {
+        database.abortEvent();
+      }
+    }, "/internal/preview-query", request, response => response.json() as Promise<PreviewQueryResult>);
   }
 
   /** Delete a store's storage for good (BotStore.destroy), on its owner: a live bot's, or a preview generation's. */

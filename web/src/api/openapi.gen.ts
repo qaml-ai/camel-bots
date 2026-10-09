@@ -336,6 +336,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/preview/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The bot's test data: its tables, their columns and how many rows */
+        get: operations["getApiBotsBy_idPreviewData"];
+        put?: never;
+        /** Read the bot's test data: one SELECT statement, run and rolled back (nothing it does is kept) */
+        post: operations["postApiBotsBy_idPreviewData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/preview/schedules": {
         parameters: {
             query?: never;
@@ -940,6 +958,27 @@ export interface components {
             voice?: {
                 seconds: number;
             };
+        };
+        PreviewTables: {
+            tables: {
+                name: string;
+                columns: {
+                    name: string;
+                    type: string;
+                }[];
+                rows: number;
+            }[];
+        };
+        PreviewQuery: {
+            /** @description One SELECT (or WITH … SELECT) statement */
+            sql: string;
+        };
+        PreviewQueryResult: {
+            columns: string[];
+            /** @description 200 at most; long text cut, blobs by size */
+            rows: (string | number | (null))[][];
+            /** @description How many rows more there were */
+            more?: number;
         };
         PreviewSchedule: {
             name: string;
@@ -2067,6 +2106,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreviewFile"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idPreviewData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewTables"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idPreviewData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewQuery"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewQueryResult"];
                 };
             };
             /** @description An error */

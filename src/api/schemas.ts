@@ -138,6 +138,14 @@ export const PreviewFile = z.object({
   url: z.string().describe("Where the bot (and anyone with the link) reads it, for a week"),
   voice: z.object({ seconds: z.number() }).optional(),
 }).meta({ id: "PreviewFile" });
+export const PreviewTables = z.object({
+  tables: z.array(z.object({ name: z.string(), columns: z.array(z.object({ name: z.string(), type: z.string() })), rows: z.number().int() })),
+}).meta({ id: "PreviewTables" });
+export const PreviewQuery = z.object({ sql: z.string().min(1).max(4000).describe("One SELECT (or WITH … SELECT) statement") }).meta({ id: "PreviewQuery" });
+export const PreviewQueryResult = z.object({
+  columns: z.array(z.string()), rows: z.array(z.array(z.union([z.string(), z.number(), z.null()]))).describe("200 at most; long text cut, blobs by size"),
+  more: z.number().int().optional().describe("How many rows more there were"),
+}).meta({ id: "PreviewQueryResult" });
 export const PreviewSchedule = z.object({
   name: z.string(), kind: z.enum(["every", "at"]).describe("every: a schedule; at: an alarm"),
   every: z.union([z.string(), z.number()]).optional().describe("every: its cron string or interval in ms"),

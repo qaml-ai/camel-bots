@@ -3,7 +3,7 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  meSchema, pageSchema, previewFileSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, versionSchema, botChangesSchema,
+  meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -80,6 +80,8 @@ export const realApi: Api = {
     }
     return previewFileSchema.parse(await response.json());
   },
+  previewData: (id) => json(previewTablesSchema, "GET", `/api/bots/${enc(id)}/preview/data`),
+  queryPreviewData: (id, sql) => json(previewQueryResultSchema, "POST", `/api/bots/${enc(id)}/preview/data`, { sql }),
   previewSchedules: (id) => json(previewScheduleSchema.array(), "GET", `/api/bots/${enc(id)}/preview/schedules`),
   async resetPreview(id) {
     await request("DELETE", `/api/bots/${enc(id)}/preview`);

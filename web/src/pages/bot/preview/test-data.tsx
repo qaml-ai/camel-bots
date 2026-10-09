@@ -1,0 +1,79 @@
+import { useQuery } from "@tanstack/react-query";
+import { Database } from "lucide-react";
+import { useState } from "react";
+import { api } from "@/api";
+import { errorText } from "@/api/queries";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+
+/**
+ * What the bot saved while you tried it (its test data, apart from the live bot's): its tables, each table's rows, or
+ * what a SELECT of yours finds. Reading changes nothing.
+ */
+export function TestData({ botId, botName, open, onOpenChange }: { botId: string; botName: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const tables = useQuery({ queryKey: ["bots", botId, "preview", "data"], queryFn: () => api.previewData(botId), enabled: open });
+  const [sql, setSql] = useState("");
+  const [asked, setAsked] = useState<string | null>(null);
+  const result = useQuery({ queryKey: ["bots", botId, "preview", "data", asked], queryFn: () => api.queryPreviewData(botId, asked!), enabled: open && !!asked, retry: false });
+  const show = (statement: string) => {
+    setSql(statement);
+    setAsked(statement);
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[760px]">
+        <DialogHeader>
+          <DialogTitle>{botName}'s test data</DialogTitle>
+          <DialogDescription>What it saved while you (and camel-builder) tried it, apart from the live bot's. Reading it changes nothing.</DialogDescription>
+        </DialogHeader>
+        {tables.isPending ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
+        {tables.error ? <p className="text-sm text-destructive">{errorText(tables.error)}</p> : null}
+        {tables.data && !tables.data.tables.length ? <p className="text-sm text-muted-foreground">Nothing saved yet.</p> : null}
+        {tables.data?.tables.length ? (
+          <ul aria-label="Tables" className="flex flex-wrap gap-2">
+            {tables.data.tables.map((table) => (
+              <li key={table.name}>
+                <Button variant="grey" size="sm" onClick={() => show(`select * from "${table.name.replace(/"/g, '""')}" limit 50`)} title={table.columns.map((column) => `${column.name} ${column.type}`.trim()).join(", ")}>
+                  <Database aria-hidden />
+                  {table.name}
+                  <span className="text-xs text-muted-foreground tabular-nums">{table.rows}</span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (sql.trim()) setAsked(sql.trim());
+          }}
+        >
+          <Textarea aria-label="A SELECT to run on the test data" value={sql} onChange={(event) => setSql(event.target.value)} rows={2} placeholder="select * from notes limit 10" className="font-mono text-[13px]" />
+          <Button type="submit" variant="blurple" size="sm" className="self-end" disabled={!sql.trim()}>Run</Button>
+        </form>
+        {result.error ? <p role="alert" className="text-sm text-destructive">{errorText(result.error)}</p> : null}
+        {result.data ? (
+          <div className="overflow-x-auto rounded-md border border-input">
+            <table className="w-full text-left text-xs" aria-label="Rows">
+              <thead className="bg-dc-embed">
+                <tr>{result.data.columns.map((column) => <th key={column} className="px-2 py-1.5 font-semibold whitespace-nowrap">{column}</th>)}</tr>
+              </thead>
+              <tbody>
+                {result.data.rows.map((row, index) => (
+                  <tr key={index} className="border-t border-input">
+                    {row.map((value, column) => <td key={column} className={cn("max-w-[320px] truncate px-2 py-1 font-mono", value === null && "text-muted-foreground")}>{value === null ? "null" : String(value)}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!result.data.rows.length ? <p className="px-2 py-2 text-xs text-muted-foreground">No rows.</p> : null}
+            {result.data.more ? <p className="px-2 py-2 text-xs text-muted-foreground">And {result.data.more} more rows.</p> : null}
+          </div>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
