@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import { build, type Plugin } from "esbuild";
 import { z } from "zod";
-import { HANDLERS, type BotManifest, type HandlerName } from "../types.ts";
+import { HANDLERS, type BotManifest, type BotToolSpec, type HandlerName } from "../types.ts";
 import { type CodeExecutor } from "./codemode.ts";
 import { errorText } from "./rpc.ts";
 import { EVENT_LIMITS, execute } from "./run.ts";
@@ -11,6 +11,12 @@ export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, 
 const name = z.string().regex(/^[-_\p{Ll}\p{N}]{1,32}$/u, "lowercase letters, digits, - and _, at most 32");
 const description = z.string().min(1).max(100);
 const unique = (entries: { name: string }[]) => new Set(entries.map(entry => entry.name)).size === entries.length;
+
+/** What a bot may declare of agents and tools (docs/agents.md). */
+export const AGENT_LIMITS = Object.freeze({
+  agents: 8, instructions: 30_000, tools: 32, maxSeconds: 1_800, toolSchemaBytes: 8 * 1024, toolsBytes: 48 * 1024,
+  toolTimeoutMs: { default: 30_000, max: 120_000 },
+});
 
 /** BotManifest as Discord takes it: command and option names and descriptions, and at most 25 of each list. */
 export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
@@ -45,7 +51,48 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       z.number().int().min(60_000, "at least a minute").max(31 * 24 * 3600_000, "at most 31 days"),
     ]),
   })).max(25).refine(unique, "schedule names must be unique").optional(),
+  agents: z.record(name, z.strictObject({
+    instructions: z.string().min(1).max(AGENT_LIMITS.instructions),
+    model: z.string().min(1).max(200).optional(),
+    thinking: z.enum(["off", "minimal", "low", "medium", "high"]).optional(),
+    builtins: z.array(z.enum(["web", "code", "files"])).refine(list => new Set(list).size === list.length, "built-ins must be unique").optional(),
+    tools: z.array(z.string()).max(AGENT_LIMITS.tools).optional(),
+    limits: z.strictObject({
+      maxSeconds: z.number().int().min(30).max(AGENT_LIMITS.maxSeconds).optional(),
+      maxUsd: z.number().positive().max(100).optional(),
+    }).optional(),
+  })).refine(agents => Object.keys(agents).length <= AGENT_LIMITS.agents, `at most ${AGENT_LIMITS.agents} agents`).optional(),
 });
+
+const ToolSpecSchema = z.strictObject({
+  description: z.string().min(1).max(1_000),
+  input: z.record(z.string(), z.unknown())
+    .refine(input => input.type === "object", "must be a JSON Schema for an object: { type: \"object\", properties: {...} }")
+    .refine(input => Buffer.byteLength(JSON.stringify(input)) <= AGENT_LIMITS.toolSchemaBytes, `at most ${AGENT_LIMITS.toolSchemaBytes} bytes of JSON`),
+  timeoutMs: z.number().int().min(1_000).max(AGENT_LIMITS.toolTimeoutMs.max).optional(),
+  cpuMs: z.number().int().min(1).max(EVENT_LIMITS.max.cpuMs).optional(),
+});
+const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+
+/** The `tools` export as the prelude described it, checked: the version's tool list, or the problems with it. */
+function toolSpecs(described: unknown): { tools: BotToolSpec[] } | { problems: string[] } {
+  if (described === null || described === undefined) return { tools: [] };
+  if (typeof described !== "object" || Array.isArray(described)) return { problems: ["tools: the export must be an object of tools"] };
+  if ("invalid" in described) return { problems: [String((described as { invalid: unknown }).invalid)] };
+  const entries = Object.entries(described as Record<string, Record<string, unknown>>);
+  const problems: string[] = [];
+  if (entries.length > AGENT_LIMITS.tools) problems.push(`tools: at most ${AGENT_LIMITS.tools}`);
+  const tools: BotToolSpec[] = [];
+  for (const [toolName, spec] of entries) {
+    if (!TOOL_NAME.test(toolName)) { problems.push(`tools.${toolName}: a tool's name is 1-64 lowercase letters, digits and _, starting with a letter`); continue; }
+    const defined = Object.fromEntries(Object.entries(spec).filter(([, value]) => value !== undefined));
+    const parsed = ToolSpecSchema.safeParse(defined);
+    if (!parsed.success) { for (const issue of parsed.error.issues) problems.push(`tools.${toolName}${issue.path.map(part => `.${String(part)}`).join("")}: ${issue.message}`); continue; }
+    tools.push({ name: toolName, ...parsed.data });
+  }
+  if (Buffer.byteLength(JSON.stringify(tools)) > AGENT_LIMITS.toolsBytes) problems.push(`tools: their descriptions and schemas add up to more than ${AGENT_LIMITS.toolsBytes} bytes of JSON`);
+  return problems.length ? { problems } : { tools };
+}
 
 /** The bot's own files and nothing else: imports are relative, and resolve to one of them. */
 function files(sources: Record<string, string>): Plugin {
@@ -129,5 +176,11 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   }
   const manifest = BotManifestSchema.safeParse(result.manifest ?? {});
   if (!manifest.success) throw new BundleError("Invalid manifest", manifest.error.issues.map(issue => ({ message: `manifest${issue.path.map(part => typeof part === "number" ? `[${part}]` : `.${String(part)}`).join("")}: ${issue.message}` })));
-  return { manifest: manifest.data, handlers };
+  const tools = toolSpecs(result.tools);
+  if ("problems" in tools) throw new BundleError("Invalid tools", tools.problems.map(message => ({ message })));
+  // An agent's tools must be the bot's.
+  const known = new Set(tools.tools.map(tool => tool.name));
+  const unknown = Object.entries(manifest.data.agents ?? {}).flatMap(([agent, config]) => (config.tools ?? []).filter(tool => !known.has(tool)).map(tool => `manifest.agents.${agent}.tools: the bot has no tool ${tool}`));
+  if (unknown.length) throw new BundleError("Invalid manifest", unknown.map(message => ({ message })));
+  return { manifest: { ...manifest.data, ...(tools.tools.length ? { tools: tools.tools } : {}) }, handlers };
 }

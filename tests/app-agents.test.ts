@@ -1,0 +1,442 @@
+// Bots' camelRun agents end to end (docs/agents.md): the support-agent example released on real Postgres, v8-exec and
+// SQLite, with Discord faked at its HTTP boundary and camelRun faked at its API (tests/fake-agent-runtime.ts), which
+// runs scripted turns: text streamed into Discord, the bot's tool called through its MCP endpoint with identity tokens,
+// and an outcome the node reads. Then limits, refusals, the tool endpoint's checks, takeover by another node, delivery
+// once, and deleting a bot.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import type { BotEvent, MessageEvent } from "../src/types.ts";
+import { splitMessage } from "../src/app/stream.ts";
+import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
+import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+
+const APP = "500000000000000001";
+const GUILD = "100000000000000001";
+const CHANNEL = "200000000000000001";
+const USER = { id: "300000000000000001", username: "ana", global_name: "Ana" };
+const BOT = "support";
+const PUBLIC_URL = "https://bots.example.test";
+
+async function setup() {
+  const rest = await new FakeRest().start();
+  rest.handler = req => (req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined);
+  const camelRun = await fakeAgentRuntime();
+  const keys = ed25519();
+  const { pool } = await testDatabase();
+  const v8 = new V8Exec({ prespawn: 2 });
+  const nodes: BotsNode[] = [];
+  const start = async (name: string) => {
+    const node = await createNode({
+      node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
+      discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
+      camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
+      web: { publicUrl: PUBLIC_URL, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+      turnsTickMs: 100,
+    });
+    nodes.push(node);
+    return node;
+  };
+  const objects = new MemoryObjectStore();
+  const a = await start("node-a");
+  camelRun.state.toolsUrl = a.url;
+  camelRun.state.publicUrl = PUBLIC_URL;
+
+  const files = { "bot.ts": readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8") };
+  const { script, manifest } = await bundleBot(files, "bot.ts", { pool: v8 });
+  await a.directory.upsertBot({ id: BOT, name: "support", description: "Acme support" });
+  await a.directory.bind(BOT, GUILD, [CHANNEL]);
+  const version = await a.versions.create(BOT, script, manifest);
+  await a.release(BOT, version.version);
+
+  const message = (content: string): MessageEvent => ({
+    kind: "message", bot: BOT, guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: Date.now(),
+    message: { id: snowflake(), content, mentionsBot: true },
+  });
+  const interact = async (interaction: object) => {
+    const body = JSON.stringify(interaction);
+    const response = await fetch(`${a.url}/interactions`, { method: "POST", headers: { "content-type": "application/json", ...signRequest(keys.privateKey, body) }, body });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const ask = (question: string) => ({
+    id: snowflake(), application_id: APP, type: 2, token: `token-${snowflake()}`, guild_id: GUILD, channel_id: CHANNEL, member: { user: USER },
+    data: { id: "600000000000000001", name: "support", type: 1, options: [{ type: 1, name: "ask", options: [{ name: "question", type: 3, value: question }] }] },
+  });
+  const turnRows = async () => (await a.db.query("select id, state, cost_usd, outcome, stream from bot_agent_turns where bot = $1 order by created_at", [BOT])).rows;
+  const delivered = async (count: number) => {
+    for (let i = 0; i < 600; i++) {
+      const rows = await turnRows();
+      if (rows.filter(row => row.state === "delivered").length >= count) return rows;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error(`fewer than ${count} turns were delivered: ${JSON.stringify(await turnRows())}`);
+  };
+  /** What each of a turn's messages shows now: its last edit, or what was posted. */
+  const shown = async (turn: string, posts: Array<{ body: any }>) => {
+    const { rows } = await a.db.query("select stream from bot_agent_turns where id = $1", [turn]);
+    return (rows[0].stream.messages as Array<{ id: string }>).map(({ id }, index) => {
+      const edit = rest.requests.filter(request => request.method === "PATCH" && request.path.endsWith(`/messages/${id}`)).at(-1);
+      return (edit ?? posts[index]).body.content as string;
+    });
+  };
+  const cleanup = async () => {
+    for (const node of nodes) await node.crash().catch(() => {});
+    v8.close();
+    await Promise.all([rest.stop(), camelRun.close()]);
+  };
+  return { rest, camelRun, a, start, message, interact, ask, turnRows, delivered, shown, nodes, cleanup, pool, version, v8 };
+}
+
+test("splitting: at line breaks, under the size, and a code block cut in two is closed and reopened", () => {
+  const text = `${"word ".repeat(300)}\n\n\`\`\`ts\n${"const x = 1;\n".repeat(200)}\`\`\`\nafter`;
+  const pieces = splitMessage(text, 1_000);
+  assert.ok(pieces.every(piece => piece.length <= 1_000), pieces.map(piece => piece.length).join());
+  assert.ok(pieces.length > 3);
+  // Every piece has balanced fences, and the joined text without the added ones is the original.
+  for (const piece of pieces) assert.equal((piece.match(/^```/gm) ?? []).length % 2, 0, piece);
+  const inner = pieces.slice(1).find(piece => piece.startsWith("```ts\n"));
+  assert.ok(inner, "a continued code block reopens with its language");
+  assert.deepEqual(splitMessage("short"), ["short"]);
+  assert.deepEqual(splitMessage(""), []);
+});
+
+test("how a turn reads: its end from the request's record, its text and status from its events", () => {
+  const record = (result: object, extra: object = {}) => ({ id: "t", state: "completed", outcome: { result }, ...extra });
+  assert.deepEqual(turnEnd(record({ reply: "hi", usage: { costUsd: 0.01, subagentCostUsd: 0.005 } }), 0.25, 1), { phase: "done", text: "hi", costUsd: 0.015 });
+  assert.deepEqual(turnEnd(record({ reply: "so far", stopped: "turn_limit", code: "turn_limit" }), 0.25, 1), { phase: "done", text: "so far", stopped: "time", costUsd: 0 });
+  // A spend stop at the turn's budget is the bot's; short of it, the service's monthly cap.
+  assert.equal(turnEnd(record({ reply: "x", code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).stopped, "budget");
+  assert.deepEqual(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.25 } }), 0.25, 1).error, { code: "budget", message: "This bot has used today's AI budget ($1); it resets at midnight UTC" });
+  assert.equal(turnEnd(record({ code: "spend_limit", usage: { costUsd: 0.01 } }), 0.25, 1).error!.code, "service");
+  assert.equal(turnEnd(record({ code: "aborted" }), 0.25, 1).error!.code, "stopped");
+  assert.equal(turnEnd(record({ error: "overloaded" }), 0.25, 1).error!.code, "failed");
+  assert.equal(turnEnd({ id: "t", state: "completed", outcome: { error: "lost", uncertain: true } }, 0.25, 1).error!.code, "failed");
+
+  const text = new TurnText();
+  text.take({ type: "message_start", message: { role: "assistant" } });
+  text.take({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Let me " } });
+  text.take({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "hmm" } });
+  text.take({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "look." } });
+  text.take({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Let me look." }] } });
+  text.take({ type: "tool_execution_start", toolName: "web_fetch", args: { url: "https://example.com/a" } });
+  assert.deepEqual([text.text, text.status], ["Let me look.", "🌐 reading example.com"]);
+  text.take({ type: "message_start", message: { role: "assistant" } });
+  text.take({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Found" } });
+  assert.deepEqual([text.text, text.status], ["Found", ""]);
+  text.snapshot({ messages: [{ role: "assistant", content: [{ type: "text", text: "Earlier" }] }], partial: { role: "assistant", content: [{ type: "text", text: "Now writ" }] } });
+  assert.equal(text.text, "Now writ");
+  assert.deepEqual(["web_search", "js_exec", "grep", "bot__lookup_order"].map(name => toolStatus(name, {})), ["🔎 searching the web", "⚙️ running code", "📄 working with files", "🛠 lookup_order"]);
+});
+
+test("a support agent turn: streamed into a reply, a bot tool through MCP, the agent handler once, its cost", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, rest, a } = env;
+
+  // The release set up one definition: the bot's tools at its MCP URL, web search, the time limit.
+  const definition = [...camelRun.definitions.entries()].find(([key]) => key.startsWith("cb-"))![1];
+  assert.deepEqual([...camelRun.definitions.keys()].filter(key => key.startsWith("cb-")).length, 1, [...camelRun.definitions.keys()].join());
+  assert.ok([...camelRun.definitions.keys()].some(key => /^cb-support-support-[0-9a-f]{8}$/.test(key)));
+  assert.equal(definition.body.name, "support: support");
+  assert.match(definition.body.systemPrompt, /agent of "support", a Discord bot[\s\S]*You are Acme's support agent/);
+  assert.deepEqual(definition.body.builtins, ["web_search", "web_fetch"]);
+  assert.deepEqual(definition.body.runLimits, { maxSeconds: 300 });
+  assert.equal(definition.body.codeMode, false);
+  assert.deepEqual(definition.body.mcpServers, [{
+    name: "bot", url: `${PUBLIC_URL}/agents/mcp/support`, auth: { type: "runtime" }, allowTools: ["lookup_order"], exposure: "direct", timeoutMs: 20_000,
+  }]);
+
+  // The turn: some text, a web search, the bot's lookup tool, then the answer. The search starts once the reply is
+  // posted (so its status line can only show in an edit, however late the node's first poll), and runs until an edit
+  // shows it (at most 5 s: past that the assertion below says it never showed), not for a fixed time.
+  const toolResults: unknown[] = [];
+  const searchShown = () => rest.find("PATCH", /^\/channels\/200000000000000001\/messages\//).some(edit => /-# 🔎 searching the web/.test(edit.body.content));
+  camelRun.state.script = async turn => {
+    await turn.say("Let me check that order.");
+    await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 5_000);
+    turn.emit({ type: "tool_execution_start", toolCallId: "w1", toolName: "web_search", args: { query: "corne keyboard" } });
+    await until(searchShown, 5_000).catch(() => {});
+    turn.emit({ type: "tool_execution_end", toolCallId: "w1", toolName: "web_search", result: {}, isError: false });
+    toolResults.push(await turn.callTool("lookup_order", { order: "a-1001" }));
+    const answer = `Order A-1001 (Corne keyboard kit) has shipped and should arrive on 2026-10-12. ${"More detail. ".repeat(200)}`;
+    await turn.say(answer, 6);
+    return { reply: answer, costUsd: 0.0123 };
+  };
+  const event = env.message("Where is my order A-1001?");
+  const dispatched = await a.dispatcher.dispatch(event);
+  assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
+
+  // The prompt: the user's text, from Ana, within the day's budget (a quarter of $1 by default).
+  const prompt = camelRun.calls.find(call => call.method === "POST" && call.path.endsWith("/prompt"))!;
+  assert.equal(prompt.body.text, "Where is my order A-1001?");
+  assert.deepEqual(prompt.body.from, { id: USER.id, name: "Ana" });
+  assert.deepEqual(prompt.body.spendLimit, { usd: 0.25 });
+  assert.equal(prompt.headers.authorization, "Bearer camelrun-key");
+  const agent = [...camelRun.agents.values()][0];
+  assert.deepEqual(agent.body.context, { bot: BOT, agent: "support", key: CHANNEL });
+  assert.equal(agent.body.subject, `bot:${BOT}`);
+  assert.equal(agent.body.definition, definition.id);
+
+  const rows = await env.delivered(1);
+  assert.equal(rows[0].state, "delivered");
+  assert.equal(Number(rows[0].cost_usd), 0.0123);
+  assert.equal(rows[0].outcome.phase, "done");
+  assert.match(rows[0].outcome.text, /^Order A-1001 \(Corne keyboard kit\) has shipped/);
+
+  // The tool ran as a tool event on the owner, with the call's idempotency key and the turn's user, over the bot's database.
+  const result = (toolResults[0] as any).result;
+  assert.equal(result.isError, undefined, JSON.stringify(result));
+  assert.deepEqual(result.structuredContent, { id: "A-1001", item: "Corne keyboard kit", status: "shipped", eta: "2026-10-12" });
+
+  // Discord: the first text posted a reply (with typing before it), edits followed, a status line showed the web
+  // search, and the final answer (over 1,900 characters) went on in a follow-up; nothing pings anyone.
+  const posts = rest.find("POST", `/channels/${CHANNEL}/messages`);
+  assert.equal(posts.length, 2, JSON.stringify(posts.map(post => post.body.content.slice(0, 40))));
+  assert.equal(posts[0].body.message_reference.message_id, event.message.id);
+  assert.deepEqual(posts[0].body.allowed_mentions, { parse: [] });
+  assert.ok(rest.find("POST", `/channels/${CHANNEL}/typing`).length >= 1);
+  const edits = rest.find("PATCH", /^\/channels\/200000000000000001\/messages\//);
+  assert.ok(edits.some(edit => /-# 🔎 searching the web/.test(edit.body.content)), "the web search showed");
+  const contents = await env.shown(rows[0].id, posts);
+  assert.ok(contents.every(content => content.length <= 2_000));
+  assert.equal(contents.join(" ").replace(/\s+/g, " ").trim(), rows[0].outcome.text.replace(/\s+/g, " ").trim());
+  // The messages are the bot's (a reply to one routes to it).
+  const sent = await a.db.query("select count(*)::int as n from discord_sent where bot = $1", [BOT]);
+  assert.equal(sent.rows[0].n, 2);
+
+  // The agent handler ran once, for the delivered turn, and saw how it ended.
+  const recorded = await a.db.query("select kind, ok, name from bot_events where bot = $1 order by id", [BOT]);
+  assert.deepEqual(recorded.rows.map(row => [row.kind, row.ok, row.name]), [["message", true, null], ["tool", true, "lookup_order"], ["agent", true, "support"]]);
+  // Its cost counts against the bot's day, with ctx.ai's.
+  assert.equal(Number((await a.db.query("select usd from bot_ai_spend where bot = $1", [BOT])).rows[0].usd), 0.0123);
+});
+
+test("a command's answer streams into its response, past 2,000 characters in follow-ups; reset forgets the agent", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, rest, a } = env;
+  const long = Array.from({ length: 60 }, (_, i) => `Line ${i}: ${"keyboards are great ".repeat(4)}`).join("\n");
+  camelRun.state.script = async turn => { await turn.say(long, 4); return { reply: long, costUsd: 0.002 }; };
+  const ask = env.ask("Tell me about keyboards");
+  assert.deepEqual(await env.interact(ask), { type: 5 });
+  const [row] = await env.delivered(1);
+  const hook = `/webhooks/${APP}/${ask.token}`;
+  // The deferred "thinking…" became the answer's first message (never deleted by the handler's finalize), and the
+  // rest went on as follow-ups through the interaction's webhook.
+  assert.equal(rest.find("DELETE", `${hook}/messages/@original`).length, 0);
+  const original = rest.find("PATCH", `${hook}/messages/@original`);
+  assert.ok(original.length >= 1);
+  const followUps = rest.find("POST", hook);
+  assert.ok(followUps.length >= 1);
+  assert.equal(row.stream.target.kind, "interaction");
+  assert.equal(row.stream.messages.length, 1 + followUps.length);
+  const last = (path: string) => rest.requests.filter(request => request.method === "PATCH" && request.path === path).at(-1)?.body.content;
+  const contents = [last(`${hook}/messages/@original`), ...row.stream.messages.slice(1).map((message: { id: string }, index: number) => last(`${hook}/messages/${message.id}`) ?? followUps[index].body.content)];
+  assert.ok(contents.every((content: string) => content.length <= 2_000));
+  assert.equal(contents.join("\n"), long.trim());
+  // The interaction's token is gone from the turn once it ended.
+  assert.equal((await a.db.query("select interaction_token from bot_agent_turns where id = $1", [row.id])).rows[0].interaction_token, null);
+
+  // /support reset deletes the channel's agent; the next ask makes a new one.
+  const agentId = [...camelRun.agents.values()][0].id;
+  const reset = { ...env.ask("x"), token: `token-${snowflake()}`, data: { id: "600000000000000001", name: "support", type: 1, options: [{ type: 1, name: "reset", options: [] }] } };
+  await env.interact(reset);
+  await until(() => rest.find("PATCH", `/webhooks/${APP}/${reset.token}/messages/@original`).length === 1, 15_000);
+  assert.ok([...camelRun.agents.values()].find(agent => agent.id === agentId)!.deleted);
+  assert.equal((await a.db.query("select count(*)::int as n from bot_agents where bot = $1", [BOT])).rows[0].n, 0);
+  await env.interact(env.ask("again"));
+  await env.delivered(2);
+  assert.equal([...camelRun.agents.values()].filter(agent => !agent.deleted).length, 1);
+  assert.notEqual([...camelRun.agents.values()].find(agent => !agent.deleted)!.id, agentId);
+});
+
+test("limits: turns at once, the day's budget, camelRun's refusals, and how a stopped or failed turn reads", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, a } = env;
+  const failure = async (content: string) => {
+    const dispatched = await a.dispatcher.dispatch(env.message(content));
+    assert.ok(dispatched.ran);
+    return dispatched.outcome.ok ? null : dispatched.outcome.error;
+  };
+
+  // Four turns at once; the fifth send is refused.
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  camelRun.state.script = async turn => { await gate; await turn.say("done"); return { reply: "done", costUsd: 0.001 }; };
+  for (let i = 0; i < 4; i++) assert.equal(await failure(`q${i}`), null);
+  assert.match((await failure("one too many"))!, /This bot has 4 agent turns running; try again when one ends/);
+  release();
+  await env.delivered(4);
+
+  // How turns end: a time stop, a budget stop, a failure; each delivered as such.
+  const ends = [
+    { stopped: "turn_limit", reply: "partial", costUsd: 0.001 },
+    { stopped: "spend_limit", reply: "partial", costUsd: 0.25 },
+    { error: "model exploded", code: "failed", costUsd: 0 },
+  ];
+  for (const end of ends) {
+    camelRun.state.script = async () => end;
+    assert.equal(await failure("go"), null);
+  }
+  const rows = (await env.delivered(7)).slice(4);
+  assert.deepEqual(rows.map(row => [row.outcome.phase, row.outcome.stopped ?? null, row.outcome.error?.code ?? null]), [
+    ["done", "time", null], ["done", "budget", null], ["error", null, "failed"],
+  ]);
+
+  // The tenant's cap (402) and camelRun busy (429) refuse the send with words for people; no turn is left behind.
+  camelRun.state.refusePrompt = 402;
+  assert.match((await failure("x"))!, /the AI service's spending limit has been reached/);
+  camelRun.state.refusePrompt = 429;
+  assert.match((await failure("x"))!, /The AI service is busy/);
+  camelRun.state.refusePrompt = 0;
+  assert.equal((await env.turnRows()).length, 7);
+
+  // The day's budget, shared with ctx.ai: used up, sends are refused.
+  await a.db.query("update bot_ai_spend set usd = 1 where bot = $1", [BOT]);
+  assert.match((await failure("x"))!, /This bot has used today's AI budget \(\$1\)/);
+  // What is left caps a turn's spend limit.
+  await a.db.query("update bot_ai_spend set usd = 0.9 where bot = $1", [BOT]);
+  camelRun.state.script = async () => ({ reply: "ok" });
+  assert.equal(await failure("x"), null);
+  const prompts = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");
+  assert.ok(Math.abs(prompts.at(-1)!.body.spendLimit.usd - 0.1) < 1e-9, JSON.stringify(prompts.at(-1)!.body.spendLimit));
+});
+
+test("the tool endpoint: only this bot's agents, in this tenant, for its owner, its released tools, while not paused", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, a } = env;
+  const results: Array<{ status: number; result?: any }> = [];
+  camelRun.state.script = async turn => {
+    results.push(await turn.callTool("lookup_order", { order: "A-1002" }));
+    results.push(await turn.callTool("lookup_order", { order: "A-1002" }, { context: { bot: "other", agent: "support", key: CHANNEL } }));
+    results.push(await turn.callTool("lookup_order", { order: "A-1002" }, { subject: "someone-else" }));
+    results.push(await turn.callTool("lookup_order", { order: "A-1002" }, { tenant: "another-tenant" }));
+    results.push(await turn.callTool("drop_tables", {}));
+    return { reply: "ok" };
+  };
+  await a.dispatcher.dispatch(env.message("check A-1002"));
+  await env.delivered(1);
+  assert.equal(results[0].result.structuredContent.status, "processing");
+  assert.match(results[1].result.content[0].text, /not one of this bot's/);
+  assert.match(results[2].result.content[0].text, /not one of this bot's/);
+  assert.equal(results[3].status, 401);
+  assert.match(results[4].result.content[0].text, /no tool drop_tables/);
+
+  // Paused, its tools answer that; a token for one bot's URL is refused at another's.
+  await a.db.query("insert into users (id, name) values ('owner', 'Owner') on conflict do nothing");
+  await a.db.query("insert into app_bots (bot, owner, paused) values ($1, $2, true)", [BOT, `bot:${BOT}`]).catch(async () => {
+    await a.db.query("insert into users (id, name) values ($1, 'x') on conflict do nothing", [`bot:${BOT}`]);
+    await a.db.query("insert into app_bots (bot, owner, paused) values ($1, $2, true)", [BOT, `bot:${BOT}`]);
+  });
+  const agent = [...camelRun.agents.values()][0];
+  const token = await camelRun.rt.token({ subject: `bot:${BOT}`, agent: agent.id, context: agent.body.context, tenant: "test" }, `${PUBLIC_URL}/agents/mcp/${BOT}`);
+  const call = (path: string) => fetch(new URL(path, a.url), {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "lookup_order", arguments: { order: "A-1001" } } }),
+  });
+  const paused = await (await call(`/agents/mcp/${BOT}`)).json() as any;
+  assert.match(paused.result.content[0].text, /The bot is paused/);
+  assert.equal((await call("/agents/mcp/someotherbot")).status, 401);
+  // tools/list answers from the released version.
+  const listed = await (await fetch(new URL(`/agents/mcp/${BOT}`, a.url), {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+  })).json() as any;
+  assert.deepEqual(listed.result.tools.map((tool: { name: string }) => tool.name), ["lookup_order"]);
+});
+
+test("another node takes a turn whose node died, finishes its stream, and the handler runs once", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, rest, a } = env;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  camelRun.state.script = async turn => {
+    await turn.say("Working on it");
+    await gate;
+    await turn.say("All done: the order shipped.");
+    return { reply: "All done: the order shipped.", costUsd: 0.004 };
+  };
+  await a.dispatcher.dispatch(env.message("status?"));
+  await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
+  // Node A dies mid-turn; node B starts, and once A's lease has run out takes the turn.
+  await a.crash();
+  const b = await env.start("node-b");
+  camelRun.state.toolsUrl = b.url;
+  await b.db.query("update bot_agent_turns set lease_until = now() - interval '1 second'");
+  await b.db.query("update nodes set expires_at = now() - interval '1 millisecond' where node = 'node-a'");
+  for (let i = 0; i < 200 && (await b.db.query("select lease_node from bot_agent_turns")).rows[0].lease_node !== "node-b"; i++) await new Promise(resolve => setTimeout(resolve, 25));
+  release();
+  const [row] = await env.delivered(1);
+  // The stream went on in the same message: one post, the last edit the whole answer.
+  const posts = rest.find("POST", `/channels/${CHANNEL}/messages`);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(await env.shown(row.id, posts), ["All done: the order shipped."]);
+  const ran = await b.db.query("select kind, node from bot_events where bot = $1 and kind = 'agent'", [BOT]);
+  assert.deepEqual(ran.rows, [{ kind: "agent", node: "node-b" }]);
+
+  // Delivered again (a retry after a lost answer): its handler does not run twice.
+  const again = await b.dispatcher.dispatch({
+    kind: "agent", bot: BOT, at: Date.now(), guild: GUILD, channel: CHANNEL, user: null, agent: { name: "support", key: CHANNEL }, turn: row.id,
+    phase: "done", text: "x", messages: [], data: {}, delivery: row.id,
+  } satisfies BotEvent);
+  assert.deepEqual(again, { ran: false, reason: "the turn was delivered already" });
+  assert.equal((await b.db.query("select count(*)::int as n from bot_events where bot = $1 and kind = 'agent'", [BOT])).rows[0].n, 1);
+});
+
+test("a release with a model camelRun refuses changes nothing; deleting a bot deletes its agents and definitions", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, a } = env;
+  await a.dispatcher.dispatch(env.message("hello"));
+  await env.delivered(1);
+
+  const files = { "bot.ts": readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace(`builtins: ["web"],`, `builtins: ["web"], model: "nobody/unknown",`) };
+  const { script, manifest } = await bundleBot(files, "bot.ts", { pool: env.v8 });
+  const bad = await a.versions.create(BOT, script, manifest);
+  await assert.rejects(a.release(BOT, bad.version), /camelRun refused agent "support": Unknown model/);
+  assert.equal((await a.versions.released(BOT))!.version, env.version.version);
+
+  // A changed release applies its new revision to the bot's live agents.
+  const changed = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace("maxSeconds: 300", "maxSeconds: 120");
+  const next = await bundleBot({ "bot.ts": changed }, "bot.ts", { pool: env.v8 });
+  const version = await a.versions.create(BOT, next.script, next.manifest);
+  await a.release(BOT, version.version);
+  const patches = camelRun.calls.filter(call => call.method === "PATCH" && call.path.startsWith("/v1/definitions/"));
+  assert.deepEqual(patches.map(call => call.body), [{ revision: 2, apply: "all" }]);
+
+  await a.agents.removeBot(BOT);
+  assert.ok([...camelRun.agents.values()].every(agent => agent.deleted));
+  assert.equal([...camelRun.definitions.keys()].filter(key => key.startsWith("cb-")).length, 0);
+  for (const table of ["bot_agents", "bot_agent_definitions", "bot_agent_turns"]) {
+    assert.equal((await a.db.query(`select count(*)::int as n from ${table} where bot = $1`, [BOT])).rows[0].n, 0, table);
+  }
+});
+
+test("a preview runs a draft's tool, and records agent sends without starting turns", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { a, camelRun } = env;
+  const { script, manifest } = (await a.versions.released(BOT))!;
+  const base = { bot: BOT, guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "Ana" }, at: Date.now() };
+  const tool = await a.dispatcher.preview({
+    bot: BOT, store: `${BOT}--preview-1`, script, manifest,
+    event: { ...base, kind: "tool", name: "lookup_order", args: { order: "A-1003" }, call: { id: "preview-1", agent: { name: "support", key: "preview" }, turn: null } },
+  });
+  assert.ok(tool.outcome.ok, tool.outcome.error);
+  assert.deepEqual(tool.outcome.result, { id: "A-1003", item: "Walnut wrist rest", status: "delivered", eta: null });
+  const sent = await a.dispatcher.preview({ bot: BOT, store: `${BOT}--preview-1`, script, manifest, event: env.message("hi") });
+  assert.ok(sent.outcome.ok);
+  assert.match(sent.outcome.logs.map(log => log.message).join("\n"), /agent\.send to the agent \(key 200000000000000001\) was not run: a preview starts no agent turns/);
+  assert.equal(camelRun.calls.filter(call => call.path.endsWith("/prompt")).length, 0);
+});

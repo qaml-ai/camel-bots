@@ -419,7 +419,7 @@ export class Bots {
   }
 
   /** Run the saved code, or a draft of the builder's, for a synthetic event against the bot's preview database; Discord actions are recorded, not sent. */
-  async preview(user: { id: string; name: string }, bot: string, input: { kind: "message" | "command" | "interaction"; content?: string; command?: string; options?: Record<string, string | number | boolean>; customId?: string; values?: string[] }, draft?: Draft): Promise<PreviewResult> {
+  async preview(user: { id: string; name: string }, bot: string, input: { kind: "message" | "command" | "interaction" | "tool"; content?: string; command?: string; options?: Record<string, string | number | boolean>; customId?: string; values?: string[]; tool?: string; args?: Record<string, unknown> }, draft?: Draft): Promise<PreviewResult> {
     const { previewGeneration } = await this.owned(user.id, bot);
     const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft && codeOf(draft.files));
     if (!bundled.ok) throw new ApiError(422, "draft_invalid", `The draft does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
@@ -430,6 +430,11 @@ export class Bots {
     else if (input.kind === "command") {
       if (!input.command) throw badRequest("command: which subcommand to run");
       event = { ...base, kind: "command", name: input.command, options: input.options ?? {}, interaction: { id: id(), token: "preview" } };
+    } else if (input.kind === "tool") {
+      if (!input.tool) throw badRequest("tool: which of the bot's tools to call");
+      // As one of its agents would call it: the manifest's first agent, for a preview key.
+      const agent = Object.keys(bundled.manifest.agents ?? {})[0] ?? "preview";
+      event = { ...base, kind: "tool", name: input.tool, args: input.args ?? {}, call: { id: `preview-${id()}`, agent: { name: agent, key: "preview" }, turn: null } };
     } else {
       if (!input.customId) throw badRequest("customId: which component was used");
       event = { ...base, kind: "interaction", customId: input.customId, ...(input.values ? { values: input.values } : {}), interaction: { id: id(), token: "preview" }, message: { id: id() } };

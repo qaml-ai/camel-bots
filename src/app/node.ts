@@ -11,6 +11,9 @@ import {
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { CamelRunAi } from "./ai.ts";
+import { BotAgents } from "./agents.ts";
+import { Turns } from "./turns.ts";
+import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type PreviewRequest } from "./dispatcher.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
@@ -75,6 +78,8 @@ export interface NodeConfig {
   appGateways?: { run?: boolean; intervalMs?: number; retryMs?: number; identifyIntervalMs?: number; reconnectBaseMs?: number };
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
+  /** How often each node renews and takes over agent turns (src/app/turns.ts). */
+  turnsTickMs?: number;
   schedulerTickMs?: number;
   /** v8-exec processes; by default a runner with two started ahead. */
   pool?: CodeExecutor;
@@ -88,6 +93,9 @@ export interface BotsNode {
   readonly dispatcher: Dispatcher;
   readonly versions: Versions;
   readonly scheduler: Scheduler;
+  /** Bots' camelRun agents, and the turns this node watches. */
+  readonly agents: BotAgents;
+  readonly turns: Turns;
   /** Release a stored version (or roll back to one): point the bot at it, sync its schedules, then its manifest and commands. */
   release(bot: string, version: number): Promise<void>;
   /** Stop taking work, finish what runs, snapshot and release every bot, and leave the cluster. */
@@ -124,12 +132,29 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const versions = new Versions(db);
   const schedules = new Schedules(db);
   const pool = config.pool ?? new V8Exec({ prespawn: 2 });
+  const dailyUsd = config.camelRun.dailyUsd ?? 1;
+  const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
+  let turns: Turns | undefined;
+  const agents = new BotAgents({
+    db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd,
+    ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
+    onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
+  });
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,
     outbound: new Outbound(config.outbound),
-    ai: new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd: config.camelRun.dailyUsd ?? 1, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}) }),
+    ai: new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) }),
+    agents,
     discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), threads, ...(apps ? { apps } : {}) },
   });
+  // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
+  const restOf = async (bot: string) => {
+    const app = (await directory.bot(bot))?.app;
+    if (!app) return rest;
+    if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
+    return (await apps.client(app)).rest;
+  };
+  turns = new Turns({ db, node: config.node, agents, dailyUsd, dispatch: event => dispatcher.dispatch(event), discord: restOf, directory, ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}) });
   const dispatch = (event: BotEvent) => dispatcher.dispatch(event).then(result => {
     if (!result.ran) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
   });
@@ -141,11 +166,14 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const profile = await directory.bot(bot);
     if (!profile) throw new Error(`Bot ${bot} has no Discord profile`);
     botCommand(profile, stored.manifest);
+    // Its agents' definitions too: camelRun refusing one (an unknown model) refuses the release.
+    const prepared = await agents.prepare(bot, profile.name, stored.manifest);
     await transaction(db, async sql => {
       await versions.release(bot, version, sql);
       await schedules.sync(bot, stored.manifest, sql);
     });
     await releaseBot(admin, bot, stored.manifest);
+    await agents.apply(bot, prepared);
   };
 
   const interactions = createInteractionHandler({ publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch });
@@ -178,6 +206,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     return new Response("not found", { status: 404 });
   };
   let api: ((request: Request) => Promise<Response | null>) | undefined;
+  let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
   if (config.web) {
     web = serveWeb(config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname);
@@ -188,7 +217,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool,
       // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
       // mounted from here, where its owner's agent may be in a turn.
-      onDelete: async bot => { await builder?.remove(bot); },
+      onDelete: async bot => {
+        const results = await Promise.allSettled([builder?.remove(bot), agents.removeBot(bot)]);
+        const failed = results.find(result => result.status === "rejected");
+        if (failed) throw failed.reason;
+      },
       onRestore: async (bot, files) => { await builder?.drafts.restore(bot, files); },
     });
     builder = new Builder({
@@ -199,6 +232,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     });
     // The definition now, not on the first chat opened (when that fails, the first chat opened tries again).
     void builder.definitionId().catch(error => console.error(JSON.stringify({ type: "builder_definition_failed", error: (error as Error).message })));
+    agentTools = agentToolsHandler({
+      db, versions, dispatch: event => dispatcher.dispatch(event), runtime: config.camelRun.url, publicUrl: config.web.publicUrl,
+      ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
+      tenant: () => agents.tenant(),
+      ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
+    });
     api = createApi({ auth, bots, builder, directory, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
   }
 
@@ -206,6 +245,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const path = new URL(request.url).pathname;
     const answered = api && await api(request);
     if (answered) return answered;
+    const toolsBot = agentTools && AGENT_TOOLS_PATH.exec(path)?.[1];
+    if (toolsBot) return accepting ? agentTools!(request, toolsBot) : new Response("draining", { status: 503 });
     if (path === "/healthz") return new Response(accepting ? "ok" : "draining", { status: accepting ? 200 : 503 });
     if (path === "/interactions") return accepting ? interactions(request) : new Response("draining", { status: 503 });
     if (appInteractions && path.startsWith("/interactions/")) return accepting ? appInteractions(request, path.slice("/interactions/".length)) : new Response("draining", { status: 503 });
@@ -261,6 +302,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   }
   const scheduler = new Scheduler(schedules, event => dispatch(event), config.schedulerTickMs);
   scheduler.start();
+  turns.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
@@ -279,12 +321,14 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     appGateways?.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release,
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns,
     async drain() {
       stopTaking();
       // Resumable, so the next node to start the shared app's shards resumes them and misses nothing.
       await gateway?.handoff().catch(error => console.error(JSON.stringify({ type: "gateway_handoff_failed", error: (error as Error).message })));
       await Promise.allSettled([...handling]);
+      // Its turns go to the other nodes at once; their streams go on from their rows.
+      await turns!.stop();
       await Promise.allSettled([...dispatcher.running]);
       await closeServer();
       // Snapshots first, so the next owner of each bot replays little.
@@ -295,6 +339,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     },
     async crash() {
       stopTaking();
+      turns!.crash();
       gateway?.stop();
       ownership.stop();
       await closeServer();

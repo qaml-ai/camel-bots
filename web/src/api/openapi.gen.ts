@@ -682,7 +682,7 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("message" | "command" | "interaction" | "schedule")[];
+            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent")[];
             problems: components["schemas"]["Problem"][];
         };
         PreviewRequest: {

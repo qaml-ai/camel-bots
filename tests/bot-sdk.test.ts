@@ -18,7 +18,12 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
     type Visible<K> = Extract<Host.BotVisibleEvent, { kind: K }>;
     export const checks: [
       Same<Host.OutgoingMessage, Sdk.OutgoingMessage>,
-      Same<Host.BotManifest, Sdk.Manifest>,
+      // tools comes from the tools export, never the manifest.
+      Same<Omit<Host.BotManifest, "tools">, Sdk.Manifest>,
+      Same<Host.BotAgentConfig, Sdk.AgentConfig>,
+      Same<Visible<"agent">, Sdk.AgentEvent>,
+      Same<Host.ToolEvent["call"] & Pick<Host.ToolEvent, "guild" | "channel" | "user">, Sdk.ToolCall>,
+      Same<Host.AgentSendOptions["data"], Sdk.AgentSendOptions["data"]>,
       Same<Visible<"message">, Sdk.MessageEvent>,
       Same<Visible<"command">, Sdk.CommandEvent>,
       Same<Visible<"interaction">, Sdk.InteractionEvent>,
@@ -32,7 +37,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Host.Json, Sdk.Json>,
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
-    ] = [true, true, true, true, true, true, true, true, true, true, true, true, false];`;
+    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];`;
   const host = ts.createCompilerHost({});
   const read = host.readFile.bind(host);
   host.readFile = name => name === probe ? source : read(name);
@@ -88,4 +93,9 @@ test("the builder's example module typechecks as it is", () => {
   const docs = readFileSync(new URL("../docs/builder.md", import.meta.url), "utf8");
   const example = /```ts\n(import type \{ Bot, Manifest \}[\s\S]*?)```/.exec(docs)![1];
   assert.deepEqual(typecheck({ "bot.ts": example }), []);
+});
+
+test("the support agent example typechecks against the SDK (tsconfig leaves it to this)", () => {
+  const source = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8");
+  assert.deepEqual(typecheck({ "bot.ts": source }), []);
 });

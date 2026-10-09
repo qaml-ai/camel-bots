@@ -18,6 +18,10 @@ export const EVENT_LIMITS = Object.freeze({
 
 /** What the output holds besides logs: the cut notice and the prelude's result, whose error is at most 6,000 characters. */
 const RESULT_CHARACTERS = 16_000;
+/** v8-exec's most output for one execution. */
+const MAX_OUTPUT_CHARACTERS = 128_000;
+/** A tool's result, as JSON: the most a tool event may return to its agent's model. */
+export const TOOL_RESULT_CHARACTERS = 64_000;
 
 function eventLimits(limits: Partial<EventLimits> = {}): EventLimits {
   const resolved = { ...EVENT_LIMITS.defaults, ...limits };
@@ -28,10 +32,11 @@ function eventLimits(limits: Partial<EventLimits> = {}): EventLimits {
   return resolved;
 }
 
-/** The bot's view of an event: without the interaction's token, which would let it answer Discord around the host, or an alarm's claim. */
+/** The bot's view of an event: without the interaction's token, which would let it answer Discord around the host, an alarm's claim, or an agent event's delivery id. */
 function visible(event: BotEvent): BotVisibleEvent {
   if ("interaction" in event) return { ...event, interaction: { id: event.interaction.id } };
   if (event.kind === "schedule") { const { claim: _, ...rest } = event; return rest; }
+  if (event.kind === "agent") { const { delivery: _, ...rest } = event; return rest; }
   return event;
 }
 
@@ -42,7 +47,7 @@ function visible(event: BotEvent): BotVisibleEvent {
 const literal = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 type Log = EventOutcome["logs"][number];
-type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: unknown; others?: unknown } | { ok: false; error: { message: string; stack: string } };
+type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: unknown; others?: unknown; tools?: unknown; result?: unknown } | { ok: false; error: { message: string; stack: string } };
 
 /**
  * Load a bot's script in a fresh v8-exec process and call one handler (or, with `handler` null, describe it: its
@@ -54,9 +59,11 @@ export async function execute(options: {
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
   const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS].map(literal).join(", ")});`;
+  // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
+  const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;
   const run: CodeResult = await executeCode({
-    code, bridge: options.bridge, timeoutMs: limits.wallMs, cpuMs: limits.cpuMs, maxOutputCharacters: limits.logCharacters + RESULT_CHARACTERS,
+    code, bridge: options.bridge, timeoutMs: limits.wallMs, cpuMs: limits.cpuMs, maxOutputCharacters: Math.min(MAX_OUTPUT_CHARACTERS, limits.logCharacters + room),
     ...(options.pool ? { pool: options.pool } : {}),
     onEvent: ({ text }) => {
       let value: any;
@@ -100,6 +107,11 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
       },
     });
     const cpu = cpuMs !== undefined ? { cpuMs } : {};
+    if (result.ok && event.kind === "tool") {
+      const json = JSON.stringify(result.result ?? null);
+      if (json.length > TOOL_RESULT_CHARACTERS) return outcome({ ok: false, reason: "code", error: `The tool's result is ${json.length} characters of JSON; at most ${TOOL_RESULT_CHARACTERS}`, ...cpu });
+      return outcome({ ok: true, result: result.result ?? null, ...cpu });
+    }
     if (result.ok) return outcome({ ok: true, ...cpu });
     return outcome({ ok: false, reason: "code", error: [result.error.message, result.error.stack].filter(Boolean).join("\n"), ...cpu });
   } catch (error) {
@@ -115,7 +127,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 }
 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
-export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel"] as const;
+export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -126,6 +138,7 @@ const record = (value: unknown, name: string) => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError(`${name} must be an object`);
   return value as Record<string, unknown>;
 };
+const agentName = (value: unknown) => optional(value, "name", string) ?? null;
 const message = (value: unknown) => typeof value === "string" ? value : record(value, "message") as OutgoingMessage;
 const sqlValue = (value: unknown): SqlValue => {
   if (value === null || typeof value === "string" || typeof value === "number") return value;
@@ -198,6 +211,32 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
       return host.schedule.at(string(args.name, "name"), args.when, args.data as Json | undefined);
     },
     schedule_cancel: args => host.schedule.cancel(string(args.name, "name")),
+    agent_send: args => {
+      const options = optional(args.options, "options", record) ?? {};
+      const stream = optional(options.stream, "stream", value => {
+        if (value === true) return true as const;
+        if (value === false) return undefined;
+        return { channel: string(record(value, "stream").channel, "stream.channel") };
+      });
+      const user = optional(options.user, "user", value => {
+        const given = record(value, "user");
+        return { id: string(given.id, "user.id"), name: string(given.name, "user.name") };
+      });
+      const maxUsd = optional(options.maxUsd, "maxUsd", value => {
+        if (typeof value !== "number" || !(value > 0)) throw new TypeError("maxUsd must be a positive number");
+        return value;
+      });
+      const data = optional(options.data, "data", value => {
+        const given = record(value, "data");
+        if (!Object.values(given).every(entry => typeof entry === "string")) throw new TypeError("data's values must be strings");
+        return given as Record<string, string>;
+      });
+      return host.agent.send(agentName(args.name), string(args.key, "key"), string(args.text, "text"), {
+        ...(stream ? { stream } : {}), ...(user ? { user } : {}), ...(maxUsd !== undefined ? { maxUsd } : {}), ...(data ? { data } : {}),
+      });
+    },
+    agent_stop: args => host.agent.stop(agentName(args.name), string(args.key, "key")),
+    agent_reset: args => host.agent.reset(agentName(args.name), string(args.key, "key")),
   };
   return {
     names: [...TOOL_NAMES],

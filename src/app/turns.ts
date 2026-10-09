@@ -1,0 +1,327 @@
+/**
+ * Agent turns after `send` (docs/agents.md, "Watching and streaming" and "Ending and delivery"). Every node runs
+ * `Turns`: it watches the turns leased to it (long-polling the agent's events for a stream, and the request's record for
+ * its outcome), renews their leases, and takes over turns whose lease ran out (their node died or left). A turn that
+ * ends is recorded with its cost in one transaction, then delivered to the bot's `agent` handler on its owner, as an
+ * event whose delivery id the owner records in the bot's own database: at least once from here, once into the bot.
+ */
+import type pg from "pg";
+import { transaction } from "../db.ts";
+import type { AgentEvent, Snowflake } from "../types.ts";
+import type { BotDirectory, DiscordRest } from "../discord/index.ts";
+import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents } from "./agents.ts";
+import type { RequestRecord } from "./camelrun.ts";
+import type { Dispatched } from "./dispatcher.ts";
+import { STREAM_LIMITS, TurnStream, type StreamState } from "./stream.ts";
+
+export interface TurnsOptions {
+  db: pg.Pool;
+  node: string;
+  agents: BotAgents;
+  dailyUsd: number;
+  /** Run an agent event on its bot's owner (Dispatcher.dispatch). */
+  dispatch: (event: AgentEvent) => Promise<Dispatched>;
+  /** A bot's Discord REST client: the shared app's, or its own app's. */
+  discord: (bot: string) => Promise<DiscordRest>;
+  directory: BotDirectory;
+  tickMs?: number;
+  /** Delivered turns are kept this long for the activity view. */
+  keepDays?: number;
+  /** Agents unused this long are deleted. */
+  idleDays?: number;
+}
+
+/** How a turn ended, as its row keeps it and its agent event says it. */
+export type TurnEnd = Pick<AgentEvent, "phase" | "text" | "stopped" | "error">;
+
+interface TurnRow {
+  id: string; bot: string; name: string; key: string; agent_id: string; state: string;
+  guild: string | null; channel: string | null; user_id: string | null; user_name: string | null; data: Record<string, string>;
+  stream: StreamState | null; interaction_token: string | null; interaction_app: string | null; budget_usd: string;
+  outcome: TurnEnd | null; created_at: Date; ended_at: Date | null;
+}
+
+/** How an ended request reads to the bot: its phase, text, and the stop or error. */
+export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: number): TurnEnd & { costUsd: number } {
+  const result = record.outcome?.result;
+  const costUsd = Number(result?.usage?.costUsd ?? 0) + Number(result?.usage?.subagentCostUsd ?? 0);
+  const text = result?.reply ?? "";
+  const failed = (code: "budget" | "service" | "failed" | "stopped", message: string) => ({ phase: "error" as const, text, error: { code, message }, costUsd });
+  if (record.outcome?.error) return failed("failed", "The agent could not run this turn");
+  const code = result?.code ?? undefined;
+  const stopped = result?.stopped ?? record.stopped;
+  if (stopped === "turn_limit" || code === "turn_limit") return { phase: "done", text, stopped: "time", costUsd };
+  if (stopped === "spend_limit" || code === "spend_limit") {
+    // camelRun says the same for either limit: the turn's own (its budget, or what was left of the day) stops it once
+    // spent; stopped short of it, the tenant's monthly cap did.
+    if (costUsd >= budgetUsd * 0.99) return text ? { phase: "done", text, stopped: "budget", costUsd } : failed("budget", dailyLimit(dailyUsd));
+    return failed("service", SERVICE_LIMIT);
+  }
+  if (code === "aborted" || code === "cancelled") return failed("stopped", "The turn was stopped");
+  if (result?.error) return failed("failed", "The model failed to answer");
+  return { phase: "done", text, costUsd };
+}
+
+/** What a stream shows under the answer, or instead of one, for how the turn ended. */
+function streamNote(end: TurnEnd): { text: string; note: string } {
+  if (end.phase === "error") {
+    const message = end.error?.code === "failed" ? "Something went wrong answering this; try again." : end.error?.code === "stopped" ? "Stopped." : end.error!.message;
+    return end.text ? { text: end.text, note: message } : { text: message, note: "" };
+  }
+  if (end.stopped === "time") return { text: end.text, note: "stopped: this answer reached its time limit" };
+  if (end.stopped === "budget") return { text: end.text, note: "stopped: this answer reached its budget" };
+  return { text: end.text || "(no answer)", note: "" };
+}
+
+/** A tool call as a stream's status line. */
+export function toolStatus(name: string, args: unknown): string {
+  if (name === "web_search") return "🔎 searching the web";
+  if (name === "web_fetch") {
+    try { return `🌐 reading ${new URL(String((args as { url?: unknown })?.url)).host}`; } catch { return "🌐 reading a page"; }
+  }
+  if (name === "js_exec") return "⚙️ running code";
+  if (["read", "write", "edit", "ls", "glob", "grep", "present_file"].includes(name)) return "📄 working with files";
+  return `🛠 ${name.replace(/^bot__/, "")}`;
+}
+
+const textOf = (message: any): string => Array.isArray(message?.content)
+  ? message.content.filter((block: any) => block?.type === "text").map((block: any) => String(block.text ?? "")).join("")
+  : typeof message?.content === "string" ? message.content : "";
+
+/**
+ * What a stream shows of a turn, folded from its events: the assistant message being written (or the last one
+ * written), and what tool runs.
+ */
+export class TurnText {
+  current = "";
+  last = "";
+  status = "";
+  get text() { return this.current || this.last; }
+
+  take(event: any) {
+    switch (event?.type) {
+      case "message_start":
+        if (event.message?.role === "assistant") this.current = "";
+        break;
+      case "message_update": {
+        const update = event.assistantMessageEvent;
+        if (update?.type === "text_delta" && typeof update.delta === "string") { this.current += update.delta; this.status = ""; }
+        break;
+      }
+      case "message_end":
+        if (event.message?.role === "assistant") {
+          const text = textOf(event.message);
+          if (text) this.last = text;
+          this.current = "";
+        }
+        break;
+      case "tool_execution_start":
+        this.status = toolStatus(String(event.toolName ?? ""), event.args);
+        break;
+      case "tool_execution_end":
+        this.status = "";
+        break;
+    }
+  }
+
+  /** A snapshot of the running turn, where the stream could not replay. */
+  snapshot(turn: any) {
+    const messages: any[] = turn?.messages ?? [];
+    const assistant = messages.filter(message => message?.role === "assistant").map(textOf).filter(Boolean);
+    if (assistant.length) this.last = assistant[assistant.length - 1];
+    this.current = textOf(turn?.partial);
+  }
+}
+
+export class Turns {
+  private readonly options: TurnsOptions;
+  private readonly watching = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  private readonly delivering = new Set<Promise<void>>();
+  private timer?: ReturnType<typeof setTimeout>;
+  private stopped = true;
+  private lastHousekeeping = 0;
+
+  constructor(options: TurnsOptions) { this.options = options; }
+
+  start() {
+    this.stopped = false;
+    this.schedule();
+  }
+
+  private schedule() {
+    if (this.stopped) return;
+    this.timer = setTimeout(() => void this.tick().finally(() => this.schedule()), this.options.tickMs ?? 5_000);
+    this.timer.unref();
+  }
+
+  /** Renew this node's leases, take over turns whose lease ran out, and now and then tidy up. */
+  async tick() {
+    const { db, node } = this.options;
+    try {
+      const mine = [...this.watching.keys()];
+      if (mine.length) {
+        const { rows } = await db.query(`
+          update bot_agent_turns set lease_until = now() + $3 * interval '1 millisecond'
+          where id = any($1) and lease_node = $2 and state = 'running' returning id`, [mine, node, TURN_LIMITS.leaseMs]);
+        const kept = new Set(rows.map(row => row.id));
+        // Taken by another node, or ended elsewhere: stop watching.
+        for (const id of mine) if (!kept.has(id)) this.watching.get(id)?.controller.abort();
+      }
+      const { rows } = await db.query(`
+        update bot_agent_turns set lease_node = $1, lease_until = now() + $2 * interval '1 millisecond'
+        where id in (
+          select id from bot_agent_turns where state in ('running', 'ended') and lease_until < now()
+          order by created_at limit 20 for update skip locked)
+        returning *`, [node, TURN_LIMITS.leaseMs]);
+      for (const row of rows as TurnRow[]) {
+        if (row.state === "running") this.follow(row);
+        else this.deliverLater(row);
+      }
+      if (Date.now() - this.lastHousekeeping > 3600_000) {
+        this.lastHousekeeping = Date.now();
+        await db.query("delete from bot_agent_turns where state = 'delivered' and delivered_at < now() - $1 * interval '1 day'", [this.options.keepDays ?? 7]);
+        await this.options.agents.sweepIdle(this.options.idleDays ?? 30);
+      }
+    } catch (error) {
+      console.error(JSON.stringify({ type: "turns_tick_failed", error: (error as Error).message }));
+    }
+  }
+
+  /** A turn this node just started: watch it now. */
+  async watch(turn: string) {
+    const { rows } = await this.options.db.query("select * from bot_agent_turns where id = $1 and state = 'running' and lease_node = $2", [turn, this.options.node]);
+    if (rows[0]) this.follow(rows[0] as TurnRow);
+  }
+
+  private follow(row: TurnRow) {
+    if (this.stopped || this.watching.has(row.id)) return;
+    const controller = new AbortController();
+    const done = this.run(row, controller.signal)
+      .catch(error => { if (!controller.signal.aborted) console.error(JSON.stringify({ type: "turn_watch_failed", bot: row.bot, turn: row.id, error: (error as Error).message })); })
+      .finally(() => this.watching.delete(row.id));
+    this.watching.set(row.id, { controller, done });
+  }
+
+  private async stream(row: TurnRow): Promise<TurnStream | undefined> {
+    if (!row.stream) return undefined;
+    const rest = await this.options.discord(row.bot);
+    const until = new Date(row.created_at).getTime() + STREAM_LIMITS.interactionMs;
+    return new TurnStream({
+      bot: row.bot, rest, directory: this.options.directory, state: row.stream,
+      ...(row.interaction_token && row.interaction_app ? { interaction: { applicationId: row.interaction_app, token: row.interaction_token, until } } : {}),
+      save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1", [row.id, JSON.stringify(state)]); },
+    });
+  }
+
+  /** Follow one turn to its end: stream it, if it streams, then end and deliver it. */
+  private async run(row: TurnRow, signal: AbortSignal) {
+    const { camelRun } = this.options.agents;
+    const stream = await this.stream(row);
+    stream?.start();
+    const folded = new TurnText();
+    let cursor: string | null = null;
+    let record: RequestRecord | undefined;
+    let checked = Date.now();
+    try {
+      while (!signal.aborted) {
+        if (!stream) {
+          record = await camelRun.request(row.agent_id, row.id, 25, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+          if (record.state !== "running") break;
+          continue;
+        }
+        const polled = await camelRun.events(row.agent_id, cursor, 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+        cursor = polled.cursor;
+        let responded = false;
+        for (const { data } of polled.events) {
+          if (data.type === "snapshot" && data.requestId === row.id) folded.snapshot(data.turn);
+          else if (data.type === "event" && data.requestId === row.id) folded.take(data.event);
+          else if (data.type === "response" && data.id === row.id) responded = true;
+        }
+        stream.show(folded.text, folded.status);
+        // The outcome is the request's record: asked for when the stream says it settled, and now and then anyway.
+        if (responded || Date.now() - checked > 120_000) {
+          checked = Date.now();
+          record = await camelRun.request(row.agent_id, row.id, responded ? 10 : 0, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+          if (record.state !== "running") break;
+        }
+      }
+    } catch (error) {
+      stream?.close();
+      throw error;
+    }
+    if (signal.aborted || !record || record.state === "running") { stream?.close(); return; }
+    await this.end(row, record, stream);
+  }
+
+  /** Record how the turn ended and what it cost (only while this node holds it), then deliver it. */
+  private async end(row: TurnRow, record: RequestRecord, stream: TurnStream | undefined) {
+    const { db, node, dailyUsd } = this.options;
+    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd);
+    if (stream) {
+      const shown = streamNote(end);
+      await stream.finish(shown.text, shown.note);
+    }
+    const ended = await transaction(db, async sql => {
+      const { rows } = await sql.query(`
+        update bot_agent_turns set state = 'ended', outcome = $3, cost_usd = $4, ended_at = now(), interaction_token = null
+        where id = $1 and state = 'running' and lease_node = $2 returning *`, [row.id, node, JSON.stringify(end), costUsd]);
+      if (!rows[0]) return null;
+      if (costUsd > 0) {
+        await sql.query(`
+          insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
+          on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [row.bot, costUsd]);
+      }
+      return rows[0] as TurnRow;
+    });
+    if (!ended) return;
+    console.log(JSON.stringify({ type: "agent_turn_ended", bot: row.bot, turn: row.id, phase: end.phase, stopped: end.stopped ?? null, error: end.error?.code ?? null, cost: costUsd }));
+    await this.deliver(ended);
+  }
+
+  private deliverLater(row: TurnRow) {
+    const delivery = this.deliver(row).finally(() => this.delivering.delete(delivery));
+    this.delivering.add(delivery);
+  }
+
+  /** Run the bot's `agent` handler for an ended turn, on its owner; mark it delivered unless it should be tried again. */
+  async deliver(row: TurnRow) {
+    const { db, node } = this.options;
+    const end = row.outcome ?? { phase: "error" as const, text: "", error: { code: "failed" as const, message: "The turn's outcome was lost" } };
+    const event: AgentEvent = {
+      kind: "agent", bot: row.bot, at: Date.now(), guild: row.guild, channel: row.channel,
+      user: row.user_id ? { id: row.user_id, name: row.user_name ?? "" } : null,
+      agent: { name: row.name, key: row.key }, turn: row.id, phase: end.phase, text: end.text,
+      ...(end.stopped ? { stopped: end.stopped } : {}), ...(end.error ? { error: end.error } : {}),
+      messages: (row.stream?.messages ?? []).map(message => message.id as Snowflake), data: row.data ?? {}, delivery: row.id,
+    };
+    let result: Dispatched;
+    try { result = await this.options.dispatch(event); }
+    catch (error) { result = { ran: false, reason: (error as Error).message, retry: true }; }
+    const stale = row.ended_at && Date.now() - new Date(row.ended_at).getTime() > 24 * 3600_000;
+    if (!result.ran && result.retry && !stale) {
+      // Its owner could not be reached: another tick (here or elsewhere) tries again once the lease runs out.
+      console.error(JSON.stringify({ type: "agent_delivery_failed", bot: row.bot, turn: row.id, reason: result.reason }));
+      await db.query("update bot_agent_turns set lease_until = now() + interval '30 seconds' where id = $1 and lease_node = $2", [row.id, node]);
+      return;
+    }
+    await db.query("update bot_agent_turns set state = 'delivered', delivered_at = now(), lease_node = null, lease_until = null where id = $1", [row.id]);
+  }
+
+  /** Stop watching and hand this node's turns to the others at once (a drain): their streams go on from their rows. */
+  async stop() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    for (const { controller } of this.watching.values()) controller.abort();
+    await Promise.allSettled([...this.watching.values()].map(watch => watch.done));
+    await Promise.allSettled([...this.delivering]);
+    await this.options.db.query("update bot_agent_turns set lease_until = now() where lease_node = $1 and state <> 'delivered'", [this.options.node])
+      .catch(error => console.error(JSON.stringify({ type: "turns_release_failed", error: (error as Error).message })));
+  }
+
+  /** As if the process died: stop everything at once, releasing nothing (tests of takeover). */
+  crash() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    for (const { controller } of this.watching.values()) controller.abort();
+  }
+}

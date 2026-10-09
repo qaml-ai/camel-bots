@@ -1,0 +1,95 @@
+/**
+ * The few camelRun REST calls the SDK has no fire-and-forget form of (docs/agents.md): start a prompt and return its
+ * 202, read a request's record, long-poll an agent's events, stop and delete an agent. Operator calls, with the
+ * node's API key; nothing here logs a token or a prompt.
+ */
+
+export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch }
+
+/** A camelRun answer that was not 2xx: its status, and its code and message when it gave them. */
+export class CamelRunError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = "CamelRunError";
+    this.status = status;
+    if (code) this.code = code;
+  }
+}
+
+/** A request's record (GET /v1/agents/:id/requests/:id): `state` running or completed, and its outcome once settled. */
+export interface RequestRecord {
+  id: string;
+  state: string;
+  status?: "completed" | "input_required" | "failed";
+  stopped?: string;
+  error?: string;
+  outcome?: { result?: RunResult; error?: string; uncertain?: boolean };
+}
+export interface RunResult {
+  reply?: string;
+  error?: string | null;
+  code?: string;
+  stopped?: string;
+  usage?: { costUsd?: number; subagentCostUsd?: number } | null;
+}
+
+/** One frame of an agent's event stream, from a long poll. */
+export interface EventFrame { id: string; data: Record<string, any> }
+
+export class CamelRun {
+  private readonly config: CamelRunConfig;
+  constructor(config: CamelRunConfig) { this.config = config; }
+
+  private async call<T>(method: string, path: string, options: { body?: unknown; headers?: Record<string, string>; signal?: AbortSignal; ok404?: boolean } = {}): Promise<T | null> {
+    const response = await (this.config.fetch ?? fetch)(new URL(path, this.config.url), {
+      method,
+      headers: { authorization: `Bearer ${this.config.apiKey}`, ...(options.body !== undefined ? { "content-type": "application/json" } : {}), ...options.headers },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      signal: options.signal ?? AbortSignal.timeout(40_000),
+    });
+    if (response.status === 404 && options.ok404) return null;
+    const text = await response.text();
+    let body: any = null;
+    try { body = text ? JSON.parse(text) : null; } catch {}
+    if (!response.ok) throw new CamelRunError(response.status, String(body?.error ?? body?.message ?? `camelRun answered ${response.status}`).slice(0, 500), typeof body?.code === "string" ? body.code : undefined);
+    return body as T;
+  }
+
+  /** Start a run (202 at once). `requestId` makes it idempotent: sending the same one again returns the same request. */
+  prompt(agentId: string, input: { text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string> }) {
+    return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: input }) as Promise<RequestRecord>;
+  }
+
+  /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */
+  request(agentId: string, requestId: string, wait = 0, signal?: AbortSignal) {
+    return this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}${wait ? `?wait=${wait}` : ""}`, {
+      ...(signal ? { signal } : {}),
+    }) as Promise<RequestRecord>;
+  }
+
+  /** The agent's events after `cursor`, waiting up to `wait` seconds for one (a snapshot first where it cannot replay). */
+  async events(agentId: string, cursor: string | null, wait: number, signal?: AbortSignal): Promise<{ cursor: string | null; events: EventFrame[] }> {
+    const answer = await this.call<{ cursor?: string | number | null; events?: Array<{ id?: string | number; data: unknown }> }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/events?poll=1&wait=${wait}`, {
+      headers: cursor ? { "last-event-id": cursor } : {},
+      ...(signal ? { signal } : {}),
+    });
+    const events = (answer?.events ?? []).map(event => {
+      let data = event.data as any;
+      if (typeof data === "string") { try { data = JSON.parse(data); } catch { data = {}; } }
+      return { id: String(event.id ?? ""), data: (data ?? {}) as Record<string, any> };
+    });
+    return { cursor: answer?.cursor !== undefined && answer?.cursor !== null ? String(answer.cursor) : cursor, events };
+  }
+
+  /** Stop the agent's running turn and the ones queued behind it. */
+  async abort(agentId: string) {
+    await this.call("POST", `/v1/agents/${encodeURIComponent(agentId)}/abort`, { body: {}, ok404: true });
+  }
+
+  /** Delete the agent, its history and its files (an agent already gone is fine). */
+  async deleteAgent(agentId: string) {
+    await this.call("DELETE", `/v1/agents/${encodeURIComponent(agentId)}`, { ok404: true });
+  }
+}

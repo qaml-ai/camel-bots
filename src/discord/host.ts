@@ -129,6 +129,8 @@ export class DiscordBotHost implements DiscordHost {
     if (event?.bot !== this.#bot || event?.kind !== this.#event.kind) throw new HostError("reply answers the event being handled");
     const e = this.#event;
     if (e.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
+    if (e.kind === "agent") throw new HostError("an agent event has nothing to reply to; use ctx.discord.send(event.channel, message)");
+    if (e.kind === "tool") throw new HostError("a tool call answers its agent with what run returns, not with ctx.reply");
     const interactive = e.kind === "command" || e.kind === "interaction";
     const payload = this.#message(message, interactive);
     this.#take();
@@ -198,6 +200,21 @@ export class DiscordBotHost implements DiscordHost {
     this.#take();
     const encoded = encodeURIComponent(parsed.id ? `${parsed.name}:${parsed.id}` : parsed.name);
     await this.#rest.put(`/channels/${target}/messages/${messageId}/reactions/${encoded}/@me`);
+  }
+
+  /** A channel the bot may post in (one of its own, a thread under one, or the event's), or a HostError. */
+  checkChannel(channel: unknown): Promise<Snowflake> { return this.#checkChannel(channel); }
+
+  /**
+   * Hand the event's interaction response to an agent's stream (src/app/stream.ts): the "thinking…" it shows is the
+   * stream's to replace, so neither `reply` nor `finalize` touches it after this. Null for an event without one, or
+   * one whose response is already used.
+   */
+  takeResponse(): { token: string; applicationId: Snowflake; ephemeral: boolean } | null {
+    const e = this.#event;
+    if ((e.kind !== "command" && e.kind !== "interaction") || this.#originalUsed || !this.#deferredMessage) return null;
+    this.#originalUsed = true;
+    return { token: e.interaction.token, applicationId: this.#app, ephemeral: e.interaction.ephemeral === true };
   }
 
   /**

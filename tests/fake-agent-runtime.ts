@@ -1,0 +1,186 @@
+// A fake camelRun for bots' agents (src/app/agents.ts, turns.ts): definitions, keyed agents, prompts that run a
+// scripted turn (events to long-poll, tool calls to the bots' MCP endpoint with identity tokens it signs, an outcome
+// to read), abort and delete. Its keys are testRuntime()'s, served at /.well-known so the node verifies its tokens.
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { testRuntime } from "@camelai/run/testing";
+
+export interface FakeTurn {
+  agent: FakeAgent;
+  requestId: string;
+  text: string;
+  body: Record<string, any>;
+  /** Publish one of the turn's events (as the stream carries it). */
+  emit(event: Record<string, unknown>): void;
+  /** Stream text as one assistant message: start, deltas, end. */
+  say(text: string, chunks?: number): Promise<void>;
+  /** Call a bot tool through its MCP endpoint, as the runtime does: an identity token for this agent. */
+  callTool(name: string, args: Record<string, unknown>, overrides?: { context?: Record<string, unknown>; subject?: string; tenant?: string }): Promise<{ status: number; result?: any }>;
+  /** Whether the agent was stopped while this ran. */
+  aborted: boolean;
+}
+
+export interface FakeAgent { id: string; key: string; body: Record<string, any>; deleted: boolean }
+
+type Script = (turn: FakeTurn) => Promise<{ reply?: string; costUsd?: number; stopped?: string; code?: string; error?: string } | void>;
+
+export async function fakeAgentRuntime() {
+  const calls: Array<{ method: string; path: string; body: any; headers: IncomingMessage["headers"] }> = [];
+  const definitions = new Map<string, { id: string; revision: number; body: any }>();
+  const agents = new Map<string, FakeAgent>();
+  const events = new Map<string, Array<{ id: number; data: unknown }>>();
+  const requests = new Map<string, { state: "running" | "completed"; outcome?: unknown; stopped?: string; status?: string }>();
+  const waiters = new Set<() => void>();
+  const turns: FakeTurn[] = [];
+  let nextEvent = 1;
+  const state = {
+    /** What each turn does; by default it answers "ok". */
+    script: (async turn => { await turn.say("ok"); return { reply: "ok", costUsd: 0.001 }; }) as Script,
+    /** Answer prompts with this status instead (402, 429…). */
+    refusePrompt: 0,
+    /** Where the bots' MCP endpoint is, and the public URL its tokens are for. */
+    toolsUrl: "", publicUrl: "",
+  };
+  const wake = () => { for (const waiter of [...waiters]) waiter(); };
+  const wait = (ms: number, done: () => boolean) => new Promise<void>(resolve => {
+    if (done() || ms <= 0) return resolve();
+    const timer = setTimeout(finish, ms);
+    function finish() { clearTimeout(timer); waiters.delete(check); resolve(); }
+    function check() { if (done()) finish(); }
+    waiters.add(check);
+  });
+  const publish = (agentId: string, data: unknown) => {
+    const list = events.get(agentId) ?? [];
+    list.push({ id: nextEvent++, data });
+    events.set(agentId, list);
+    wake();
+  };
+
+  let rt!: Awaited<ReturnType<typeof testRuntime>>;
+  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const body = text ? JSON.parse(text) : undefined;
+    const url = new URL(req.url!, "http://fake");
+    const path = url.pathname;
+    calls.push({ method: req.method!, path, body, headers: req.headers });
+    const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
+    if (path.startsWith("/.well-known/")) {
+      const answer = await rt.fetch(new URL(path, rt.url));
+      res.writeHead(answer.status, { "content-type": "application/json" });
+      return res.end(await answer.text());
+    }
+    if (path === "/v1/me") return send(200, { tenant: "test", via: "key" });
+    if (req.method === "POST" && path === "/v1/definitions") {
+      const key = String(req.headers["idempotency-key"]);
+      const known = definitions.get(key);
+      if (body.model === "nobody/unknown") return send(400, { error: "Unknown model nobody/unknown" });
+      const changed = !known || JSON.stringify(known.body) !== JSON.stringify(body);
+      const definition = { id: known?.id ?? `def_${definitions.size + 1}`, revision: (known?.revision ?? 0) + (changed ? 1 : 0), body };
+      definitions.set(key, definition);
+      return send(200, { id: definition.id, revision: definition.revision, createdAt: 0, updatedAt: Date.now(), ...body });
+    }
+    let match = /^\/v1\/definitions\/([^/]+)$/.exec(path);
+    if (match && req.method === "PATCH") {
+      const applied = [...agents.values()].filter(agent => agent.body.definition === match![1] && !agent.deleted).map(agent => ({ agent: agent.id, requestId: "r", status: "updated" }));
+      return send(200, { id: match[1], revision: body.revision, applied });
+    }
+    if (match && req.method === "DELETE") {
+      for (const [key, definition] of definitions) if (definition.id === match[1]) definitions.delete(key);
+      return send(200, { deleted: true });
+    }
+    if (req.method === "POST" && path === "/v1/agents") {
+      const key = String(req.headers["idempotency-key"]);
+      let agent = agents.get(key);
+      if (!agent || agent.deleted) {
+        agent = { id: `client_${agents.size + 1}`, key, body, deleted: false };
+        agents.set(key, agent);
+      }
+      return send(200, { id: agent.id, token: `token-${agent.id}`, expiresAt: null });
+    }
+    match = /^\/v1\/agents\/([^/]+)(\/.*)?$/.exec(path);
+    const agent = match && [...agents.values()].find(entry => entry.id === match![1] && !entry.deleted);
+    if (match && !agent) return send(404, { error: "No such agent" });
+    if (agent && req.method === "DELETE" && !match![2]) { agent.deleted = true; return send(200, { deleted: true }); }
+    if (agent && req.method === "POST" && match![2] === "/abort") {
+      for (const turn of turns) if (turn.agent === agent && requests.get(turn.requestId)?.state === "running") turn.aborted = true;
+      wake();
+      return send(200, { aborted: true, cancelled: [] });
+    }
+    if (agent && req.method === "POST" && match![2] === "/prompt") {
+      if (state.refusePrompt) return send(state.refusePrompt, { error: "refused", code: state.refusePrompt === 402 ? "SPEND_LIMIT" : "RATE_LIMITED" });
+      const requestId = body.requestId;
+      if (!requests.has(requestId)) {
+        requests.set(requestId, { state: "running" });
+        void run(agent, requestId, body);
+      }
+      return send(202, { id: requestId, method: "prompt", state: "running" });
+    }
+    const request = agent && match![2]?.startsWith("/requests/") ? match![2].slice("/requests/".length) : null;
+    if (agent && request && req.method === "GET") {
+      await wait(Number(url.searchParams.get("wait") ?? 0) * 1000, () => requests.get(request)?.state !== "running");
+      const record = requests.get(request);
+      if (!record) return send(404, { error: "No such request" });
+      return send(200, { id: request, method: "prompt", ...record });
+    }
+    if (agent && match![2] === "/events" && req.method === "GET") {
+      const after = Number(req.headers["last-event-id"] ?? 0);
+      const pending = () => (events.get(agent.id) ?? []).filter(event => event.id > after);
+      await wait(Number(url.searchParams.get("wait") ?? 0) * 1000, () => pending().length > 0);
+      const list = pending();
+      return send(200, { cursor: String(list.at(-1)?.id ?? after), events: list });
+    }
+    send(404, { error: `fake camelRun has no ${req.method} ${path}` });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  rt = await testRuntime({ url });
+
+  async function run(agent: FakeAgent, requestId: string, body: Record<string, any>) {
+    const emit = (event: Record<string, unknown>) => publish(agent.id, { type: "event", requestId, event });
+    const turn: FakeTurn = {
+      agent, requestId, text: body.text, body, emit, aborted: false,
+      async say(text, chunks = 3) {
+        emit({ type: "message_start", message: { role: "assistant", content: [] } });
+        const size = Math.ceil(text.length / chunks);
+        for (let i = 0; i < text.length; i += size) {
+          emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: text.slice(i, i + size) } });
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } });
+      },
+      async callTool(name, args, overrides = {}) {
+        const bot = agent.body.context?.bot;
+        const audience = new URL(`/agents/mcp/${bot}`, state.publicUrl).toString();
+        const token = await rt.token({
+          subject: overrides.subject ?? agent.body.subject, agent: agent.id, definition: agent.body.definition,
+          context: overrides.context ?? agent.body.context, tenant: overrides.tenant ?? "test",
+        }, audience);
+        emit({ type: "tool_execution_start", toolCallId: `call-${name}`, toolName: `bot__${name}`, args });
+        const response = await fetch(new URL(`/agents/mcp/${bot}`, state.toolsUrl), {
+          method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": `idem-${requestId}-${name}` } } }),
+        });
+        const answer = response.status === 200 ? await response.json() as any : undefined;
+        emit({ type: "tool_execution_end", toolCallId: `call-${name}`, toolName: `bot__${name}`, result: answer?.result ?? null, isError: !!answer?.result?.isError });
+        return { status: response.status, ...(answer ? { result: answer.result } : {}) };
+      },
+    };
+    turns.push(turn);
+    let result: Awaited<ReturnType<Script>>;
+    try { result = await state.script(turn); }
+    catch (error) { result = { error: (error as Error).message, code: "failed" }; }
+    const outcome = turn.aborted
+      ? { result: { error: "aborted", code: "aborted", usage: { costUsd: 0 } } }
+      : { result: { reply: result?.reply, ...(result?.stopped ? { stopped: result.stopped, code: result.stopped } : {}), ...(result?.code ? { code: result.code } : {}), ...(result?.error ? { error: result.error } : {}), usage: { costUsd: result?.costUsd ?? 0 } } };
+    requests.set(requestId, { state: "completed", outcome, ...(result?.stopped ? { stopped: result.stopped } : {}) });
+    publish(agent.id, { type: "response", id: requestId, outcome });
+  }
+
+  return {
+    url, calls, definitions, agents, turns, requests, state, rt,
+    /** The turn for a request id, once it started. */
+    turn: (requestId: string) => turns.find(turn => turn.requestId === requestId),
+    close: () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }),
+  };
+}

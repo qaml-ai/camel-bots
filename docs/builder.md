@@ -29,12 +29,13 @@ happy. A released bot runs in their Discord servers under the shared "camel" app
   an edit of yours may fail when the draft changed since you read it; read it again.
 - `check`: bundle and typecheck the draft; it says what is wrong (syntax, imports, types, the manifest), each with its
   file and line, or what the manifest is and which handlers the bot has (`message`, `command`, `interaction`,
-  `schedule`).
+  `schedule`, `agent`).
 - `save`: make the draft the bot's code, which the person sees and releases. It saves only a draft that checks clean,
   and otherwise returns the problems, as `check` would. Until you save, the person sees the code as it was.
 - `preview`: run one event against the draft (a message, a slash command, or a button or select), with a scratch
   database that persists between previews. You get the outcome (errors, logs) and the Discord actions the bot took,
-  which are recorded rather than sent. `ctx.ai` and `ctx.fetch` are real in a preview.
+  which are recorded rather than sent. `ctx.ai` and `ctx.fetch` are real in a preview; agent turns are not started.
+  `kind: "tool"` (`tool`, `args`) calls one of the bot's tools.
 - `logs`: the live bot's recent events and logs, once it is released.
 - `versions`: the bot's released versions, newest first (which one runs, its commands, its files), and
   `read_version_file`: a file as that version was released. Use them to answer what changed since a version, or to
@@ -155,7 +156,34 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   ```
 - `ctx.log(...values)` (and `console.log/warn/error`): into the bot's logs, which its owner sees.
 
-Discord's limits, which the host checks: content 2000 characters; 10 embeds, a title 256, a description 4096, 25
-fields (name 256, value 1024), a footer 2048, 6000 characters across a message's embeds; 5 rows of 5 buttons; a
-button label 80; custom ids 100 (fewer once namespaced: keep them short); 25 select options of 100 characters.
+## Agents: conversations with tools
 
+For conversations (support, a channel helper) use an agent, not `ctx.ai`: one per key, with its history, the bot's
+tools, web search, and answers streamed into Discord.
+
+```ts
+export const manifest = {
+  agents: {
+    support: {
+      instructions: "You are Acme's support agent. Look orders up with lookup_order.",
+      builtins: ["web"],           // web: search, read pages; code: run JavaScript; files: a workspace
+      tools: ["lookup_order"],     // all of the bot's tools by default
+      limits: { maxSeconds: 300 }, // per turn; maxUsd too
+    },
+  },
+} satisfies Manifest;
+
+export const tools = {
+  lookup_order: { description: "Find an order", input: { type: "object", properties: { order: { type: "string" } } }, async run(args, ctx, call) { /* JSON back */ } },
+} satisfies Tools;
+
+export default {
+  async message(event, ctx) { await ctx.agent(event.channel).send(event.message.content, { stream: true }); },
+} satisfies Bot;
+```
+
+- `send` returns `{ turn }` at once. `stream: true` writes the answer as the reply (or the command's response);
+  `{ channel }` posts it there; without it, answer from the `agent` handler (`phase`, `text`, `stopped`, `error`; no
+  `ctx.reply`). It throws when the AI budget is used or 4 turns run. `reset()` forgets the conversation.
+- A tool's `run` is an event of its own (30 s; `timeoutMs` up to 120,000) with `ctx` but `reply`; it returns JSON;
+  key side effects by `call.id`. Agents idle 30 days are deleted.

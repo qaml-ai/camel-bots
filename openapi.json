@@ -2022,7 +2022,8 @@
                 "message",
                 "command",
                 "interaction",
-                "schedule"
+                "schedule",
+                "agent"
               ]
             }
           },

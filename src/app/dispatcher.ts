@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome } from "../types.ts";
-import { DiscordBotHost, type BotDirectory, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
-import { runEvent, type CodeExecutor } from "../runtime/index.ts";
+import { DiscordBotHost, HostError, type BotDirectory, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { AGENT_LIMITS, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import type { Ai } from "./ai.ts";
+import type { BotAgents } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
 import { RecordingDiscordHost, type PreviewAction } from "./preview.ts";
 import type { Schedules } from "./schedules.ts";
@@ -28,13 +29,16 @@ export interface DispatcherOptions {
   schedules: Schedules;
   outbound: Outbound;
   ai: Ai;
+  /** The bots' camelRun agents (ctx.agent); without them, `ctx.agent` says agents are not set up here. */
+  agents?: BotAgents;
   /** `apps`: bring-your-own apps, whose bots act with their own app's token and webhooks. */
   discord: { rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; threads?: ThreadMap; apps?: DiscordApps };
   internalSecret: string;
   pool?: CodeExecutor;
 }
 
-export type Dispatched = { ran: false; reason: string } | { ran: true; node: string; outcome: EventOutcome };
+/** `retry`: it did not run for a reason that may pass (its owner could not be reached), not one that will stay. */
+export type Dispatched = { ran: false; reason: string; retry?: boolean } | { ran: true; node: string; outcome: EventOutcome };
 
 /** A draft's event run against the bot's preview database (`store`), never its live one. */
 export interface PreviewRequest { bot: string; store: string; script: string; manifest: BotManifest; event: BotEvent }
@@ -48,6 +52,15 @@ export function commitReason(error: unknown): "code" | "host" {
   const code = (error as { code?: unknown })?.code;
   if (code === "quota" || code === "timeout" || code === "refused") return "code";
   return typeof code === "string" && code.startsWith("ERR_SQLITE") ? "code" : "host";
+}
+
+/** The table in each bot's database of the agent turns delivered to it. */
+const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
+
+/** A tool event's limits: its tool's `timeoutMs` (30 s by default) and `cpuMs`, within an event's maximums. */
+function toolLimits(version: BotVersion, name: string) {
+  const tool = version.manifest.tools?.find(entry => entry.name === name);
+  return { wallMs: tool?.timeoutMs ?? AGENT_LIMITS.toolTimeoutMs.default, ...(tool?.cpuMs ? { cpuMs: tool.cpuMs } : {}) };
 }
 
 export function sameSecret(given: string | null, secret: string) {
@@ -83,7 +96,7 @@ export class Dispatcher {
     try {
       return await this.onOwner(event.bot, hops, () => this.runHere(event), "/internal/events", { event }, response => response.json() as Promise<Dispatched>);
     } catch (error) {
-      return this.failed(event, (error as Error).message);
+      return { ...(await this.failed(event, (error as Error).message)), retry: true };
     }
   }
 
@@ -141,7 +154,7 @@ export class Dispatcher {
   }
 
   /** An event that never ran: say so in the log, and to the user when it is an interaction waiting on "thinking…". */
-  private async failed(event: BotEvent, reason: string): Promise<Dispatched> {
+  private async failed(event: BotEvent, reason: string): Promise<{ ran: false; reason: string }> {
     console.error(JSON.stringify({ type: "event_not_run", bot: event.bot, kind: event.kind, reason }));
     // Interaction webhooks need no token, only the app the interaction came to.
     const app = await this.options.discord.directory.bot(event.bot).then(profile => profile?.app, () => undefined);
@@ -178,26 +191,71 @@ export class Dispatcher {
         at: (name, when, data) => schedules.at(event.bot, name, when, data),
         cancel: name => schedules.cancel(event.bot, name),
       },
+      agent: this.agentHost(event, discord),
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
     };
     await database.beginEvent();
+    // An agent event's delivery runs its handler once: its id goes into the bot's database with the handler's writes.
+    const delivery = event.kind === "agent" ? event.delivery : undefined;
+    if (delivery) {
+      let seen: boolean;
+      try {
+        await database.sql.exec(DELIVERIES_TABLE, []);
+        seen = (await database.sql.query("select 1 from _camel_deliveries where id = ?", [delivery])).length > 0;
+      } catch (error) {
+        database.abortEvent();
+        throw error;
+      }
+      if (seen) {
+        database.abortEvent();
+        return { ran: false, reason: "the turn was delivered already" };
+      }
+    }
+    const delivered = async () => {
+      // (Again: a failed handler's rollback took the table with it, when this event made it.)
+      await database.sql.exec(DELIVERIES_TABLE, []);
+      await database.sql.exec("insert into _camel_deliveries (id, at) values (?, ?)", [delivery!, Date.now()]);
+      await database.sql.exec("delete from _camel_deliveries where at < ?", [Date.now() - 30 * 24 * 3600_000]);
+    };
     let outcome: EventOutcome;
     try {
-      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}) });
+      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();
       throw error;
     }
     if (outcome.ok) {
-      try { await database.commitEvent(); }
-      catch (error) {
+      try {
+        if (delivery) await delivered();
+        await database.commitEvent();
+      } catch (error) {
         outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` };
       }
-    } else database.abortEvent();
+    } else {
+      database.abortEvent();
+      // The handler failed: its writes are gone, and its delivery is recorded alone, so it is not run again.
+      if (delivery) {
+        await database.beginEvent();
+        try { await delivered(); await database.commitEvent(); }
+        catch (error) { database.abortEvent(); console.error(JSON.stringify({ type: "delivery_record_failed", bot: event.bot, error: (error as Error).message })); }
+      }
+    }
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
     await this.record(version, event, outcome).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     return { ran: true, node: this.options.node, outcome };
+  }
+
+  /** `ctx.agent` for a live event: the bot's agents, streaming through the event's Discord host. */
+  private agentHost(event: BotEvent, discord: DiscordBotHost): BotHost["agent"] {
+    const agents = this.options.agents;
+    const missing = async (): Promise<never> => { throw new HostError("Agents are not set up on this server"); };
+    if (!agents) return { send: missing, stop: missing, reset: missing };
+    return {
+      send: (name, key, text, options) => agents.send({ bot: event.bot, event, name, key, text, options, stream: discord }),
+      stop: (name, key) => agents.stop(event.bot, name, key),
+      reset: (name, key) => agents.reset(event.bot, name, key),
+    };
   }
 
   private async previewHere(request: PreviewRequest): Promise<PreviewResult> {
@@ -205,6 +263,7 @@ export class Dispatcher {
     const { bot, event } = request;
     const database = await store.open(request.store);
     const discord = new RecordingDiscordHost(event);
+    const previewLogs: EventOutcome["logs"] = [];
     const host: BotHost = {
       discord,
       sql: database.sql,
@@ -213,13 +272,19 @@ export class Dispatcher {
       ai: req => ai.run(bot, req),
       // A preview sets no schedules: they would fire the live bot.
       schedule: { every: async () => {}, at: async () => {}, cancel: async () => {} },
+      // A preview starts no turns: they would be real, and stream into Discord.
+      agent: {
+        send: async (name, key) => { previewLogs.push({ level: "warn", message: `agent.send to ${name ?? "the agent"} (key ${key}) was not run: a preview starts no agent turns`, at: Date.now() }); return { turn: "preview" }; },
+        stop: async () => {},
+        reset: async () => {},
+      },
       log: () => {},
     };
     const version: BotVersion = { bot, version: 0, script: request.script, manifest: request.manifest, createdAt: Date.now() };
     await database.beginEvent();
     let outcome: EventOutcome;
     try {
-      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}) });
+      outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();
       throw error;
@@ -228,6 +293,7 @@ export class Dispatcher {
       try { await database.commitEvent(); }
       catch (error) { outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` }; }
     } else database.abortEvent();
+    if (previewLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...previewLogs].sort((a, b) => a.at - b.at) };
     return { outcome, actions: discord.actions };
   }
 
@@ -237,7 +303,7 @@ export class Dispatcher {
       insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel)
       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
-        event.kind === "command" ? event.name : event.kind === "interaction" ? event.customId : null, event.user?.id ?? null, event.user?.name ?? null, event.channel]);
+        event.kind === "command" || event.kind === "tool" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name : null, event.user?.id ?? null, event.user?.name ?? null, event.channel]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;
     await db.query(`

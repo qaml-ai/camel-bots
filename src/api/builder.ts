@@ -610,15 +610,17 @@ export class Builder {
         },
       }),
       preview: tool({
-        description: "Run one event against the open bot's draft (/bot), with a scratch database that persists between previews. Returns the outcome (errors, logs) and the Discord actions the bot took (recorded, not sent).",
+        description: "Run one event against the open bot's draft (/bot), with a scratch database that persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent). kind tool calls one of the bot's tools as an agent would; agent turns (agent.send) are not run in a preview.",
         input: schema.Object({
           bot,
-          kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction")]),
+          kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool")]),
           content: schema.Optional(schema.String({ description: "message: its text" })),
           command: schema.Optional(schema.String({ description: "command: the command's name" })),
           options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options" })),
           customId: schema.Optional(schema.String({ description: "interaction: the component's customId" })),
           values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values" })),
+          tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
+          args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),
         }),
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,
