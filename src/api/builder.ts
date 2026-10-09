@@ -850,15 +850,17 @@ export class Builder {
       save: publishTool({
         description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the call fails with the problems (file:line: message).",
         project: identity => this.openDraft(identity),
+        // The check's handlers and the files it read go on to store: nothing is worked out twice.
         validate: async files => {
-          const { problems } = await bots.checkDraft(draftOf(files));
-          const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) => ({ ...(file ? { path: file } : {}), ...(line ? { line } : {}), message }));
-          return problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown;
-        },
-        store: async (files, version, { project }) => {
-          const { bot: found } = project as DraftProject;
           const draft = draftOf(files);
-          return { bot: found, ...await bots.saveDraft(found.id, draft.files, version.seq), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
+          const { problems, handlers } = await bots.checkDraft(draft);
+          const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) => ({ ...(file ? { path: file } : {}), ...(line ? { line } : {}), message }));
+          return { problems: problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown, data: { draft, handlers } };
+        },
+        store: async (_files, version, { project, checked }) => {
+          const { bot: found } = project as DraftProject;
+          const { draft, handlers } = checked!;
+          return { bot: found, ...await bots.saveDraft(found.id, draft.files, version.seq), handlers, ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
         },
         published: ({ stored }) => stored,
       }),

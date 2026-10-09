@@ -2,7 +2,7 @@
 // the user's and the app's REST calls) and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createNode, type BotsNode } from "../src/app/index.ts";
@@ -179,9 +179,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const tools = `${publicUrl}/builder/mcp`;
   const mcp = (request: Request) => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
   const tool = async (name: string, args: Record<string, unknown>, identity = { subject: USERS.ana.id, context: { builder: "user" } as Record<string, unknown>, agent: agent.id }) => {
-    // Each call with its own idempotency key, as camelRun sends one (without it, every call here would be JSON-RPC id 1).
-    const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": randomUUID() } } };
-    const result = (await (await mcp(await runtime.request(tools, message, identity))).json()).result;
+    const result = await runtime.callTool(mcp, tools, name, args, identity);
     const text = (result.content[0] as { text: string }).text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
   };
@@ -496,7 +494,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "add" })).body.actions[0].message.content, "count 3");
   // Saved: a snapshot of the draft (a version of its project), read, checked and stored as the saved code.
   const savedNow = (await tool("save", {})).value;
-  assert.deepEqual(savedNow, { bot: { id: bot.id, name: "counter-bot" }, saved: true, files: ["NOTES.md", "bot.ts", "lib/words.ts"], ignored: ["scratch.txt"] });
+  assert.deepEqual(savedNow, { bot: { id: bot.id, name: "counter-bot" }, saved: true, files: ["NOTES.md", "bot.ts", "lib/words.ts"], handlers: ["command"], ignored: ["scratch.txt"] });
   assert.deepEqual(published().map(snapshot => snapshot.seq), [volume.seq]);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["NOTES.md", "bot.ts", "lib/words.ts"]);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, true);
