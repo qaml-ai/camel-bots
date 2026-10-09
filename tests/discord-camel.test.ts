@@ -84,7 +84,7 @@ test("/camel is created once, edited when it changes, left alone when it matches
   };
   assert.equal(await syncCamelCommand(rest, APP, subs), "created");
   const created = fake.find("POST", `/applications/${APP}/commands`).at(-1)!.body;
-  assert.deepEqual([created.name, created.contexts, created.integration_types, created.default_member_permissions], ["camel", [0, 1], [0], undefined]);
+  assert.deepEqual([created.name, created.contexts, created.integration_types, created.default_member_permissions], ["camel", [0, 1, 2], [0, 1], undefined]);
   assert.deepEqual(created.options.map((o: { name: string }) => o.name), ["add", "remove"]);
   assert.equal(created.options[0].options[0].autocomplete, true);
   // As Discord answers it, with its defaults and ids.

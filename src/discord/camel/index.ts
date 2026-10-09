@@ -4,9 +4,10 @@
  * autocomplete. Bot names can't be "camel" (RESERVED_NAMES), and CommandRegistrar only diffs guild commands, so the two
  * never meet.
  *
- * Contexts and permissions are per top-level command, not per subcommand: `/camel` is usable in servers and in the
- * bot's DMs, with no default_member_permissions (that would hide every subcommand from everyone without them), so a
- * subcommand that needs a server or a permission checks for itself (`invocation.permissions`).
+ * Contexts and permissions are per top-level command, not per subcommand: `/camel` is usable in servers, in the
+ * bot's DMs, and in any DM once someone adds camel to their apps (a user install), with no default_member_permissions
+ * (that would hide every subcommand from everyone without them), so a subcommand that needs a server or a permission
+ * checks for itself (`invocation.permissions`).
  *
  * Every answer is private (ephemeral). A subcommand that answers within the time budget answers directly; a slower one
  * gets a private "thinking…" and its answer edits it.
@@ -48,9 +49,9 @@ export interface CamelCommandDef {
   name: typeof CAMEL;
   description: string;
   options: RawCommandOptionDef[];
-  /** 0: servers, 1: the bot's DMs. */
+  /** 0: servers, 1: the bot's DMs, 2: other DMs and group DMs (with camel added to the user's apps). */
   contexts: number[];
-  /** 0: installed to a server. */
+  /** 0: installed to a server; 1: to a user (their apps), so /camel create and camel-builder's DMs work anywhere. */
   integration_types: number[];
 }
 
@@ -58,10 +59,10 @@ export function camelCommand(subcommands: readonly CamelSubcommand[]): CamelComm
   return {
     type: 1,
     name: CAMEL,
-    description: "camel bots: add your bots to channels",
+    description: "camel bots: build bots, and add them to channels",
     options: subcommands.map(sub => sub.def),
-    contexts: [0, 1],
-    integration_types: [0],
+    contexts: [0, 1, 2],
+    integration_types: [0, 1],
   };
 }
 

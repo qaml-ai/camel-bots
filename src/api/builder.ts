@@ -45,7 +45,15 @@ export interface BuilderConfig {
   apps?: DiscordApps;
   /** Bug reports and feedback about camel-bots (report_issue); absent, the tool says it is off. */
   reports?: IssueReports;
+  /** What each person may use of their camel-builder, from the web and Discord alike (admit): BUILDER_LIMITS by default. */
+  limits?: Partial<BuilderLimits>;
 }
+
+/** What a person may use of their camel-builder: its spend per UTC day, and how many messages in a window. */
+export interface BuilderLimits { dailyUsd: number; messages: number; windowMs: number }
+export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd: 5, messages: 20, windowMs: 10 * 60_000 });
+/** Why a message is refused when the day's spend is used: also what a turn stopped by the limit says. */
+export const dailyBuilderLimit = (usd: number) => `You've used today's camel-builder budget ($${usd}). It resets at midnight UTC.`;
 
 /** The chat's route: @camelai/run's agent handler, for the chat client's sends, answers, stops and tokens. */
 export const CHAT_PATH = "/api/builder/chat";
@@ -179,12 +187,14 @@ export class Builder {
   private prunedAt = 0;
   /** Each owner's turn at their lock in this process, by owner (forOwner): the last turn's end. */
   private readonly ownerQueues = new Map<string, Promise<void>>();
+  readonly limits: Readonly<BuilderLimits>;
 
   /** /api/builder/chat: @camelai/run's agent handler. */
   readonly chat: AgentHandler;
 
   constructor(config: BuilderConfig) {
     this.config = config;
+    this.limits = { ...BUILDER_LIMITS, ...config.limits };
     this.agents = new Agents({ apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
     this.drafts = config.drafts ?? new Drafts(config.db, this.agents.runtime, bot => draftKey(config.publicUrl, bot));
     this.chat = createAgentHandler({
@@ -210,14 +220,15 @@ export class Builder {
   }
 
   /**
-   * Before a message reaches the agent: too long a one is refused (413). `data.viewing`, the bot the person has open
-   * in the app, goes along as the message's metadata when it is theirs (the model never sees metadata); the text is
-   * the person's own.
+   * Before a message reaches the agent: too long a one is refused (413), and one past the person's limits (admit) is
+   * refused with why (429). `data.viewing`, the bot the person has open in the app, goes along as the message's metadata
+   * when it is theirs (the model never sees metadata); the text is the person's own.
    */
   private async onSend({ auth, text, data }: SendEvent) {
-    if (text.length > MAX_MESSAGE) {
-      throw new Response(JSON.stringify({ error: { code: "message_too_long", message: `A message is at most ${MAX_MESSAGE} characters` } }), { status: 413, headers: { "content-type": "application/json" } });
-    }
+    const refuse = (status: number, code: string, message: string) => new Response(JSON.stringify({ error: { code, message } }), { status, headers: { "content-type": "application/json" } });
+    if (text.length > MAX_MESSAGE) throw refuse(413, "message_too_long", `A message is at most ${MAX_MESSAGE} characters`);
+    const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId));
+    if (refused) throw refuse(429, "builder_limit", refused);
     const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
     if (typeof viewing === "string" && (await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount) return { metadata: { viewing } };
     return {};
@@ -364,6 +375,76 @@ export class Builder {
   async state(owner: string) {
     const { rows } = await this.config.db.query("select agent, open_bot from builder_agents where owner = $1", [owner]);
     return { endpoint: CHAT_PATH, agentId: (rows[0]?.agent as string | undefined) ?? null, openBot: (rows[0]?.open_bot as string | null | undefined) ?? null };
+  }
+
+  /**
+   * Whether the owner may send their camel-builder (`agent`) a message now, from the web or Discord: null, or why not,
+   * in a sentence for them. At most `limits.messages` in `limits.windowMs`, and `limits.dailyUsd` of spend per UTC day.
+   * The spend is camelRun's to count and stop: the agent's own spend limit, set afresh (and so counted from zero) on the
+   * first message of each day, counts every turn's model calls and transcriptions, wherever the turn came from. A
+   * message that is let through counts towards the rate.
+   */
+  async admit(owner: string, agent: string): Promise<string | null> {
+    const { db } = this.config;
+    const { dailyUsd, messages, windowMs } = this.limits;
+    const { rows: [recent] } = await db.query("select count(*)::int as n, min(at) as first from builder_sends where owner = $1 and at > now() - make_interval(secs => $2)", [owner, windowMs / 1000]);
+    if (recent.n >= messages) {
+      const wait = Math.max(1, Math.ceil((new Date(recent.first).getTime() + windowMs - Date.now()) / 60_000));
+      return `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`;
+    }
+    const { rows: [limit] } = await db.query(
+      "select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current from builder_agents where owner = $1", [owner, agent]);
+    if (limit?.current) {
+      const found = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}`, undefined, INPUTS_CALL_MS, "read the agent") as { spendLimit?: { usd: number; spent: number } | null };
+      if (found.spendLimit && found.spendLimit.spent >= found.spendLimit.usd) return dailyBuilderLimit(dailyUsd);
+    } else {
+      // A new day (or a new agent): the limit set again, counting from zero.
+      await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: dailyUsd } }, INPUTS_CALL_MS, "set the agent's spend limit");
+      await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2 where owner = $1", [owner, agent]);
+    }
+    await db.query("insert into builder_sends (owner) values ($1)", [owner]);
+    this.pruneSends();
+    return null;
+  }
+
+  /** builder_sends kept a day, deleted now and then. */
+  private prunedSendsAt = 0;
+  private pruneSends() {
+    if (Date.now() - this.prunedSendsAt < 3_600_000) return;
+    this.prunedSendsAt = Date.now();
+    void this.config.db.query("delete from builder_sends where at < now() - interval '1 day'")
+      .catch(error => console.error(JSON.stringify({ type: "builder_sends_prune_failed", error: (error as Error).message })));
+  }
+
+  /**
+   * A Discord user as a camel-bots user: Discord vouched for who they are (a gateway message or an interaction), as it
+   * does at sign-in, so they are made a user on first use, and their name and avatar kept up to date.
+   */
+  async discordUser(user: { id: string; username: string; global_name?: string | null; avatar?: string | null }) {
+    const avatarUrl = user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png` : null;
+    await this.config.db.query(`
+      insert into users (id, name, avatar_url) values ($1, $2, $3)
+      on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now()
+      where users.name is distinct from excluded.name or users.avatar_url is distinct from excluded.avatar_url`, [user.id, user.global_name || user.username, avatarUrl]);
+  }
+
+  /** The agent's pending inputs (an agent camelRun no longer has waits on nothing). */
+  async pendingInputs(agent: string): Promise<AgentInput[]> {
+    try { return await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}/inputs?state=pending`, undefined, INPUTS_CALL_MS, "list the agent's questions") as AgentInput[]; }
+    catch (error) {
+      if ((error as { status?: number }).status === 404) return [];
+      throw error;
+    }
+  }
+
+  /** Answer one of the agent's inputs as `from` (camelRun checks they may, and approvedCaller that they are its person). */
+  async answerInput(agent: string, input: string, answer: { action: "accept" | "decline"; content?: unknown }, from: { id: string; name?: string }) {
+    return await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(agent)}/inputs/${encodeURIComponent(input)}`, { ...answer, from }, INPUTS_CALL_MS, "answer the agent's question") as { input: AgentInput };
+  }
+
+  /** Forget how the owner's agent was set up, so the next ensureAgent asks camelRun again (it said the agent is gone). */
+  async forgetAgent(owner: string, agent: string) {
+    await this.config.db.query("update builder_agents set setup = '' where owner = $1 and agent = $2", [owner, agent]);
   }
 
   /**

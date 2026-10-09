@@ -112,6 +112,7 @@ export interface RawUser {
   id: Snowflake;
   username: string;
   global_name?: string | null;
+  avatar?: string | null;
   bot?: boolean;
 }
 

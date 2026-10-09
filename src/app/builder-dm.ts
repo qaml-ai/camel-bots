@@ -1,0 +1,656 @@
+/**
+ * camel-builder in Discord DMs: a person builds their bots by talking to the shared camel app, with the same agent, and
+ * so the same conversation, as the web chat (src/api/builder.ts).
+ *
+ * - A DM for camel-builder (`dmTarget`: no bot's) is sent to the person's agent as them, within the same limits as the
+ *   web (Builder.admit). Its files go along by URL (camelRun fetches them, and transcribes a voice message). A plain
+ *   reply while camel-builder waits on its question answers the question instead.
+ * - Each turn started here is a row (builder_dm_turns), leased to the node that follows it, as bots' agent turns are
+ *   (turns.ts): its answer streams into the DM (stream.ts), with what it is doing as a status line under it.
+ * - A turn that asks the person something (publish, roll back or delete a bot; ask_user; a token's page) ends there
+ *   (camelRun's runs can't wait on people): each input is posted as a card, with buttons or selects, and the row waits.
+ *   A click answers it as that person, through camelRun, which checks they may, and the approved tools check it is
+ *   their own approval. Once the last input is answered, the run that resumes the turn streams in turn; one closed
+ *   by a new message (or expired) ends it. Answers given in the web chat update the cards here too.
+ * - After a bot is published, its card offers to add it to a server.
+ *
+ * Only turns started here stream here: the web chat shows them all.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import type pg from "pg";
+import type { AgentInput } from "@camelai/run";
+import type { Snowflake } from "../types.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser } from "../discord/index.ts";
+import { MAX_MESSAGE, dailyBuilderLimit, type Builder } from "../api/builder.ts";
+import type { CamelRun, RequestRecord } from "./camelrun.ts";
+import { TurnStream, type StreamState } from "./stream.ts";
+import { TurnText, toolStatus } from "./turns.ts";
+
+export const BUILDER_DM_LIMITS = Object.freeze({
+  /** How long a node holds a turn it follows before another may take it. */
+  leaseMs: 60_000,
+  /** Files a DM sends along at most (Discord allows 10), and the largest (camelRun fetches up to 64 MiB). */
+  files: 10,
+  fileBytes: 25 * 1024 * 1024,
+  /** How long a turn waits on its cards (camel-builder's questions expire after a day). */
+  waitMs: 26 * 3600_000,
+  /** How long an answered input's resuming run may take to appear before the turn is taken as closed. */
+  resumeGraceMs: 30_000,
+  /** Questions a card shows (one select each, and a submit button: Discord allows 5 rows), and options per select. */
+  questions: 4,
+  options: 25,
+});
+
+/** camelRun's id for the run that resumes a turn suspended in `request` once its inputs are answered (resumeId there). */
+export const resumeId = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
+
+/** The approved tools, as their cards ask. */
+const APPROVALS: Record<string, { verb: string; yes: string; no: string; danger?: boolean }> = {
+  publish_bot: { verb: "Publish", yes: "Publish", no: "Not now" },
+  rollback_bot: { verb: "Roll back", yes: "Roll back", no: "Not now" },
+  delete_bot: { verb: "Delete", yes: "Delete it", no: "Keep it", danger: true },
+};
+
+const toolName = (name: string) => name.replace(/^bot__/, "");
+const shortPath = (path: unknown) => typeof path === "string" ? path.replace(/^\/bot\//, "").replace(/^\/workspace\//, "") : "";
+const clipText = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
+
+/** A builder tool call as the stream's status line. */
+export function builderToolStatus(name: string, args: unknown): string {
+  const given = (args ?? {}) as Record<string, unknown>;
+  const bot = typeof given.bot === "string" && !/^b[0-9a-f]{16}$/.test(given.bot) ? ` ${given.bot.replace(/^@?/, "@")}` : "";
+  switch (toolName(name)) {
+    case "list_bots": return "📋 looking at your bots";
+    case "open_bot": return `📂 opening${bot || " a bot"}`;
+    case "create_bot": return `✨ creating${typeof given.name === "string" ? ` @${given.name}` : " a bot"}`;
+    case "read_sdk_reference": return "📖 reading the bot SDK";
+    case "read": case "ls": case "glob": case "grep": return "📄 reading the code";
+    case "write": case "edit": return `✏️ editing ${shortPath(given.path) || "the code"}`;
+    case "check": return "🔍 checking the code";
+    case "save": return "💾 saving";
+    case "preview": return "▶️ trying it out";
+    case "logs": return `📜 reading${bot}'s logs`.replace("reading's", "reading its");
+    case "versions": case "read_version_file": return "🗂 looking at versions";
+    case "update_bot": case "switch_app": case "enable_message_content": case "update_app_profile": return "⚙️ changing settings";
+    case "publish_bot": return "🚀 publishing";
+    case "rollback_bot": return "⏪ rolling back";
+    case "delete_bot": return "🗑 deleting";
+    case "report_issue": return "📨 sending a report";
+    default: return toolStatus(name, args);
+  }
+}
+
+/** A card's state, as builder_dm_turns.inputs keeps it, by input id. */
+interface CardRow { message: Snowflake; content: string; picks?: Record<string, string[]>; state?: string; answering?: string }
+
+interface TurnRow {
+  id: string; owner: string; agent: string; channel: Snowflake; request: string; state: "running" | "waiting" | "ended";
+  stream: StreamState | null; inputs: Record<string, CardRow>; created_at: Date;
+}
+
+export interface BuilderDmOptions {
+  db: pg.Pool;
+  node: string;
+  builder: Builder;
+  camelRun: CamelRun;
+  /** The shared app's REST client and its application id. */
+  rest: DiscordRest;
+  applicationId: Snowflake;
+  directory: BotDirectory;
+  publicUrl: string;
+  /** Where "Add to a server" goes for a bot just published; by default its page in the web app. */
+  addUrl?: (bot: { id: string; name: string }) => string;
+  tickMs?: number;
+}
+
+const NONE = { parse: [] as string[] };
+type Component = Record<string, unknown>;
+const row = (components: Component[]): Component => ({ type: ComponentType.ACTION_ROW, components });
+const button = (label: string, style: number, target: { customId: string } | { url: string }): Component =>
+  ({ type: ComponentType.BUTTON, label: clipText(label, 80), style, ...("url" in target ? { url: target.url } : { custom_id: target.customId }) });
+const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+
+/** What a question input's card asks: each question with its options, up to the card's limits. */
+type Question = { question: string; header?: string; options: { label: string; description?: string }[]; multiSelect: boolean; allowOther: boolean };
+
+export class BuilderDm {
+  private readonly options: BuilderDmOptions;
+  private readonly following = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  private timer?: ReturnType<typeof setTimeout>;
+  private stopped = true;
+
+  constructor(options: BuilderDmOptions) { this.options = options; }
+
+  // --- Messages ---
+
+  /** A DM for camel-builder: sent to the person's agent (or answering its question), and its turn followed here. */
+  async message(message: RawMessage): Promise<void> {
+    const { builder } = this.options;
+    const author = message.author;
+    const channel = message.channel_id;
+    const attached = message.attachments ?? [];
+    const files = attached.filter(file => file.size <= BUILDER_DM_LIMITS.fileBytes).slice(0, BUILDER_DM_LIMITS.files)
+      .map(file => ({ url: file.url, name: file.filename, ...(file.content_type ? { contentType: file.content_type } : {}) }));
+    const skipped = attached.length - files.length;
+    const text = message.content.trim();
+    if (!text && !files.length) {
+      if (skipped) await this.say(channel, `That file is too big for camel-builder (${BUILDER_DM_LIMITS.fileBytes / 1024 / 1024} MB at most).`);
+      return;
+    }
+    if (text.length > MAX_MESSAGE) return void await this.say(channel, `That's too long for camel-builder: ${MAX_MESSAGE.toLocaleString("en-US")} characters at most.`);
+    await builder.discordUser(author);
+    let agent = await builder.ensureAgent(author.id);
+    const refused = await builder.admit(author.id, agent);
+    if (refused) return void await this.say(channel, refused);
+    if (text && !files.length && await this.answerWithWords(author, agent, channel, text)) return;
+
+    const id = `dm_${randomBytes(12).toString("hex")}`;
+    const stream: StreamState = { target: { kind: "channel", channel }, messages: [] };
+    await this.options.db.query(`
+      insert into builder_dm_turns (id, owner, agent, channel, request, state, stream, lease_node, lease_until)
+      values ($1, $2, $3, $4, $1, 'running', $5, $6, now() + $7 * interval '1 millisecond')`,
+      [id, author.id, agent, channel, JSON.stringify(stream), this.options.node, BUILDER_DM_LIMITS.leaseMs]);
+    const prompt = (to: string) => this.options.camelRun.prompt(to, {
+      text: skipped ? `${text}\n\n(${skipped} more file${skipped === 1 ? " was" : "s were"} too big to send along.)`.trim() : text,
+      requestId: id, from: { id: author.id, name: author.global_name || author.username }, metadata: { via: "discord" },
+      ...(files.length ? { files } : {}),
+    });
+    try {
+      try { await prompt(agent); }
+      catch (error) {
+        if ((error as { status?: number }).status !== 404) throw error;
+        // camelRun no longer has the agent (deleted, say): made again, and sent once more.
+        await builder.forgetAgent(author.id, agent);
+        agent = await builder.ensureAgent(author.id);
+        await this.options.db.query("update builder_dm_turns set agent = $2 where id = $1", [id, agent]);
+        await prompt(agent);
+      }
+    } catch (error) {
+      await this.options.db.query("delete from builder_dm_turns where id = $1", [id]);
+      const status = (error as { status?: number }).status;
+      console.error(JSON.stringify({ type: "builder_dm_send_failed", owner: author.id, status, error: (error as Error).message }));
+      return void await this.say(channel, status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
+        : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.");
+    }
+    await this.watch(id);
+  }
+
+  /**
+   * A plain reply to camel-builder's question (its latest pending one): its answer, when the reply fits every question
+   * it asks (an option's label, or the person's own words where it takes them). Whether it was answered.
+   */
+  private async answerWithWords(user: RawUser, agent: string, channel: Snowflake, text: string): Promise<boolean> {
+    const asked = (await this.options.builder.pendingInputs(agent)).find(input => input.kind === "question");
+    const questions = (asked?.detail.questions ?? []) as Question[];
+    if (!asked || !questions.length) return false;
+    const answers: Record<string, string | string[]> = {};
+    for (const question of questions) {
+      const label = question.options.find(option => option.label.toLowerCase() === text.toLowerCase())?.label;
+      if (!label && !question.allowOther) return false;
+      const value = label ?? clipText(text, 2_000);
+      answers[question.question] = question.multiSelect ? [value] : value;
+    }
+    const card = await this.cardOf(user.id, asked.id);
+    const outcome = `✅ ${clipText(text, 200)}`;
+    if (card) await this.answering(card.turn, asked.id, outcome);
+    try { await this.options.builder.answerInput(agent, asked.id, { action: "accept", content: { answers } }, { id: user.id, name: user.global_name || user.username }); }
+    catch (error) {
+      if (card) await this.answering(card.turn, asked.id, null);
+      // Answered or closed just now: the reply goes to camel-builder as a message instead.
+      if ((error as { status?: number }).status === 409) return false;
+      throw error;
+    }
+    if (card) await this.settleCard(card.turn, asked.id, "answered", outcome);
+    else await this.say(channel, "-# Answered camel-builder's question.");
+    return true;
+  }
+
+  /** A message of camel-builder's own in a DM (no mentions), recorded as its, so a reply to it comes back here. */
+  private async say(channel: Snowflake, content: string, components?: Component[]) {
+    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { content, allowed_mentions: NONE, ...(components ? { components } : {}) } });
+    await this.options.directory.recordSent(BUILDER, channel, sent.id).catch(() => {});
+    return sent;
+  }
+
+  // --- /camel create ---
+
+  /**
+   * `/camel create [idea]`: the person's DMs go to camel-builder from now on, and it greets them there (or, with an
+   * idea, takes it as their first message). What the command answers them, privately: where to go on, or, when camel
+   * can't DM them, how to let it.
+   */
+  async create(user: RawUser, channel: Snowflake | null, idea?: string): Promise<string> {
+    await this.options.builder.discordUser(user);
+    let dm: Snowflake;
+    try { dm = (await this.options.rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: user.id } })).id; }
+    catch (error) {
+      console.error(JSON.stringify({ type: "builder_dm_open_failed", user: user.id, error: (error as Error).message }));
+      return this.unreachable();
+    }
+    await this.options.directory.setDmBot(user.id, BUILDER);
+    const given = idea?.trim();
+    try {
+      await this.say(dm, given ? `On it: “${clipText(given, 300)}”`
+        : "What do you want your bot to do? Describe it in a sentence or two, and I'll build it, try it, and put it in your server.");
+    } catch (error) {
+      if (error instanceof DiscordApiError && error.code === 50007) return this.unreachable();
+      throw error;
+    }
+    if (given) void this.ideaLater(user, dm, given);
+    return channel === dm ? "camel-builder is listening: just write here." : `Check your DMs: https://discord.com/channels/@me/${dm}`;
+  }
+
+  /** An idea given with /camel create, sent as the person's first message once the interaction is answered. */
+  private async ideaLater(user: RawUser, channel: Snowflake, idea: string) {
+    await this.message({ id: "0", channel_id: channel, author: user, content: idea }).catch(error => {
+      console.error(JSON.stringify({ type: "builder_dm_idea_failed", user: user.id, error: (error as Error).message }));
+    });
+  }
+
+  private unreachable() {
+    const install = `https://discord.com/oauth2/authorize?client_id=${this.options.applicationId}&integration_type=1&scope=applications.commands`;
+    return `I can't DM you. Allow direct messages from this server's members (Privacy Settings), or add camel to your apps (${install}), then try again.`;
+  }
+
+  // --- Cards ---
+
+  /** The card posted for an input: what it asks, with its buttons or selects (or a link where Discord can't ask it). */
+  private async card(owner: string, input: AgentInput): Promise<{ content: string; components: Component[] }> {
+    const id = input.id;
+    if (input.kind === "approval") {
+      const tool = toolName(String(input.detail.tool ?? ""));
+      const known = APPROVALS[tool];
+      const args = (input.detail.arguments ?? {}) as { bot?: unknown; version?: unknown; summary?: unknown };
+      const name = typeof args.bot === "string"
+        ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, owner])).rows[0]?.name as string | undefined
+        : undefined;
+      const lines = [
+        known ? `**${known.verb} ${name ? `@${name}` : "this bot"}${tool === "rollback_bot" && args.version ? ` to version ${args.version}` : ""}?**` : `**Allow ${tool || "this"} to run?**`,
+        ...(tool === "publish_bot" && typeof args.version === "number" ? [`-# Version ${args.version} again`] : []),
+        ...(typeof args.summary === "string" && args.summary.trim() ? [`> ${clipText(args.summary.trim(), 300)}`] : []),
+        ...(tool === "delete_bot" ? ["-# Its code, versions and data go for good."] : []),
+      ];
+      return {
+        content: lines.join("\n"),
+        components: [row([
+          button(known?.yes ?? "Allow", known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
+          button(known?.no ?? "Deny", ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
+        ])],
+      };
+    }
+    if (input.kind === "url") {
+      const url = String(input.detail.url ?? "");
+      return { content: `**${clipText(input.message, 300)}**\n-# It opens in your browser.`, components: url.startsWith("https://") ? [row([button("Open", ButtonStyle.link, { url })])] : [] };
+    }
+    const questions = (input.detail.questions ?? []) as Question[];
+    const fits = input.kind === "question" && questions.length > 0 && questions.length <= BUILDER_DM_LIMITS.questions && questions.every(question => question.options.length <= BUILDER_DM_LIMITS.options);
+    if (!fits) {
+      return { content: `**${clipText(input.message || "camel-builder has a question for you.", 300)}**\n-# Answer it in the web chat.`, components: [row([button("Open the chat", ButtonStyle.link, { url: this.options.publicUrl })])] };
+    }
+    const own = questions.every(question => question.allowOther);
+    const lines = questions.map(question => `**${clipText(question.question, 300)}**`);
+    if (own) lines.push("-# Or reply with your own words.");
+    const content = lines.join("\n");
+    if (questions.length === 1 && !questions[0].multiSelect && questions[0].options.length <= 5) {
+      return { content, components: [row(questions[0].options.map((option, index) => button(option.label, ButtonStyle.secondary, { customId: `cb:q:${id}:0:${index}` })))] };
+    }
+    const selects = questions.map((question, q) => row([{
+      type: ComponentType.STRING_SELECT, custom_id: `cb:s:${id}:${q}`, placeholder: clipText(question.header ?? question.question, 150),
+      min_values: 1, max_values: question.multiSelect ? question.options.length : 1,
+      options: question.options.map((option, index) => ({ label: clipText(option.label, 100), value: String(index), ...(option.description ? { description: clipText(option.description, 100) } : {}) })),
+    }]));
+    return { content, components: questions.length > 1 ? [...selects, row([button("Send", ButtonStyle.primary, { customId: `cb:sub:${id}` })])] : selects };
+  }
+
+  /** Post the cards of the inputs the turn's run waits on that have none yet. */
+  private async postCards(turn: TurnRow) {
+    const pending = (await this.options.builder.pendingInputs(turn.agent)).filter(input => input.requestId === turn.request).reverse();
+    for (const input of pending) {
+      if (turn.inputs[input.id]) continue;
+      const { content, components } = await this.card(turn.owner, input);
+      const sent = await this.say(turn.channel, content, components);
+      turn.inputs[input.id] = { message: sent.id, content };
+      await this.options.db.query("update builder_dm_turns set inputs = jsonb_set(inputs, array[$2], $3::jsonb), updated_at = now() where id = $1", [turn.id, input.id, JSON.stringify(turn.inputs[input.id])]);
+    }
+    return pending.length;
+  }
+
+  /** The turn row whose card an input of the owner's is. */
+  private async cardOf(owner: string, input: string): Promise<{ turn: TurnRow; card: CardRow } | null> {
+    const { rows } = await this.options.db.query("select * from builder_dm_turns where owner = $1 and inputs ? $2 order by created_at desc limit 1", [owner, input]);
+    const turn = rows[0] as TurnRow | undefined;
+    return turn ? { turn, card: turn.inputs[input] } : null;
+  }
+
+  /**
+   * A card answered or closed: its buttons go, and it says how (once: a second settling of it changes nothing). An
+   * answer given here says what it was (`answering`, kept before it was sent), whichever settles the card first.
+   */
+  private async settleCard(turn: TurnRow, input: string, state: string, outcome: string) {
+    const { rows } = await this.options.db.query(`
+      update builder_dm_turns set inputs = jsonb_set(inputs, array[$2, 'state'], to_jsonb($3::text)), updated_at = now()
+      where id = $1 and inputs ? $2 and not (inputs -> $2 ? 'state') returning inputs -> $2 as card`, [turn.id, input, state]);
+    const card = rows[0]?.card as CardRow | undefined;
+    if (turn.inputs[input]) turn.inputs[input].state ??= state;
+    if (!card) return;
+    const shown = state === "answered" || state === "declined" ? card.answering ?? outcome : outcome;
+    await this.options.rest.patch(`/channels/${turn.channel}/messages/${card.message}`, { body: { content: `${card.content}\n${shown}`, components: [], allowed_mentions: NONE } })
+      .catch(error => console.error(JSON.stringify({ type: "builder_dm_card_failed", turn: turn.id, error: (error as Error).message })));
+  }
+
+  /** What an answer given here will say on its card (or nothing, `outcome` null: the answer didn't go through). */
+  private async answering(turn: TurnRow, input: string, outcome: string | null) {
+    await this.options.db.query(`
+      update builder_dm_turns set inputs = case when $3::text is null then inputs #- array[$2, 'answering'] else jsonb_set(inputs, array[$2, 'answering'], to_jsonb($3::text)) end
+      where id = $1 and inputs ? $2`, [turn.id, input, outcome]);
+  }
+
+  /** How a card reads once its input is settled elsewhere (the web chat, a new message, its expiry). */
+  private static outcome(state: string) {
+    return state === "answered" ? "✅ Answered" : state === "declined" ? "❌ Declined" : state === "expired" ? "-# Expired" : "-# Closed";
+  }
+
+  // --- Components ---
+
+  /**
+   * A click on a card (custom ids `cb:…`): acknowledged at once (Discord gives 3 s), then answered as the person who
+   * clicked, who must be the person the card's agent is for; the card then says how it was answered. Problems are told
+   * privately.
+   */
+  component(interaction: RawInteraction): Response {
+    void this.click(interaction).catch(error => {
+      console.error(JSON.stringify({ type: "builder_dm_click_failed", error: (error as Error).message }));
+      void this.followUp(interaction, "Something went wrong. Try again in a moment.");
+    });
+    return json({ type: ResponseType.DEFERRED_UPDATE_MESSAGE });
+  }
+
+  private followUp(interaction: RawInteraction, content: string) {
+    return this.options.rest.post(`/webhooks/${this.options.applicationId}/${interaction.token}`, { auth: false, body: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } })
+      .catch(error => console.error(JSON.stringify({ type: "builder_dm_follow_up_failed", error: (error as Error).message })));
+  }
+
+  private async click(interaction: RawInteraction) {
+    const user = interaction.member?.user ?? interaction.user;
+    const [, kind, inputId, ...rest] = (interaction.data?.custom_id ?? "").split(":");
+    if (!user || !inputId) return;
+    const { builder, db } = this.options;
+    const agent = (await db.query("select agent from builder_agents where owner = $1", [user.id])).rows[0]?.agent as string | undefined;
+    const input = agent ? (await builder.pendingInputs(agent)).find(entry => entry.id === inputId) : undefined;
+    const found = await this.cardOf(user.id, inputId);
+    if (!agent || !input) {
+      if (!found) return void await this.followUp(interaction, "This isn't yours to answer.");
+      await this.settleCard(found.turn, inputId, "closed", "-# Closed");
+      return void await this.followUp(interaction, "camel-builder isn't waiting on this any more.");
+    }
+    const from = { id: user.id, name: user.global_name || user.username };
+    const answer = async (body: { action: "accept" | "decline"; content?: unknown }, state: string, outcome: string) => {
+      if (found) await this.answering(found.turn, inputId, outcome);
+      try { await builder.answerInput(agent, inputId, body, from); }
+      catch (error) {
+        if (found) await this.answering(found.turn, inputId, null);
+        if ((error as { status?: number }).status === 409) {
+          if (found) await this.settleCard(found.turn, inputId, "closed", "-# Already answered");
+          return void await this.followUp(interaction, "This was already answered.");
+        }
+        throw error;
+      }
+      if (found) await this.settleCard(found.turn, inputId, state, outcome);
+    };
+    if (kind === "a") {
+      const yes = rest[0] === "y";
+      return answer({ action: yes ? "accept" : "decline" }, yes ? "answered" : "declined", yes ? `✅ Approved by ${from.name}` : `❌ Declined by ${from.name}`);
+    }
+    const questions = (input.detail.questions ?? []) as Question[];
+    const labels = (q: number, picked: string[]) => picked.map(index => questions[q]?.options[Number(index)]?.label).filter((label): label is string => !!label);
+    const answers = (picks: Record<string, string[]>) => Object.fromEntries(questions.map((question, q) => [question.question, question.multiSelect ? picks[q] : picks[q]?.[0]]));
+    const shown = (picks: Record<string, string[]>) => `✅ ${questions.map((_, q) => (picks[q] ?? []).join(", ")).join(" · ")}`;
+    if (kind === "q") {
+      const picks = { 0: labels(Number(rest[0]), [rest[1]]) };
+      if (!picks[0].length) return;
+      return answer({ action: "accept", content: { answers: answers(picks) } }, "answered", shown(picks));
+    }
+    if (kind === "s") {
+      const q = Number(rest[0]);
+      const picked = labels(q, interaction.data?.values ?? []);
+      if (!picked.length) return;
+      if (questions.length === 1) return answer({ action: "accept", content: { answers: answers({ 0: picked }) } }, "answered", shown({ 0: picked }));
+      if (found) {
+        await db.query(`
+          update builder_dm_turns set inputs = jsonb_set(inputs, array[$2, 'picks'], coalesce(inputs -> $2 -> 'picks', '{}') || jsonb_build_object($3::text, $4::jsonb))
+          where id = $1 and inputs ? $2`, [found.turn.id, inputId, String(q), JSON.stringify(picked)]);
+      }
+      return;
+    }
+    if (kind === "sub") {
+      const picks = found ? ((await this.cardOf(user.id, inputId))?.card.picks ?? {}) : {};
+      if (questions.some((_, q) => !picks[q]?.length)) return void await this.followUp(interaction, "Pick an answer for each question first.");
+      return answer({ action: "accept", content: { answers: answers(picks) } }, "answered", shown(picks));
+    }
+  }
+
+  // --- Following turns ---
+
+  start() {
+    this.stopped = false;
+    this.schedule();
+  }
+
+  private schedule() {
+    if (this.stopped) return;
+    this.timer = setTimeout(() => void this.tick().finally(() => this.schedule()), this.options.tickMs ?? 5_000);
+    this.timer.unref();
+  }
+
+  /** Renew this node's leases, take over live turns whose lease ran out, and end turns that waited too long. */
+  async tick() {
+    const { db, node } = this.options;
+    try {
+      const mine = [...this.following.keys()];
+      if (mine.length) {
+        const { rows } = await db.query(`
+          update builder_dm_turns set lease_until = now() + $3 * interval '1 millisecond'
+          where id = any($1) and lease_node = $2 and state <> 'ended' returning id`, [mine, node, BUILDER_DM_LIMITS.leaseMs]);
+        const kept = new Set(rows.map(entry => entry.id));
+        for (const id of mine) if (!kept.has(id)) this.following.get(id)?.controller.abort();
+      }
+      await db.query(`
+        update builder_dm_turns set state = 'ended', lease_node = null, lease_until = null, updated_at = now()
+        where state = 'waiting' and created_at < now() - $1 * interval '1 millisecond'`, [BUILDER_DM_LIMITS.waitMs]);
+      const { rows } = await db.query(`
+        update builder_dm_turns set lease_node = $1, lease_until = now() + $2 * interval '1 millisecond'
+        where id in (
+          select id from builder_dm_turns where state <> 'ended' and lease_until < now()
+          order by created_at limit 20 for update skip locked)
+        returning *`, [node, BUILDER_DM_LIMITS.leaseMs]);
+      for (const turn of rows as TurnRow[]) this.follow(turn);
+      await db.query("delete from builder_dm_turns where state = 'ended' and updated_at < now() - interval '7 days'");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_dm_tick_failed", error: (error as Error).message }));
+    }
+  }
+
+  /** A turn this node just started: follow it now. */
+  async watch(id: string) {
+    const { rows } = await this.options.db.query("select * from builder_dm_turns where id = $1 and state <> 'ended' and lease_node = $2", [id, this.options.node]);
+    if (rows[0]) this.follow(rows[0] as TurnRow);
+  }
+
+  private follow(turn: TurnRow) {
+    if (this.stopped || this.following.has(turn.id)) return;
+    const controller = new AbortController();
+    const done = this.run(turn, controller.signal)
+      .catch(error => { if (!controller.signal.aborted) console.error(JSON.stringify({ type: "builder_dm_follow_failed", turn: turn.id, error: (error as Error).message })); })
+      .finally(() => this.following.delete(turn.id));
+    this.following.set(turn.id, { controller, done });
+  }
+
+  private streamOf(turn: TurnRow): TurnStream {
+    const state = turn.stream ?? { target: { kind: "channel" as const, channel: turn.channel }, messages: [] };
+    turn.stream = state;
+    return new TurnStream({
+      bot: BUILDER, rest: this.options.rest, directory: this.options.directory, state,
+      save: async next => { await this.options.db.query("update builder_dm_turns set stream = $2, updated_at = now() where id = $1", [turn.id, JSON.stringify(next)]); },
+    });
+  }
+
+  private async save(turn: TurnRow) {
+    await this.options.db.query("update builder_dm_turns set state = $2, request = $3, stream = $4, updated_at = now() where id = $1 and lease_node = $5",
+      [turn.id, turn.state, turn.request, turn.stream ? JSON.stringify(turn.stream) : null, this.options.node]);
+  }
+
+  /**
+   * Follow a turn to its end: stream each run of it (the first, and each that resumes it once its cards are answered),
+   * and post the cards it waits on in between.
+   */
+  private async run(turn: TurnRow, signal: AbortSignal) {
+    const { camelRun } = this.options;
+    let stream: TurnStream | undefined;
+    let folded = new TurnText();
+    /** Each tool call's name and arguments, by call id, and the bots published (for the add offer). */
+    const calls = new Map<string, { name: string; args: unknown }>();
+    const published: string[] = [];
+    let cursor: string | null = null;
+    let checked = 0;
+    /** When the turn was last seen with none of its inputs pending (waiting): how long its resume may take. */
+    let settledAt: number | null = null;
+    const begin = () => {
+      stream = this.streamOf(turn);
+      stream.start();
+      folded = new TurnText();
+    };
+    if (turn.state === "running") begin();
+    try {
+      while (!signal.aborted) {
+        const polled = await camelRun.events(turn.agent, cursor, 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+        cursor = polled.cursor;
+        let settled = false, resolved = false;
+        for (const { data } of polled.events) {
+          if (data.type === "snapshot") { if (turn.state === "running" && data.requestId === turn.request) folded.snapshot(data.turn); resolved = true; continue; }
+          if (data.type === "response" && data.id === turn.request) { settled = true; continue; }
+          if (data.type !== "event") continue;
+          const event = data.event ?? {};
+          if (event.type === "input_resolved" && turn.inputs[event.id]) {
+            await this.settleCard(turn, event.id, String(event.state), BuilderDm.outcome(String(event.state)));
+            resolved = true;
+            continue;
+          }
+          if (data.requestId !== turn.request || turn.state !== "running") continue;
+          folded.take(event);
+          if (event.type === "tool_execution_start") {
+            calls.set(event.toolCallId, { name: toolName(String(event.toolName ?? "")), args: event.args });
+            folded.status = builderToolStatus(String(event.toolName ?? ""), event.args);
+          }
+          if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "publish_bot") {
+            const bot = (calls.get(event.toolCallId)?.args as { bot?: unknown } | undefined)?.bot;
+            if (typeof bot === "string") published.push(bot);
+          }
+        }
+        if (turn.state === "running") {
+          stream!.show(folded.text, folded.status);
+          // The outcome is the request's record: asked for when the stream says it settled, and now and then anyway.
+          if (settled || Date.now() - checked > 120_000) {
+            checked = Date.now();
+            const record = await camelRun.request(turn.agent, turn.request, settled ? 10 : 0, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+            if (record.state !== "running") {
+              await this.ended(turn, record, stream!, folded.text, published);
+              stream = undefined;
+              if ((turn.state as TurnRow["state"]) === "ended") return;
+              settledAt = null;
+            }
+          }
+          continue;
+        }
+        // Waiting on its cards: once none is pending, the run that resumes it (if they were answered) goes on.
+        if (!resolved && settledAt === null && Date.now() - checked < 60_000) continue;
+        checked = Date.now();
+        if ((await this.options.builder.pendingInputs(turn.agent)).some(input => input.requestId === turn.request)) { settledAt = null; continue; }
+        // Every card closed unanswered (a new message superseded them): nothing resumes it.
+        const cards = Object.values(turn.inputs);
+        if (cards.length && cards.every(card => card.state && !["answered", "declined"].includes(card.state))) {
+          turn.state = "ended";
+          await this.save(turn);
+          return;
+        }
+        const next = resumeId(turn.request);
+        const resumed = await camelRun.requestOrNull(turn.agent, next, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+        if (resumed) {
+          turn.request = next;
+          turn.state = "running";
+          turn.stream = null;
+          begin();
+          await this.save(turn);
+          continue;
+        }
+        // Closed without an answer (a new message, an expiry), or answered a moment ago and not yet resumed.
+        settledAt ??= Date.now();
+        if (Date.now() - settledAt < BUILDER_DM_LIMITS.resumeGraceMs) continue;
+        for (const [id, card] of Object.entries(turn.inputs)) if (!card.state) await this.settleCard(turn, id, "closed", "-# Closed");
+        turn.state = "ended";
+        await this.save(turn);
+        return;
+      }
+    } finally {
+      // Stopped (the node is leaving, or the turn was taken): another node goes on from the row.
+      stream?.close();
+    }
+  }
+
+  /** A run of the turn ended: its answer written, then its cards posted (it waits on them), or the turn ended. */
+  private async ended(turn: TurnRow, record: RequestRecord, stream: TurnStream, streamed: string, published: string[]) {
+    const result = record.outcome?.result;
+    const stopped = result?.stopped ?? record.stopped;
+    if (record.status === "input_required" || stopped === "input_required") {
+      await stream.finish(streamed);
+      turn.state = "waiting";
+      turn.stream = null;
+      await this.save(turn);
+      await this.postCards(turn);
+      return;
+    }
+    const text = result?.reply || streamed;
+    const failed = record.outcome?.error || (result?.error && !["aborted", "cancelled"].includes(String(result.code)));
+    const shown = stopped === "spend_limit" || result?.code === "spend_limit"
+      ? { text: text ? text : dailyBuilderLimit(this.options.builder.limits.dailyUsd), note: text ? "stopped: today's camel-builder budget is used" : "" }
+      : stopped === "turn_limit" || result?.code === "turn_limit" ? { text, note: "stopped: this answer reached its time limit" }
+      : result?.code === "aborted" || result?.code === "cancelled" ? { text, note: "Stopped." }
+      : failed ? { text, note: "Something went wrong answering this; try again." }
+      : { text, note: "" };
+    await stream.finish(shown.text || (shown.note ? "" : "(no answer)"), shown.note);
+    turn.state = "ended";
+    await this.save(turn);
+    await this.offerAdd(turn, published);
+    console.log(JSON.stringify({ type: "builder_dm_turn_ended", turn: turn.id, stopped: stopped ?? null, error: failed ? String(result?.code ?? "failed") : null }));
+  }
+
+  /** After a bot is published (released since the turn began, by a publish_bot call of it): a card to add it to a server. */
+  private async offerAdd(turn: TurnRow, published: string[]) {
+    for (const id of new Set(published)) {
+      const { rows } = await this.options.db.query(`
+        select d.bot, d.name from app_bots b join discord_bots d using (bot) join bot_releases r using (bot)
+        where b.bot = $1 and b.owner = $2 and r.released_at >= $3`, [id, turn.owner, turn.created_at]);
+      if (!rows[0]) continue;
+      const bot = { id: rows[0].bot as string, name: rows[0].name as string };
+      const url = this.options.addUrl?.(bot) ?? new URL(`/bots/${bot.id}`, this.options.publicUrl).toString();
+      await this.say(turn.channel, `**@${bot.name}** is live. Add it to a server, or run \`/camel add\` there.`, [row([button("Add to a server", ButtonStyle.link, { url })])])
+        .catch(error => console.error(JSON.stringify({ type: "builder_dm_offer_failed", turn: turn.id, error: (error as Error).message })));
+    }
+  }
+
+  /** Stop following and hand this node's turns to the others at once (a drain): they go on from their rows. */
+  async stop() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    for (const { controller } of this.following.values()) controller.abort();
+    await Promise.allSettled([...this.following.values()].map(entry => entry.done));
+    await this.options.db.query("update builder_dm_turns set lease_until = now() where lease_node = $1 and state <> 'ended'", [this.options.node])
+      .catch(error => console.error(JSON.stringify({ type: "builder_dm_release_failed", error: (error as Error).message })));
+  }
+
+  /** As if the process died: stop everything at once, releasing nothing (tests of takeover). */
+  crash() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    for (const { controller } of this.following.values()) controller.abort();
+  }
+}

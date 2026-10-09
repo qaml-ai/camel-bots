@@ -13,7 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { MessageEvent, Snowflake } from "../types.ts";
 import { API_VERSION, type RawMessage } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
-import { routeMessage } from "./messages.ts";
+import { BUILDER, dmTarget, routeMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { GatewaySession, GatewaySessionStore } from "./gateway-state.ts";
@@ -442,6 +442,8 @@ export function gatewayHandler(options: {
   self?: () => Promise<Snowflake>;
   /** Claims `MESSAGE_CREATE:<message id>` before its bots run; a message already claimed is skipped (gateway-state.ts). */
   claim?: (key: string) => Promise<boolean>;
+  /** A DM for camel-builder (`dmTarget`), claimed as a bot's message is; without it such DMs go nowhere. */
+  builder?: (message: RawMessage) => void | Promise<void>;
   onError?: (error: unknown) => void;
 }) {
   let appUserId: Snowflake | null = null;
@@ -460,6 +462,12 @@ export function gatewayHandler(options: {
             appUserId = await looking;
           }
           if (!appUserId) return;
+          const message = data as RawMessage;
+          if (options.builder && !message.guild_id && !message.author.bot && !message.webhook_id && (await dmTarget(options.directory, message)) === BUILDER) {
+            if (options.claim && !(await options.claim(`MESSAGE_CREATE:${message.id}`))) return;
+            await Promise.resolve(options.builder(message)).catch(onError);
+            return;
+          }
           const events = await routeMessage(options.directory, appUserId, data as RawMessage, options.threads);
           // Only messages some bot takes are claimed, so other traffic costs no write.
           if (!events.length || (options.claim && !(await options.claim(`MESSAGE_CREATE:${(data as RawMessage).id}`)))) return;

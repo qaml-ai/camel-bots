@@ -1,0 +1,424 @@
+// camel-builder in Discord DMs (src/app/builder-dm.ts) on real nodes: Postgres, Discord faked at its REST and gateway
+// boundary, camelRun faked at its HTTP API (tests/camelrun.ts), whose runs the tests play: their events, how they end,
+// and what they ask. Nothing here runs bot code.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import { CHAT_PATH, MAX_MESSAGE, userAgentKey } from "../src/api/builder.ts";
+import { builderToolStatus } from "../src/app/builder-dm.ts";
+import { BUILDER } from "../src/discord/index.ts";
+import { V8Exec } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { fakeCamelRun, type FakeInput } from "./camelrun.ts";
+import { FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const APP = "500000000000000001";
+const APP_USER = "999000000000000001";
+const USERS = {
+  ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: "abc" },
+  bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
+  cy: { id: "300000000000000003", username: "cy", global_name: "Cy", avatar: null },
+  di: { id: "300000000000000004", username: "di", global_name: "Di", avatar: null },
+};
+type Who = keyof typeof USERS;
+/** Each user's DM channel with the camel app. */
+const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004" };
+const publicUrl = "https://bots.example";
+
+const rest = await new FakeRest().start();
+const gateway = await new FakeGateway().start();
+const camelRun = await fakeCamelRun();
+const keys = ed25519();
+/** Users whose DMs the app can't open (Discord's 50007), and the DM channel /users/@me/channels opens. */
+const closedDms = new Set<string>();
+rest.handler = req => {
+  if (req.method === "GET" && req.path === "/gateway/bot") return { body: { url: gateway.url, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 } } };
+  if (req.method === "POST" && req.path === "/oauth2/token") {
+    const user = new URLSearchParams(req.body).get("code")!.split(":")[0];
+    return { body: { access_token: `token-${user}`, refresh_token: `refresh-${user}`, expires_in: 3600 } };
+  }
+  const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as Who | undefined;
+  if (req.path === "/users/@me" && user) return { body: USERS[user] };
+  if (req.path === "/users/@me") return { body: { id: APP_USER, username: "camel", bot: true } };
+  if (req.method === "POST" && req.path === "/users/@me/channels") {
+    const who = (Object.keys(USERS) as Who[]).find(name => USERS[name].id === req.body.recipient_id)!;
+    return { body: { id: DMS[who], type: 1 } };
+  }
+  const posted = /^\/channels\/(\d+)\/messages$/.exec(req.path);
+  if (req.method === "POST" && posted && [...closedDms].some(name => DMS[name as Who] === posted[1])) return { status: 403, body: { code: 50007, message: "Cannot send messages to this user" } };
+  if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+  return undefined;
+};
+
+const v8 = new V8Exec({ prespawn: 0 });
+const { pool } = await testDatabase();
+const db = pool();
+const nodes: BotsNode[] = [];
+after(async () => {
+  for (const node of nodes) await node.crash().catch(() => {});
+  v8.close();
+  await Promise.all([rest.stop(), gateway.stop(), camelRun.close()]);
+});
+const start = async (name: string, withGateway: boolean) => {
+  const node = await createNode({
+    node: name, database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
+    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { messages: 8, windowMs: 60_000, dailyUsd: 5 } },
+    web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+    turnsTickMs: 100,
+  });
+  nodes.push(node);
+  return node;
+};
+const node = await start("dm-a", true);
+await gateway.until(() => gateway.sessions.size === 1);
+const session = [...gateway.sessions.keys()][0];
+
+const signIn = async (user: Who) => {
+  const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
+  const callback = await fetch(`${node.url}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
+  return callback.headers.get("set-cookie")!.split(";")[0];
+};
+const call = async (cookie: string, method: string, path: string, json?: unknown) => {
+  const response = await fetch(`${node.url}${path}`, {
+    method, headers: { cookie, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
+  });
+  return { status: response.status, body: (response.headers.get("content-type") ?? "").includes("json") ? await response.json() : await response.text() };
+};
+
+/** A DM from `who` to the camel app, through the gateway. */
+const dm = (who: Who, content: string, extra: Record<string, unknown> = {}) => {
+  const id = snowflake();
+  gateway.dispatchTo(session, "MESSAGE_CREATE", { id, channel_id: DMS[who], author: USERS[who], content, ...extra });
+  return id;
+};
+const agentOf = (who: Who) => camelRun.agent(userAgentKey(publicUrl, USERS[who].id));
+/** The prompt the user's agent got with this text, once it came. */
+const prompted = async (who: Who, text: string) => {
+  await until(() => !!agentOf(who)?.prompts.some(prompt => prompt.text === text), 5000);
+  return agentOf(who)!.prompts.find(prompt => prompt.text === text)!;
+};
+const posts = (who: Who) => rest.find("POST", `/channels/${DMS[who]}/messages`);
+const edits = (who: Who) => rest.find("PATCH", new RegExp(`^/channels/${DMS[who]}/messages/\\d+$`));
+/** Resolve once `predicate` holds, asking again every 20 ms (fails after `timeoutMs`). */
+const eventually = async (predicate: () => Promise<boolean>, timeoutMs = 5000) => {
+  for (const deadline = Date.now() + timeoutMs; !(await predicate()); await new Promise(resolve => setTimeout(resolve, 20))) {
+    if (Date.now() > deadline) throw new Error("timed out");
+  }
+};
+/** Once the turn has recorded the card of `input` (a click before then finds no card to say who answered). */
+const carded = (requestId: string, input: string) => eventually(async () => !!(await turnOf(requestId))?.inputs?.[input], 8000);
+/** The id the fake gave a posted message: FakeRest answers each with a fresh id, recorded here by order. */
+const postedIds = new Map<object, string>();
+const prior = rest.handler;
+rest.handler = async req => {
+  const answer = await prior(req);
+  if (answer || req.method !== "POST" || !/^\/channels\/\d+\/messages$/.test(req.path)) return answer;
+  const id = rest.nextId();
+  postedIds.set(req, id);
+  return { body: { id } };
+};
+const idOf = (request: object) => postedIds.get(request)!;
+const contentOf = (who: Who, request: object) => {
+  const id = idOf(request);
+  return (edits(who).filter(edit => edit.path.endsWith(`/${id}`)).at(-1)?.body ?? (request as { body: any }).body) as { content: string; components?: any[] };
+};
+const interact = async (who: Who, customId: string, extra: Record<string, unknown> = {}) => {
+  const token = `token-${snowflake()}`;
+  const body = JSON.stringify({ id: snowflake(), application_id: APP, type: 3, token, channel_id: DMS[who], user: USERS[who], data: { custom_id: customId, component_type: 2, ...extra } });
+  const response = await fetch(`${node.url}/interactions`, { method: "POST", headers: { "content-type": "application/json", ...signRequest(keys.privateKey, body) }, body });
+  return { token, status: response.status, body: await response.json() as { type: number; data?: { content: string } } };
+};
+/** `/camel create` run where `where` says, through the interactions endpoint. */
+const create = async (where: Record<string, unknown>, idea?: string) => {
+  const body = JSON.stringify({
+    id: snowflake(), application_id: APP, type: 2, token: `token-${snowflake()}`, ...where,
+    data: { id: "600000000000000009", name: "camel", type: 1, options: [{ type: 1, name: "create", options: idea ? [{ type: 3, name: "idea", value: idea }] : [] }] },
+  });
+  const response = await fetch(`${node.url}/interactions`, { method: "POST", headers: { "content-type": "application/json", ...signRequest(keys.privateKey, body) }, body });
+  return await response.json() as { type: number; data: { content: string; flags?: number } };
+};
+const followUps = (token: string) => rest.find("POST", `/webhooks/${APP}/${token}`);
+const turnOf = async (requestId: string) => (await db.query("select * from builder_dm_turns where id = $1", [requestId])).rows[0];
+
+test("a DM from someone who never signed in: they become a user, and their camel-builder answers in the DM, streamed", async () => {
+  const typing = rest.find("POST", `/channels/${DMS.ana}/typing`).length;
+  const message = dm("ana", "make me a dice bot", { attachments: [{ id: "1", filename: "idea.png", url: "https://cdn.discordapp.com/idea.png", content_type: "image/png", size: 1000 }] });
+  const prompt = await prompted("ana", "make me a dice bot");
+  const agent = agentOf("ana")!;
+  assert.deepEqual([prompt.from, prompt.metadata, prompt.files], [{ id: USERS.ana.id, name: "Ana" }, { via: "discord" }, [{ url: "https://cdn.discordapp.com/idea.png", name: "idea.png", contentType: "image/png" }]]);
+  assert.match(prompt.requestId, /^dm_[0-9a-f]{24}$/);
+  assert.deepEqual((await db.query("select id, name, avatar_url from users where id = $1", [USERS.ana.id])).rows[0], { id: USERS.ana.id, name: "Ana", avatar_url: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png` });
+  // The day's limit, set on the agent itself as the first message of the day comes.
+  assert.deepEqual(agent.spendLimit, { usd: 5, spent: 0 });
+  assert.ok(message);
+  await until(() => rest.find("POST", `/channels/${DMS.ana}/typing`).length > typing);
+
+  camelRun.tool(agent.id, prompt.requestId, "create_bot", { name: "dice", description: "Rolls dice" });
+  await camelRun.say(agent.id, prompt.requestId, "I made **dice**. It rolls a die with `/dice roll`.");
+  camelRun.end(agent.id, prompt.requestId, { reply: "I made **dice**. It rolls a die with `/dice roll`." });
+  await until(() => posts("ana").length > 0 && contentOf("ana", posts("ana").at(-1)!).content === "I made **dice**. It rolls a die with `/dice roll`.", 8000);
+  await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended");
+  const answer = posts("ana").at(-1)!;
+  assert.deepEqual(answer.body.allowed_mentions, { parse: [] });
+  // Recorded as camel-builder's: a reply to it comes back here.
+  assert.equal(await node.directory.sentBy(DMS.ana, idOf(answer)), BUILDER);
+  assert.equal((await turnOf(prompt.requestId)).state, "ended");
+});
+
+test("status lines name what camel-builder is doing", () => {
+  assert.equal(builderToolStatus("bot__edit", { path: "/bot/lib/dice.ts" }), "✏️ editing lib/dice.ts");
+  assert.equal(builderToolStatus("bot__check", { bot: "dice" }), "🔍 checking the code");
+  assert.equal(builderToolStatus("bot__open_bot", { bot: "dice" }), "📂 opening @dice");
+  assert.equal(builderToolStatus("bot__open_bot", { bot: "b0123456789abcdef" }), "📂 opening a bot");
+  assert.equal(builderToolStatus("web_search", {}), "🔎 searching the web");
+});
+
+test("publishing waits on the person's click in the DM: a card, approved as them, and the resumed turn streams after it", async () => {
+  const ana = await signIn("ana");
+  const created = await call(ana, "POST", "/api/bots", { name: "dice", description: "Rolls dice" });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const bot = created.body as { id: string };
+  dm("ana", "publish it");
+  const prompt = await prompted("ana", "publish it");
+  const agent = agentOf("ana")!;
+  const before = posts("ana").length;
+  await camelRun.say(agent.id, prompt.requestId, "Publishing dice.");
+  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow bot__publish_bot to run?", detail: { tool: "bot__publish_bot", source: "bot", arguments: { bot: bot.id, summary: "First release" } } }]);
+  await until(() => posts("ana").slice(before).some(request => /Publish @dice\?/.test(request.body.content)), 8000);
+  const card = posts("ana").slice(before).find(request => /Publish @dice\?/.test(request.body.content))!;
+  assert.equal(card.body.content, "**Publish @dice?**\n> First release");
+  assert.deepEqual(card.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Publish", `cb:a:${input.id}:y`], ["Not now", `cb:a:${input.id}:n`]]);
+  // The text before it was written first.
+  assert.equal(contentOf("ana", posts("ana")[before]).content, "Publishing dice.");
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "waiting");
+
+  // Someone else's click (a forwarded card, say) answers nothing.
+  const intruder = await interact("bo", `cb:a:${input.id}:y`);
+  assert.equal(intruder.body.type, 6);
+  await until(() => followUps(intruder.token).length === 1);
+  assert.equal(followUps(intruder.token)[0].body.content, "This isn't yours to answer.");
+  assert.equal(input.state, "pending");
+
+  await carded(prompt.requestId, input.id);
+  const click = await interact("ana", `cb:a:${input.id}:y`);
+  assert.equal(click.body.type, 6);
+  await until(() => input.state === "answered");
+  assert.deepEqual(input.answer!.by, { via: "api", from: { id: USERS.ana.id, name: "Ana" } });
+  await until(() => contentOf("ana", card).content.endsWith("✅ Approved by Ana"));
+  assert.deepEqual(contentOf("ana", card).components, []);
+
+  // The run that resumes the turn streams in below the card, and a release offers to add the bot to a server.
+  const resumed = camelRun.resumeOf(prompt.requestId);
+  await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
+  const version = await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}') returning version", [bot.id]);
+  await db.query("insert into bot_releases (bot, version) values ($1, $2) on conflict (bot) do update set version = excluded.version, released_at = now()", [bot.id, version.rows[0].version]);
+  camelRun.tool(agent.id, resumed, "publish_bot", { bot: bot.id });
+  await camelRun.say(agent.id, resumed, "dice is live, version 1.");
+  camelRun.end(agent.id, resumed, { reply: "dice is live, version 1." });
+  await until(() => posts("ana").some(request => /is live\. Add it to a server/.test(request.body.content)), 8000);
+  const offer = posts("ana").find(request => /is live\. Add it to a server/.test(request.body.content))!;
+  assert.equal(offer.body.content, "**@dice** is live. Add it to a server, or run `/camel add` there.");
+  assert.deepEqual(offer.body.components[0].components[0], { type: 2, label: "Add to a server", style: 5, url: `${publicUrl}/bots/${bot.id}` });
+  assert.ok(posts("ana").some(request => contentOf("ana", request).content === "dice is live, version 1."));
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "ended");
+});
+
+test("a decline goes through the same path; a card answered in the web chat says so here", async () => {
+  dm("ana", "delete dice");
+  const prompt = await prompted("ana", "delete dice");
+  const agent = agentOf("ana")!;
+  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__delete_bot", arguments: { bot: "b0000000000000000" } } }]);
+  await until(() => posts("ana").some(request => request.body.content?.startsWith("**Delete this bot?**")), 8000);
+  const card = posts("ana").find(request => request.body.content?.startsWith("**Delete this bot?**"))!;
+  assert.deepEqual(card.body.components[0].components.map((button: any) => [button.label, button.style]), [["Delete it", 4], ["Keep it", 2]]);
+  await carded(prompt.requestId, input.id);
+  await interact("ana", `cb:a:${input.id}:n`);
+  await until(() => input.state === "declined" && contentOf("ana", card).content.endsWith("❌ Declined by Ana"));
+  const resumed = camelRun.resumeOf(prompt.requestId);
+  await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
+  camelRun.end(agent.id, resumed, { reply: "OK, I kept it." });
+  await until(() => posts("ana").some(request => contentOf("ana", request).content === "OK, I kept it."), 8000);
+
+  // Answered from the web chat (camelRun's own answer route): the card here follows.
+  dm("ana", "roll it back");
+  const again = await prompted("ana", "roll it back");
+  const [other] = camelRun.suspend(agent.id, again.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__rollback_bot", arguments: { bot: "b0000000000000000", version: 1 } } }]);
+  await until(() => posts("ana").some(request => request.body.content === "**Roll back this bot to version 1?**"), 8000);
+  const card2 = posts("ana").find(request => request.body.content === "**Roll back this bot to version 1?**")!;
+  const answered = await fetch(`${camelRun.url}/v1/agents/${agent.id}/inputs/${other.id}`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ action: "accept", from: { id: USERS.ana.id } }) });
+  assert.equal(answered.status, 202);
+  await until(() => contentOf("ana", card2).content.endsWith("✅ Answered"), 8000);
+  camelRun.end(agent.id, camelRun.resumeOf(again.requestId), { reply: "Rolled back." });
+  await eventually(async () => (await turnOf(again.requestId)).state === "ended", 8000);
+});
+
+test("questions: buttons for a few options, a plain reply answers in the person's own words, and selects with a send button", async () => {
+  dm("bo", "a bot for my server");
+  const prompt = await prompted("bo", "a bot for my server");
+  const agent = agentOf("bo")!;
+  const question = { question: "What should it do?", header: "Purpose", options: [{ label: "Roll dice" }, { label: "Count" }], multiSelect: false, allowOther: true };
+  const [asked] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "question", message: "What should it do?", detail: { questions: [question] } }]);
+  await until(() => posts("bo").some(request => request.body.content?.startsWith("**What should it do?**")), 8000);
+  const card = posts("bo").find(request => request.body.content?.startsWith("**What should it do?**"))!;
+  assert.equal(card.body.content, "**What should it do?**\n-# Or reply with your own words.");
+  assert.deepEqual(card.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Roll dice", `cb:q:${asked.id}:0:0`], ["Count", `cb:q:${asked.id}:0:1`]]);
+  // A plain reply is the answer, not a new message.
+  await carded(prompt.requestId, asked.id);
+  const prompts = agent.prompts.length;
+  dm("bo", "greet new members");
+  await until(() => asked.state === "answered", 5000);
+  assert.deepEqual(asked.answer!.content, { answers: { "What should it do?": "greet new members" } });
+  assert.equal(agent.prompts.length, prompts);
+  await until(() => contentOf("bo", card).content.endsWith("✅ greet new members"));
+  camelRun.end(agent.id, camelRun.resumeOf(prompt.requestId), { reply: "Greeting it is." });
+  await until(() => posts("bo").some(request => contentOf("bo", request).content === "Greeting it is."), 8000);
+
+  // Two questions: a select each, picked, then sent.
+  dm("bo", "and options?");
+  const next = await prompted("bo", "and options?");
+  const two = [
+    { question: "Which channel?", options: [{ label: "general" }, { label: "welcome" }], multiSelect: false, allowOther: false },
+    { question: "Which extras?", options: [{ label: "emoji" }, { label: "image" }, { label: "role" }], multiSelect: true, allowOther: false },
+  ];
+  const [both] = camelRun.suspend(agent.id, next.requestId, [{ kind: "question", message: "Some details", detail: { questions: two } }]);
+  await until(() => posts("bo").some(request => request.body.content === "**Which channel?**\n**Which extras?**"), 8000);
+  const selects = posts("bo").find(request => request.body.content === "**Which channel?**\n**Which extras?**")!;
+  assert.deepEqual(selects.body.components.map((entry: any) => entry.components[0].custom_id), [`cb:s:${both.id}:0`, `cb:s:${both.id}:1`, `cb:sub:${both.id}`]);
+  assert.equal(selects.body.components[1].components[0].max_values, 3);
+  await carded(next.requestId, both.id);
+  const early = await interact("bo", `cb:sub:${both.id}`);
+  await until(() => followUps(early.token).length === 1);
+  assert.equal(followUps(early.token)[0].body.content, "Pick an answer for each question first.");
+  await interact("bo", `cb:s:${both.id}:0`, { component_type: 3, values: ["1"] });
+  await interact("bo", `cb:s:${both.id}:1`, { component_type: 3, values: ["0", "2"] });
+  await eventually(async () => Object.keys((await db.query("select inputs -> $2 -> 'picks' as picks from builder_dm_turns where id = $1", [next.requestId, both.id])).rows[0].picks ?? {}).length === 2);
+  await interact("bo", `cb:sub:${both.id}`);
+  await until(() => both.state === "answered");
+  assert.deepEqual(both.answer!.content, { answers: { "Which channel?": "welcome", "Which extras?": ["emoji", "role"] } });
+  await until(() => contentOf("bo", selects).content.endsWith("✅ welcome · emoji, role"));
+  camelRun.end(agent.id, camelRun.resumeOf(next.requestId), { reply: "Done." });
+  await eventually(async () => (await turnOf(next.requestId)).state === "ended", 8000);
+
+  // A button answers at once with its option.
+  dm("bo", "what emoji?");
+  const third = await prompted("bo", "what emoji?");
+  const [pick] = camelRun.suspend(agent.id, third.requestId, [{ kind: "question", message: "Emoji?", detail: { questions: [{ question: "Which emoji?", options: [{ label: "🎲" }, { label: "🐱" }], multiSelect: false, allowOther: false }] } }]);
+  await until(() => posts("bo").some(request => request.body.content === "**Which emoji?**"), 8000);
+  const buttons = posts("bo").find(request => request.body.content === "**Which emoji?**")!;
+  await carded(third.requestId, pick.id);
+  await interact("bo", `cb:q:${pick.id}:0:1`);
+  await until(() => pick.state === "answered");
+  assert.deepEqual(pick.answer!.content, { answers: { "Which emoji?": "🐱" } });
+  await until(() => contentOf("bo", buttons).content === "**Which emoji?**\n✅ 🐱");
+  camelRun.end(agent.id, camelRun.resumeOf(third.requestId), { reply: "🐱 it is." });
+  await eventually(async () => (await turnOf(third.requestId)).state === "ended", 8000);
+});
+
+test("a new message closes the cards it leaves unanswered, and the waiting turn ends", async () => {
+  dm("bo", "one more");
+  const prompt = await prompted("bo", "one more");
+  const agent = agentOf("bo")!;
+  const [asked] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__publish_bot", arguments: { bot: "b0000000000000000" } } }]);
+  await eventually(async () => (await turnOf(prompt.requestId))?.state === "waiting" && Object.keys((await turnOf(prompt.requestId)).inputs).length === 1, 8000);
+  const message = (await turnOf(prompt.requestId)).inputs[asked.id].message;
+  dm("bo", "never mind, do something else");
+  const next = await prompted("bo", "never mind, do something else");
+  assert.equal(asked.state, "superseded");
+  await until(() => edits("bo").some(edit => edit.path.endsWith(`/${message}`) && edit.body.content.endsWith("-# Closed")), 8000);
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 40_000);
+  camelRun.end(agent.id, next.requestId, { reply: "Sure." });
+  await eventually(async () => (await turnOf(next.requestId)).state === "ended", 8000);
+});
+
+test("limits: too long a message, too many in the window, and the day's spend, the same from the web and Discord", async () => {
+  const before = posts("cy").length;
+  dm("cy", "x".repeat(MAX_MESSAGE + 1));
+  await until(() => posts("cy").length > before);
+  assert.equal(posts("cy").at(-1)!.body.content, "That's too long for camel-builder: 8,000 characters at most.");
+
+  for (let i = 0; i < 8; i++) {
+    dm("cy", `message ${i}`);
+    await prompted("cy", `message ${i}`);
+  }
+  dm("cy", "one too many");
+  await until(() => posts("cy").some(request => /^That's 8 messages in 1 minutes/.test(request.body.content)), 5000);
+  assert.ok(!agentOf("cy")!.prompts.some(prompt => prompt.text === "one too many"));
+  // The web chat counts towards it, and is refused alike.
+  const cy = await signIn("cy");
+  const web = await call(cy, "POST", CHAT_PATH, { action: "send", text: "from the web", clientId: `client-${randomBytes(6).toString("hex")}` });
+  assert.equal(web.status, 429);
+  assert.match(JSON.stringify(web.body), /builder_limit/);
+
+  // Today's spend used up: refused before camelRun runs anything, from either side.
+  dm("di", "hello");
+  await prompted("di", "hello");
+  agentOf("di")!.spendLimit!.spent = 5;
+  dm("di", "hello again");
+  await until(() => posts("di").some(request => request.body.content === "You've used today's camel-builder budget ($5). It resets at midnight UTC."), 5000);
+  const di = await signIn("di");
+  const refused = await call(di, "POST", CHAT_PATH, { action: "send", text: "from the web", clientId: `client-${randomBytes(6).toString("hex")}` });
+  assert.equal(refused.status, 429);
+  // A new day sets the limit afresh.
+  await db.query("update builder_agents set spend_day = spend_day - 1 where owner = $1", [USERS.di.id]);
+  dm("di", "a new day");
+  await prompted("di", "a new day");
+  assert.deepEqual(agentOf("di")!.spendLimit, { usd: 5, spent: 0 });
+});
+
+test("routing: a DM goes to the bot the person last used, a reply to camel-builder comes back to it, and /camel create takes DMs back", async () => {
+  await node.directory.upsertBot({ id: "pets", name: "pets", description: "Pets" });
+  await node.directory.setDmBot(USERS.ana.id, "pets");
+  const prompts = agentOf("ana")!.prompts.length;
+  dm("ana", "feed the cat");
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(agentOf("ana")!.prompts.length, prompts, "the pets bot's, not camel-builder's");
+  const mine = (await db.query("select message from discord_sent where channel = $1 and bot = $2 limit 1", [DMS.ana, BUILDER])).rows[0].message;
+  dm("ana", "about what you said", { message_reference: { message_id: mine, channel_id: DMS.ana } });
+  await prompted("ana", "about what you said");
+
+  // /camel create, in a server: the DM opens with a greeting, and DMs are camel-builder's again.
+  const greeting = posts("ana").length;
+  const inServer = { channel_id: "800000000000000001", guild_id: "810000000000000001", member: { user: USERS.ana, permissions: "0" } };
+  const answer = await create(inServer);
+  assert.deepEqual(answer, { type: 4, data: { content: `Check your DMs: https://discord.com/channels/@me/${DMS.ana}`, flags: 64, allowed_mentions: { parse: [] } } });
+  assert.equal(await node.directory.dmBot(USERS.ana.id), BUILDER);
+  const hello = posts("ana").slice(greeting)[0];
+  assert.match(hello.body.content, /^What do you want your bot to do\?/);
+  assert.equal(await node.directory.sentBy(DMS.ana, idOf(hello)), BUILDER);
+  dm("ana", "back to building");
+  await prompted("ana", "back to building");
+
+  // In the DM itself; with an idea, which is the first message.
+  const here = await create({ channel_id: DMS.ana, user: USERS.ana }, "a bot that tells jokes");
+  assert.equal(here.data.content, "camel-builder is listening: just write here.");
+  await prompted("ana", "a bot that tells jokes");
+  assert.ok(posts("ana").some(request => request.body.content === "On it: “a bot that tells jokes”"));
+
+  // With DMs closed: told how to open them.
+  closedDms.add("bo");
+  const closed = await create({ ...inServer, member: { user: USERS.bo, permissions: "0" } });
+  assert.match(closed.data.content, /^I can't DM you\. .*integration_type=1/);
+  closedDms.delete("bo");
+});
+
+test("a turn whose node died goes on from its row on another node", async () => {
+  const other = await start("dm-b", false);
+  dm("di", "build a quiz bot");
+  const prompt = await prompted("di", "build a quiz bot");
+  const agent = agentOf("di")!;
+  await camelRun.say(agent.id, prompt.requestId, "Starting on the quiz.");
+  await eventually(async () => ((await turnOf(prompt.requestId))?.stream?.messages ?? []).length === 1, 8000);
+  await node.crash();
+  await db.query("update builder_dm_turns set lease_until = now() where id = $1", [prompt.requestId]);
+  await eventually(async () => (await turnOf(prompt.requestId)).lease_node === "dm-b", 8000);
+  await camelRun.say(agent.id, prompt.requestId, "The quiz bot is ready.");
+  camelRun.end(agent.id, prompt.requestId, { reply: "The quiz bot is ready." });
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
+  const first = (await turnOf(prompt.requestId)).stream.messages[0].id;
+  assert.equal(edits("di").filter(edit => edit.path.endsWith(`/${first}`)).at(-1)!.body.content, "The quiz bot is ready.");
+  assert.ok(other);
+});

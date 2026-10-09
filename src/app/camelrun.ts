@@ -57,8 +57,14 @@ export class CamelRun {
     return body as T;
   }
 
-  /** Start a run (202 at once). `requestId` makes it idempotent: sending the same one again returns the same request. */
-  prompt(agentId: string, input: { text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string> }) {
+  /**
+   * Start a run (202 at once). `requestId` makes it idempotent: sending the same one again returns the same request.
+   * `files` by URL are fetched by camelRun into the agent's workspace (audio among them transcribed for the model).
+   */
+  prompt(agentId: string, input: {
+    text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string>;
+    files?: Array<{ url: string; name?: string; contentType?: string }>;
+  }) {
     return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: input }) as Promise<RequestRecord>;
   }
 
@@ -67,6 +73,11 @@ export class CamelRun {
     return this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}${wait ? `?wait=${wait}` : ""}`, {
       ...(signal ? { signal } : {}),
     }) as Promise<RequestRecord>;
+  }
+
+  /** A request's record now, or null when camelRun has none of that id (a run that was never queued). */
+  async requestOrNull(agentId: string, requestId: string, signal?: AbortSignal): Promise<RequestRecord | null> {
+    return this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}`, { ok404: true, ...(signal ? { signal } : {}) });
   }
 
   /** The agent's events after `cursor`, waiting up to `wait` seconds for one (a snapshot first where it cannot replay). */

@@ -6,15 +6,19 @@ import { createPool, migrate, transaction } from "../db.ts";
 import type { BotEvent } from "../types.ts";
 import {
   AppGateways, CommandRegistrar, DiscordApps, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ThreadMap, bindBot, botCommand, createAppInteractionHandler,
-  createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type TokenVault, appInstallUrl,
+  createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type RawMessage, type TokenVault, appInstallUrl,
+  InteractionType, MessageFlags, ResponseType,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
 import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
+import { createCommand } from "../discord/camel/create.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { CamelRunAi } from "./ai.ts";
 import { BotAgents } from "./agents.ts";
 import { Turns } from "./turns.ts";
+import { BuilderDm } from "./builder-dm.ts";
+import { CamelRun } from "./camelrun.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type PreviewRequest } from "./dispatcher.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
@@ -24,7 +28,7 @@ import { createApi } from "../api/api.ts";
 import { Auth } from "../api/auth.ts";
 import { Bots } from "../api/bots.ts";
 import { Agents } from "@camelai/run";
-import { Builder, draftKey } from "../api/builder.ts";
+import { Builder, draftKey, type BuilderLimits } from "../api/builder.ts";
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer } from "../api/issue-reports.ts";
 import { serveWeb } from "./static.ts";
@@ -54,7 +58,11 @@ export interface NodeConfig {
   };
   /** Where the edge looks bots up; by default the Postgres one, on `database`. */
   directory?: BotDirectory;
-  camelRun: { url: string; apiKey: string; dailyUsd?: number; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string };
+  camelRun: {
+    url: string; apiKey: string; dailyUsd?: number; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string;
+    /** What each person may use of their camel-builder (BUILDER_LIMITS by default). */
+    builderLimits?: Partial<BuilderLimits>;
+  };
   /**
    * The web app's API (/api, /auth, /builder/mcp; src/api): sign-in with Discord, bots, the builder. Off without it.
    * Needs the Postgres directory.
@@ -108,6 +116,8 @@ export interface BotsNode {
   readonly turns: Turns;
   /** camel-builder's bug reports and feedback, with the web API. */
   readonly reports?: IssueReports;
+  /** camel-builder in Discord DMs, with the web API. */
+  readonly builderDm?: BuilderDm;
   /** Release a stored version (or roll back to one): point the bot at it, sync its schedules, then its manifest and commands. */
   release(bot: string, version: number): Promise<void>;
   /** Stop taking work, finish what runs, snapshot and release every bot, and leave the cluster. */
@@ -190,9 +200,19 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   };
 
   // `/camel`, the shared app's own command, once the web API's Bots exist (it needs them); before, or without the web
-  // API, its interactions get "not available".
+  // API, its interactions get "not available". camel-builder's cards in DMs (custom ids `cb:`, src/app/builder-dm.ts)
+  // are answered beside it.
   let camel: ReturnType<typeof createCamelHandler> | undefined;
-  const interactions = createInteractionHandler({ publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch, camel: interaction => camel ? camel(interaction) : Promise.resolve(null) });
+  let builderDm: BuilderDm | undefined;
+  const interactions = createInteractionHandler({
+    publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch,
+    camel: async interaction => {
+      if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("cb:")) {
+        return builderDm ? builderDm.component(interaction) : json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content: "camel-builder isn't available here.", flags: MessageFlags.EPHEMERAL } });
+      }
+      return camel ? camel(interaction) : null;
+    },
+  });
   const appInteractions = apps && createAppInteractionHandler({
     directory, rest, dispatch,
     app: async id => {
@@ -250,8 +270,13 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
+      ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),
       drafts, reports,
+    });
+    builderDm = new BuilderDm({
+      db, node: config.node, builder, camelRun: new CamelRun(camelRunConfig), rest, applicationId: config.discord.applicationId, directory, publicUrl,
+      ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
     });
     // The definition now, not on the first chat opened (when that fails, the first chat opened tries again).
     void builder.definitionId().catch(error => console.error(JSON.stringify({ type: "builder_definition_failed", error: (error as Error).message })));
@@ -268,7 +293,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       remove: (bot, guild, channel) => bots.unbind(bot, guild, channel),
       appInstallUrl, publicUrl: config.web.publicUrl,
     };
-    const subcommands: CamelSubcommand[] = [addCommand(channelBots), removeCommand(channelBots)];
+    const subcommands: CamelSubcommand[] = [createCommand(builderDm), addCommand(channelBots), removeCommand(channelBots)];
     camel = createCamelHandler({ subcommands, rest });
     // Every node makes sure as it starts: a no-op when it matches already.
     void syncCamelCommand(rest, config.discord.applicationId, subcommands)
@@ -314,6 +339,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       directory, dispatch, threads,
       self: () => rest.get<{ id: string }>("/users/@me").then(user => user.id),
       claim: key => gatewayState.claim(`shared:${key}`),
+      ...(builderDm ? { builder: (message: RawMessage) => builderDm!.message(message) } : {}),
     });
     gateway.on("dispatch", (type: string, data: unknown) => {
       const done = handle(type, data);
@@ -339,6 +365,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const scheduler = new Scheduler(schedules, event => dispatch(event), config.schedulerTickMs);
   scheduler.start();
   turns.start();
+  builderDm?.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
@@ -357,7 +384,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     appGateways?.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns, ...(reports ? { reports } : {}),
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns, ...(reports ? { reports } : {}), ...(builderDm ? { builderDm } : {}),
     async drain() {
       stopTaking();
       // Resumable, so the next node to start the shared app's shards resumes them and misses nothing.
@@ -365,6 +392,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       await Promise.allSettled([...handling]);
       // Its turns go to the other nodes at once; their streams go on from their rows.
       await turns!.stop();
+      await builderDm?.stop();
       await Promise.allSettled([...dispatcher.running]);
       await closeServer();
       // Snapshots first, so the next owner of each bot replays little.
@@ -378,6 +406,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     async crash() {
       stopTaking();
       turns!.crash();
+      builderDm?.crash();
       gateway?.stop();
       ownership.stop();
       reports?.close();

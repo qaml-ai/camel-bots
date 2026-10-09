@@ -5,8 +5,9 @@
  * - a bot it addresses: its prefix or its name at the start (`m!roll`, `mochi, roll a die`, `Mochi roll`, also after an
  *   @mention), or a reply to a message that bot sent;
  * - for a bare @mention of the shared app user, the channel's only bound bot, or else the guild's only bot.
- * A DM goes to the bot the user last used a command or component of (`BotDirectory.dmBot`), or the bot whose message it
- * replies to. Messages by bots and webhooks are ignored, so bots can't loop each other.
+ * A DM goes to the bot whose message it replies to, or else the bot the user last used a command or component of
+ * (`BotDirectory.dmBot`); one that goes to camel-builder (`dmTarget`) is no bot's. Messages by bots and webhooks are
+ * ignored, so bots can't loop each other.
  */
 
 import type { Attachment, MessageEvent, Snowflake } from "../types.ts";
@@ -59,6 +60,23 @@ function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake
   return { id: message.id, content: message.content, mentionsBot, ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}) };
 }
 
+/**
+ * What stands for camel-builder where a bot's id would (src/app/builder-dm.ts): the sender recorded for its messages
+ * in DMs, and a user's DM target once `/camel create` points their DMs at it. No bot's id starts with `@`.
+ */
+export const BUILDER = "@builder";
+
+/**
+ * Who a DM to the shared app is for: the bot (or camel-builder) whose message it replies to; else the user's DM target,
+ * the bot they last used a command or component of, or camel-builder once `/camel create` made it theirs; else
+ * camel-builder.
+ */
+export async function dmTarget(directory: BotDirectory, message: RawMessage): Promise<string> {
+  const replyTo = message.message_reference?.message_id;
+  const replied = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
+  return replied ?? (await directory.dmBot(message.author.id)) ?? BUILDER;
+}
+
 export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap): Promise<MessageEvent[]> {
   if (message.author.bot || message.webhook_id) return [];
   const replyTo = message.message_reference?.message_id;
@@ -75,7 +93,7 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
 
   if (!message.guild_id) {
     const bot = repliedBot ?? (await directory.dmBot(message.author.id));
-    return bot ? [event(bot, true)] : [];
+    return bot && bot !== BUILDER ? [event(bot, true)] : [];
   }
 
   const bots = await directory.guildBots(message.guild_id);

@@ -40,7 +40,12 @@ export interface FakeInput {
   answer?: { action: "accept" | "decline" | "cancel"; content?: unknown; by: Record<string, unknown>; at: number };
   createdAt: number; expiresAt: number;
 }
-export interface FakePrompt { text: string; requestId: string; from?: { id: string; name?: string }; actor?: string; metadata?: Record<string, string>; whileRunning?: string }
+export interface FakePrompt {
+  text: string; requestId: string; from?: { id: string; name?: string }; actor?: string; metadata?: Record<string, string>; whileRunning?: string;
+  files?: Array<{ url?: string; name?: string; contentType?: string }>;
+}
+/** A request's record, as GET /v1/agents/:id/requests/:id answers it. */
+export interface FakeRequest { id: string; state: "running" | "completed"; status?: "completed" | "input_required" | "failed"; stopped?: string; outcome?: { result?: Record<string, unknown>; error?: string } }
 export interface FakeAgent {
   id: string; key: string;
   /** What its latest upsert asked for (POST /v1/agents). */
@@ -54,6 +59,12 @@ export interface FakeAgent {
   connected?: boolean;
   /** Its recorded messages, oldest first, as GET /v1/agents/:id/history pages them (tests set them). */
   history?: unknown[];
+  /** Its spend limit, as PATCH /v1/agents/:id/configuration set it, and what it has spent since (tests set `spent`). */
+  spendLimit?: { usd: number; spent: number };
+  /** Its runs' records, by request id. */
+  requests: Map<string, FakeRequest>;
+  /** Its event stream, oldest first: frames as GET /v1/agents/:id/events?poll=1 answers them. */
+  events: Array<{ id: number; data: Record<string, unknown> }>;
 }
 export interface FakeSnapshot { name: string; seq: number; createdAt: number; pinned?: boolean; labels?: Record<string, string>; files: Map<string, { content: Buffer; version: number }> }
 export interface FakeVolume {
@@ -98,6 +109,28 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   /** How long each answer waits once the request has taken effect (none by default): to reorder what callers see. */
   let answerDelayOf: (method: string, path: string, body: any) => number = () => 0;
   const agentById = (id: string) => [...agents.values()].find(agent => agent.id === id);
+  /** Long polls waiting on an agent's events or a request's end. */
+  const waiters = new Set<() => void>();
+  let nextEvent = 1;
+  const wake = () => { for (const waiter of [...waiters]) waiter(); };
+  const waitFor = (ms: number, done: () => boolean) => new Promise<void>(resolve => {
+    if (done() || ms <= 0) return resolve();
+    const timer = setTimeout(finish, ms);
+    function finish() { clearTimeout(timer); waiters.delete(check); resolve(); }
+    function check() { if (done()) finish(); }
+    waiters.add(check);
+  });
+  const publish = (agent: FakeAgent, data: Record<string, unknown>) => { agent.events.push({ id: nextEvent++, data }); wake(); };
+  /** camelRun's id for the run that resumes a suspended request (client-sessions.ts resumeId). */
+  const resumeOf = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
+  /** Settle an input, announce it, and once none of its request's is pending, resume the request (unless closed unanswered). */
+  const settle = (agent: FakeAgent, input: FakeInput) => {
+    publish(agent, { type: "event", requestId: input.requestId, event: { type: "input_resolved", id: input.id, state: input.state, by: input.answer?.by } });
+    const siblings = agent.inputs.filter(entry => entry.requestId === input.requestId);
+    if (siblings.some(entry => entry.state === "pending") || input.state === "superseded") return;
+    const id = resumeOf(input.requestId);
+    if (!agent.requests.has(id)) agent.requests.set(id, { id, state: "running" });
+  };
   const definitionView = (definition: FakeDefinition) => ({ ...definition.fields, id: definition.id, revision: definition.revision, createdAt: definition.createdAt, updatedAt: definition.updatedAt });
 
   class Refused extends Error {
@@ -134,7 +167,9 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   /** The agent's pending inputs close when a new message comes, as camelRun's do (state superseded). */
   const supersede = (agent: FakeAgent) => {
     for (const input of agent.inputs) {
-      if (input.state === "pending") Object.assign(input, { state: "superseded", answer: { action: "cancel", by: { system: "superseded" }, at: Date.now() } });
+      if (input.state !== "pending") continue;
+      Object.assign(input, { state: "superseded", answer: { action: "cancel", by: { system: "superseded" }, at: Date.now() } });
+      settle(agent, input);
     }
   };
   /** An answer as camelRun takes it (inputs.ts answerInput): content only where the input asks for some. */
@@ -230,7 +265,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         workspaces.add(workspaceOf(id));
         mounts = [{ volumeId: workspaceOf(id), path: "/workspace", mode: "rw" }];
       } else mounts = checkMounts(body.mounts);
-      const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [] };
+      const agent: FakeAgent = { id, key, body, mounts, prompts: [], inputs: [], requests: new Map(), events: [] };
       agents.set(key, agent);
       return [201, { id: agent.id, token: `agent-token-${agent.id}`, expiresAt: null }];
     }
@@ -250,6 +285,26 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         return [200, { deleted: true }];
       }
       if (rest === "mounts" && method === "GET") return [200, agent.mounts];
+      if (rest === undefined && method === "GET") return [200, { id: agent.id, key: agent.key, spendLimit: agent.spendLimit ?? null }];
+      if (rest === "configuration" && method === "PATCH") {
+        if (body?.spendLimit !== undefined) agent.spendLimit = body.spendLimit === null ? undefined : { usd: body.spendLimit.usd, spent: 0 };
+        return [200, { id: agent.id }];
+      }
+      if (rest === "events" && method === "GET") {
+        const after = Number(req.headers["last-event-id"] ?? 0);
+        const pending = () => agent.events.filter(event => event.id > after);
+        await waitFor(Math.min(Number(query.get("wait") ?? 0), 2) * 1000, () => pending().length > 0);
+        const list = pending();
+        return [200, { cursor: String(list.at(-1)?.id ?? after), events: list }];
+      }
+      const requestPath = rest && /^requests\/([^/]+)$/.exec(rest);
+      if (requestPath && method === "GET") {
+        const id = decodeURIComponent(requestPath[1]);
+        await waitFor(Math.min(Number(query.get("wait") ?? 0), 2) * 1000, () => agent.requests.get(id)?.state !== "running");
+        const record = agent.requests.get(id);
+        if (!record) return refuse(404, "not_found", "No such request");
+        return [200, record];
+      }
       if (rest === "history" && method === "GET") {
         const messages = agent.history ?? [];
         const from = Math.max(0, messages.length - Number(query.get("limit") ?? 50));
@@ -262,6 +317,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         if (known) return [200, { id: known.requestId, state: "running" }];
         supersede(agent);
         agent.prompts.push(body);
+        agent.requests.set(body.requestId, { id: body.requestId, state: "running" });
         return [202, { id: body.requestId, state: "running" }];
       }
       if (rest === "inputs" && method === "GET") {
@@ -286,7 +342,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
           state: FINAL[answer.action],
           answer: { ...answer, by: { via: "api", ...(body.from ? { from: body.from } : {}), ...(body.actor ? { actor: body.actor } : {}) }, at: Date.now() },
         });
-        return [202, { input, request: null }];
+        settle(agent, input);
+        return [202, { input, request: agent.requests.get(resumeOf(input.requestId)) ?? null }];
       }
     }
 
@@ -461,6 +518,44 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       agent.inputs.push(asked);
       return asked;
     },
+    /** Publish one of a run's events on its agent's stream (as `{ type: "event", requestId, event }`). */
+    emit(agentId: string, requestId: string, event: Record<string, unknown>) { publish(agentById(agentId)!, { type: "event", requestId, event }); },
+    /** Stream text as one assistant message of a run: start, deltas, end. */
+    async say(agentId: string, requestId: string, text: string, chunks = 3) {
+      const agent = agentById(agentId)!;
+      const emit = (event: Record<string, unknown>) => publish(agent, { type: "event", requestId, event });
+      emit({ type: "message_start", message: { role: "assistant", content: [] } });
+      const size = Math.max(1, Math.ceil(text.length / chunks));
+      for (let at = 0; at < text.length; at += size) {
+        emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: text.slice(at, at + size) } });
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } });
+    },
+    /** A tool call of a run, start and end, as its events show it. */
+    tool(agentId: string, requestId: string, name: string, args: Record<string, unknown>, isError = false) {
+      const agent = agentById(agentId)!;
+      const call = `call_${randomBytes(4).toString("hex")}`;
+      publish(agent, { type: "event", requestId, event: { type: "tool_execution_start", toolCallId: call, toolName: `bot__${name}`, args } });
+      publish(agent, { type: "event", requestId, event: { type: "tool_execution_end", toolCallId: call, toolName: `bot__${name}`, result: {}, isError } });
+    },
+    /** End a run: its record settles with `result` (or `error`, a failed run), and the stream says so. */
+    end(agentId: string, requestId: string, result: Record<string, unknown> = {}, extra: Partial<FakeRequest> = {}) {
+      const agent = agentById(agentId)!;
+      const record: FakeRequest = { id: requestId, state: "completed", status: "completed", outcome: { result }, ...extra };
+      agent.requests.set(requestId, record);
+      publish(agent, { type: "response", id: requestId, outcome: record.outcome });
+    },
+    /** A run that asks the person (its tool's approval, ask_user): its inputs made and announced, and the run ended on them. */
+    suspend(agentId: string, requestId: string, inputs: Array<Pick<FakeInput, "kind" | "message" | "detail">>): FakeInput[] {
+      const agent = agentById(agentId)!;
+      const made = inputs.map(input => this.ask(agentId, { ...input, requestId }));
+      for (const input of made) publish(agent, { type: "event", requestId, event: { type: "input_required", input } });
+      this.end(agentId, requestId, { stopped: "input_required" }, { status: "input_required", stopped: "input_required" });
+      return made;
+    },
+    /** The run that resumes `request` once its inputs are answered (resumeId in camelRun). */
+    resumeOf,
     /** Let each request take effect `delay(method, path, body)` milliseconds after it came (0: at once). */
     delay: (delay: (method: string, path: string, body: any) => number) => { delayOf = delay; },
     /** Answer each request `delay(method, path, body)` milliseconds after it took effect (0: at once). */
