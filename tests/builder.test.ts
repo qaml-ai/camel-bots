@@ -1,4 +1,4 @@
-// The builder's definition reaching live agents when it changes, and its tools accepting identity tokens for every
+// The builder's definition reaching live agents when it changes (camelRun applies it: applyOnUpdate), and its tools accepting identity tokens for every
 // URL the app answers at (src/api/builder.ts). camelRun faked at its HTTP API; tokens signed by the SDK's testRuntime.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -11,6 +11,7 @@ import { BUILDER_INSTRUCTIONS, Builder, definitionKey, legacyDefinitionKey, user
 async function fakeCamelRun() {
   const patches: Array<{ path: string; body: any }> = [];
   const keys: string[] = [];
+  const bodies: any[] = [];
   let definition: Record<string, unknown> & { id: string } = { id: "def_builder", revision: 1, createdAt: 0, updatedAt: 0 };
   const server = createServer(async (req, res) => {
     let text = "";
@@ -21,6 +22,7 @@ async function fakeCamelRun() {
     if (path === "/v1/me") return send({ tenant: "test", via: "key" });
     if (req.method === "POST" && path === "/v1/definitions") {
       keys.push(String(req.headers["idempotency-key"]));
+      bodies.push(body);
       return send({ ...body, ...definition });
     }
     if (req.method === "PATCH" && path === `/v1/definitions/${definition.id}`) {
@@ -31,7 +33,7 @@ async function fakeCamelRun() {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
-    patches, keys,
+    patches, keys, bodies,
     set: (next: Record<string, unknown>) => { definition = { ...definition, ...next }; },
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }),
@@ -50,22 +52,25 @@ const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publ
   ...(options.publicAliases ? { publicAliases: options.publicAliases } : {}),
 });
 
-test("a definition this upsert changed (a new revision) is applied to live agents; an unchanged one is not", async () => {
-  camelRun.set({ revision: 1, updatedAt: Date.now() });
-  await builder().definitionId();
-  assert.equal(camelRun.patches.length, 0, "a first revision has no agents on an older one");
-
-  camelRun.set({ revision: 3, updatedAt: Date.now() - 3600_000 });
-  await builder().definitionId();
-  assert.equal(camelRun.patches.length, 0, "unchanged: its last update is old");
-
-  camelRun.set({ revision: 4, updatedAt: Date.now() });
-  const id = await builder().definitionId();
-  assert.equal(id, "def_builder");
-  assert.deepEqual(camelRun.patches, [{ path: "/v1/definitions/def_builder", body: { revision: 4, apply: "all" } }]);
+test("the definition applies each new revision to live agents itself, and names its tools by this environment's audience", async () => {
+  camelRun.patches.length = 0;
+  camelRun.bodies.length = 0;
+  camelRun.set({ revision: 4, updatedAt: Date.now(), applied: [{ agent: "agent_1", requestId: "r1", status: "updated" }] });
+  const logs = console.log;
+  const lines: string[] = [];
+  console.log = (line: string) => void lines.push(line);
+  try { assert.equal(await builder().definitionId(), "def_builder"); }
+  finally { console.log = logs; camelRun.set({ applied: undefined }); }
+  const [body] = camelRun.bodies;
+  assert.equal(body.applyOnUpdate, true, "camelRun applies a new revision, not this process");
+  assert.deepEqual(body.mcpServers.map((server: any) => [server.url, server.audience]), [["https://bots.camelai.com/builder/mcp", "urn:camelrun:test:camel-builder"]]);
+  assert.deepEqual(camelRun.patches, [], "no apply of its own");
+  assert.match(lines.join("\n"), /builder_definition_applied.*"agents":1/);
+  await builder({ publicUrl: "https://dev-tunnel.trycloudflare.com" }).definitionId();
+  assert.equal(camelRun.bodies[1].mcpServers[0].audience, "urn:camelrun:test:camel-builder-dev-tunnel-trycloudflare-com", "each environment's own");
 });
 
-test("the tools accept identity tokens for the public URL and its aliases, and no other", async () => {
+test("the tools accept identity tokens for this environment's audience, the public URL and its aliases, and no other", async () => {
   const runtime = await testRuntime({ url: camelRun.url });
   const fetchVia = ((input: RequestInfo | URL, init?: RequestInit) =>
     new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? runtime.fetch(input as never, init) : fetch(input, init)) as typeof fetch;
@@ -75,12 +80,14 @@ test("the tools accept identity tokens for the public URL and its aliases, and n
     // Served at the same path whatever name the token was for (the ALB answers every name).
     return handler(new Request("https://bots.camelai.com/builder/mcp", { method: "POST", headers: request.headers, body: await request.text() }));
   };
-  for (const audience of ["https://bots.camelai.com/builder/mcp", "https://bots-next.camelai.com/builder/mcp"]) {
+  // The stable name current definitions use, and the URLs that agents on older revisions still name.
+  for (const audience of ["urn:camelrun:test:camel-builder", "https://bots.camelai.com/builder/mcp", "https://bots-next.camelai.com/builder/mcp"]) {
     const response = await call(audience);
     assert.equal(response.status, 200, audience);
     assert.match(await response.text(), /not a camel-builder chat/, `${audience}: past the token check, refused for its (per-bot) agent`);
   }
   assert.equal((await call("https://elsewhere.example/builder/mcp")).status, 401);
+  assert.equal((await call("urn:camelrun:test:camel-builder-dev-tunnel-trycloudflare-com")).status, 401, "another environment's builder");
 });
 
 test("each environment has its own definition key; production's is camel-builder", async () => {
@@ -117,24 +124,4 @@ test("the system prompt fits a definition's 32,000 characters, with room to grow
   assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 28_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
   assert.doesNotMatch(BUILDER_INSTRUCTIONS, /declare module "camel-bots"/);
   assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` returns them in full/);
-});
-
-test("a definition whose tools are not at this app's public URL or an alias is never applied to live agents", async () => {
-  camelRun.patches.length = 0;
-  // As if the stored definition named someone else's tunnel (what a dev node sharing the tenant did, before keys
-  // were per environment).
-  camelRun.set({ revision: 6, updatedAt: Date.now(), mcpServers: [{ name: "bot", url: "https://someone.trycloudflare.com/builder/mcp" }] });
-  const errors = console.error;
-  const refused: string[] = [];
-  console.error = (line: string) => void refused.push(line);
-  try { assert.equal(await builder({ publicAliases: ["https://bots-next.camelai.com"] }).definitionId(), "def_builder"); }
-  finally { console.error = errors; }
-  assert.deepEqual(camelRun.patches, []);
-  assert.match(refused.join("\n"), /builder_definition_apply_refused/);
-
-  // Its own URL, or an alias: applied.
-  camelRun.set({ revision: 7, updatedAt: Date.now(), mcpServers: [{ name: "bot", url: "https://bots-next.camelai.com/builder/mcp" }] });
-  await builder({ publicAliases: ["https://bots-next.camelai.com"] }).definitionId();
-  assert.deepEqual((camelRun.patches as Array<{ body: unknown }>).map((p) => p.body), [{ revision: 7, apply: "all" }]);
-  camelRun.set({ mcpServers: undefined });
 });

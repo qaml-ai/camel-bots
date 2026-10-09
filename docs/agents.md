@@ -259,7 +259,8 @@ because camelRun lists a server's tools when a definition is saved, with a token
 says whose tools to list.
 
 Each request: the identity token is verified (`verifyRuntimeToken`: the runtime's keys, issuer, **tenant** camel-bots,
-audience = this URL); then for `tools/call`, the token's `context.bot` must equal the path's bot, the token's
+audience = the bot's stable name in this environment, `urn:camelrun:<tenant>:cb-<bot>[-<env>]` (`toolsAudience`), which
+definitions name so tokens survive a move of the app, or this URL, which agents on older revisions still name); then for `tools/call`, the token's `context.bot` must equal the path's bot, the token's
 `subject` must still own the bot, the bot must not be paused, and the tool must be in its released version and in
 the calling agent's `tools`. Nothing in the arguments says which bot. The call becomes a tool event dispatched to the
 owner (forwarded like any event), with `call.id` = the MCP call's idempotency key. `tools/list` answers from the
@@ -355,7 +356,8 @@ create index bot_agent_turns_bot on bot_agent_turns (bot, state);
 
 ## camelRun gaps
 
-What would make this simpler or tighter; none blocks the first round.
+What would make this simpler or tighter; none blocks the first round. All nine shipped in camelRun 0.6.0 and
+`@camelai/run` 0.17.0 (2026-10-09); camel-bots uses the typed `runLimits` (9) so far, and the rest are for later.
 
 1. **Idle expiry**: `ttlSeconds` counts from creation. An `idleTtlSeconds` (expire after N seconds without a run)
    would replace camel-bots' idle sweep.

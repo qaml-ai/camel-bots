@@ -47,8 +47,6 @@ export const CHAT_PATH = "/api/builder/chat";
 /** The longest message the chat takes, in characters (413 above it). */
 export const MAX_MESSAGE = 8_000;
 const TOOLS_PATH = "/builder/mcp";
-/** How recent a definition's update must be for this process to apply it to live agents (see definitionId). */
-const APPLY_WINDOW_MS = 120_000;
 /** Production's public URL: its keys are the plain ones. */
 export const PRODUCTION_URL = "https://bots.camelai.com";
 /** How long a question camel-builder asks waits for an answer (a new message closes it sooner). */
@@ -114,6 +112,11 @@ export function definitionKey(publicUrl: string): string {
   const url = new URL(publicUrl);
   if (url.origin === PRODUCTION_URL) return "camel-builder";
   return `camel-builder-${url.host.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 80);
+}
+
+/** The builder tools' audience: this environment's builder (definitionKey), in camelRun's namespace for the tenant. */
+export function builderAudience(tenant: string, publicUrl: string): string {
+  return `urn:camelrun:${tenant}:${definitionKey(publicUrl)}`;
 }
 
 /**
@@ -187,6 +190,10 @@ export class Builder {
   readonly drafts: Drafts;
   private definition?: Promise<{ id: string; revision: number }>;
   private tenant?: Promise<string>;
+  /** This app's camelRun tenant, which names the builder tools' audience and is the only one whose tokens they take. */
+  private tenantId(): Promise<string> {
+    return this.tenant ??= this.agents.runtime.me().then(me => me.tenant).catch(error => { this.tenant = undefined; throw error; });
+  }
   private tools?: Promise<(request: Request) => Promise<Response>>;
   /** When builder_calls was last pruned by this process (pruneCalls). */
   private prunedAt = 0;
@@ -251,9 +258,9 @@ export class Builder {
   }
 
   /**
-   * The camel-builder definition's id, made or updated once per process. When this upsert changed it (a new revision:
-   * the prompt, model or tools' URL changed), it is applied to the live agents too, which otherwise stay on the
-   * revision they were made from.
+   * The camel-builder definition's id, made or updated once per process. When this upsert changes it (a new revision:
+   * the prompt, model or tools changed), camelRun applies it to the live agents too (`applyOnUpdate`), which otherwise
+   * stay on the revision they were made from.
    */
   definitionId(): Promise<string> {
     return this.defined().then(definition => definition.id);
@@ -264,7 +271,6 @@ export class Builder {
   }
 
   private async upsertDefinition(): Promise<{ id: string; revision: number }> {
-    const started = Date.now();
     const body: BuilderDefinition = {
       name: "camel-builder",
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
@@ -277,25 +283,20 @@ export class Builder {
       ...(this.config.model ? { model: this.config.model } : {}),
       mcpServers: [{
         name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct",
+        // Tokens name this environment's builder tools, not a URL, so they stay valid when the app moves (toolServer).
+        audience: builderAudience(await this.tenantId(), this.config.publicUrl),
         // The person approves these before each call: camelRun shows them the real call, then calls again with their
         // approval (a remote server's own needsApproval is not enough for camelRun).
         approval: { tools: Object.fromEntries(APPROVED_TOOLS.map(name => [name, "always" as const])) },
       }],
+      // A new revision reaches the live builders at once. The key is this environment's (definitionKey) and the body
+      // names only this app's tools, so an upsert never points another environment's builders here.
+      applyOnUpdate: true,
     };
     const definition = await this.agents.runtime.upsertDefinition(definitionKey(this.config.publicUrl), body);
-    // Changed by this call (an unchanged upsert returns it as it was), or by another node starting with the same change
-    // moments ago: applying twice is harmless. `revision` makes it apply only that revision, not a newer one.
-    // And only a definition whose tools are this app's, at its public URL or an alias: never point live agents elsewhere.
-    const ours = new Set([this.config.publicUrl, ...(this.config.publicAliases ?? [])].map(base => new URL(base).host));
-    const hosts = (definition.mcpServers ?? []).map(server => { try { return new URL(String(server.url)).host; } catch { return ""; } });
-    if (!hosts.every(host => ours.has(host))) {
-      console.error(JSON.stringify({ type: "builder_definition_apply_refused", revision: definition.revision, hosts, ours: [...ours] }));
-      return { id: definition.id, revision: definition.revision };
-    }
-    if (definition.revision > 1 && definition.updatedAt >= started - APPLY_WINDOW_MS) {
-      const applied = await this.agents.runtime.updateDefinition(definition.id, { revision: definition.revision, apply: "all" });
-      const failed = (applied.applied ?? []).filter(result => result.status === "failed");
-      console.log(JSON.stringify({ type: "builder_definition_applied", revision: definition.revision, agents: applied.applied?.length ?? 0, failed: failed.length }));
+    if (definition.applied) {
+      const failed = definition.applied.filter(result => result.status === "failed");
+      console.log(JSON.stringify({ type: "builder_definition_applied", revision: definition.revision, agents: definition.applied.length, failed: failed.length }));
     }
     return { id: definition.id, revision: definition.revision };
   }
@@ -544,10 +545,11 @@ export class Builder {
   /** The tools, as a fetch handler for /builder/mcp, checking each call's identity token. */
   toolServer(): Promise<(request: Request) => Promise<Response>> {
     return this.tools ??= (async () => {
-      const tenant = await (this.tenant ??= this.agents.runtime.me().then(me => me.tenant));
+      const tenant = await this.tenantId();
       return serveTools(this.toolset(), {
         runtime: this.config.camelRun.url, tenant,
-        audience: [this.config.publicUrl, ...(this.config.publicAliases ?? [])].map(base => new URL(TOOLS_PATH, base).toString()),
+        // The stable name current definitions use, and the URLs that agents on older revisions still name.
+        audience: [builderAudience(tenant, this.config.publicUrl), ...[this.config.publicUrl, ...(this.config.publicAliases ?? [])].map(base => new URL(TOOLS_PATH, base).toString())],
         ...(this.config.camelRun.fetch ? { fetch: this.config.camelRun.fetch } : {}),
       });
     })().catch(error => { this.tools = undefined; throw error; });

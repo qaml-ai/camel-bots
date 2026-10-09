@@ -15,6 +15,7 @@ import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { toolsAudience } from "../src/app/agents.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 
@@ -151,7 +152,8 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   assert.deepEqual(definition.body.runLimits, { maxSeconds: 300 });
   assert.equal(definition.body.codeMode, false);
   assert.deepEqual(definition.body.mcpServers, [{
-    name: "bot", url: `${PUBLIC_URL}/agents/mcp/support`, auth: { type: "runtime" }, allowTools: ["lookup_order"], exposure: "direct", timeoutMs: 20_000,
+    name: "bot", url: `${PUBLIC_URL}/agents/mcp/support`, auth: { type: "runtime" }, audience: toolsAudience("test", "support", PUBLIC_URL),
+    allowTools: ["lookup_order"], exposure: "direct", timeoutMs: 20_000,
   }]);
 
   // The turn: some text, a web search, the bot's lookup tool, then the answer. The search starts once the reply is
@@ -378,6 +380,13 @@ test("the tool endpoint: only this bot's agents, in this tenant, for its owner, 
   const paused = await (await call(`/agents/mcp/${BOT}`)).json() as any;
   assert.match(paused.result.content[0].text, /The bot is paused/);
   assert.equal((await call("/agents/mcp/someotherbot")).status, 401);
+  // A token for the bot's stable audience, as current definitions name it, is taken too; another bot's is not.
+  const named = async (audience: string) => (await fetch(new URL(`/agents/mcp/${BOT}`, a.url), {
+    method: "POST", headers: { authorization: `Bearer ${await camelRun.rt.token({ subject: `bot:${BOT}`, agent: agent.id, context: agent.body.context, tenant: "test" }, audience)}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "lookup_order", arguments: { order: "A-1001" } } }),
+  })).status;
+  assert.equal(await named(toolsAudience("test", BOT, PUBLIC_URL)), 200);
+  assert.equal(await named(toolsAudience("test", "someotherbot", PUBLIC_URL)), 401);
   // tools/list answers from the released version.
   const listed = await (await fetch(new URL(`/agents/mcp/${BOT}`, a.url), {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

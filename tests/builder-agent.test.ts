@@ -112,7 +112,8 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   assert.deepEqual(fields, {
     name: "camel-builder", description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
     fileTools: true, builtins: ["ask_user"], humanInput: { expiresInSeconds: 86_400 },
-    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always" } } }],
+    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always" } } }],
+    applyOnUpdate: true,
   });
   assert.match(systemPrompt, /^# You are camel-builder/);
   assert.match(systemPrompt, /Every table needs a `PRIMARY KEY`/);

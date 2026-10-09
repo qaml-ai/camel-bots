@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
-import { AgentRuntime } from "@camelai/run";
+import { AgentRuntime, type DefinitionInput } from "@camelai/run";
 import { transaction } from "../db.ts";
 import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
@@ -71,6 +71,16 @@ function environment(publicUrl: string | undefined) {
 
 export const toolsPath = (bot: string) => `/agents/mcp/${bot}`;
 
+/**
+ * A bot's tools' audience: the bot, in this environment, in camelRun's namespace for the tenant. Tokens name it rather
+ * than a URL, so they stay valid when the app moves; a bot's token is never one another bot's tools (or another
+ * environment's) accept.
+ */
+export function toolsAudience(tenant: string, bot: string, publicUrl: string | undefined) {
+  const env = environment(publicUrl);
+  return `urn:camelrun:${tenant}:cb-${bot}${env ? `-${env}` : ""}`;
+}
+
 /** What every bot agent is told before its bot's instructions. */
 function preamble(botName: string) {
   return [
@@ -116,7 +126,7 @@ export class BotAgents {
     return `cb-${bot}-${sha(JSON.stringify([this.env, name, key])).slice(0, 32)}`;
   }
 
-  private definitionInput(bot: string, botName: string, name: string, config: BotAgentConfig, manifest: BotManifest) {
+  private definitionInput(bot: string, botName: string, name: string, config: BotAgentConfig, manifest: BotManifest, tenant: string): DefinitionInput {
     const builtins = new Set(config.builtins ?? []);
     const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
     const longest = Math.max(0, ...tools.map(tool => tool.timeoutMs ?? 30_000));
@@ -131,6 +141,7 @@ export class BotAgents {
       runLimits: { maxSeconds: config.limits?.maxSeconds ?? TURN_LIMITS.defaultMaxSeconds },
       mcpServers: tools.length && this.options.publicUrl ? [{
         name: "bot", url: new URL(toolsPath(bot), this.options.publicUrl).toString(), auth: { type: "runtime" as const },
+        audience: toolsAudience(tenant, bot, this.options.publicUrl),
         allowTools: tools.map(tool => tool.name), exposure: builtins.has("code") ? "both" as const : "direct" as const,
         timeoutMs: longest + 10_000,
       }] : [],
@@ -143,10 +154,11 @@ export class BotAgents {
    */
   async prepare(bot: string, botName: string, manifest: BotManifest): Promise<Array<{ name: string; id: string; revision: number }>> {
     const prepared = [];
+    const tenant = Object.keys(manifest.agents ?? {}).length ? await this.tenant() : "";
     for (const [name, config] of Object.entries(manifest.agents ?? {})) {
       let definition;
       try {
-        definition = await this.runtime.upsertDefinition(this.definitionKey(bot, name), this.definitionInput(bot, botName, name, config, manifest) as any);
+        definition = await this.runtime.upsertDefinition(this.definitionKey(bot, name), this.definitionInput(bot, botName, name, config, manifest, tenant));
       } catch (error) {
         throw new HostError(`camelRun refused agent "${name}": ${(error as Error).message}`);
       }
@@ -216,7 +228,7 @@ export class BotAgents {
     const owner = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner ?? `bot:${bot}`;
     const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, key), {
       definition, subject: owner, context: { bot, agent: name, key }, name: `${bot}/${name}/${key}`.slice(0, 100),
-    } as any);
+    });
     await db.query(`
       insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
       on conflict (bot, name, key) do update set agent_id = excluded.agent_id, last_used_at = now()`, [bot, name, key, session.id]);

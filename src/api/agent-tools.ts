@@ -4,6 +4,7 @@ import { serveTools } from "@camelai/run/server";
 import type { ToolEvent } from "../types.ts";
 import type { Dispatched } from "../app/dispatcher.ts";
 import type { Versions } from "../app/versions.ts";
+import { toolsAudience } from "../app/agents.ts";
 
 export const AGENT_TOOLS_PATH = /^\/agents\/mcp\/([A-Za-z0-9_-]{1,64})$/;
 
@@ -31,7 +32,9 @@ const failure = (message: string): CallToolResult => ({ content: [{ type: "text"
  */
 export function agentToolsHandler(config: AgentToolsConfig): (request: Request, bot: string) => Promise<Response> {
   const { db, versions } = config;
-  const audience = (bot: string) => [config.publicUrl, ...(config.publicAliases ?? [])].map(base => new URL(`/agents/mcp/${bot}`, base).toString());
+  // The bot's stable name, which current definitions use, and the URLs that agents on older revisions still name.
+  const audience = (tenant: string, bot: string) => [toolsAudience(tenant, bot, config.publicUrl),
+    ...[config.publicUrl, ...(config.publicAliases ?? [])].map(base => new URL(`/agents/mcp/${bot}`, base).toString())];
 
   const server = (bot: string): ToolServer => ({
     async listTools(): Promise<McpTool[]> {
@@ -73,7 +76,7 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
   return async (request, bot) => {
     const tenant = await config.tenant();
     return serveTools(server(bot), {
-      runtime: config.runtime, tenant, audience: audience(bot), metadata: false,
+      runtime: config.runtime, tenant, audience: audience(tenant, bot), metadata: false,
       serverInfo: { name: "camel-bots", version: "1" },
       ...(config.fetch ? { fetch: config.fetch } : {}),
     })(request);
