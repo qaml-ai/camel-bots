@@ -34,6 +34,15 @@ function movedAnyway(error: unknown): { retry: boolean } | null {
   return { retry: error.status === 502 && error.message.includes("Move it there again to retry") };
 }
 
+/**
+ * What the last step says after a move that stands but can't be retried: the server's words, and for its commands
+ * (a 422 `manifest_invalid`) the usual next step, as `errorText` gives it.
+ */
+function incompleteText(error: unknown): string {
+  const said = switchError(error).replace(/([^.])$/, "$1.");
+  return error instanceof ApiError && error.code === "manifest_invalid" ? `${said} Ask camel-builder to fix its commands.` : said;
+}
+
 const CAMEL = "camel";
 const NEW = "new";
 /** The most Discord apps one account can connect (the server's limit). */
@@ -146,7 +155,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         stands ? client.invalidateQueries({ queryKey: keys.bots, exact: true }) : null,
       ]);
       if (stands && !stands.retry) {
-        setIncomplete(switchError(error));
+        setIncomplete(incompleteText(error));
         setStep("done");
       }
     },
@@ -242,11 +251,15 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     const stop = pickable.includes(choice) ? choice : pickable[0];
     const arrows = (event: KeyboardEvent<HTMLButtonElement>, id: string) => {
       const delta = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[event.key];
-      if (!delta || confirming) return;
+      if (!delta || confirming || !pickable.length) return;
       event.preventDefault();
-      const to = pickable[(pickable.indexOf(id) + delta + pickable.length) % pickable.length];
-      pick(to, false);
-      radio(to)?.focus();
+      // From any row (one that can't be picked has the focus after it's connected), to the next one that can be.
+      const order = rows.map((row) => row.id);
+      let at = order.indexOf(id);
+      do at = (at + delta + order.length) % order.length;
+      while (!pickable.includes(order[at]));
+      pick(order[at], false);
+      radio(order[at])?.focus();
     };
     body = (
       <>
@@ -265,12 +278,14 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                   data-row={row.id}
                   aria-checked={on}
                   tabIndex={row.id === stop ? 0 : -1}
-                  disabled={!row.pickable || !!confirming}
-                  onClick={() => pick(row.id, true)}
+                  // Can't be picked: still focusable, so connecting one another bot uses can put the focus on it.
+                  aria-disabled={!row.pickable || undefined}
+                  disabled={!!confirming}
+                  onClick={() => row.pickable && pick(row.id, true)}
                   onKeyDown={(event) => arrows(event, row.id)}
                   className={cn(
                     "flex items-center gap-3 rounded-[10px] border px-3 py-2.5 text-left outline-none focus-visible:outline-2 focus-visible:outline-ring",
-                    on ? "border-brand bg-brand/12" : "border-input bg-muted enabled:hover:border-[#46474f]",
+                    on ? "border-brand bg-brand/12" : cn("border-input bg-muted", row.pickable && "enabled:hover:border-[#46474f]"),
                     !row.pickable && "opacity-55",
                   )}
                 >
@@ -348,7 +363,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         {appsFailed ? (
           <div className="flex flex-wrap items-center gap-2.5 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2 text-[13px]">
             <p role="alert" className="min-w-[180px] flex-1 text-dc-red-text">
-              Your Discord apps didn't load{apps.error ? `: ${errorText(apps.error)}` : "."}
+              Your Discord apps didn't load.
             </p>
             <Button variant="grey" className={cn(small, "aria-disabled:opacity-60")} aria-disabled={retryingApps || undefined} onClick={() => !retryingApps && void retryApps()}>
               {retryingApps ? "Trying again…" : "Try again"}
@@ -381,13 +396,21 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       <>
         <div ref={lead} tabIndex={-1} className="text-sm outline-none">
           <strong className="text-dc-strong">
-            Switch {was.name} to {target ? target.name : "Camel's app"}?
+            {stands ? `${was.name} moved to ${target ? target.name : "Camel's app"}, but not everything went through.` : `Switch ${was.name} to ${target ? target.name : "Camel's app"}?`}
           </strong>
         </div>
         <ul className="grid list-disc gap-2 pl-5 text-sm">
           {plan.renamed ? (
             <li>
-              {was.name} will be renamed <strong className="text-dc-strong">{plan.name}</strong>, after its Discord app's name. It follows the app's name from then on.
+              {stands ? (
+                <>
+                  {was.name} is now called <strong className="text-dc-strong">{plan.name}</strong>, after its Discord app's name. It follows the app's name from now on.
+                </>
+              ) : (
+                <>
+                  {was.name} will be renamed <strong className="text-dc-strong">{plan.name}</strong>, after its Discord app's name. It follows the app's name from then on.
+                </>
+              )}
             </li>
           ) : null}
           <li>

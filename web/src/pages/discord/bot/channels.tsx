@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, Plus, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type Binding, type Bot } from "@/api";
 import { errorText, keys, storeBot, useApp, useCheck, useVersions } from "@/api/queries";
@@ -8,6 +8,10 @@ import { Button } from "@/components/ui/button";
 import { howToUse } from "@/lib/bot-settings";
 import { GuildIcon } from "../../bot/add/pickers";
 import { small } from "./problems";
+
+/** After a row goes, the rows below move up: clicks on × wait this long, so one meant for it can't take the next. */
+const SETTLE_MS = 500;
+const ADD = "add";
 
 /** Its first command as people use it now: the live version's, else the draft's. */
 export function useFirstCommand(bot: Bot): string | null {
@@ -23,14 +27,33 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
   // A channel being taken out keeps its row, marked, until the server says (so a second click can't land on the next).
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
   const pending = useRef(new Set<string>());
+  const settled = useRef(0);
+  const list = useRef<HTMLUListElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  // Where the focus goes once a row has gone (when it was in that row, or fell to the page): the next row's ×, else
+  // the one before, else Add a channel.
+  const focusNext = useRef<string | null>(null);
+  useEffect(() => {
+    const next = focusNext.current;
+    if (!next) return;
+    focusNext.current = null;
+    (next === ADD ? add.current : list.current?.querySelector<HTMLElement>(`[data-remove="${next}"]`))?.focus();
+  });
   const remove = async (binding: Binding) => {
-    if (pending.current.has(binding.channelId)) return;
+    if (pending.current.has(binding.channelId) || Date.now() < settled.current) return;
     pending.current.add(binding.channelId);
     setRemoving(new Set(pending.current));
     await client.cancelQueries({ queryKey: keys.bot(bot.id), exact: true });
     try {
       await api.unbind(bot.id, binding.guildId, binding.channelId);
       const now = client.getQueryData<Bot>(keys.bot(bot.id)) ?? bot;
+      const row = list.current?.querySelector(`[data-channel="${binding.channelId}"]`);
+      const active = document.activeElement;
+      if (!active || active === document.body || row?.contains(active)) {
+        const at = now.bindings.findIndex((item) => item.channelId === binding.channelId);
+        focusNext.current = (now.bindings[at + 1] ?? now.bindings[at - 1])?.channelId ?? ADD;
+      }
+      settled.current = Date.now() + SETTLE_MS;
       storeBot(client, { ...now, bindings: now.bindings.filter((item) => item.channelId !== binding.channelId) });
       void client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true });
       toast(`${bot.name} left #${binding.channelName}`);
@@ -43,11 +66,11 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
   };
   return (
     <div className="grid gap-3">
-      <ul aria-label="Its channels" className="rounded-xl border bg-card">
+      <ul ref={list} aria-label="Its channels" className="rounded-xl border bg-card">
         {bot.bindings.map((binding) => {
           const leaving = removing.has(binding.channelId);
           return (
-            <li key={binding.channelId} aria-busy={leaving} className="flex items-center gap-3 border-t px-3.5 py-2.5 text-sm first:border-t-0">
+            <li key={binding.channelId} data-channel={binding.channelId} aria-busy={leaving} className="flex items-center gap-3 border-t px-3.5 py-2.5 text-sm first:border-t-0">
               <GuildIcon guild={{ name: binding.guildName, iconUrl: null }} className="size-8 rounded-[30%] text-xs" />
               <div className="grid min-w-0 flex-1">
                 <b className="truncate font-semibold text-dc-strong">#{binding.channelName}</b>
@@ -60,13 +83,15 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
                   <span className="sr-only"> #{binding.channelName} (opens in a new tab)</span>
                 </a>
               </Button>
+              {/* Off while it works, but still focusable: the focus stays on it till the row goes. */}
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="text-muted-foreground"
+                className="text-muted-foreground aria-disabled:opacity-60"
+                data-remove={binding.channelId}
                 aria-label={`Remove from #${binding.channelName}`}
                 title={`Remove from #${binding.channelName}`}
-                disabled={leaving}
+                aria-disabled={leaving || undefined}
                 onClick={() => void remove(binding)}
               >
                 {leaving ? <Loader2 className="animate-spin" /> : <X />}
@@ -77,7 +102,7 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
         {!bot.bindings.length ? <li className="p-6 text-center text-sm text-muted-foreground">{bot.name} isn't in any channel right now.</li> : null}
       </ul>
       <div>
-        <Button variant="grey" size="sm" className="px-3.5" onClick={onAdd}>
+        <Button ref={add} variant="grey" size="sm" className="px-3.5" onClick={onAdd}>
           <Plus />
           Add a channel
         </Button>

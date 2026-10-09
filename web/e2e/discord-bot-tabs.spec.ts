@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { authorize } from "./mock-discord";
 
 /** The Discord-style bot page's Versions, Channels and Settings tabs, and the Switch app picker (?ui=discord). */
 
@@ -86,20 +87,42 @@ test("Channels: a second click on × takes it out of that channel only", async (
   const channels = panel.getByRole("list", { name: "Its channels" }).getByRole("listitem");
   await expect(channels).toHaveCount(2);
   const remove = panel.getByRole("button", { name: "Remove from #dice-tower" });
-  const box = (await remove.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  // As soon as the row goes, a click on the × now in its place (the next row's, moved up under the pointer): as quick
+  // as a second click would be, which a test's own steps can't promise.
+  await page.evaluate(() => {
+    const list = document.querySelector('ul[aria-label="Its channels"]')!;
+    const observer = new MutationObserver(() => {
+      if (list.querySelectorAll("li").length !== 1) return;
+      observer.disconnect();
+      list.querySelector<HTMLElement>("[data-remove]")!.click();
+      (window as unknown as { clickedNext: boolean }).clickedNext = true;
+    });
+    observer.observe(list, { childList: true });
+  });
+  // Once what loads above the list has (its uses card moves it down), with a click that waits for the row to be still.
+  await expect(page.getByText("Last 24 hours")).toBeVisible();
+  await remove.click();
   // Its row stays, marked, with its × off, until the server says: a second click there lands on nothing.
   await expect(channels.filter({ hasText: "#dice-tower" })).toContainText("Removing…");
   await expect(remove).toBeDisabled();
+  const box = (await remove.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect(page.getByText("mochi left #dice-tower")).toBeVisible();
   await expect(channels).toHaveCount(1);
   await expect(channels).toContainText("#rolls");
+  // For a moment, that click did nothing: it was meant for the row that went. The focus went to the next row's ×,
+  // not the page.
+  await expect.poll(() => page.evaluate(() => (window as unknown as { clickedNext?: boolean }).clickedNext)).toBe(true);
+  await expect(channels).not.toContainText("Removing…");
+  const next = panel.getByRole("button", { name: "Remove from #rolls" });
+  await expect(next).toBeFocused();
   await expect(page.getByText("mochi left #rolls")).toHaveCount(0);
-  // And a double click, on the next one: one request.
-  await panel.getByRole("button", { name: "Remove from #rolls" }).dblclick();
+  // Once that moment has passed, a double click on it is one request; the last one gone, Add a channel has the focus.
+  await page.waitForTimeout(600);
+  await next.dblclick();
   await expect(page.getByText("mochi left #rolls")).toHaveCount(1);
   await expect(panel).toContainText("mochi isn't in any channel right now.");
+  await expect(panel.getByRole("button", { name: "Add a channel" })).toBeFocused();
 });
 
 test("Channels on its own app: top-level commands, a mention, and its name once Message Content is on", async ({ page }) => {
@@ -344,6 +367,24 @@ test("Switch app: a new token, or another app, right in its row", async ({ page 
   await expect(dialog.getByText("Done. It now uses its own Discord app, so it's called nimbus. It keeps its channels.")).toBeVisible();
 });
 
+test("Switch app: connecting an app another bot uses shows it, with the focus on its row", async ({ page }) => {
+  const dialog = await changeApp(page, "mochi", "apps");
+  await dialog.getByRole("button", { name: "Disconnect Waffles…" }).click();
+  await dialog.getByRole("group", { name: "Disconnect Waffles?" }).getByRole("button", { name: "Disconnect", exact: true }).click();
+  await dialog.getByRole("radio", { name: /^Connect another app/ }).click();
+  // Juniper's token: juniper runs on it.
+  await dialog.getByLabel("Bot token").fill(token("1300000000000000099"));
+  await expect(page.getByText("Juniper is connected")).toBeVisible();
+  const juniper = dialog.getByRole("radio", { name: /^Juniper/ });
+  await expect(juniper).toBeFocused();
+  await expect(juniper).toBeDisabled();
+  await expect(juniper).toContainText("Used by your juniper bot. One app runs one bot.");
+  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toHaveAttribute("aria-checked", "true");
+  // Arrows go on from it to the apps that can be picked.
+  await page.keyboard.press("ArrowDown");
+  await expect(dialog.getByRole("radio", { name: /^Pebble/ })).toBeFocused();
+});
+
 test("Switch app: Enter twice on Continue stops at what changes, and on the switch at what happened", async ({ page }) => {
   const dialog = await changeApp(page, "mochi", "apps");
   await page.keyboard.press("ArrowDown");
@@ -368,10 +409,12 @@ test("Switch app: moved, but Discord didn't take its commands: it says so of the
   await dialog.getByRole("button", { name: "Continue" }).click();
   await dialog.getByRole("button", { name: "Switch to Pebble" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("The bot moved, but its Discord app didn't take its commands. Discord said: Missing Access. Move it there again to retry.");
-  // It moved (and is called pebble now), but the dialog still says what was asked: the title too (`dialog` is found by it).
-  await expect(dialog.getByText("Switch mochi to Pebble?")).toBeVisible();
+  // It moved (and is called pebble now): the dialog says so of the bot as it was, not as a question still to answer.
+  // The title too (`dialog` is found by it).
+  await expect(dialog.getByText("mochi moved to Pebble, but not everything went through.")).toBeVisible();
+  await expect(dialog.getByText("Switch mochi to Pebble?")).toHaveCount(0);
   const changes = dialog.getByRole("listitem");
-  await expect(changes.nth(0)).toContainText("mochi will be renamed pebble");
+  await expect(changes.nth(0)).toContainText("mochi is now called pebble, after its Discord app's name.");
   await expect(changes.nth(1)).toHaveText("Replies come from Pebble instead of camel.");
   await expect(changes.nth(2)).toHaveText("Commands change from /mochi roll to /roll.");
   // No step back once it has moved: Not now, or Try again (the same switch).
@@ -388,7 +431,8 @@ test("Switch app: moved, but its commands are what its app can't take: what happ
   await dialog.getByRole("button", { name: "Continue" }).click();
   await dialog.getByRole("button", { name: "Switch to Pebble" }).click();
   const said = focused(page);
-  await expect(said).toContainText("The bot moved, but its Discord app didn't take its commands: commands[0] (Roll): the name must be 1-32 lowercase letters, digits, - or _");
+  // The server's words, and the usual next step for its commands.
+  await expect(said).toContainText("The bot moved, but its Discord app didn't take its commands: commands[0] (Roll): the name must be 1-32 lowercase letters, digits, - or _. Ask camel-builder to fix its commands.");
   await expect(said).toContainText("It now uses its own Discord app, so it's called pebble. It keeps its channels.");
   await expect(said).not.toContainText("Done.");
   await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
@@ -402,7 +446,7 @@ test("Switch app: when your apps don't load, it says so, with Try again", async 
   await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toBeVisible();
   const alert = dialog.getByRole("alert");
   // After the query's own retries.
-  await expect(alert).toContainText("Your Discord apps didn't load", { timeout: 10_000 });
+  await expect(alert).toHaveText("Your Discord apps didn't load.", { timeout: 10_000 });
   await expect(dialog.getByRole("radio", { name: /^Connect another app/ })).toHaveCount(0);
   await page.evaluate(() => sessionStorage.setItem("camel-bots:mock:apps-back", "1"));
   await dialog.getByRole("button", { name: "Try again" }).click();
@@ -429,7 +473,7 @@ test("Switch app: confirm what changes, switch, then add its app to its servers"
   await expect(dialog.getByText("Add Pebble to these servers so it can answer there:")).toBeVisible();
   const popup = context.waitForEvent("page");
   await dialog.getByRole("link", { name: /^Add to server/ }).click();
-  await (await popup).getByRole("button", { name: "Authorize" }).click();
+  await authorize(await popup);
   await expect(dialog.getByText("Added")).toBeVisible({ timeout: 10_000 });
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(panel).toContainText("Your app. Replies as Pebble, with /roll.");
