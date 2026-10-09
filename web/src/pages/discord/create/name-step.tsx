@@ -51,7 +51,8 @@ export function NameStep({ me, name, onName, emoji, onEmoji, usedPictures, probl
           aria-describedby={problem ? problemId : undefined}
           onChange={(event) => onName(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            // Held down, Enter repeats: only its first press counts.
+            if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing) return;
             event.preventDefault();
             onEnter();
           }}

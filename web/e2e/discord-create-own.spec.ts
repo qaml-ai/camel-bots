@@ -1,0 +1,322 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/** The create flow on your own Discord app (?ui=discord): connect it with its token, name it, and Create under it. */
+
+const button = (page: Page, label: string | RegExp) => page.getByRole("button", { name: label, exact: typeof label === "string" });
+const dots = (page: Page) => page.getByRole("navigation", { name: "Steps" });
+const token = (page: Page) => page.getByLabel("Bot token");
+const found = (page: Page) => page.locator("[data-slot=found-app]");
+
+/** A bot token the mock's pretend Discord takes: the app's id in base64, then any secret ("reset" and "grant" mean things). */
+const tokenFor = (id: string, secret = "mockSecretPartOfTheTokenDoNotU") => `${Buffer.from(id).toString("base64").replace(/=+$/, "")}.GmOcK1.${secret}`;
+
+/** The mock server, reached from inside the page (mock mode, Vite's dev server). */
+const API = "/src/api/index.ts";
+type Server = { apps: Array<{ id: string; name: string; avatarUrl: string | null; botId: string | null; messageContent: boolean }>; bots: Array<{ id: string; name: string; avatarEmoji: string; app: { id: string } | null }> };
+const server = (page: Page): Promise<Server> =>
+  page.evaluate(async (path) => {
+    const { api } = await import(/* @vite-ignore */ path);
+    return { apps: await api.apps(), bots: await api.bots() };
+  }, API);
+
+/** Seeded mode's mochi, quizzy and penny: a trivia bot that chats, on your own app, at "Connect your Discord app". */
+async function toConnect(page: Page, mock = "seeded") {
+  await page.goto(`/new?ui=discord&mock=${mock}&fast`);
+  await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked, and chat with people");
+  await button(page, "Continue").click();
+  await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).click();
+  await expect(dots(page)).toContainText("Step 2 of 4");
+  await button(page, "Continue").click();
+  await expect(page.getByRole("heading", { name: "Connect your Discord app" })).toBeFocused();
+  await expect(dots(page)).toContainText("Step 3 of 4");
+}
+
+test("your own app: its token is checked and connected as it's pasted, then its name and picture go to Discord at Create", async ({ page }) => {
+  await toConnect(page);
+  await expect(page.getByText("You make Brainy in Discord, then paste its token here. About 5 minutes.")).toBeVisible();
+  await expect(page.getByText(/click New Application and name it Brainy/)).toBeVisible();
+  await expect(button(page, "Continue")).toBeDisabled();
+  expect((await server(page)).apps).toEqual([]);
+
+  await token(page).fill(tokenFor("1300000000000000042"));
+  await expect(found(page)).toContainText(/Found \w+/);
+  const appName = (await found(page).locator("strong").textContent())!;
+  await expect(found(page)).toContainText("Connected. It stays connected if you stop here; you can pick it next time.");
+  // Focus goes to what was found, so it's read out.
+  await expect(found(page)).toBeFocused();
+  await expect(page.getByText("Checked with Discord")).toBeVisible();
+  // The token is nowhere in the page.
+  expect(await page.content()).not.toContain("mockSecretPartOfTheTokenDoNotU");
+  const connected = (await server(page)).apps;
+  expect(connected.map((app) => [app.id, app.name, app.botId])).toEqual([["1300000000000000042", appName, null]]);
+
+  // It chats, so Message Content matters, and it's off on a new app.
+  await expect(page.getByText(`only reads messages that mention it`)).toBeVisible();
+  await button(page, "Turn it on").click();
+  await expect(page.getByText(`Message Content is on: ${appName} reads every message in its channels.`)).toBeVisible();
+  expect((await server(page)).apps[0].messageContent).toBe(true);
+
+  await button(page, "Continue").click();
+  await expect(dots(page)).toContainText("Step 4 of 4");
+  const name = page.getByRole("textbox", { name: "Name" });
+  await expect(name).toHaveValue(appName);
+  await expect(page.getByText(`This is ${appName} in Discord. Changes here update it there too.`)).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Its picture in Discord now" })).toBeChecked();
+  await expect(page.getByRole("region", { name: "In Discord" })).toContainText("/trivia");
+  await expect(page.getByRole("region", { name: "In Discord" })).toContainText("your bot's own name and picture");
+
+  await name.fill("Trivia Pal");
+  await page.getByRole("radio", { name: "Picture 🐙" }).check({ force: true });
+  await expect(page.getByRole("region", { name: "In Discord" })).toContainText("Trivia Pal");
+  // Nothing goes to Discord, and no bot is made, until Create.
+  expect((await server(page)).apps[0].name).toBe(appName);
+  await button(page, "Create Trivia Pal").click();
+  await expect(page).toHaveURL(/\/bots\/bot_\w+\?tab=build$/);
+  const after = await server(page);
+  expect(after.apps[0].name).toBe("Trivia Pal");
+  expect(after.apps[0].avatarUrl).toMatch(/^data:image\/png/);
+  const bot = after.bots.find((candidate) => candidate.app?.id === "1300000000000000042")!;
+  expect(bot.name).toBe("trivia-pal");
+  expect(after.apps[0].botId).toBe(bot.id);
+});
+
+test("a token Discord refuses says so; Requires OAuth2 Code Grant asks for a change, with Continue anyway", async ({ page }) => {
+  await toConnect(page);
+  await token(page).fill(tokenFor("1300000000000000042", "thisOneWasResetLongAgoSoNope"));
+  await expect(page.getByText("Discord didn't accept that token.")).toBeVisible();
+  await expect(token(page)).toHaveValue("");
+  await expect(button(page, "Continue")).toBeDisabled();
+
+  await token(page).fill(tokenFor("1300000000000000043", "codeGrantIsOnForThisOneSadly"));
+  await expect(page.getByText(/Requires OAuth2 Code Grant/)).toBeVisible();
+  await expect(button(page, "Continue anyway")).toBeEnabled();
+  // Pasting its token again, after switching it off on Discord.
+  await page.getByRole("button", { name: "paste its token again" }).click();
+  await expect(token(page)).toBeFocused();
+  await token(page).fill(tokenFor("1300000000000000043"));
+  await expect(found(page)).toBeVisible();
+  await expect(page.getByText(/Requires OAuth2 Code Grant/)).toHaveCount(0);
+  await expect(button(page, "Continue")).toBeEnabled();
+});
+
+test("an app that runs another of your bots can't run this one too", async ({ page }) => {
+  // ?mock=needs-token: pebble runs on its own app, Pebble.
+  await toConnect(page, "needs-token");
+  await token(page).fill(tokenFor("1300000000000000077"));
+  await expect(page.getByText(/already runs one of your bots, and one app runs one bot/)).toBeVisible();
+  await expect(found(page)).toHaveCount(0);
+  await expect(button(page, "Continue")).toBeDisabled();
+});
+
+test("an app you connected before is one click, with no token; back on step 2 its card says it's connected", async ({ page }) => {
+  await toConnect(page, "free-app");
+  await page.getByRole("group", { name: "Apps you connected before" }).getByRole("button", { name: "Marble" }).click();
+  await expect(page.getByText("Using Marble, which you connected before.")).toBeVisible();
+  await expect(token(page)).toHaveCount(0);
+  await expect(found(page)).toContainText("Marble");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.getByText("Connected: Marble")).toBeVisible();
+  await button(page, "Continue").click();
+  await button(page, "Continue").click();
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Marble");
+  await button(page, "Create Marble").click();
+  await expect(page).toHaveURL(/\/bots\//);
+  const after = await server(page);
+  const bot = after.bots.find((candidate) => candidate.app?.id === "1300000000000000101")!;
+  expect(bot.name).toBe("marble");
+});
+
+test("at the limit of 5 apps, only one you connected before works", async ({ page }) => {
+  await toConnect(page, "apps-full");
+  await expect(page.getByText(/You've connected 5 Discord apps, the most one account can have\. Use one you connected before, or Camel's app instead/)).toBeVisible();
+  const before = page.getByRole("group", { name: "Apps you connected before" });
+  // Clockwork needs a new token first, so it isn't offered.
+  await expect(before.getByRole("button")).toHaveText(["Marble", "Lantern", "Tinsel", "Pinecone"]);
+  await expect(button(page, "Continue")).toBeDisabled();
+  // A new app's token can't be connected.
+  await token(page).fill(tokenFor("1300000000000000042"));
+  await expect(page.getByText("You've connected 5 Discord apps, the most one account can have.", { exact: true })).toBeVisible();
+  await expect(button(page, "Continue")).toBeDisabled();
+  await before.getByRole("button", { name: "Lantern" }).click();
+  await expect(button(page, "Continue")).toBeEnabled();
+  await expect(found(page)).toBeFocused();
+  await page.getByRole("button", { name: "Use a different app" }).click();
+  await expect(token(page)).toBeFocused();
+  await expect(button(page, "Continue")).toBeDisabled();
+});
+
+test("when Discord says a name change is too soon, nothing is made, and you can keep its name", async ({ page }) => {
+  await toConnect(page, "free-app");
+  await page.getByRole("group", { name: "Apps you connected before" }).getByRole("button", { name: "Marble" }).click();
+  await button(page, "Continue").click();
+  // Two name changes in the last hour, made elsewhere (Discord allows about two an hour), then a third here.
+  await page.evaluate(async (path) => {
+    const { api } = await import(/* @vite-ignore */ path);
+    await api.updateApp("1300000000000000101", { name: "Marble 2" });
+    await api.updateApp("1300000000000000101", { name: "Marble" });
+  }, API);
+  await page.getByRole("textbox", { name: "Name" }).fill("Marbles");
+  await button(page, "Create Marbles").click();
+  await expect(page.getByRole("alert").filter({ hasText: /Try again in/ })).toBeVisible();
+  expect((await server(page)).bots.some((bot) => bot.app?.id === "1300000000000000101")).toBe(false);
+  await button(page, "Keep Marble").click();
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Marble");
+  await button(page, "Create Marble").click();
+  await expect(page).toHaveURL(/\/bots\//);
+});
+
+test("Use Camel's app instead goes back to the choice, without adding it to the history again", async ({ page }) => {
+  await toConnect(page);
+  await page.getByRole("button", { name: "Use Camel's app instead" }).click();
+  await expect(dots(page)).toContainText("Step 2 of 3");
+  await expect(page.getByRole("radio", { name: /^Camel's app/ })).toBeChecked();
+  // The browser's Back now goes to step 1, not to step 2 again.
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
+});
+
+test("holding Enter in the name makes the bot once, not again with each repeat", async ({ page }) => {
+  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
+  await button(page, "Continue").click();
+  await button(page, "Continue").click();
+  const name = page.getByRole("textbox", { name: "Name" });
+  await expect(name).toHaveValue("brainy");
+  // A repeat on its own (the key held down) does nothing.
+  await name.dispatchEvent("keydown", { key: "Enter", repeat: true, bubbles: true });
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/step=name$/);
+  await name.press("Enter");
+  await expect(page).toHaveURL(/\/bots\//);
+  expect((await server(page)).bots.filter((bot) => bot.name.startsWith("brainy")).map((bot) => bot.name)).toEqual(["brainy"]);
+});
+
+test("picking Camel's app after connecting your own makes the bot on Camel's app, and keeps the app for switching back", async ({ page }) => {
+  await toConnect(page);
+  await token(page).fill(tokenFor("1300000000000000042"));
+  await expect(found(page)).toBeVisible();
+  const appName = (await found(page).locator("strong").textContent())!;
+  await page.getByRole("button", { name: "Use Camel's app instead" }).click();
+  await expect(dots(page)).toContainText("Step 2 of 3");
+  // Its card still says it's connected, for switching back.
+  await expect(page.getByText(`Connected: ${appName}`)).toBeVisible();
+  await button(page, "Continue").click();
+  await expect(dots(page)).toContainText("Step 3 of 3");
+  await expect(page.getByText("We suggested one. Change it if you like.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("brainy");
+  await button(page, "Create brainy").click();
+  await expect(page).toHaveURL(/\/bots\//);
+  const after = await server(page);
+  expect(after.bots.find((bot) => bot.name === "brainy")!.app).toBeNull();
+  // Nothing went to its app: not its name, not a bot.
+  expect(after.apps.map((app) => [app.name, app.botId])).toEqual([[appName, null]]);
+});
+
+test("Back and the Camel card after connecting, then back to your own app, keeps the app connected", async ({ page }) => {
+  await toConnect(page);
+  await token(page).fill(tokenFor("1300000000000000042"));
+  await expect(found(page)).toBeVisible();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Camel's app", { exact: true }).click();
+  await button(page, "Continue").click();
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("brainy");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).click();
+  await button(page, "Continue").click();
+  await expect(found(page)).toBeVisible();
+  await button(page, "Continue").click();
+  await expect(page.getByText(/This is \w+ in Discord/)).toBeVisible();
+});
+
+test("an app whose Interactions Endpoint URL points elsewhere isn't connected until you say so and paste again", async ({ page }) => {
+  await toConnect(page);
+  const elsewhere = tokenFor("1300000000000000044", "pointsElsewhereRightNowForSure");
+  await token(page).fill(elsewhere);
+  // Said at once: it comes up after the paste, away from the field.
+  await expect(page.getByRole("alert").filter({ hasText: /Interactions Endpoint URL points to https:\/\/bots\.example\.com\/discord\/interactions\. Connecting points it at Camel instead/ })).toBeVisible();
+  await expect(found(page)).toHaveCount(0);
+  expect((await server(page)).apps).toEqual([]);
+  await button(page, "Connect anyway").click();
+  await expect(page.getByText(/Paste \w+'s token again to connect it\./)).toBeVisible();
+  await expect(token(page)).toBeFocused();
+  await token(page).fill(elsewhere);
+  await expect(found(page)).toBeVisible();
+  expect((await server(page)).apps.map((app) => app.id)).toEqual(["1300000000000000044"]);
+});
+
+test("a new app with no picture gets the suggested preset, sent to Discord at Create and kept on the bot", async ({ page }) => {
+  await toConnect(page);
+  await token(page).fill(tokenFor("1300000000000000045", "brandNewAppWithNopictureYetOk"));
+  await expect(found(page)).toBeVisible();
+  await button(page, "Continue").click();
+  // 🎲 🧠 👋 are mochi's, quizzy's and penny's: the trivia bot's suggestion is the first free one.
+  await expect(page.getByRole("radio", { name: "Picture 💡" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Its picture in Discord now" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "In Discord" }).locator("img").first()).toHaveAttribute("src", /^data:image\/png/);
+  const name = (await page.getByRole("textbox", { name: "Name" }).inputValue());
+  await button(page, `Create ${name}`).click();
+  await expect(page).toHaveURL(/\/bots\//);
+  const after = await server(page);
+  expect(after.apps[0].avatarUrl).toMatch(/^data:image\/png/);
+  expect(after.bots.find((bot) => bot.app?.id === "1300000000000000045")!.avatarEmoji).toBe("💡");
+});
+
+test("a bot token in the name is caught: names are public", async ({ page }) => {
+  await toConnect(page, "free-app");
+  await page.getByRole("group", { name: "Apps you connected before" }).getByRole("button", { name: "Marble" }).click();
+  await button(page, "Continue").click();
+  await page.getByRole("textbox", { name: "Name" }).fill(tokenFor("1300000000000000042"));
+  await expect(page.getByText(/That looks like a bot token, not a name/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Create/ })).toBeDisabled();
+});
+
+test("an app with no picture can keep Discord's default when a picture change is too soon", async ({ page }) => {
+  await toConnect(page);
+  await token(page).fill(tokenFor("1300000000000000046", "brandNewAppWithNopictureYetOk"));
+  await expect(found(page)).toBeVisible();
+  await button(page, "Continue").click();
+  await expect(page.getByRole("radio", { name: "Picture 💡" })).toBeChecked();
+  // Two picture changes in the last hour, made elsewhere, then a third here.
+  await page.evaluate(async (path) => {
+    const { api } = await import(/* @vite-ignore */ path);
+    await api.updateApp("1300000000000000046", { avatar: "data:image/png;base64,AAAA" });
+    await api.updateApp("1300000000000000046", { avatar: null });
+  }, API);
+  const name = await page.getByRole("textbox", { name: "Name" }).inputValue();
+  await button(page, `Create ${name}`).click();
+  await expect(page.getByRole("alert").filter({ hasText: /Try again in/ })).toBeVisible();
+  await button(page, "Keep the current picture").click();
+  await expect(page.getByRole("radio", { name: "Picture 💡" })).not.toBeChecked();
+  await button(page, `Create ${name}`).click();
+  await expect(page).toHaveURL(/\/bots\//);
+  const after = await server(page);
+  expect(after.apps.find((app) => app.id === "1300000000000000046")!.avatarUrl).toBeNull();
+  expect(after.bots.find((bot) => bot.app?.id === "1300000000000000046")!.avatarEmoji).toBe("💡");
+});
+
+test("a second try after Create failed makes the bot with the picture already sent to Discord", async ({ page }) => {
+  await toConnect(page);
+  await token(page).fill(tokenFor("1300000000000000047", "brandNewAppWithNopictureYetOk"));
+  await expect(found(page)).toBeVisible();
+  await button(page, "Continue").click();
+  await page.getByRole("radio", { name: "Picture 🐙" }).check({ force: true });
+  // The picture goes to Discord, then making the bot fails once.
+  await page.evaluate(async (path) => {
+    const { api } = await import(/* @vite-ignore */ path);
+    const make = api.createBot;
+    api.createBot = async () => {
+      api.createBot = make;
+      throw new Error("Something went wrong. Try again.");
+    };
+  }, API);
+  const name = await page.getByRole("textbox", { name: "Name" }).inputValue();
+  await button(page, `Create ${name}`).click();
+  await expect(page.getByText("Something went wrong. Try again.")).toBeVisible();
+  const sent = (await server(page)).apps.find((app) => app.id === "1300000000000000047")!.avatarUrl;
+  expect(sent).toMatch(/^data:image\/png/);
+  await button(page, `Create ${name}`).click();
+  await expect(page).toHaveURL(/\/bots\//);
+  const after = await server(page);
+  expect(after.apps.find((app) => app.id === "1300000000000000047")!.avatarUrl).toBe(sent);
+  expect(after.bots.find((bot) => bot.app?.id === "1300000000000000047")!.avatarEmoji).toBe("🐙");
+});

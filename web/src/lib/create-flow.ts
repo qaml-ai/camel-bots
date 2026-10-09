@@ -1,4 +1,8 @@
 import { slugName, uniqueName } from "./naming";
+import { looksLikeToken } from "./token";
+
+/** A bot token typed or pasted where a name goes: a name is public, so it's never sent. */
+const TOKEN_AS_NAME = "That looks like a bot token, not a name. Names are public, so clear it (and reset the token on Discord if it's real).";
 
 /**
  * The Discord-style UI's create flow (docs/discord-ui.md, "Making a bot"): one stepped flow for everyone, with what it
@@ -9,13 +13,29 @@ export type FlowStep = "describe" | "app" | "connect" | "name";
 /** How the bot appears in Discord: as camel (Camel's shared app), or as its own Discord app. */
 export type AppChoice = "camel" | "own";
 
-/** What's chosen so far, kept while going back and forth. Nothing is built until Create. */
+/** What's chosen so far, kept while going back and forth. No bot is made until Create. */
 export interface FlowDraft {
   words: string;
   app: AppChoice;
   /** Changed on "Name your bot"; unset, it's the suggestion. */
   name?: string;
   emoji?: string;
+  /** Your own app: the one connected (or connected before) on "Connect your Discord app". */
+  appId?: string;
+  /** It was picked from the apps you connected before, not connected with a token now. */
+  appBefore?: boolean;
+  /** What checking its token found: Requires OAuth2 Code Grant is on, so adding it to servers won't work. */
+  codeGrant?: boolean;
+  /** Changes to its name and picture on "Name your bot", pushed to Discord at Create; unset, Discord's. */
+  appName?: string;
+  /** A new picture for your own app; null keeps the one Discord has, its default for an app with none. */
+  appPicture?: AppPicture | null;
+}
+
+/** A new picture for your own app: one of the presets (`emoji`), or an upload, as the image Discord gets. */
+export interface AppPicture {
+  emoji?: string;
+  uri: string;
 }
 
 /** Camel's app: 3 steps. Your own app adds "Connect your Discord app": 4. */
@@ -137,6 +157,7 @@ export const RESERVED_NAMES = ["camel", "help", "settings"];
  */
 export function nameProblem(name: string, yourNames: readonly string[]): string | null {
   if (!name) return "Give it a name.";
+  if (looksLikeToken(name)) return TOKEN_AS_NAME;
   if (name.length > 32) return "Use 32 characters or fewer.";
   if (!/^[a-z0-9_-]+$/.test(name)) return "Use lowercase letters, numbers, - or _ (no spaces).";
   if (RESERVED_NAMES.includes(name)) return `“${name}” is saved for Camel itself. Pick another name.`;
@@ -146,6 +167,7 @@ export function nameProblem(name: string, yourNames: readonly string[]): string 
 
 /** The one-click fix offered under a broken name, or null when there's nothing close that works. */
 export function nameFix(name: string, yourNames: readonly string[]): string | null {
+  if (looksLikeToken(name)) return null;
   let base = slugName(name);
   if (!base) return null;
   if (RESERVED_NAMES.includes(base)) base = `${base}-bot`;
@@ -174,6 +196,38 @@ export const PICTURES = ["🎲", "🧠", "👋", "💡", "🤖", "🐙", "🎵",
 
 /** The pictures your other bots don't use, so two bots never look the same in the rail. */
 export const freePictures = (used: readonly string[]): string[] => PICTURES.filter((emoji) => !used.includes(emoji));
+
+/** The colours behind the presets when they become your own app's picture in Discord, which needs an image. */
+export const PICTURE_COLORS: Record<string, string> = {
+  "🎲": "#5865f2",
+  "🧠": "#e67e22",
+  "👋": "#23a55a",
+  "💡": "#c99a2e",
+  "🤖": "#4f545c",
+  "🐙": "#9b59b6",
+  "🎵": "#e0457b",
+  "💬": "#2e86c1",
+  "⏰": "#c0392b",
+  "🛡️": "#16a085",
+  "📊": "#7cb342",
+};
+
+/** What's wrong with a name for your own app, by Discord's rule for a bot's name, or null. */
+export function appNameProblem(name: string): string | null {
+  const trimmed = name.trim();
+  if (looksLikeToken(trimmed)) return TOKEN_AS_NAME;
+  if (trimmed.length < 2) return "Use at least 2 characters.";
+  if (trimmed.length > 32) return "Use 32 characters or fewer.";
+  return null;
+}
+
+/**
+ * Whether a bot reads ordinary messages, not only commands and buttons, guessed from what it should do: then its own
+ * app needs Discord's Message Content setting. (Once it's built, `POST /api/bots/{id}/check` knows for sure.)
+ */
+export function readsMessages(words: string): boolean {
+  return /\b(chat(s|ting)?|talk(s|ing)? (to|with)|keywords?|(when|whenever|if) (someone|anyone|people|somebody|a member) (says?|types?|writes?|posts?|sends?|asks?|mentions?)|reads? (every|all|the|their|people's|new)?\s?messages|respond(s|ing)? to (messages|people|anyone|everyone|questions)|repl(y|ies|ying) to (messages|people|anyone|everyone|questions)|listens?( for)?|answers? questions)\b/i.test(words);
+}
 
 /** The kind's own picture when it's free, else the first free one (or the kind's own, when all are taken). */
 export function suggestPicture(words: string, used: readonly string[]): string {

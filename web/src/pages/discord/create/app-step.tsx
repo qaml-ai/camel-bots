@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Me } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -15,13 +15,15 @@ import { StepHead } from "./step-head";
  * each, "See every difference", and one preview showing only the picked option. From 1100 px the cards (with Back and
  * Continue, `nav`) sit on the left and the preview on the right; narrower, the cards come first, then the preview.
  */
-export function AppStep({ app, onApp, name, appName, look, kind, me, nav }: {
+export function AppStep({ app, onApp, name, appName, look, connected, kind, me, nav }: {
   app: AppChoice;
   onApp: (app: AppChoice) => void;
   /** The suggested name, cleaned as a command (`mochi`), and its own app's name (`Mochi`) and look. */
   name: string;
   appName: string;
   look: Look;
+  /** Your own app is connected already (after "Connect your Discord app"): its card says so. */
+  connected: boolean;
   kind: KindInfo;
   me: Me;
   nav: ReactNode;
@@ -32,7 +34,7 @@ export function AppStep({ app, onApp, name, appName, look, kind, me, nav }: {
       <StepHead title="Choose how your bot appears in Discord" focus>This changes how your bot looks and how people talk to it in Discord. You can switch later.</StepHead>
       <div className="grid gap-3 min-[1100px]:mt-1 min-[1100px]:grid-cols-[360px_minmax(0,520px)] min-[1100px]:gap-10">
         <div className="grid content-start gap-2.5">
-          <AppCards app={app} onApp={onApp} name={name} command={kind.command.name} className="min-[1100px]:grid-cols-1" />
+          <AppCards app={app} onApp={onApp} name={name} command={kind.command.name} connected={connected ? appName : null} className="min-[1100px]:grid-cols-1" />
           {/* Right under the cards, so the button bar never covers it. It opens the comparison, which gives focus back to it. */}
           <CompareDialog
             open={comparing}
@@ -58,7 +60,7 @@ export function AppStep({ app, onApp, name, appName, look, kind, me, nav }: {
   );
 }
 
-const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; lines: (name: string, command: string) => ReactNode[] }> = [
+const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; lines: (name: string, command: string, connected: string | null) => ReactNode[] }> = [
   {
     kind: "camel",
     title: "Camel's app",
@@ -74,18 +76,32 @@ const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; li
   {
     kind: "own",
     title: "Your own app",
-    lines: (_name, command) => [
+    lines: (_name, command, connected) => [
       "Replies with its own name and picture",
       <>
         Commands like <Pill>/{command}</Pill>
       </>,
-      "About 5 minutes on Discord's developer site. We walk you through it.",
+      connected ? (
+        <span className="inline-flex items-center gap-1 font-medium text-dc-green-text">
+          Connected: {connected} <Check aria-hidden className="size-3.5" />
+        </span>
+      ) : (
+        "About 5 minutes on Discord's developer site. We walk you through it."
+      ),
     ],
   },
 ];
 
 /** The two choices, as radio cards. */
-export function AppCards({ app, onApp, name, command, className }: { app: AppChoice; onApp: (app: AppChoice) => void; name: string; command: string; className?: string }) {
+export function AppCards({ app, onApp, name, command, connected, className }: {
+  app: AppChoice;
+  onApp: (app: AppChoice) => void;
+  name: string;
+  command: string;
+  /** The name of your own app when it's connected already. */
+  connected: string | null;
+  className?: string;
+}) {
   return (
     <div role="radiogroup" aria-label="How your bot appears in Discord" className={cn("mt-1 grid grid-cols-2 gap-3 max-md:grid-cols-1 max-md:gap-2", className)}>
       {OPTIONS.map((option) => {
@@ -112,7 +128,7 @@ export function AppCards({ app, onApp, name, command, className }: { app: AppCho
                 {option.recommended ? <span className="rounded-full bg-success/18 px-[7px] py-px text-[11.5px] font-bold whitespace-nowrap text-dc-green-text">Recommended</span> : null}
               </span>
               <span className="grid gap-0.5 text-[13.5px] text-muted-foreground">
-                {option.lines(name, command).map((line, index) => (
+                {option.lines(name, command, connected).map((line, index) => (
                   <span key={index}>{line}</span>
                 ))}
               </span>

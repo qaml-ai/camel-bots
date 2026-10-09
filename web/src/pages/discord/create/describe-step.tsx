@@ -48,6 +48,8 @@ export function DescribeStep({ words, onWords, onNext }: { words: string; onWord
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
             event.preventDefault();
+            // Held down, Enter repeats: only its first press counts.
+            if (event.repeat) return;
             if (words.trim()) onNext();
           }}
           className="min-h-[6em] w-full resize-none border-0 bg-transparent text-base leading-normal text-foreground outline-none placeholder:text-dc-faint"

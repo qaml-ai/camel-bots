@@ -137,6 +137,29 @@ test("phone: the longest name still fits step 2's cards, preview and comparison"
   await noSideScroll(page);
 });
 
+test("phone: connecting your own app and naming it fit, with Back and Continue docked", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/new?ui=discord&mock=free-app&fast");
+  await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
+  await page.getByRole("button", { name: "Continue" }).tap();
+  await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).tap();
+  await page.getByRole("button", { name: "Continue" }).tap();
+  await expect(page.getByRole("heading", { name: "Connect your Discord app" })).toBeVisible();
+  await docked(page);
+  await noSideScroll(page);
+  await page.getByLabel("Bot token").fill(`${Buffer.from("1300000000000000042").toString("base64").replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`);
+  await expect(page.locator("[data-slot=found-app]")).toBeVisible();
+  await docked(page);
+  await noSideScroll(page);
+  await page.getByRole("button", { name: "Continue" }).tap();
+  const name = page.getByRole("textbox", { name: "Name" });
+  await expect(name).toBeVisible();
+  await name.fill("A Very Long Name For My Trivia B");
+  await docked(page);
+  await noSideScroll(page);
+  await expect(page.getByRole("button", { name: "Create A Very Long Name For My Trivia B" })).toBeEnabled();
+});
+
 test("phone: a brand-new user goes from the flow to the bot", async ({ page }) => {
   await page.goto("/?ui=discord&mock=empty&fast");
   await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
