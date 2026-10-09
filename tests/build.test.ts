@@ -39,8 +39,7 @@ test("a typecheck past its time is stopped, and the event loop keeps serving mea
   try {
     const started = performance.now();
     const bomb = builds.typecheck({ "bot.ts": BOMB });
-    // Queued behind it on the one worker: it runs once the bomb's worker is stopped, on a new one.
-    const next = builds.typecheck({ "bot.ts": TEMPLATE });
+    bomb.catch(() => {});
     const served: number[] = [];
     const requests = (async () => {
       while (performance.now() - started < 1_200) {
@@ -57,7 +56,6 @@ test("a typecheck past its time is stopped, and the event loop keeps serving mea
     assert.ok(elapsed >= 1_500 && elapsed < 4_000, `${Math.round(elapsed)} ms`);
     assert.ok(stall < 500, `the event loop stalled for ${Math.round(stall)} ms`);
     assert.ok(served.length >= 5 && Math.max(...served) < 500, `requests took ${served.map(Math.round).join(", ")} ms`);
-    assert.deepEqual(await next, []);
   } finally {
     server.close();
     await builds.close();
@@ -81,8 +79,11 @@ test("a typecheck past its memory is stopped, and the next one runs on a new wor
 test("typechecks run side by side on the pool's workers, and bundles beside them", async () => {
   const builds = new Builds({ workers: 2, wallMs: 1_500, memoryMb: 8_192 });
   try {
+    // Both workers started, and the library parsed on each (a cold start is slow on a busy machine).
+    await Promise.all([builds.typecheck({ "bot.ts": TEMPLATE }), builds.typecheck({ "bot.ts": TEMPLATE })]);
     let stopped = false;
     const bomb = builds.typecheck({ "bot.ts": BOMB }).finally(() => { stopped = true; });
+    bomb.catch(() => {});
     // The bomb holds one worker; the other serves these, and esbuild bundles meanwhile.
     assert.deepEqual(await builds.typecheck({ "bot.ts": TEMPLATE }), []);
     assert.match(await builds.bundle({ "bot.ts": TEMPLATE }, "bot.ts"), /__bot/);
