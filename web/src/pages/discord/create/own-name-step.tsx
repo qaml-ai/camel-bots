@@ -27,7 +27,8 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, usedPicture
   onName: (name: string | undefined) => void;
   /** A new picture; unset, Discord's. */
   picture: AppPicture | undefined;
-  onPicture: (picture: AppPicture | undefined) => void;
+  /** null: keep the picture Discord has (its default, for an app with none). */
+  onPicture: (picture: AppPicture | null | undefined) => void;
   usedPictures: readonly string[];
   tooSoon: TooSoon | null;
   kind: KindInfo;
@@ -78,8 +79,8 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, usedPicture
               Keep {app.name}
             </Button>
           ) : null}
-          {tooSoon.picture && picture && app.avatarUrl ? (
-            <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => onPicture(undefined)}>
+          {tooSoon.picture && picture ? (
+            <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => onPicture(null)}>
               Keep the current picture
             </Button>
           ) : null}

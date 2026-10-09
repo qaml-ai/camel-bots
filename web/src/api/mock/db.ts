@@ -19,7 +19,7 @@ export interface MockBot {
   turns: Array<{ user: string; steps: Array<{ name: string; args: Record<string, unknown>; result: string }>; reply: string; at: number }>;
 }
 /** A connected Discord app, with the token the mock "Discord" knows it by (the real server never shows one). */
-export interface MockApp { app: DiscordApp; token: string; nameChanges: number[] }
+export interface MockApp { app: DiscordApp; token: string; nameChanges: number[]; pictureChanges?: number[] }
 /** One turn of the person's camel-builder chat (about all their bots): what they said, the tool calls, the reply. */
 export interface MockTurn {
   id: string;

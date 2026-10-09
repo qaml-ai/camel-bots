@@ -80,15 +80,19 @@ export function CreateFlow({ me }: { me: Me }) {
   // Your own app's name and picture: changed on "Name your bot", else as Discord has them, else the suggestion. An app
   // with no picture yet gets the suggested preset, which goes to Discord at Create like a picked one.
   const ownName = draft.appName ?? appConnected?.name ?? appName(command);
-  const preset = usePresetPicture(appConnected && !appConnected.avatarUrl && !draft.appPicture ? emoji : null);
-  const ownPicture = draft.appPicture ?? preset ?? undefined;
+  const preset = usePresetPicture(appConnected && !appConnected.avatarUrl && draft.appPicture === undefined ? emoji : null);
+  const ownPicture = draft.appPicture === null ? undefined : (draft.appPicture ?? preset ?? undefined);
   const ownLook = { emoji: ownPicture?.emoji ?? emoji, avatarUrl: ownPicture?.uri ?? appConnected?.avatarUrl };
 
   // A name the server turns down stays put (it isn't swapped for a new suggestion when your bots are read again).
   const create = useCreate(
     (refusedName) => patch({ name: refusedName }),
-    // Pushed to Discord: the app has them now, so a second try doesn't send them again.
-    () => patch({ appName: undefined, appPicture: undefined }),
+    // Pushed to Discord: the app has them now, so a second try doesn't send them again. The picture's emoji stays, for
+    // the bot a second try makes.
+    (pushed, pushedEmoji) => {
+      if (connected?.id === pushed.id) setConnected(pushed);
+      patch({ appName: undefined, appPicture: undefined, emoji: pushedEmoji });
+    },
   );
   const ownProblem = appNameProblem(ownName);
   // The server's word on a name it turned down, while that's still the name.
@@ -362,7 +366,7 @@ type NewBotInput = { emoji: string; words: string } & ({ name: string } | { appI
  * go to Discord first (`PATCH /api/apps/{id}`), and the bot is made under it, named after it; when Discord says a change
  * is too soon, nothing is made, and it says so.
  */
-function useCreate(onRefused: (name: string) => void, onPushed: () => void) {
+function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp, emoji: string) => void) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [refused, setRefused] = useState<Refusal | null>(null);
@@ -375,8 +379,9 @@ function useCreate(onRefused: (name: string) => void, onPushed: () => void) {
       if (input.changes.name !== undefined) changes.name = input.changes.name;
       if (input.changes.avatar !== undefined) changes.avatar = input.changes.avatar;
       if (Object.keys(changes).length) {
-        storeApp(client, await api.updateApp(input.appId, changes));
-        onPushed();
+        const pushed = await api.updateApp(input.appId, changes);
+        storeApp(client, pushed);
+        onPushed(pushed, input.emoji);
       }
       return { bot: await api.createBot({ appId: input.appId, description, avatarEmoji: input.emoji }), words: input.words };
     },

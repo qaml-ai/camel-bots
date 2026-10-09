@@ -167,6 +167,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
                 {elsewhere ? (
                   <Notice
                     tone="warn"
+                    alert
                     action={
                       elsewhere.confirmed ? null : (
                         <Button variant="grey" size="sm" className="h-7 px-2.5 text-[13px]" onClick={() => setElsewhere({ ...elsewhere, confirmed: true })}>
@@ -326,10 +327,12 @@ function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onC
   );
 }
 
-function Notice({ tone, action, children }: { tone: "warn" | "info"; action?: ReactNode; children: ReactNode }) {
+/** `alert`: it comes up after something the person did (a pasted token), so screen readers say it at once. */
+function Notice({ tone, alert, action, children }: { tone: "warn" | "info"; alert?: boolean; action?: ReactNode; children: ReactNode }) {
   const Icon = tone === "warn" ? TriangleAlert : Info;
   return (
     <div
+      role={alert ? "alert" : undefined}
       className={cn(
         "flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3 text-sm text-foreground",
         tone === "warn" ? "border-warning/35 bg-warning/10" : "border-brand/35 bg-brand/12",

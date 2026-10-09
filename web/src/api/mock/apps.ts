@@ -157,7 +157,15 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
         entry.nameChanges = [...recent, Date.now()];
         entry.app.name = patch.name.trim();
       }
-      if (patch.avatar !== undefined) entry.app.avatarUrl = patch.avatar;
+      if (patch.avatar !== undefined && patch.avatar !== entry.app.avatarUrl) {
+        const recent = (entry.pictureChanges ?? []).filter((at) => at > Date.now() - 3_600_000);
+        if (recent.length >= 2) {
+          const minutes = Math.ceil((recent[0] + 3_600_000 - Date.now()) / 60_000);
+          throw new ApiError(429, "rate_limited", `Discord is limiting changes to this bot's profile (pictures can change about twice an hour). Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
+        }
+        entry.pictureChanges = [...recent, Date.now()];
+        entry.app.avatarUrl = patch.avatar;
+      }
       if (patch.banner !== undefined) entry.app.bannerUrl = patch.banner;
       if (patch.description !== undefined) entry.app.description = patch.description;
       if (patch.activity !== undefined) entry.app.activity = patch.activity?.trim() || null;

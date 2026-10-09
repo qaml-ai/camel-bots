@@ -28,7 +28,8 @@ export interface FlowDraft {
   codeGrant?: boolean;
   /** Changes to its name and picture on "Name your bot", pushed to Discord at Create; unset, Discord's. */
   appName?: string;
-  appPicture?: AppPicture;
+  /** A new picture for your own app; null keeps the one Discord has, its default for an app with none. */
+  appPicture?: AppPicture | null;
 }
 
 /** A new picture for your own app: one of the presets (`emoji`), or an upload, as the image Discord gets. */

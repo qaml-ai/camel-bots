@@ -232,7 +232,8 @@ test("an app whose Interactions Endpoint URL points elsewhere isn't connected un
   await toConnect(page);
   const elsewhere = tokenFor("1300000000000000044", "pointsElsewhereRightNowForSure");
   await token(page).fill(elsewhere);
-  await expect(page.getByText(/Interactions Endpoint URL points to https:\/\/bots\.example\.com\/discord\/interactions\. Connecting points it at Camel instead/)).toBeVisible();
+  // Said at once: it comes up after the paste, away from the field.
+  await expect(page.getByRole("alert").filter({ hasText: /Interactions Endpoint URL points to https:\/\/bots\.example\.com\/discord\/interactions\. Connecting points it at Camel instead/ })).toBeVisible();
   await expect(found(page)).toHaveCount(0);
   expect((await server(page)).apps).toEqual([]);
   await button(page, "Connect anyway").click();
@@ -267,4 +268,55 @@ test("a bot token in the name is caught: names are public", async ({ page }) => 
   await page.getByRole("textbox", { name: "Name" }).fill(tokenFor("1300000000000000042"));
   await expect(page.getByText(/That looks like a bot token, not a name/)).toBeVisible();
   await expect(page.getByRole("button", { name: /^Create/ })).toBeDisabled();
+});
+
+test("an app with no picture can keep Discord's default when a picture change is too soon", async ({ page }) => {
+  await toConnect(page);
+  await token(page).fill(tokenFor("1300000000000000046", "brandNewAppWithNopictureYetOk"));
+  await expect(found(page)).toBeVisible();
+  await button(page, "Continue").click();
+  await expect(page.getByRole("radio", { name: "Picture 💡" })).toBeChecked();
+  // Two picture changes in the last hour, made elsewhere, then a third here.
+  await page.evaluate(async (path) => {
+    const { api } = await import(/* @vite-ignore */ path);
+    await api.updateApp("1300000000000000046", { avatar: "data:image/png;base64,AAAA" });
+    await api.updateApp("1300000000000000046", { avatar: null });
+  }, API);
+  const name = await page.getByRole("textbox", { name: "Name" }).inputValue();
+  await button(page, `Create ${name}`).click();
+  await expect(page.getByRole("alert").filter({ hasText: /Try again in/ })).toBeVisible();
+  await button(page, "Keep the current picture").click();
+  await expect(page.getByRole("radio", { name: "Picture 💡" })).not.toBeChecked();
+  await button(page, `Create ${name}`).click();
+  await expect(page).toHaveURL(/\/bots\//);
+  const after = await server(page);
+  expect(after.apps.find((app) => app.id === "1300000000000000046")!.avatarUrl).toBeNull();
+  expect(after.bots.find((bot) => bot.app?.id === "1300000000000000046")!.avatarEmoji).toBe("💡");
+});
+
+test("a second try after Create failed makes the bot with the picture already sent to Discord", async ({ page }) => {
+  await toConnect(page);
+  await token(page).fill(tokenFor("1300000000000000047", "brandNewAppWithNopictureYetOk"));
+  await expect(found(page)).toBeVisible();
+  await button(page, "Continue").click();
+  await page.getByRole("radio", { name: "Picture 🐙" }).check({ force: true });
+  // The picture goes to Discord, then making the bot fails once.
+  await page.evaluate(async (path) => {
+    const { api } = await import(/* @vite-ignore */ path);
+    const make = api.createBot;
+    api.createBot = async () => {
+      api.createBot = make;
+      throw new Error("Something went wrong. Try again.");
+    };
+  }, API);
+  const name = await page.getByRole("textbox", { name: "Name" }).inputValue();
+  await button(page, `Create ${name}`).click();
+  await expect(page.getByText("Something went wrong. Try again.")).toBeVisible();
+  const sent = (await server(page)).apps.find((app) => app.id === "1300000000000000047")!.avatarUrl;
+  expect(sent).toMatch(/^data:image\/png/);
+  await button(page, `Create ${name}`).click();
+  await expect(page).toHaveURL(/\/bots\//);
+  const after = await server(page);
+  expect(after.apps.find((app) => app.id === "1300000000000000047")!.avatarUrl).toBe(sent);
+  expect(after.bots.find((bot) => bot.app?.id === "1300000000000000047")!.avatarEmoji).toBe("🐙");
 });
