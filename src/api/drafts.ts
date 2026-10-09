@@ -160,6 +160,13 @@ export class Drafts {
     return { files: files.slice(0, limits.files), ...(files.length > limits.files ? { moreFiles: files.length - limits.files } : {}), notes };
   }
 
+  /** Whether the draft has changes its saved code doesn't (it changed since it was last saved); false with no draft. */
+  async unsaved(bot: string): Promise<boolean> {
+    const { rows } = await this.db.query("select draft_volume, saved_seq from app_bots where bot = $1", [bot]);
+    if (!rows[0]?.draft_volume) return false;
+    return ((await this.runtime.volume(rows[0].draft_volume).info()).seq ?? 0) !== Number(rows[0].saved_seq ?? -1);
+  }
+
   /** Delete the bot's volume, when it has one. */
   async remove(bot: string) {
     const { rows } = await this.db.query("select draft_volume from app_bots where bot = $1", [bot]);
