@@ -10,10 +10,10 @@ CI's jobs all start together:
 | job | what | about |
 |---|---|---|
 | v8-exec | the bot sandbox's binary (sandbox/v8-exec), from the actions cache when its sources are unchanged | 10 s |
-| test (1), test (2) | the root typecheck, then half of tests/*.test.ts each (`TEST_SHARD`, package.json), each with its own Postgres; waits for v8-exec | 1.5 min |
+| test (1), test (2) | the root typecheck, then half of tests/*.test.ts each (`TEST_SHARD`, package.json), each with its own Postgres; waits for v8-exec | 1.5-2 min |
 | web | web/: openapi.gen.ts up to date, typecheck, unit tests, the build | 45 s |
 | e2e (1-4) | web/'s Playwright tests, a quarter each, against a mock-mode build served by `vite preview` | 1-1.5 min |
-| image | main only: builds the production image natively on an ARM64 runner and pushes it to ECR as `<sha:12>` | 30 s warm, 3.5 min cold |
+| image | main only: builds the production image natively on an ARM64 runner and pushes it to ECR as `<sha:12>` | 1.3 min warm, 4 min cold |
 
 The image job can't fail CI (`continue-on-error`). If it fails, Deploy builds the image itself, under QEMU, which
 takes about 2 minutes longer.
@@ -31,7 +31,7 @@ From a push to the deploy finishing, as medians of recent main runs:
 | | CI | Deploy | push to deployed |
 |---|---|---|---|
 | before (2026-10-09, 15 runs) | 8.1 min: web's Playwright step alone took 6.6 min, all 117 tests on one worker against the dev server | 3.2 min: the image build under QEMU 1.2-1.8 min, the rollout 68 s | 11.3 min (max 13.5) |
-| after | see the bottom of this file | | |
+| after (2026-10-09, 7 runs) | 2.0 min: the test shards are the longest jobs; the image job takes 1.3 min warm and 4 min cold | 1.6-2.3 min: no build (the image is in ECR); the rollout is most of it, plus any wait behind the previous deploy | 4.4 min (3.7-5.2) |
 
 ## When main is red
 
@@ -72,6 +72,9 @@ From a push to the deploy finishing, as medians of recent main runs:
 - web/e2e/discord-chat.spec.ts, the token cards: the tests filled in a token and then pressed Enter. The field checks
   a token itself 300 ms after typing stops, and on a busy machine the Enter arrived after that check had removed the
   field. The tests now let the field's own check run.
+- tests/app-e2e.test.ts, "the counter bot under its own Discord app": it sent the mention on the connection the app
+  first identified on. When the app's gateway had resumed on a new connection, that one had no session, and the
+  dispatch crashed. Now it uses the app's live connection.
 - Already fixed when CI was last tuned: storage-workers (a8cd911), discord-apps 401 marking (9fd0c27), app-agents web
   search (4433295), the e2e popup authorize (e2e/mock-discord.ts) and builds typechecks (419b868). Each passed 20
   runs under 8 busy loops.
