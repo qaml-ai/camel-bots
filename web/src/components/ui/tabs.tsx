@@ -58,11 +58,28 @@ function TabsList({
 
 function TabsTrigger({
   className,
+  onPointerDown,
+  onKeyDown,
+  onBlur,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.Trigger>) {
   return (
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
+      // Radix focuses a pressed tab from code, which browsers ring like keyboard focus. data-pointer marks a tab
+      // pressed with a mouse or finger until a key or leaving it, so the underline's ring is for the keyboard only.
+      onPointerDown={(event) => {
+        event.currentTarget.dataset.pointer = ""
+        onPointerDown?.(event)
+      }}
+      onKeyDown={(event) => {
+        delete event.currentTarget.dataset.pointer
+        onKeyDown?.(event)
+      }}
+      onBlur={(event) => {
+        delete event.currentTarget.dataset.pointer
+        onBlur?.(event)
+      }}
       className={cn(
         "relative inline-flex h-[calc(100%-1px)] flex-1 items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-sm font-medium whitespace-nowrap text-foreground/60 transition-all group-data-[orientation=vertical]/tabs:w-full group-data-[orientation=vertical]/tabs:justify-start hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 group-data-[variant=default]/tabs-list:data-[state=active]:shadow-sm group-data-[variant=line]/tabs-list:data-[state=active]:shadow-none dark:text-muted-foreground dark:hover:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         "group-data-[variant=line]/tabs-list:bg-transparent group-data-[variant=line]/tabs-list:data-[state=active]:bg-transparent dark:group-data-[variant=line]/tabs-list:data-[state=active]:border-transparent dark:group-data-[variant=line]/tabs-list:data-[state=active]:bg-transparent",
@@ -72,6 +89,10 @@ function TabsTrigger({
         "group-data-[variant=underline]/tabs-list:-mb-px group-data-[variant=underline]/tabs-list:h-auto group-data-[variant=underline]/tabs-list:flex-none group-data-[variant=underline]/tabs-list:border-0 group-data-[variant=underline]/tabs-list:px-0 group-data-[variant=underline]/tabs-list:pt-0.5 group-data-[variant=underline]/tabs-list:pb-[9px] group-data-[variant=underline]/tabs-list:text-muted-foreground group-data-[variant=underline]/tabs-list:hover:text-foreground",
         "group-data-[variant=underline]/tabs-list:data-[state=active]:bg-transparent group-data-[variant=underline]/tabs-list:data-[state=active]:text-dc-strong dark:group-data-[variant=underline]/tabs-list:data-[state=active]:bg-transparent dark:group-data-[variant=underline]/tabs-list:data-[state=active]:text-dc-strong",
         "group-data-[variant=underline]/tabs-list:after:rounded-full group-data-[variant=underline]/tabs-list:after:bg-dc-strong group-data-[orientation=horizontal]/tabs:group-data-[variant=underline]/tabs-list:after:bottom-0 group-data-[variant=underline]/tabs-list:data-[state=active]:after:opacity-100",
+        // Its focus: a 2px ring with room around the label, ending above the line. It's drawn on ::before, so the tab
+        // keeps its size.
+        "group-data-[variant=underline]/tabs-list:focus-visible:ring-0 group-data-[variant=underline]/tabs-list:focus-visible:outline-none",
+        "group-data-[variant=underline]/tabs-list:before:pointer-events-none group-data-[variant=underline]/tabs-list:before:absolute group-data-[variant=underline]/tabs-list:before:-inset-x-2 group-data-[variant=underline]/tabs-list:before:-top-0.5 group-data-[variant=underline]/tabs-list:before:bottom-[5px] group-data-[variant=underline]/tabs-list:before:rounded-md group-data-[variant=underline]/tabs-list:focus-visible:not-data-pointer:before:border-2 group-data-[variant=underline]/tabs-list:focus-visible:not-data-pointer:before:border-ring",
         className
       )}
       {...props}

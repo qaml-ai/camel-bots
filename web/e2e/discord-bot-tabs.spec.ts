@@ -12,6 +12,21 @@ const open = async (page: Page, bot: string, scenario: string, tab: string) => {
 const picker = (page: Page, bot: string) => page.getByRole("dialog", { name: `Switch ${bot}'s app` });
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
+test("a clicked tab shows only its underline; the focus ring is for the keyboard, and doesn't resize the tab", async ({ page }) => {
+  await open(page, "bot_mochi", "seeded", "Channels");
+  const tab = (name: string) => page.getByRole("tab", { name });
+  const ring = (name: string) => tab(name).evaluate((element) => getComputedStyle(element, "::before").borderTopWidth);
+  const size = async (name: string) => (await tab(name).boundingBox())!;
+  const before = await size("Settings");
+  await expect(tab("Channels")).toBeFocused();
+  expect(await ring("Channels")).toBe("0px");
+
+  await page.keyboard.press("ArrowRight");
+  await expect(tab("Settings")).toBeFocused();
+  expect(await ring("Settings")).toBe("2px");
+  expect(await size("Settings")).toEqual(before);
+});
+
 test("Versions: roll back to an older one after a confirm", async ({ page }) => {
   const panel = await open(page, "bot_quizzy", "seeded", "Versions");
   const rows = panel.getByRole("listitem");
