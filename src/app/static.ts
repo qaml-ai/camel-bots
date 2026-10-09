@@ -9,6 +9,10 @@ const TYPES: Record<string, string> = {
 };
 /** Paths the app answers itself: never the web app's index.html. */
 const SERVER_PATHS = /^\/(api|auth|builder|interactions|internal|healthz|mcp|oauth|\.well-known)(\/|$)/;
+/** The icons a node that isn't production's answers with instead (blue, web/public/*-staging.*): its tabs aren't taken for production's. */
+const STAGING_ICONS: Record<string, string> = {
+  "/favicon.svg": "/favicon-staging.svg", "/favicon-32.png": "/favicon-32-staging.png", "/apple-touch-icon.png": "/apple-touch-icon-staging.png",
+};
 
 /** Where every build's /assets files are kept, by name (hashed names: one name, one content). */
 const ASSETS = "web-assets/";
@@ -46,9 +50,10 @@ export async function publishAssets(dir: string, objects: ObjectStore, now = Dat
 /**
  * The web app (`web/`, built to dist/web): its files under /, and index.html for any other GET a browser navigates to
  * (the app routes on the client). Hashed files under /assets are cached for good; index.html never is. A hashed file
- * of another build comes from the object store (publishAssets), when it's there.
+ * of another build comes from the object store (publishAssets), when it's there. `staging` (any node but production's):
+ * the blue icons for the usual ones.
  */
-export function serveWeb(dir: string, options: { objects?: ObjectStore } = {}): (request: Request) => Promise<Response | null> {
+export function serveWeb(dir: string, options: { objects?: ObjectStore; staging?: boolean } = {}): (request: Request) => Promise<Response | null> {
   const root = normalize(dir);
   const send = async (file: string, method: string) => {
     const body = method === "HEAD" ? null : await readFile(file);
@@ -69,7 +74,7 @@ export function serveWeb(dir: string, options: { objects?: ObjectStore } = {}): 
     if (request.method !== "GET" && request.method !== "HEAD") return null;
     const path = decodeURIComponent(new URL(request.url).pathname);
     if (SERVER_PATHS.test(path)) return null;
-    const file = normalize(join(root, path));
+    const file = normalize(join(root, (options.staging && STAGING_ICONS[path]) || path));
     if (!file.startsWith(root + sep) && file !== root) return null;
     if (await isFile(file)) return send(file, request.method);
     // Another build's file (a page from before a deploy, or of the node that answered a moment ago).
