@@ -61,10 +61,20 @@ export function kindOf(description: string): Kind {
 }
 
 export const ME: Me = { id: "200000000000000001", name: "Rowan", avatarUrl: null };
+/** A made-up server's picture, in the page itself (mock mode and its tests call nothing outside). */
+const serverPicture = (fill: string, art: string) =>
+  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${art}</svg>`)}`;
+/** Two of them have a picture (a die, a book) and two don't, so both show. */
 export const GUILDS: Guild[] = [
   { id: "900000000000000001", name: "Cozy Corner", iconUrl: null, canManage: true, botInstalled: true },
-  { id: "900000000000000002", name: "Dice Goblins", iconUrl: null, canManage: true, botInstalled: true },
-  { id: "900000000000000003", name: "Study Hall", iconUrl: null, canManage: true, botInstalled: false },
+  {
+    id: "900000000000000002", name: "Dice Goblins", canManage: true, botInstalled: true,
+    iconUrl: serverPicture("#2b8a3e", `<rect x="16" y="16" width="32" height="32" rx="7" fill="#fff"/><g fill="#2b8a3e"><circle cx="24.5" cy="24.5" r="3.5"/><circle cx="32" cy="32" r="3.5"/><circle cx="39.5" cy="39.5" r="3.5"/></g>`),
+  },
+  {
+    id: "900000000000000003", name: "Study Hall", canManage: true, botInstalled: false,
+    iconUrl: serverPicture("#e67700", `<path d="M13 21q9-4 18 1v24q-9-5-18-1zM51 21q-9-4-18 1v24q9-5 18-1z" fill="#fff"/>`),
+  },
   { id: "900000000000000004", name: "Pixel Pals", iconUrl: null, canManage: false, botInstalled: false },
 ];
 export const CHANNELS: Record<string, Channel[]> = {
