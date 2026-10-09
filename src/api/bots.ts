@@ -74,7 +74,7 @@ const iso = (value: Date | string) => new Date(value).toISOString();
 
 /**
  * A hash of a draft's sources (what a release bundles: every file but notes), each as its path and content with their
- * byte lengths before them, in path order. DRAFT_HASH computes the same in SQL for a bot's current draft.
+ * byte lengths before them, in path order.
  */
 export function sourceHash(sources: Record<string, string>): string {
   const hash = createHash("sha256");
@@ -83,8 +83,6 @@ export function sourceHash(sources: Record<string, string>): string {
   }
   return hash.digest("hex");
 }
-const DRAFT_HASH = `(select encode(sha256(convert_to(coalesce(string_agg(octet_length(f.path) || ':' || f.path || octet_length(f.content) || ':' || f.content, '' order by f.path collate "C"), ''), 'UTF8')), 'hex')
-  from bot_files f where f.bot = b.bot and f.path !~ '\\.md$')`;
 
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
 const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
@@ -109,7 +107,7 @@ export class Bots {
       select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.paused, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         (select max(at) from bot_events e where e.bot = b.bot) as last_activity,
-        v.source_hash, case when b.saved_snapshot is not null then b.saved_hash when exists (select 1 from bot_files f where f.bot = b.bot) then ${DRAFT_HASH} else $3 end as draft_hash,
+        v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
@@ -430,7 +428,7 @@ export class Bots {
   async listVersions(bot: string) {
     const { rows } = await this.deps.db.query(`
       select v.version, v.created_at, v.manifest, r.version is not null as released, v.rolled_back_from, v.released_by, u.name as released_by_name,
-        (v.snapshot is not null or exists (select 1 from bot_version_files f where f.bot = v.bot and f.version = v.version)) as has_sources
+        v.snapshot is not null as has_sources
       from bot_versions v left join bot_releases r on r.bot = v.bot and r.version = v.version left join users u on u.id = v.released_by
       where v.bot = $1 order by v.version desc`, [bot]);
     return rows.map(row => versionView(row));
@@ -473,7 +471,6 @@ export class Bots {
    * builder's draft, so the builder starts from what runs.
    */
   async rollback(bot: string, version: number, user: string) {
-    await this.deps.drafts.migrate(bot);
     const [target, { rows: [recorded] }] = await Promise.all([
       this.deps.versions.get(bot, version),
       this.deps.db.query("select snapshot, source_hash from bot_versions where bot = $1 and version = $2", [bot, version]),

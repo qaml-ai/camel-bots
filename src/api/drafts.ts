@@ -1,12 +1,8 @@
-import { createHash } from "node:crypto";
 import { Project, type AgentRuntime, type ProjectFile, type VolumeHandle } from "@camelai/run";
 import type { Db } from "../db.ts";
 import { BUNDLE_LIMITS } from "../runtime/index.ts";
 import { ENTRY, filePath, sourceHash, TEMPLATE } from "./bots.ts";
 import { ApiError } from "./http.ts";
-
-/** What migrate-source does (or did) for one bot. */
-export interface MigrationPlan { bot: string; project: "existing" | "new"; versions: number[]; saved: "none" | "own" | `version ${number}` }
 
 /**
  * A snapshot made from `files` (camelRun writes them as its own, never touching the live volume), pinned and labelled
@@ -129,12 +125,10 @@ export class Drafts {
   async volume(bot: string): Promise<VolumeHandle> {
     const known = (await this.db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0]?.draft_volume;
     if (known) return this.runtime.volume(known);
-    // A bot with no project yet has never been saved: its saved code is the template, or (before migrate-source) the
-    // legacy table's.
-    const legacy = await this.db.query("select path, content from bot_files where bot = $1", [bot]);
+    // A bot with no project yet has never been saved: its saved code is the template.
     const project = await reach(() => this.runtime.projects.create({
       key: this.keyOf(bot), name: `camel-bots draft ${bot}`,
-      template: legacy.rows.length ? Object.fromEntries(legacy.rows.map(row => [row.path, row.content])) : { [ENTRY]: TEMPLATE },
+      template: { [ENTRY]: TEMPLATE },
     }));
     // The saved code is the volume as seeded; the first to record it wins.
     const seq = (await reach(() => project.volume.info())).seq ?? 0;
@@ -150,7 +144,6 @@ export class Drafts {
    * recorded, read from camelRun; the template while it was never saved.
    */
   async saved(bot: string): Promise<{ files: Record<string, string>; snapshot: string | null }> {
-    await this.migrate(bot);
     const { rows: [row] } = await this.db.query("select draft_volume, saved_snapshot from app_bots where bot = $1", [bot]);
     if (!row?.saved_snapshot) return { files: { [ENTRY]: TEMPLATE }, snapshot: null };
     return { files: await this.snapshotFiles(row.draft_volume, row.saved_snapshot), snapshot: row.saved_snapshot };
@@ -158,7 +151,6 @@ export class Drafts {
 
   /** A version's sources, from its pinned snapshot; null when they were not recorded (or there is no such version). */
   async version(bot: string, version: number): Promise<Record<string, string> | null> {
-    await this.migrate(bot);
     const { rows: [row] } = await this.db.query(
       "select b.draft_volume, v.snapshot from bot_versions v join app_bots b using (bot) where v.bot = $1 and v.version = $2", [bot, version]);
     return row?.snapshot ? this.snapshotFiles(row.draft_volume, row.snapshot) : null;
@@ -166,7 +158,6 @@ export class Drafts {
 
   /** Each version's paths, for the versions given that have a snapshot; a version whose listing failed is left out. */
   async versionPaths(bot: string, versions: number[]): Promise<Map<number, string[]>> {
-    await this.migrate(bot);
     const { rows } = await this.db.query(
       "select v.version, v.snapshot, b.draft_volume from bot_versions v join app_bots b using (bot) where v.bot = $1 and v.version = any($2) and v.snapshot is not null", [bot, versions]);
     const listed = await Promise.all(rows.map(async row => {
@@ -212,52 +203,6 @@ export class Drafts {
     return draftOf((await reach(() => this.runtime.volume(volume).readAll({ snapshot }))).files).files;
   }
 
-  /**
-   * Move a bot's source from the legacy tables (bot_files, bot_version_files) into camelRun: each recorded version a
-   * pinned snapshot of exactly its files, and the saved code the matching version's snapshot or one of its own. Every
-   * snapshot is read back and checked (paths and sha256) before its id is recorded; a mismatch records nothing and
-   * throws. The legacy rows stay (phase 2 drops the tables). Without `apply`, only what it would do.
-   */
-  async migrate(bot: string, { apply = true }: { apply?: boolean } = {}): Promise<MigrationPlan> {
-    const [{ rows: versions }, { rows: saved }, { rows: [row] }] = await Promise.all([
-      this.db.query(`
-        select f.version, f.path, f.content from bot_version_files f join bot_versions v using (bot, version)
-        where f.bot = $1 and v.snapshot is null order by f.version`, [bot]),
-      this.db.query("select f.path, f.content from bot_files f join app_bots b using (bot) where f.bot = $1 and b.saved_snapshot is null", [bot]),
-      this.db.query("select draft_volume from app_bots where bot = $1", [bot]),
-    ]);
-    const byVersion = new Map<number, Record<string, string>>();
-    for (const entry of versions) byVersion.set(entry.version, { ...byVersion.get(entry.version), [entry.path]: entry.content });
-    const savedFiles = saved.length ? Object.fromEntries(saved.map(entry => [entry.path, entry.content])) : null;
-    const same = (a: Record<string, string>, b: Record<string, string>) => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([path, content]) => b[path] === content);
-    const reuse = savedFiles ? [...byVersion].findLast(([, files]) => same(files, savedFiles))?.[0] ?? null : null;
-    const plan: MigrationPlan = { bot, project: row?.draft_volume ? "existing" : "new", versions: [...byVersion.keys()], saved: !savedFiles ? "none" : reuse !== null ? `version ${reuse}` : "own" };
-    if (!apply || (!byVersion.size && !savedFiles)) return plan;
-    const volume = await this.volume(bot);
-    const record = async (name: string, files: Record<string, string>, options: { pinned?: boolean; labels?: Record<string, string> }) => {
-      const snapshot = await reach(() => volume.snapshot(withFiles(name, files, options)));
-      const read = (await reach(() => volume.readAll({ snapshot: snapshot.id }))).files;
-      const expected = Object.entries(files).map(([path, content]) => [`/${path}`, createHash("sha256").update(content).digest("hex")]).sort();
-      const got = read.map(file => [file.path, file.sha256]).sort();
-      if (JSON.stringify(got) !== JSON.stringify(expected)) {
-        // Pinned: only a forced delete takes it.
-        await volume.deleteSnapshot(snapshot.id, { force: true }).catch(() => {});
-        throw new Error(`Bot ${bot}: snapshot ${name} does not read back as written`);
-      }
-      return snapshot.id;
-    };
-    const made = new Map<number, string>();
-    for (const [version, files] of byVersion) {
-      const id = await record(`release:v${version}`, files, { pinned: true, labels: { release: `v${version}`, migrated: "1" } });
-      await this.db.query("update bot_versions set snapshot = $3 where bot = $1 and version = $2 and snapshot is null", [bot, version, id]);
-      made.set(version, id);
-    }
-    if (savedFiles) {
-      const id = reuse !== null ? made.get(reuse)! : await record("published:migrated", savedFiles, { labels: { migrated: "1" } });
-      await this.db.query("update app_bots set saved_snapshot = $2, saved_hash = $3 where bot = $1 and saved_snapshot is null", [bot, id, sourceHash(savedFiles)]);
-    }
-    return plan;
-  }
 
   /** The draft as of one change number, read at once. */
   async read(bot: string): Promise<Draft> {
@@ -269,34 +214,6 @@ export class Drafts {
     }
   }
 
-  /**
-   * What is wrong with a bot's migrated source (migrate-source --verify): every version with legacy rows must have a
-   * snapshot holding exactly those files (paths and sha256), and a bot with legacy saved code must have a saved
-   * snapshot (the migrated one, or a later save's). An empty list when nothing is.
-   */
-  async verify(bot: string): Promise<string[]> {
-    const [{ rows: legacy }, { rows: [row] }] = await Promise.all([
-      this.db.query(`
-        select v.version, v.snapshot, f.path, f.content from bot_version_files f join bot_versions v using (bot, version)
-        where f.bot = $1 order by v.version`, [bot]),
-      this.db.query("select draft_volume, saved_snapshot, exists (select 1 from bot_files f where f.bot = b.bot) as legacy_saved from app_bots b where bot = $1", [bot]),
-    ]);
-    const problems: string[] = [];
-    if (row?.legacy_saved && !row.saved_snapshot) problems.push("saved code not migrated");
-    const byVersion = new Map<number, { snapshot: string | null; files: Record<string, string> }>();
-    for (const entry of legacy) {
-      const known: { snapshot: string | null; files: Record<string, string> } = byVersion.get(entry.version) ?? { snapshot: entry.snapshot, files: {} };
-      known.files[entry.path] = entry.content;
-      byVersion.set(entry.version, known);
-    }
-    for (const [version, { snapshot, files }] of byVersion) {
-      if (!snapshot) { problems.push(`v${version}: no snapshot`); continue; }
-      const read = (await reach(() => this.runtime.volume(row.draft_volume).readAll({ snapshot }))).files;
-      const expected = Object.entries(files).map(([path, content]) => [`/${path}`, createHash("sha256").update(content).digest("hex")]).sort();
-      if (JSON.stringify(read.map(file => [file.path, file.sha256]).sort()) !== JSON.stringify(expected)) problems.push(`v${version}: snapshot ${snapshot} differs from bot_version_files`);
-    }
-    return problems;
-  }
 
   /**
    * What a builder sees as it opens the bot: the first `limits.files` of the draft's files (their paths in the bot, as

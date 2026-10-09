@@ -16,7 +16,8 @@ Phase 1 (migration 016, additive):
 - `bot_versions.snapshot text`: the pinned snapshot a version was built from (label `v<N>`); null for versions with
   no recorded source. `source_hash` stays.
 
-Phase 2 (migration 017, a later deploy, once the migration is verified): drop `bot_files` and `bot_version_files`.
+Phase 2 (migration 017, once `scripts/migrate-source.ts --verify` was clean on prod): `bot_files` and
+`bot_version_files` are dropped, with the fallback reads and the migration code.
 
 ## What reads what
 
@@ -44,7 +45,7 @@ hold the builder's scratch files): publish's pruning (last 20 saves) never delet
 - `draftChanged` and the versions list still answer (from `saved_hash`, `source_hash`, and `bot_versions`). The
   `versions` tool lists a version's files only when camelRun answers; otherwise it says so.
 
-## One-time migration (`scripts/migrate-source.ts`, `Drafts.migrate`)
+## One-time migration (done; `scripts/migrate-source.ts` and `Drafts.migrate` are in git history)
 
 Per bot, idempotent and resumable; the node also runs it for a bot the first time that bot's source is needed, so from
 the phase 1 deploy on, nothing writes the legacy tables and nothing reads two stores for one bot.
