@@ -12,7 +12,8 @@
  *   A click answers it as that person, through camelRun, which checks they may, and the approved tools check it is
  *   their own approval. Once the last input is answered, the run that resumes the turn streams in turn; one closed
  *   by a new message (or expired) ends it. Answers given in the web chat update the cards here too.
- * - After a bot is published, its card offers to add it to a server.
+ * - After a bot is published, its card offers to add it to a server; after a save that leaves a bot's code ahead of
+ *   what's live, a card offers to publish it (its button, `cb:p:<bot>`, is the owner's approval).
  *
  * Only turns started here stream here: the web chat shows them all.
  */
@@ -22,6 +23,7 @@ import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
 import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser } from "../discord/index.ts";
 import { MAX_MESSAGE, dailyBuilderLimit, type Builder } from "../api/builder.ts";
+import type { Bots } from "../api/bots.ts";
 import type { CamelRun, RequestRecord } from "./camelrun.ts";
 import { TurnStream, type StreamState } from "./stream.ts";
 import { TurnText, toolStatus } from "./turns.ts";
@@ -98,6 +100,8 @@ export interface BuilderDmOptions {
   applicationId: Snowflake;
   directory: BotDirectory;
   publicUrl: string;
+  /** Publishing from a DM card (cb:p:<bot>), and what it would release; without them, no Publish card. */
+  bots?: Pick<Bots, "owned" | "get" | "changes" | "release">;
   /** Where "Add to a server" goes for a bot just published; by default its page in the web app. */
   addUrl?: (bot: { id: string; name: string }) => string;
   tickMs?: number;
@@ -376,6 +380,7 @@ export class BuilderDm {
     const user = interaction.member?.user ?? interaction.user;
     const [, kind, inputId, ...rest] = (interaction.data?.custom_id ?? "").split(":");
     if (!user || !inputId) return;
+    if (kind === "p") return this.publishClick(interaction, user, inputId);
     const { builder, db } = this.options;
     const agent = (await db.query("select agent from builder_agents where owner = $1", [user.id])).rows[0]?.agent as string | undefined;
     const input = agent ? (await builder.pendingInputs(agent)).find(entry => entry.id === inputId) : undefined;
@@ -513,6 +518,8 @@ export class BuilderDm {
     /** Each tool call's name and arguments, by call id, and the bots published (for the add offer). */
     const calls = new Map<string, { name: string; args: unknown }>();
     const published: string[] = [];
+    /** Whether the turn saved a bot's code (for the Publish card). */
+    let saved = false;
     let cursor: string | null = null;
     let checked = 0;
     /** When the turn was last seen with none of its inputs pending (waiting): how long its resume may take. */
@@ -549,6 +556,7 @@ export class BuilderDm {
             calls.set(event.toolCallId, { name: toolName(String(event.toolName ?? "")), args: event.args });
             folded.status = builderToolStatus(String(event.toolName ?? ""), event.args);
           }
+          if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "save") saved = true;
           if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "publish_bot") {
             const bot = (calls.get(event.toolCallId)?.args as { bot?: unknown } | undefined)?.bot;
             if (typeof bot === "string") published.push(bot);
@@ -570,7 +578,7 @@ export class BuilderDm {
           }
           if (record) {
             ending = null;
-            await this.ended(turn, record, stream!, folded.text, published);
+            await this.ended(turn, record, stream!, folded.text, published, saved);
             stream = undefined;
             if ((turn.state as TurnRow["state"]) === "ended") return;
             settledAt = null;
@@ -613,7 +621,7 @@ export class BuilderDm {
   }
 
   /** A run of the turn ended: its answer written, then its cards posted (it waits on them), or the turn ended. */
-  private async ended(turn: TurnRow, record: RequestRecord, stream: TurnStream, streamed: string, published: string[]) {
+  private async ended(turn: TurnRow, record: RequestRecord, stream: TurnStream, streamed: string, published: string[], saved: boolean) {
     const result = record.outcome?.result;
     const stopped = result?.stopped ?? record.stopped;
     if (record.status === "input_required" || stopped === "input_required") {
@@ -636,6 +644,7 @@ export class BuilderDm {
     turn.state = "ended";
     await this.save(turn);
     await this.offerAdd(turn, published);
+    if (saved) await this.offerPublish(turn);
     console.log(JSON.stringify({ type: "builder_dm_turn_ended", turn: turn.id, stopped: stopped ?? null, error: failed ? String(result?.code ?? "failed") : null }));
   }
 
@@ -649,12 +658,64 @@ export class BuilderDm {
         select d.bot, d.name from app_bots b join discord_bots d using (bot) join bot_releases r using (bot)
         where b.bot = $1 and b.owner = $2 and r.released_at >= $3`, [id, turn.owner, turn.created_at]);
       // Only a bot in no channel yet: one that is somewhere already is where its person put it.
-      if (!rows[0] || (await this.options.directory.botGuilds(id)).length) continue;
-      const bot = { id: rows[0].bot as string, name: rows[0].name as string };
-      const url = this.options.addUrl?.(bot) ?? new URL(`/bots/${bot.id}/add`, this.options.publicUrl).toString();
-      await this.say(turn.channel, `**@${bot.name}** is live. Add it to a server, or run \`/camel add bot:${bot.name}\` in your server.`, [row([button("Add to Discord", ButtonStyle.link, { url })])])
+      if (!rows[0]) continue;
+      await this.addCard(turn.channel, { id: rows[0].bot as string, name: rows[0].name as string })
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_offer_failed", turn: turn.id, error: (error as Error).message })));
     }
+  }
+
+  /** The card to add a published bot to a server, when it is in no channel (one somewhere is where its person put it). */
+  private async addCard(channel: Snowflake, bot: { id: string; name: string }) {
+    if ((await this.options.directory.botGuilds(bot.id)).length) return;
+    const url = this.options.addUrl?.(bot) ?? new URL(`/bots/${bot.id}/add`, this.options.publicUrl).toString();
+    await this.say(channel, `**@${bot.name}** is live. Add it to a server, or run \`/camel add bot:${bot.name}\` in your server.`, [row([button("Add to Discord", ButtonStyle.link, { url })])]);
+  }
+
+  /**
+   * After a turn that saved code: for each of the owner's bots saved since the turn began whose code is now ahead of
+   * what's live (or never released), a card to publish it as its next version, with the files changed.
+   */
+  private async offerPublish(turn: TurnRow) {
+    const { bots } = this.options;
+    if (!bots) return;
+    const { rows } = await this.options.db.query("select bot from app_bots where owner = $1 and saved_at >= $2", [turn.owner, turn.created_at]);
+    for (const { bot: id } of rows as Array<{ bot: string }>) {
+      try {
+        const bot = await bots.get(turn.owner, id);
+        if (bot.releasedVersion !== null && !bot.draftChanged) continue;
+        const { nextVersion, files } = await bots.changes(id);
+        const changed = files.slice(0, 6).map(file => `\`${file.path}\` ${file.change}`).join(", ") + (files.length > 6 ? `, and ${files.length - 6} more` : "");
+        await this.say(turn.channel, clipText(`**Publish @${bot.name} as version ${nextVersion}?**${changed ? `\n-# Changed: ${changed}` : ""}`, 1900),
+          [row([button(`Publish v${nextVersion}`, ButtonStyle.success, { customId: `cb:p:${id}` })])]);
+      } catch (error) {
+        console.error(JSON.stringify({ type: "builder_dm_publish_offer_failed", turn: turn.id, bot: id, error: (error as Error).message }));
+      }
+    }
+  }
+
+  /**
+   * A click on a Publish card (cb:p:<bot>): the owner's own approval, so the bot's saved code is released, the card says
+   * so, and a bot in no channel gets the card to add it. Anyone else's click, or a card already published, is told so.
+   */
+  private async publishClick(interaction: RawInteraction, user: RawUser, id: string) {
+    const { bots, rest, applicationId } = this.options;
+    if (!bots) return;
+    try { await bots.owned(user.id, id); }
+    catch { return void await this.followUp(interaction, "This isn't yours to publish."); }
+    const edit = (content: string) => rest.patch(`/webhooks/${applicationId}/${interaction.token}/messages/@original`, { auth: false, body: { content, components: [], allowed_mentions: NONE } });
+    const card = interaction.message?.content ?? "";
+    const bot = await bots.get(user.id, id);
+    if (bot.releasedVersion !== null && !bot.draftChanged) return void await edit(`${card}\n-# Already published: version ${bot.releasedVersion} is live`);
+    let version: number;
+    try { version = (await bots.release(id, undefined, user.id)).version; }
+    catch (error) {
+      const status = (error as { status?: number }).status;
+      if (typeof status === "number" && status < 500) return void await this.followUp(interaction, clipText((error as Error).message, 1900));
+      throw error;
+    }
+    await edit(`${card}\n✅ Published version ${version} by ${user.global_name || user.username}`);
+    const channel = interaction.channel_id ?? interaction.channel?.id;
+    if (channel) await this.addCard(channel, { id, name: bot.name });
   }
 
   /** Stop following and hand this node's turns to the others at once (a drain): they go on from their rows. */

@@ -127,9 +127,12 @@ const contentOf = (who: Who, request: object) => {
   const id = idOf(request);
   return (edits(who).filter(edit => edit.path.endsWith(`/${id}`)).at(-1)?.body ?? (request as { body: any }).body) as { content: string; components?: any[] };
 };
-const interact = async (who: Who, customId: string, extra: Record<string, unknown> = {}) => {
+const interact = async (who: Who, customId: string, extra: Record<string, unknown> = {}, message?: { content: string }) => {
   const token = `token-${snowflake()}`;
-  const body = JSON.stringify({ id: snowflake(), application_id: APP, type: 3, token, channel_id: DMS[who], user: USERS[who], data: { custom_id: customId, component_type: 2, ...extra } });
+  const body = JSON.stringify({
+    id: snowflake(), application_id: APP, type: 3, token, channel_id: DMS[who], user: USERS[who], data: { custom_id: customId, component_type: 2, ...extra },
+    ...(message ? { message: { id: snowflake(), ...message } } : {}),
+  });
   const response = await fetch(`${node.url}/interactions`, { method: "POST", headers: { "content-type": "application/json", ...signRequest(keys.privateKey, body) }, body });
   return { token, status: response.status, body: await response.json() as { type: number; data?: { content: string } } };
 };
@@ -255,6 +258,46 @@ test("a decline goes through the same path; a card answered in the web chat says
   await until(() => contentOf("ana", card2).content.endsWith("✅ Answered"), 8000);
   camelRun.end(agent.id, camelRun.resumeOf(again.requestId), { reply: "Rolled back." });
   await eventually(async () => (await turnOf(again.requestId)).state === "ended", 8000);
+});
+
+test("a save that leaves a bot ahead of what's live: a Publish vN card, whose click is the owner's approval, then Add to Discord", async () => {
+  const ana = await signIn("ana");
+  const made = await call(ana, "POST", "/api/bots", { name: "tally", description: "Counts" });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const bot = made.body as { id: string };
+  dm("ana", "save tally");
+  const prompt = await prompted("ana", "save tally");
+  const agent = agentOf("ana")!;
+  // The save, as camel-builder's tool records it.
+  await db.query("update app_bots set saved_at = now() where bot = $1", [bot.id]);
+  camelRun.tool(agent.id, prompt.requestId, "save", {});
+  camelRun.end(agent.id, prompt.requestId, { reply: "Saved tally." });
+  const isCard = (request: { body: { content?: string } }) => request.body.content?.startsWith("**Publish @tally as version 1?**");
+  await until(() => posts("ana").some(isCard), 8000);
+  const card = posts("ana").find(isCard)!;
+  assert.equal(card.body.content, "**Publish @tally as version 1?**\n-# Changed: `bot.ts` added");
+  assert.deepEqual(card.body.components[0].components, [{ type: 2, label: "Publish v1", style: 3, custom_id: `cb:p:${bot.id}` }]);
+
+  // Not someone else's to publish.
+  const intruder = await interact("bo", `cb:p:${bot.id}`);
+  assert.equal(intruder.body.type, 6);
+  await until(() => followUps(intruder.token).length === 1);
+  assert.equal(followUps(intruder.token)[0].body.content, "This isn't yours to publish.");
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.releasedVersion, null);
+
+  // The owner's click publishes it; the card says so, and, in no channel yet, offers to add it.
+  const click = await interact("ana", `cb:p:${bot.id}`, {}, { content: card.body.content });
+  await until(() => rest.find("PATCH", `/webhooks/${APP}/${click.token}/messages/@original`).length === 1, 20_000);
+  assert.deepEqual(rest.find("PATCH", `/webhooks/${APP}/${click.token}/messages/@original`)[0].body, {
+    content: `${card.body.content}\n✅ Published version 1 by Ana`, components: [], allowed_mentions: { parse: [] },
+  });
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.releasedVersion, 1);
+  await until(() => posts("ana").some(request => request.body.content === "**@tally** is live. Add it to a server, or run `/camel add bot:tally` in your server."), 8000);
+  // Clicked again: already published.
+  const again = await interact("ana", `cb:p:${bot.id}`, {}, { content: card.body.content });
+  await until(() => rest.find("PATCH", `/webhooks/${APP}/${again.token}/messages/@original`).length === 1);
+  assert.match(rest.find("PATCH", `/webhooks/${APP}/${again.token}/messages/@original`)[0].body.content, /Already published: version 1 is live$/);
+  await call(ana, "DELETE", `/api/bots/${bot.id}`);
 });
 
 test("a page to open (a token's, an install's) is a link button; the app's install page reads Add to Discord", async () => {

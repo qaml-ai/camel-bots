@@ -284,7 +284,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const built = builder;
     previewBudget = owner => built.previewBudget(owner);
     builderDm = new BuilderDm({
-      db, node: config.node, builder, camelRun: new CamelRun(camelRunConfig), rest, applicationId: config.discord.applicationId, directory, publicUrl,
+      db, node: config.node, builder, bots, camelRun: new CamelRun(camelRunConfig), rest, applicationId: config.discord.applicationId, directory, publicUrl,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
     });
     // The definition now, not on the first chat opened (when that fails, the first chat opened tries again).

@@ -176,7 +176,7 @@ export interface RawInteraction {
   channel?: { id: Snowflake; type?: number; parent_id?: Snowflake | null; name?: string };
   member?: RawMember;
   user?: RawUser;
-  message?: { id: Snowflake; author?: RawUser };
+  message?: { id: Snowflake; author?: RawUser; content?: string };
   data?: {
     id?: Snowflake;
     name?: string;
