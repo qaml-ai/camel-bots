@@ -259,8 +259,11 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
 
   // A mention of the app's own user, through the app's own gateway connection (the node holds shard 0, so it holds the
   // apps' connections too); the reply is ctx.ai's, sent with the app's token.
-  await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 2 && p.d.token === own.token)));
-  const appConnection = gateway.connections.find(c => c.received.some(p => p.op === 2 && p.d.token === own.token))!;
+  // Its live connection: the app's gateway may have reconnected since it first identified (and resumed elsewhere).
+  const live = () => gateway.connections.find(c => c.ws.readyState === c.ws.OPEN && gateway.sessionOf(c) !== undefined
+    && c.received.some(p => (p.op === 2 || p.op === 6) && p.d.token === own.token));
+  await gateway.until(() => live() !== undefined);
+  const appConnection = live()!;
   const mention = { id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: USER, content: `<@${own.botUserId}> how high can you count?`, mentions: [{ id: own.botUserId, username: "Counter Deluxe", bot: true }] };
   gateway.dispatch(appConnection, gateway.sessionOf(appConnection)!, "MESSAGE_CREATE", mention);
   await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
