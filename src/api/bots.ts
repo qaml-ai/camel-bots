@@ -8,8 +8,7 @@ import {
   DiscordTimeoutError, RateLimitedError, discordMessage,
   type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
-import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, type CodeExecutor } from "../runtime/index.ts";
-import { typecheck } from "../runtime/typecheck.ts";
+import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import type { Dispatcher, PreviewResult } from "../app/dispatcher.ts";
 import type { Versions } from "../app/versions.ts";
 import { avatarUrl } from "./apps.ts";
@@ -373,6 +372,16 @@ export class Bots {
     }
   }
 
+  /** Typecheck the draft's files: what the compiler says, or the limit the check ran into. */
+  private async types(sources: Record<string, string>): Promise<BundleError["problems"]> {
+    try {
+      return await typecheck(sources);
+    } catch (error) {
+      if (error instanceof BundleError) return error.problems;
+      throw error;
+    }
+  }
+
   /**
    * Bundle and typecheck the saved code, or a draft of the builder's (against the bot SDK, src/runtime/bot-sdk.d.ts):
    * its manifest and handlers when it bundles, and every problem either finds. Type errors fail the check but not a
@@ -386,7 +395,7 @@ export class Bots {
   async checkDraft(draft: Draft) {
     const sources = codeOf(draft.files);
     const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", sources);
-    const types = bundled.ok ? typecheck(sources) : [];
+    const types = bundled.ok ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
     return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems, ...(draft.ignored.length ? { ignored: draft.ignored } : {}) };
   }
@@ -445,7 +454,8 @@ export class Bots {
       const saved = await this.saved(bot);
       const sources = codeOf(saved);
       const bundled = await this.bundle(bot, sources);
-      const problems = [...(bundled.ok ? [] : bundled.problems), ...typecheck(sources)];
+      // Typechecked once it bundles, as check does.
+      const problems = bundled.ok ? await this.types(sources) : bundled.problems;
       if (!bundled.ok || problems.length) {
         throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
       }

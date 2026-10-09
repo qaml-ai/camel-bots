@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, posix } from "node:path";
 import ts from "typescript";
 
 /** The bot SDK's types (`import type { Bot } from "camel-bots"`), as bot authors and the builder see them. */
@@ -8,7 +8,13 @@ export const BOT_SDK = readFileSync(new URL("./bot-sdk.d.ts", import.meta.url), 
 
 const ROOT = "/bot/";
 const SDK = "/camel-bots/index.d.ts";
-const LIB_DIR = dirname(createRequire(import.meta.url).resolve("typescript/lib/lib.es2023.d.ts"));
+const LIB_DIR = realpathSync(dirname(createRequire(import.meta.url).resolve("typescript/lib/lib.es2023.d.ts")));
+
+/** A path the compiler asks for, normalized, when it is one of the standard library's files: the only ones read from disk. */
+export function libPath(name: string): string | undefined {
+  const path = posix.normalize(name);
+  return path.startsWith(`${LIB_DIR}/`) ? path : undefined;
+}
 
 /**
  * A bot's TypeScript as v8-exec runs it: ES2023 with no DOM and no Node, the SDK's types, strict. JavaScript files are
@@ -25,7 +31,8 @@ const shared = new Map<string, ts.SourceFile>();
 function sharedFile(fileName: string): ts.SourceFile | undefined {
   let file = shared.get(fileName);
   if (file) return file;
-  const text = fileName === SDK ? BOT_SDK : fileName.startsWith(LIB_DIR) ? readFileSync(fileName, "utf8") : undefined;
+  const lib = libPath(fileName);
+  const text = fileName === SDK ? BOT_SDK : lib ? ts.sys.readFile(lib) : undefined;
   if (text === undefined) return undefined;
   file = ts.createSourceFile(fileName, text, ts.ScriptTarget.ES2023, true);
   shared.set(fileName, file);
@@ -34,29 +41,47 @@ function sharedFile(fileName: string): ts.SourceFile | undefined {
 
 export type TypeProblem = { file: string; line: number; message: string };
 
-/** Typecheck a bot's TypeScript files: what the compiler says, by file and line (at most `limit`). */
-export function typecheck(sources: Record<string, string>, limit = 20): TypeProblem[] {
-  const files = new Map(Object.entries(sources).map(([path, text]) => [ROOT + path, text]));
+/**
+ * Typecheck a bot's TypeScript files: what the compiler says, by file and line (at most `limit`). Synchronous and
+ * unbounded: the node runs it on a typecheck worker (Builds.typecheck, build.ts), never on its own event loop.
+ */
+export function checkTypes(sources: Record<string, string>, limit = 20): TypeProblem[] {
+  // Every path is normalized before it is looked up: the bot's own files, the SDK, and the standard library's files
+  // (`/// <reference path>` and imports climbing out of /bot or the library reach nothing else).
+  const files = new Map(Object.entries(sources).map(([path, text]) => [posix.normalize(ROOT + path), text]));
+  const bot = (name: string) => files.get(posix.normalize(name));
   const host: ts.CompilerHost = {
-    getSourceFile: name => sharedFile(name) ?? (files.has(name) ? ts.createSourceFile(name, files.get(name)!, ts.ScriptTarget.ES2023, true) : undefined),
-    getDefaultLibFileName: () => join(LIB_DIR, "lib.es2023.d.ts"),
+    getSourceFile: name => {
+      const text = bot(name);
+      return text !== undefined ? ts.createSourceFile(name, text, ts.ScriptTarget.ES2023, true) : sharedFile(posix.normalize(name));
+    },
+    getDefaultLibFileName: () => posix.join(LIB_DIR, "lib.es2023.d.ts"),
     getDefaultLibLocation: () => LIB_DIR,
     writeFile: () => {},
     getCurrentDirectory: () => ROOT,
     getCanonicalFileName: name => name,
     useCaseSensitiveFileNames: () => true,
     getNewLine: () => "\n",
-    fileExists: name => files.has(name) || name === SDK || (name.startsWith(LIB_DIR) && ts.sys.fileExists(name)),
-    readFile: name => files.get(name) ?? (name === SDK ? BOT_SDK : name.startsWith(LIB_DIR) ? ts.sys.readFile(name) : undefined),
-    directoryExists: name => name === "/" || name.startsWith(ROOT.slice(0, -1)) || name === "/camel-bots" || name.startsWith(LIB_DIR),
+    fileExists: name => {
+      const lib = libPath(name);
+      return bot(name) !== undefined || posix.normalize(name) === SDK || (lib !== undefined && ts.sys.fileExists(lib));
+    },
+    readFile: name => {
+      const lib = libPath(name);
+      return bot(name) ?? (posix.normalize(name) === SDK ? BOT_SDK : lib && ts.sys.readFile(lib));
+    },
+    directoryExists: name => {
+      const path = posix.normalize(name);
+      return path === "/" || path === ROOT.slice(0, -1) || path.startsWith(ROOT) || path === "/camel-bots" || path === LIB_DIR || libPath(path) !== undefined;
+    },
     getDirectories: () => [],
   };
   const roots = [...files.keys()].filter(name => /\.m?ts$/.test(name));
   const program = ts.createProgram([SDK, ...roots], OPTIONS, host);
   const diagnostics = [...program.getSyntacticDiagnostics(), ...program.getSemanticDiagnostics()]
-    .filter(diagnostic => diagnostic.file && files.has(diagnostic.file.fileName));
+    .filter(diagnostic => diagnostic.file && bot(diagnostic.file.fileName) !== undefined);
   return diagnostics.slice(0, limit).map(diagnostic => ({
-    file: diagnostic.file!.fileName.slice(ROOT.length),
+    file: posix.normalize(diagnostic.file!.fileName).slice(ROOT.length),
     line: diagnostic.file!.getLineAndCharacterOfPosition(diagnostic.start ?? 0).line + 1,
     message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
   }));

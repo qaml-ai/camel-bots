@@ -1,0 +1,176 @@
+import { posix } from "node:path";
+import { Worker } from "node:worker_threads";
+import { context, type Plugin } from "esbuild";
+import type { Job, Response } from "./typecheck-worker.ts";
+
+/** What a bot's files may add up to, checked before any work: their number, each file's size and their total size, and the bundled script's size. */
+export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, totalBytes: 2 * 1024 * 1024, scriptBytes: 512 * 1024 });
+
+/** What one bundle or typecheck may take: wall time, and (a typecheck) its worker's heap. */
+export const BUILD_LIMITS = Object.freeze({ wallMs: 15_000, memoryMb: 384 });
+
+export type Problem = { file?: string; line?: number; message: string };
+
+/** What is wrong with a bot's files, each problem with its file and line where known. */
+export class BundleError extends Error {
+  readonly problems: Problem[];
+  constructor(summary: string, problems: Problem[]) {
+    super(`${summary}${problems.length ? `:\n${problems.map(({ file, line, message }) => file ? `${file}${line ? `:${line}` : ""}: ${message}` : message).join("\n")}` : ""}`);
+    this.name = "BundleError";
+    this.problems = problems;
+  }
+}
+export const problem = (summary: string, message: string, file?: string) => new BundleError(summary, [{ ...(file ? { file } : {}), message }]);
+
+/** Throws a BundleError when a bot's files are over BUNDLE_LIMITS. */
+function checkSize(sources: Record<string, string>) {
+  const paths = Object.keys(sources);
+  if (paths.length > BUNDLE_LIMITS.files) throw problem("Too many files", `A bot has at most ${BUNDLE_LIMITS.files} files`);
+  let total = 0;
+  for (const path of paths) {
+    const bytes = typeof sources[path] === "string" ? Buffer.byteLength(sources[path]) : Infinity;
+    if (bytes > BUNDLE_LIMITS.fileBytes) throw problem("A file is too large", `at most ${BUNDLE_LIMITS.fileBytes} bytes of text`, path);
+    total += bytes;
+  }
+  if (total > BUNDLE_LIMITS.totalBytes) throw problem("Too large", `A bot's files add up to at most ${BUNDLE_LIMITS.totalBytes} bytes`);
+}
+
+/** The bot's own files and nothing else: imports are relative, and resolve to one of them. */
+function files(sources: Record<string, string>): Plugin {
+  const extensions = ["", ".ts", ".js", ".mts", ".mjs", ".json", "/index.ts", "/index.js"];
+  return {
+    name: "bot-files",
+    setup(build) {
+      build.onResolve({ filter: /.*/ }, args => {
+        const base = args.kind === "entry-point" ? "/" : posix.dirname(args.importer);
+        if (args.kind !== "entry-point" && !args.path.startsWith(".")) return { errors: [{ text: `Cannot import "${args.path}": a bot imports only its own files` }] };
+        const path = posix.join(base, args.path).slice(1);
+        const found = extensions.map(extension => path + extension).find(candidate => Object.hasOwn(sources, candidate));
+        if (found === undefined) return { errors: [{ text: `Cannot find "${args.path}" among the bot's files` }] };
+        return { path: `/${found}`, namespace: "bot" };
+      });
+      build.onLoad({ filter: /.*/, namespace: "bot" }, args => {
+        const path = args.path.slice(1);
+        const loader = path.endsWith(".json") ? "json" : /\.m?js$/.test(path) ? "js" : "ts";
+        return { contents: sources[path], loader };
+      });
+    },
+  };
+}
+
+const tooLong = (wallMs: number) => problem("The check took too long", `It ran past ${wallMs / 1000} s: simplify the code and its types (deeply recursive or conditional types are the usual cause)`);
+const tooBig = (memoryMb: number) => problem("The check used too much memory", `It needed over ${memoryMb} MB: simplify the types (deeply recursive or conditional types are the usual cause)`);
+
+/** A typecheck's end: its result or error, and whether its worker can take the next one (it answered) or is stopped. */
+type Settle = (outcome: { result: Problem[] } | { error: Error }, keep: boolean) => void;
+
+/**
+ * How a process bundles and typechecks bots' files, within limits and off its event loop. Bundling is esbuild's, in
+ * its own process, and is cancelled past `wallMs`. Typechecking runs on worker threads (typecheck-worker.ts): one that
+ * runs past `wallMs`, or whose heap grows past `memoryMb`, is stopped, and the next typecheck starts a new one. At most
+ * `workers` of them (default 2), started on first use and kept; typechecks past them wait their turn. A limit fails
+ * either with a BundleError.
+ */
+export class Builds {
+  readonly limits: { wallMs: number; memoryMb: number };
+  private readonly size: number;
+  private count = 0;
+  private readonly idle: Worker[] = [];
+  private readonly running = new Map<Worker, Settle>();
+  private readonly waiting: Array<(worker: Worker) => void> = [];
+
+  constructor(options: { workers?: number; wallMs?: number; memoryMb?: number } = {}) {
+    this.size = options.workers ?? 2;
+    this.limits = { wallMs: options.wallMs ?? BUILD_LIMITS.wallMs, memoryMb: options.memoryMb ?? BUILD_LIMITS.memoryMb };
+  }
+
+  /** The bot's files bundled to one script that sets `__bot` to the entry's exports, or a BundleError: what esbuild says, or a limit. */
+  async bundle(sources: Record<string, string>, entry: string): Promise<string> {
+    checkSize(sources);
+    if (!Object.hasOwn(sources, entry)) throw problem("No entry", `The entry ${entry} is not among the bot's files`);
+    const build = await context({
+      entryPoints: [entry], bundle: true, write: false, format: "iife", globalName: "__bot", platform: "neutral", target: "es2023",
+      plugins: [files(sources)], logLevel: "silent", legalComments: "none", charset: "utf8",
+    });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const built = await Promise.race([
+        build.rebuild(),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => { void build.cancel(); reject(tooLong(this.limits.wallMs)); }, this.limits.wallMs); }),
+      ]);
+      return built.outputFiles![0].text;
+    } catch (error) {
+      const errors = (error as { errors?: { text: string; location?: { file: string; line: number } | null }[] }).errors;
+      if (!errors) throw error;
+      throw new BundleError("The bot does not build", errors.slice(0, 20).map(({ text, location }) =>
+        location ? { file: location.file.replace(/^bot:\//, ""), line: location.line, message: text } : { message: text }));
+    } finally {
+      clearTimeout(timer);
+      void build.dispose();
+    }
+  }
+
+  /** What the compiler says of the bot's TypeScript files, by file and line (at most `limit`), or a BundleError on a limit. */
+  async typecheck(sources: Record<string, string>, limit = 20): Promise<Problem[]> {
+    checkSize(sources);
+    const worker = await this.take();
+    return new Promise<Problem[]>((resolve, reject) => {
+      const timer = setTimeout(() => settle({ error: tooLong(this.limits.wallMs) }, false), this.limits.wallMs);
+      const settle: Settle = (outcome, keep) => {
+        if (!this.running.delete(worker)) return;
+        clearTimeout(timer);
+        worker.unref();
+        if (!keep) { this.count--; void worker.terminate(); }
+        // Room for the next: this worker, or a new one in place of a stopped one.
+        const next = this.waiting.shift();
+        if (next) next(keep ? worker : this.spawn());
+        else if (keep) this.idle.push(worker);
+        if ("error" in outcome) reject(outcome.error);
+        else resolve(outcome.result);
+      };
+      this.running.set(worker, settle);
+      // A running typecheck keeps the process alive; an idle worker does not.
+      worker.ref();
+      worker.postMessage({ sources, limit } satisfies Job);
+    });
+  }
+
+  private spawn(): Worker {
+    this.count++;
+    const worker = new Worker(new URL("./typecheck-worker.ts", import.meta.url), { resourceLimits: { maxOldGenerationSizeMb: this.limits.memoryMb } });
+    worker.unref();
+    worker.on("message", (response: Response) => {
+      this.running.get(worker)?.("error" in response ? { error: Object.assign(new Error(response.error.message), { name: response.error.name }) } : response, true);
+    });
+    worker.on("error", error => {
+      const memory = (error as { code?: string }).code === "ERR_WORKER_OUT_OF_MEMORY";
+      this.running.get(worker)?.({ error: memory ? tooBig(this.limits.memoryMb) : error }, false);
+    });
+    worker.on("exit", code => {
+      this.running.get(worker)?.({ error: new Error(`The typecheck worker stopped (exit code ${code})`) }, false);
+      const at = this.idle.indexOf(worker);
+      if (at >= 0) { this.idle.splice(at, 1); this.count--; }
+    });
+    return worker;
+  }
+
+  private take(): Promise<Worker> {
+    const worker = this.idle.pop();
+    if (worker) return Promise.resolve(worker);
+    if (this.count < this.size) return Promise.resolve(this.spawn());
+    return new Promise(resolve => this.waiting.push(resolve));
+  }
+
+  /** Stop the idle workers (tests). */
+  async close() {
+    const workers = this.idle.splice(0);
+    this.count -= workers.length;
+    await Promise.all(workers.map(worker => worker.terminate()));
+  }
+}
+
+/** The process's builds. */
+export const builds = new Builds();
+
+/** Typecheck a bot's TypeScript files with the process's builds (Builds.typecheck). */
+export const typecheck = (sources: Record<string, string>, limit = 20) => builds.typecheck(sources, limit);

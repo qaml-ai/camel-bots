@@ -30,7 +30,9 @@ Discord app of their own, with top-level commands (`/<command>`).
   an edit of yours may fail when the draft changed since you read it; read it again.
 - `check`: bundle and typecheck the draft; it says what is wrong (syntax, imports, types, the manifest), each with its
   file and line, or what the manifest is and which handlers the bot has (`message`, `command`, `interaction`,
-  `schedule`, `agent`).
+  `schedule`, `agent`). The bundle and the typecheck have 15 s each, and the typecheck limited memory: "The check
+  took too long" or "used too much memory" means simpler types (deeply recursive or conditional ones are the usual
+  cause).
 - `save`: make the open bot's draft its code, which the person sees and releases. It saves only a draft that checks
   clean; otherwise it fails with the problems (`file:line: message`), as `check` finds them: fix them and save again.
   Until you save, the person sees the code as it was.
@@ -94,6 +96,7 @@ with the Publish button on the bot's page in the app, and roll back or delete it
 
 One ES module, `bot.ts`, in TypeScript, which may import the bot's other files (relative imports only; no npm
 packages, no Node or browser APIs: no `setTimeout`, `process` or `document`; to act later, use `ctx.schedule.at`).
+A bot has at most 200 files, of at most 256 KB each and 2 MB together, and bundles to at most 512 KB.
 Its types come from `"camel-bots"`: `read_sdk_reference` returns them in full; read it before you write a bot's code.
 Import them with `import type`, and type the manifest and the handlers with `satisfies`, so every event and `ctx` is
 typed and `check` catches mistakes:

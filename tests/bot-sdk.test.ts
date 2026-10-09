@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { readFileSync } from "node:fs";
-import { typecheck } from "../src/runtime/typecheck.ts";
+import { typecheck } from "../src/runtime/build.ts";
 
 test("the SDK's types are the contract's, as a bot sees them", () => {
   const sdk = fileURLToPath(new URL("../src/runtime/bot-sdk.d.ts", import.meta.url));
@@ -54,8 +54,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
   assert.deepEqual(problems, []);
 });
 
-test("check typechecks a bot against the SDK, quickly, with no DOM and no Node", () => {
-  assert.deepEqual(typecheck({ "bot.ts": TEMPLATE }), []);
+test("check typechecks a bot against the SDK, quickly, with no DOM and no Node", async () => {
+  assert.deepEqual(await typecheck({ "bot.ts": TEMPLATE }), []);
   const source = `
     import type { Bot, Manifest } from "camel-bots";
     import { greet } from "./lib";
@@ -71,13 +71,13 @@ test("check typechecks a bot against the SDK, quickly, with no DOM and no Node",
     } satisfies Bot;`;
   const lib = { "lib.ts": "export const greet = (name: string): string => `hi ${name}`;", "notes.js": "export const x = y;" };
   const started = performance.now();
-  assert.deepEqual(typecheck({ "bot.ts": source, ...lib }), []);
+  assert.deepEqual(await typecheck({ "bot.ts": source, ...lib }), []);
   const broken = source
     .replace("row.n + ", "row.m + ")
     .replace(`await ctx.reply({`, `setTimeout(() => {}, 1); process.exit(1); document.title; await ctx.reply({`)
     .replace(`await ctx.kv.set("count", (count ?? 0) + 1);`, `await ctx.kv.set("count", () => 1);`)
     .replace(`type: "integer"`, `type: "float"`);
-  const problems = typecheck({ "bot.ts": broken, ...lib });
+  const problems = await typecheck({ "bot.ts": broken, ...lib });
   assert.deepEqual(problems.map(problem => [problem.line, problem.message.split("\n")[0].replace(/\. (Do|Try) .*/, "")]), [
     [4, `Type '"float"' is not assignable to type '"string" | "number" | "boolean" | "integer" | "user" | "channel"'.`],
     [8, "Cannot find name 'setTimeout'."],
@@ -90,13 +90,13 @@ test("check typechecks a bot against the SDK, quickly, with no DOM and no Node",
   assert.ok(performance.now() - started < 1_000, `${Math.round(performance.now() - started)} ms`);
 });
 
-test("the builder's example module typechecks as it is", () => {
+test("the builder's example module typechecks as it is", async () => {
   const docs = readFileSync(new URL("../docs/builder.md", import.meta.url), "utf8");
   const example = /```ts\n(import type \{ Bot, Manifest, Tools \}[\s\S]*?)```/.exec(docs)![1];
-  assert.deepEqual(typecheck({ "bot.ts": example }), []);
+  assert.deepEqual(await typecheck({ "bot.ts": example }), []);
 });
 
-test("the support agent example typechecks against the SDK (tsconfig leaves it to this)", () => {
+test("the support agent example typechecks against the SDK (tsconfig leaves it to this)", async () => {
   const source = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8");
-  assert.deepEqual(typecheck({ "bot.ts": source }), []);
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
 });
