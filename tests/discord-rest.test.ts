@@ -127,6 +127,19 @@ test("fails fast instead of waiting past the deadline", async () => {
   assert.ok(Date.now() - t0 < 400);
 });
 
+test("a rate limit says whether it is Discord's global one (every request of the token) or one route's", async () => {
+  fake.handler = () => ({ status: 429, body: { retry_after: 30, global: true } });
+  const client = rest({ deadlineMs: 500, maxRetries: 0 });
+  await assert.rejects(client.get(`/channels/${C1}`), (e: unknown) => e instanceof RateLimitedError && e.global);
+  // Waiting it out would pass the deadline, on any route: global too.
+  await assert.rejects(client.get(`/channels/${C2}`), (e: unknown) => e instanceof RateLimitedError && e.global);
+  assert.equal(fake.requests.length, 1);
+  fake.handler = () => ({ status: 429, body: { retry_after: 30, global: false } });
+  const other = rest({ deadlineMs: 500, maxRetries: 0 });
+  await assert.rejects(other.get(`/channels/${C1}`), (e: unknown) => e instanceof RateLimitedError && !e.global);
+  await assert.rejects(other.get(`/channels/${C1}`), (e: unknown) => e instanceof RateLimitedError && !e.global);
+});
+
 test("times out a request Discord never answers", async () => {
   fake.handler = () => ({ hang: true });
   const t0 = Date.now();

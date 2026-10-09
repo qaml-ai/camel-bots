@@ -48,11 +48,13 @@ it("reads camel-builder's own tools, which reach the chat as bot__<tool> with th
   expect(stepLabel(tool("bot__open_bot", { bot: "@mochi" }))).toBe("Opened mochi");
   expect(stepLabel(tool("bot__open_bot", { bot: "b0123456789abcdef" }, "running"))).toBe("Opening the bot");
   expect(stepLabel(tool("bot__list_bots", {}))).toBe("Looked at your bots");
+  expect(stepLabel(tool("bot__read_sdk_reference", {}))).toBe("Looked up how bots work");
+  expect(stepLabel(tool("bot__read_sdk_reference", {}, "running"), { plain: true })).toBe("Looking up how bots work");
   expect(stepLabel(tool("bot__publish_bot", { bot: "b0123456789abcdef" }, "input_required"))).toBe("Waiting for you to publish");
   expect(stepLabel(tool("bot__publish_bot", { bot: "b0123456789abcdef" }))).toBe("Published");
   expect(stepLabel(tool("bot__request_bot_token", { bot: "mochi" }, "input_required"))).toBe("Asking for a bot token");
   expect(stepLabel(tool("ask_user", { questions: [] }, "input_required"))).toBe("Asking you");
-  const turn = [tool("bot__open_bot", { bot: "mochi" }), tool("read", { path: "/bot/bot.ts" }), tool("edit", { path: "/bot/bot.ts" }), tool("bot__check", { bot: "mochi" }, "done", '{"checks":3}'), tool("bot__save", { bot: "mochi" }, "done", '{"ok":true}')];
+  const turn = [tool("bot__open_bot", { bot: "mochi" }), tool("bot__read_sdk_reference", {}), tool("read", { path: "/bot/bot.ts" }), tool("edit", { path: "/bot/bot.ts" }), tool("bot__check", { bot: "mochi" }, "done", '{"checks":3}'), tool("bot__save", { bot: "mochi" }, "done", '{"ok":true}')];
   expect(stepsSummary(turn)).toBe("Edited bot.ts · Ran 3 checks · Saved");
 });
 

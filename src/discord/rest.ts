@@ -52,10 +52,13 @@ export class DiscordApiError extends Error {
 
 export class RateLimitedError extends Error {
   readonly retryAfterMs: number;
-  constructor(route: string, retryAfterMs: number) {
-    super(`Discord ${route} is rate limited for ${Math.ceil(retryAfterMs)} ms`);
+  /** Discord's global limit (every request made with the token), not one route's bucket. */
+  readonly global: boolean;
+  constructor(route: string, retryAfterMs: number, global = false) {
+    super(`Discord ${route} is ${global ? "globally " : ""}rate limited for ${Math.ceil(retryAfterMs)} ms`);
     this.name = "RateLimitedError";
     this.retryAfterMs = retryAfterMs;
+    this.global = global;
   }
 }
 
@@ -191,15 +194,15 @@ export class DiscordRest {
     return hash ? `${hash}|${major}` : `${route}|${major}`;
   }
 
-  async #waitUntil(at: number, deadline: number, route: string): Promise<void> {
+  async #waitUntil(at: number, deadline: number, route: string, global = false): Promise<void> {
     const wait = at - Date.now();
     if (wait <= 0) return;
-    if (at > deadline) throw new RateLimitedError(route, wait);
+    if (at > deadline) throw new RateLimitedError(route, wait, global);
     await sleep(wait);
   }
 
   async #waitGlobal(deadline: number, route: string): Promise<void> {
-    await this.#waitUntil(this.#globalUntil, deadline, route);
+    await this.#waitUntil(this.#globalUntil, deadline, route, true);
     for (;;) {
       const now = Date.now();
       while (this.#globalWindow.length && this.#globalWindow[0]! <= now - 1000) this.#globalWindow.shift();
@@ -207,7 +210,7 @@ export class DiscordRest {
         this.#globalWindow.push(now);
         return;
       }
-      await this.#waitUntil(this.#globalWindow[0]! + 1000, deadline, route);
+      await this.#waitUntil(this.#globalWindow[0]! + 1000, deadline, route, true);
     }
   }
 
@@ -262,7 +265,7 @@ export class DiscordRest {
           const key = this.#bucketKey(route, major);
           this.#buckets.set(key, { remaining: 0, resetAt: Math.max(this.#buckets.get(key)?.resetAt ?? 0, Date.now() + retryAfterMs) });
         }
-        if (attempt >= maxRetries) throw new RateLimitedError(route, retryAfterMs);
+        if (attempt >= maxRetries) throw new RateLimitedError(route, retryAfterMs, global);
         continue;
       }
       if (response.status >= 500 && method !== "POST" && attempt < maxRetries) {

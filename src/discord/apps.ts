@@ -16,7 +16,7 @@ import type { Db } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { Intents, isSnowflake } from "./api.ts";
-import { DiscordApiError, DiscordRest, RateLimitedError } from "./rest.ts";
+import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { BOT_PERMISSIONS } from "./install.ts";
 import type { TokenVault } from "./vault.ts";
 
@@ -140,10 +140,24 @@ export function normalizeToken(token: string): string | null {
   return /^[A-Za-z0-9_-]{18,40}\.[A-Za-z0-9_-]{4,12}\.[A-Za-z0-9_-]{20,64}$/.test(t) ? t : null;
 }
 
-/** The most specific thing Discord said about a failed request (its field errors when it has them). */
-export function discordMessage(error: unknown): string {
+/** Which call to Discord failed, for the log: what it was for, and the app's id when it was one person's app. */
+export interface DiscordCall {
+  what?: string;
+  app?: Snowflake;
+}
+
+/**
+ * Why a call to Discord failed, for people: Discord's own answer to a request it refused, or what happened (it is
+ * limiting requests, or didn't answer in time). Never our own text: anything else (the network, our request queue) is
+ * logged, with `call`, and said plainly.
+ */
+export function discordMessage(error: unknown, call: DiscordCall = {}): string {
   if (error instanceof RateLimitedError) return `Discord is rate limiting this; try again in ${Math.ceil(error.retryAfterMs / 1000)} s`;
-  if (!(error instanceof DiscordApiError)) return error instanceof Error ? error.message : String(error);
+  if (error instanceof DiscordTimeoutError) return "Discord didn't answer in time; try again";
+  if (!(error instanceof DiscordApiError)) {
+    console.error(JSON.stringify({ type: "discord_call_failed", ...call, error: error instanceof Error ? `${error.name}: ${error.message}` : String(error) }));
+    return "Something went wrong talking to Discord; try again";
+  }
   const body = error.body as { message?: string; errors?: unknown } | null;
   const field = (node: unknown): string | null => {
     if (!node || typeof node !== "object") return null;
@@ -156,6 +170,14 @@ export function discordMessage(error: unknown): string {
     return null;
   };
   return field(body?.errors) ?? body?.message ?? `Discord answered ${error.status}`;
+}
+
+/**
+ * `what` failed: "<what>: <Discord's answer>" when Discord refused it, else what happened on its own (it says "Discord"
+ * itself, so the two never repeat it). `app`: whose app it was, for the log.
+ */
+export function discordFailure(what: string, error: unknown, app?: Snowflake): string {
+  return error instanceof DiscordApiError ? `${what}: ${discordMessage(error)}` : discordMessage(error, { what, ...(app ? { app } : {}) });
 }
 
 interface RawApplication {
@@ -191,7 +213,7 @@ export async function inspectToken(token: string, options: { apiBase?: string } 
   } catch (error) {
     if (error instanceof DiscordApiError && error.status === 401) throw new AppError("invalid_token", 400, "Discord doesn't accept this token. It may have been reset: copy a new one from the Bot page.");
     if (error instanceof RateLimitedError) throw new AppError("rate_limited", 429, discordMessage(error));
-    throw new AppError("discord", 502, `Discord couldn't check the token: ${discordMessage(error)}`);
+    throw new AppError("discord", 502, discordFailure("Discord couldn't check the token", error));
   }
   if (!user.bot || !isSnowflake(app.id) || (app.bot && app.bot.id !== user.id)) throw new AppError("invalid_token", 400, "This token isn't an application's bot token.");
   const owners = app.team
@@ -317,7 +339,7 @@ export class DiscordApps {
         await this.#rest(clean).patch("/applications/@me", { body: { interactions_endpoint_url: endpoint } });
       } catch (error) {
         if (created) await this.#options.db.query("delete from discord_apps where application_id = $1", [found.applicationId]);
-        throw new AppError("endpoint", 502, `Discord didn't take camel's interactions endpoint (${endpoint}): ${discordMessage(error)}`);
+        throw new AppError("endpoint", 502, discordFailure(`Discord didn't take camel's interactions endpoint (${endpoint})`, error, found.applicationId));
       }
     }
     return (await this.get(owner, found.applicationId))!;
@@ -423,7 +445,7 @@ export class DiscordApps {
     try {
       [user, app] = await Promise.all([rest.get<RawBotUser>("/users/@me"), rest.get<RawApplication>("/applications/@me")]);
     } catch (error) {
-      throw new AppError("discord", 502, `Discord couldn't be asked: ${discordMessage(error)}`);
+      throw new AppError("discord", 502, discordFailure("Discord couldn't be asked", error, applicationId));
     }
     await this.#options.db.query(
       "update discord_apps set name = $2, avatar = $3, banner = $4, description = $5, flags = $6, public_key = $7, updated_at = now() where application_id = $1",
@@ -455,7 +477,7 @@ export class DiscordApps {
         const minutes = Math.ceil(error.retryAfterMs / 60_000);
         throw new AppError("rate_limited", 429, `Discord is limiting changes to this bot's profile (names can change about twice an hour). Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`);
       }
-      throw new AppError("discord", error instanceof DiscordApiError && error.status < 500 ? 400 : 502, discordMessage(error));
+      throw new AppError("discord", error instanceof DiscordApiError && error.status < 500 ? 400 : 502, discordMessage(error, { what: "Discord didn't change the bot's profile", app: applicationId }));
     };
     if (Object.keys(user).length) {
       const updated = await rest.patch<RawBotUser>("/users/@me", { body: user, retries: 0 }).catch(fail);
@@ -484,7 +506,11 @@ export class DiscordApps {
         await this.setFlags(applicationId, updated.flags ?? flags | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED);
       } else await this.setFlags(applicationId, flags);
     } catch (error) {
-      throw new AppError("discord", 400, `Discord didn't switch it on: ${discordMessage(error)}. Switch on Message Content Intent on the application's Bot page instead.`);
+      // Refused: switch it on in the portal instead. Anything else (no answer, a rate limit): try again.
+      if (error instanceof DiscordApiError) {
+        throw new AppError("discord", 400, `Discord didn't switch it on: ${discordMessage(error).replace(/\.$/, "")}. Switch on Message Content Intent on the application's Bot page instead.`);
+      }
+      throw new AppError("discord", 502, `${discordMessage(error, { what: "Discord didn't switch it on", app: applicationId })}.`);
     }
     return this.owned(owner, applicationId);
   }
@@ -496,7 +522,7 @@ export class DiscordApps {
       const guilds = await rest.get<Array<{ id: Snowflake; name: string }>>("/users/@me/guilds", { query: { limit: 200 } });
       return guilds.map((guild) => ({ id: guild.id, name: guild.name }));
     } catch (error) {
-      throw new AppError("discord", 502, `Discord couldn't list the bot's servers: ${discordMessage(error)}`);
+      throw new AppError("discord", 502, discordFailure("Discord couldn't list the bot's servers", error, applicationId));
     }
   }
 
@@ -519,7 +545,7 @@ export class DiscordApps {
         await rest.put(`/applications/${applicationId}/commands`, { body: [] });
         await rest.patch("/applications/@me", { body: { interactions_endpoint_url: null } });
       } catch (error) {
-        console.error(JSON.stringify({ type: "app_cleanup_failed", app: applicationId, error: discordMessage(error) }));
+        console.error(JSON.stringify({ type: "app_cleanup_failed", app: applicationId, error: error instanceof Error ? error.message : String(error) }));
       }
     }
     await this.#options.db.query("delete from discord_apps where application_id = $1 and owner = $2 and not exists (select 1 from discord_bots where app = $1)", [applicationId, owner]);

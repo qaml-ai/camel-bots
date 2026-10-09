@@ -7,6 +7,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import { appInstallUrl, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appView } from "./apps.ts";
+import { BOT_ID_SHAPE } from "./names.ts";
 import { Drafts, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError } from "./http.ts";
 import type { Bots } from "./bots.ts";
@@ -14,14 +15,14 @@ import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
 
 /**
- * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits),
- * docs/bot-authoring.md (storage), and the bot SDK's types, which `check` typechecks against. A definition's system
- * prompt is at most 32,000 characters (tests/builder.test.ts keeps it under).
+ * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
+ * docs/bot-authoring.md (storage). A definition's system prompt is at most 32,000 characters (tests/builder.test.ts
+ * keeps it well under), so the bot SDK's types, which `check` typechecks against, are not in it: the agent reads them
+ * with read_sdk_reference, which answers with this process's own copy (never out of step with `check`'s).
  */
 export const BUILDER_INSTRUCTIONS = [
   readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"),
   readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
-  `# The types: "camel-bots"\n\n\`\`\`ts\n${BOT_SDK}\`\`\`\n`,
 ].join("\n");
 
 export interface BuilderConfig {
@@ -108,7 +109,16 @@ export function legacyDefinitionKey(publicUrl: string): string {
 export const legacyAgentKey = (bot: string) => `builder-${bot}`;
 
 /** The definition, with what camelRun takes that the SDK's DefinitionInput does not name yet. */
-type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: number } };
+type ToolSource = NonNullable<DefinitionInput["mcpServers"]>[number] & { approval?: { tools: Record<string, "always" | "never"> } };
+type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: number }; mcpServers: ToolSource[] };
+
+/**
+ * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
+ * their approval in the identity token): what can't be undone.
+ */
+const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot"] as const;
+/** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
+const BOT_ID = BOT_ID_SHAPE;
 
 /** The bot a request to the old per-bot chat route is about (/api/bots/:id/builder), or undefined for any other. */
 function aliasOf(request: Request): string | undefined {
@@ -246,7 +256,12 @@ export class Builder {
       builtins: ["ask_user"],
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
       ...(this.config.model ? { model: this.config.model } : {}),
-      mcpServers: [{ name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct" }],
+      mcpServers: [{
+        name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct",
+        // The person approves these before each call: camelRun shows them the real call, then calls again with their
+        // approval (a remote server's own needsApproval is not enough for camelRun).
+        approval: { tools: Object.fromEntries(APPROVED_TOOLS.map(name => [name, "always" as const])) },
+      }],
     };
     const definition = await this.agents.runtime.upsertDefinition(definitionKey(this.config.publicUrl), body);
     // Changed by this call (an unchanged upsert returns it as it was), or by another node starting with the same change
@@ -557,6 +572,35 @@ export class Builder {
     return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent };
   }
 
+  /**
+   * Who a call the person approved is for (caller), and their approval checked here too: camelRun asked them, showing
+   * the call, and called again with who approved it in the identity token, which must be the agent's own person. A call
+   * without an approval never gets here (needsApproval: the tool server asks for one).
+   */
+  private async approvedCaller(identity: RuntimeIdentity | undefined) {
+    const caller = await this.caller(identity);
+    const by = identity?.approval?.by;
+    const from = by?.from;
+    const who = typeof from === "string" ? from : from && typeof from === "object" && typeof (from as { id?: unknown }).id === "string" ? (from as { id: string }).id : typeof by?.actor === "string" ? by.actor : undefined;
+    if (!identity?.approval || who !== caller.owner) throw new Error("This needs the person's own approval, which camelRun asks for in the chat");
+    return caller;
+  }
+
+  /** A version of a bot's, as `versions` shows it; just its number once the bot is gone. */
+  private async versionOf(bot: string, version: number) {
+    const versions = await this.config.bots.listVersions(bot).catch(() => []);
+    return versions.find(entry => entry.version === version) ?? { version };
+  }
+
+  /** The owner's bot by its id, as the approved tools take it (a name could move to another bot before the click). */
+  private async botById(owner: string, ref: string): Promise<{ id: string; name: string }> {
+    if (!BOT_ID.test(ref)) throw new Error(`Pass the bot's id (list_bots), not "${ref.slice(0, 100)}"`);
+    // By its id alone: never a name, even one shaped like an id.
+    const { rows } = await this.config.db.query("select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.owner = $1 and b.bot = $2", [owner, ref]);
+    if (!rows[0]) throw new Error(`No bot "${ref}" among this person's bots (list_bots lists them)`);
+    return { id: rows[0].bot, name: rows[0].name };
+  }
+
   /** The owner's bot `ref` names, open or not (for what reads no draft). */
   private async ownedBot(identity: RuntimeIdentity | undefined, ref: string) {
     const { owner } = await this.caller(identity);
@@ -566,6 +610,7 @@ export class Builder {
   toolset() {
     const { bots, db } = this.config;
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
+    const botId = schema.String({ description: "The bot's id (list_bots), like b1f2e3d4c5b6a7980" });
     return {
       list_bots: tool({
         description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, and whether it is the one open at /bot`,
@@ -591,6 +636,16 @@ export class Builder {
           const { owner, agent } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
           return this.open(owner, agent, found, context.signal);
+        },
+      }),
+      read_sdk_reference: tool({
+        description: `The bot SDK's types in full: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx), which check typechecks the draft against. Read it before writing a bot's code.`,
+        input: schema.Object({}),
+        // The .d.ts as it is, not a JSON string of it.
+        resultFormat: "content",
+        execute: async (_args, context) => {
+          await this.caller(context.identity);
+          return { content: [{ type: "text", text: BOT_SDK }] };
         },
       }),
       check: tool({
@@ -818,6 +873,55 @@ export class Builder {
             ...(args.description !== undefined ? { description: args.description } : {}), ...(args.activity !== undefined ? { activity: args.activity || null } : {}),
           });
           return { ...(target.bot ? { bot: target.bot } : {}), app: { ...this.appBrief(app), description: app.description, activity: app.activity } };
+        },
+      }),
+
+      // What can't be undone waits for the person's click: camelRun shows them the call in a card, and calls again with
+      // their approval (the definition's approval policy). They take the bot's id. Each acts once per call.
+      publish_bot: tool({
+        description: "Release a bot: a new version from its saved code (or `version`, an earlier one, again), which then runs in its servers. The person approves it in a card that shows this call, so call it rather than asking in words; don't call it again after a decline. Takes the bot's id (list_bots). The draft's unsaved changes are not in it (unsavedDraft says when there are: save first).",
+        input: schema.Object({
+          bot: botId,
+          version: schema.Optional(schema.Integer({ description: "An earlier version to release again; by default a new one from the saved code", minimum: 1 })),
+          summary: schema.Optional(schema.String({ description: "What changed, for the person's card: a sentence", maxLength: 200 })),
+        }),
+        needsApproval: true,
+        // A release bundles and typechecks the bot: as long as a preview may take.
+        timeoutMs: 120_000,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          const found = await this.botById(caller.owner, args.bot);
+          return this.once(context, caller, "publish_bot",
+            async () => ({ bot: found, version: (await bots.release(found.id, args.version, caller.owner)).version }),
+            // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).
+            async kept => ({ bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null) }));
+        },
+      }),
+      rollback_bot: tool({
+        description: "Roll a bot back: release a new version made from an earlier one's code (history only grows), and make that code its saved code and its draft. The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots).",
+        input: schema.Object({ bot: botId, version: schema.Integer({ description: "The version to go back to (versions)", minimum: 1 }) }),
+        needsApproval: true,
+        timeoutMs: 120_000,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          const found = await this.botById(caller.owner, args.bot);
+          return this.once(context, caller, "rollback_bot",
+            async () => ({ bot: found, version: (await bots.rollback(found.id, args.version, caller.owner)).version }),
+            async kept => ({ bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version) }));
+        },
+      }),
+      delete_bot: tool({
+        description: "Delete a bot for good: its commands leave every server, and its code, versions and data go. The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots).",
+        input: schema.Object({ bot: botId }),
+        needsApproval: true,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          // Once: a call made again after a lost connection hears it was deleted, not that there is no such bot.
+          return this.once(context, caller, "delete_bot", async () => {
+            const found = await this.botById(caller.owner, args.bot);
+            await bots.remove(caller.owner, found.id);
+            return { deleted: found };
+          }, async kept => kept);
         },
       }),
     };

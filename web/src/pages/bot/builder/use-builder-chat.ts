@@ -10,7 +10,7 @@ const EMPTY: BuilderSnapshot = { loaded: false, status: "connecting", messages: 
 const noop = () => () => {};
 
 /** Tool calls that change the draft or the bot (its settings, its app): when one finishes, they refetch. */
-export const WRITES = /write|edit|create|delete|patch|apply|save|release|version|update|switch|reset|enable/i;
+export const WRITES = /write|edit|create|delete|patch|apply|save|release|version|update|switch|reset|enable|publish|rollback/i;
 
 /** The bot's builder chat: connects, streams, and keeps the draft's queries fresh as the agent works. */
 export function useBuilderChat(bot: Bot) {

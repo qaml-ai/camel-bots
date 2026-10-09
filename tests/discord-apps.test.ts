@@ -232,6 +232,14 @@ test("refresh reads the portal's changes; a refused intent switch says what to d
     await assert.rejects(d.enableMessageContent(ANA, app.id), (error: AppError) => /Cannot update flags.*Bot page/.test(error.message));
   } finally { rest.handler = handler; }
   assert.equal((await d.enableMessageContent(ANA, app.id)).flags, 1 << 19);
+  // Not refused (Discord is limiting it, or didn't answer): try again, not the Bot page.
+  app.flags = 0;
+  rest.handler = req => req.method === "PATCH" && req.path === "/applications/@me"
+    ? { status: 429, headers: { "retry-after": "60" }, body: { message: "You are being rate limited.", retry_after: 60, global: false } }
+    : handler(req);
+  try {
+    await assert.rejects(d.enableMessageContent(ANA, app.id), (error: AppError) => error.status === 502 && error.message === "Discord is rate limiting this; try again in 60 s.");
+  } finally { rest.handler = handler; }
   await pg!.db.query("update discord_apps set status = 'needs_token'");
   await assert.rejects(d.updateProfile(ANA, app.id, { name: "x2" }), /needs a new bot token/);
 });

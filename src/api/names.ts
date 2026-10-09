@@ -7,6 +7,8 @@
 import { RESERVED_NAMES } from "../discord/index.ts";
 
 const MAX = 32;
+/** A bot's id: `b` and 16 hex digits. No name may look like one (the approved tools take ids, and only ids). */
+export const BOT_ID_SHAPE = /^b[0-9a-f]{16}$/;
 const trimDashes = (name: string) => name.replace(/^[-_]+|[-_]+$/g, "");
 
 /**
@@ -17,7 +19,8 @@ const trimDashes = (name: string) => name.replace(/^[-_]+|[-_]+$/g, "");
 export function nameFromApp(appName: string): string {
   const slug = trimDashes(appName.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/-{2,}/g, "-"));
   const name = trimDashes(slug.slice(0, MAX)) || "bot";
-  return RESERVED_NAMES.has(name) ? `${name}-bot` : name;
+  // A reserved name, or one shaped like a bot's id ("B0000000000000000"), gets -bot.
+  return RESERVED_NAMES.has(name) || BOT_ID_SHAPE.test(name) ? `${name}-bot` : name;
 }
 
 /** `base-<n>`, with `base` cut so it stays within 32 characters. */
