@@ -174,6 +174,17 @@ export class BotWorkers {
     return true;
   }
 
+  /**
+   * A browser token to watch the owner's worker `agent` (its events and history, read only), so the chat shows its steps
+   * live wherever it runs; null for anyone else's.
+   */
+  async token(owner: string, agent: string, runtimeUrl: string): Promise<{ agentId: string; token: string; expiresAt: number; url: string } | null> {
+    const { rows: [row] } = await this.config.db.query("select 1 from bot_workers where agent = $1 and owner = $2", [agent, owner]);
+    if (!row) return null;
+    const minted = await this.config.agents.runtime.browserToken(agent, { ttlSeconds: 900, scopes: ["events", "history"], redact: ["usage.cost"] });
+    return { agentId: agent, token: minted.token, expiresAt: minted.expiresAt, url: minted.url ?? runtimeUrl };
+  }
+
   /** A bot is being deleted: its worker goes, in camelRun and here. */
   async remove(bot: string) {
     const { rows: [row] } = await this.config.db.query("select agent from bot_workers where bot = $1", [bot]);

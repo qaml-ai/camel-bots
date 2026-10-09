@@ -694,6 +694,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/builder/workers/{agentId}/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A browser token to watch one of camel-builder's workers (its own events and history, read only), and where camelRun is. The user's own only (404 otherwise) */
+        post: operations["postApiBuilderWorkersBy_agentIdToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/builder/workers/{agentId}/stop": {
         parameters: {
             query?: never;
@@ -1175,6 +1192,15 @@ export interface components {
             expiresAt: number;
             /** @description The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint }) */
             endpoint: string;
+        };
+        WorkerToken: {
+            agentId: string;
+            /** @description A browser token for the worker's own events and history (read only) */
+            token: string;
+            /** @description Unix ms */
+            expiresAt: number;
+            /** @description Where browsers reach camelRun with it */
+            url: string;
         };
         BuilderBudget: {
             /** @description The day's budget (UTC) */
@@ -2926,6 +2952,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BuilderSession"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBuilderWorkersBy_agentIdToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerToken"];
                 };
             };
             /** @description An error */

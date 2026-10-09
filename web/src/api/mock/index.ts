@@ -475,6 +475,10 @@ export const mockApi: Api = {
   async stopWorker() {
     await latency();
   },
+  // Mock mode's workers live in its chat only: there is no stream of their own to watch.
+  async workerToken() {
+    throw new Error("No worker streams in mock mode");
+  },
   async tokenRequest(id) {
     await latency();
     const row = state.tokenRequests?.find((entry) => entry.id === id);

@@ -36,8 +36,11 @@ export function workerOutput(notice: UserChatMessage | null): WorkerOutput | nul
 
 export type WorkerState = "live" | "done" | "failed" | "stopped";
 
-/** A worker's line: what it's doing now (live), or how it ended; with what it answered, once it did. */
-export function workerLine(part: ToolPart, notice: UserChatMessage | null, bot: string, words: StepWords = {}): { state: WorkerState; text: string; output: WorkerOutput | null } {
+/**
+ * A worker's line: what it's doing now (live), or how it ended; with what it answered, once it did. `watched`: the
+ * worker's own messages, from its own stream (WorkerRow watches it, wherever it runs); else its sub-agent events'.
+ */
+export function workerLine(part: ToolPart, notice: UserChatMessage | null, bot: string, words: StepWords = {}, watched?: readonly unknown[] | null): { state: WorkerState; text: string; output: WorkerOutput | null } {
   const output = workerOutput(notice);
   if (part.state === "error") return { state: "failed", text: `Couldn't hand ${bot} to its worker`, output };
   const status = notice?.agent?.status ?? part.subagent?.status;
@@ -47,15 +50,16 @@ export function workerLine(part: ToolPart, notice: UserChatMessage | null, bot: 
     const done = [output?.checks === "passed" ? "checks passed" : output?.checks === "failed" ? "checks failed" : null, output?.saved ? "saved" : null].filter(Boolean);
     return { state: output?.checks === "failed" ? "failed" : "done", text: [`Updated ${bot}`, ...done].join(" · "), output };
   }
-  const step = currentStep(part, words);
+  const step = stepOf(watched ?? part.subagent?.messages ?? [], words);
   return { state: "live", text: `Updating ${bot}…${step ? ` ${step}` : ""}`, output };
 }
 
-/** The worker's newest step, from its sub-agent events (its messages so far): "Trying /mochi roll". */
-function currentStep(part: ToolPart, words: StepWords): string | null {
-  const messages = part.subagent?.messages ?? [];
+/** A worker's newest step in its current task (since the task's message): "Trying /mochi roll". */
+export function stepOf(messages: readonly unknown[], words: StepWords = {}): string | null {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index] as { role?: string; content?: unknown };
+    // A worker keeps its history from task to task: an earlier task's steps aren't this one's.
+    if (message.role === "user") return null;
     if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
     const call = [...message.content].reverse().find((block): block is { type: "toolCall"; id: string; name: string; arguments?: Record<string, unknown> } => (block as { type?: string })?.type === "toolCall");
     if (call) return stepLabel({ type: "tool", id: call.id, name: call.name, args: call.arguments ?? {}, state: "running" }, words);

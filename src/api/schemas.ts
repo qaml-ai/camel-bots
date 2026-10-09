@@ -202,6 +202,11 @@ export const BuilderSession = z.object({
   expiresAt: z.number().describe("Unix ms"),
   endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
 }).meta({ id: "BuilderSession" });
+export const WorkerToken = z.object({
+  agentId: z.string(), token: z.string().describe("A browser token for the worker's own events and history (read only)"),
+  expiresAt: z.number().describe("Unix ms"),
+  url: z.string().describe("Where browsers reach camelRun with it"),
+}).meta({ id: "WorkerToken" });
 export const BuilderBudget = z.object({
   dailyUsd: z.number().describe("The day's budget (UTC)"),
   spentUsd: z.number().describe("What the builder's turns and the previews' AI spent of it today"),

@@ -210,6 +210,13 @@ test("a worker's tools: its draft's only, about its own bot only, in its camel-b
   assert.match((await tool("logs", { bot: "dice" }, asWorker(dice, diceWorker, asBo.agent, USERS.bo.id))).value, /not the worker of one of its person's bots/);
 });
 
+test("the chat watches a worker's own stream with a token for it, its own person's only", async () => {
+  assert.equal((await api(bo, "POST", `/api/builder/workers/${diceWorker}/token`)).status, 404);
+  const minted = await api(ana, "POST", `/api/builder/workers/${diceWorker}/token`);
+  assert.equal(minted.status, 200);
+  assert.deepEqual({ agentId: minted.body.agentId, token: minted.body.token, url: minted.body.url }, { agentId: diceWorker, token: `browser-${diceWorker}`, url: "http://camelrun.test" });
+});
+
 test("the chat's per-bot Stop stops that worker only, for its own person", async () => {
   assert.equal((await api(bo, "POST", `/api/builder/workers/${diceWorker}/stop`)).status, 404);
   assert.equal(camelRun.agent(diceWorker)!.aborts ?? 0, 0);

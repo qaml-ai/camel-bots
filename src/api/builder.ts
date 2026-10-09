@@ -197,6 +197,8 @@ export class Builder {
   readonly limits: Readonly<BuilderLimits>;
   /** The per-bot workers camel-builder hands tasks to (work_on_bot). */
   readonly workers: BotWorkers;
+  /** Where camelRun is, for browser tokens that don't say. */
+  get runtimeUrl() { return this.config.camelRun.url; }
 
   /** /api/builder/chat: @camelai/run's agent handler. */
   readonly chat: AgentHandler;
@@ -1213,7 +1215,7 @@ export class Builder {
         },
       }),
       work_on_bot: tool({
-        description: `Hand a task on one bot to that bot's worker, which works on it in the background while you go on: its draft, check, preview and save (never a release, settings, an install or a token). Returns at once with the worker's name; its answer comes later as a notification (summary, checks, saved, questions). One worker per bot at a time, ${MAX_WORKERS} at once. Give it the whole task: it sees only what you write here (and the bot's NOTES.md), not the conversation. Until its notification, the bot is the worker's: you can't open, check, save or preview it.`,
+        description: `Hand a task on one bot to that bot's worker, which works on it in the background while you go on: its draft, check, preview and save (never a release, settings, an install or a token). Returns at once with the worker's name; its answer comes later as a notification (summary, checks, saved, questions). One worker per bot at a time, ${MAX_WORKERS} at once. Give it the whole task: it sees only what you write here (and the bot's NOTES.md), not the conversation. Until its notification, the bot is the worker's: you can't open, check, save or preview it, and a bot open at /bot is closed (open_bot it again after).`,
         input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }) }),
         execute: async (args, context) => this.workOnBot(await this.caller(context.identity), args, context),
       }),

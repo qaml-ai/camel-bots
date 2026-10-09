@@ -378,6 +378,9 @@ export type LiveMessage = { type: "event"; event: Activity } | { type: "log"; lo
 
 export const builderSessionSchema = z.object({ agentId: z.string(), token: z.string(), expiresAt: z.number(), endpoint: z.string() });
 export type BuilderSession = z.infer<typeof builderSessionSchema>;
+/** A browser token for one of camel-builder's workers (POST /api/builder/workers/:id/token), and where camelRun is. */
+export const workerTokenSchema = z.object({ agentId: z.string(), token: z.string(), expiresAt: z.number(), url: z.string() });
+export type WorkerToken = z.infer<typeof workerTokenSchema>;
 
 /** The person's camel-builder chat: its route, its agent (null until it first opens), and the bot whose draft it has open. */
 /** The person's camel-builder budget today (UTC): what their builder's turns and their previews' AI spent of it. */

@@ -1,7 +1,7 @@
 import type { AssistantChatMessage, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
 import { chatRows } from "./chat-rows";
-import { workerAgent, workerLine, workerOutput } from "./workers";
+import { stepOf, workerAgent, workerLine, workerOutput } from "./workers";
 
 const bots = [
   { id: "b1", name: "mochi" },
@@ -47,6 +47,11 @@ describe("workers in the chat", () => {
     expect(workerLine(part, notice("n2", "w1", "aborted", {}, at), "mochi")).toMatchObject({ state: "stopped", text: "Stopped working on mochi" });
     expect(workerLine(part, notice("n3", "w1", "failed", {}, at), "mochi").state).toBe("failed");
     expect(workerLine(handed("t1", "mochi", "w1", { state: "error" }), null, "mochi")).toMatchObject({ state: "failed", text: "Couldn't hand mochi to its worker" });
+    // Its own stream, watched: its newest step in this task, never an earlier task's.
+    const call = (name: string, args: Record<string, unknown>) => ({ role: "assistant", content: [{ type: "toolCall", id: name, name, arguments: args }] });
+    const watched = [call("bot__save", {}), { role: "user", content: "Add /roll" }, call("bot__check", { bot: "mochi" })];
+    expect(workerLine(part, null, "mochi", {}, watched).text).toBe("Updating mochi… Running checks");
+    expect(stepOf([call("bot__save", {}), { role: "user", content: "next task" }])).toBeNull();
     // The sub-agent's end seen live, before the notification is in the history.
     expect(workerLine({ ...part, subagent: { ...part.subagent!, status: "completed" } }, null, "mochi")).toMatchObject({ state: "done", text: "Updated mochi" });
   });

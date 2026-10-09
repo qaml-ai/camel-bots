@@ -1,6 +1,7 @@
 import type { ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { Check, ChevronRight, FlaskConical, LoaderCircle, Square, Users, Wrench, X } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { watchAgent, type Watcher } from "@camelai/run/watch";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { api, type Bot, type BuilderChat, type Me } from "@/api";
 import { errorText } from "@/api/queries";
 import { CamelAvatar } from "@/components/discord/camel-mark";
@@ -127,6 +128,36 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
 }
 
 /**
+ * A live worker's own messages, from its own stream (a token for it, POST /api/builder/workers/:id/token): its steps
+ * show wherever it runs, not only when camelRun relays them on camel-builder's stream. Null until there are any.
+ */
+function useWorkerMessages(agentId: string | null, live: boolean): readonly unknown[] | null {
+  const [messages, setMessages] = useState<readonly unknown[] | null>(null);
+  useEffect(() => {
+    if (!agentId || !live) return;
+    let watcher: Watcher | null = null;
+    let closed = false;
+    api.workerToken(agentId).then(
+      (first) => {
+        if (closed) return;
+        watcher = watchAgent({
+          url: first.url, agentId, token: first.token, expiresAt: first.expiresAt,
+          getToken: () => api.workerToken(agentId),
+          onChange: (state) => setMessages(state.partial ? [...state.messages, state.partial] : state.messages),
+        });
+      },
+      // No stream of its own (mock mode, or a token refused): its sub-agent events still show its steps.
+      () => {},
+    );
+    return () => {
+      closed = true;
+      watcher?.close();
+    };
+  }, [agentId, live]);
+  return messages;
+}
+
+/**
  * A bot handed to its worker (work_on_bot): one line, live while it works ("Updating 🎲 mochi… Trying /mochi roll",
  * with a Stop for that worker only), then how it ended; what it answered inside.
  */
@@ -137,7 +168,9 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
   const bot = bots.find((candidate) => candidate.name === row.bot);
   const words = { plain: true, command: (name: string) => (bot ? commandText(bot, name) : `/${name}`), bot: row.bot };
   const name = bot ? `${bot.avatarEmoji} ${bot.name}` : (row.bot ?? "a bot");
-  const line = workerLine(row.part, row.notice, name, words);
+  const settled = workerLine(row.part, row.notice, name, words).state !== "live";
+  const watched = useWorkerMessages(row.agentId, !settled);
+  const line = workerLine(row.part, row.notice, name, words, watched);
   const live = line.state === "live";
   const stop = async () => {
     if (!row.agentId) return;

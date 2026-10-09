@@ -1,6 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  Activity, AppCheck, BotChanges, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, StartIdea, Version,
+  Activity, AppCheck, BotChanges, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -109,6 +109,8 @@ export interface Api {
   submitSecretRequest(id: string, secret: string): Promise<TokenRequestAnswer>;
   /** Stops one of camel-builder's workers (work_on_bot's agent): its task ends; camel-builder hears so and goes on. */
   stopWorker(agentId: string): Promise<void>;
+  /** A browser token to watch a worker's own stream (its steps, live wherever it runs). */
+  workerToken(agentId: string): Promise<WorkerToken>;
 
   /** Bring your own Discord app: tokens go in, never come out. */
   apps(): Promise<DiscordApp[]>;
