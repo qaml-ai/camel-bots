@@ -284,8 +284,20 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(first.outcome.ok, true, first.outcome.error);
   assert.equal(first.actions[0].type, "reply");
   assert.equal(first.actions[0].message.content, "count 1");
-  assert.equal(first.actions[0].message.components[0].components[0].custom_id, `b:${bot.id}:again`);
+  // As the bot wrote it: its own custom ids (the panel clicks them), the message's id (a click names it).
+  assert.equal(first.actions[0].message.components[0].components[0].customId, "again");
+  assert.match(first.actions[0].id, /^\d{17,20}$/);
+  const clicked = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "interaction", customId: "again", messageId: first.actions[0].id, clientId: "page-1" })).body;
+  assert.deepEqual([clicked.clientId, clicked.request.messageId, clicked.actor, clicked.code], ["page-1", first.actions[0].id, "person", "saved"]);
+  // The test channel's transcript: each run, in the order written, then only what changed after the rev given.
+  const transcript = (await call(ana, "GET", `/api/bots/${bot.id}/preview`)).body;
+  assert.deepEqual(transcript.runs.slice(-2).map((run: { seq: number; kind: string; request: { kind: string } }) => [run.seq, run.kind, run.request.kind]), [[first.seq, "run", "command"], [clicked.seq, "run", "interaction"]]);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/preview?after=${transcript.rev}`)).body, { runs: [], rev: transcript.rev });
+  // Waiting, a reader gets the next run as soon as it is written; no one else reads a bot's transcript.
+  const waited = call(ana, "GET", `/api/bots/${bot.id}/preview?after=${transcript.rev}&wait=1`);
+  assert.equal((await call(bo, "GET", `/api/bots/${bot.id}/preview`)).status, 404);
   assert.equal((await preview()).actions[0].message.content, "count 2");
+  assert.deepEqual((await waited).body.runs.map((run: { request: { command: string } }) => run.request.command), ["add"]);
   assert.equal(discord.find("POST", /\/webhooks\//).length + discord.find("PATCH", /\/webhooks\//).length, 0);
 
   // Release: a new version from the draft; the live bot has its own database, which the preview never touched.

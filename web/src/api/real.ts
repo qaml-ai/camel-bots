@@ -3,16 +3,16 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  meSchema, pageSchema, previewResultSchema, versionSchema,
+  meSchema, pageSchema, previewRunSchema, previewRunsSchema, versionSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
 
-async function request(method: string, path: string, body?: unknown): Promise<Response> {
+async function request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   const headers: Record<string, string> = {};
   if (method !== "GET") headers["X-Requested-With"] = "fetch";
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body) });
+  const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal });
   if (!response.ok) {
     const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string } };
     const error = typeof value.error === "object" ? value.error : { message: value.error };
@@ -61,7 +61,11 @@ export const realApi: Api = {
   },
   check: (id) => json(checkSchema, "POST", `/api/bots/${enc(id)}/check`, {}),
 
-  preview: (id, body) => json(previewResultSchema, "POST", `/api/bots/${enc(id)}/preview`, body),
+  preview: (id, body) => json(previewRunSchema, "POST", `/api/bots/${enc(id)}/preview`, body),
+  async previewRuns(id, after, options = {}) {
+    const response = await request("GET", `/api/bots/${enc(id)}/preview?after=${after}${options.wait ? "&wait=1" : ""}`, undefined, options.signal);
+    return previewRunsSchema.parse(await response.json());
+  },
   async resetPreview(id) {
     await request("DELETE", `/api/bots/${enc(id)}/preview`);
   },

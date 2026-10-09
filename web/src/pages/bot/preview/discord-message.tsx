@@ -16,6 +16,18 @@ function Face({ who }: { who: { emoji?: string; name: string; avatarUrl?: string
   return <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-[#5865f2] font-semibold text-white">{who.name.slice(0, 1).toUpperCase()}</span>;
 }
 
+/** Which code a run ran: the saved code (what would be published), or camel-builder's working draft. */
+function CodeTag({ code }: { code: "saved" | "draft" }) {
+  return (
+    <span
+      title={code === "draft" ? "camel-builder's working draft, not saved yet" : "The saved code: what publishing would put live"}
+      className={code === "draft" ? "rounded-[3px] bg-dc-blurple-text/15 px-1 py-px text-[10px] font-semibold text-dc-blurple-text" : "text-[10px] text-dc-muted"}
+    >
+      {code === "draft" ? "DRAFT" : "saved code"}
+    </span>
+  );
+}
+
 export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
   entry: PreviewEntry;
   /** Who the bot's messages come from (the camel app, for now). */
@@ -23,7 +35,8 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
   /** The bot's picture, when the page draws its own (the Discord-style UI's camel mark). */
   face?: ReactNode;
   me: Me;
-  onClick: (customId: string, label: string, values?: string[]) => void;
+  /** A component used: its custom id, its label, a select's values, and the message it's on. */
+  onClick: (customId: string, label: string, values?: string[], messageId?: string) => void;
   onFix?: (text: string) => void;
 }) {
   if (entry.author === "system") {
@@ -31,18 +44,21 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
       <div className="flex items-center gap-3 px-4 py-1.5 text-xs text-dc-muted">
         <span className="h-px flex-1 bg-dc-muted/20" />
         {entry.message.content}
+        {entry.code ? <CodeTag code={entry.code} /> : null}
         <span className="h-px flex-1 bg-dc-muted/20" />
       </div>
     );
   }
   const isBot = entry.author === "bot";
   const message = entry.message;
+  // What camel-builder sent or did shows as the builder's, not the person's.
+  const asker = entry.byBuilder ? "camel-builder" : me.name;
   return (
     <article className="group px-4 py-1 hover:bg-dc-hover" aria-label={`${isBot ? author.name : me.name}${entry.pending ? " is thinking" : ""}`}>
       {isBot && entry.trigger ? (
         <div className="mb-1 ml-5 flex items-center gap-1 text-xs text-dc-muted">
           <CornerUpRight aria-hidden className="size-3.5 -scale-y-100" />
-          <span className="font-medium text-dc-text/80">{me.name}</span> {entry.trigger}
+          <span className="font-medium text-dc-text/80">{asker}</span> {entry.trigger}
         </div>
       ) : null}
       <div className="flex gap-4">
@@ -51,7 +67,9 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
           <div className="flex items-baseline gap-1.5">
             <span className="font-medium text-dc-text">{isBot ? author.name : me.name}</span>
             {isBot ? <span className="translate-y-[-1px] rounded-[3px] bg-[#5865f2] px-1 py-px text-[10px] leading-none font-semibold text-white">APP</span> : null}
+            {!isBot && entry.byBuilder ? <span className="text-xs text-dc-muted">sent by camel-builder</span> : null}
             <time className="text-xs text-dc-muted">{discordTime(entry.at)}</time>
+            {entry.code ? <CodeTag code={entry.code} /> : null}
           </div>
           {entry.pending ? (
             <div className="flex items-center gap-1.5 py-1 text-sm text-dc-muted">
@@ -65,7 +83,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
           {message.content ? <div className="text-[15px] leading-[1.375rem] break-words whitespace-pre-wrap text-dc-text [&_strong]:font-semibold"><Markdown text={message.content} /></div> : null}
           {message.embeds?.map((embed, index) => <EmbedView key={index} embed={embed} />)}
           {message.files?.length ? <FilesView files={message.files} /> : null}
-          {message.components?.length ? <ComponentsView rows={message.components} onClick={onClick} /> : null}
+          {message.components?.length ? <ComponentsView rows={message.components} onClick={(customId, label, values) => onClick(customId, label, values, entry.messageId)} /> : null}
           {entry.reactions?.length ? (
             <div className="mt-1 flex gap-1">
               {entry.reactions.map((emoji, index) => (

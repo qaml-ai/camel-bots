@@ -307,9 +307,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** The test channel's runs (the owner's and their camel-builder's) written after a rev */
+        get: operations["getApiBotsBy_idPreview"];
         put?: never;
-        /** Run the saved code for one event against the bot's preview database; Discord actions are recorded */
+        /** Run the saved code for one event against the bot's preview database, in its test channel's transcript; Discord actions are recorded, not sent */
         post: operations["postApiBotsBy_idPreview"];
         /** Start the preview database afresh */
         delete: operations["deleteApiBotsBy_idPreview"];
@@ -721,6 +722,10 @@ export interface components {
             customId?: string;
             /** @description interaction: a select's values */
             values?: string[];
+            /** @description interaction: the id of the message the component is on */
+            messageId?: string;
+            /** @description The page's own id for the run, echoed in it (so the page knows its own runs) */
+            clientId?: string;
         };
         Outcome: {
             ok: boolean;
@@ -738,7 +743,7 @@ export interface components {
         PreviewAction: {
             /** @enum {string} */
             type: "reply" | "send" | "edit" | "react";
-            /** @description The message as Discord would get it */
+            /** @description The message as the bot wrote it, once checked as Discord's would be (files by name, type and size) */
             message?: {
                 [key: string]: unknown;
             };
@@ -747,9 +752,55 @@ export interface components {
             messageId?: string;
             emoji?: string;
         };
-        PreviewResult: {
-            outcome: components["schemas"]["Outcome"];
-            actions: components["schemas"]["PreviewAction"][];
+        PreviewRun: {
+            seq: number;
+            rev: number;
+            /** @description ms since the epoch */
+            at: number;
+            /**
+             * @description Who ran it: the bot's owner, or their camel-builder
+             * @enum {string}
+             */
+            actor: "person" | "builder";
+            /**
+             * @description An event run, or a reset of the test data
+             * @enum {string}
+             */
+            kind: "run" | "reset";
+            /**
+             * @description What ran: the saved code, or the builder's working draft
+             * @enum {string|null}
+             */
+            code: "saved" | "draft" | null;
+            clientId: string | null;
+            request: {
+                /** @enum {string} */
+                kind: "message" | "command" | "interaction" | "tool";
+                content?: string;
+                command?: string;
+                options?: {
+                    [key: string]: string | number | boolean;
+                };
+                customId?: string;
+                values?: string[];
+                tool?: string;
+                args?: {
+                    [key: string]: unknown;
+                };
+                /** @description A message's own id, or the message whose component was used */
+                messageId?: string;
+                /** @description A message: whether it addressed the bot */
+                mentionsBot?: boolean;
+            } | null;
+            /** @description Null while it runs */
+            outcome: components["schemas"]["Outcome"] | null;
+            /** @description The Discord actions the bot took (recorded, not sent); null while it runs */
+            actions: components["schemas"]["PreviewAction"][] | null;
+        };
+        PreviewRuns: {
+            runs: components["schemas"]["PreviewRun"][];
+            /** @description Ask for runs after this next */
+            rev: number;
         };
         Version: {
             version: number;
@@ -1715,6 +1766,42 @@ export interface operations {
             };
         };
     };
+    getApiBotsBy_idPreview: {
+        parameters: {
+            query?: {
+                /** @description A rev: runs written after it (0, the default: every run kept) */
+                after?: string;
+                /** @description Any value: wait up to 20 s for one when there are none yet */
+                wait?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewRuns"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     postApiBotsBy_idPreview: {
         parameters: {
             query?: never;
@@ -1736,7 +1823,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PreviewResult"];
+                    "application/json": components["schemas"]["PreviewRun"];
                 };
             };
             /** @description An error */

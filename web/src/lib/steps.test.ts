@@ -16,6 +16,7 @@ it("says what the builder's tools did in plain words", () => {
   expect(stepLabel(tool("check", {}, "done", '{"ok":false,"problems":[{"message":"x"}]}'))).toBe("Found 1 problem");
   expect(stepLabel(tool("preview", { kind: "command", command: "roll" }))).toBe("Tried /roll");
   expect(stepLabel(tool("preview", { kind: "message", content: "hello there" }))).toBe("Tried “hello there”");
+  expect(stepLabel(tool("bot__preview_transcript", { bot: "mochi" }))).toBe("Read the test channel");
   expect(stepLabel(tool("logs", {}))).toBe("Read the live logs");
   expect(stepLabel(tool("some_new_tool", {}))).toBe("Some new tool");
 });

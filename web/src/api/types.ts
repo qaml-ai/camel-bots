@@ -208,13 +208,44 @@ export const previewActionSchema = z.object({
 });
 export type PreviewAction = Omit<z.output<typeof previewActionSchema>, "message"> & { message?: OutgoingMessage };
 
-export const previewResultSchema = z.object({ outcome: outcomeSchema, actions: z.array(previewActionSchema) });
-export type PreviewResult = { outcome: EventOutcome; actions: PreviewAction[] };
+/** One run in a bot's test channel, by its owner or their camel-builder, or a reset of its test data. */
+export const previewRunSchema = z.object({
+  seq: z.number(),
+  rev: z.number(),
+  at: z.number(),
+  actor: z.enum(["person", "builder"]),
+  kind: z.enum(["run", "reset"]),
+  /** What ran: the saved code (the person's runs) or the builder's working draft. */
+  code: z.enum(["saved", "draft"]).nullable(),
+  clientId: z.string().nullable(),
+  request: z
+    .object({
+      kind: z.enum(["message", "command", "interaction", "tool"]),
+      content: z.string().optional(),
+      command: z.string().optional(),
+      options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      customId: z.string().optional(),
+      values: z.array(z.string()).optional(),
+      tool: z.string().optional(),
+      /** A message's own id, or the message whose component was used. */
+      messageId: z.string().optional(),
+      mentionsBot: z.boolean().optional(),
+    })
+    .nullable(),
+  /** Null while it runs. */
+  outcome: outcomeSchema.nullable(),
+  actions: z.array(previewActionSchema).nullable(),
+});
+export type PreviewRun = Omit<z.output<typeof previewRunSchema>, "actions"> & { actions: PreviewAction[] | null };
+export const previewRunsSchema = z.object({ runs: z.array(previewRunSchema), rev: z.number() });
+export type PreviewRuns = { runs: PreviewRun[]; rev: number };
 
-export type PreviewRequest =
+/** `clientId`: the page's own id for the run, echoed in it. */
+export type PreviewRequest = { clientId?: string } & (
   | { kind: "message"; content: string }
   | { kind: "command"; command: string; options: Record<string, string | number | boolean> }
-  | { kind: "interaction"; customId: string; values?: string[] };
+  | { kind: "interaction"; customId: string; values?: string[]; messageId?: string }
+);
 
 export const versionSchema = z.object({
   version: z.number(),

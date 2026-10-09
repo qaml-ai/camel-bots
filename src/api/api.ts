@@ -4,7 +4,8 @@ import { appView, checkView } from "./apps.ts";
 import type { Auth, Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
-import { ApiError, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
+import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
+import { PREVIEW_WAIT_MS } from "./preview-runs.ts";
 import * as S from "./schemas.ts";
 
 export interface ApiConfig {
@@ -208,7 +209,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/bots/:id/check", async (_request, params, context) => ok(S.CheckResult, await bots.check((await owned(context, params)).bot)));
   route("POST", "/api/bots/:id/preview", async (request, params, context) => {
     const { session, bot } = await owned(context, params);
-    return ok(S.PreviewResult, await bots.preview(session.user, bot, await body(request, S.PreviewRequest)));
+    const { clientId, ...input } = await body(request, S.PreviewRequest);
+    return ok(S.PreviewRun, await bots.preview(session.user, bot, input, clientId ? { clientId } : {}));
+  });
+  route("GET", "/api/bots/:id/preview", async (request, params, context) => {
+    const query = new URL(request.url).searchParams;
+    const after = Number(query.get("after") ?? 0);
+    if (!Number.isSafeInteger(after) || after < 0) throw badRequest("after: a rev, from 0");
+    return ok(S.PreviewRuns, await bots.previewRuns(signedIn(context).user.id, params.id, after, query.get("wait") ? { waitMs: PREVIEW_WAIT_MS, signal: request.signal } : {}));
   });
   route("DELETE", "/api/bots/:id/preview", async (_request, params, context) => {
     await bots.resetPreview(signedIn(context).user.id, params.id);
@@ -368,7 +376,11 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One file of the saved code (path may contain /)", response: S.FileContent },
   { method: "POST", path: "/api/bots/{id}/check", summary: "Bundle and typecheck the saved code: its manifest and handlers, or its problems", response: S.CheckResult },
-  { method: "POST", path: "/api/bots/{id}/preview", summary: "Run the saved code for one event against the bot's preview database; Discord actions are recorded", body: S.PreviewRequest, response: S.PreviewResult },
+  { method: "POST", path: "/api/bots/{id}/preview", summary: "Run the saved code for one event against the bot's preview database, in its test channel's transcript; Discord actions are recorded, not sent", body: S.PreviewRequest, response: S.PreviewRun },
+  {
+    method: "GET", path: "/api/bots/{id}/preview", summary: "The test channel's runs (the owner's and their camel-builder's) written after a rev", response: S.PreviewRuns,
+    query: { after: "A rev: runs written after it (0, the default: every run kept)", wait: "Any value: wait up to 20 s for one when there are none yet" },
+  },
   { method: "DELETE", path: "/api/bots/{id}/preview", summary: "Start the preview database afresh", status: 204 },
   { method: "GET", path: "/api/bots/{id}/versions", summary: "Versions, newest first", response: S.Version.array() },
   { method: "POST", path: "/api/bots/{id}/release", summary: "Release a version, or a new one from the saved code: 422 draft_invalid, with its problems, unless it checks clean (types included)", body: S.Release, response: S.Version },

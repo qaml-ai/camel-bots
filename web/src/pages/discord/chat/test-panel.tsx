@@ -68,7 +68,9 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   onBack: () => void;
   className?: string;
 }) {
-  const preview = usePreview(bot.id, bot.name);
+  // How a message addresses it in the channel, as on Discord.
+  const address = bot.app ? `@${bot.app.name} hi` : `${slugName(bot.name)}, hi`;
+  const preview = usePreview(bot.id, { command: (name) => commandText(bot, name), address });
   const check = useCheck(bot.id);
   const commands = check.data?.manifest?.commands ?? [];
   const channel = `try-${slugName(bot.name)}`;
@@ -156,12 +158,12 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
               Only you see this.{" "}
               {commands.length ? (
                 <>
-                  Try <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commands[0].name)}</code> or just say something.
+                  Try <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commands[0].name)}</code> or say “{address}”.
                 </>
               ) : (
-                "Say something, or try a command once camel-builder makes one."
+                `Say “${address}”, or try a command once camel-builder makes one.`
               )}
-              {bot.releasedVersion !== null ? " What it saves here is kept apart from the live bot's." : ""}
+              {bot.releasedVersion !== null ? " What it saves here is kept apart from the live bot's." : ""} camel-builder sees what you try here, and what it tries shows here too.
             </p>
           </div>
           {preview.entries.map((entry) => (

@@ -1,5 +1,5 @@
 import type { ToolPart, UserChatMessage } from "@camelai/run/chat";
-import { Check, ChevronRight, LoaderCircle, Wrench, X } from "lucide-react";
+import { Check, ChevronRight, FlaskConical, LoaderCircle, Wrench, X } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import type { Bot, BuilderChat, Me } from "@/api";
 import { CamelAvatar } from "@/components/discord/camel-mark";
@@ -8,6 +8,7 @@ import { UserAvatar } from "@/components/user-menu";
 import { type Block, chatRows, type Row } from "@/lib/chat-rows";
 import { commandText } from "@/lib/commands";
 import { findMentions } from "@/lib/mentions";
+import { splitPreviewNews } from "@/lib/preview-news";
 import { stepLabel, workLine } from "@/lib/steps";
 import { discordTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -122,9 +123,20 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
 }
 
 function UserText({ message, mentions, onRetry }: { message: UserChatMessage; mentions: ReturnType<typeof withMentions>; onRetry: () => void }) {
+  // What the person tried in a test channel went along with it, for camel-builder: folded away under their words.
+  const { news, text } = splitPreviewNews(message.text);
   return (
     <>
-      <div className={cn(prose, "whitespace-pre-wrap", message.status === "sending" && "opacity-60")}>{mentions(message.text, message.id)}</div>
+      <div className={cn(prose, "whitespace-pre-wrap", message.status === "sending" && "opacity-60")}>{mentions(text, message.id)}</div>
+      {news ? (
+        <details className="group mt-0.5 text-xs text-muted-foreground">
+          <summary className="w-fit cursor-pointer list-none rounded-sm hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-ring">
+            <FlaskConical aria-hidden className="mr-1 inline size-3.5 align-[-2px]" />
+            camel-builder saw what you tried in the test channel
+          </summary>
+          <pre className="mt-1 max-w-[640px] overflow-x-auto rounded-md border border-input bg-dc-embed p-2 font-mono text-[12px] leading-snug whitespace-pre-wrap">{news}</pre>
+        </details>
+      ) : null}
       {message.status === "failed" ? (
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-dc-red-text">
           Didn't send.{message.error?.message ? ` ${message.error.message}` : ""}

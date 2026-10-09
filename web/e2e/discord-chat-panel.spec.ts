@@ -71,3 +71,40 @@ test("a first message on its way from before a reload is forgotten as soon as it
   await expect.poll(() => page.evaluate(() => window.sessionStorage.getItem("camel-bots:kickoff:bot_penny"))).toBeNull();
   await expect(asked(page)).toHaveCount(1);
 });
+
+test("the test channel is shared with camel-builder: its tries show there as its own, and it hears what you tried", async ({ page }) => {
+  await open(page);
+  await message(page).fill("@mochi ");
+  const channel = panel(page, "mochi");
+  const field = channel.getByRole("combobox", { name: "Message #try-mochi" });
+  const replies = channel.getByRole("article", { name: "camel" });
+
+  // As on Discord, a message gets the bot's attention only when it addresses it.
+  await field.fill("hi");
+  await field.press("Enter");
+  await expect(channel).toContainText("No reply. On Discord the bot only notices a message that addresses it, like “mochi, hi”.");
+  await field.fill("mochi, hi");
+  await field.press("Enter");
+  await expect(replies).toHaveCount(1);
+  await expect(replies.first()).toContainText("Type / to see what I can do.");
+
+  // A button names the message it's on; the answer says what was clicked.
+  await field.fill("/mochi roll");
+  await field.press("Enter");
+  await expect(replies).toHaveCount(2);
+  await replies.last().getByRole("button", { name: "Roll again" }).click();
+  await expect(replies).toHaveCount(3);
+  await expect(channel).toContainText("clicked “Roll again”");
+
+  // camel-builder tries its draft there, marked as its own.
+  await message(page).fill("@mochi add something fun");
+  await message(page).press("Enter");
+  await expect(channel.getByText("camel-builder", { exact: true }).first()).toBeVisible();
+  await expect(channel.getByText("DRAFT").first()).toBeVisible();
+  // What you tried went along with your message, folded away under your words.
+  const mine = page.getByRole("article", { name: "Rowan" }).filter({ hasText: "add something fun" });
+  await expect(mine.getByText("camel-builder saw what you tried in the test channel")).toBeVisible();
+  await expect(mine.getByText("<preview-news>")).toHaveCount(0);
+  await mine.getByText("camel-builder saw what you tried in the test channel").click();
+  await expect(mine).toContainText("the person used /roll");
+});

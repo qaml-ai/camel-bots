@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatBot } from "@/lib/current-bot";
 import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs";
 import { exampleToken, mockApps } from "./apps";
+import type { PreviewRequest, PreviewRun } from "../types";
 import { ME, seedState } from "./db";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder } from "./user-builder";
 
@@ -24,13 +25,18 @@ function setup() {
   const remove = vi.fn(async (bot: string) => {
     state.bots = state.bots.filter((entry) => entry.bot.id !== bot);
   });
-  const chat = mockUserBuilder(state, { release, rollback, remove });
+  const preview = vi.fn(async (_bot: string, request: PreviewRequest, _commands: readonly string[]): Promise<PreviewRun> => ({
+    seq: 1, rev: 1, at: 0, actor: "builder", kind: "run", code: "draft", clientId: null, request: request.kind === "command" ? { kind: "command", command: request.command } : null,
+    outcome: { ok: true, wallMs: 1, logs: [] }, actions: [],
+  }));
+  const news = vi.fn((): string | null => null);
+  const chat = mockUserBuilder(state, { release, rollback, remove, preview, news });
   const refs = state.bots.map((entry) => ({ id: entry.bot.id, name: entry.bot.name }));
   const last = () => chat.getSnapshot().messages.at(-1) as AssistantChatMessage;
   const tools = () => last().parts.filter((part): part is ToolPart => part.type === "tool");
   const allTools = () => chat.getSnapshot().messages.flatMap((message) => (message.role === "assistant" ? message.parts : [])).filter((part): part is ToolPart => part.type === "tool");
   const settle = () => vi.runAllTimersAsync();
-  return { state, release, rollback, remove, chat, refs, last, tools, allTools, settle };
+  return { state, release, rollback, remove, preview, news, chat, refs, last, tools, allTools, settle };
 }
 /** An answer waits on its (fake) trip to the server. */
 async function act<T>(promise: Promise<T>) {
@@ -55,7 +61,7 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
   it("says its agent and open bot as GET /api/builder does", () => {
     const state = seedState("seeded");
     expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: null, openBot: null });
-    mockUserBuilder(state, { release: vi.fn(), rollback: vi.fn(), remove: vi.fn() });
+    mockUserBuilder(state, { release: vi.fn(), rollback: vi.fn(), remove: vi.fn(), preview: vi.fn(), news: vi.fn(() => null) });
     expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: "agent_camel_builder", openBot: state.openBot });
     // A bot that's gone isn't open.
     state.openBot = "bot_gone";
@@ -73,6 +79,17 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     expect(chatBot(chat.getSnapshot().messages, refs, null)).toBe("bot_quizzy");
     expect(state.bots.find((entry) => entry.bot.id === "bot_quizzy")!.commands).toContain("score");
     expect(chat.getSnapshot().status).toBe("ready");
+  });
+
+  it("tries its draft in the bot's test channel, and hears what the person tried there on their next message", async () => {
+    const { chat, preview, news, settle } = setup();
+    news.mockReturnValueOnce("<preview-news>\n- @mochi #3 the person used /roll → error: boom\n</preview-news>");
+    await chat.send("@mochi it broke");
+    await settle();
+    // The draft's commands (with the one it adds), not the saved code's.
+    expect(preview).toHaveBeenCalledWith("bot_mochi", expect.objectContaining({ kind: "command" }), expect.arrayContaining(["roll"]));
+    const sent = chat.getSnapshot().messages.filter((message) => message.role === "user").at(-1)!;
+    expect(sent.text).toBe("<preview-news>\n- @mochi #3 the person used /roll → error: boom\n</preview-news>\n\n@mochi it broke");
   });
 
   it("needs some text, and shows a message sent while it works at once, after the turn that's running", async () => {

@@ -38,8 +38,16 @@ Discord app of their own, with top-level commands (`/<command>`).
   Until you save, the person sees the code as it was.
 - `preview`: run one event against the draft (a message, a slash command, or a button or select), with a scratch
   database that persists between previews. You get the outcome (errors, logs) and the Discord actions the bot took,
-  which are recorded rather than sent. `ctx.ai` and `ctx.fetch` are real in a preview; agent turns are not started.
+  which are recorded rather than sent: messages as the bot wrote them, with their ids and custom ids (click a button
+  with `kind: "interaction"`, its `customId` and the message's id as `messageId`). A message gets `mentionsBot` as
+  Discord would set it: only when it starts with the bot's name ("mochi, roll"), its prefix, or `@camel` (under its own
+  app, `@` the app's name). `ctx.ai` and `ctx.fetch` are real in a preview; agent turns are not started.
   `kind: "tool"` (`tool`, `args`) calls one of the bot's tools.
+- Your previews run in the bot's test channel, the one the person tries it in beside the chat: they see each one
+  there as yours, on your draft (theirs run the saved code). `preview_transcript` reads that channel: what the person
+  and you ran, what the bot did, errors and logs. When the person tried something since their last message, their
+  message starts with a `<preview-news>` block saying what; use it (a failed command is likely what they mean), and
+  read `preview_transcript` for more.
 - `logs`: the live bot's recent events and logs, once it is released.
 - `versions`: the bot's released versions, newest first (which one runs, its commands, its files), and
   `read_version_file`: a file as that version was released. Use them to answer what changed since a version, or to
@@ -70,7 +78,7 @@ name, description or profile.
   app's own, `/roll`) or back to the camel app. Share every `needsAdding` link: the app must be added to those servers.
 - `enable_message_content`: a bot under its own app needs it to read ordinary messages (a `message` handler that does
   more than answer mentions). `update_app_profile`: its About me and custom status on Discord.
-- `reset_test_data`: start a bot's preview data afresh.
+- `reset_test_data`: start a bot's preview data afresh (the person's too: their test channel shows the reset).
 - Channels are the person's to choose in the app.
 
 ## Releases wait for the person's click

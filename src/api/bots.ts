@@ -9,11 +9,13 @@ import {
   type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
-import type { Dispatcher, PreviewResult } from "../app/dispatcher.ts";
+import type { Dispatcher } from "../app/dispatcher.ts";
+import { previewMentionsBot } from "../app/preview.ts";
 import type { Versions } from "../app/versions.ts";
 import { avatarUrl } from "./apps.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
+import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "./preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 
@@ -21,6 +23,20 @@ export const ENTRY = "bot.ts";
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
+
+/** An event to preview, as the web app and camel-builder ask for it. */
+export interface PreviewInput {
+  kind: "message" | "command" | "interaction" | "tool";
+  content?: string;
+  command?: string;
+  options?: Record<string, string | number | boolean>;
+  customId?: string;
+  values?: string[];
+  /** interaction: the message the component is on. */
+  messageId?: string;
+  tool?: string;
+  args?: Record<string, unknown>;
+}
 
 /** What a new bot starts as: a reply to mentions and one command, for the builder to make into the described bot. */
 export const TEMPLATE = `// This bot's code: an ES module with its manifest (slash commands and schedules) and its handlers.
@@ -92,7 +108,12 @@ const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entr
 /** Every bot operation of the web API and the builder's tools, always for the bot's owner. */
 export class Bots {
   private readonly deps: BotsDeps;
-  constructor(deps: BotsDeps) { this.deps = deps; }
+  /** The bots' test channels' transcripts. */
+  readonly runs: PreviewRuns;
+  constructor(deps: BotsDeps) {
+    this.deps = deps;
+    this.runs = new PreviewRuns(deps.db);
+  }
 
   /** The bot, when `user` owns it; else not found (whether or not it exists). */
   async owned(user: string, bot: string): Promise<{ bot: string; previewGeneration: number }> {
@@ -401,36 +422,81 @@ export class Bots {
     return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems, ...(draft.ignored.length ? { ignored: draft.ignored } : {}) };
   }
 
-  /** Run the saved code, or a draft of the builder's, for a synthetic event against the bot's preview database; Discord actions are recorded, not sent. */
-  async preview(user: { id: string; name: string }, bot: string, input: { kind: "message" | "command" | "interaction" | "tool"; content?: string; command?: string; options?: Record<string, string | number | boolean>; customId?: string; values?: string[]; tool?: string; args?: Record<string, unknown> }, draft?: Draft): Promise<PreviewResult> {
+  /**
+   * Run the saved code (the person's) or a draft of the builder's for a synthetic event against the bot's preview
+   * database, recorded in its test channel's transcript (preview_runs) as it starts and once it ends. Discord actions
+   * are recorded, not sent. A draft that does not build is the run's outcome (reason "build").
+   */
+  async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string } = {}): Promise<PreviewRun> {
     const { previewGeneration } = await this.owned(user.id, bot);
-    const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft && codeOf(draft.files));
-    if (!bundled.ok) throw new ApiError(422, "draft_invalid", `The draft does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
-    const base = { bot, guild: PREVIEW_GUILD, channel: PREVIEW_CHANNEL, user: { id: user.id, name: user.name }, at: Date.now() };
+    const actor = options.actor ?? "person";
+    const { draft } = options;
     const id = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(Math.floor(Math.random() * 4096)));
-    let event: BotEvent;
-    if (input.kind === "message") event = { ...base, kind: "message", message: { id: id(), content: input.content ?? "", mentionsBot: true } };
-    else if (input.kind === "command") {
+    const base = { bot, guild: PREVIEW_GUILD, channel: PREVIEW_CHANNEL, user: { id: user.id, name: user.name }, at: Date.now() };
+    // The event as asked, with the ids it gets: checked before anything is recorded.
+    let event: (bundled: { manifest: BotManifest }) => BotEvent;
+    let request: PreviewRunRequest;
+    if (input.kind === "message") {
+      const content = input.content ?? "";
+      const messageId = id();
+      const mentionsBot = await this.mentionsBot(bot, content);
+      request = { kind: "message", content, messageId, mentionsBot };
+      event = () => ({ ...base, kind: "message", message: { id: messageId, content, mentionsBot } });
+    } else if (input.kind === "command") {
       if (!input.command) throw badRequest("command: which subcommand to run");
-      event = { ...base, kind: "command", name: input.command, options: input.options ?? {}, interaction: { id: id(), token: "preview" } };
+      const { command, options: values = {} } = input;
+      request = { kind: "command", command, options: values };
+      event = () => ({ ...base, kind: "command", name: command, options: values, interaction: { id: id(), token: "preview" } });
     } else if (input.kind === "tool") {
       if (!input.tool) throw badRequest("tool: which of the bot's tools to call");
+      const { tool, args = {} } = input;
+      request = { kind: "tool", tool, args };
       // As one of its agents would call it: the manifest's first agent, for a preview key.
-      const agent = Object.keys(bundled.manifest.agents ?? {})[0] ?? "preview";
-      event = { ...base, kind: "tool", name: input.tool, args: input.args ?? {}, call: { id: `preview-${id()}`, agent: { name: agent, key: "preview" }, turn: null } };
+      event = bundled => ({ ...base, kind: "tool", name: tool, args, call: { id: `preview-${id()}`, agent: { name: Object.keys(bundled.manifest.agents ?? {})[0] ?? "preview", key: "preview" }, turn: null } });
     } else {
       if (!input.customId) throw badRequest("customId: which component was used");
-      event = { ...base, kind: "interaction", customId: input.customId, ...(input.values ? { values: input.values } : {}), interaction: { id: id(), token: "preview" }, message: { id: id() } };
+      const { customId, values } = input;
+      // The message the component is on, when it is one the preview showed (else one that reads like one).
+      const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
+      request = { kind: "interaction", customId, ...(values ? { values } : {}), messageId };
+      event = () => ({ ...base, kind: "interaction", customId, ...(values ? { values } : {}), interaction: { id: id(), token: "preview" }, message: { id: messageId } });
     }
-    return this.deps.dispatcher.preview({ bot, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event });
+    const runs = this.runs;
+    const seq = await runs.start({ bot, owner: user.id, actor, code: draft ? "draft" : "saved", request, ...(options.clientId ? { clientId: options.clientId } : {}) });
+    try {
+      const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft && codeOf(draft.files));
+      if (!bundled.ok) {
+        return await runs.finish(bot, seq, { ok: false, reason: "build", error: `The ${draft ? "draft" : "saved code"} does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`, wallMs: 0, logs: [] }, []);
+      }
+      const result = await this.deps.dispatcher.preview({ bot, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled) });
+      return await runs.finish(bot, seq, result.outcome, result.actions);
+    } catch (error) {
+      await runs.finish(bot, seq, { ok: false, reason: "service", error: "The preview couldn't run: try again", wallMs: 0, logs: [] }, [])
+        .catch(() => undefined);
+      throw error;
+    }
   }
 
-  /** A fresh preview database: later previews start from an empty one. */
-  async resetPreview(user: string, bot: string) {
+  /** Whether a message in the bot's test channel addresses it, as Discord would tell the bot. */
+  private async mentionsBot(bot: string, content: string): Promise<boolean> {
+    const { rows } = await this.deps.db.query("select a.name as app_name from discord_bots d left join discord_apps a on a.application_id = d.app where d.bot = $1", [bot]);
+    const profile = await this.deps.admin.directory.bot(bot);
+    return profile ? previewMentionsBot(profile, content, rows[0]?.app_name ?? undefined) : true;
+  }
+
+  /** The test channel's runs written after `after` (a rev), waiting up to `waitMs` for one. */
+  async previewRuns(user: string, bot: string, after: number, options: { waitMs?: number; signal?: AbortSignal } = {}) {
+    await this.owned(user, bot);
+    return this.runs.since(bot, after, options);
+  }
+
+  /** A fresh preview database: later previews start from an empty one. The reset shows in the test channel. */
+  async resetPreview(user: string, bot: string, actor: PreviewActor = "person"): Promise<PreviewRun> {
     await this.owned(user, bot);
     const { rows: [{ previous }] } = await this.deps.db.query("update app_bots set preview_generation = preview_generation + 1 where bot = $1 returning preview_generation - 1 as previous", [bot]);
     // The old generation is never opened again: delete its storage. Failing that, the reset still holds.
     await this.deps.dispatcher.destroy(previewStore(bot, previous)).catch(error => console.error(JSON.stringify({ type: "preview_destroy_failed", bot, generation: previous, error: (error as Error).message })));
+    return this.runs.reset(bot, user, actor);
   }
 
   // Versions.

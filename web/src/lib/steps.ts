@@ -33,6 +33,7 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   if (name === "enable_message_content") return done ? "Turned on Message Content" : "Turning on Message Content";
   if (name === "update_app_profile") return done ? "Changed its profile" : "Changing its profile";
   if (name === "reset_test_data") return done ? "Reset its test data" : "Resetting its test data";
+  if (name === "preview_transcript") return done ? "Read the test channel" : "Reading the test channel";
   if (name === "request_bot_token") return part.state === "input_required" ? "Asking for a bot token" : failed ? "Didn't get a bot token" : "Asked for a bot token";
   // Closed without running (not now, a new message) or failed: it didn't happen.
   if (name === "publish_bot") return part.state === "input_required" ? "Waiting for you to publish" : failed ? "Didn't publish" : done ? "Published" : "Publishing";

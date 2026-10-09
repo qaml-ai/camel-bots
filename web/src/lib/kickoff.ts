@@ -1,4 +1,5 @@
 import type { BuilderChat } from "@/api";
+import { splitPreviewNews } from "./preview-news";
 
 /** The longest message the builder's chat takes, in characters (the server's MAX_MESSAGE refuses longer with a 413). */
 export const MAX_MESSAGE = 8_000;
@@ -76,7 +77,7 @@ export async function kickoff(chat: Pick<BuilderChat, "send" | "getSnapshot">, b
   // Sent before, though its answer was lost: forgotten, not sent again. Only as camel-builder has it, naming the bot: the
   // same words about another bot, or without the name, aren't it.
   const sentAs = `@${bot.name} ${ask}`;
-  if (chat.getSnapshot().messages.some((entry) => entry.role === "user" && entry.status !== "failed" && entry.text === sentAs)) {
+  if (chat.getSnapshot().messages.some((entry) => entry.role === "user" && entry.status !== "failed" && splitPreviewNews(entry.text).text === sentAs)) {
     forget(key, sending);
     return "none";
   }

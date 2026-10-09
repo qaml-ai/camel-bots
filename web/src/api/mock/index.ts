@@ -1,9 +1,10 @@
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import type { Api, BuilderChat } from "../contract";
-import { ApiError, type Activity, type Bot, type CheckResult, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
+import { ApiError, type Activity, type Bot, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
+import { mockRuns, snowflake } from "./preview";
 import { CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
@@ -71,12 +72,14 @@ function publish(id: string, message: LiveMessage) {
   for (const listener of subscribers.get(id) ?? []) listener(message);
 }
 
-function runPreview(entry: MockBot, run: (ctx: RunContext) => PreviewAction[]): PreviewResult {
-  const logs: PreviewResult["outcome"]["logs"] = [];
+type Result = { outcome: EventOutcome; actions: PreviewAction[] };
+function runPreview(entry: MockBot, run: (ctx: RunContext) => PreviewAction[]): Result {
+  const logs: EventOutcome["logs"] = [];
   const started = performance.now();
   const ctx: RunContext = { user: { id: ME.id, name: ME.name }, botName: entry.bot.name, options: {}, data: entry.testData, log: (level, message) => logs.push({ level, message, at: Date.now() }) };
   try {
-    const actions = run(ctx);
+    // Messages get ids, as Discord's do: a click names the one its button is on.
+    const actions = run(ctx).map((action) => (action.type === "reply" || action.type === "send" ? { ...action, id: snowflake() } : action));
     save(state);
     return { outcome: { ok: true, wallMs: Math.round(12 + Math.random() * 40 + performance.now() - started), cpuMs: 3, logs }, actions };
   } catch (error) {
@@ -107,6 +110,39 @@ function simulateTraffic(entry: MockBot) {
   const at = Date.now();
   const id = `${entry.bot.id}-ev-${at}`;
   recordActivity(entry, { id, at, version: entry.bot.releasedVersion, kind: "command", name, user, channelName: entry.bot.bindings[0]?.channelName ?? "general", ok: true, wallMs: 15 + Math.round(Math.random() * 90) }, { id: `${id}-log`, at, level: "info", message: `/${name} by ${user.name}`, eventId: id });
+}
+
+/**
+ * A run in a bot's test channel, by the person (its saved code) or the pretend camel-builder (its draft, `commands`):
+ * shown as running, then as what came of it. A message gets the bot's attention as on Discord: its name first
+ * ("mochi, hi"), or @camel (@ its app's name under its own app); the welcome bot reads every message.
+ */
+async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRun["actor"], commands?: readonly string[]): Promise<PreviewRun> {
+  const entry = find(id);
+  const { clientId, ...asked } = request;
+  const mention = entry.bot.app ? `@${entry.bot.app.name}` : "@camel";
+  const mentionsBot = asked.kind === "message" && (asked.content.toLowerCase().startsWith(mention.toLowerCase()) || new RegExp(`^${entry.bot.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s,:]|$)`, "i").test(asked.content));
+  const started = mockRuns.start(id, {
+    actor, code: actor === "builder" ? "draft" : "saved", clientId: clientId ?? null,
+    request: asked.kind === "message" ? { ...asked, messageId: snowflake(), mentionsBot } : asked,
+  });
+  await latency();
+  const finish = (result: Result) => mockRuns.finish(id, started, result.outcome, result.actions);
+  const has = commands ?? entry.commands;
+  if (!has.length && asked.kind !== "message") return finish({ outcome: { ok: false, error: "The saved code does not build yet: the builder is still writing it.", reason: "build", wallMs: 0, logs: [] }, actions: [] });
+  if (asked.kind === "command") {
+    const command = has.includes(asked.command) ? COMMANDS[asked.command] : undefined;
+    if (!command) return finish({ outcome: { ok: false, error: `${entry.bot.name} doesn't have /${asked.command} yet.`, reason: "code", wallMs: 4, logs: [] }, actions: [] });
+    return finish(runPreview(entry, (ctx) => command.run({ ...ctx, options: asked.options })));
+  }
+  if (asked.kind === "interaction") return finish(runPreview(entry, (ctx) => runInteraction(asked.customId, ctx)));
+  const greeting = entry.kind === "welcome" && /\b(hi|hello|hey)\b/i.test(asked.content);
+  const messageId = started.request?.messageId;
+  return finish(runPreview(entry, (ctx) => {
+    if (greeting) return [{ type: "react", emoji: "👋", messageId }, { type: "reply", message: { content: `Welcome aboard, **${ctx.user.name}**! 🎉` } }];
+    if (!mentionsBot) return [];
+    return [{ type: "reply", message: { content: `Hi ${ctx.user.name}! Type **/** to see what I can do.` } }];
+  }));
 }
 
 const apps = mockApps(state, latency, find);
@@ -224,27 +260,16 @@ export const mockApi: Api = {
     return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)) }, handlers };
   },
 
-  async preview(id, request) {
-    await latency();
-    const entry = find(id);
-    if (!entry.commands.length && request.kind !== "message") throw new ApiError(422, "draft_invalid", "The draft does not build yet: the builder is still writing it.");
-    if (request.kind === "command") {
-      const command = entry.commands.includes(request.command) ? COMMANDS[request.command] : undefined;
-      if (!command) return { outcome: { ok: false, error: `${entry.bot.name} doesn't have /${request.command} yet.`, reason: "code", wallMs: 4, logs: [] }, actions: [] };
-      return runPreview(entry, (ctx) => command.run({ ...ctx, options: request.options }));
-    }
-    if (request.kind === "interaction") return runPreview(entry, (ctx) => runInteraction(request.customId, ctx));
-    // In the preview every message reaches the bot, as if it mentioned it.
-    const greeting = entry.kind === "welcome" && /\b(hi|hello|hey)\b/i.test(request.content);
-    return runPreview(entry, (ctx) => {
-      if (greeting) return [{ type: "react", emoji: "👋" }, { type: "reply", message: { content: `Welcome aboard, **${ctx.user.name}**! 🎉` } }];
-      return [{ type: "reply", message: { content: `Hi ${ctx.user.name}! Type **/** to see what I can do.` } }];
-    });
+  preview: (id, request) => mockPreview(id, request, "person"),
+  previewRuns: (id, after, options) => {
+    find(id);
+    return mockRuns.since(id, after, options);
   },
   async resetPreview(id) {
     await latency();
     find(id).testData = {};
     save(state);
+    mockRuns.reset(id, "person");
   },
 
   async versions(id) {
@@ -389,7 +414,11 @@ export const mockApi: Api = {
     await latency();
     // The person's one chat, about all their bots: the same one each time the page opens it (until a reload), as the
     // real one lives on the server, with what it's waiting on.
-    const chat = (userChat ??= mockUserBuilder(state, { release: (bot, version) => mockApi.release(bot, version), rollback: (bot, version) => mockApi.rollback(bot, version), remove: (bot) => mockApi.deleteBot(bot) }));
+    const chat = (userChat ??= mockUserBuilder(state, {
+      release: (bot, version) => mockApi.release(bot, version), rollback: (bot, version) => mockApi.rollback(bot, version), remove: (bot) => mockApi.deleteBot(bot),
+      preview: (bot, request, commands) => mockPreview(bot, request, "builder", commands),
+      news: () => mockRuns.news((bot) => state.bots.find((entry) => entry.bot.id === bot)?.bot.name),
+    }));
     // Each page that opens it lets go of its own listeners only, not another's.
     const mine = new Set<() => void>();
     return {

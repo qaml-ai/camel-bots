@@ -1,0 +1,254 @@
+import type { Db } from "../db.ts";
+import type { EventOutcome, Snowflake } from "../types.ts";
+import type { PreviewAction, PreviewMessage } from "../app/preview.ts";
+
+/**
+ * A bot's test channel, as the web app's panel and camel-builder share it (docs/discord-ui.md, "Test channel"): every
+ * event run in its preview, by its owner or their camel-builder, and every reset of its test data, in `preview_runs`.
+ * The panel reads what changed after the last it saw (`since`, which waits for news); the builder reads the transcript
+ * as text (`transcript`), and is told what the person tried on their next message (`news`), never woken for it.
+ */
+
+/** Rows kept per bot: the newest. */
+export const PREVIEW_KEEP = 300;
+/** How long `since` waits for news before it answers with none. */
+export const PREVIEW_WAIT_MS = 20_000;
+/** How often a waiting `since` looks again for another node's writes (this node's wake it at once). */
+const POLL_MS = 1_000;
+/** A run still unfinished after this is shown as cut short: its node went away before it ended. */
+const STALE_MS = 5 * 60_000;
+
+export type PreviewActor = "person" | "builder";
+export type PreviewCode = "saved" | "draft";
+
+/** The event as asked, with what the preview gave it: its message's id, and whether it got the bot's attention. */
+export interface PreviewRunRequest {
+  kind: "message" | "command" | "interaction" | "tool";
+  content?: string;
+  command?: string;
+  options?: Record<string, string | number | boolean>;
+  customId?: string;
+  values?: string[];
+  tool?: string;
+  args?: Record<string, unknown>;
+  /** A message's own id, or the id of the message whose component was used. */
+  messageId?: Snowflake;
+  /** A message: whether it addressed the bot, as Discord would tell it (`mentionsBot`). */
+  mentionsBot?: boolean;
+}
+
+export interface PreviewRun {
+  seq: number;
+  rev: number;
+  at: number;
+  actor: PreviewActor;
+  kind: "run" | "reset";
+  code: PreviewCode | null;
+  clientId: string | null;
+  request: PreviewRunRequest | null;
+  /** Null while it runs. */
+  outcome: EventOutcome | null;
+  actions: PreviewAction[] | null;
+}
+
+const COLUMNS = "seq, rev, bot, actor, kind, code, client_id, request, outcome, actions, at";
+
+function runOf(row: Record<string, unknown>): PreviewRun {
+  const at = new Date(row.at as string).getTime();
+  const stale = row.kind === "run" && row.outcome === null && Date.now() - at > STALE_MS;
+  return {
+    seq: Number(row.seq), rev: Number(row.rev), at, actor: row.actor as PreviewActor, kind: row.kind as PreviewRun["kind"],
+    code: (row.code as PreviewCode | null) ?? null, clientId: (row.client_id as string | null) ?? null,
+    request: (row.request as PreviewRunRequest | null) ?? null,
+    outcome: stale ? { ok: false, reason: "interrupted", error: "The preview was cut short before it finished", wallMs: 0, logs: [] } : (row.outcome as EventOutcome | null) ?? null,
+    actions: stale ? [] : (row.actions as PreviewAction[] | null) ?? null,
+  };
+}
+
+export class PreviewRuns {
+  private readonly db: Db;
+  /** Who waits on each bot's runs in this process. */
+  private readonly waiting = new Map<string, Set<() => void>>();
+  constructor(db: Db) { this.db = db; }
+
+  /** A run begun: shown as running until `finish`. Returns its seq. */
+  async start(input: { bot: string; owner: string; actor: PreviewActor; code: PreviewCode; request: PreviewRunRequest; clientId?: string }): Promise<number> {
+    const { rows } = await this.db.query(
+      "insert into preview_runs (bot, owner, actor, kind, code, client_id, request) values ($1, $2, $3, 'run', $4, $5, $6) returning seq",
+      [input.bot, input.owner, input.actor, input.code, input.clientId ?? null, JSON.stringify(input.request)]);
+    this.wake(input.bot);
+    void this.prune(input.bot);
+    return Number(rows[0].seq);
+  }
+
+  /** What came of a run. */
+  async finish(bot: string, seq: number, outcome: EventOutcome, actions: PreviewAction[]): Promise<PreviewRun> {
+    const { rows } = await this.db.query(
+      `update preview_runs set outcome = $3, actions = $4, rev = nextval('preview_runs_rev') where bot = $1 and seq = $2 returning ${COLUMNS}`,
+      [bot, seq, JSON.stringify(outcome), JSON.stringify(actions)]);
+    this.wake(bot);
+    // Pruned meanwhile (hundreds of runs while it ran): it is still the caller's answer.
+    return rows[0] ? runOf(rows[0]) : { seq, rev: 0, at: Date.now(), actor: "person", kind: "run", code: null, clientId: null, request: null, outcome, actions };
+  }
+
+  /** A reset of the bot's test data, in its transcript. */
+  async reset(bot: string, owner: string, actor: PreviewActor): Promise<PreviewRun> {
+    const { rows } = await this.db.query(`insert into preview_runs (bot, owner, actor, kind) values ($1, $2, $3, 'reset') returning ${COLUMNS}`, [bot, owner, actor]);
+    this.wake(bot);
+    void this.prune(bot);
+    return runOf(rows[0]);
+  }
+
+  /**
+   * The bot's runs written after `after` (a rev; 0 for all kept), in the order they were written, and the rev to ask
+   * after next. With `waitMs`, waits that long for one when there are none yet (until `signal` aborts).
+   */
+  async since(bot: string, after: number, options: { waitMs?: number; signal?: AbortSignal } = {}): Promise<{ runs: PreviewRun[]; rev: number }> {
+    const deadline = Date.now() + (options.waitMs ?? 0);
+    for (;;) {
+      const { rows } = await this.db.query(`select ${COLUMNS} from preview_runs where bot = $1 and rev > $2 order by rev limit $3`, [bot, after, PREVIEW_KEEP]);
+      if (rows.length || Date.now() >= deadline || options.signal?.aborted) {
+        const runs = rows.map(runOf);
+        return { runs, rev: runs.length ? Math.max(after, ...runs.map(run => run.rev)) : after };
+      }
+      await this.sleep(bot, Math.min(POLL_MS, deadline - Date.now()), options.signal);
+    }
+  }
+
+  /** The bot's newest runs, oldest first. */
+  async recent(bot: string, limit: number, before?: number): Promise<PreviewRun[]> {
+    const { rows } = await this.db.query(
+      `select ${COLUMNS} from preview_runs where bot = $1 and ($3::bigint is null or seq < $3) order by seq desc limit $2`, [bot, limit, before ?? null]);
+    return rows.map(runOf).reverse();
+  }
+
+  /**
+   * What the person tried in their bots' test channels since camel-builder was last told (within a day), as a block
+   * that leads their next message; null when nothing. Marks it told.
+   */
+  async news(owner: string): Promise<string | null> {
+    const { rows } = await this.db.query(`
+      select ${COLUMNS.split(", ").map(column => `r.${column}`).join(", ")}, d.name as bot_name
+      from preview_runs r join discord_bots d using (bot)
+      where r.owner = $1 and r.actor = 'person' and r.at > now() - interval '1 day'
+        and r.seq > coalesce((select preview_seen from builder_agents where owner = $1), 0)
+        and (r.kind = 'reset' or r.outcome is not null)
+      order by r.seq desc limit $2`, [owner, NEWS_RUNS + 1]);
+    if (!rows.length) return null;
+    await this.db.query("update builder_agents set preview_seen = greatest(preview_seen, $2) where owner = $1", [owner, Number(rows[0].seq)]);
+    const more = rows.length > NEWS_RUNS;
+    const shown = rows.slice(0, NEWS_RUNS).reverse();
+    const byBot = new Map<string, string[]>();
+    for (const row of shown) {
+      const lines = byBot.get(row.bot_name) ?? [];
+      lines.push(`- ${runLine(runOf(row), "person")}`);
+      byBot.set(row.bot_name, lines);
+    }
+    const body = [...byBot].map(([name, lines]) => `@${name}:\n${lines.join("\n")}`).join("\n");
+    return clip([
+      `<preview-news>`,
+      `Since your last message, the person tried ${byBot.size === 1 ? "a bot" : "their bots"} in the test channel (saved code)${more ? "; earlier tries are in preview_transcript" : ""}:`,
+      body,
+      `</preview-news>`,
+    ].join("\n"), NEWS_CHARS, "\n…\n</preview-news>");
+  }
+
+  /** The bot's transcript as text, for camel-builder: its newest runs, oldest first. */
+  async transcript(bot: string, limit: number, before?: number): Promise<{ lines: string[]; more: boolean }> {
+    const runs = await this.recent(bot, limit + 1, before);
+    const more = runs.length > limit;
+    return { lines: (more ? runs.slice(1) : runs).map(run => runLine(run, "builder")), more };
+  }
+
+  private wake(bot: string) {
+    for (const wake of this.waiting.get(bot) ?? []) wake();
+  }
+
+  private sleep(bot: string, ms: number, signal?: AbortSignal) {
+    return new Promise<void>(resolve => {
+      const waiters = this.waiting.get(bot) ?? new Set();
+      this.waiting.set(bot, waiters);
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", done);
+        waiters.delete(done);
+        if (!waiters.size) this.waiting.delete(bot);
+        resolve();
+      };
+      const timer = setTimeout(done, Math.max(0, ms));
+      waiters.add(done);
+      signal?.addEventListener("abort", done, { once: true });
+    });
+  }
+
+  private async prune(bot: string) {
+    try {
+      await this.db.query(`
+        delete from preview_runs where bot = $1
+          and seq <= (select seq from preview_runs where bot = $1 order by seq desc offset $2 limit 1)`, [bot, PREVIEW_KEEP]);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "preview_prune_failed", bot, error: (error as Error).message }));
+    }
+  }
+}
+
+/** Runs a piece of news tells of, at most; and its characters. */
+const NEWS_RUNS = 10;
+const NEWS_CHARS = 2_500;
+
+function clip(text: string, length: number, ending = "…") {
+  return text.length > length ? `${text.slice(0, length - ending.length)}${ending}` : text;
+}
+
+const quote = (text: string, length = 160) => `“${clip(text.replace(/\s+/g, " ").trim(), length)}”`;
+
+/** What the run was asked, in a few words: “hi”, /roll sides=6, clicked roll-again. */
+function triggerText(request: PreviewRunRequest): string {
+  switch (request.kind) {
+    case "message": return `said ${quote(request.content ?? "")}`;
+    case "command": return `used /${request.command}${Object.entries(request.options ?? {}).map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("")}`;
+    case "interaction": return `clicked ${request.customId}${request.values?.length ? ` (picked ${request.values.join(", ")})` : ""}`;
+    case "tool": return `called tool ${request.tool}(${clip(JSON.stringify(request.args ?? {}), 120)})`;
+  }
+}
+
+/** A message as text: its words, and what else it has. */
+function messageText(message: PreviewMessage): string {
+  const parts: string[] = [];
+  if (message.content) parts.push(quote(message.content, 240));
+  if (message.embeds?.length) parts.push(`${message.embeds.length} embed${message.embeds.length === 1 ? "" : "s"}${message.embeds[0].title ? ` (${quote(message.embeds[0].title, 60)})` : ""}`);
+  const components = (message.components ?? []).flatMap(row => row.components);
+  if (components.length) {
+    parts.push(`components: ${components.map(component => component.type === "button"
+      ? `button ${quote(component.label, 40)} ${component.url ? `(link ${component.url})` : `customId ${component.customId}`}${component.disabled ? " (disabled)" : ""}`
+      : `select customId ${component.customId} (${component.options.map(option => option.value).join(", ")})`).join(", ")}`);
+  }
+  if (message.files?.length) parts.push(`files: ${message.files.map(file => file.name).join(", ")}`);
+  if (message.ephemeral) parts.push("only the user sees it");
+  return parts.join("; ") || "an empty message";
+}
+
+/** What came of a run, in a line. */
+function resultText(run: PreviewRun): string {
+  const { outcome, actions, request } = run;
+  if (!outcome) return "still running";
+  if (!outcome.ok) return `error (${outcome.reason ?? "code"}): ${clip(outcome.error ?? "", 300)}`;
+  const done: string[] = [];
+  for (const action of actions ?? []) {
+    if (action.type === "react") done.push(`reacted ${action.emoji}`);
+    else if (action.type === "edit") done.push(`edited message ${action.messageId}: ${messageText(action.message)}`);
+    else done.push(`${action.type === "reply" ? "replied" : `sent to channel ${action.channel}`} (message ${action.id}): ${messageText(action.message)}`);
+  }
+  if (!done.length) done.push(request?.kind === "message" && request.mentionsBot === false ? "no reply (the message didn't address the bot: mentionsBot was false)" : "no reply");
+  if (outcome.result !== undefined) done.push(`result ${clip(JSON.stringify(outcome.result), 200)}`);
+  return done.join("; ");
+}
+
+/** A run as a line of the transcript; the builder's own transcript says which code ran (`reader` "builder"). */
+export function runLine(run: PreviewRun, reader: "person" | "builder"): string {
+  const who = run.actor === "builder" ? "you" : "the person";
+  if (run.kind === "reset") return `#${run.seq} ${who} reset the test data`;
+  const code = reader === "builder" ? ` [${run.code === "draft" ? "draft" : "saved code"}]` : "";
+  const logs = (run.outcome?.logs ?? []).slice(-4).map(log => `[${log.level}] ${clip(log.message.split("\n")[0], 160)}`);
+  return clip(`#${run.seq} ${who} ${run.request ? triggerText(run.request) : "ran an event"}${code} → ${resultText(run)}${logs.length ? ` | logs: ${logs.join(" ")}` : ""}`, 900);
+}

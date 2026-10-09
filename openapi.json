@@ -937,7 +937,7 @@
     },
     "/api/bots/{id}/preview": {
       "post": {
-        "summary": "Run the saved code for one event against the bot's preview database; Discord actions are recorded",
+        "summary": "Run the saved code for one event against the bot's preview database, in its test channel's transcript; Discord actions are recorded, not sent",
         "operationId": "postApiBotsBy_idPreview",
         "parameters": [
           {
@@ -965,7 +965,61 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PreviewResult"
+                  "$ref": "#/components/schemas/PreviewRun"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "The test channel's runs (the owner's and their camel-builder's) written after a rev",
+        "operationId": "getApiBotsBy_idPreview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A rev: runs written after it (0, the default: every run kept)"
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any value: wait up to 20 s for one when there are none yet"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewRuns"
                 }
               }
             }
@@ -2223,6 +2277,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "messageId": {
+            "description": "interaction: the id of the message the component is on",
+            "type": "string",
+            "maxLength": 20
+          },
+          "clientId": {
+            "description": "The page's own id for the run, echoed in it (so the page knows its own runs)",
+            "type": "string",
+            "maxLength": 64
           }
         },
         "required": [
@@ -2294,7 +2358,7 @@
             ]
           },
           "message": {
-            "description": "The message as Discord would get it",
+            "description": "The message as the bot wrote it, once checked as Discord's would be (files by name, type and size)",
             "type": "object",
             "additionalProperties": {}
           },
@@ -2315,13 +2379,128 @@
           "type"
         ]
       },
-      "PreviewResult": {
+      "PreviewRun": {
         "type": "object",
         "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "at": {
+            "type": "number",
+            "description": "ms since the epoch"
+          },
+          "actor": {
+            "type": "string",
+            "enum": [
+              "person",
+              "builder"
+            ],
+            "description": "Who ran it: the bot's owner, or their camel-builder"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "run",
+              "reset"
+            ],
+            "description": "An event run, or a reset of the test data"
+          },
+          "code": {
+            "nullable": true,
+            "description": "What ran: the saved code, or the builder's working draft",
+            "type": "string",
+            "enum": [
+              "saved",
+              "draft"
+            ]
+          },
+          "clientId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "request": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "message",
+                  "command",
+                  "interaction",
+                  "tool"
+                ]
+              },
+              "content": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "options": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                }
+              },
+              "customId": {
+                "type": "string"
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "tool": {
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "additionalProperties": {}
+              },
+              "messageId": {
+                "description": "A message's own id, or the message whose component was used",
+                "type": "string"
+              },
+              "mentionsBot": {
+                "description": "A message: whether it addressed the bot",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
           "outcome": {
-            "$ref": "#/components/schemas/Outcome"
+            "nullable": true,
+            "description": "Null while it runs",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              }
+            ]
           },
           "actions": {
+            "nullable": true,
+            "description": "The Discord actions the bot took (recorded, not sent); null while it runs",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PreviewAction"
@@ -2329,8 +2508,37 @@
           }
         },
         "required": [
+          "seq",
+          "rev",
+          "at",
+          "actor",
+          "kind",
+          "code",
+          "clientId",
+          "request",
           "outcome",
           "actions"
+        ]
+      },
+      "PreviewRuns": {
+        "type": "object",
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreviewRun"
+            }
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Ask for runs after this next"
+          }
+        },
+        "required": [
+          "runs",
+          "rev"
         ]
       },
       "Version": {

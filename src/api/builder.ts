@@ -88,6 +88,8 @@ const MAX_BOTS = 100;
 const MAX_CHANNELS = 10;
 const OPEN_LIMITS = { files: 200, notesBytes: 2_048 };
 const MAX_PROBLEMS = 20;
+/** Runs preview_transcript returns at most. */
+const TRANSCRIPT_LIMIT = 50;
 const MAX_VERSIONS = 20;
 const LOG_LENGTH = 500;
 const KEY = /^[A-Za-z0-9_-]{1,80}$/;
@@ -222,16 +224,32 @@ export class Builder {
   /**
    * Before a message reaches the agent: too long a one is refused (413), and one past the person's limits (admit) is
    * refused with why (429). `data.viewing`, the bot the person has open in the app, goes along as the message's metadata
-   * when it is theirs (the model never sees metadata); the text is the person's own.
+   * when it is theirs (the model never sees metadata). The text is the person's own, led by what they tried in their
+   * bots' test channels since their last message (previewNews).
    */
   private async onSend({ auth, text, data }: SendEvent) {
     const refuse = (status: number, code: string, message: string) => new Response(JSON.stringify({ error: { code, message } }), { status, headers: { "content-type": "application/json" } });
     if (text.length > MAX_MESSAGE) throw refuse(413, "message_too_long", `A message is at most ${MAX_MESSAGE} characters`);
     const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId));
     if (refused) throw refuse(429, "builder_limit", refused);
+    const news = await this.previewNews(auth.userId);
     const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
-    if (typeof viewing === "string" && (await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount) return { metadata: { viewing } };
-    return {};
+    const theirs = typeof viewing === "string" && !!(await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount;
+    return { ...(news ? { text: `${news}\n\n${text}` } : {}), ...(theirs ? { metadata: { viewing: viewing as string } } : {}) };
+  }
+
+  /**
+   * What the person tried in their bots' test channels since their camel-builder was last told, as a block to lead
+   * their next message with (from the web or a DM); null when nothing. Marks it told. Never wakes the builder by itself.
+   * A failure to read it never stops the message: it is null then.
+   */
+  async previewNews(owner: string): Promise<string | null> {
+    try {
+      return await this.config.bots.runs.news(owner);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "preview_news_failed", owner, error: (error as Error).message }));
+      return null;
+    }
   }
 
   /**
@@ -902,7 +920,7 @@ export class Builder {
         published: ({ stored }) => stored,
       }),
       preview: tool({
-        description: "Run one event against the open bot's draft (/bot), with a scratch database that persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent). kind tool calls one of the bot's tools as an agent would; agent turns (agent.send) are not run in a preview.",
+        description: "Run one event against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; agent turns (agent.send) are not run in a preview. A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camel (@ the app's name under its own app).",
         input: schema.Object({
           bot,
           kind: schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool")]),
@@ -911,6 +929,7 @@ export class Builder {
           options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options" })),
           customId: schema.Optional(schema.String({ description: "interaction: the component's customId" })),
           values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values" })),
+          messageId: schema.Optional(schema.String({ description: "interaction: the id of the message the component is on (an action's id)" })),
           tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
           args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),
         }),
@@ -919,7 +938,23 @@ export class Builder {
         execute: async ({ bot: ref, ...event }, context) => {
           const { owner, bot: found } = await this.openBot(context.identity, ref);
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);
-          return { bot: found, ...await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, event, await this.drafts.read(found.id)) };
+          const run = await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, event, { draft: await this.drafts.read(found.id), actor: "builder" });
+          return { bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions };
+        },
+      }),
+      preview_transcript: tool({
+        description: "A bot's test channel, newest last: what the person and you ran there (messages, commands, clicks; [saved code] is the person's, [draft] yours), what the bot did, errors and logs. Pass before (a run's #) for older runs.",
+        input: schema.Object({
+          bot,
+          before: schema.Optional(schema.Number({ description: "Only runs before this one (#)" })),
+          limit: schema.Optional(schema.Number({ description: `How many runs (at most ${TRANSCRIPT_LIMIT}; default 20)` })),
+        }),
+        execute: async (args, context) => {
+          const { owner } = await this.caller(context.identity);
+          const found = await this.botFor(owner, args.bot);
+          const limit = Math.max(1, Math.min(TRANSCRIPT_LIMIT, Math.floor(args.limit ?? 20)));
+          const { lines, more } = await bots.runs.transcript(found.id, limit, args.before);
+          return { bot: found, runs: lines.length ? lines.join("\n") : "(nothing run in its test channel yet)", ...(more ? { more: "older runs: pass before" } : {}) };
         },
       }),
       logs: tool({
@@ -1021,12 +1056,12 @@ export class Builder {
         },
       }),
       reset_test_data: tool({
-        description: "Start a bot's preview database afresh: later previews begin with no data. Its live data is untouched.",
+        description: "Start a bot's preview database afresh: later previews begin with no data, the person's too (their test channel shows the reset). Its live data is untouched.",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
-          await bots.resetPreview(owner, found.id);
+          await bots.resetPreview(owner, found.id, "builder");
           return { bot: found, reset: true };
         },
       }),

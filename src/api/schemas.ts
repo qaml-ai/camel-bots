@@ -81,6 +81,8 @@ export const PreviewRequest = z.object({
   options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe("command: its options"),
   customId: z.string().max(100).optional().describe("interaction: the component's own custom id"),
   values: z.array(z.string()).optional().describe("interaction: a select's values"),
+  messageId: z.string().max(20).optional().describe("interaction: the id of the message the component is on"),
+  clientId: z.string().max(64).optional().describe("The page's own id for the run, echoed in it (so the page knows its own runs)"),
 }).meta({ id: "PreviewRequest" });
 
 export const LogLine = z.object({ level: z.enum(["info", "warn", "error"]), message: z.string(), at: z.number() });
@@ -90,10 +92,28 @@ export const Outcome = z.object({
 }).meta({ id: "Outcome" });
 export const PreviewAction = z.object({
   type: z.enum(["reply", "send", "edit", "react"]),
-  message: z.record(z.string(), z.unknown()).optional().describe("The message as Discord would get it"),
+  message: z.record(z.string(), z.unknown()).optional().describe("The message as the bot wrote it, once checked as Discord's would be (files by name, type and size)"),
   id: z.string().optional(), channel: z.string().optional(), messageId: z.string().optional(), emoji: z.string().optional(),
 }).meta({ id: "PreviewAction" });
-export const PreviewResult = z.object({ outcome: Outcome, actions: z.array(PreviewAction) }).meta({ id: "PreviewResult" });
+export const PreviewRun = z.object({
+  seq: z.number().int(), rev: z.number().int(), at: z.number().describe("ms since the epoch"),
+  actor: z.enum(["person", "builder"]).describe("Who ran it: the bot's owner, or their camel-builder"),
+  kind: z.enum(["run", "reset"]).describe("An event run, or a reset of the test data"),
+  code: z.enum(["saved", "draft"]).nullable().describe("What ran: the saved code, or the builder's working draft"),
+  clientId: z.string().nullable(),
+  request: z.object({
+    kind: z.enum(["message", "command", "interaction", "tool"]),
+    content: z.string().optional(), command: z.string().optional(),
+    options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+    customId: z.string().optional(), values: z.array(z.string()).optional(),
+    tool: z.string().optional(), args: z.record(z.string(), z.unknown()).optional(),
+    messageId: z.string().optional().describe("A message's own id, or the message whose component was used"),
+    mentionsBot: z.boolean().optional().describe("A message: whether it addressed the bot"),
+  }).nullable(),
+  outcome: Outcome.nullable().describe("Null while it runs"),
+  actions: z.array(PreviewAction).nullable().describe("The Discord actions the bot took (recorded, not sent); null while it runs"),
+}).meta({ id: "PreviewRun" });
+export const PreviewRuns = z.object({ runs: z.array(PreviewRun), rev: z.number().int().describe("Ask for runs after this next") }).meta({ id: "PreviewRuns" });
 
 export const ManifestSummary = z.object({ commands: z.array(z.string()), schedules: z.array(z.string()) });
 export const Version = z.object({

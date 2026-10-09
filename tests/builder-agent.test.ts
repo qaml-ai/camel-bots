@@ -147,6 +147,25 @@ test("messages: the person's own words, with the bot they view as metadata; at m
   await send(ana, CHAT_PATH, "hello again");
   assert.equal(prompts.at(-1)!.metadata, undefined);
 
+  // What the person tried in a test channel since leads their next message, once; the builder's own previews don't.
+  const ran = (actor: string, content: string) => db.query(`
+    insert into preview_runs (bot, owner, actor, kind, code, request, outcome, actions)
+    values ($1, $2, $3, 'run', 'saved', $4, '{"ok":true,"wallMs":1,"logs":[]}', '[]') returning seq`, [counter.id, USERS.ana.id, actor, JSON.stringify({ kind: "message", content, mentionsBot: true })]);
+  const { rows: [{ seq }] } = await ran("person", "counter-bot, count");
+  await ran("builder", "counter-bot, count again");
+  await send(ana, CHAT_PATH, "it didn't answer");
+  assert.equal(prompts.at(-1)!.text, [
+    "<preview-news>",
+    "Since your last message, the person tried a bot in the test channel (saved code):",
+    "@counter-bot:",
+    `- #${seq} the person said “counter-bot, count” → no reply`,
+    "</preview-news>",
+    "",
+    "it didn't answer",
+  ].join("\n"));
+  await send(ana, CHAT_PATH, "still there?");
+  assert.equal(prompts.at(-1)!.text, "still there?");
+
   const sent = prompts.length;
   const long = await send(ana, CHAT_PATH, "x".repeat(MAX_MESSAGE + 1));
   assert.deepEqual([long.status, long.body.error.code], [413, "message_too_long"]);
@@ -199,6 +218,8 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
   assert.deepEqual((await tool("versions", { bot: "counter-bot" })).value, { bot: { id: counter.id, name: "counter-bot" }, versions: [] });
   assert.deepEqual((await tool("logs", { bot: "@dice-bot" })).value, { bot: { id: dice.id, name: "dice-bot" }, events: [], logs: [] });
   assert.match((await tool("read_version_file", { bot: counter.id, version: 1, path: "bot.ts" })).value, /No version 1/);
+  assert.deepEqual((await tool("preview_transcript", { bot: "dice-bot" })).value, { bot: { id: dice.id, name: "dice-bot" }, runs: "(nothing run in its test channel yet)" });
+  assert.match((await tool("preview_transcript", { bot: "counter-bot", limit: 1 })).value.runs, /^#\d+ you said “counter-bot, count again” \[saved code\] → no reply$/);
 
   // Two bots by one name (made here by hand: the API keeps names unique per owner): the id decides.
   await db.query("update discord_bots set name = 'counter-bot' where bot = $1", [dice.id]);

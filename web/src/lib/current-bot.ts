@@ -1,5 +1,6 @@
 import type { ChatMessage, ToolPart } from "@camelai/run/chat";
 import { findMentions } from "./mentions";
+import { splitPreviewNews } from "./preview-news";
 
 /** A bot as the chat knows it: its id, and its name (its @handle). */
 export interface BotRef {
@@ -34,7 +35,8 @@ export function chatBot(messages: readonly ChatMessage[], bots: readonly BotRef[
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
     if (message.role === "user") {
-      const mention = findMentions(message.text, names).at(-1);
+      // The person's own words: not the test channel's news before them, which names bots too.
+      const mention = findMentions(splitPreviewNews(message.text).text, names).at(-1);
       if (mention) return byRef(bots, mention.name);
       continue;
     }

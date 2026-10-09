@@ -1,119 +1,121 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { api, ApiError, type EventOutcome, type OutgoingMessage, type PreviewRequest } from "@/api";
+import { api, type PreviewRequest, type PreviewRun } from "@/api";
 import { errorText } from "@/api/queries";
+import { previewEntries, type EntryWords, type LocalRun, type PreviewEntry } from "./preview-entries";
 
-/** The preview channel's messages, kept per bot while the page is open (switching tabs keeps them). */
+export type { PreviewEntry } from "./preview-entries";
 
-export interface PreviewEntry {
-  id: string;
-  at: number;
-  author: "me" | "bot" | "system";
-  message: OutgoingMessage;
-  /** For a bot reply: what it answered ("used /roll", "clicked Roll again"). */
-  trigger?: string;
-  reactions?: string[];
-  pending?: boolean;
-  outcome?: EventOutcome;
-  /** For a failed event: what it was, in words ("/roll"). */
-  failedOn?: string;
+/**
+ * A bot's test channel: its runs as the server keeps them (the person's and camel-builder's), read once and then
+ * followed (each read waits for news), while any page shows the channel. Kept per bot while the page is open.
+ */
+
+interface Store {
+  runs: Map<number, PreviewRun>;
+  rev: number;
+  locals: LocalRun[];
+  entries: PreviewEntry[];
+  words: EntryWords;
+  listeners: Set<() => void>;
+  /** Stops following, when the last page lets go. */
+  stop?: () => void;
 }
 
-const stores = new Map<string, { entries: PreviewEntry[]; listeners: Set<() => void> }>();
-function store(botId: string) {
+const stores = new Map<string, Store>();
+function store(botId: string, words: EntryWords) {
   let found = stores.get(botId);
-  if (!found) stores.set(botId, (found = { entries: [], listeners: new Set() }));
+  if (!found) stores.set(botId, (found = { runs: new Map(), rev: 0, locals: [], entries: [], words, listeners: new Set() }));
   return found;
 }
-function update(botId: string, change: (entries: PreviewEntry[]) => PreviewEntry[]) {
-  const target = store(botId);
-  target.entries = change(target.entries);
+
+function changed(target: Store) {
+  target.entries = previewEntries([...target.runs.values()], target.locals, target.words);
   for (const listener of target.listeners) listener();
 }
 
-let counter = 0;
-const nextId = () => `p${Date.now()}-${counter++}`;
-
-function describe(request: PreviewRequest, label?: string): string {
-  if (request.kind === "command") return `/${request.command}`;
-  if (request.kind === "interaction") return label ? `“${label}”` : "a button";
-  return "your message";
+function take(target: Store, runs: readonly PreviewRun[]) {
+  for (const run of runs) {
+    const kept = target.runs.get(run.seq);
+    if (!kept || kept.rev <= run.rev) target.runs.set(run.seq, run);
+  }
+  changed(target);
 }
 
-export function usePreview(botId: string, botName: string) {
-  const target = store(botId);
-  const entries = useSyncExternalStore(
-    (listener) => {
+/** Read what changed, then wait for more, until stopped; a failed read is tried again a little later. */
+function follow(botId: string, target: Store) {
+  const stopped = new AbortController();
+  void (async () => {
+    let waited = false;
+    while (!stopped.signal.aborted) {
+      try {
+        const { runs, rev } = await api.previewRuns(botId, target.rev, { wait: waited, signal: stopped.signal });
+        target.rev = Math.max(target.rev, rev);
+        if (runs.length) take(target, runs);
+        waited = true;
+      } catch {
+        if (stopped.signal.aborted) return;
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+      }
+    }
+  })();
+  return () => stopped.abort();
+}
+
+let counter = 0;
+const nextClientId = () => `c${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+export function usePreview(botId: string, words: EntryWords) {
+  const target = store(botId, words);
+  if (target.words.address !== words.address) {
+    target.words = words;
+    target.entries = previewEntries([...target.runs.values()], target.locals, words);
+  }
+  const subscribe = useCallback(
+    (listener: () => void) => {
       target.listeners.add(listener);
-      return () => target.listeners.delete(listener);
+      target.stop ??= follow(botId, target);
+      return () => {
+        target.listeners.delete(listener);
+        if (!target.listeners.size) {
+          target.stop?.();
+          target.stop = undefined;
+        }
+      };
     },
-    () => target.entries,
+    [botId, target],
   );
+  const entries = useSyncExternalStore(subscribe, () => target.entries);
 
   const run = useCallback(
-    async (request: PreviewRequest, mine: OutgoingMessage | null, trigger: string | undefined, label?: string) => {
-      const ownId = nextId();
-      const waiting = nextId();
-      update(botId, (list) => [
-        ...list,
-        ...(mine ? [{ id: ownId, at: Date.now(), author: "me" as const, message: mine }] : []),
-        { id: waiting, at: Date.now(), author: "bot" as const, message: {}, pending: true, trigger },
-      ]);
+    async (request: PreviewRequest, label?: string) => {
+      const clientId = nextClientId();
+      target.locals = [...target.locals, { clientId, at: Date.now(), request, label }];
+      changed(target);
       try {
-        const result = await api.preview(botId, request);
-        update(botId, (list) => {
-          const out = list.filter((entry) => entry.id !== waiting);
-          if (!result.outcome.ok) {
-            out.push({ id: waiting, at: Date.now(), author: "bot", message: {}, trigger, outcome: result.outcome, failedOn: describe(request, label) });
-            return out;
-          }
-          let first = true;
-          for (const action of result.actions) {
-            if (action.type === "react" && action.emoji) {
-              const own = out.find((entry) => entry.id === ownId);
-              if (own) own.reactions = [...(own.reactions ?? []), action.emoji];
-            } else if (action.type === "edit" && action.message) {
-              const last = [...out].reverse().find((entry) => entry.author === "bot" && !entry.pending);
-              if (last) Object.assign(last, { message: action.message });
-            } else if (action.message) {
-              out.push({ id: nextId(), at: Date.now(), author: "bot", message: action.message, trigger: first ? trigger : undefined, outcome: first ? result.outcome : undefined });
-              first = false;
-            }
-          }
-          if (first) {
-            const content = request.kind === "message" ? "No reply. Mention the bot or use a command to get its attention." : "The bot finished without replying.";
-            out.push({ id: waiting, at: Date.now(), author: "system", message: { content }, outcome: result.outcome });
-          }
-          return [...out];
-        });
+        take(target, [await api.preview(botId, { ...request, clientId })]);
       } catch (error) {
-        // The draft doesn't build: that's the bot's problem to show here, not a toast.
-        if (error instanceof ApiError && error.status === 422) {
-          const outcome: EventOutcome = { ok: false, error: error.message.replace(/^The draft does not build:\s*/, ""), reason: "build", wallMs: 0, logs: [] };
-          update(botId, (list) => list.map((entry) => (entry.id === waiting ? { ...entry, pending: false, outcome, failedOn: describe(request, label) } : entry)));
-          return;
-        }
-        update(botId, (list) => list.filter((entry) => entry.id !== waiting));
         toast.error(errorText(error));
+      } finally {
+        target.locals = target.locals.filter((local) => local.clientId !== clientId);
+        changed(target);
       }
     },
-    [botId],
+    [botId, target],
   );
 
   return {
     entries,
-    sendText: (content: string) => run({ kind: "message", content }, { content }, undefined),
-    sendCommand: (command: string, options: Record<string, string | number | boolean>) =>
-      run({ kind: "command", command, options }, null, `used /${botName} ${command}`),
-    click: (customId: string, label: string, values?: string[]) => run({ kind: "interaction", customId, values }, null, `clicked ${label}`, label),
+    sendText: (content: string) => run({ kind: "message", content }),
+    sendCommand: (command: string, options: Record<string, string | number | boolean>) => run({ kind: "command", command, options }),
+    click: (customId: string, label: string, values?: string[], messageId?: string) => run({ kind: "interaction", customId, values, ...(messageId ? { messageId } : {}) }, label),
     async reset() {
       try {
         await api.resetPreview(botId);
-        update(botId, (list) => [...list, { id: nextId(), at: Date.now(), author: "system", message: { content: "Test data reset. The bot starts fresh." } }]);
+        take(target, (await api.previewRuns(botId, target.rev)).runs);
       } catch (error) {
         toast.error(errorText(error));
       }
     },
-    clear: () => update(botId, () => []),
   };
 }

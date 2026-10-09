@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activitySchema, botSchema, checkSchema, logSchema, previewResultSchema, versionSchema } from "./types";
+import { activitySchema, botSchema, checkSchema, logSchema, previewRunSchema, versionSchema } from "./types";
 
 // Payloads shaped as the server's openapi.json describes them.
 
@@ -20,13 +20,16 @@ it("keeps the manifest's commands it can read and skips the rest", () => {
 });
 
 it("shows preview messages it can't draw as a note instead of failing", () => {
-  const result = previewResultSchema.parse({
+  const result = previewRunSchema.parse({
+    seq: 1, rev: 2, at: 0, actor: "person", kind: "run", code: "saved", clientId: null, request: { kind: "message", content: "hi", messageId: "1", mentionsBot: true },
     outcome: { ok: true, wallMs: 12, logs: [] },
     actions: [{ type: "reply", message: { content: "hi", embeds: [{ title: "t" }] } }, { type: "send", message: { poll: { question: "?" }, components: "weird" } }, { type: "react", emoji: "👋" }],
   });
-  expect(result.actions[0].message).toEqual({ content: "hi", embeds: [{ title: "t" }] });
-  expect(result.actions[1].message?.content).toMatch(/can't show/);
-  expect(result.actions[2].message).toBeUndefined();
+  expect(result.actions?.[0].message).toEqual({ content: "hi", embeds: [{ title: "t" }] });
+  expect(result.actions?.[1].message?.content).toMatch(/can't show/);
+  expect(result.actions?.[2].message).toBeUndefined();
+  // Still running: no outcome or actions yet.
+  expect(previewRunSchema.parse({ seq: 2, rev: 3, at: 0, actor: "builder", kind: "run", code: "draft", clientId: null, request: { kind: "command", command: "roll" }, outcome: null, actions: null }).outcome).toBeNull();
 });
 
 it("reads versions, events and logs", () => {

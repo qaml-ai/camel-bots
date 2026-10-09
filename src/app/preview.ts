@@ -1,9 +1,12 @@
 import { randomInt } from "node:crypto";
 import type { BotEvent, BotHost, OutgoingMessage, Snowflake } from "../types.ts";
-import { HostError, ValidationError, isSnowflake, parseEmoji, toDiscordMessage } from "../discord/index.ts";
+import {
+  ButtonStyle, ComponentType, HostError, MessageFlags, ValidationError, addresses, addressesOwnBot, isSnowflake, parseCustomId, parseEmoji, toDiscordMessage,
+  type BotProfile, type DiscordMessagePayload,
+} from "../discord/index.ts";
 
-/** A previewed message: the payload Discord would get, its files by name, type and size (not their bytes). */
-export type PreviewMessage = Omit<ReturnType<typeof toDiscordMessage>, "files"> & { files?: Array<{ name: string; contentType: string; size: number }> };
+/** A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not their bytes). */
+export type PreviewMessage = Omit<OutgoingMessage, "files"> & { files?: Array<{ name: string; contentType: string; size: number }> };
 
 /** What a previewed handler did on Discord, instead of doing it. */
 export type PreviewAction =
@@ -29,8 +32,7 @@ export class RecordingDiscordHost implements Pick<BotHost["discord"], "reply" | 
     let payload;
     try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
-    const { files, ...rest } = payload;
-    return files ? { ...rest, files: files.map(file => ({ name: file.name, contentType: file.contentType, size: file.data.byteLength })) } : rest;
+    return asWritten(payload);
   }
 
   private channel(channel: unknown): Snowflake {
@@ -61,4 +63,47 @@ export class RecordingDiscordHost implements Pick<BotHost["discord"], "reply" | 
     try { parseEmoji(emoji); } catch (error) { throw new HostError((error as Error).message); }
     this.actions.push({ type: "react", channel: this.channel(channel), messageId, emoji });
   }
+}
+
+const STYLE_NAMES = Object.fromEntries(Object.entries(ButtonStyle).map(([name, style]) => [style, name])) as Record<number, NonNullable<PreviewButton["style"]>>;
+type PreviewButton = Extract<NonNullable<OutgoingMessage["components"]>[number]["components"][number], { type: "button" }>;
+
+const emojiText = (emoji: { name: string; id?: string; animated?: boolean }) => emoji.id ? `<${emoji.animated ? "a" : ""}:${emoji.name}:${emoji.id}>` : emoji.name;
+const ownId = (customId: string) => parseCustomId(customId)?.id ?? customId;
+
+/** A checked payload as the bot's message again (the shape the panel draws, with the bot's own custom ids). */
+function asWritten(payload: DiscordMessagePayload): PreviewMessage {
+  const message: PreviewMessage = {};
+  if (payload.content !== undefined) message.content = payload.content;
+  if (payload.embeds?.length) message.embeds = payload.embeds as PreviewMessage["embeds"];
+  if (payload.components?.length) {
+    message.components = (payload.components as Array<{ components: Array<Record<string, any>> }>).map(row => ({
+      type: "row" as const,
+      components: row.components.map(item => item.type === ComponentType.BUTTON
+        ? {
+          type: "button" as const, label: item.label, style: STYLE_NAMES[item.style],
+          ...(item.custom_id ? { customId: ownId(item.custom_id) } : {}), ...(item.url ? { url: item.url } : {}),
+          ...(item.emoji ? { emoji: emojiText(item.emoji) } : {}), ...(item.disabled ? { disabled: true } : {}),
+        }
+        : {
+          type: "select" as const, customId: ownId(item.custom_id), options: item.options, min: item.min_values, max: item.max_values,
+          ...(item.placeholder ? { placeholder: item.placeholder } : {}),
+        }),
+    }));
+  }
+  if ((payload.flags ?? 0) & MessageFlags.EPHEMERAL) message.ephemeral = true;
+  if (payload.files?.length) message.files = payload.files.map(file => ({ name: file.name, contentType: file.contentType, size: file.data.byteLength }));
+  return message;
+}
+
+/**
+ * Whether a message in the bot's test channel gets its attention (`mentionsBot`), as in a channel it is added to on
+ * Discord: it @mentions the bot (`@camel` on Camel's app, else the app's name), or addresses it by prefix or name
+ * (src/discord/messages.ts).
+ */
+export function previewMentionsBot(profile: BotProfile, content: string, appName?: string): boolean {
+  const mention = (profile.app ? appName : "camel")?.normalize("NFC").trim();
+  const text = content.normalize("NFC").trimStart();
+  if (mention && new RegExp(`^@${mention.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}\\p{M}_-])`, "iu").test(text)) return true;
+  return profile.app ? addressesOwnBot(profile, content, appName) : addresses(profile, content);
 }

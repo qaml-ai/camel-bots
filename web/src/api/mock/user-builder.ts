@@ -3,7 +3,7 @@ import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs"
 import { MAX_MESSAGE } from "@/lib/kickoff";
 import { findMentions } from "@/lib/mentions";
 import type { BuilderChat, BuilderSnapshot } from "../contract";
-import type { BuilderState } from "../types";
+import type { BuilderState, PreviewRequest, PreviewRun } from "../types";
 import { COMMANDS } from "./commands";
 import { fast, KIND_FEATURES, ME, type MockBot, type MockState, type MockTurn, save, sourceFor } from "./db";
 
@@ -29,6 +29,10 @@ export interface MockActions {
   release: (id: string, version?: number) => Promise<{ version: number }>;
   rollback: (id: string, version: number) => Promise<{ version: number }>;
   remove: (id: string) => Promise<void>;
+  /** A preview of the builder's, in the bot's test channel: its draft's `commands`. */
+  preview: (id: string, request: PreviewRequest, commands: readonly string[]) => Promise<PreviewRun>;
+  /** What the person tried in test channels since the builder was last told: the block that leads their message. */
+  news: () => string | null;
 }
 
 /** Answers that fail before reaching the agent, to try a card's error (`?mockAnswer=fail`, or tests). */
@@ -165,10 +169,13 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
 
   async function turn(id: string, text: string, viewing: string | undefined, at: number) {
     stopped = false;
-    set({ status: "submitted", messages: snapshot.messages.map((message) => (message.id === id ? userMessage(id, text, at, viewing) : message)) });
+    // As the server sends it: led by what the person tried in test channels since.
+    const news = actions.news();
+    const sent = news ? `${news}\n\n${text}` : text;
+    set({ status: "submitted", messages: snapshot.messages.map((message) => (message.id === id ? userMessage(id, sent, at, viewing) : message)) });
     await wait(400 * speed());
 
-    const record: MockTurn = { id, user: text, at, viewing, parts: [], reply: "" };
+    const record: MockTurn = { id, user: sent, at, viewing, parts: [], reply: "" };
     const live: AssistantChatMessage = { id: `${id}-a`, role: "assistant", parts: [], createdAt: Date.now(), streaming: true };
     const show = (extra: ToolPart[] = []) => {
       const done = record.parts.map((part, index) => tool(`${id}-p${index}`, part, part.error ? "error" : "done"));
@@ -262,7 +269,13 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       await step({ name: first ? "write" : "edit", args: { path: "/bot/bot.ts" }, result: "ok" }, 900);
       if (stopped) return null;
       await step({ name: "bot__check", args: { bot: name }, result: about(target, { ok: true, checks: 3, problems: [] }) }, 700);
-      await step({ name: "bot__preview", args: { bot: name, kind: "command", command: tryCommand }, result: about(target, { outcome: { ok: true }, actions: [] }) }, 600);
+      // Tried in the bot's test channel, where the person sees it, marked as the builder's.
+      const previewed = { name: "bot__preview", args: { bot: name, kind: "command", command: tryCommand } };
+      show([tool(`${id}-p${record.parts.length}`, previewed, "running")]);
+      const tried = await actions.preview(target.bot.id, { kind: "command", command: tryCommand, options: {} }, commands);
+      await wait(300 * speed());
+      record.parts.push({ ...previewed, result: about(target, { run: tried.seq, outcome: tried.outcome, actions: tried.actions }) });
+      show();
       // The code changes when the save lands, as the real builder's would.
       target.commands = commands;
       target.files = sourceFor(name, commands);

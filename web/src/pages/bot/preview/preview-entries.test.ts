@@ -1,0 +1,60 @@
+import { expect, it } from "vitest";
+import type { PreviewRun } from "@/api";
+import { previewEntries } from "./preview-entries";
+
+const words = { command: (name: string) => `/mochi ${name}`, address: "mochi, hi" };
+const ok = { ok: true, wallMs: 3, logs: [] };
+let seq = 0;
+const run = (patch: Partial<PreviewRun>): PreviewRun => ({
+  seq: ++seq, rev: seq, at: 1_000 + seq, actor: "person", kind: "run", code: "saved", clientId: null, request: null, outcome: ok, actions: [], ...patch,
+});
+
+it("draws each run: what was asked, what the bot answered, and which code ran", () => {
+  const roll = run({ request: { kind: "command", command: "roll" }, actions: [{ type: "reply", id: "11", message: { content: "🎲 4", components: [{ type: "row", components: [{ type: "button", customId: "again", label: "Roll again" }] }] } }] });
+  const said = run({ request: { kind: "message", content: "mochi, hi", messageId: "20", mentionsBot: true }, actions: [{ type: "react", emoji: "👋", messageId: "20" }, { type: "reply", id: "21", message: { content: "hey" } }] });
+  const entries = previewEntries([said, roll], [], words);
+  expect(entries.map((entry) => [entry.author, entry.message.content, entry.trigger, entry.code, entry.reactions])).toEqual([
+    ["bot", "🎲 4", "used /mochi roll", "saved", undefined],
+    ["me", "mochi, hi", undefined, "saved", ["👋"]],
+    ["bot", "hey", undefined, undefined, undefined],
+  ]);
+  expect(entries[0].messageId).toBe("11");
+});
+
+it("edits and reactions land on the message they name, in any earlier run; a click is labelled from its button", () => {
+  const first = run({ request: { kind: "command", command: "roll" }, actions: [{ type: "reply", id: "11", message: { content: "🎲 4", components: [{ type: "row", components: [{ type: "button", customId: "again", label: "Roll again" }] }] } }] });
+  const second = run({ request: { kind: "command", command: "help" }, actions: [{ type: "reply", id: "12", message: { content: "help" } }] });
+  const clicked = run({
+    actor: "builder", code: "draft", request: { kind: "interaction", customId: "again", messageId: "11" },
+    actions: [{ type: "edit", channel: "1", messageId: "11", message: { content: "🎲 6" } }, { type: "react", channel: "1", messageId: "12", emoji: "✅" }],
+  });
+  const entries = previewEntries([first, second, clicked], [], words);
+  expect(entries.find((entry) => entry.messageId === "11")?.message.content).toBe("🎲 6");
+  expect(entries.find((entry) => entry.messageId === "12")?.message.content).toBe("help");
+  expect(entries.find((entry) => entry.messageId === "12")?.reactions).toEqual(["✅"]);
+  // The click edited without replying: the channel says so, as the builder's, on its draft.
+  expect(entries.at(-1)).toMatchObject({ author: "system", message: { content: "The bot finished without replying." }, byBuilder: true, code: "draft" });
+  const failed = run({ actor: "builder", code: "draft", request: { kind: "interaction", customId: "again", messageId: "11" }, outcome: { ok: false, error: "boom", reason: "code", wallMs: 1, logs: [] }, actions: [] });
+  expect(previewEntries([first, failed], [], words).at(-1)).toMatchObject({ trigger: "clicked “Roll again”", failedOn: "“Roll again”", byBuilder: true });
+});
+
+it("says why a message got no reply, shows runs still going as thinking, and resets", () => {
+  const unaddressed = run({ request: { kind: "message", content: "hi", messageId: "30", mentionsBot: false } });
+  const running = run({ actor: "builder", code: "draft", request: { kind: "command", command: "roll" }, outcome: null, actions: null });
+  const reset = run({ kind: "reset", actor: "builder", code: null, request: null, outcome: null, actions: null });
+  const entries = previewEntries([unaddressed, running, reset], [], words);
+  expect(entries.map((entry) => [entry.author, entry.message.content ?? null, entry.pending ?? false])).toEqual([
+    ["me", "hi", false],
+    ["system", "No reply. On Discord the bot only notices a message that addresses it, like “mochi, hi”.", false],
+    ["bot", null, true],
+    ["system", "camel-builder reset the test data. The bot starts fresh.", false],
+  ]);
+  expect(entries[2]).toMatchObject({ trigger: "used /mochi roll", byBuilder: true });
+});
+
+it("shows the page's own runs at once, until the server has them", () => {
+  const local = { clientId: "c1", at: 5, request: { kind: "message" as const, content: "mochi, hi" } };
+  expect(previewEntries([], [local], words).map((entry) => [entry.author, entry.pending ?? false])).toEqual([["me", false], ["bot", true]]);
+  const arrived = run({ clientId: "c1", request: { kind: "message", content: "mochi, hi", messageId: "40", mentionsBot: true }, outcome: null, actions: null });
+  expect(previewEntries([arrived], [local], words).map((entry) => entry.id)).toEqual([`${arrived.seq}-me`, `${arrived.seq}-wait`]);
+});

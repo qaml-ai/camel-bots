@@ -10,7 +10,7 @@ const EMPTY: BuilderSnapshot = { loaded: false, status: "connecting", messages: 
 const noop = () => () => {};
 
 /** camel-builder's calls that only look: everything else may change a bot (its draft, settings, app, versions). */
-const LOOKS = new Set(["list_bots", "list_apps", "open_bot", "check", "preview", "logs", "versions", "read_version_file", "ask_user"]);
+const LOOKS = new Set(["list_bots", "list_apps", "open_bot", "check", "preview", "preview_transcript", "logs", "versions", "read_version_file", "ask_user"]);
 
 /** The chat's agent and open bot (`GET /api/builder`): where the chat starts when nothing in it names a bot. */
 export const useBuilderState = () => useQuery({ queryKey: ["builder"], queryFn: () => api.builderState() });
