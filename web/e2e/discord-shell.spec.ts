@@ -4,6 +4,8 @@ import { expect, test, type Page } from "@playwright/test";
 
 const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder and your bots" });
 const icon = (page: Page, name: RegExp | string) => rail(page).getByRole("link", { name });
+/** How many times the page asked for the list of bots (the mock counts). */
+const botsCalls = (page: Page) => page.evaluate(() => (window as unknown as { mockCalls?: Record<string, number> }).mockCalls?.bots ?? 0);
 const item = (page: Page, name: RegExp | string) => rail(page).locator("[data-slot=rail-item]").filter({ has: page.getByRole("link", { name }) });
 const pill = (page: Page, name: RegExp | string) => item(page, name).locator("[data-slot=rail-pill]");
 const dot = (page: Page, name: RegExp | string) => item(page, name).locator("[data-slot=status-dot]");
@@ -140,17 +142,41 @@ test("back from adding to a server, the bot's page opens Add to Discord inside t
   await expect(icon(page, /^penny,/)).toHaveAttribute("aria-current", "page");
 });
 
-test("when your bots don't load, the rail says so and tries again", async ({ page }) => {
-  // The mock's bots list fails (after the app's own two retries) until the pretend server is back. (On a bot's page:
-  // the home page asks again for itself.)
-  await page.goto("/bots/bot_penny?ui=discord&mock=seeded&fast&mockBots=fail");
+test("when your bots don't load, home says so once and stays, and Try again, there or on the rail, asks again", async ({ page }) => {
+  await page.clock.install();
+  // The mock's bots list fails (after the app's own two retries) until the pretend server is back.
+  await page.goto("/?ui=discord&mock=seeded&fast&mockBots=fail");
+  await page.clock.fastForward(5_000);
+  const failed = page.getByRole("alert").filter({ hasText: "Your bots didn't load." });
+  await expect(failed).toBeVisible();
   const retry = rail(page).getByRole("button", { name: "Your bots didn't load. Try again" });
-  await expect(retry).toBeVisible({ timeout: 10_000 });
+  await expect(retry).toBeVisible();
   await expect(icon(page, /^mochi,/)).toHaveCount(0);
+  // It stays: nothing asks again by itself (no busy screen and home again, each asking).
+  const asked = await botsCalls(page);
+  await page.clock.fastForward(60_000);
+  await expect(failed).toBeVisible();
+  expect(await botsCalls(page)).toBe(asked);
+
+  // Its Try again asks once more (with the same retries), keeping the focus, and says when that fails too.
+  // (Found by place, not name: its name changes while it tries.)
+  const again = page.getByRole("main").getByRole("button");
+  await expect(again).toHaveText("Try again");
+  await again.click();
+  await expect(again).toHaveText("Trying again…");
+  await expect(again).toBeFocused();
+  await page.clock.fastForward(5_000);
+  await expect(page.getByRole("alert").filter({ hasText: "Your bots still didn't load." })).toBeVisible();
+  await expect(again).toBeFocused();
+  expect(await botsCalls(page)).toBe(asked + 3);
+
+  // The server is back: the rail's Try again loads them, and home shows the chat with camel-builder.
   await page.evaluate(() => window.sessionStorage.setItem("camel-bots:mock:bots-back", "1"));
   await retry.click();
   await expect(icon(page, /^mochi,/)).toBeVisible();
   await expect(retry).toHaveCount(0);
+  await expect(page.getByRole("log", { name: "Messages with camel-builder" })).toBeVisible();
+  await expect(again).toHaveCount(0);
 });
 
 test("an own app's picture that doesn't load shows the bot's emoji instead", async ({ page }) => {
