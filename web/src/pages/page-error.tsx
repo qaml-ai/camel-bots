@@ -1,6 +1,7 @@
 import type { ErrorComponentProps } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { isStaleBuild } from "@/lib/stale-build";
+import { isStaleBuild, loadAfresh, reloadForNewBuild } from "@/lib/stale-build";
 
 /**
  * What a page that couldn't show says, in place of the router's bare "Something went wrong!": what happened, and a
@@ -8,6 +9,20 @@ import { isStaleBuild } from "@/lib/stale-build";
  */
 export function PageError({ error, reset }: ErrorComponentProps) {
   const stale = isStaleBuild(error);
+  // Where Vite's own event didn't fire (Safari's engine reports a failed import here, not as a failed preload): load
+  // the page again once, as it does; a second time within a minute, say so instead.
+  const [reloading, setReloading] = useState(false);
+  useEffect(() => {
+    if (!stale) return;
+    let storage: Storage | null = null;
+    try {
+      storage = window.sessionStorage;
+    } catch {
+      // Storage off.
+    }
+    if (reloadForNewBuild(storage, loadAfresh)) setReloading(true);
+  }, [stale]);
+  if (reloading) return <div aria-busy="true" className="min-h-dvh bg-background" />;
   return (
     <div role="alert" className="grid min-h-dvh place-items-center bg-background p-6 text-center">
       <div className="max-w-sm">
@@ -18,7 +33,7 @@ export function PageError({ error, reset }: ErrorComponentProps) {
             : "Something on this page went wrong. Try again, or go back to camel-builder."}
         </p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
-          <Button variant="blurple" size="sm" className="px-3.5" onClick={() => (stale ? window.location.reload() : reset())}>
+          <Button variant="blurple" size="sm" className="px-3.5" onClick={() => (stale ? loadAfresh() : reset())}>
             {stale ? "Load it again" : "Try again"}
           </Button>
           <Button asChild variant="grey" size="sm" className="px-3.5">

@@ -6,9 +6,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { toast } from "sonner";
 import { ApiError } from "@/api";
-import { reloadOnStaleBuild } from "@/lib/stale-build";
+import { dropFreshMark, reloadOnStaleBuild } from "@/lib/stale-build";
 import { router } from "./router";
 
+dropFreshMark();
 reloadOnStaleBuild();
 
 // A session that ended (401 anywhere): back to the sign-in page, with a word about why.

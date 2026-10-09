@@ -17,6 +17,10 @@ export default defineConfig({
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, testIgnore: /mobile|screenshots/ },
     { name: "mobile", use: { ...devices["Pixel 7"], viewport: { width: 390, height: 844 } }, testMatch: /mobile/ },
     { name: "screenshots", use: { ...devices["Desktop Chrome"] }, testMatch: /screenshots/ },
+    // Safari's engine (and Discord's in-app browser on iOS): what loads a page's code and returns from Discord. Only with
+    // E2E_WEBKIT=1, after npx playwright install webkit: on CI it would need system packages installed each run.
+    ...(process.env.E2E_WEBKIT ? [{ name: "webkit", use: { ...devices["Desktop Safari"], viewport: { width: 1440, height: 900 } }, testMatch: /stale-build|discord-chat-release|discord-bot-page\.spec/,
+      grep: /code file of another build|still missing|Add to Discord, always in the header|client secret makes Add to Discord|save offers Publish|Not now closes|already in Discord/ }] : []),
   ],
   webServer: {
     command: process.env.E2E_DEV

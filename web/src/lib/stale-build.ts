@@ -8,6 +8,26 @@
 const KEY = "camel-bots:stale-build-reload";
 const AGAIN_MS = 60_000;
 
+const FRESH = "_fresh";
+
+/**
+ * Load the page again so its code files are asked for anew. Not location.reload(): Safari's engine then reuses the
+ * import that failed without asking again; another address (the same, with `_fresh`) makes it ask.
+ */
+export function loadAfresh() {
+  const url = new URL(window.location.href);
+  url.searchParams.set(FRESH, String(Date.now()));
+  window.location.replace(url.toString());
+}
+
+/** Take `_fresh` off the address as the page starts (it only made the browser load the page anew). */
+export function dropFreshMark() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has(FRESH)) return;
+  url.searchParams.delete(FRESH);
+  window.history.replaceState(window.history.state, "", url.toString());
+}
+
 /** A code file of the app that didn't load, as browsers say it. */
 export function isStaleBuild(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? "");
@@ -36,6 +56,6 @@ export function reloadOnStaleBuild() {
     } catch {
       // Storage off.
     }
-    if (reloadForNewBuild(storage, () => window.location.reload())) event.preventDefault();
+    if (reloadForNewBuild(storage, loadAfresh)) event.preventDefault();
   });
 }
