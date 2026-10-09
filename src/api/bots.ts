@@ -13,7 +13,7 @@ import { typecheck } from "../runtime/typecheck.ts";
 import type { Dispatcher, PreviewResult } from "../app/dispatcher.ts";
 import type { Versions } from "../app/versions.ts";
 import { avatarUrl } from "./apps.ts";
-import type { Draft } from "./drafts.ts";
+import type { Draft, Drafts } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
@@ -66,10 +66,8 @@ export interface BotsDeps {
   /** Called after a bot is created, and before it is deleted (its draft leaves camel-builder, and its volume goes). */
   onCreate?(bot: string, owner: string): Promise<void>;
   onDelete?(bot: string): Promise<void>;
-  /** After a rollback reset the saved code to `files`: make the builder's draft the same (src/api/drafts.ts). */
-  onRestore?(bot: string, files: Record<string, string>): Promise<void>;
-  /** A rollback to `version` was refused (it no longer runs): bring its `files` into the builder's draft to fix. */
-  onBringBack?(bot: string, version: number, files: Record<string, string>): Promise<void>;
+  /** Bots' source: their camelRun projects (src/api/drafts.ts), which the saved code and each version are snapshots of. */
+  drafts: Drafts;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -87,6 +85,9 @@ export function sourceHash(sources: Record<string, string>): string {
 }
 const DRAFT_HASH = `(select encode(sha256(convert_to(coalesce(string_agg(octet_length(f.path) || ':' || f.path || octet_length(f.content) || ':' || f.content, '' order by f.path collate "C"), ''), 'UTF8')), 'hex')
   from bot_files f where f.bot = b.bot and f.path !~ '\\.md$')`;
+
+/** The template's sources' hash: a bot never saved has the template as its saved code. */
+const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 
 /** A draft's code: its files but its notes. */
 const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
@@ -108,11 +109,11 @@ export class Bots {
       select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.paused, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         (select max(at) from bot_events e where e.bot = b.bot) as last_activity,
-        v.source_hash, ${DRAFT_HASH} as draft_hash,
+        v.source_hash, case when b.saved_snapshot is not null then b.saved_hash when exists (select 1 from bot_files f where f.bot = b.bot) then ${DRAFT_HASH} else $3 end as draft_hash,
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
-      where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null]);
+      where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
       select g.bot, g.guild, gu.name as guild_name, bound.channel, c.name as channel_name
@@ -160,7 +161,6 @@ export class Bots {
     // holds an app without an owner.
     await this.deps.db.query(input.avatarEmoji ? "insert into app_bots (bot, owner, avatar_emoji) values ($1, $2, $3)" : "insert into app_bots (bot, owner) values ($1, $2)",
       [bot, user, ...(input.avatarEmoji ? [input.avatarEmoji] : [])]);
-    await this.deps.db.query("insert into bot_files (bot, path, content) values ($1, $2, $3)", [bot, ENTRY, TEMPLATE]);
     try {
       // A new profile, under its app from the start (no guild or release yet: nothing to check or register).
       await this.deps.admin.directory.createBot({ id: bot, name, description: input.description, ...(input.appId ? { app: input.appId } : {}) });
@@ -331,20 +331,19 @@ export class Bots {
   // The saved code (the builder saves it; the web app reads it).
 
   async files(bot: string) {
-    const { rows } = await this.deps.db.query("select path, octet_length(content) as size from bot_files where bot = $1 order by path", [bot]);
-    return rows.map(row => ({ path: row.path, size: Number(row.size) }));
+    const files = await this.saved(bot);
+    return Object.keys(files).sort().map(path => ({ path, size: Buffer.byteLength(files[path]) }));
   }
 
   async readFile(bot: string, path: string) {
-    const { rows } = await this.deps.db.query("select content from bot_files where bot = $1 and path = $2", [bot, filePath(path)]);
-    if (!rows[0]) throw notFound(`No file ${path}`);
-    return { path, content: rows[0].content as string };
+    const content = (await this.saved(bot))[filePath(path)];
+    if (content === undefined) throw notFound(`No file ${path}`);
+    return { path, content };
   }
 
-  /** The saved code's files, notes included. */
+  /** The saved code's files, notes included: its snapshot's, read from camelRun (the template, never saved). */
   private async saved(bot: string): Promise<Record<string, string>> {
-    const { rows } = await this.deps.db.query("select path, content from bot_files where bot = $1", [bot]);
-    return Object.fromEntries(rows.map(row => [row.path, row.content]));
+    return (await this.deps.drafts.saved(bot)).files;
   }
 
   /** The saved code's sources (its notes left out). */
@@ -352,31 +351,17 @@ export class Bots {
     return codeOf(await this.saved(bot));
   }
 
-  /** Make `files` the bot's saved code, at the draft's change number `seq` when known. */
-  private async replaceSaved(bot: string, files: Record<string, string>, seq: number | null) {
-    await transaction(this.deps.db, sql => this.replaceSavedIn(sql, bot, files, seq));
-  }
-
-  private async replaceSavedIn(sql: Sql, bot: string, files: Record<string, string>, seq: number | null) {
-    await sql.query("delete from bot_files where bot = $1", [bot]);
-    const paths = Object.keys(files);
-    await sql.query("insert into bot_files (bot, path, content) select $1, unnest($2::text[]), unnest($3::text[])", [bot, paths, paths.map(path => files[path])]);
-    await sql.query("update app_bots set saved_seq = coalesce($2, saved_seq), saved_at = now(), updated_at = now() where bot = $1", [bot, seq]);
-  }
-
   /**
-   * Make a draft the builder published (a snapshot of its volume at `seq`, checked clean) the bot's code: what the web
-   * app shows, a preview of the owner's runs and a release bundles. A save of an older snapshot than the saved code's
-   * (two saves crossing) changes nothing: `saved` false.
+   * Make a draft the builder published (`snapshot`, of its volume at `seq`, checked clean) the bot's code: what the web
+   * app shows, a preview of the owner's runs and a release bundles. Only the snapshot's id is recorded (and its
+   * sources' hash): camelRun keeps the files. A save of an older snapshot than the saved code's (two saves crossing)
+   * changes nothing: `saved` false.
    */
-  async saveDraft(bot: string, files: Record<string, string>, seq: number): Promise<{ saved: boolean; files: string[] }> {
-    const saved = await transaction(this.deps.db, async sql => {
-      const { rows } = await sql.query("select saved_seq from app_bots where bot = $1 for update", [bot]);
-      if (!rows[0]) throw notFound("No such bot");
-      if (rows[0].saved_seq !== null && Number(rows[0].saved_seq) > seq) return false;
-      await this.replaceSavedIn(sql, bot, files, seq);
-      return true;
-    });
+  async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq: number }): Promise<{ saved: boolean; files: string[] }> {
+    const { rowCount } = await this.deps.db.query(`
+      update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now()
+      where bot = $1 and (saved_seq is null or saved_seq <= $3)`, [bot, snapshot.id, snapshot.seq, sourceHash(files)]);
+    const saved = !!rowCount;
     return { saved, files: Object.keys(files).sort() };
   }
 
@@ -445,7 +430,7 @@ export class Bots {
   async listVersions(bot: string) {
     const { rows } = await this.deps.db.query(`
       select v.version, v.created_at, v.manifest, r.version is not null as released, v.rolled_back_from, v.released_by, u.name as released_by_name,
-        exists (select 1 from bot_version_files f where f.bot = v.bot and f.version = v.version) as has_sources
+        (v.snapshot is not null or exists (select 1 from bot_version_files f where f.bot = v.bot and f.version = v.version)) as has_sources
       from bot_versions v left join bot_releases r on r.bot = v.bot and r.version = v.version left join users u on u.id = v.released_by
       where v.bot = $1 order by v.version desc`, [bot]);
     return rows.map(row => versionView(row));
@@ -466,7 +451,11 @@ export class Bots {
       if (!bundled.ok || problems.length) {
         throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
       }
-      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), sources: saved, ...(user ? { releasedBy: user } : {}) })).version;
+      // Its sources, exactly as bundled, kept as a pinned snapshot of the bot's project (labelled with the number it is
+      // likely to get: a label only).
+      const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
+      const snapshot = await this.deps.drafts.pinRelease(bot, next, saved);
+      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, ...(user ? { releasedBy: user } : {}) })).version;
     } else if (!(await this.deps.versions.get(bot, number))) throw notFound(`No version ${number}`);
     await this.publish(bot, number);
     return (await this.listVersions(bot)).find(entry => entry.version === number)!;
@@ -484,9 +473,13 @@ export class Bots {
    * builder's draft, so the builder starts from what runs.
    */
   async rollback(bot: string, version: number, user: string) {
-    const [target, sources] = await Promise.all([this.deps.versions.get(bot, version), this.deps.versions.sources(bot, version)]);
+    await this.deps.drafts.migrate(bot);
+    const [target, { rows: [recorded] }] = await Promise.all([
+      this.deps.versions.get(bot, version),
+      this.deps.db.query("select snapshot, source_hash from bot_versions where bot = $1 and version = $2", [bot, version]),
+    ]);
     if (!target) throw notFound(`No version ${version}`);
-    if (!sources) throw new ApiError(409, "source_not_recorded", `Version ${version}'s source was not recorded, so it can't be rolled back to`);
+    if (!recorded.snapshot) throw new ApiError(409, "source_not_recorded", `Version ${version}'s source was not recorded, so it can't be rolled back to`);
     // Its script as built then, on the runtime as it is now (whose host API is meant to stay backward compatible): it
     // must still load, with the manifest it was released with, or nothing is released.
     try {
@@ -495,20 +488,23 @@ export class Bots {
     } catch (error) {
       if (!(error instanceof BundleError)) throw error;
       // Its code goes into the builder's draft instead (the saved code stays), so camel-builder can fix it.
-      const brought = this.deps.onBringBack ? await this.deps.onBringBack(bot, version, sources).then(() => true, failed => {
+      const brought = await this.deps.drafts.bringBack(bot, version, recorded.snapshot).then(() => true, failed => {
         console.error(JSON.stringify({ type: "draft_bring_back_failed", bot, version, error: (failed as Error).message }));
         return false;
-      }) : false;
+      });
       const next = brought
         ? "Its code is now in camel-builder's draft (the draft before it is kept): ask camel-builder to fix it, then save and publish."
         : "Ask the builder to bring its code back instead, then publish.";
       throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). ${next}`, error.problems);
     }
-    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: sourceHash(sources), sources, releasedBy: user, rolledBackFrom: version });
+    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version });
     await this.publish(bot, copy.version);
-    await this.replaceSaved(bot, sources, null);
-    // The draft follows; failing that, the rollback still stands (and the builder's next save would replace it).
-    await this.deps.onRestore?.(bot, sources).catch(error => console.error(JSON.stringify({ type: "draft_restore_failed", bot, version, error: (error as Error).message })));
+    // Its snapshot is the saved code now, and the draft is restored to it; failing that, the rollback still stands (and
+    // the builder's next save would replace it).
+    await this.deps.db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now() where bot = $1", [bot, recorded.snapshot, recorded.source_hash]);
+    await this.deps.drafts.restore(bot, recorded.snapshot)
+      .then(seq => this.deps.db.query("update app_bots set saved_seq = $2 where bot = $1", [bot, seq]))
+      .catch(error => console.error(JSON.stringify({ type: "draft_restore_failed", bot, version, error: (error as Error).message })));
     return (await this.listVersions(bot)).find(entry => entry.version === copy.version)!;
   }
 
@@ -545,7 +541,7 @@ export class Bots {
 
   /** A version's sources: 404 when there is no such version, or when they were not recorded (versions released before they were). */
   private async recorded(bot: string, version: number) {
-    const sources = await this.deps.versions.sources(bot, version);
+    const sources = await this.deps.drafts.version(bot, version);
     if (sources) return sources;
     if (!(await this.deps.versions.get(bot, version))) throw notFound(`No version ${version}`);
     throw new ApiError(404, "source_not_recorded", `Version ${version}'s source was not recorded (it was released before camel-bots kept sources)`);

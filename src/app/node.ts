@@ -21,7 +21,9 @@ import { Versions } from "./versions.ts";
 import { createApi } from "../api/api.ts";
 import { Auth } from "../api/auth.ts";
 import { Bots } from "../api/bots.ts";
-import { Builder } from "../api/builder.ts";
+import { Agents } from "@camelai/run";
+import { Builder, draftKey } from "../api/builder.ts";
+import { Drafts } from "../api/drafts.ts";
 import { serveWeb } from "./static.ts";
 
 export interface NodeConfig {
@@ -214,6 +216,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
     const auth = new Auth({ db, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     let builder: Builder | undefined;
+    // Bots' source, in camelRun (src/api/drafts.ts): the web API's and the builder's.
+    const camelRun = { apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
+    const publicUrl = config.web.publicUrl;
+    const drafts = new Drafts(db, new Agents(camelRun).runtime, bot => draftKey(publicUrl, bot));
     const bots = new Bots({
       db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool,
       // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
@@ -223,14 +229,14 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         const failed = results.find(result => result.status === "rejected");
         if (failed) throw failed.reason;
       },
-      onRestore: async (bot, files) => { await builder?.drafts.restore(bot, files); },
-      onBringBack: async (bot, version, files) => { await builder?.drafts.bringBack(bot, version, files); },
+      drafts,
     });
     builder = new Builder({
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
       ...(apps ? { apps } : {}),
+      drafts,
     });
     // The definition now, not on the first chat opened (when that fails, the first chat opened tries again).
     void builder.definitionId().catch(error => console.error(JSON.stringify({ type: "builder_definition_failed", error: (error as Error).message })));

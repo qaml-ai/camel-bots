@@ -280,7 +280,7 @@ export interface BotVersion {
   version: number;
   /**
    * The bot's ES module bundled and compiled once to a script that sets `__bot` to its exports (`bundleBot`), as each
-   * event loads it. Its sources, when recorded, are stored apart (bot_version_files).
+   * event loads it. Its sources, when recorded, are a pinned snapshot of its camelRun project (bot_versions.snapshot).
    */
   script: string;
   manifest: BotManifest;

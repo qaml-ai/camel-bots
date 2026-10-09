@@ -38,6 +38,8 @@ export interface BuilderConfig {
    */
   publicAliases?: string[];
   model?: string;
+  /** Bots' source (the node's, shared with Bots); made here when not given. */
+  drafts?: Drafts;
   /** Bring-your-own Discord apps, for the tools about them; absent when they are off. */
   apps?: DiscordApps;
 }
@@ -206,7 +208,7 @@ export class Builder {
   constructor(config: BuilderConfig) {
     this.config = config;
     this.agents = new Agents({ apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
-    this.drafts = new Drafts(config.db, this.agents.runtime, bot => draftKey(config.publicUrl, bot));
+    this.drafts = config.drafts ?? new Drafts(config.db, this.agents.runtime, bot => draftKey(config.publicUrl, bot));
     this.chat = createAgentHandler({
       apiKey: config.camelRun.apiKey,
       url: config.camelRun.url,
@@ -862,7 +864,7 @@ export class Builder {
         store: async (_files, version, { project, checked }) => {
           const { bot: found } = project as DraftProject;
           const { draft, handlers } = checked!;
-          return { bot: found, ...await bots.saveDraft(found.id, draft.files, version.seq), handlers, ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
+          return { bot: found, ...await bots.saveDraft(found.id, draft.files, version), handlers, ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
         },
         published: ({ stored }) => stored,
       }),
@@ -901,19 +903,18 @@ export class Builder {
         },
       }),
       versions: tool({
-        description: `A bot's released versions, newest first (the latest ${MAX_VERSIONS}): when, by whom, its commands and schedules, whether it is the one running, and its files (empty when its source was not recorded). Read one with read_version_file.`,
+        description: `A bot's released versions, newest first (the latest ${MAX_VERSIONS}): when, by whom, its commands and schedules, whether it is the one running, and its files (empty when its source was not recorded, null when it couldn't be read just now). Read one with read_version_file.`,
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const found = await this.ownedBot(context.identity, args.bot);
-          const [{ rows }, versions] = await Promise.all([
-            db.query("select version, array_agg(path order by path collate \"C\") as files from bot_version_files where bot = $1 group by version", [found.id]),
-            bots.listVersions(found.id),
-          ]);
-          const files = new Map(rows.map(row => [row.version as number, row.files as string[]]));
+          const all = await bots.listVersions(found.id);
+          const versions = all.slice(0, MAX_VERSIONS);
+          // Each version's files, from its snapshot in camelRun: null for one camelRun didn't list.
+          const files = await this.drafts.versionPaths(found.id, versions.filter(version => version.hasSources).map(version => version.version));
           return {
             bot: found,
-            versions: versions.slice(0, MAX_VERSIONS).map(version => ({ ...version, files: files.get(version.version) ?? [] })),
-            ...(versions.length > MAX_VERSIONS ? { olderVersions: versions.length - MAX_VERSIONS } : {}),
+            versions: versions.map(version => ({ ...version, files: files.get(version.version) ?? (version.hasSources ? null : []) })),
+            ...(all.length > MAX_VERSIONS ? { olderVersions: all.length - MAX_VERSIONS } : {}),
           };
         },
       }),

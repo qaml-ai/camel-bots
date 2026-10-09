@@ -1,5 +1,8 @@
 # Drafts as camelRun projects
 
+Since superseded in part: bot source now lives in camelRun only, as snapshots (docs/source-in-camelrun.md);
+`bot_files` and `bot_version_files` below are the legacy tables it migrates from.
+
 camelRun projects (`@camelai/run`: `runtime.projects`, `publishTool`) are a volume per project, a snapshot-and-check
 publish step, and a tool the model calls to publish. A bot's draft already was a volume of its own; this moves the
 plumbing around it onto the SDK's.

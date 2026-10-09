@@ -17,7 +17,9 @@
 //   the person whose message started the turn; a new message supersedes the pending ones;
 // - an answer must fit its input (a url's or a decline's carries no content), and the same answer again is 200;
 // - a volume made with a key is the same volume every time after (`existing: true`); a write with If-None-Match: * of a
-//   file that exists is a 412; a snapshot keeps the files as they are, without a new change number;
+//   file that exists is a 412; a snapshot keeps the files as they are, without a new change number, or (given `files`)
+//   holds those, leaving the volume as it is; a pinned snapshot can't be deleted (409) but with force=true; a restore makes the volume's
+//   files a snapshot's, each change a new change number, and keeps every snapshot;
 // - creates answer 201; errors are `{ error, code }`.
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
@@ -51,10 +53,11 @@ export interface FakeAgent {
   running?: boolean;
   connected?: boolean;
 }
+export interface FakeSnapshot { name: string; seq: number; createdAt: number; pinned?: boolean; labels?: Record<string, string>; files: Map<string, { content: Buffer; version: number }> }
 export interface FakeVolume {
   seq: number; files: Map<string, { content: Buffer; version: number }>;
   /** Its snapshots: each one's name and seq, and its files as they were. */
-  snapshots: Map<string, { name: string; seq: number; createdAt: number; files: Map<string, { content: Buffer; version: number }> }>;
+  snapshots: Map<string, FakeSnapshot>;
 }
 
 const TENANT = "test";
@@ -289,19 +292,41 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       volumes.set(id, { seq: 0, files: new Map(), snapshots: new Map() });
       return [201, { id, name: body?.name ?? "", createdAt: Date.now(), seq: 0, files: 0, bytes: 0 }];
     }
-    const [, id, rest, file] = /^\/v1\/volumes\/(vol_[0-9a-f]{24})(?:\/(snapshots(?:\/[^/]+)?)|\/files(\/.*)?)?$/.exec(path) ?? [];
+    const [, id, rest, file] = /^\/v1\/volumes\/(vol_[0-9a-f]{24})(?:\/(snapshots(?:\/[^/]+)?|restore)|\/files(\/.*)?)?$/.exec(path) ?? [];
     const volume = id ? volumes.get(id) : undefined;
     if (!volume) return refuse(404, "not_found", `fake camelRun has no ${method} ${path}`);
     const entry = (name: string, value: { content: Buffer; version: number }) => ({ path: name, version: value.version, size: value.content.length, updatedAt: 0, contentType: "text/plain" });
+    const snapshotView = (snapshot: string, value: FakeSnapshot) => ({
+      id: snapshot, volume: id, name: value.name, seq: value.seq, createdAt: value.createdAt, files: value.files.size, bytes: 0,
+      ...(value.pinned ? { pinned: true } : {}), ...(value.labels ? { labels: value.labels } : {}),
+    });
     if (rest === "snapshots" && method === "POST") {
-      const snapshot = { id: `snap_${randomBytes(4).toString("hex")}`, volume: id, name: body?.name ?? `seq ${volume.seq}`, seq: volume.seq, createdAt: Date.now(), files: volume.files.size, bytes: 0 };
-      volume.snapshots.set(snapshot.id, { name: snapshot.name, seq: snapshot.seq, createdAt: snapshot.createdAt, files: new Map(volume.files) });
-      return [201, snapshot];
+      const snapshot = `snap_${randomBytes(4).toString("hex")}`;
+      const files = body?.files && typeof body.files === "object"
+        ? new Map(Object.entries(body.files as Record<string, string>).map(([name, content]) => [name, { content: Buffer.from(content), version: volume.seq }]))
+        : new Map(volume.files);
+      const value: FakeSnapshot = { name: body?.name ?? `seq ${volume.seq}`, seq: volume.seq, createdAt: Date.now(), files, ...(body?.pinned ? { pinned: true } : {}), ...(body?.labels ? { labels: body.labels } : {}) };
+      volume.snapshots.set(snapshot, value);
+      return [201, snapshotView(snapshot, value)];
     }
-    if (rest === "snapshots") return [200, [...volume.snapshots].map(([snapshot, value]) => ({ id: snapshot, volume: id, name: value.name, seq: value.seq, createdAt: value.createdAt, files: value.files.size, bytes: 0 }))];
+    if (rest === "snapshots") return [200, [...volume.snapshots].map(([snapshot, value]) => snapshotView(snapshot, value))];
     if (rest?.startsWith("snapshots/") && method === "DELETE") {
-      if (!volume.snapshots.delete(decodeURIComponent(rest.slice("snapshots/".length)))) refuse(404, "not_found", "No such snapshot");
+      const snapshot = decodeURIComponent(rest.slice("snapshots/".length));
+      if (volume.snapshots.get(snapshot)?.pinned && query.get("force") !== "true") refuse(409, "conflict", "The snapshot is pinned: unpin it, or pass force=true");
+      if (!volume.snapshots.delete(snapshot)) refuse(404, "not_found", "No such snapshot");
       return [200, { deleted: true }];
+    }
+    if (rest === "restore" && method === "POST") {
+      const from = volume.snapshots.get(body?.snapshot);
+      if (!from) return refuse(404, "not_found", "No such snapshot");
+      let written = 0, removed = 0;
+      for (const name of [...volume.files.keys()]) if (!from.files.has(name)) { volume.files.delete(name); volume.seq++; removed++; }
+      for (const [name, value] of from.files) {
+        if (volume.files.get(name)?.content.equals(value.content)) continue;
+        volume.files.set(name, { content: value.content, version: ++volume.seq });
+        written++;
+      }
+      return [200, { snapshot: body.snapshot, seq: volume.seq, written, removed }];
     }
     if (file === undefined && path.endsWith("/files")) {
       const snapshot = query.get("snapshot");
@@ -388,6 +413,17 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime,
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
     fail: (method: string, path: RegExp, status = 500) => { faults.push({ method, path, status }); },
+    /** Refuse every request of `method` to a path matching `path` with `status` until `heal` (camelRun down). */
+    down: (method: string, path: RegExp, status = 503) => { for (let attempt = 0; attempt < 100; attempt++) faults.push({ method, path, status }); },
+    /** Refuse nothing any more. */
+    heal: () => { faults.length = 0; },
+    /** A snapshot of `files` (path in the bot to content) on a volume, as a save of them would make: its id. */
+    snapshot: (volumeId: string, files: Record<string, string>, name = "saved:test") => {
+      const volume = volumes.get(volumeId)!;
+      const snapshot = `snap_${randomBytes(4).toString("hex")}`;
+      volume.snapshots.set(snapshot, { name, seq: volume.seq, createdAt: Date.now(), files: new Map(Object.entries(files).map(([path, content]) => [`/${path}`, { content: Buffer.from(content), version: volume.seq }])) });
+      return snapshot;
+    },
     /** The fetch camel-bots is given: camelRun's API here, its signing keys from `runtime`. */
     fetch: fetchVia,
     /** A tool server's handler, recording what goes through it as `runtime.callTool` does. */

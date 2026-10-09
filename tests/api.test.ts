@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { definitionKey, draftKey, userAgentKey } from "../src/api/builder.ts";
+import { sourceHash, TEMPLATE } from "../src/api/bots.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
@@ -212,10 +213,15 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     assert.equal(answer.status, 404, `${method} ${path}`);
   }
 
-  // Drafts (the builder's to write): a counter, checked.
-  const write = (path: string, content: string) => db.query(
-    "insert into bot_files (bot, path, content) values ($1, $2, $3) on conflict (bot, path) do update set content = excluded.content", [bot.id, path, content]);
-  const remove = (path: string) => db.query("delete from bot_files where bot = $1 and path = $2", [bot.id, path]);
+  // Drafts (the builder's to write): a counter, checked. The saved code is a snapshot of the bot's project in camelRun,
+  // as a save makes it: here, made directly with each change.
+  const savedCode: Record<string, string> = { "bot.ts": TEMPLATE };
+  const saveAs = async () => {
+    const snapshot = camelRun.snapshot(draftVolume, savedCode);
+    await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3 where bot = $1", [bot.id, snapshot, sourceHash(savedCode)]);
+  };
+  const write = async (path: string, content: string) => { savedCode[path] = content; await saveAs(); };
+  const remove = async (path: string) => { delete savedCode[path]; await saveAs(); };
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["bot.ts"]);
   const source = `
     import type { Bot, Manifest } from "camel-bots";
@@ -275,7 +281,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: null,
   });
   await remove("NOTES.md");
-  // Its sources are stored with it (notes included), as they were released.
+  // Its sources are kept in camelRun, as a pinned snapshot of the bot's project (notes included), as they were released.
+  const v1Snapshot = (await db.query("select snapshot from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].snapshot;
+  assert.deepEqual([volume.snapshots.get(v1Snapshot)?.pinned, volume.snapshots.get(v1Snapshot)?.labels], [true, { release: "v1" }]);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions/1/files`)).body, [
     { path: "NOTES.md", size: 8 }, { path: "bot.ts", size: Buffer.byteLength(source) },
   ]);
@@ -306,6 +314,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await db.query("select count(*)::int as n from bot_log where bot = $1", [`${bot.id}--preview-1`])).rows[0].n, 0);
   assert.equal((await preview()).actions[0].message.content, "count 1");
   assert.equal(await live(), "count 3");
+  // camelRun down: the source can't be read (a 503 that says so), and the live bot runs as ever, from its bundle.
+  camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);
+  const unavailable = await call(ana, "GET", `/api/bots/${bot.id}/versions/1/files`);
+  assert.deepEqual([unavailable.status, unavailable.body.error.code], [503, "source_unavailable"]);
+  assert.equal(await live(), "count 4");
+  camelRun.heal();
   const exported = (await call(ana, "GET", `/api/bots/${bot.id}/export`)).body as Uint8Array;
   assert.equal(Buffer.from(exported.subarray(0, 15)).toString(), "SQLite format 3");
 
@@ -375,14 +389,14 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await db.query("delete from bot_versions where bot = $1 and version = $2", [bot.id, legacy.version]);
   // A version whose script no longer loads on the runtime as it is now: refused, nothing released. Its code goes into
   // the builder's draft instead, for camel-builder to fix (the draft as it was kept as a snapshot); the saved code stays.
-  const stale = await node.versions.create(bot.id, "throw new Error('needs an older host')", { commands: [{ name: "add", description: "Add one" }] }, { sources: v1 });
+  const stale = await node.versions.create(bot.id, "throw new Error('needs an older host')", { commands: [{ name: "add", description: "Add one" }] }, { snapshot: camelRun.snapshot(draftVolume, v1, "release:stale") });
   volume.files.set("/wip.ts", { content: Buffer.from("work in progress"), version: ++volume.seq });
   const savedBefore = await filesOf(`/api/bots/${bot.id}/files`);
   const refusedStale = await call(ana, "POST", `/api/bots/${bot.id}/versions/${stale.version}/rollback`);
   assert.deepEqual([refusedStale.status, refusedStale.body.error.code], [409, "version_incompatible"]);
   assert.match(refusedStale.body.error.message, /needs an older host.*Its code is now in camel-builder's draft .*ask camel-builder to fix it/);
   assert.deepEqual(Object.fromEntries([...volume.files].map(([path, file]) => [path.slice(1), file.content.toString()])), v1);
-  const [kept] = [...volume.snapshots.values()];
+  const [kept] = [...volume.snapshots.values()].filter(snapshot => snapshot.name.startsWith("before-restore:"));
   assert.match(kept.name, new RegExp(`^before-restore:v${stale.version}:`));
   assert.equal(kept.files.get("/wip.ts")?.content.toString(), "work in progress");
   assert.deepEqual(await filesOf(`/api/bots/${bot.id}/files`), savedBefore);
@@ -392,8 +406,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
 
   // Events and logs.
   const events = (await call(ana, "GET", `/api/bots/${bot.id}/events`)).body;
-  assert.equal(events.items.length, 3);
-  assert.deepEqual(events.items.map((event: { kind: string; ok: boolean }) => [event.kind, event.ok]), [["command", true], ["command", true], ["command", true]]);
+  assert.equal(events.items.length, 4);
+  assert.deepEqual(events.items.map((event: { kind: string; ok: boolean }) => [event.kind, event.ok]), [["command", true], ["command", true], ["command", true], ["command", true]]);
   // What each was for, who did it, and where (the channel is not one the bot is in yet, so it has no name here).
   assert.deepEqual([events.items[0].name, events.items[0].user, events.items[0].channelName], ["add", { id: USERS.ana.id, name: "Ana" }, null]);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.lastActivityAt, events.items[0].at);
@@ -515,7 +529,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await tool("versions", { bot: "bnope" })).error, true);
   assert.match((await tool("read_version_file", { bot: bot.id, version: 1, path: "bot.ts" }, { subject: USERS.bo.id, context: { builder: "user" }, agent: agent.id })).value, /not its person's camel-builder/);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`)).body.version, 5);
-  assert.equal((await tool("logs", { bot: "counter-bot" })).value.events.length, 4);
+  assert.equal((await tool("logs", { bot: "counter-bot" })).value.events.length, 5);
   // A draft made before projects (its volume made without a key) is a project all the same: opened and saved in place.
   const oldDraft = `vol_${"ab".repeat(12)}`;
   camelRun.volumes.set(oldDraft, volume);
@@ -798,15 +812,15 @@ test("a bot created under its own app: named after it, there from the start, nev
   const bots = async () => (await call(ana, "GET", "/api/bots")).body.map((bot: { name: string }) => bot.name).sort();
   assert.deepEqual(await bots(), []);
 
-  // When Discord won't take the app's commands for it: 502, and nothing of it is left (no row, no files, no profile),
+  // When Discord won't take the app's commands for it: 502, and nothing of it is left (no row, no profile),
   // with the app free. A move onto the app is refused the same way.
-  const rows = async () => (await db.query("select (select count(*) from app_bots)::int as bots, (select count(*) from bot_files)::int as files, (select count(*) from discord_bots)::int as profiles")).rows[0];
+  const rows = async () => (await db.query("select (select count(*) from app_bots)::int as bots, (select count(*) from discord_bots)::int as profiles")).rows[0];
   const working = discord.handler;
   discord.handler = async req => req.path === `/applications/${pebble.id}/commands` ? { status: 400, body: { message: "Nope", code: 0 } } : working(req);
   const refused = await make(ana, { appId: pebble.id });
   assert.deepEqual(code(refused), [502, "discord"]);
   assert.match(refused.body.error.message, /Nope/);
-  assert.deepEqual(await rows(), { bots: 0, files: 0, profiles: 0 });
+  assert.deepEqual(await rows(), { bots: 0, profiles: 0 });
   assert.equal((await call(ana, "GET", `/api/apps/${pebble.id}`)).body.botId, null);
   const rocky = await create(ana, "rocky");
   await node.directory.setManifest(rocky, { commands: [{ name: "roll", description: "Roll a die" }] });
@@ -858,7 +872,7 @@ test("a bot created under its own app: named after it, there from the start, nev
   // A bot on the camel app can be given its emoji when it is made too.
   assert.equal((await make(ana, { name: "pip", avatarEmoji: "🪨" })).body.avatarEmoji, "🪨");
   assert.deepEqual(await bots(), ["pebble", "pebble-2", "pip", "twin"]);
-  assert.deepEqual(await rows(), { bots: 4, files: 4, profiles: 4 });
+  assert.deepEqual(await rows(), { bots: 4, profiles: 4 });
 
   // Without bring-your-own apps on the server: 503, and bots on the camel app as before.
   const off = await appsNode(t, { apps: false });
