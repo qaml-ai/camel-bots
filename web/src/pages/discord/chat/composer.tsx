@@ -130,9 +130,11 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
             ref={field}
             rows={1}
             value={value}
+            role="combobox"
             aria-label="Message camel-builder"
             placeholder="Message camel-builder"
             aria-autocomplete="list"
+            aria-haspopup="listbox"
             aria-expanded={open && matches.length > 0}
             aria-controls={open && matches.length ? list : undefined}
             aria-activedescendant={open && matches.length ? `${list}-${current}` : undefined}
@@ -183,8 +185,9 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
         </button>
       </div>
       {tooLong ? (
-        <p id={`${list}-long`} role="alert" className="mt-1 text-sm text-dc-red-text">
-          That's too long to send: {value.length.toLocaleString("en-US")} of {MAX_MESSAGE.toLocaleString("en-US")} characters.
+        // Said once as it gets too long, not again with each key: only the count changes.
+        <p id={`${list}-long`} className="mt-1 text-sm text-dc-red-text">
+          <span role="alert">That's too long to send.</span> {value.length.toLocaleString("en-US")} of {MAX_MESSAGE.toLocaleString("en-US")} characters.
         </p>
       ) : null}
     </div>

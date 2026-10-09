@@ -10,8 +10,11 @@ export interface ChatUi {
   draft: ChatDraft;
   /** "Keep testing mochi here": the test panel stays on it. */
   pinned: string | null;
-  /** The bot last opened for building (Build, ✎, a mention clicked): the panel shows it until a newer message names another. `after`: how many messages there were then. */
-  focus: { id: string; after: number } | null;
+  /**
+   * The bot last opened for building (Build, ✎, a mention clicked, the picker): the panel shows it until a newer message
+   * names another. `since`: the newest message then (by id, so older ones loading above don't move it), or null.
+   */
+  focus: { id: string; since: string | null } | null;
   /** The message box takes focus with its caret there (null: the end), and glows when asked: bumped each time. */
   cue: { tick: number; caret: number | null; glow: boolean };
   /** A bot opened for building from another page, for the chat page to take when it shows. */
@@ -38,7 +41,7 @@ export const setDraftText = (text: string) => set({ draft: { ...state.draft, tex
 export const setPinned = (id: string | null) => set({ pinned: id });
 export const setTrying = (trying: boolean) => set({ trying });
 /** The test panel shows this bot (the picker): it moves the pin there when one is pinned. */
-export const showBot = (id: string, messages: number) => set(state.pinned ? { pinned: id } : { focus: { id, after: messages } });
+export const showBot = (id: string, since: string | null) => set(state.pinned ? { pinned: id } : { focus: { id, since } });
 /** The message box takes focus (with the caret at the end) without glowing. */
 export const focusComposer = () => set({ cue: { tick: state.cue.tick + 1, caret: null, glow: false } });
 
@@ -55,7 +58,7 @@ export function buildInChat(bot: BotRef, ask?: string) {
  * The chat page applies an open request: the box gets its words (a draft about another bot is kept for that bot), the
  * panel shows the bot, and the box takes focus and glows. Returns the bot whose draft was put aside, for a toast.
  */
-export function takeRequest(bots: readonly BotRef[], messages: number): string | null {
+export function takeRequest(bots: readonly BotRef[], since: string | null): string | null {
   const request = state.request;
   if (!request) return null;
   const bot = bots.find((candidate) => candidate.id === request.bot.id) ?? request.bot;
@@ -63,7 +66,7 @@ export function takeRequest(bots: readonly BotRef[], messages: number): string |
   set({
     request: null,
     draft: { text: next.text, kept: next.kept },
-    focus: { id: bot.id, after: messages },
+    focus: { id: bot.id, since },
     // The panel follows the bot opened, unless the person pinned this one.
     pinned: state.pinned === bot.id ? state.pinned : null,
     cue: { tick: state.cue.tick + 1, caret: next.caret, glow: true },

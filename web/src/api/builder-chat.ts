@@ -65,6 +65,7 @@ export function builderChat(options: AgentChatOptions): BuilderChat {
     send: (text, options) => chat.send(text, options),
     answer: (input, value) => chat.answer(input, value),
     decline: (input) => chat.decline(input),
+    retry: (messageId) => chat.retry(messageId),
     loadOlder: () => chat.loadOlder(),
     stop: () => chat.stop(),
     destroy() {

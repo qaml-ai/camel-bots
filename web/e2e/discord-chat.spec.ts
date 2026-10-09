@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
  * the bot it's about beside it. Mock mode's camel-builder asks as camelRun does (src/api/mock/user-builder.ts).
  */
 
-const box = (page: Page) => page.getByRole("textbox", { name: "Message camel-builder" });
+const box = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
 const panel = (page: Page, bot: string) => page.getByRole("region", { name: `${bot}'s test channel` });
 const picker = (page: Page) => page.getByRole("button", { name: /Pick a bot to test/ });
 const working = (page: Page) => page.getByText("is working…");
@@ -21,8 +21,22 @@ const ask = async (page: Page, text: string) => {
   await expect.poll(() => replies(page).count()).toBeGreaterThan(before);
   await expect(page.locator("[data-chat-status]")).toHaveAttribute("data-chat-status", /^(ready|input_required)$/);
 };
-const open = (page: Page, query = "", fast = true) => page.goto(`/?ui=discord&mock=seeded${fast ? "&fast" : ""}${query}`);
+/** Seeded mode's chat, once it's read (its newest message, about penny, shows). */
+const open = async (page: Page, query = "", fast = true) => {
+  await page.goto(`/?ui=discord&mock=seeded${fast ? "&fast" : ""}${query}`);
+  await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
+};
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+/** The mock server, reached from inside the page (mock mode, Vite's dev server). */
+const API = "/src/api/index.ts";
+const deleteBots = (page: Page, ids: string[]) =>
+  page.evaluate(
+    async ([path, list]) => {
+      const { api } = await import(/* @vite-ignore */ path as string);
+      for (const id of list as string[]) await api.deleteBot(id);
+    },
+    [API, ids] as const,
+  );
 /** A token the mock "Discord" accepts. */
 const TOKEN = `${Buffer.from("1300000000000000042").toString("base64").replace(/=+$/, "")}.GmOcK1.${"mockSecretPartOfTheTokenDoNotUse".slice(0, 30)}`;
 
@@ -110,7 +124,7 @@ test("asks which bot when a message names none, and goes on with the one picked"
   await picker(page).click();
   await page.getByRole("menuitem", { name: /quizzy/ }).click();
   await ask(page, "make the replies friendlier");
-  await expect(page.getByText("Which bot?")).toBeVisible();
+  await expect(page.getByText("Which bot?", { exact: true })).toBeVisible();
   const choices = page.getByRole("article", { name: "camel-builder" }).last().getByRole("button");
   await expect(choices).toHaveText([/penny$/, /quizzy$/, /mochi$/, "All bots"]);
 
@@ -125,7 +139,10 @@ test("asks which bot when a message names none, and goes on with the one picked"
 
 test("publishing waits for the person's click on a card, in plain words", async ({ page }) => {
   await open(page);
+  await expect(page.getByRole("log", { name: "Messages with camel-builder" })).toBeVisible();
   await ask(page, "@mochi publish the changes");
+  // Said to screen readers as it comes.
+  await expect(page.locator("p[aria-live=polite]").filter({ hasText: "camel-builder is asking:" })).toHaveText("camel-builder is asking: Publish mochi's changes?");
   const card = page.getByRole("article", { name: "camel-builder" }).last();
   await expect(card).toContainText("Publish mochi's changes?");
   await expect(card).toContainText("mochi in #dice-tower switches to the changes you just tried.");
@@ -189,14 +206,19 @@ test("✎ and a mention open a bot for building: its @name in the box, the rest 
   await expect(panel(page, "quizzy")).toBeVisible();
 });
 
-test("a message too long to send says so, and stop ends camel-builder's turn", async ({ page }) => {
-  // At its own pace, to stop it midway.
-  await open(page, "", false);
+test("a message too long to send says so, once, and isn't sent", async ({ page }) => {
+  await open(page);
   await box(page).fill("x".repeat(8001));
-  await expect(page.getByRole("alert")).toHaveText("That's too long to send: 8,001 of 8,000 characters.");
+  await expect(page.getByRole("alert")).toHaveText("That's too long to send.");
+  await expect(page.getByText("8,001 of 8,000 characters.")).toBeVisible();
   await box(page).press("Enter");
   await expect(box(page)).toHaveValue("x".repeat(8001));
+  await expect(page.getByRole("article", { name: "Rowan" }).last()).not.toContainText("xxxx");
+});
 
+test("Stop ends camel-builder's turn", async ({ page }) => {
+  // At its own pace, to stop it midway.
+  await open(page, "", false);
   const updated = page.getByRole("button", { name: /Updated mochi/ });
   const before = await updated.count();
   await box(page).fill("@mochi add stats");
@@ -206,4 +228,78 @@ test("a message too long to send says so, and stop ends camel-builder's turn", a
   await expect(page.locator("[data-chat-status]")).toHaveAttribute("data-chat-status", "ready");
   // It stopped before changing mochi.
   await expect(updated).toHaveCount(before);
+});
+
+test("publishing an earlier version, rolling back and deleting each say what they do", async ({ page }) => {
+  await open(page);
+  await ask(page, "@mochi publish v1 again");
+  let card = page.getByRole("article", { name: "camel-builder" }).last();
+  await expect(card).toContainText("Put v1 of mochi live again?");
+  await expect(card).toContainText("mochi in #dice-tower goes back to v1.");
+  await card.getByRole("button", { name: "Publish v1" }).click();
+  await expect(card).toContainText("You put v1 live again");
+  // Answered: the message box has focus again.
+  await expect(box(page)).toBeFocused();
+
+  await ask(page, "@mochi go back to v1");
+  card = page.getByRole("article", { name: "camel-builder" }).last();
+  await expect(card).toContainText("Go back to v1?");
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(card).toContainText("Kept the current version");
+
+  await ask(page, "@penny delete it");
+  card = page.getByRole("article", { name: "camel-builder" }).last();
+  await expect(card).toContainText("Delete penny?");
+  await card.getByRole("button", { name: "Delete penny" }).click();
+  await expect(card).toContainText("You deleted penny");
+  await expect(page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^penny,/ })).toHaveCount(0);
+});
+
+test("an approval for a bot that's gone offers nothing", async ({ page }) => {
+  await page.clock.install();
+  await page.clock.resume();
+  await open(page);
+  await ask(page, "@penny delete it");
+  await expect(page.getByRole("button", { name: "Delete penny" })).toBeVisible();
+  // Deleted elsewhere meanwhile (another tab). Back in the chat a while later, the page reads its bots again; the card
+  // still waits, but there's nothing to approve.
+  await deleteBots(page, ["bot_penny"]);
+  const rail = page.getByRole("navigation", { name: "camel-builder and your bots" });
+  await rail.getByRole("link", { name: /^mochi,/ }).click();
+  await expect(page).toHaveURL(/\/bots\/bot_mochi/);
+  await page.clock.fastForward("00:30");
+  await rail.getByRole("link", { name: /^camel-builder/ }).click();
+  const card = page.getByRole("article", { name: "camel-builder" }).last();
+  await expect(card).toContainText("This bot is gone.");
+  await expect(card.getByRole("button")).toHaveCount(0);
+  await expect(rail.getByRole("link", { name: /^penny,/ })).toHaveCount(0);
+});
+
+test("deleting your last bot in the chat keeps you in the chat", async ({ page }) => {
+  await open(page);
+  await expect(panel(page, "penny")).toBeVisible();
+  await deleteBots(page, ["bot_mochi", "bot_quizzy"]);
+  await page.goto("/?ui=discord&fast");
+  await ask(page, "@penny delete it");
+  await page.getByRole("button", { name: "Delete penny" }).click();
+  await expect(page.getByText("You deleted penny")).toBeVisible();
+  await expect(page.getByText("Deleted penny.")).toBeVisible();
+  await expect(page).toHaveURL(/\/\?ui=discord&fast$/);
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
+  await expect(panel(page, "penny")).toHaveCount(0);
+});
+
+test("when the page's own answer to a token request fails too, the card says so and can tell camel-builder", async ({ page }) => {
+  await open(page, "&mockAnswer=fail2");
+  await ask(page, "@penny use my own app");
+  const card = page.getByRole("article", { name: "camel-builder" }).last();
+  const field = card.getByLabel("Bot token");
+  await expect(field).toBeFocused();
+  await field.fill(TOKEN);
+  await field.press("Enter");
+  await expect(card).toContainText(/Connected: \S+/);
+  await expect(card.getByRole("alert")).toHaveText("Your answer didn't go through. Try again.");
+  await card.getByRole("button", { name: "Tell camel-builder" }).click();
+  await expect(page.getByText("Say the word and I'll move @penny onto it.")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Tell camel-builder" })).toHaveCount(0);
 });

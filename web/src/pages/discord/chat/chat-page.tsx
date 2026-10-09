@@ -6,8 +6,10 @@ import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
 import { cn } from "@/lib/utils";
+import { cardPrompt } from "./cards";
 import { ChatLog } from "./chat-log";
 import { buildInChat, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
 import { Composer } from "./composer";
@@ -53,7 +55,8 @@ function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
             ))}
           </span>
           <strong className="font-semibold">camel-builder</strong> is working…
-          <button type="button" onClick={onStop} className="ml-2 rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+          {/* A finger-sized target on phones. */}
+          <button type="button" onClick={onStop} className="ml-1 rounded-sm px-1 text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:-my-2.5 max-md:min-h-11 max-md:px-3">
             Stop
           </button>
         </>
@@ -75,16 +78,22 @@ export function ChatPage({ me }: { me: Me }) {
   const ui = useChatUi();
   const messages = snapshot.messages;
 
-  // A bot opened for building (Build, ✎, a mention, another page): its words go in the box once the bots are known.
+  const newest = messages.at(-1)?.id ?? null;
+  // A bot opened for building (Build, ✎, a mention, another page): its words go in the box once the chat is read.
   useEffect(() => {
-    if (!ui.request || !bots.data) return;
-    const kept = takeRequest(bots.data, messages.length);
+    if (!ui.request || !bots.data || !snapshot.loaded) return;
+    const kept = takeRequest(bots.data, newest);
     if (kept) toast(`What you were writing about ${kept} is kept. It comes back when you build ${kept} again.`);
-  }, [ui.request, bots.data, messages.length]);
+  }, [ui.request, bots.data, snapshot.loaded, newest]);
 
   // The bot the panel shows: pinned, else being @mentioned in the box, else the one the chat is about (since the bot
   // last opened for building, if there was one), else the first.
-  const about = ui.focus ? (chatBot(messages.slice(ui.focus.after), list, null) ?? ui.focus.id) : chatBot(messages, list, builder.data?.openBot ?? null);
+  const since = ui.focus?.since ? messages.findIndex((message) => message.id === ui.focus!.since) : -1;
+  const newer = ui.focus ? (ui.focus.since === null ? messages : since >= 0 ? messages.slice(since + 1) : []) : messages;
+  const about = ui.focus ? (chatBot(newer, list, null) ?? ui.focus.id) : chatBot(messages, list, builder.data?.openBot ?? null);
+  // The newest card waiting for an answer, said to screen readers.
+  const waiting = waitingCard(messages);
+  const asking = waiting ? cardPrompt(waiting, list) : null;
   const shown = panelBot({ bots: list, pinned: ui.pinned, typing: ui.draft.text, chat: about });
   const panel = list.find((bot) => bot.id === shown) ?? null;
 
@@ -92,7 +101,8 @@ export function ChatPage({ me }: { me: Me }) {
   const sent = useRef(0);
   const scroll = useStickToBottom(`${sent.current}:${snapshot.loaded}`);
   const send = async (text: string) => {
-    if (!chat) return;
+    // Not connected yet: the message stays in the box.
+    if (!chat) return void toast("camel-builder is still connecting. Send it again in a moment.");
     setDraftText("");
     sent.current++;
     try {
@@ -118,7 +128,10 @@ export function ChatPage({ me }: { me: Me }) {
             </Button>
           ) : null}
         </header>
-        <div ref={scroll.ref} onScroll={scroll.onScroll} className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:thin]">
+        <p aria-live="polite" className="sr-only">
+          {asking ? `camel-builder is asking: ${asking}` : ""}
+        </p>
+        <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" aria-label="Messages with camel-builder" className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:thin]">
           <div className="mt-auto pb-4">
             {snapshot.hasOlder ? (
               <div className="flex justify-center pt-4">
@@ -178,7 +191,7 @@ export function ChatPage({ me }: { me: Me }) {
           bots={list}
           me={me}
           pinned={ui.pinned === panel.id}
-          onShow={(id) => showBot(id, messages.length)}
+          onShow={(id) => showBot(id, newest)}
           onPin={setPinned}
           onBuild={() => buildInChat({ id: panel.id, name: panel.name })}
           onBack={() => setTrying(false)}

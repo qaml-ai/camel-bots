@@ -3,7 +3,7 @@ import { approvalWords, closedWords } from "./approval";
 
 const mochi = { name: "mochi", status: "live" as const, releasedVersion: 2, bindings: [{ guildId: "g", guildName: "Dice Goblins", channelId: "c", channelName: "dice-tower" }] };
 
-it("words an approval from its tool and arguments, never the input's message", () => {
+it("words publishing from the call, never the input's message", () => {
   expect(approvalWords("bot__publish_bot", { bot: "b1" }, mochi)).toMatchObject({
     title: "Publish mochi's changes?",
     detail: "mochi in #dice-tower switches to the changes you just tried.",
@@ -11,14 +11,36 @@ it("words an approval from its tool and arguments, never the input's message", (
     tone: "green",
     declined: "Not published",
   });
-  expect(approvalWords("bot__publish_bot", { bot: "b1" }, mochi, { version: 3 }).done).toBe("You published v3");
+  expect(approvalWords("bot__publish_bot", { bot: "b1" }, mochi, { bot: { id: "b1", name: "mochi" }, version: 3 }).done).toBe("You published v3");
   expect(approvalWords("bot__publish_bot", { bot: "b1" }, { ...mochi, status: "paused" }).detail).toBe("Saves the changes as a new version. mochi stays paused until you resume it.");
   expect(approvalWords("bot__publish_bot", { bot: "b1" }, { ...mochi, status: "draft", releasedVersion: null, bindings: [] }).detail).toBe("Saves the changes as a new version, ready to add to Discord.");
+});
+
+it("words publishing an earlier version as putting it live again", () => {
+  expect(approvalWords("bot__publish_bot", { bot: "b1", version: 2 }, mochi)).toMatchObject({
+    title: "Put v2 of mochi live again?",
+    detail: "mochi in #dice-tower goes back to v2.",
+    confirm: "Publish v2",
+    done: "You put v2 live again",
+  });
+  expect(approvalWords("bot__publish_bot", { bot: "b1", version: 1 }, { ...mochi, status: "paused" }).detail).toBe("v1 becomes its published version again. mochi stays paused until you resume it.");
+});
+
+it("words rolling back and deleting, a deleted bot's name from its result", () => {
   expect(approvalWords("bot__rollback_bot", { bot: "b1", version: 1 }, mochi)).toMatchObject({ title: "Go back to v1?", confirm: "Go back to v1", done: "You went back to v1", tone: "blurple" });
   expect(approvalWords("bot__delete_bot", { bot: "b1" }, mochi)).toMatchObject({ title: "Delete mochi?", confirm: "Delete mochi", tone: "danger", done: "You deleted mochi" });
-  // A bot that's gone (deleted): its name from the result.
-  expect(approvalWords("bot__delete_bot", { bot: "b1" }, null, { bot: { id: "b1", name: "mochi" } }).done).toBe("You deleted mochi");
-  expect(approvalWords("bot__publish_bot", { bot: "b9" }, null).title).toBe("Publish this bot's changes?");
+  // delete_bot answers {deleted: {id, name}}, and the bot is gone from the list.
+  expect(approvalWords("bot__delete_bot", { bot: "b1" }, null, { deleted: { id: "b1", name: "mochi" } }).done).toBe("You deleted mochi");
+});
+
+it("asks plainly for any other tool that waits for an approval", () => {
+  expect(approvalWords("bot__switch_app", { bot: "b1", app: "1300" }, mochi)).toMatchObject({
+    title: "Allow “switch app”?",
+    detail: "camel-builder wants to run this for mochi. It runs only if you allow it.",
+    confirm: "Allow",
+    tone: "blurple",
+  });
+  expect(approvalWords("web_search", { query: "dice" }, null).detail).toBe("camel-builder wants to run this. It runs only if you allow it.");
 });
 
 it("says why a call closed without an answer", () => {

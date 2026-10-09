@@ -24,6 +24,8 @@ export interface BuilderChat {
   /** Answers an input: true/false for an approval or a url, a label (or labels, or own words) for a question. */
   answer(input: ChatInput | string, value: InputValue | InputAnswer): Promise<void>;
   decline(input: ChatInput | string): Promise<void>;
+  /** Sends a message that failed again, as itself (the same id, so it's never sent twice). */
+  retry(messageId: string): Promise<void>;
   /** The page of history before the oldest message shown; false when there is none (`snapshot.hasOlder`). */
   loadOlder(): Promise<boolean>;
   stop(): Promise<void>;

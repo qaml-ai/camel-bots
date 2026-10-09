@@ -1,5 +1,5 @@
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
-import type { Api } from "../contract";
+import type { Api, BuilderChat } from "../contract";
 import { ApiError, type Activity, type Bot, type CheckResult, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
 import { appInServer, mockApps } from "./apps";
 import { mockBuilder } from "./builder";
@@ -23,8 +23,12 @@ const botsBack = () => {
     return false;
   }
 };
-/** `?mockAnswer=fail` (this page load): the next answer to camel-builder doesn't go through, as a dropped one wouldn't. */
-if (new URLSearchParams(window.location.search).get("mockAnswer") === "fail") failNextAnswers(1);
+/**
+ * `?mockAnswer=fail` (this page load): the next answer to camel-builder doesn't go through, as a dropped one wouldn't;
+ * `fail2`, the next two (a token card's: the server's answer, then the page's).
+ */
+const failing = /^fail(\d*)$/.exec(new URLSearchParams(window.location.search).get("mockAnswer") ?? "");
+if (failing) failNextAnswers(Number(failing[1] || 1));
 const latency = () => new Promise((resolve) => setTimeout(resolve, fast() ? 30 : 180 + Math.random() * 220));
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -103,7 +107,7 @@ function simulateTraffic(entry: MockBot) {
 
 const apps = mockApps(state, latency, find);
 const LOG_PAGE = Number(new URLSearchParams(window.location.search).get("mockLogs")) || 100;
-
+let userChat: BuilderChat | null = null;
 
 export const mockApi: Api = {
   ...apps,
@@ -366,8 +370,28 @@ export const mockApi: Api = {
 
   async builder(id) {
     await latency();
-    // The person's one chat, about all their bots.
-    if (!id) return mockUserBuilder(state, (bot) => mockApi.release(bot));
+    // The person's one chat, about all their bots: the same one each time the page opens it (until a reload), as the
+    // real one lives on the server, with what it's waiting on.
+    if (!id) {
+      const chat = (userChat ??= mockUserBuilder(state, { release: (bot, version) => mockApi.release(bot, version), rollback: (bot, version) => mockApi.rollback(bot, version), remove: (bot) => mockApi.deleteBot(bot) }));
+      // Each page that opens it lets go of its own listeners only, not another's.
+      const mine = new Set<() => void>();
+      return {
+        ...chat,
+        subscribe(listener) {
+          const off = chat.subscribe(listener);
+          mine.add(off);
+          return () => {
+            off();
+            mine.delete(off);
+          };
+        },
+        destroy() {
+          for (const off of mine) off();
+          mine.clear();
+        },
+      };
+    }
     // The classic UI's builder for one bot.
     return mockBuilder(() => find(id), ({ commands, turn }) => {
       const entry = find(id);

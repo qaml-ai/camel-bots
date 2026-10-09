@@ -123,6 +123,8 @@ export function mockBuilder(entry: () => MockBot, commit: (change: { commands: s
     // The classic builder never waits on the person.
     answer: async () => {},
     decline: async () => {},
+    // Its messages don't fail.
+    retry: async () => {},
     loadOlder: async () => false,
     async stop() {
       stopped = true;

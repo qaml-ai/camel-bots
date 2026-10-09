@@ -24,7 +24,7 @@ Heuristic: keep Discord's look, plain words, show only what the moment needs, an
 - **Its header is one row**: "[🎲 mochi ▾] ● Live in #dice-tower · Unpublished changes [Dashboard]".
   - **Switching bots: one picker (decided).** With several bots, ▾ lists them. It follows the chat (typing `@mochi` moves it). **Keep testing mochi here** sits in the same menu and pins it; a small pin shows next to the name. The tab strip and the scope chip were tried and dropped. When a change names no bot, camel-builder asks "Which bot?", and that card keeps **All bots** (one change per bot).
   - **Add to Discord** shows only after the bot has answered a test, and only until it's in Discord.
-  - The channel row is `# try-mochi 🔒`; the lock's tooltip says "Only you see this. Nothing goes to Discord." **Reset test data** sits in a **⋯** menu that appears once the test bot has saved something.
+  - The channel row is `# try-mochi 🔒`; the lock's tooltip says "Only you see this. Nothing goes to Discord." **Reset test data** sits in a **⋯** menu. The prototype shows the menu once the test bot has saved something; the app always shows it, since the API can't tell whether it has.
   - The panel is one component (`RightPanel`), so it's easy to rework into per-bot chats.
 - **Test channels run the draft, the way Discord would.**
   - The welcome says "Only you see this. Try `/mochi roll` or just say something." It only mentions that test data is kept apart from the live bot's once there is a live version.
@@ -131,7 +131,7 @@ Heuristic: keep Discord's look, plain words, show only what the moment needs, an
 - App choice: three short sentences per choice and one scene at a time; the full trade-offs are behind **See every difference**.
 - Connect: **How do I find my token?** folded; the result, Code Grant and Message Content notes only after the check and only when they apply; Message Content only for bots that read ordinary messages; "use one you connected before" only with a free app.
 - Name: no throttle note on first create; About me and status moved out of the flow; **Upload a picture** opens the samples.
-- Side panel: one header row; the pin inside the ▾ menu; **Reset test data** in a ⋯ menu once there's test data; the "only you see this" note as a lock tooltip; **Add to Discord** after the first test reply.
+- Side panel: one header row; the pin inside the ▾ menu; **Reset test data** in a ⋯ menu (always there in the app: the API can't tell whether there's test data); the "only you see this" note as a lock tooltip; **Add to Discord** after the first test reply.
 - Chat: build steps folded into one line; bot cards turn into a status line once live.
 - Dashboard: one stat once used; a problems chip only when there are problems; a notice above the tabs only when something stops the bot answering; Versions from v2; pause, download and delete under **Pause, download or delete**.
 - A bot's Settings: rarely used app actions in a **⋯** menu; About me and custom status behind **More profile options**; pause, download and delete behind **Pause, download or delete**; Save buttons only once something changed; Message Content only when it matters.

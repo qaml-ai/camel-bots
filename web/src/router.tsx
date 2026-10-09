@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, Link, Navigate, Outlet } from "@tanstack/react-router";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useRef, type ReactNode } from "react";
 import { z } from "zod";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -69,8 +69,11 @@ const index = createRoute({
  */
 function DiscordHome({ me }: { me: Me }) {
   const bots = useBots();
+  // Once the chat shows, it stays: deleting your last bot there doesn't send you away mid-conversation.
+  const chatting = useRef(false);
   if (bots.isPending) return <div className="min-h-dvh" aria-busy="true" />;
-  if (bots.data?.length === 0) return <Navigate to="/new" replace />;
+  if (bots.data?.length === 0 && !chatting.current) return <Navigate to="/new" replace />;
+  chatting.current = true;
   return (
     <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
       <ChatPage me={me} />

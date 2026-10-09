@@ -23,7 +23,12 @@ const WHICH = "Which bot?";
 const AGENT = "agent_camel_builder";
 
 type Part = MockTurn["parts"][number];
-type Release = (id: string) => Promise<{ version: number }>;
+/** What the approved tools do, through the mock API. */
+export interface MockActions {
+  release: (id: string, version?: number) => Promise<{ version: number }>;
+  rollback: (id: string, version: number) => Promise<{ version: number }>;
+  remove: (id: string) => Promise<void>;
+}
 
 /** Answers that fail before reaching the agent, to try a card's error (`?mockAnswer=fail`, or tests). */
 let failing = 0;
@@ -119,7 +124,7 @@ function history(turns: MockTurn[]): ChatMessage[] {
 /** What a call that waited gets back: the person's answer, or why it closed. */
 type Settled = { answer: InputAnswer; closed?: undefined } | { closed: string; answer?: undefined };
 
-export function mockUserBuilder(state: MockState, release: Release): BuilderChat {
+export function mockUserBuilder(state: MockState, actions: MockActions): BuilderChat {
   state.chat ??= seedChat(state);
   state.openBot ??= lastBot(state.chat);
   state.tokenRequests ??= [];
@@ -224,7 +229,17 @@ export function mockUserBuilder(state: MockState, release: Release): BuilderChat
         state.openBot = target.bot.id;
         save(state);
       }
-      const outcome = /\bpublish\b/i.test(text) ? await publish(target) : /\btoken\b|\bown (discord )?app\b/i.test(text) ? await token(target) : await build(target, text);
+      const version = Number(/\bv(\d+)\b/i.exec(text)?.[1]) || undefined;
+      // "delete it", "delete @mochi": the bot, not something in it ("delete the old command").
+      const outcome = /\bdelete (it|this bot|the bot|@\S+)/i.test(text)
+        ? await remove(target)
+        : /\b(roll ?back|go back)\b/i.test(text) && version
+          ? await rollback(target, version)
+          : /\bpublish\b/i.test(text)
+            ? await publish(target, version)
+            : /\btoken\b|\bown (discord )?app\b/i.test(text)
+              ? await token(target)
+              : await build(target, text);
       // Closed by a new message or stop: nothing more for this turn.
       if (outcome === null) break;
       replies.push(outcome);
@@ -258,14 +273,16 @@ export function mockUserBuilder(state: MockState, release: Release): BuilderChat
       return `Updated @${name} as you asked ("${words.slice(0, 60)}${words.length > 60 ? "…" : ""}"). All checks still pass.`;
     }
 
-    async function publish(target: MockBot) {
-      const args = { bot: target.bot.id };
-      const part = { name: "bot__publish_bot", args };
+    /**
+     * A call that waits for the person's approval, as camelRun asks before one (the call as it is, never the model's
+     * words): it runs once they allow it. Its result, or why it didn't run; null when it was closed.
+     */
+    async function approved(name: string, args: Record<string, unknown>, run: () => Promise<Record<string, unknown>>, words: { done: (result: Record<string, unknown>) => string; declined: string; failed: string }) {
+      const part = { name, args };
       const since = Date.now();
-      // As camelRun asks before a gated call: the call as it is, never the model's words.
       const settled = await ask(part, {
-        kind: "approval", message: "Allow bot__publish_bot to run?",
-        detail: { tool: "bot__publish_bot", source: "bot", arguments: args, argumentsHash: `h${target.bot.id.length}${Date.now().toString(36)}` },
+        kind: "approval", message: `Allow ${name} to run?`,
+        detail: { tool: name, source: "bot", arguments: args, argumentsHash: `h${JSON.stringify(args).length}${Date.now().toString(36)}` },
       });
       if (settled.closed !== undefined) {
         record.parts.push({ ...part, result: settled.closed, error: true });
@@ -273,19 +290,53 @@ export function mockUserBuilder(state: MockState, release: Release): BuilderChat
       }
       if (settled.answer.action !== "accept") {
         record.parts.push({ ...part, result: declinedCall(note(since)), error: true });
-        return `OK, @${target.bot.name} isn't published.`;
+        return words.declined;
       }
       show([tool(`${id}-p${record.parts.length}`, part, "running")]);
       try {
-        const version = await release(target.bot.id);
-        record.parts.push({ ...part, result: about(target, { version: version.version, unsavedDraft: false }) });
+        const result = await run();
+        record.parts.push({ ...part, result: JSON.stringify(result) });
         show();
-        return `Published @${target.bot.name} v${version.version}.`;
+        return words.done(result);
       } catch (error) {
         record.parts.push({ ...part, result: (error as Error).message, error: true });
         show();
-        return `I couldn't publish @${target.bot.name}: ${(error as Error).message}`;
+        return `${words.failed}: ${(error as Error).message}`;
       }
+    }
+
+    // Publish the saved code as a new version, or `version` (an earlier one) again.
+    async function publish(target: MockBot, version?: number) {
+      const name = target.bot.name;
+      return approved(
+        "bot__publish_bot",
+        { bot: target.bot.id, ...(version ? { version } : {}) },
+        async () => JSON.parse(about(target, { version: (await actions.release(target.bot.id, version)).version, unsavedDraft: false })) as Record<string, unknown>,
+        { done: (result) => (version ? `@${name} is on v${version} again.` : `Published @${name} v${result.version}.`), declined: `OK, @${name} isn't published.`, failed: `I couldn't publish @${name}` },
+      );
+    }
+    async function rollback(target: MockBot, version: number) {
+      const name = target.bot.name;
+      return approved(
+        "bot__rollback_bot",
+        { bot: target.bot.id, version },
+        async () => JSON.parse(about(target, { version: (await actions.rollback(target.bot.id, version)).version })) as Record<string, unknown>,
+        { done: (result) => `@${name} is back on v${version}'s code, as v${result.version}.`, declined: `OK, @${name} stays as it is.`, failed: `I couldn't roll @${name} back` },
+      );
+    }
+    // A deleted bot answers {deleted: {id, name}}: it's no one's to name first any more.
+    async function remove(target: MockBot) {
+      const { id: bot, name } = target.bot;
+      return approved(
+        "bot__delete_bot",
+        { bot },
+        async () => {
+          await actions.remove(bot);
+          if (state.openBot === bot) state.openBot = null;
+          return { deleted: { id: bot, name } };
+        },
+        { done: () => `Deleted ${name}.`, declined: `OK, @${name} stays.`, failed: `I couldn't delete @${name}` },
+      );
     }
 
     async function token(target: MockBot) {
@@ -372,7 +423,7 @@ export function mockUserBuilder(state: MockState, release: Release): BuilderChat
       if (!input) throw new Error("No such input is pending");
       const answer = typeof value === "object" && value !== null && "action" in value ? (value as InputAnswer) : answerValue(input, value as InputValue);
       // On its way: it stays in the inputs, marked answering, until it's settled.
-      setInput({ ...input, answering: true, error: undefined }, { status: "submitted", error: null });
+      setInput({ ...input, answering: true, error: undefined }, { status: "ready", error: null });
       await wait(150 * speed());
       if (failing > 0) {
         failing--;
@@ -384,6 +435,13 @@ export function mockUserBuilder(state: MockState, release: Release): BuilderChat
     },
     async decline(target) {
       return this.answer(target, { action: "decline" });
+    },
+    async retry(messageId) {
+      const message = snapshot.messages.find((entry) => entry.id === messageId);
+      if (message?.role !== "user" || message.status !== "failed") return;
+      const viewing = (message.metadata as { viewing?: string } | undefined)?.viewing;
+      set({ messages: snapshot.messages.map((entry) => (entry.id === messageId ? userMessage(messageId, message.text, message.createdAt, viewing, "sending") : entry)) });
+      queue = queue.then(() => turn(messageId, message.text, viewing, message.createdAt));
     },
     loadOlder: async () => false,
     async stop() {

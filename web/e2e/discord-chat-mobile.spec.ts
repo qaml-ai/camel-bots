@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 /** The chat with camel-builder on a phone: the chat fills the page, and Try opens the test channel over it. */
 
-const box = (page: Page) => page.getByRole("textbox", { name: "Message camel-builder" });
+const box = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
 const panel = (page: Page, bot: string) => page.getByRole("region", { name: `${bot}'s test channel` });
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 

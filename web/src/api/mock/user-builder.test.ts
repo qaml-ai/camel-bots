@@ -19,14 +19,18 @@ afterEach(() => {
 /** Seeded mode: mochi (live), quizzy (paused) and penny (a draft), with their builder turns. */
 function setup() {
   const state = seedState("seeded");
-  const release = vi.fn(async () => ({ version: 7 }));
-  const chat = mockUserBuilder(state, release);
+  const release = vi.fn(async (_bot: string, version?: number) => ({ version: version ?? 7 }));
+  const rollback = vi.fn(async () => ({ version: 8 }));
+  const remove = vi.fn(async (bot: string) => {
+    state.bots = state.bots.filter((entry) => entry.bot.id !== bot);
+  });
+  const chat = mockUserBuilder(state, { release, rollback, remove });
   const refs = state.bots.map((entry) => ({ id: entry.bot.id, name: entry.bot.name }));
   const last = () => chat.getSnapshot().messages.at(-1) as AssistantChatMessage;
   const tools = () => last().parts.filter((part): part is ToolPart => part.type === "tool");
   const allTools = () => chat.getSnapshot().messages.flatMap((message) => (message.role === "assistant" ? message.parts : [])).filter((part): part is ToolPart => part.type === "tool");
   const settle = () => vi.runAllTimersAsync();
-  return { state, release, chat, refs, last, tools, allTools, settle };
+  return { state, release, rollback, remove, chat, refs, last, tools, allTools, settle };
 }
 /** An answer waits on its (fake) trip to the server. */
 async function act<T>(promise: Promise<T>) {
@@ -51,7 +55,7 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
   it("says its agent and open bot as GET /api/builder does", () => {
     const state = seedState("seeded");
     expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: null, openBot: null });
-    mockUserBuilder(state, vi.fn());
+    mockUserBuilder(state, { release: vi.fn(), rollback: vi.fn(), remove: vi.fn() });
     expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: "agent_camel_builder", openBot: state.openBot });
     // A bot that's gone isn't open.
     state.openBot = "bot_gone";
@@ -101,7 +105,8 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     // On its way: still pending, marked answering, on the snapshot and on its part.
     const answering = chat.answer(input, "penny");
     await Promise.resolve();
-    expect(chat.getSnapshot()).toMatchObject({ status: "submitted", inputs: [{ id: input.id, answering: true }] });
+    // As the real client says it: nothing streams yet.
+    expect(chat.getSnapshot()).toMatchObject({ status: "ready", inputs: [{ id: input.id, answering: true }] });
     expect(tools().at(-1)).toMatchObject({ state: "input_required", input: { answering: true } });
     await act(answering);
     await settle();
@@ -170,7 +175,7 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     expect(release).not.toHaveBeenCalled();
     await act(chat.answer(input, true));
     await settle();
-    expect(release).toHaveBeenCalledWith("bot_mochi");
+    expect(release).toHaveBeenCalledWith("bot_mochi", undefined);
     expect(tools().at(-1)).toMatchObject({ name: "bot__publish_bot", state: "done", result: { data: { bot: { id: "bot_mochi" }, version: 7 } } });
 
     await chat.send("@mochi publish again");
@@ -234,5 +239,33 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     await settle();
     expect(allTools().filter((part) => part.name === "bot__request_bot_token").at(-1)).toMatchObject({ state: "error", result: { text: declinedCall(note) } });
     expect(chat.getSnapshot().status).toBe("ready");
+  });
+
+  it("asks before putting an earlier version live again, rolling back, or deleting, with the tools' own shapes", async () => {
+    const { chat, release, rollback, remove, tools, settle, state } = setup();
+    await chat.send("@mochi publish v1 again");
+    await settle();
+    expect(chat.getSnapshot().inputs[0]).toMatchObject({ message: "Allow bot__publish_bot to run?", detail: { tool: "bot__publish_bot", arguments: { bot: "bot_mochi", version: 1 } } });
+    await act(chat.answer(chat.getSnapshot().inputs[0], true));
+    await settle();
+    expect(release).toHaveBeenCalledWith("bot_mochi", 1);
+
+    await chat.send("@mochi go back to v1");
+    await settle();
+    expect(chat.getSnapshot().inputs[0]).toMatchObject({ detail: { tool: "bot__rollback_bot", arguments: { bot: "bot_mochi", version: 1 } } });
+    await act(chat.answer(chat.getSnapshot().inputs[0], true));
+    await settle();
+    expect(rollback).toHaveBeenCalledWith("bot_mochi", 1);
+    expect(tools().at(-1)).toMatchObject({ name: "bot__rollback_bot", state: "done", result: { data: { bot: { id: "bot_mochi" }, version: 8 } } });
+
+    // Not something in it: the bot.
+    await chat.send("@penny delete it");
+    await settle();
+    expect(chat.getSnapshot().inputs[0]).toMatchObject({ message: "Allow bot__delete_bot to run?", detail: { tool: "bot__delete_bot", arguments: { bot: "bot_penny" } } });
+    await act(chat.answer(chat.getSnapshot().inputs[0], true));
+    await settle();
+    expect(remove).toHaveBeenCalledWith("bot_penny");
+    expect(tools().at(-1)).toMatchObject({ name: "bot__delete_bot", state: "done", result: { data: { deleted: { id: "bot_penny", name: "penny" } } } });
+    expect(state.bots.map((entry) => entry.bot.name)).toEqual(["mochi", "quizzy"]);
   });
 });

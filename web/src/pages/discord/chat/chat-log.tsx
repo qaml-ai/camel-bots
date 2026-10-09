@@ -86,7 +86,8 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
   const running = [...row.parts].reverse().find((part) => part.state === "running");
   const live = row.live || !!running;
   const failed = !live && row.parts.some((part) => part.state === "error");
-  const summary = live ? `${stepLabel(running ?? row.parts.at(-1)!, words)}…` : workLine(row.parts, words);
+  // Live, it says what it's doing now ("Changing its code…"), even between two steps.
+  const summary = live ? `${stepLabel({ ...(running ?? row.parts.at(-1)!), state: "running" }, words)}…` : workLine(row.parts, words);
   return (
     <div className="mt-2 grid grid-cols-[72px_minmax(0,1fr)] py-[3px] pr-12 text-[15px] text-muted-foreground hover:bg-white/[0.025] max-md:pr-4 [&+&]:mt-0">
       <span aria-hidden className="grid h-[22px] w-6 place-items-center justify-self-center">
@@ -120,11 +121,18 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
   );
 }
 
-function UserText({ message, mentions }: { message: UserChatMessage; mentions: ReturnType<typeof withMentions> }) {
+function UserText({ message, mentions, onRetry }: { message: UserChatMessage; mentions: ReturnType<typeof withMentions>; onRetry: () => void }) {
   return (
     <>
       <div className={cn(prose, "whitespace-pre-wrap", message.status === "sending" && "opacity-60")}>{mentions(message.text, message.id)}</div>
-      {message.status === "failed" ? <p className="text-sm text-dc-red-text">Didn't send. {message.error?.message ?? "Try again."}</p> : null}
+      {message.status === "failed" ? (
+        <p className="flex flex-wrap items-center gap-x-2 text-sm text-dc-red-text">
+          Didn't send.{message.error?.message ? ` ${message.error.message}` : ""}
+          <button type="button" onClick={onRetry} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+            Try again
+          </button>
+        </p>
+      ) : null}
     </>
   );
 }
@@ -157,7 +165,7 @@ export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Par
         if (row.kind === "user")
           return (
             <Message key={row.key} who={me.name} label={me.name} at={row.at} grouped={row.grouped} avatar={<UserAvatar me={me} className="size-10 text-[40px]" initialClassName={initial} />}>
-              <UserText message={row.message} mentions={mentions} />
+              <UserText message={row.message} mentions={mentions} onRetry={() => void chat.retry(row.message.id)} />
             </Message>
           );
         return (
