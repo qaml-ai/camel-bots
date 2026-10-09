@@ -4,18 +4,23 @@ import { AgentRuntime, type Builtin, type DefinitionInput } from "@camelai/run";
 import { transaction } from "../db.ts";
 import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
-import { withTranscripts } from "./ai.ts";
+import { previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
+import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 
 /** Limits on a bot's agents and their turns (docs/agents.md, "Limits and billing"). */
 export const TURN_LIMITS = Object.freeze({
   /** Turns running or queued at once, across a bot's agents. */
   perBot: 4,
+  /** And across its previews' agents (their own, apart from the live bot's). */
+  previewPerBot: 2,
   textCharacters: 16_000,
   keyCharacters: 64,
   /** camelRun agents a bot may have (one per name and key). */
   agentsPerBot: 1_000,
+  /** And its previews (one per generation, name and key). */
+  previewAgentsPerBot: 50,
   defaultMaxSeconds: 600,
   /** A turn's default budget: this share of the bot's daily one. */
   defaultBudgetShare: 0.25,
@@ -54,8 +59,24 @@ export interface AgentsOptions {
   publicUrl?: string;
   /** `send`'s audio, transcribed and billed to the bot's day (ctx.transcribe's). */
   transcribe?: (bot: string, audio: AudioInput) => Promise<Transcript>;
+  /** A preview's: billed to its owner's camel-builder budget. */
+  previewTranscribe?: (owner: string, bot: string, audio: AudioInput) => Promise<Transcript>;
   /** A turn was started here: watch it now (src/app/turns.ts). */
   onStarted?: (turn: string) => void;
+  /** The test channels' runs, which previews' turns stream into (src/app/preview-runs.ts). */
+  runs?: PreviewRuns;
+  /** Each person's camel-builder budget per UTC day, which previews' turns come out of (a turn's default is a share). */
+  previewDailyUsd?: number;
+}
+
+/** A preview's turn (bot_agent_turns.preview): whose budget, which test data and code, who ran it, and its run. */
+export interface PreviewTurn {
+  owner: string;
+  generation: number;
+  code: "saved" | "draft";
+  actor: "person" | "builder";
+  /** The test channel's run its answer streams into. */
+  run: number;
 }
 
 /** Production's public URL: its definitions and agents have the plain keys. */
@@ -93,6 +114,19 @@ function preamble(botName: string, images: boolean) {
 
 /** camelRun's builtins for a bot agent's: `images` is generate_image (the 0.18 SDK's Builtin type predates it). */
 const BUILTINS = { web: ["web_search", "web_fetch"], images: ["generate_image" as Builtin] } as const;
+
+/** The manifest agent `name` names (its only one, when null), and its configuration. */
+function pickAgent(manifest: BotManifest, name: string | null): { name: string; config: BotAgentConfig; manifest: BotManifest } {
+  const agents = manifest.agents ?? {};
+  const names = Object.keys(agents);
+  if (name === null) {
+    if (names.length !== 1) throw new HostError(names.length ? `This bot has several agents (${names.join(", ")}): name one, ctx.agent(key, "${names[0]}")` : "This bot declares no agents: add them to manifest.agents");
+    name = names[0];
+  }
+  const config = agents[name];
+  if (!config) throw new HostError(`This bot has no agent "${name}"${names.length ? ` (it has ${names.join(", ")})` : ""}`);
+  return { name, config, manifest };
+}
 
 /**
  * A bot's camelRun agents (docs/agents.md): its manifest agents' definitions (upserted and applied on release), the
@@ -197,19 +231,98 @@ export class BotAgents {
   /** The manifest agent `name` names (its only one, when null) and its configuration in the released version. */
   private async declared(bot: string, name: string | null): Promise<{ name: string; config: BotAgentConfig; manifest: BotManifest }> {
     const version = await this.options.versions.released(bot);
-    const agents = version?.manifest.agents ?? {};
-    const names = Object.keys(agents);
-    if (name === null) {
-      if (names.length !== 1) throw new HostError(names.length ? `This bot has several agents (${names.join(", ")}): name one, ctx.agent(key, "${names[0]}")` : "This bot declares no agents: add them to manifest.agents");
-      name = names[0];
-    }
-    const config = agents[name];
-    if (!config) throw new HostError(`This bot has no agent "${name}"${names.length ? ` (it has ${names.join(", ")})` : ""}`);
-    return { name, config, manifest: version!.manifest };
+    return pickAgent(version?.manifest ?? {}, name);
   }
 
   private checkKey(key: string) {
     if (!key || key.length > TURN_LIMITS.keyCharacters) throw new HostError(`An agent's key is 1-${TURN_LIMITS.keyCharacters} characters`);
+  }
+
+  /** What every send is checked for: some text or audio, the text's length, the key, and `data`. */
+  private checkSend(request: { text: string; key: string; options: AgentSendOptions }) {
+    const { key, options } = request;
+    if (!request.text.trim() && !options.audio?.length) throw new HostError("send needs some text or audio");
+    if (request.text.length > TURN_LIMITS.textCharacters) throw new HostError(`send takes at most ${TURN_LIMITS.textCharacters} characters`);
+    this.checkKey(key);
+    if (options.data && (Object.keys(options.data).length > 8 || Object.entries(options.data).some(([k, v]) => k.length > 64 || v.length > 512))) {
+      throw new HostError("data has at most 8 keys of 64 characters, with values of at most 512");
+    }
+  }
+
+  /** Where a send's answer streams, and the interaction response it takes over, if any. */
+  private async streamTarget(event: BotEvent, options: AgentSendOptions, stream: StreamHost | undefined) {
+    let target: StreamTarget | undefined;
+    let interaction: { token: string; applicationId: Snowflake } | undefined;
+    if (options.stream) {
+      if (!stream) throw new HostError("This event cannot stream to Discord");
+      if (options.stream !== true) target = { kind: "channel", channel: await stream.checkChannel(options.stream.channel) };
+      else if (event.kind === "message") target = { kind: "reply", channel: event.channel, replyTo: event.message.id };
+      else {
+        const response = stream.takeResponse();
+        if (response) {
+          target = { kind: "interaction", channel: event.channel!, ...(response.ephemeral ? { ephemeral: true } : {}) };
+          interaction = { token: response.token, applicationId: response.applicationId };
+        } else if (event.channel) target = { kind: "channel", channel: event.channel };
+        else throw new HostError("This event has no channel to stream into: send({ stream: { channel } })");
+      }
+    }
+    return { target, interaction };
+  }
+
+  /** The transcripts of a send's audio, ahead of its text (heard before the turn is recorded). */
+  private async heard(bot: string, text: string, audio: AudioInput[], transcribe = this.options.transcribe) {
+    if (!audio.length) return text;
+    if (!transcribe) throw new HostError("Transcription is not set up on this server");
+    const heard = [];
+    for (const entry of audio) heard.push({ audio: entry, transcript: await transcribe(bot, entry) });
+    return withTranscripts(text, heard);
+  }
+
+  /**
+   * Record a turn (leased to this node, so whatever happens next some node finds it and ends it), then start it in
+   * camelRun; undone when camelRun refuses it. At most `limit` of the bot's turns of its kind (live or preview) run.
+   */
+  private async start(turn: {
+    bot: string; name: string; key: string; agentId: string; origin: { guild: Snowflake | null; channel: Snowflake | null; user: { id: string; name: string } | null };
+    data: Record<string, string>; target?: StreamTarget; interaction?: { token: string; applicationId: Snowflake }; budget: number; text: string;
+    preview?: PreviewTurn; onRefused?: (status: number | undefined) => Promise<void>;
+  }): Promise<string> {
+    const { db } = this.options;
+    const { bot, name, key, agentId, origin, target, interaction, preview } = turn;
+    const id = `t${randomBytes(12).toString("hex")}`;
+    const spend = Math.max(0.000001, Math.round(turn.budget * 1e6) / 1e6);
+    const limit = preview ? TURN_LIMITS.previewPerBot : TURN_LIMITS.perBot;
+    const busy = await transaction(db, async sql => {
+      // One send at a time per bot here, so two at once cannot both take the last turn.
+      await sql.query("select pg_advisory_xact_lock(hashtext('camel-bots-turns:' || $1))", [bot]);
+      const { rows } = await sql.query("select count(*)::int as n from bot_agent_turns where bot = $1 and state = 'running' and (preview is null) = $2", [bot, !preview]);
+      if (rows[0].n >= limit) return true;
+      await sql.query(`
+        insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, data, stream, interaction_token, interaction_app, budget_usd, lease_node, lease_until, preview)
+        values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond', $17)`,
+        [id, bot, name, key, agentId, origin.guild, origin.channel, origin.user?.id ?? null, origin.user?.name ?? null, JSON.stringify(turn.data),
+          target ? JSON.stringify({ target, messages: [] }) : null, interaction?.token ?? null, interaction?.applicationId ?? null, spend, this.options.node, TURN_LIMITS.leaseMs,
+          preview ? JSON.stringify(preview) : null]);
+      return false;
+    });
+    if (busy) throw new HostError(`This ${preview ? "preview" : "bot"} has ${limit} agent turns running; try again when one ends`);
+
+    try {
+      await this.camelRun.prompt(agentId, {
+        text: turn.text, requestId: id, spendLimit: { usd: spend }, metadata: { bot, turn: id },
+        ...(origin.user ? { from: { id: origin.user.id, name: origin.user.name } } : {}),
+      });
+    } catch (error) {
+      await db.query("delete from bot_agent_turns where id = $1", [id]);
+      const status = (error as CamelRunError).status;
+      console.error(JSON.stringify({ type: "agent_send_failed", bot, name, preview: !!preview, status, code: (error as CamelRunError).code, error: (error as Error).message }));
+      await turn.onRefused?.(status);
+      if (status === 402) throw new HostError(SERVICE_LIMIT);
+      if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
+      throw new HostError(status === 404 ? "The agent was gone; send again to start it over" : "The agent could not start; try again");
+    }
+    this.options.onStarted?.(id);
+    return id;
   }
 
   /** The bot's agent for (name, key), made in camelRun on first use from the bot's definition. */
@@ -247,81 +360,131 @@ export class BotAgents {
   }): Promise<{ turn: string }> {
     const { db } = this.options;
     const { bot, event, key, options } = request;
-    const audio = options.audio ?? [];
-    if (!request.text.trim() && !audio.length) throw new HostError("send needs some text or audio");
-    let text = request.text;
-    if (text.length > TURN_LIMITS.textCharacters) throw new HostError(`send takes at most ${TURN_LIMITS.textCharacters} characters`);
-    this.checkKey(key);
-    if (options.data && (Object.keys(options.data).length > 8 || Object.entries(options.data).some(([k, v]) => k.length > 64 || v.length > 512))) {
-      throw new HostError("data has at most 8 keys of 64 characters, with values of at most 512");
-    }
+    this.checkSend(request);
     const { name, config, manifest } = await this.declared(bot, request.name);
     const left = await this.budgetLeft(bot);
     if (left <= 0) throw new HostError(dailyLimit(this.options.dailyUsd));
     const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? this.options.dailyUsd * TURN_LIMITS.defaultBudgetShare, config.limits?.maxUsd ?? Infinity, left);
+    const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
+    const { target, interaction } = await this.streamTarget(event, options, request.stream);
+    const agentId = await this.agentFor(bot, name, key, manifest);
+    const text = await this.heard(bot, request.text, options.audio ?? []);
+    const turn = await this.start({
+      bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text,
+      onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
+    });
+    return { turn };
+  }
 
-    const origin = {
-      guild: event.guild ?? null,
-      channel: event.channel ?? null,
-      user: options.user ?? event.user ?? null,
-    };
-    // Where the answer streams, and the interaction response it takes over, if any.
-    let target: StreamTarget | undefined;
-    let interaction: { token: string; applicationId: Snowflake } | undefined;
-    if (options.stream) {
-      if (!request.stream) throw new HostError("This event cannot stream to Discord");
-      if (options.stream !== true) target = { kind: "channel", channel: await request.stream.checkChannel(options.stream.channel) };
-      else if (event.kind === "message") target = { kind: "reply", channel: event.channel, replyTo: event.message.id };
-      else {
-        const response = request.stream.takeResponse();
-        if (response) {
-          target = { kind: "interaction", channel: event.channel!, ...(response.ephemeral ? { ephemeral: true } : {}) };
-          interaction = { token: response.token, applicationId: response.applicationId };
-        } else if (event.channel) target = { kind: "channel", channel: event.channel };
-        else throw new HostError("This event has no channel to stream into: send({ stream: { channel } })");
+  /**
+   * A preview's `agent.send` (docs/agents.md, "In the test channel"): a real turn on the preview's own agent for (name,
+   * key), from the previewed code's `manifest`, never the live bot's. Its answer streams into a new run of the test
+   * channel, which the bot's `agent` handler (on the same code and test data) finishes; it costs the owner's
+   * camel-builder budget (`budget`: what is left of it), not the bot's.
+   */
+  async sendPreview(request: {
+    bot: string; manifest: BotManifest; preview: Omit<PreviewTurn, "run">; budget: () => Promise<number>;
+    event: BotEvent; name: string | null; key: string; text: string; options: AgentSendOptions; stream?: StreamHost;
+  }): Promise<{ turn: string; agent: string }> {
+    const { runs } = this.options;
+    if (!runs) throw new HostError("Agents in previews are not set up on this server");
+    const { bot, event, key, options, preview } = request;
+    this.checkSend(request);
+    const { name, config, manifest } = pickAgent(request.manifest, request.name);
+    const left = await request.budget();
+    if (left <= 0) throw new HostError(previewBudgetUsed(this.options.previewDailyUsd ?? this.options.dailyUsd));
+    const share = (this.options.previewDailyUsd ?? this.options.dailyUsd) * TURN_LIMITS.defaultBudgetShare;
+    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? share, config.limits?.maxUsd ?? Infinity, left);
+    const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
+    const { target, interaction } = await this.streamTarget(event, options, request.stream);
+    const botName = (await this.options.db.query("select name from discord_bots where bot = $1", [bot])).rows[0]?.name ?? bot;
+    const agentId = await this.previewAgentFor(bot, botName, preview, name, key, manifest);
+    const text = await this.heard(bot, request.text, options.audio ?? [], this.options.previewTranscribe && (( _bot, audio) => this.options.previewTranscribe!(preview.owner, bot, audio)));
+    // The answer's run: shown at once, as the agent working.
+    const run = await runs.start({ bot, owner: preview.owner, actor: preview.actor, code: preview.code, request: { kind: "agent", agent: name, key } });
+    try {
+      const turn = await this.start({
+        bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text,
+        preview: { ...preview, run },
+        onRefused: async status => { if (status === 404) await this.options.db.query("delete from preview_agents where agent_id = $1", [agentId]); },
+      });
+      await this.options.db.query("update preview_runs set request = request || jsonb_build_object('turn', $3::text) where bot = $1 and seq = $2", [bot, run, turn]);
+      return { turn, agent: name };
+    } catch (error) {
+      await runs.finish(bot, run, { ok: false, reason: "agent", error: (error as Error).message, wallMs: 0, logs: [] }, []).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /**
+   * A preview's agent for (name, key) in its test data's generation: made in camelRun on first use from the previewed
+   * code's definition (upserted on every send, so it follows the code), with the tools it may call recorded.
+   */
+  private async previewAgentFor(bot: string, botName: string, preview: Omit<PreviewTurn, "run" | "owner" | "actor">, name: string, key: string, manifest: BotManifest): Promise<string> {
+    const { db } = this.options;
+    const { generation, code } = preview;
+    const config = manifest.agents![name];
+    const tenant = await this.tenant();
+    // One definition per code (saved, draft), so the person's and the builder's previews don't undo each other's.
+    const definition = await this.runtime.upsertDefinition(`${this.definitionKey(bot, name)}-preview-${code}`, this.definitionInput(bot, botName, name, config, manifest, tenant))
+      .catch(error => { throw new HostError(`camelRun refused agent "${name}": ${(error as Error).message}`); });
+    const recorded = `preview:${code}:${name}`;
+    const { rows: before } = await db.query("select definition_id, revision from bot_agent_definitions where bot = $1 and name = $2", [bot, recorded]);
+    await db.query(`
+      insert into bot_agent_definitions (bot, name, definition_id, revision) values ($1, $2, $3, $4)
+      on conflict (bot, name) do update set definition_id = excluded.definition_id, revision = excluded.revision`, [bot, recorded, definition.id, definition.revision]);
+    const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
+    const known = await db.query(
+      "update preview_agents set last_used_at = now(), tools = $6 where bot = $1 and generation = $2 and code = $3 and name = $4 and key = $5 returning agent_id",
+      [bot, generation, code, name, key, JSON.stringify(tools)]);
+    if (known.rows[0]) {
+      // The code changed since its agent was made: its agents follow it.
+      if (before[0] && (before[0].definition_id !== definition.id || before[0].revision !== definition.revision)) {
+        await this.runtime.updateDefinition(definition.id, { revision: definition.revision, apply: "all" })
+          .catch(error => console.error(JSON.stringify({ type: "preview_definition_apply_failed", bot, name, error: (error as Error).message })));
+      }
+      return known.rows[0].agent_id;
+    }
+    const count = await db.query("select count(*)::int as n from preview_agents where bot = $1", [bot]);
+    if (count.rows[0].n >= TURN_LIMITS.previewAgentsPerBot) throw new HostError(`This bot's previews have ${TURN_LIMITS.previewAgentsPerBot} agents; reset the test data or reuse their keys`);
+    const owner = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner ?? `bot:${bot}`;
+    const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, `preview:${generation}:${code}:${key}`), {
+      definition: definition.id, subject: owner, context: { bot, agent: name, key, preview: generation, code }, name: `${bot}/preview/${name}/${key}`.slice(0, 100),
+    });
+    await db.query(`
+      insert into preview_agents (bot, generation, code, name, key, agent_id, tools) values ($1, $2, $3, $4, $5, $6, $7)
+      on conflict (bot, generation, code, name, key) do update set agent_id = excluded.agent_id, tools = excluded.tools, last_used_at = now()`,
+      [bot, generation, code, name, key, session.id, JSON.stringify(tools)]);
+    return session.id;
+  }
+
+  /** A preview's agent.stop and agent.reset: on its own agent for (name, key). */
+  async stopPreview(bot: string, preview: { generation: number; code: string }, manifest: BotManifest, name: string | null, key: string) {
+    this.checkKey(key);
+    const resolved = pickAgent(manifest, name).name;
+    const { rows } = await this.options.db.query("select agent_id from preview_agents where bot = $1 and generation = $2 and code = $3 and name = $4 and key = $5", [bot, preview.generation, preview.code, resolved, key]);
+    if (rows[0]) await this.camelRun.abort(rows[0].agent_id);
+  }
+
+  async resetPreviewAgent(bot: string, preview: { generation: number; code: string }, manifest: BotManifest, name: string | null, key: string) {
+    this.checkKey(key);
+    const resolved = name ?? pickAgent(manifest, null).name;
+    const { rows } = await this.options.db.query("delete from preview_agents where bot = $1 and generation = $2 and code = $3 and name = $4 and key = $5 returning agent_id", [bot, preview.generation, preview.code, resolved, key]);
+    if (rows[0]) await this.camelRun.deleteAgent(rows[0].agent_id).catch(() => undefined);
+  }
+
+  /** A reset of a bot's test data: its generation's preview agents (and their histories) go. Failures are logged. */
+  async removePreview(bot: string, generation?: number) {
+    const { db } = this.options;
+    const { rows } = await db.query("select agent_id from preview_agents where bot = $1 and ($2::int is null or generation = $2)", [bot, generation ?? null]);
+    for (const { agent_id } of rows) {
+      try {
+        await this.camelRun.deleteAgent(agent_id);
+        await db.query("delete from preview_agents where agent_id = $1", [agent_id]);
+      } catch (error) {
+        console.error(JSON.stringify({ type: "preview_agent_delete_failed", bot, error: (error as Error).message }));
       }
     }
-
-    const agentId = await this.agentFor(bot, name, key, manifest);
-    if (audio.length) {
-      // Heard here, before the turn is recorded: its transcripts lead the text the agent gets.
-      if (!this.options.transcribe) throw new HostError("Transcription is not set up on this server");
-      const heard = [];
-      for (const entry of audio) heard.push({ audio: entry, transcript: await this.options.transcribe(bot, entry) });
-      text = withTranscripts(text, heard);
-    }
-    const turn = `t${randomBytes(12).toString("hex")}`;
-    const spend = Math.max(0.000001, Math.round(budget * 1e6) / 1e6);
-    const busy = await transaction(db, async sql => {
-      // One send at a time per bot here, so two at once cannot both take the last turn.
-      await sql.query("select pg_advisory_xact_lock(hashtext('camel-bots-turns:' || $1))", [bot]);
-      const { rows } = await sql.query("select count(*)::int as n from bot_agent_turns where bot = $1 and state = 'running'", [bot]);
-      if (rows[0].n >= TURN_LIMITS.perBot) return true;
-      await sql.query(`
-        insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, data, stream, interaction_token, interaction_app, budget_usd, lease_node, lease_until)
-        values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond')`,
-        [turn, bot, name, key, agentId, origin.guild, origin.channel, origin.user?.id ?? null, origin.user?.name ?? null, JSON.stringify(options.data ?? {}),
-          target ? JSON.stringify({ target, messages: [] }) : null, interaction?.token ?? null, interaction?.applicationId ?? null, spend, this.options.node, TURN_LIMITS.leaseMs]);
-      return false;
-    });
-    if (busy) throw new HostError(`This bot has ${TURN_LIMITS.perBot} agent turns running; try again when one ends`);
-
-    try {
-      await this.camelRun.prompt(agentId, {
-        text, requestId: turn, spendLimit: { usd: spend }, metadata: { bot, turn },
-        ...(origin.user ? { from: { id: origin.user.id, name: origin.user.name } } : {}),
-      });
-    } catch (error) {
-      await db.query("delete from bot_agent_turns where id = $1", [turn]);
-      const status = (error as CamelRunError).status;
-      console.error(JSON.stringify({ type: "agent_send_failed", bot, name, status, code: (error as CamelRunError).code, error: (error as Error).message }));
-      if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]);
-      if (status === 402) throw new HostError(SERVICE_LIMIT);
-      if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
-      throw new HostError(status === 404 ? "The agent was gone; send again to start it over" : "The agent could not start; try again");
-    }
-    this.options.onStarted?.(turn);
-    return { turn };
   }
 
   /** `agent.stop`: end the agent's running turn and those queued behind it. */
@@ -346,6 +509,7 @@ export class BotAgents {
   async removeBot(bot: string) {
     const { db } = this.options;
     const failures: unknown[] = [];
+    await this.removePreview(bot);
     for (const { agent_id } of (await db.query("select agent_id from bot_agents where bot = $1", [bot])).rows) {
       try {
         await this.camelRun.deleteAgent(agent_id);
@@ -381,6 +545,20 @@ export class BotAgents {
         }
       }
     });
+    // Previews' agents go sooner: a week unused.
+    const { rows: idle } = await this.options.db.query(`
+      select agent_id, bot from preview_agents a where last_used_at < now() - interval '7 days'
+        and not exists (select 1 from bot_agent_turns t where t.agent_id = a.agent_id and t.state <> 'delivered')
+      order by last_used_at limit $1`, [limit]);
+    for (const row of idle) {
+      try {
+        await this.camelRun.deleteAgent(row.agent_id);
+        await this.options.db.query("delete from preview_agents where agent_id = $1", [row.agent_id]);
+        deleted++;
+      } catch (error) {
+        console.error(JSON.stringify({ type: "preview_agent_idle_delete_failed", bot: row.bot, error: (error as Error).message }));
+      }
+    }
     if (deleted) console.log(JSON.stringify({ type: "agents_idle_deleted", count: deleted }));
     return deleted;
   }

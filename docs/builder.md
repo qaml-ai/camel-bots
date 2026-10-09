@@ -41,7 +41,10 @@ Discord app of their own, with top-level commands (`/<command>`).
   which are recorded rather than sent: messages as the bot wrote them, with their ids and custom ids (click a button
   with `kind: "interaction"`, its `customId` and the message's id as `messageId`). A message gets `mentionsBot` as
   Discord would set it: only when it starts with the bot's name ("mochi, roll"), its prefix, or `@camel` (under its own
-  app, `@` the app's name). `ctx.ai` and `ctx.fetch` are real in a preview; agent turns are not started.
+  app, `@` the app's name). `ctx.ai` and `ctx.fetch` are real in a preview, and so are agent turns: `agent.send`
+  starts one on an agent of the preview's own, its answer streams into the test channel as a run of its own, its tool
+  calls run on the test data, and the draft's `agent` handler finishes it. Read it with `preview_transcript` once it
+  has had time to answer.
   `kind: "tool"` (`tool`, `args`) calls one of the bot's tools.
 - Your previews run in the bot's test channel, the one the person tries it in beside the chat: they see each one
   there as yours, on your draft (theirs run the saved code). `preview_transcript` reads that channel: what the person

@@ -2420,8 +2420,10 @@
               "reply",
               "send",
               "edit",
-              "react"
-            ]
+              "react",
+              "agent"
+            ],
+            "description": "agent: a turn agent.send started, whose answer is a run of its own"
           },
           "message": {
             "description": "The message as the bot wrote it, once checked as Discord's would be (files by name, type and size)",
@@ -2438,6 +2440,15 @@
             "type": "string"
           },
           "emoji": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "turn": {
             "type": "string"
           }
         },
@@ -2501,8 +2512,10 @@
                   "message",
                   "command",
                   "interaction",
-                  "tool"
-                ]
+                  "tool",
+                  "agent"
+                ],
+                "description": "agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"
               },
               "content": {
                 "type": "string"
@@ -2549,6 +2562,18 @@
               "mentionsBot": {
                 "description": "A message: whether it addressed the bot",
                 "type": "boolean"
+              },
+              "agent": {
+                "description": "agent, or a tool its agent called: the agent's name",
+                "type": "string"
+              },
+              "key": {
+                "description": "agent: the bot's key for its agent",
+                "type": "string"
+              },
+              "turn": {
+                "description": "agent: its turn",
+                "type": "string"
               }
             },
             "required": [

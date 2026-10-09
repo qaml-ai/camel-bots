@@ -13,7 +13,9 @@ export type PreviewAction =
   | { type: "reply"; id: Snowflake; message: PreviewMessage }
   | { type: "send"; id: Snowflake; channel: Snowflake; message: PreviewMessage }
   | { type: "edit"; channel: Snowflake; messageId: Snowflake; message: PreviewMessage }
-  | { type: "react"; channel: Snowflake; messageId: Snowflake; emoji: string };
+  | { type: "react"; channel: Snowflake; messageId: Snowflake; emoji: string }
+  /** A turn its agent.send started, whose answer is a run of its own. */
+  | { type: "agent"; agent: string; key: string; turn: string };
 
 /** A message id for a message that was never sent: a snowflake for now, so it reads like one. */
 const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(randomInt(4_194_304)));
@@ -26,7 +28,18 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
 export class RecordingDiscordHost implements Pick<BotHost["discord"], "reply" | "send" | "edit" | "react"> {
   readonly actions: PreviewAction[] = [];
   private readonly event: BotEvent;
+  private responded = false;
   constructor(event: BotEvent) { this.event = event; }
+
+  /**
+   * A command's or component's response, for an agent turn's answer to stream into (as the live host gives it): once,
+   * and only while the handler hasn't replied. Its writes reach the preview's run (PreviewRest), never Discord.
+   */
+  takeResponse(): { token: string; applicationId: Snowflake; ephemeral: boolean } | null {
+    if (this.responded || (this.event.kind !== "command" && this.event.kind !== "interaction")) return null;
+    this.responded = true;
+    return { token: "preview", applicationId: "preview", ephemeral: !!this.event.interaction.ephemeral };
+  }
 
   private message(message: OutgoingMessage | string, ephemeral: boolean): PreviewMessage {
     let payload;
@@ -43,6 +56,7 @@ export class RecordingDiscordHost implements Pick<BotHost["discord"], "reply" | 
   async reply(_event: BotEvent, message: OutgoingMessage | string) {
     if (this.event.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
     const id = fakeId();
+    this.responded = true;
     this.actions.push({ type: "reply", id, message: this.message(message, this.event.kind !== "message") });
     return { id };
   }
@@ -106,4 +120,83 @@ export function previewMentionsBot(profile: BotProfile, content: string, appName
   const text = content.normalize("NFC").trimStart();
   if (mention && new RegExp(`^@${mention.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}\\p{M}_-])`, "iu").test(text)) return true;
   return profile.app ? addressesOwnBot(profile, content, appName) : addresses(profile, content);
+}
+
+/** Where a preview's agent turn streams: its run in the test channel (PreviewRuns.progress). */
+export interface PreviewProgress {
+  get(bot: string, seq: number): Promise<{ actions: PreviewAction[] | null } | null>;
+  progress(bot: string, seq: number, actions: PreviewAction[]): Promise<void>;
+}
+
+type Payload = { content?: string; flags?: number; message_reference?: unknown };
+type Files = Array<{ name: string; data: Uint8Array; contentType?: string }>;
+
+/**
+ * The Discord REST calls an agent turn's stream makes (src/app/stream.ts), made on a preview's run instead: each
+ * message it would post, edit or delete is one of the run's actions, saved as it changes, so the test channel shows
+ * the answer as it streams. Nothing reaches Discord.
+ */
+export class PreviewRest {
+  private readonly runs: PreviewProgress;
+  private readonly bot: string;
+  private readonly seq: number;
+  private actions?: PreviewAction[];
+  constructor(runs: PreviewProgress, bot: string, seq: number) {
+    this.runs = runs;
+    this.bot = bot;
+    this.seq = seq;
+  }
+
+  private async load() {
+    return this.actions ??= ((await this.runs.get(this.bot, this.seq))?.actions ?? []).filter(action => action.type === "reply" || action.type === "send");
+  }
+
+  private async save() {
+    await this.runs.progress(this.bot, this.seq, this.actions ?? []);
+  }
+
+  private message(body: Payload | undefined, files: Files | undefined, before?: PreviewMessage): PreviewMessage {
+    const message: PreviewMessage = { ...before };
+    if (body?.content !== undefined) message.content = body.content;
+    if ((body?.flags ?? 0) & MessageFlags.EPHEMERAL) message.ephemeral = true;
+    if (files?.length) message.files = files.map(file => ({ name: file.name, contentType: file.contentType ?? "application/octet-stream", size: file.data.byteLength }));
+    return message;
+  }
+
+  private find(id: string) {
+    return this.actions!.find(action => (action.type === "reply" || action.type === "send") && action.id === id) as Extract<PreviewAction, { type: "reply" | "send" }> | undefined;
+  }
+
+  async post<T = unknown>(path: string, options: { body?: unknown; files?: Files } = {}): Promise<T> {
+    const actions = await this.load();
+    if (/\/typing$/.test(path)) return {} as T;
+    const id = fakeId();
+    const channel = /^\/channels\/(\d+)\/messages$/.exec(path)?.[1];
+    const body = options.body as Payload | undefined;
+    // A channel message (a reply, when it names one), or an interaction's follow-up.
+    if (channel && !body?.message_reference) actions.push({ type: "send", id, channel, message: this.message(body, options.files) });
+    else actions.push({ type: "reply", id, message: this.message(body, options.files) });
+    await this.save();
+    return { id } as T;
+  }
+
+  async patch<T = unknown>(path: string, options: { body?: unknown; files?: Files } = {}): Promise<T> {
+    const actions = await this.load();
+    const target = path.split("/").pop()!;
+    // An interaction's response is the run's first message, made by its first write.
+    const found = target === "@original" ? actions[0] as Extract<PreviewAction, { type: "reply" | "send" }> | undefined : this.find(target);
+    if (found) found.message = this.message(options.body as Payload, options.files, found.message);
+    else actions.push({ type: "reply", id: target === "@original" ? fakeId() : target, message: this.message(options.body as Payload, options.files) });
+    await this.save();
+    return { id: (found ?? actions[actions.length - 1] as { id: Snowflake }).id } as T;
+  }
+
+  async delete<T = unknown>(path: string): Promise<T> {
+    const actions = await this.load();
+    const target = path.split("/").pop()!;
+    const index = actions.findIndex(action => (action.type === "reply" || action.type === "send") && action.id === target);
+    if (index >= 0) actions.splice(index, 1);
+    await this.save();
+    return undefined as T;
+  }
 }

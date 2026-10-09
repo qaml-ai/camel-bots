@@ -1,0 +1,166 @@
+// Agent turns in previews (docs/agents.md, "In the test channel"), on a real node: Postgres and v8-exec, with Discord
+// faked at its HTTP boundary and camelRun at its API and identity tokens (tests/camelrun.ts). A draft's agent.send
+// starts a real turn on an agent of the preview's own (never the live bot's), its answer streams into the test channel's
+// run, its tool calls run on the test data (and show in the channel), and the draft's agent handler finishes the run;
+// the turn's cost comes out of the owner's camel-builder budget. Nothing reaches Discord. A reset deletes the agents.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import { V8Exec } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const APP = "500000000000000001";
+const ANA = { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null };
+const publicUrl = "https://bots.example";
+const PREVIEW_CHANNEL = "100000000000000001";
+
+const discord = await new FakeRest().start();
+const camelRun = await fakeCamelRun();
+const v8 = new V8Exec({ prespawn: 0 });
+discord.handler = async req => {
+  if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: "token-ana", refresh_token: "refresh-ana", expires_in: 3600 } };
+  if (req.path === "/users/@me" && req.headers.authorization === "Bearer token-ana") return { body: ANA };
+  if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+  return undefined;
+};
+const { pool } = await testDatabase();
+const db = pool();
+const node: BotsNode = await createNode({
+  node: "preview-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
+  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+  web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+  turnsTickMs: 100,
+});
+after(async () => {
+  await node.crash().catch(() => {});
+  v8.close();
+  await Promise.all([discord.stop(), camelRun.close()]);
+});
+
+const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
+const ana = (await fetch(`${node.url}/auth/discord/callback?code=ana:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
+const call = async (method: string, path: string, json?: unknown) => {
+  const response = await fetch(`${node.url}${path}`, {
+    method, headers: { cookie: ana, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
+  });
+  return { status: response.status, body: (response.headers.get("content-type") ?? "").includes("json") ? await response.json() : await response.text() };
+};
+/** Wait for an async condition (polling), failing after `ms`. */
+const until = async (check: () => Promise<boolean>, ms: number) => {
+  for (const deadline = Date.now() + ms; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, 25))) if (await check()) return;
+  throw new Error(`not within ${ms} ms: ${check}`);
+};
+type Identity = { subject: string; context: Record<string, unknown>; agent: string };
+const via = (path: string) => (request: Request) => fetch(`${node.url}${path}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
+const callTool = async (url: string, name: string, args: Record<string, unknown>, as: Identity) => {
+  const result = await camelRun.runtime.callTool(via(new URL(url).pathname), url, name, args, as);
+  return { error: result.isError === true, text: (result.content[0] as { text: string }).text, structured: (result as { structuredContent?: unknown }).structuredContent };
+};
+
+const DRAFT = `
+  import type { Bot, Manifest, Tools } from "camel-bots";
+  export const manifest = {
+    commands: [{ name: "ask", description: "Ask", options: [{ name: "q", description: "What", type: "string", required: true }] }],
+    agents: { helper: { instructions: "Help with orders. Look them up with lookup.", tools: ["lookup"] } },
+  } satisfies Manifest;
+  export const tools = {
+    lookup: {
+      description: "Look an order up", input: { type: "object", properties: { q: { type: "string" } }, required: ["q"] },
+      async run(args: { q: string }, ctx) {
+        await ctx.sql.exec("create table if not exists asked (id integer primary key, q text not null)");
+        await ctx.sql.exec("insert into asked (q) values (?)", args.q);
+        return { found: args.q.toUpperCase() };
+      },
+    },
+  } satisfies Tools;
+  export default {
+    async message(event, ctx) {
+      if (event.message.mentionsBot) await ctx.agent(event.channel).send(event.message.content, { stream: true });
+    },
+    async agent(event, ctx) {
+      await ctx.discord.send(event.channel!, "turn " + event.phase + ": " + event.text.length + " characters");
+    },
+  } satisfies Bot;`;
+
+test("a preview's agent turn: its own agent, streamed into the test channel, its tools on the test data, the draft's agent handler, paid by the builder budget", async () => {
+  const bot = (await call("POST", "/api/bots", { name: "helper", description: "Helps" })).body as { id: string; name: string };
+  const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
+  const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    return result.error ? result.text : JSON.parse(result.text);
+  };
+  await tool("open_bot", { bot: "helper" });
+  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
+  const volume = camelRun.volumes.get(volumeId)!;
+  volume.files.set("/bot.ts", { content: Buffer.from(DRAFT), version: ++volume.seq });
+
+  // The builder says something that addresses the bot: its handler sends it to the agent, which starts a turn.
+  const asked = await tool("preview", { bot: "helper", kind: "message", content: "helper, where is order a-1?" });
+  assert.equal(asked.outcome.ok, true, asked.outcome.error);
+  const agent = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id)!;
+  assert.deepEqual(agent.body.context, { bot: bot.id, agent: "helper", key: PREVIEW_CHANNEL, preview: 1, code: "draft" });
+  assert.equal(agent.body.subject, ANA.id);
+  const definition = [...camelRun.definitions.entries()].find(([, entry]) => entry.id === agent.body.definition)!;
+  assert.match(definition[0], new RegExp(`^cb-${bot.id}-helper-[0-9a-f]{8}-preview-draft$`));
+  assert.deepEqual(definition[1].fields.mcpServers[0].allowTools, ["lookup"]);
+  const prompt = agent.prompts[0];
+  assert.equal(prompt.text, "helper, where is order a-1?");
+  // A quarter of the day's camel-builder budget ($5), all of it left.
+  assert.deepEqual((prompt as { spendLimit?: unknown }).spendLimit, { usd: 1.25 });
+
+  // The answer's run shows at once, as the agent working; then what it writes, as it streams.
+  const runs = async () => (await call("GET", `/api/bots/${bot.id}/preview`)).body.runs as Array<{ seq: number; actor: string; code: string; request: any; outcome: any; actions: any[]; costUsd: number }>;
+  const answer = async () => (await runs()).find(run => run.request?.kind === "agent")!;
+  assert.deepEqual([(await answer()).request.agent, (await answer()).request.key, (await answer()).request.turn, (await answer()).outcome, (await answer()).actor], ["helper", PREVIEW_CHANNEL, prompt.requestId, null, "builder"]);
+  await camelRun.say(agent.id, prompt.requestId, "Looking order A-1 up…");
+  await until(async () => /^Looking order A-1 up/.test((await answer()).actions?.[0]?.message?.content ?? ""), 5_000);
+  assert.equal((await answer()).actions[0].type, "reply");
+
+  // Its tool: listed and called with the preview agent's own identity, run on the test data, and shown in the channel.
+  const agentTools = `${publicUrl}/agents/mcp/${bot.id}`;
+  const as: Identity = { subject: ANA.id, context: agent.body.context, agent: agent.id };
+  const listed = await camelRun.runtime.request(agentTools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, as);
+  assert.deepEqual((await (await via(new URL(agentTools).pathname)(listed)).json()).result.tools.map((entry: { name: string }) => entry.name), ["lookup"]);
+  const looked = await callTool(agentTools, "lookup", { q: "a-1" }, as);
+  assert.deepEqual([looked.error, looked.structured], [false, { found: "A-1" }], looked.text);
+  const toolRun = (await runs()).find(run => run.request?.kind === "tool")!;
+  assert.deepEqual([toolRun.request.tool, toolRun.request.agent, toolRun.code, toolRun.outcome.ok], ["lookup", "helper", "draft", true]);
+  // Someone else's identity, or a tool it wasn't given, is refused.
+  assert.match((await callTool(agentTools, "lookup", { q: "x" }, { ...as, subject: "300000000000000009" })).text, /not one of this bot's/);
+  assert.match((await callTool(agentTools, "nope", {}, as)).text, /has no tool nope/);
+
+  // The end: the run finishes with what streamed and what the draft's agent handler did, at the turn's cost, from the
+  // owner's camel-builder budget, not the bot's.
+  await camelRun.say(agent.id, prompt.requestId, "Order A-1 is on its way.");
+  camelRun.end(agent.id, prompt.requestId, { reply: "Order A-1 is on its way.", usage: { costUsd: 0.05 } });
+  await until(async () => (await answer()).outcome !== null, 10_000);
+  const done = await answer();
+  assert.equal(done.outcome.ok, true, done.outcome.error);
+  assert.deepEqual(done.actions.map(action => [action.type, action.message.content]), [["reply", "Order A-1 is on its way."], ["send", "turn done: 24 characters"]]);
+  assert.equal(done.costUsd, 0.05);
+  assert.equal(Number((await db.query("select usd from builder_preview_spend where owner = $1", [ANA.id])).rows[0].usd), 0.05);
+  assert.equal((await db.query("select count(*)::int as n from bot_ai_spend where bot = $1", [bot.id])).rows[0].n, 0);
+  assert.equal((await db.query("select state from bot_agent_turns where id = $1", [prompt.requestId])).rows[0].state, "delivered");
+  // Nothing went to Discord.
+  assert.equal(discord.requests.filter(request => /^\/(channels|webhooks)\//.test(request.path)).length, 0);
+  // The builder reads it all in the transcript.
+  const transcript = (await tool("preview_transcript", { bot: "helper" })).runs as string;
+  assert.match(transcript, /the bot's agent helper \(key 100000000000000001\) answered \[draft\] → replied \(message \d+\): “Order A-1 is on its way\.”; sent to channel 100000000000000001 \(message \d+\): “turn done: 24 characters” \(AI cost \$0\.05\)/);
+  assert.match(transcript, /^#\d+ you said “helper, where is order a-1\?” \[draft\] → asked agent helper \(key 100000000000000001; its answer is a run of its own\)$/m);
+  assert.match(transcript, /the bot's agent helper called tool lookup\(\{"q":"a-1"\}\) \[draft\] → result \{"found":"A-1"\}/);
+
+  // A reset deletes the test data's agents; the next turn gets a new one.
+  assert.equal((await call("DELETE", `/api/bots/${bot.id}/preview`)).status, 204);
+  assert.equal(camelRun.agent(agent.id), undefined);
+  assert.equal((await db.query("select count(*)::int as n from preview_agents where bot = $1", [bot.id])).rows[0].n, 0);
+  await tool("preview", { bot: "helper", kind: "message", content: "helper, again?" });
+  const next = [...camelRun.agents.values()].find(entry => entry.body?.context?.bot === bot.id && entry.body.context.preview === 2)!;
+  assert.ok(next && next.id !== agent.id);
+});

@@ -60,3 +60,19 @@ it("shows the page's own runs at once, until the server has them", () => {
   const arrived = run({ clientId: "c1", request: { kind: "message", content: "mochi, hi", messageId: "40", mentionsBot: true }, outcome: null, actions: null });
   expect(previewEntries([arrived], [local], words).map((entry) => entry.id)).toEqual([`${arrived.seq}-me`, `${arrived.seq}-wait`]);
 });
+
+it("an agent's answer shows as it streams, under its name, then with what the agent handler did; its tool calls as lines", () => {
+  const asked = run({ request: { kind: "message", content: "mochi, help", messageId: "50", mentionsBot: true }, actions: [{ type: "agent", agent: "support" }] });
+  const streaming = run({ request: { kind: "agent", agent: "support", key: "1" }, outcome: null, actions: [{ type: "reply", id: "51", message: { content: "Let me look" } }] });
+  const tool = run({ request: { kind: "tool", tool: "lookup_order", agent: "support", key: "1" } });
+  const entries = previewEntries([asked, streaming, tool], [], words);
+  expect(entries.slice(1).map((entry) => [entry.author, entry.message.content, entry.trigger, entry.streaming ?? false, entry.byAgent ?? false])).toEqual([
+    ["bot", "Let me look", "The support agent's answer", true, true],
+    ["system", "The support agent used the tool lookup_order", undefined, false, false],
+  ]);
+  // Not yet written: the agent working.
+  expect(previewEntries([run({ request: { kind: "agent", agent: "support", key: "1" }, outcome: null, actions: null })], [], words)[0]).toMatchObject({ pending: true, trigger: "The support agent's answer" });
+  // Done: what streamed and what the handler sent, no longer streaming.
+  const done = { ...streaming, outcome: ok, actions: [{ type: "reply" as const, id: "51", message: { content: "Found it." } }, { type: "send" as const, id: "52", channel: "1", message: { content: "turn done" } }] };
+  expect(previewEntries([done], [], words).map((entry) => [entry.message.content, entry.streaming ?? false])).toEqual([["Found it.", false], ["turn done", false]]);
+});

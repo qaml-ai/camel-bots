@@ -91,9 +91,10 @@ export const Outcome = z.object({
   cpuMs: z.number().optional(), wallMs: z.number(), logs: z.array(LogLine),
 }).meta({ id: "Outcome" });
 export const PreviewAction = z.object({
-  type: z.enum(["reply", "send", "edit", "react"]),
+  type: z.enum(["reply", "send", "edit", "react", "agent"]).describe("agent: a turn agent.send started, whose answer is a run of its own"),
   message: z.record(z.string(), z.unknown()).optional().describe("The message as the bot wrote it, once checked as Discord's would be (files by name, type and size)"),
   id: z.string().optional(), channel: z.string().optional(), messageId: z.string().optional(), emoji: z.string().optional(),
+  agent: z.string().optional(), key: z.string().optional(), turn: z.string().optional(),
 }).meta({ id: "PreviewAction" });
 export const PreviewRun = z.object({
   seq: z.number().int(), rev: z.number().int(), at: z.number().describe("ms since the epoch"),
@@ -102,13 +103,16 @@ export const PreviewRun = z.object({
   code: z.enum(["saved", "draft"]).nullable().describe("What ran: the saved code, or the builder's working draft"),
   clientId: z.string().nullable(),
   request: z.object({
-    kind: z.enum(["message", "command", "interaction", "tool"]),
+    kind: z.enum(["message", "command", "interaction", "tool", "agent"]).describe("agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"),
     content: z.string().optional(), command: z.string().optional(),
     options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
     customId: z.string().optional(), values: z.array(z.string()).optional(),
     tool: z.string().optional(), args: z.record(z.string(), z.unknown()).optional(),
     messageId: z.string().optional().describe("A message's own id, or the message whose component was used"),
     mentionsBot: z.boolean().optional().describe("A message: whether it addressed the bot"),
+    agent: z.string().optional().describe("agent, or a tool its agent called: the agent's name"),
+    key: z.string().optional().describe("agent: the bot's key for its agent"),
+    turn: z.string().optional().describe("agent: its turn"),
   }).nullable(),
   outcome: Outcome.nullable().describe("Null while it runs"),
   actions: z.array(PreviewAction).nullable().describe("The Discord actions the bot took (recorded, not sent); null while it runs"),

@@ -64,8 +64,8 @@ export interface StreamState {
 
 export interface TurnStreamOptions {
   bot: string;
-  rest: DiscordRest;
-  directory: BotDirectory;
+  rest: Pick<DiscordRest, "post" | "patch" | "delete">;
+  directory: Pick<BotDirectory, "recordSent">;
   state: StreamState;
   /** interaction: its application and token, and until when the token may be used. */
   interaction?: { applicationId: Snowflake; token: string; until: number };

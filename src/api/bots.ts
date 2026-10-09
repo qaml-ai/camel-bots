@@ -2,20 +2,21 @@ import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db, type Sql } from "../db.ts";
-import type { BotEvent, BotManifest, HandlerName } from "../types.ts";
+import type { AgentEvent, BotEvent, BotManifest, EventOutcome, HandlerName, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
   DiscordTimeoutError, RateLimitedError, discordMessage,
   type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
-import type { Dispatcher } from "../app/dispatcher.ts";
-import { previewMentionsBot } from "../app/preview.ts";
+import type { PreviewTurn } from "../app/agents.ts";
+import type { Dispatched, Dispatcher } from "../app/dispatcher.ts";
+import { previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import type { Versions } from "../app/versions.ts";
 import { avatarUrl } from "./apps.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
-import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "./preview-runs.ts";
+import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 
@@ -36,6 +37,8 @@ export interface PreviewInput {
   messageId?: string;
   tool?: string;
   args?: Record<string, unknown>;
+  /** tool: the call, when one of the preview's agents made it (else as the manifest's first agent would). */
+  call?: ToolEvent["call"];
 }
 
 /** What a new bot starts as: a reply to mentions and one command, for the builder to make into the described bot. */
@@ -81,6 +84,10 @@ export interface BotsDeps {
   /** Called after a bot is created, and before it is deleted (its draft leaves camel-builder, and its volume goes). */
   onCreate?(bot: string, owner: string): Promise<void>;
   onDelete?(bot: string): Promise<void>;
+  /** After a reset of a bot's test data: its old generation's preview agents go (BotAgents.removePreview). */
+  onPreviewReset?(bot: string, generation: number): Promise<void>;
+  /** The test channels' runs, shared with the node's agent turns (one per process, so its readers wake at once). */
+  runs?: PreviewRuns;
   /** Bots' source: their camelRun projects (src/api/drafts.ts), which the saved code and each version are snapshots of. */
   drafts: Drafts;
 }
@@ -112,7 +119,7 @@ export class Bots {
   readonly runs: PreviewRuns;
   constructor(deps: BotsDeps) {
     this.deps = deps;
-    this.runs = new PreviewRuns(deps.db);
+    this.runs = deps.runs ?? new PreviewRuns(deps.db);
   }
 
   /** The bot, when `user` owns it; else not found (whether or not it exists). */
@@ -468,10 +475,10 @@ export class Bots {
       event = () => ({ ...base, kind: "command", name: command, options: values, interaction: { id: id(), token: "preview" } });
     } else if (input.kind === "tool") {
       if (!input.tool) throw badRequest("tool: which of the bot's tools to call");
-      const { tool, args = {} } = input;
-      request = { kind: "tool", tool, args };
-      // As one of its agents would call it: the manifest's first agent, for a preview key.
-      event = bundled => ({ ...base, kind: "tool", name: tool, args, call: { id: `preview-${id()}`, agent: { name: Object.keys(bundled.manifest.agents ?? {})[0] ?? "preview", key: "preview" }, turn: null } });
+      const { tool, args = {}, call } = input;
+      request = { kind: "tool", tool, args, ...(call ? { agent: call.agent.name, key: call.agent.key } : {}) };
+      // As one of its agents would call it: the agent that did, or the manifest's first agent, for a preview key.
+      event = bundled => ({ ...base, kind: "tool", name: tool, args, call: call ?? { id: `preview-${id()}`, agent: { name: Object.keys(bundled.manifest.agents ?? {})[0] ?? "preview", key: "preview" }, turn: null } });
     } else {
       if (!input.customId) throw badRequest("customId: which component was used");
       const { customId, values } = input;
@@ -487,13 +494,62 @@ export class Bots {
       if (!bundled.ok) {
         return await runs.finish(bot, seq, { ok: false, reason: "build", error: `The ${draft ? "draft" : "saved code"} does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`, wallMs: 0, logs: [] }, []);
       }
-      const result = await this.deps.dispatcher.preview({ bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled) });
+      const result = await this.deps.dispatcher.preview({
+        bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled),
+        preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
+      });
       return await runs.finish(bot, seq, result.outcome, result.actions, result.costUsd);
     } catch (error) {
       await runs.finish(bot, seq, { ok: false, reason: "service", error: "The preview couldn't run: try again", wallMs: 0, logs: [] }, [])
         .catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * A preview's agent turn, ended (src/app/turns.ts): delivered to the `agent` handler of the code that started it
+   * (the saved code, or the builder's draft as it is now) on its test data, and its run finished with what streamed,
+   * what the handler did, and what both cost. A turn whose test data was reset since is not delivered.
+   */
+  async previewAgentEvent(event: AgentEvent, preview: PreviewTurn, costUsd: number): Promise<Dispatched> {
+    const { bot } = event;
+    const { rows } = await this.deps.db.query("select preview_generation from app_bots where bot = $1 and owner = $2", [bot, preview.owner]);
+    const streamed = (await this.runs.get(bot, preview.run))?.actions ?? [];
+    const end = (outcome: EventOutcome, actions: PreviewAction[] = [], cost = 0) => this.runs.finish(bot, preview.run, outcome, [...streamed, ...actions], costUsd + cost);
+    const failed = async (reason: string, error: string): Promise<Dispatched> => {
+      const outcome = { ok: false, reason, error, wallMs: 0, logs: [] };
+      if (rows[0]) await end(outcome);
+      return { ran: true, node: "preview", outcome };
+    };
+    if (!rows[0]) return { ran: false, reason: "The bot is gone" };
+    if (rows[0].preview_generation !== preview.generation) return failed("reset", "The test data was reset while the agent answered: its agent handler did not run");
+    const draft = preview.code === "draft" ? await this.deps.drafts.read(bot) : undefined;
+    const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft && codeOf(draft.files));
+    if (!bundled.ok) return failed("build", `The ${draft ? "draft" : "saved code"} does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
+    let result;
+    try {
+      result = await this.deps.dispatcher.preview({
+        bot, owner: preview.owner, store: previewStore(bot, preview.generation), script: bundled.script, manifest: bundled.manifest, event,
+        preview: { generation: preview.generation, code: preview.code, actor: preview.actor },
+      });
+    } catch (error) {
+      return { ran: false, reason: (error as Error).message, retry: true };
+    }
+    await end(result.outcome, result.actions, result.costUsd);
+    return { ran: true, node: "preview", outcome: result.outcome };
+  }
+
+  /**
+   * A tool call by one of a preview's agents (src/api/agent-tools.ts): run on the code that started its turn, on its
+   * test data, as a run of the test channel (so it shows there). Refused once the test data was reset since.
+   */
+  async previewTool(input: { bot: string; preview: Omit<PreviewTurn, "run">; name: string; args: Record<string, unknown>; call: ToolEvent["call"] }): Promise<PreviewRun> {
+    const { bot, preview } = input;
+    const { rows } = await this.deps.db.query("select b.preview_generation, u.id, u.name from app_bots b join users u on u.id = b.owner where b.bot = $1 and b.owner = $2", [bot, preview.owner]);
+    if (!rows[0]) throw notFound("No such bot");
+    if (rows[0].preview_generation !== preview.generation) throw new ApiError(409, "preview_reset", "The test data was reset since this agent started");
+    const draft = preview.code === "draft" ? await this.deps.drafts.read(bot) : undefined;
+    return this.preview({ id: rows[0].id, name: rows[0].name }, bot, { kind: "tool", tool: input.name, args: input.args, call: input.call }, { ...(draft ? { draft } : {}), actor: preview.actor });
   }
 
   /** Whether a message in the bot's test channel addresses it, as Discord would tell the bot. */
@@ -515,6 +571,7 @@ export class Bots {
     const { rows: [{ previous }] } = await this.deps.db.query("update app_bots set preview_generation = preview_generation + 1 where bot = $1 returning preview_generation - 1 as previous", [bot]);
     // The old generation is never opened again: delete its storage. Failing that, the reset still holds.
     await this.deps.dispatcher.destroy(previewStore(bot, previous)).catch(error => console.error(JSON.stringify({ type: "preview_destroy_failed", bot, generation: previous, error: (error as Error).message })));
+    await this.deps.onPreviewReset?.(bot, previous).catch(error => console.error(JSON.stringify({ type: "preview_agents_reset_failed", bot, generation: previous, error: (error as Error).message })));
     return this.runs.reset(bot, user, actor);
   }
 

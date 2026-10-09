@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
-import type { BotEvent } from "../types.ts";
+import type { AgentEvent, BotEvent } from "../types.ts";
 import {
   AppGateways, CommandRegistrar, DiscordApps, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ThreadMap, bindBot, botCommand, createAppInteractionHandler,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type RawMessage, type TokenVault, appInstallUrl,
@@ -15,12 +15,13 @@ import { createCommand } from "../discord/camel/create.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { CamelRunAi } from "./ai.ts";
-import { BotAgents } from "./agents.ts";
+import { BotAgents, type PreviewTurn } from "./agents.ts";
 import { Turns } from "./turns.ts";
 import { BuilderDm } from "./builder-dm.ts";
 import { CamelRun } from "./camelrun.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
-import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type PreviewRequest } from "./dispatcher.ts";
+import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type Dispatched, type PreviewRequest } from "./dispatcher.ts";
+import { PreviewRuns } from "./preview-runs.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
 import { Versions } from "./versions.ts";
@@ -159,21 +160,28 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
   const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
+  // The test channels' runs: one per process, so a write here wakes this node's readers at once.
+  const runs = new PreviewRuns(db);
+  // Previews' AI comes out of their owner's camel-builder budget: the builder, with the web API, knows it.
+  let previewBudget: ((owner: string) => Promise<number>) | undefined;
+  const builderBudget = async (owner: string) => {
+    if (!previewBudget) throw new HostError("AI is not available in previews here");
+    return previewBudget(owner);
+  };
+  // A preview's ended agent turn goes to the previewed code's agent handler, which the web API's Bots runs.
+  let previewDeliver: ((event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>) | undefined;
   const agents = new BotAgents({
     db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio),
+    runs, previewDailyUsd,
+    previewTranscribe: (owner, bot, audio) => ai.transcribe({ bot, preview: { owner, budget: () => builderBudget(owner) } }, audio),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
   });
-  // Previews' AI comes out of their owner's camel-builder budget: the builder, with the web API, knows it.
-  let previewBudget: ((owner: string) => Promise<number>) | undefined;
   const dispatcher = new Dispatcher({
     node: config.node, db, store, versions, schedules, internalSecret: config.internalSecret, pool,
     outbound: new Outbound(config.outbound),
     ai,
-    previewBudget: async owner => {
-      if (!previewBudget) throw new HostError("AI is not available in previews here");
-      return previewBudget(owner);
-    },
+    previewBudget: builderBudget,
     agents,
     discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), threads, ...(apps ? { apps } : {}) },
   });
@@ -184,7 +192,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     return (await apps.client(app)).rest;
   };
-  turns = new Turns({ db, node: config.node, agents, dailyUsd, dispatch: event => dispatcher.dispatch(event), discord: restOf, directory, ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}) });
+  turns = new Turns({
+    db, node: config.node, agents, dailyUsd, dispatch: event => dispatcher.dispatch(event), discord: restOf, directory, ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
+    runs, previewDailyUsd,
+    previewDeliver: (event, preview, costUsd) => previewDeliver ? previewDeliver(event, preview, costUsd) : Promise.resolve({ ran: false, reason: "Previews are not served on this node", retry: true }),
+  });
   const dispatch = (event: BotEvent) => dispatcher.dispatch(event).then(result => {
     if (!result.ran) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
   });
@@ -263,7 +275,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const publicUrl = config.web.publicUrl;
     const drafts = new Drafts(db, new Agents(camelRun).runtime, bot => draftKey(publicUrl, bot));
     const bots = new Bots({
-      db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool,
+      db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs,
+      onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
       // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
       // mounted from here, where its owner's agent may be in a turn.
       onDelete: async bot => {
@@ -283,6 +296,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     });
     const built = builder;
     previewBudget = owner => built.previewBudget(owner);
+    previewDeliver = (event, preview, costUsd) => bots.previewAgentEvent(event, preview, costUsd);
     builderDm = new BuilderDm({
       db, node: config.node, builder, bots, camelRun: new CamelRun(camelRunConfig), rest, applicationId: config.discord.applicationId, directory, publicUrl,
       ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
@@ -294,6 +308,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       tenant: () => agents.tenant(),
       ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
+      previewTool: input => bots.previewTool(input),
     });
     const channelBots: ChannelBots = {
       owned: user => bots.list(user),

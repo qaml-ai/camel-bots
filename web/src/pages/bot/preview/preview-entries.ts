@@ -26,6 +26,10 @@ export interface PreviewEntry {
   code?: "saved" | "draft";
   /** On the first entry of a run: what its AI cost, from the person's camel-builder budget. */
   costUsd?: number;
+  /** An agent's answer still being written. */
+  streaming?: boolean;
+  /** An agent's answer: its trigger line names the agent, not who asked. */
+  byAgent?: boolean;
 }
 
 /** A run of the page's own, until the server has it. */
@@ -57,7 +61,7 @@ function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?:
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool"; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string };
+type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent"; agent?: string; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {
@@ -69,6 +73,7 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
     const shown = label ?? (request.customId ? labelOf(entries, request.customId, request.messageId) : undefined);
     return { trigger: `clicked ${shown ? `“${shown}”` : "a button"}`, failedOn: shown ? `“${shown}”` : "a button" };
   }
+  if (request.kind === "agent") return { trigger: `The ${request.agent} agent's answer`, failedOn: `the ${request.agent} agent's answer` };
   return { trigger: undefined, failedOn: "your message" };
 }
 
@@ -84,12 +89,19 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
       continue;
     }
     const request = run.request;
-    if (!request || request.kind === "tool") continue;
+    if (!request) continue;
+    // A tool call (by the bot's agent, or camel-builder): a line of its own, with what went wrong.
+    if (request.kind === "tool") {
+      const who = request.agent ? `The ${request.agent} agent` : byBuilder ? "camel-builder" : "You";
+      const failed = run.outcome && !run.outcome.ok ? `, which failed: ${run.outcome.error ?? run.outcome.reason}` : "";
+      out.push({ id: `${run.seq}`, at: run.at, author: "system", byBuilder, code: run.code ?? undefined, message: { content: `${who} used the tool ${request.tool}${run.outcome ? failed : "…"}` } });
+      continue;
+    }
     const code = run.code ?? undefined;
     let labelled = false;
     // The first entry of the run says which code ran, and what its AI cost.
     const push = (entry: PreviewEntry) => {
-      const full = { ...entry, byBuilder, ...(labelled ? {} : { code, ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}) }) };
+      const full = { ...entry, byBuilder, ...(request.kind === "agent" ? { byAgent: true } : {}), ...(labelled ? {} : { code, ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}) }) };
       labelled = true;
       out.push(full);
       if (full.messageId) byMessage.set(full.messageId, full);
@@ -99,7 +111,12 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
     if (request.kind === "message") own = push({ id: `${run.seq}-me`, at: run.at, author: "me", message: { content: request.content ?? "" }, messageId: request.messageId });
     const { trigger, failedOn } = described(request, out, words);
     if (!run.outcome) {
-      push({ id: `${run.seq}-wait`, at: run.at, author: "bot", message: {}, pending: true, trigger });
+      // An agent's answer shows as it streams; anything else, as the bot thinking.
+      const streamed = request.kind === "agent" ? (run.actions ?? []).filter((action) => action.message) : [];
+      if (!streamed.length) push({ id: `${run.seq}-wait`, at: run.at, author: "bot", message: {}, pending: true, trigger });
+      for (const [index, action] of streamed.entries()) {
+        push({ id: `${run.seq}-${index}`, at: run.at, author: "bot", message: action.message!, messageId: action.id, trigger: index === 0 ? trigger : undefined, streaming: index === streamed.length - 1 });
+      }
       continue;
     }
     if (!run.outcome.ok) {
@@ -107,7 +124,13 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
       continue;
     }
     let first = true;
+    // A turn it started answers in a run of its own: no "no reply" here.
+    let asked = false;
     for (const [index, action] of (run.actions ?? []).entries()) {
+      if (action.type === "agent") {
+        asked = true;
+        continue;
+      }
       if (action.type === "react" && action.emoji) {
         const target = (action.messageId && byMessage.get(action.messageId)) || own;
         if (target) target.reactions = [...(target.reactions ?? []), action.emoji];
@@ -119,9 +142,10 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
         first = false;
       }
     }
-    if (first) {
+    if (first && !asked) {
       const content =
-        request.kind !== "message" ? "The bot finished without replying."
+        request.kind === "agent" ? `The ${request.agent} agent's turn ended without a reply.`
+        : request.kind !== "message" ? "The bot finished without replying."
         : request.mentionsBot === false ? `No reply. On Discord the bot only notices a message that addresses it, like “${words.address}”.`
         : "No reply.";
       push({ id: `${run.seq}-none`, at: run.at, author: "system", message: { content }, outcome: run.outcome });

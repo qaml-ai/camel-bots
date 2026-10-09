@@ -775,8 +775,11 @@ export interface components {
             }[];
         };
         PreviewAction: {
-            /** @enum {string} */
-            type: "reply" | "send" | "edit" | "react";
+            /**
+             * @description agent: a turn agent.send started, whose answer is a run of its own
+             * @enum {string}
+             */
+            type: "reply" | "send" | "edit" | "react" | "agent";
             /** @description The message as the bot wrote it, once checked as Discord's would be (files by name, type and size) */
             message?: {
                 [key: string]: unknown;
@@ -785,6 +788,9 @@ export interface components {
             channel?: string;
             messageId?: string;
             emoji?: string;
+            agent?: string;
+            key?: string;
+            turn?: string;
         };
         PreviewRun: {
             seq: number;
@@ -808,8 +814,11 @@ export interface components {
             code: "saved" | "draft" | null;
             clientId: string | null;
             request: {
-                /** @enum {string} */
-                kind: "message" | "command" | "interaction" | "tool";
+                /**
+                 * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
+                 * @enum {string}
+                 */
+                kind: "message" | "command" | "interaction" | "tool" | "agent";
                 content?: string;
                 command?: string;
                 options?: {
@@ -825,6 +834,12 @@ export interface components {
                 messageId?: string;
                 /** @description A message: whether it addressed the bot */
                 mentionsBot?: boolean;
+                /** @description agent, or a tool its agent called: the agent's name */
+                agent?: string;
+                /** @description agent: the bot's key for its agent */
+                key?: string;
+                /** @description agent: its turn */
+                turn?: string;
             } | null;
             /** @description Null while it runs */
             outcome: components["schemas"]["Outcome"] | null;

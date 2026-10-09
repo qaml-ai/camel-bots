@@ -1,6 +1,7 @@
 // camel-builder, one agent per user (src/api/builder.ts), on a real node: Postgres, with Discord faked at its HTTP
-// boundary and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts). Nothing here runs bot code,
-// so it needs no v8-exec: check, save and preview are refused before they would (tests/api.test.ts runs them).
+// boundary and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts). Only the last test runs bot
+// code (a preview's AI, on v8-exec); elsewhere check, save and preview are refused before they would (tests/api.test.ts
+// runs them).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";

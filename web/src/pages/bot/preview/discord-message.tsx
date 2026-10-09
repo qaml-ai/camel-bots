@@ -71,7 +71,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
       {isBot && entry.trigger ? (
         <div className="mb-1 ml-5 flex items-center gap-1 text-xs text-dc-muted">
           <CornerUpRight aria-hidden className="size-3.5 -scale-y-100" />
-          <span className="font-medium text-dc-text/80">{asker}</span> {entry.trigger}
+          {entry.byAgent ? null : <span className="font-medium text-dc-text/80">{asker}</span>} {entry.trigger}
         </div>
       ) : null}
       <div className="flex gap-4">
@@ -111,6 +111,11 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
             <div className="mt-1 flex items-center gap-1 text-xs text-dc-muted">
               <Eye className="size-3.5" aria-hidden /> Only you can see this
             </div>
+          ) : null}
+          {entry.streaming ? (
+            <span className="mt-0.5 flex gap-0.5" role="status" aria-label={`${author.name} is still writing`}>
+              {[0, 1, 2].map((index) => <span key={index} className="size-1.5 animate-bounce rounded-full bg-dc-muted" style={{ animationDelay: `${index * 120}ms` }} />)}
+            </span>
           ) : null}
           {entry.outcome?.ok ? <OutcomeLogs outcome={entry.outcome} /> : null}
         </div>

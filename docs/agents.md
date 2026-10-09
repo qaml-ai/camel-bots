@@ -283,6 +283,28 @@ released version. JSON-RPC is answered statelessly with the SDK's `answerMcp`.
 camelRun's own: its busy-agent limit (Tier 4: 1,000 at once) and runs a minute (600) answer 429; `send` throws
 `The AI service is busy; try again in a moment`.
 
+## In the test channel
+
+A preview's `agent.send` (the web app's test channel, or camel-builder's `preview`) starts a real turn, apart from the
+live bot's in everything:
+
+- **Its own agents**: one per (bot, test data generation, code, name, key) in `preview_agents`, made from the previewed
+  code's definition (`cb-<bot>-<name>-preview-saved` for the person's saved code, `-preview-draft` for the builder's
+  working draft, upserted on every send so its agents follow the code). Their context says `preview` (the generation)
+  and `code`; the live bot's agents never get a preview's messages, nor the other way round.
+- **Its tools** run on the test data with the code that started the turn (the saved code, or the draft as it is now),
+  each as a run of the test channel ("The support agent used the tool lookup_order"). A call is refused unless its
+  agent's subject owns the bot, the tool is one its code gave it, and the test data wasn't reset since.
+- **Its answer** streams into a run of its own in the test channel (`request.kind: "agent"`), shown as it grows: the
+  stream (src/app/stream.ts) writes through `PreviewRest`, which turns each Discord call into the run's messages. A
+  command's turn takes over its response, as live. Nothing reaches Discord.
+- **Its end** is delivered to the previewed code's `agent` handler on the test data (`Bots.previewAgentEvent`): what it
+  does finishes the run, after what streamed. A turn whose test data was reset since is not delivered.
+- **Its cost** comes out of the owner's camel-builder budget (`builder_preview_spend`), never the bot's: a quarter of
+  that day's budget by default, capped by what is left; the run says what it cost.
+- **Limits**: 2 preview turns per bot at once, 50 preview agents per bot. A reset of the test data deletes its
+  generation's agents; unused ones go after a week.
+
 ## Lifecycle
 
 - **Release** (and rollback): for each of the version's agents, `upsertDefinition("cb-<bot>-<name>", …)`; a new revision

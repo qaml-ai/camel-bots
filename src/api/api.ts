@@ -5,7 +5,7 @@ import type { Auth, Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
-import { PREVIEW_WAIT_MS } from "./preview-runs.ts";
+import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import * as S from "./schemas.ts";
 
 export interface ApiConfig {

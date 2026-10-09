@@ -194,7 +194,8 @@ export const outcomeSchema = z.object({
 export type EventOutcome = z.infer<typeof outcomeSchema>;
 
 export const previewActionSchema = z.object({
-  type: z.enum(["reply", "send", "edit", "react"]),
+  /** agent: a turn the handler's agent.send started, whose answer is a run of its own. */
+  type: z.enum(["reply", "send", "edit", "react", "agent"]),
   /** As Discord would get it; anything the preview can't draw becomes a note instead. */
   message: z.unknown().optional().transform((message): OutgoingMessage | undefined => {
     if (message === undefined) return undefined;
@@ -205,6 +206,7 @@ export const previewActionSchema = z.object({
   messageId: z.string().optional(),
   emoji: z.string().optional(),
   channel: z.string().optional(),
+  agent: z.string().optional(),
 });
 export type PreviewAction = Omit<z.output<typeof previewActionSchema>, "message"> & { message?: OutgoingMessage };
 
@@ -220,7 +222,8 @@ export const previewRunSchema = z.object({
   clientId: z.string().nullable(),
   request: z
     .object({
-      kind: z.enum(["message", "command", "interaction", "tool"]),
+      /** agent: an agent turn's answer, streamed while it runs, then what the bot's agent handler did. */
+      kind: z.enum(["message", "command", "interaction", "tool", "agent"]),
       content: z.string().optional(),
       command: z.string().optional(),
       options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
@@ -230,6 +233,9 @@ export const previewRunSchema = z.object({
       /** A message's own id, or the message whose component was used. */
       messageId: z.string().optional(),
       mentionsBot: z.boolean().optional(),
+      /** agent, or a tool its agent called: which agent, and the bot's key for it. */
+      agent: z.string().optional(),
+      key: z.string().optional(),
     })
     .nullable(),
   /** Null while it runs. */

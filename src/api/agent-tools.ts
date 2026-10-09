@@ -4,7 +4,9 @@ import { serveTools } from "@camelai/run/server";
 import type { ToolEvent } from "../types.ts";
 import type { Dispatched } from "../app/dispatcher.ts";
 import type { Versions } from "../app/versions.ts";
-import { toolsAudience } from "../app/agents.ts";
+import { toolsAudience, type PreviewTurn } from "../app/agents.ts";
+import type { PreviewRun } from "../app/preview-runs.ts";
+import type { BotToolSpec } from "../types.ts";
 
 export const AGENT_TOOLS_PATH = /^\/agents\/mcp\/([A-Za-z0-9_-]{1,64})$/;
 
@@ -19,6 +21,8 @@ export interface AgentToolsConfig {
   publicUrl: string;
   publicAliases?: string[];
   fetch?: typeof globalThis.fetch;
+  /** A preview's agent's call (Bots.previewTool): run on its code and test data, as a run of its test channel. */
+  previewTool?: (input: { bot: string; preview: Omit<PreviewTurn, "run">; name: string; args: Record<string, unknown>; call: ToolEvent["call"] }) => Promise<PreviewRun>;
 }
 
 const failure = (message: string): CallToolResult => ({ content: [{ type: "text", text: message }], isError: true });
@@ -36,13 +40,55 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
   const audience = (tenant: string, bot: string) => [toolsAudience(tenant, bot, config.publicUrl),
     ...[config.publicUrl, ...(config.publicAliases ?? [])].map(base => new URL(`/agents/mcp/${bot}`, base).toString())];
 
+  /** A preview's agent's tools: its code's, as its last send recorded them. */
+  const previewTools = async (bot: string, agent: string): Promise<BotToolSpec[] | null> => {
+    const { rows } = await db.query("select tools from preview_agents where bot = $1 and agent_id = $2", [bot, agent]);
+    return rows[0] ? rows[0].tools as BotToolSpec[] : null;
+  };
+  const asTool = (tool: BotToolSpec): McpTool => ({ name: tool.name, description: tool.description, inputSchema: tool.input });
+
+  /**
+   * A call by one of a preview's agents (its token's context names the test data's generation and the code): only
+   * while its subject owns the bot, only its own tools, run on its test data (never the live bot's), and shown in the
+   * test channel.
+   */
+  const previewCall = async (bot: string, name: string, args: Record<string, unknown>, context: ToolContext): Promise<CallToolResult> => {
+    const identity = context.identity!;
+    const agent = identity.context?.agent, key = identity.context?.key, code = identity.context?.code;
+    const generation = Number(identity.context?.preview);
+    if (typeof agent !== "string" || typeof key !== "string" || (code !== "saved" && code !== "draft") || !Number.isInteger(generation)) return failure("This agent is not one of this bot's");
+    const { rows } = await db.query("select owner from app_bots where bot = $1", [bot]);
+    const tools = await previewTools(bot, identity.agent);
+    if (!rows[0] || identity.subject !== rows[0].owner || !tools || !config.previewTool) return failure("This agent is not one of this bot's");
+    if (!tools.some(tool => tool.name === name)) return failure(`This agent has no tool ${name}`);
+    const turn = (await db.query("select id, preview from bot_agent_turns where agent_id = $1 and state = 'running' order by created_at limit 1", [identity.agent])).rows[0];
+    let run: PreviewRun;
+    try {
+      run = await config.previewTool({
+        bot, preview: { owner: rows[0].owner, generation, code, actor: turn?.preview?.actor ?? "person" }, name, args: args ?? {},
+        call: { id: context.idempotencyKey, agent: { name: agent, key }, turn: turn?.id ?? null },
+      });
+    } catch (error) {
+      return failure(`The tool did not run: ${(error as Error).message}`);
+    }
+    if (!run.outcome?.ok) return failure(run.outcome?.error ?? "The tool failed");
+    const value = run.outcome.result ?? null;
+    return {
+      content: [{ type: "text", text: JSON.stringify(value) }],
+      ...(value && typeof value === "object" && !Array.isArray(value) ? { structuredContent: value as Record<string, unknown> } : {}),
+    };
+  };
+
   const server = (bot: string): ToolServer => ({
-    async listTools(): Promise<McpTool[]> {
+    async listTools(context): Promise<McpTool[]> {
+      const identity = context?.identity;
+      if (identity?.context?.preview !== undefined) return identity.context.bot === bot ? ((await previewTools(bot, identity.agent)) ?? []).map(asTool) : [];
       const version = await versions.released(bot);
-      return (version?.manifest.tools ?? []).map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.input }));
+      return (version?.manifest.tools ?? []).map(asTool);
     },
     async callTool(name: string, args: Record<string, unknown>, context: ToolContext): Promise<CallToolResult> {
       const identity = context.identity;
+      if (identity?.context?.preview !== undefined) return identity.context.bot === bot ? previewCall(bot, name, args, context) : failure("This agent is not one of this bot's");
       const agent = identity?.context?.agent, key = identity?.context?.key;
       if (!identity || identity.context?.bot !== bot || typeof agent !== "string" || typeof key !== "string") return failure("This agent is not one of this bot's");
       const { rows } = await db.query(`

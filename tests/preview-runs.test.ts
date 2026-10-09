@@ -1,11 +1,11 @@
-// A bot's test channel (src/api/preview-runs.ts, src/app/preview.ts): what a preview records of a bot's Discord
+// A bot's test channel (src/app/preview-runs.ts, src/app/preview.ts): what a preview records of a bot's Discord
 // actions (the bot's own message shape, checked as Discord's would be), which messages address the bot there, and the
 // transcript the web app's panel and camel-builder share, on Postgres: runs as they start and end, waiting for news,
 // pruning, the builder's transcript and the news that leads the person's next message.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RecordingDiscordHost, previewMentionsBot } from "../src/app/preview.ts";
-import { PREVIEW_KEEP, PreviewRuns, runLine, type PreviewRun } from "../src/api/preview-runs.ts";
+import { PreviewRest, RecordingDiscordHost, previewMentionsBot, type PreviewAction } from "../src/app/preview.ts";
+import { PREVIEW_KEEP, PreviewRuns, runLine, type PreviewRun } from "../src/app/preview-runs.ts";
 import type { MessageEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -150,4 +150,37 @@ test("the transcript: runs as they start and end, news waited for, kept to the n
   await db.query("delete from discord_bots where bot = 'dice'");
   await db.query("delete from app_bots where bot = 'dice'");
   assert.equal((await db.query("select count(*)::int as n from preview_runs where bot = 'dice'")).rows[0].n, 0);
+});
+
+test("an agent's stream in a preview: its Discord calls become the run's messages, saved as they change", async () => {
+  const saved: PreviewAction[][] = [];
+  let actions: PreviewAction[] = [{ type: "reply", id: "1", message: { content: "an earlier stream" } }];
+  const runs = {
+    get: async () => ({ actions }),
+    progress: async (_bot: string, _seq: number, next: PreviewAction[]) => { actions = structuredClone(next); saved.push(actions); },
+  };
+  // A reply in a channel: posted, edited as it grows, a follow-up, one deleted when the answer came out shorter.
+  const rest = new PreviewRest(runs, "dice", 7);
+  assert.deepEqual(await rest.post("/channels/9/typing"), {});
+  const first = await rest.post<{ id: string }>("/channels/9/messages", { body: { content: "Let me", message_reference: { message_id: "5" } } });
+  await rest.patch(`/channels/9/messages/${first.id}`, { body: { content: "Let me look." } });
+  const second = await rest.post<{ id: string }>("/channels/9/messages", { body: { content: "more" } });
+  await rest.delete(`/channels/9/messages/${second.id}`);
+  await rest.patch(`/channels/9/messages/${first.id}`, { files: [{ name: "a.png", data: new Uint8Array(3), contentType: "image/png" }] });
+  assert.deepEqual(actions, [
+    { type: "reply", id: "1", message: { content: "an earlier stream" } },
+    { type: "reply", id: first.id, message: { content: "Let me look.", files: [{ name: "a.png", contentType: "image/png", size: 3 }] } },
+  ]);
+  assert.equal(saved.length, 5);
+
+  // An interaction's: its response is the first message, made by the first write; follow-ups after it.
+  actions = [];
+  const hook = new PreviewRest(runs, "dice", 8);
+  const original = await hook.patch<{ id: string }>("/webhooks/preview/preview/messages/@original", { body: { content: "Thinking" } });
+  await hook.patch("/webhooks/preview/preview/messages/@original", { body: { content: "Thinking harder" } });
+  const followUp = await hook.post<{ id: string }>("/webhooks/preview/preview", { body: { content: "and more", flags: 64 } });
+  assert.deepEqual(actions, [
+    { type: "reply", id: original.id, message: { content: "Thinking harder" } },
+    { type: "reply", id: followUp.id, message: { content: "and more", ephemeral: true } },
+  ]);
 });

@@ -9,7 +9,9 @@ import type pg from "pg";
 import { transaction } from "../db.ts";
 import type { AgentEvent, Snowflake } from "../types.ts";
 import type { BotDirectory, DiscordRest } from "../discord/index.ts";
-import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents } from "./agents.ts";
+import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
+import { previewBudgetUsed } from "./ai.ts";
+import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { RequestRecord } from "./camelrun.ts";
 import type { Dispatched } from "./dispatcher.ts";
 import { STREAM_LIMITS, TurnStream, type StreamState } from "./stream.ts";
@@ -29,6 +31,15 @@ export interface TurnsOptions {
   keepDays?: number;
   /** Agents unused this long are deleted. */
   idleDays?: number;
+  /** The test channels' runs, which previews' turns stream into. */
+  runs?: PreviewProgress;
+  /** Each person's camel-builder budget per UTC day, as a preview's turn stopped at it says. */
+  previewDailyUsd?: number;
+  /**
+   * Deliver a preview's ended turn to the previewed code's `agent` handler on its test data (Bots.previewAgentEvent),
+   * finishing its run: `costUsd` is what the turn cost.
+   */
+  previewDeliver?: (event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>;
 }
 
 /** How a turn ended, as its row keeps it and its agent event says it. */
@@ -38,11 +49,11 @@ interface TurnRow {
   id: string; bot: string; name: string; key: string; agent_id: string; state: string;
   guild: string | null; channel: string | null; user_id: string | null; user_name: string | null; data: Record<string, string>;
   stream: StreamState | null; interaction_token: string | null; interaction_app: string | null; budget_usd: string;
-  outcome: TurnEnd | null; created_at: Date; ended_at: Date | null;
+  outcome: TurnEnd | null; created_at: Date; ended_at: Date | null; cost_usd: string | null; preview: PreviewTurn | null;
 }
 
 /** How an ended request reads to the bot: its phase, text, and the stop or error. */
-export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: number): TurnEnd & { costUsd: number } {
+export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: number, used = dailyLimit(dailyUsd)): TurnEnd & { costUsd: number } {
   const result = record.outcome?.result;
   const costUsd = Number(result?.usage?.costUsd ?? 0) + Number(result?.usage?.subagentCostUsd ?? 0) + Number(result?.usage?.imageCostUsd ?? 0);
   const text = result?.reply ?? "";
@@ -54,7 +65,7 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
   if (stopped === "spend_limit" || code === "spend_limit") {
     // camelRun says the same for either limit: the turn's own (its budget, or what was left of the day) stops it once
     // spent; stopped short of it, the tenant's monthly cap did.
-    if (costUsd >= budgetUsd * 0.99) return text ? { phase: "done", text, stopped: "budget", costUsd } : failed("budget", dailyLimit(dailyUsd));
+    if (costUsd >= budgetUsd * 0.99) return text ? { phase: "done", text, stopped: "budget", costUsd } : failed("budget", used);
     return failed("service", SERVICE_LIMIT);
   }
   if (code === "aborted" || code === "cancelled") return failed("stopped", "The turn was stopped");
@@ -205,10 +216,13 @@ export class Turns {
 
   private async stream(row: TurnRow): Promise<TurnStream | undefined> {
     if (!row.stream) return undefined;
-    const rest = await this.options.discord(row.bot);
+    // A preview's streams into its run in the test channel, never Discord.
+    const { runs } = this.options;
+    const rest = row.preview ? (runs ? new PreviewRest(runs, row.bot, row.preview.run) : undefined) : await this.options.discord(row.bot);
+    if (!rest) return undefined;
     const until = new Date(row.created_at).getTime() + STREAM_LIMITS.interactionMs;
     return new TurnStream({
-      bot: row.bot, rest, directory: this.options.directory, state: row.stream,
+      bot: row.bot, rest, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream,
       ...(row.interaction_token && row.interaction_app ? { interaction: { applicationId: row.interaction_app, token: row.interaction_token, until } } : {}),
       save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1", [row.id, JSON.stringify(state)]); },
       download: (image, maxBytes) => this.options.agents.camelRun.download(row.agent_id, image, maxBytes),
@@ -259,7 +273,7 @@ export class Turns {
   /** Record how the turn ended and what it cost (only while this node holds it), then deliver it. */
   private async end(row: TurnRow, record: RequestRecord, stream: TurnStream | undefined) {
     const { db, node, dailyUsd } = this.options;
-    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd);
+    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd, row.preview ? previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd) : undefined);
     if (stream) {
       const shown = streamNote(end, stream.hasImages);
       await stream.finish(shown.text, shown.note);
@@ -269,7 +283,12 @@ export class Turns {
         update bot_agent_turns set state = 'ended', outcome = $3, cost_usd = $4, ended_at = now(), interaction_token = null
         where id = $1 and state = 'running' and lease_node = $2 returning *`, [row.id, node, JSON.stringify(end), costUsd]);
       if (!rows[0]) return null;
-      if (costUsd > 0) {
+      // A preview's is its owner's, from their camel-builder budget.
+      if (costUsd > 0 && row.preview) {
+        await sql.query(`
+          insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
+          on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [row.preview.owner, costUsd]);
+      } else if (costUsd > 0) {
         await sql.query(`
           insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
           on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [row.bot, costUsd]);
@@ -298,7 +317,12 @@ export class Turns {
       messages: (row.stream?.messages ?? []).map(message => message.id as Snowflake), data: row.data ?? {}, delivery: row.id,
     };
     let result: Dispatched;
-    try { result = await this.options.dispatch(event); }
+    const { previewDeliver } = this.options;
+    try {
+      result = row.preview
+        ? previewDeliver ? await previewDeliver(event, row.preview, Number(row.cost_usd ?? 0)) : { ran: false, reason: "Previews are not set up on this node", retry: true }
+        : await this.options.dispatch(event);
+    }
     catch (error) { result = { ran: false, reason: (error as Error).message, retry: true }; }
     const stale = row.ended_at && Date.now() - new Date(row.ended_at).getTime() > 24 * 3600_000;
     if (!result.ran && result.retry && !stale) {

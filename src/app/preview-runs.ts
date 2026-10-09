@@ -1,6 +1,6 @@
 import type { Db } from "../db.ts";
 import type { EventOutcome, Snowflake } from "../types.ts";
-import type { PreviewAction, PreviewMessage } from "../app/preview.ts";
+import type { PreviewAction, PreviewMessage } from "./preview.ts";
 
 /**
  * A bot's test channel, as the web app's panel and camel-builder share it (docs/discord-ui.md, "Test channel"): every
@@ -17,13 +17,15 @@ export const PREVIEW_WAIT_MS = 20_000;
 const POLL_MS = 1_000;
 /** A run still unfinished after this is shown as cut short: its node went away before it ended. */
 const STALE_MS = 5 * 60_000;
+const AGENT_STALE_MS = 40 * 60_000;
 
 export type PreviewActor = "person" | "builder";
 export type PreviewCode = "saved" | "draft";
 
 /** The event as asked, with what the preview gave it: its message's id, and whether it got the bot's attention. */
 export interface PreviewRunRequest {
-  kind: "message" | "command" | "interaction" | "tool";
+  /** agent: an agent turn's answer, streamed while it runs, then what the bot's `agent` handler did. */
+  kind: "message" | "command" | "interaction" | "tool" | "agent";
   content?: string;
   command?: string;
   options?: Record<string, string | number | boolean>;
@@ -35,6 +37,10 @@ export interface PreviewRunRequest {
   messageId?: Snowflake;
   /** A message: whether it addressed the bot, as Discord would tell it (`mentionsBot`). */
   mentionsBot?: boolean;
+  /** agent: which agent (its name and the bot's key for it), and its turn. */
+  agent?: string;
+  key?: string;
+  turn?: string;
 }
 
 export interface PreviewRun {
@@ -57,7 +63,8 @@ const COLUMNS = "seq, rev, bot, actor, kind, code, client_id, request, outcome, 
 
 function runOf(row: Record<string, unknown>): PreviewRun {
   const at = new Date(row.at as string).getTime();
-  const stale = row.kind === "run" && row.outcome === null && Date.now() - at > STALE_MS;
+  // An agent's turn may run for minutes (its maxSeconds), then be delivered.
+  const stale = row.kind === "run" && row.outcome === null && Date.now() - at > ((row.request as PreviewRunRequest | null)?.kind === "agent" ? AGENT_STALE_MS : STALE_MS);
   return {
     seq: Number(row.seq), rev: Number(row.rev), at, actor: row.actor as PreviewActor, kind: row.kind as PreviewRun["kind"],
     code: (row.code as PreviewCode | null) ?? null, clientId: (row.client_id as string | null) ?? null,
@@ -92,6 +99,18 @@ export class PreviewRuns {
     this.wake(bot);
     // Pruned meanwhile (hundreds of runs while it ran): it is still the caller's answer.
     return rows[0] ? runOf(rows[0]) : { seq, rev: 0, at: Date.now(), actor: "person", kind: "run", code: null, clientId: null, request: null, outcome, actions, costUsd };
+  }
+
+  /** A run as it is now. */
+  async get(bot: string, seq: number): Promise<PreviewRun | null> {
+    const { rows } = await this.db.query(`select ${COLUMNS} from preview_runs where bot = $1 and seq = $2`, [bot, seq]);
+    return rows[0] ? runOf(rows[0]) : null;
+  }
+
+  /** What a running run has done so far (an agent's answer as it streams), shown while it runs. */
+  async progress(bot: string, seq: number, actions: PreviewAction[]): Promise<void> {
+    await this.db.query(`update preview_runs set actions = $3, rev = nextval('preview_runs_rev') where bot = $1 and seq = $2 and outcome is null`, [bot, seq, JSON.stringify(actions)]);
+    this.wake(bot);
   }
 
   /** A reset of the bot's test data, in its transcript. */
@@ -215,6 +234,7 @@ function triggerText(request: PreviewRunRequest): string {
     case "command": return `used /${request.command}${Object.entries(request.options ?? {}).map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("")}`;
     case "interaction": return `clicked ${request.customId}${request.values?.length ? ` (picked ${request.values.join(", ")})` : ""}`;
     case "tool": return `called tool ${request.tool}(${clip(JSON.stringify(request.args ?? {}), 120)})`;
+    case "agent": return `agent ${request.agent} (key ${request.key}) answered`;
   }
 }
 
@@ -242,17 +262,18 @@ function resultText(run: PreviewRun): string {
   const done: string[] = [];
   for (const action of actions ?? []) {
     if (action.type === "react") done.push(`reacted ${action.emoji}`);
+    else if (action.type === "agent") done.push(`asked agent ${action.agent} (key ${action.key}; its answer is a run of its own)`);
     else if (action.type === "edit") done.push(`edited message ${action.messageId}: ${messageText(action.message)}`);
     else done.push(`${action.type === "reply" ? "replied" : `sent to channel ${action.channel}`} (message ${action.id}): ${messageText(action.message)}`);
   }
-  if (!done.length) done.push(request?.kind === "message" && request.mentionsBot === false ? "no reply (the message didn't address the bot: mentionsBot was false)" : "no reply");
+  if (!done.length && request?.kind !== "tool") done.push(request?.kind === "message" && request.mentionsBot === false ? "no reply (the message didn't address the bot: mentionsBot was false)" : "no reply");
   if (outcome.result !== undefined) done.push(`result ${clip(JSON.stringify(outcome.result), 200)}`);
   return done.join("; ");
 }
 
 /** A run as a line of the transcript; the builder's own transcript says which code ran (`reader` "builder"). */
 export function runLine(run: PreviewRun, reader: "person" | "builder"): string {
-  const who = run.actor === "builder" ? "you" : "the person";
+  const who = run.request?.kind === "agent" ? "the bot's" : run.request?.kind === "tool" && run.request.agent ? `the bot's agent ${run.request.agent}` : run.actor === "builder" ? "you" : "the person";
   if (run.kind === "reset") return `#${run.seq} ${who} reset the test data`;
   const code = reader === "builder" ? ` [${run.code === "draft" ? "draft" : "saved code"}]` : "";
   const logs = (run.outcome?.logs ?? []).slice(-4).map(log => `[${log.level}] ${clip(log.message.split("\n")[0], 160)}`);

@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome } from "../types.ts";
-import { DiscordBotHost, HostError, type BotDirectory, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, isSnowflake, type BotDirectory, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
-import type { Ai } from "./ai.ts";
-import type { BotAgents } from "./agents.ts";
+import { previewSpent, type Ai } from "./ai.ts";
+import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
 import { RecordingDiscordHost, type PreviewAction } from "./preview.ts";
 import type { Schedules } from "./schedules.ts";
@@ -49,7 +49,11 @@ export type Dispatched = { ran: false; reason: string; retry?: boolean } | { ran
  * A draft's event run against the bot's preview database (`store`), never its live one. Its AI is paid from `owner`'s
  * camel-builder budget, not the bot's.
  */
-export interface PreviewRequest { bot: string; owner?: string; store: string; script: string; manifest: BotManifest; event: BotEvent }
+export interface PreviewRequest {
+  bot: string; owner?: string; store: string; script: string; manifest: BotManifest; event: BotEvent;
+  /** Which test data and code, and who ran it: what a turn its agent.send starts carries (src/app/agents.ts). */
+  preview?: { generation: number; code: "saved" | "draft"; actor: "person" | "builder" };
+}
 /** `costUsd`: what its AI cost. */
 export interface PreviewResult { outcome: EventOutcome; actions: PreviewAction[]; costUsd: number }
 
@@ -269,6 +273,34 @@ export class Dispatcher {
     };
   }
 
+  /** A preview's ctx.agent: its own agents when it says whose and which test data (else a note that it ran none). */
+  private previewAgents(request: PreviewRequest, discord: RecordingDiscordHost, budget: () => Promise<number>, logs: EventOutcome["logs"]): BotHost["agent"] {
+    const { agents } = this.options;
+    const { bot, event, manifest, owner, preview } = request;
+    if (!agents || !owner || !preview) {
+      return {
+        send: async (name, key) => { logs.push({ level: "warn", message: `agent.send to ${name ?? "the agent"} (key ${key}) was not run: a preview starts no agent turns here`, at: Date.now() }); return { turn: "preview" }; },
+        stop: async () => {},
+        reset: async () => {},
+      };
+    }
+    const turn = { owner, ...preview };
+    // Its answer takes the interaction's response only while the handler hasn't answered it.
+    const stream: StreamHost = {
+      takeResponse: () => discord.takeResponse(),
+      checkChannel: async (channel: unknown) => { if (!isSnowflake(channel)) throw new HostError("channel must be a Discord channel id"); return channel; },
+    };
+    return {
+      send: async (name, key, text, options) => {
+        const started = await agents.sendPreview({ bot, manifest, preview: turn, budget, event, name, key, text, options, stream });
+        discord.actions.push({ type: "agent", agent: started.agent, key, turn: started.turn });
+        return { turn: started.turn };
+      },
+      stop: (name, key) => agents.stopPreview(bot, preview, manifest, name, key),
+      reset: (name, key) => agents.resetPreviewAgent(bot, preview, manifest, name, key),
+    };
+  }
+
   private async previewHere(request: PreviewRequest): Promise<PreviewResult> {
     const { store, outbound, ai } = this.options;
     const { bot, event } = request;
@@ -288,6 +320,8 @@ export class Dispatcher {
           return previewBudget(owner);
         },
       },
+      /** What is left for this preview: the builder's left, less what previews spent today. */
+      left: async () => (await payer.preview.budget()) - await previewSpent(this.options.db, owner ?? ""),
       spent: (usd: number) => { costUsd += usd; },
     };
     const host: BotHost = {
@@ -299,12 +333,8 @@ export class Dispatcher {
       images: { generate: request => ai.image(payer, request) },
       // A preview sets no schedules: they would fire the live bot.
       schedule: { every: async () => {}, at: async () => {}, cancel: async () => {} },
-      // A preview starts no turns: they would be real, and stream into Discord.
-      agent: {
-        send: async (name, key) => { previewLogs.push({ level: "warn", message: `agent.send to ${name ?? "the agent"} (key ${key}) was not run: a preview starts no agent turns`, at: Date.now() }); return { turn: "preview" }; },
-        stop: async () => {},
-        reset: async () => {},
-      },
+      // A preview's turns are real, on agents of its own, streamed into its test channel, never Discord.
+      agent: this.previewAgents(request, discord, payer.left, previewLogs),
       log: () => {},
     };
     const version: BotVersion = { bot, version: 0, script: request.script, manifest: request.manifest, createdAt: Date.now() };
