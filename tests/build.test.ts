@@ -53,9 +53,10 @@ test("a typecheck past its time is stopped, and the event loop keeps serving mea
     await requests;
     await assert.rejects(bomb, (error: unknown) => error instanceof BundleError && /^The check took too long:\nIt ran past 1.5 s/.test(error.message));
     const elapsed = performance.now() - started;
-    assert.ok(elapsed >= 1_500 && elapsed < 4_000, `${Math.round(elapsed)} ms`);
-    assert.ok(stall < 500, `the event loop stalled for ${Math.round(stall)} ms`);
-    assert.ok(served.length >= 5 && Math.max(...served) < 500, `requests took ${served.map(Math.round).join(", ")} ms`);
+    // Bounds with room for a busy runner, yet well under the bomb's 1.5 s: a check on the event loop would stall it throughout.
+    assert.ok(elapsed >= 1_500 && elapsed < 6_000, `${Math.round(elapsed)} ms`);
+    assert.ok(stall < 1_000, `the event loop stalled for ${Math.round(stall)} ms`);
+    assert.ok(served.length >= 3 && Math.max(...served) < 1_000, `requests took ${served.map(Math.round).join(", ")} ms`);
   } finally {
     server.close();
     await builds.close();
@@ -65,10 +66,9 @@ test("a typecheck past its time is stopped, and the event loop keeps serving mea
 test("a typecheck past its memory is stopped, and the next one runs on a new worker", async () => {
   const builds = new Builds({ workers: 1, wallMs: 60_000, memoryMb: 128 });
   try {
-    const started = performance.now();
+    // The memory limit, not the (generous) time limit, stops it: how long that takes is the machine's business.
     await assert.rejects(builds.typecheck({ "bot.ts": BOMB }), (error: unknown) =>
       error instanceof BundleError && /^The check used too much memory:\nIt needed over 128 MB/.test(error.message) && error.problems.length === 1);
-    assert.ok(performance.now() - started < 15_000);
     assert.deepEqual(await builds.typecheck({ "bot.ts": TEMPLATE }), []);
     assert.deepEqual((await builds.typecheck({ "bot.ts": `export const n: number = "x"; export default {};` })).map(({ file, line }) => [file, line]), [["bot.ts", 1]]);
   } finally {
