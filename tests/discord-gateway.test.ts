@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { MessageEvent } from "../src/types.ts";
 import { EDGE_INTENTS } from "../src/discord/api.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
-import { Gateway, gatewayHandler, shardOf } from "../src/discord/gateway.ts";
+import { Gateway, gatewayHandler, IdentifyQueue, shardOf } from "../src/discord/gateway.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeGateway, FakeRest, snowflake, until } from "./discord/fakes.ts";
 
@@ -43,12 +43,26 @@ test("identifies every shard with its shard pair and the intents", async () => {
 });
 
 test("identify spacing: one per interval per rate-limit key", async () => {
+  // When the queue lets each shard identify, which it then sends at once. Not when READY comes back: under load the
+  // first READY can come back late enough to land within the interval of the second (129 ms apart on a busy runner).
   const stamps: number[] = [];
-  const { gateway, ready } = start({ identifyIntervalMs: 200 });
-  gateway.on("ready", () => stamps.push(Date.now()));
-  await ready;
-  await until(() => stamps.length === 2, 3000);
-  assert.ok(stamps[1]! - stamps[0]! >= 150, `identifies ${stamps[1]! - stamps[0]!} ms apart`);
+  const wait = IdentifyQueue.prototype.wait;
+  IdentifyQueue.prototype.wait = async function (this: IdentifyQueue, shard: number) {
+    await wait.call(this, shard);
+    stamps.push(Date.now());
+  };
+  try {
+    const { gateway, ready } = start({ identifyIntervalMs: 200 });
+    let readies = 0;
+    gateway.on("ready", () => readies++);
+    await ready;
+    await until(() => readies === 2, 3000);
+  } finally {
+    IdentifyQueue.prototype.wait = wait;
+  }
+  assert.equal(identifies().length, 2);
+  // A timer can fire a millisecond before Date.now() reaches its due time.
+  assert.ok(stamps[1]! - stamps[0]! >= 199, `identifies ${stamps[1]! - stamps[0]!} ms apart`);
 });
 
 test("runs only the shards it is given", async () => {
