@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { MockWindow } from "./mock-discord";
 
 /** The Discord-style UI's create flow (docs/discord-ui.md "Making a bot"). */
 
@@ -13,22 +14,21 @@ const fade = (page: Page) => footer(page).evaluate((element) => getComputedStyle
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 
 /**
- * The mock server, reached from inside the page (mock mode, Vite's dev server): your bots' names as it has them, and a
+ * The mock server, reached from inside the page (mock mode): your bots' names as it has them, and a
  * bot made behind the flow's back, as another tab would.
  */
-const API = "/src/api/index.ts";
 const serverNames = (page: Page) =>
-  page.evaluate(async (path) => {
-    const { api } = await import(/* @vite-ignore */ path);
+  page.evaluate(async () => {
+    const { api } = window as unknown as MockWindow;
     return ((await api.bots()) as Array<{ name: string }>).map((bot) => bot.name).sort();
-  }, API);
+  });
 const makeElsewhere = (page: Page, botName: string) =>
   page.evaluate(
-    async ([path, botName]) => {
-      const { api } = await import(/* @vite-ignore */ path);
+    async (botName) => {
+      const { api } = window as unknown as MockWindow;
       await api.createBot({ name: botName, description: "Made in another tab" });
     },
-    [API, botName],
+    botName,
   );
 
 /** "Step 2 of 3", and that many dots. */

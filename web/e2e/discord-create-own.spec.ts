@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { MockWindow } from "./mock-discord";
 
 /** The create flow on your own Discord app: connect it with its token, name it, and Create under it. */
 
@@ -10,14 +11,12 @@ const found = (page: Page) => page.locator("[data-slot=found-app]");
 /** A bot token the mock's pretend Discord takes: the app's id in base64, then any secret ("reset" and "grant" mean things). */
 const tokenFor = (id: string, secret = "mockSecretPartOfTheTokenDoNotU") => `${Buffer.from(id).toString("base64").replace(/=+$/, "")}.GmOcK1.${secret}`;
 
-/** The mock server, reached from inside the page (mock mode, Vite's dev server). */
-const API = "/src/api/index.ts";
 type Server = { apps: Array<{ id: string; name: string; avatarUrl: string | null; botId: string | null; messageContent: boolean }>; bots: Array<{ id: string; name: string; avatarEmoji: string; app: { id: string } | null }> };
 const server = (page: Page): Promise<Server> =>
-  page.evaluate(async (path) => {
-    const { api } = await import(/* @vite-ignore */ path);
+  page.evaluate(async () => {
+    const { api } = window as unknown as MockWindow;
     return { apps: await api.apps(), bots: await api.bots() };
-  }, API);
+  });
 
 /** Seeded mode's mochi, quizzy and penny: a trivia bot that chats, on your own app, at "Connect your Discord app". */
 async function toConnect(page: Page, mock = "seeded") {
@@ -152,11 +151,11 @@ test("when Discord says a name change is too soon, nothing is made, and you can 
   await page.getByRole("group", { name: "Apps you connected before" }).getByRole("button", { name: "Marble" }).click();
   await button(page, "Continue").click();
   // Two name changes in the last hour, made elsewhere (Discord allows about two an hour), then a third here.
-  await page.evaluate(async (path) => {
-    const { api } = await import(/* @vite-ignore */ path);
+  await page.evaluate(async () => {
+    const { api } = window as unknown as MockWindow;
     await api.updateApp("1300000000000000101", { name: "Marble 2" });
     await api.updateApp("1300000000000000101", { name: "Marble" });
-  }, API);
+  });
   await page.getByRole("textbox", { name: "Name" }).fill("Marbles");
   await button(page, "Create Marbles").click();
   await expect(page.getByRole("alert").filter({ hasText: /Try again in/ })).toBeVisible();
@@ -279,11 +278,11 @@ test("an app with no picture can keep Discord's default when a picture change is
   await button(page, "Continue").click();
   await expect(page.getByRole("radio", { name: "Picture 💡" })).toBeChecked();
   // Two picture changes in the last hour, made elsewhere, then a third here.
-  await page.evaluate(async (path) => {
-    const { api } = await import(/* @vite-ignore */ path);
+  await page.evaluate(async () => {
+    const { api } = window as unknown as MockWindow;
     await api.updateApp("1300000000000000046", { avatar: "data:image/png;base64,AAAA" });
     await api.updateApp("1300000000000000046", { avatar: null });
-  }, API);
+  });
   const name = await page.getByRole("textbox", { name: "Name" }).inputValue();
   await button(page, `Create ${name}`).click();
   await expect(page.getByRole("alert").filter({ hasText: /Try again in/ })).toBeVisible();
@@ -303,14 +302,14 @@ test("a second try after Create failed makes the bot with the picture already se
   await button(page, "Continue").click();
   await page.getByRole("radio", { name: "Picture 🐙" }).check({ force: true });
   // The picture goes to Discord, then making the bot fails once.
-  await page.evaluate(async (path) => {
-    const { api } = await import(/* @vite-ignore */ path);
+  await page.evaluate(async () => {
+    const { api } = window as unknown as MockWindow;
     const make = api.createBot;
     api.createBot = async () => {
       api.createBot = make;
       throw new Error("Something went wrong. Try again.");
     };
-  }, API);
+  });
   const name = await page.getByRole("textbox", { name: "Name" }).inputValue();
   await button(page, `Create ${name}`).click();
   await expect(page.getByText("Something went wrong. Try again.")).toBeVisible();

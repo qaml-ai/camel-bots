@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { MockWindow } from "./mock-discord";
 
 /**
  * The Discord-style UI's home: the chat with camel-builder about all your bots, and the test channel of
@@ -27,15 +28,13 @@ const open = async (page: Page, query = "", fast = true) => {
   await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
 };
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-/** The mock server, reached from inside the page (mock mode, Vite's dev server). */
-const API = "/src/api/index.ts";
 const deleteBots = (page: Page, ids: string[]) =>
   page.evaluate(
-    async ([path, list]) => {
-      const { api } = await import(/* @vite-ignore */ path as string);
-      for (const id of list as string[]) await api.deleteBot(id);
+    async (list) => {
+      const { api } = window as unknown as MockWindow;
+      for (const id of list) await api.deleteBot(id);
     },
-    [API, ids] as const,
+    ids,
   );
 /** A token the mock "Discord" accepts. */
 const TOKEN = `${Buffer.from("1300000000000000042").toString("base64").replace(/=+$/, "")}.GmOcK1.${"mockSecretPartOfTheTokenDoNotUse".slice(0, 30)}`;
@@ -174,8 +173,9 @@ test("asks for a bot token on a card with the private token field, never in the 
   await field.fill("not a token");
   await field.press("Enter");
   await expect(card).toContainText("That's not a bot token.");
+  // A token is checked once typing stops (300 ms): no Enter, which a busy machine could send after the check had
+  // already taken the field away.
   await field.fill(TOKEN);
-  await field.press("Enter");
   await expect(card).toContainText(/Connected: \S+/);
   await expect(card).toContainText("Token saved privately. camel-builder never saw it.");
   await expect(page.getByText("Say the word and I'll move @penny onto it.")).toBeVisible();
@@ -301,7 +301,6 @@ test("when the page's own answer to a token request fails too, the card says so 
   const field = card.getByLabel("Bot token");
   await expect(field).toBeFocused();
   await field.fill(TOKEN);
-  await field.press("Enter");
   await expect(card).toContainText(/Connected: \S+/);
   await expect(card.getByRole("alert")).toHaveText("Your answer didn't go through. Try again.");
   await card.getByRole("button", { name: "Tell camel-builder" }).click();

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { authorize } from "./mock-discord";
+import { authorize, type MockWindow } from "./mock-discord";
 
 /** The Discord-style bot page's Versions, Channels and Settings tabs, and the Switch app picker. */
 
@@ -87,6 +87,20 @@ test("Channels: a second click on × takes it out of that channel only", async (
   const channels = panel.getByRole("list", { name: "Its channels" }).getByRole("listitem");
   await expect(channels).toHaveCount(2);
   const remove = panel.getByRole("button", { name: "Remove from #dice-tower" });
+  // The server holds the first removal until the test has clicked its row again: at its usual pace it could answer
+  // before then on a busy machine, and the row would be gone.
+  await page.evaluate(() => {
+    const { api } = window as unknown as MockWindow;
+    const unbind = api.unbind;
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    (window as unknown as { answerUnbind: () => void }).answerUnbind = answer;
+    api.unbind = async (...args) => {
+      api.unbind = unbind;
+      await answered;
+      return unbind(...args);
+    };
+  });
   // As soon as the row goes, a click on the × now in its place (the next row's, moved up under the pointer): as quick
   // as a second click would be, which a test's own steps can't promise.
   await page.evaluate(() => {
@@ -107,6 +121,7 @@ test("Channels: a second click on × takes it out of that channel only", async (
   await expect(remove).toBeDisabled();
   const box = (await remove.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.evaluate(() => (window as unknown as { answerUnbind: () => void }).answerUnbind());
   await expect(page.getByText("mochi left #dice-tower")).toBeVisible();
   await expect(channels).toHaveCount(1);
   await expect(channels).toContainText("#rolls");
