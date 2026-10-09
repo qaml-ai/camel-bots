@@ -99,7 +99,7 @@ for service in "${SERVICES[@]}"; do
     echo "$service new tasks healthy: $ready/$desired (rollout $rollout)"
     ((ready >= desired)) && break
     ((SECONDS < deadline)) || { echo "$service new tasks not healthy after 30 minutes" >&2; exit 1; }
-    sleep 15
+    sleep 5
   done
 done
 if [[ -n "${superseded:-}" ]]; then echo "superseded: a newer deployment took over before $image was waited for"; else echo "deployed: $image"; fi

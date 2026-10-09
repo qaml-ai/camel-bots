@@ -14,7 +14,7 @@
     "build:v8-exec": "cd sandbox/v8-exec && cargo build --release",
     "build:native": "sh native/sqlite-guard/build.sh",
     "pretest": "npm run build:native",
-    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-concurrency=4 tests/*.test.ts",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-concurrency=4 ${TEST_SHARD:+--test-shard=$TEST_SHARD} tests/*.test.ts",
     "build:web": "npm --prefix web ci && npm --prefix web run build",
     "dev:web-api": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/dev-web.ts"
   },

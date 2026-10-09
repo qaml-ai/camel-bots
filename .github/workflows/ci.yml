@@ -5,8 +5,12 @@ on:
 jobs:
   test:
     # Bot code runs on v8-exec (src/runtime), built once by the v8-exec job; its tests fail without it on CI.
+    # The node tests are split across two runners (TEST_SHARD, package.json), each with its own Postgres.
     needs: v8-exec
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { shard: [1, 2] }
     services:
       postgres:
         image: postgres:16-alpine
@@ -15,6 +19,7 @@ jobs:
         options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     env:
       TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+      TEST_SHARD: ${{ matrix.shard }}/2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -54,7 +59,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
   web:
-    # The web app (web/): typecheck, unit tests, the build, and the end-to-end tests against mock mode.
+    # The web app (web/): typecheck, unit tests and the build. Its end-to-end tests are the e2e job's.
     runs-on: ubuntu-latest
     defaults:
       run: { working-directory: web }
@@ -68,8 +73,68 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
-      - run: npx playwright test --project=desktop --project=mobile
+  e2e:
+    # The web app's end-to-end tests against a mock-mode build (web/playwright.config.ts), split across runners: the
+    # tests mostly wait on the app's pretend latency, so more runners is what makes them quicker.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { shard: [1, 2, 3, 4] }
+    defaults:
+      run: { working-directory: web }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci
+      # Chromium, keyed by the locked Playwright version; the runner image already has the libraries it needs.
+      - id: playwright
+        run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - run: npx playwright install chromium
+      - run: npx playwright test --project=desktop --project=mobile --shard=${{ matrix.shard }}/4 --workers=2
       - if: failure()
         uses: actions/upload-artifact@v4
-        with: { name: playwright-traces, path: web/test-results, retention-days: 7 }
+        with: { name: "playwright-traces-${{ matrix.shard }}", path: web/test-results, retention-days: 7 }
+  image:
+    # On main, the production image (Dockerfile) is built and pushed to ECR while the tests run, so Deploy
+    # (deploy.yml), which skips the build when the image is already in ECR, only rolls it out. Built natively on ARM64,
+    # as production runs. A failure here fails nothing: Deploy then builds the image itself.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    continue-on-error: true
+    runs-on: ubuntu-24.04-arm
+    # The deploy role (infra/terraform/github-deploy.tf) admits only the production environment. Its deployments are
+    # Deploy's: this job records none.
+    environment: { name: production, deployment: false }
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-west-2
+      # Tags are immutable: a rerun finds its image there already.
+      - id: image
+        run: |
+          echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          if ! aws ecr describe-images --repository-name camel-bots --image-ids imageTag="${GITHUB_SHA::12}" >/dev/null 2>&1; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.image.outputs.build == 'true'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - if: steps.image.outputs.build == 'true'
+        uses: docker/setup-buildx-action@v3
+      - if: steps.image.outputs.build == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          provenance: false
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/camel-bots:${{ steps.image.outputs.tag }}
+          cache-from: type=gha,scope=image-arm64-native
+          cache-to: type=gha,scope=image-arm64-native,mode=max
