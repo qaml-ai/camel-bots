@@ -271,6 +271,23 @@ test("a page to open (a token's, an install's) is a link button; the app's insta
   await eventually(async () => (await turnOf(next.requestId)).state === "ended", 8000);
 });
 
+test("a run whose record says it ended before its stream did: its last events are read first, so the whole answer is written", async () => {
+  // Every event poll answers late: the run ends while the watcher holds a poll from before its last events.
+  camelRun.delayAnswer((method, path) => method === "GET" && path.endsWith("/events") ? 300 : 0);
+  try {
+    dm("ed", "publish the quiz");
+    const prompt = await prompted("ed", "publish the quiz");
+    const agent = agentOf("ed")!;
+    const before = posts("ed").length;
+    await camelRun.say(agent.id, prompt.requestId, "Publishing the quiz now.");
+    const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__publish_bot", arguments: { bot: "b0000000000000002" } } }]);
+    await carded(prompt.requestId, input.id);
+    assert.equal(contentOf("ed", posts("ed")[before]).content, "Publishing the quiz now.");
+  } finally {
+    camelRun.delayAnswer(() => 0);
+  }
+});
+
 test("questions: buttons for a few options, a plain reply answers in the person's own words, and selects with a send button", async () => {
   dm("bo", "a bot for my server");
   const prompt = await prompted("bo", "a bot for my server");

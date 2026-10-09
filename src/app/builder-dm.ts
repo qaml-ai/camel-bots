@@ -492,7 +492,8 @@ export class BuilderDm {
     turn.stream = state;
     return new TurnStream({
       bot: BUILDER, rest: this.options.rest, directory: this.options.directory, state,
-      save: async next => { await this.options.db.query("update builder_dm_turns set stream = $2, updated_at = now() where id = $1", [turn.id, JSON.stringify(next)]); },
+      // Only while this node holds the turn: a write still in flight as another took it over keeps nothing.
+      save: async next => { await this.options.db.query("update builder_dm_turns set stream = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(next), this.options.node]); },
     });
   }
 
@@ -516,6 +517,11 @@ export class BuilderDm {
     let checked = 0;
     /** When the turn was last seen with none of its inputs pending (waiting): how long its resume may take. */
     let settledAt: number | null = null;
+    /**
+     * The run's record once it said the run ended before its stream did (a check made between frames): its last events
+     * are read first (a few short polls at most), so the answer written is all of it.
+     */
+    let ending: { record: RequestRecord; polls: number } | null = null;
     const begin = () => {
       stream = this.streamOf(turn);
       stream.start();
@@ -524,7 +530,7 @@ export class BuilderDm {
     if (turn.state === "running") begin();
     try {
       while (!signal.aborted) {
-        const polled = await camelRun.events(turn.agent, cursor, 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+        const polled = await camelRun.events(turn.agent, cursor, ending ? 1 : 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
         cursor = polled.cursor;
         let settled = false, resolved = false;
         for (const { data } of polled.events) {
@@ -551,15 +557,23 @@ export class BuilderDm {
         if (turn.state === "running") {
           stream!.show(folded.text, folded.status);
           // The outcome is the request's record: asked for when the stream says it settled, and now and then anyway.
-          if (settled || Date.now() - checked > 120_000) {
+          let record: RequestRecord | null = null;
+          if (ending) {
+            if (settled || ++ending.polls >= 3) record = ending.record;
+          } else if (settled || Date.now() - checked > 120_000) {
             checked = Date.now();
-            const record = await camelRun.request(turn.agent, turn.request, settled ? 10 : 0, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
-            if (record.state !== "running") {
-              await this.ended(turn, record, stream!, folded.text, published);
-              stream = undefined;
-              if ((turn.state as TurnRow["state"]) === "ended") return;
-              settledAt = null;
+            const found = await camelRun.request(turn.agent, turn.request, settled ? 10 : 0, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+            if (found.state !== "running") {
+              if (settled) record = found;
+              else ending = { record: found, polls: 0 };
             }
+          }
+          if (record) {
+            ending = null;
+            await this.ended(turn, record, stream!, folded.text, published);
+            stream = undefined;
+            if ((turn.state as TurnRow["state"]) === "ended") return;
+            settledAt = null;
           }
           continue;
         }
