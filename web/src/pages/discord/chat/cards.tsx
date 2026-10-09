@@ -8,7 +8,8 @@ import { BotPicture } from "@/components/discord/bot-picture";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { approvalWords, closedWords } from "@/lib/approval";
-import { type CardKind, cardKind, tokenRequestId } from "@/lib/chat-rows";
+import { botById, findBot } from "@/lib/cards";
+import { type CardKind, tokenRequestId } from "@/lib/chat-rows";
 import { inputOutcome } from "@/lib/inputs";
 import { toolName } from "@/lib/steps";
 import { cn } from "@/lib/utils";
@@ -38,6 +39,7 @@ export const CARDS: Record<CardKind, (props: CardProps) => ReactNode> = {
 const BLURPLE = "#5865f2";
 const GREEN = "#23a55a";
 const RED = "#da373c";
+const GREY = "#4e5058";
 
 function Embed({ accent, className, children }: { accent: string; className?: string; children: ReactNode }) {
   return (
@@ -86,9 +88,6 @@ function Mention({ bot, onMention }: { bot: Bot; onMention: (bot: Bot) => void }
     </button>
   );
 }
-
-const findBot = (bots: readonly Bot[], ref: unknown) =>
-  typeof ref === "string" ? bots.find((bot) => bot.id === ref || bot.name.toLowerCase() === ref.replace(/^@/, "").toLowerCase()) ?? null : null;
 
 /**
  * Answer an input, keeping what went wrong for the card. Once it's answered, the message box takes focus: the card's
@@ -174,20 +173,25 @@ function QuestionCard({ part, chat, bots, onMention }: CardProps) {
   );
 }
 
-/** The words a card waiting for an answer is asking, for screen readers ("camel-builder is asking: …"). */
-export function cardPrompt(part: ToolPart, bots: readonly Bot[]): string | null {
-  const kind = cardKind(part);
-  const input = part.input;
-  if (kind === "question") return input?.detail.questions?.[0]?.question ?? null;
-  if (kind === "approval") {
-    const args = (input?.detail.arguments ?? part.args ?? {}) as Record<string, unknown>;
-    return approvalWords(input?.detail.tool ?? part.name, args, findBot(bots, args.bot)).title;
-  }
-  if (kind === "token") {
-    const bot = findBot(bots, part.args?.bot);
-    return bot ? `Connect ${bot.name}'s Discord app` : "Connect your Discord app";
-  }
-  return null;
+/** A call's arguments in plain lines ("app: 1300…"), for a card that can't say in its own words what the call does. */
+function Arguments({ input, args }: { input?: ChatInput; args: Record<string, unknown> }) {
+  const preview = input?.detail.argumentsPreview;
+  const entries = Object.entries(args);
+  if (!entries.length && !preview) return <p className="text-[13px] text-muted-foreground">It takes nothing else.</p>;
+  return (
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-[4px] border border-input bg-black/20 px-2.5 py-1.5 font-mono text-[12.5px]">
+      {preview && !entries.length ? (
+        <dd className="col-span-2 break-all whitespace-pre-wrap">{preview}…</dd>
+      ) : (
+        entries.map(([key, value]) => (
+          <div key={key} className="contents">
+            <dt className="text-muted-foreground">{key}</dt>
+            <dd className="break-all whitespace-pre-wrap text-dc-text">{typeof value === "string" ? value : JSON.stringify(value)}</dd>
+          </div>
+        ))
+      )}
+    </dl>
+  );
 }
 
 /**
@@ -200,7 +204,7 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
   const input = part.state === "input_required" ? part.input : undefined;
   const args = (input?.detail.arguments ?? part.args ?? {}) as Record<string, unknown>;
   const data = part.result?.data as Record<string, unknown> | undefined;
-  const bot = findBot(bots, args.bot) ?? findBot(bots, (data?.bot as { id?: unknown } | undefined)?.id);
+  const bot = botById(bots, args.bot) ?? botById(bots, (data?.bot as { id?: unknown } | undefined)?.id);
   const tool = input?.detail.tool ?? part.name;
   const words = approvalWords(tool, args, bot, data);
   const outcome = inputOutcome(part);
@@ -215,14 +219,23 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
   }, [unknown, looked, client]);
   if (unknown)
     return looked ? (
-      <Resolved tone="muted">This bot is gone.</Resolved>
+      // Nothing to approve: only a way to tell camel-builder no.
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Resolved tone="muted">This bot is gone.</Resolved>
+        <Button variant="grey" size="sm" className="px-3.5" disabled={input?.answering} onClick={() => input && void answer(input, false)}>
+          Cancel
+        </Button>
+        <AnswerError input={input} local={problem} />
+      </div>
     ) : (
       <p aria-busy="true" className="mt-1.5 flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground">
         <Dots /> Looking for this bot…
       </p>
     );
 
-  const accent = outcome === "done" ? GREEN : words.tone === "danger" ? RED : BLURPLE;
+  // Done: green, except a bot deleted, which is nothing to celebrate.
+  const accent = outcome === "done" ? (words.tone === "danger" ? GREY : GREEN) : words.tone === "danger" ? RED : BLURPLE;
+  const generic = !["publish_bot", "rollback_bot", "delete_bot"].includes(toolName(tool));
   const closed = closedWords(outcome);
   const busy = input?.answering || part.state === "running";
   // camel-builder's own words about a release, kept apart from the card's.
@@ -253,7 +266,13 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
           <Dots /> {words.busy}
         </Button>
       );
-  } else if (outcome === "done") footer = <Resolved>{words.done}</Resolved>;
+  } else if (outcome === "done")
+    footer = (
+      <>
+        <Resolved>{words.done}</Resolved>
+        {words.note ? <p className="basis-full text-[13px] text-muted-foreground">{words.note}</p> : null}
+      </>
+    );
   else if (outcome === "declined") footer = <Resolved tone="muted">{words.declined}</Resolved>;
   else if (closed) footer = <Resolved tone="muted">{closed}</Resolved>;
   else if (outcome === "failed") footer = <Resolved tone="warn">{`${words.failed}. ${part.result?.text ?? ""}`.trim()}</Resolved>;
@@ -263,6 +282,8 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
       <Embed accent={accent}>
         <p className="font-semibold text-dc-strong">{words.title}</p>
         <p className="text-sm">{words.detail}</p>
+        {/* A call it has no words for: what it would run with, as it is. */}
+        {generic ? <Arguments input={input} args={args} /> : null}
         {summary ? (
           <p className="text-[13px] text-muted-foreground">
             camel-builder's note: <q className="italic">{summary}</q>

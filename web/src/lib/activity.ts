@@ -74,9 +74,14 @@ export function reachesBefore(page: readonly Pick<LogLine, "at">[], at: number):
  * since camel-builder looks after all of a person's bots in one conversation (docs/builder.md).
  */
 export function fixRequest(bot: ActivityBot, event: Pick<Activity, "kind" | "name">): string {
+  return `@${bot.name} ${fixAsk(bot, event)}`;
+}
+
+/** The same, after the mention: "the roll command is failing, can you fix it?". */
+export function fixAsk(bot: ActivityBot, event: Pick<Activity, "kind" | "name">): string {
   const what =
     event.kind === "command" && event.name ? `the ${event.name.toLowerCase()} command` : event.kind === "message" ? "answering messages" : eventSubject(bot, event);
-  return `@${bot.name} ${what} is failing, can you fix it?`;
+  return `${what} is failing, can you fix it?`;
 }
 
 /** Uses in the 24 hours before `now`, failed ones included: each is someone using the bot. */

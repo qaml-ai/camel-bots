@@ -170,6 +170,7 @@ test("phone: a brand-new user goes from the flow to the bot", async ({ page }) =
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("penny");
   await docked(page);
   await page.getByRole("button", { name: "Create penny" }).tap();
-  await expect(page).toHaveURL(/\/bots\/bot_/);
-  await expect(page.getByText("Welcome new members and show them the rules").first()).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("article", { name: "Rowan" })).toContainText("@penny Welcome new members and show them the rules");
+  await expect(page.getByRole("button", { name: "Try penny in its test channel" })).toBeVisible();
 });

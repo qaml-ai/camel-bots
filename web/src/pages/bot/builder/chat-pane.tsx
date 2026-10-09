@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { Bot } from "@/api";
-import { dropDraft, peekDraft } from "@/lib/builder-draft";
 import { BotAvatar } from "@/components/bot-avatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -15,9 +14,6 @@ export function ChatPane({ bot, builder }: { bot: Bot; builder: ReturnType<typeo
   const scroller = useRef<HTMLDivElement>(null);
   const busy = snapshot.status === "streaming" || snapshot.status === "submitted";
   const last = snapshot.messages.at(-1);
-  // A message handed over by the page that opened the builder ("Ask camel-builder to fix"); used once.
-  const [handed] = useState(() => peekDraft(bot.id));
-  useEffect(() => dropDraft(bot.id), [bot.id]);
 
   // Follow the conversation while it grows, unless the person scrolled up to read.
   const pinned = useRef(true);
@@ -80,7 +76,7 @@ export function ChatPane({ bot, builder }: { bot: Bot; builder: ReturnType<typeo
           {busy && last?.role === "user" ? <Thinking /> : null}
         </div>
       </div>
-      <Composer busy={busy} disabled={!chat} initial={handed} onSend={(text) => void chat?.send(text)} onStop={() => void chat?.stop()} />
+      <Composer busy={busy} disabled={!chat} onSend={(text) => void chat?.send(text)} onStop={() => void chat?.stop()} />
     </section>
   );
 }

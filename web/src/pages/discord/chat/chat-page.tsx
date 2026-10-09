@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
-import type { Bot, Me } from "@/api";
+import type { Bot, BuilderChat, Me } from "@/api";
 import { errorText, useBots } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cardPrompt } from "@/lib/cards";
 import { waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
+import { kickoff, sessionStore } from "@/lib/kickoff";
 import { cn } from "@/lib/utils";
-import { cardPrompt } from "./cards";
 import { ChatLog } from "./chat-log";
 import { buildInChat, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
 import { Composer } from "./composer";
@@ -82,9 +83,28 @@ export function ChatPage({ me }: { me: Me }) {
   // A bot opened for building (Build, ✎, a mention, another page): its words go in the box once the chat is read.
   useEffect(() => {
     if (!ui.request || !bots.data || !snapshot.loaded) return;
+    // A bot just made: once it's in the list (the create flow adds it as it leaves).
+    if (ui.request.quiet && !bots.data.some((bot) => bot.id === ui.request!.bot.id)) return;
     const kept = takeRequest(bots.data, newest);
     if (kept) toast(`What you were writing about ${kept} is kept. It comes back when you build ${kept} again.`);
   }, [ui.request, bots.data, snapshot.loaded, newest]);
+
+  // A bot just made: camel-builder starts on what was asked, "@mochi <what it should do>", once (lib/kickoff.ts). Each
+  // bot is tried once per chat, as soon as the chat is up and the bot is in the list.
+  const ready = !!chat && snapshot.loaded && snapshot.connected && snapshot.status !== "connecting" && snapshot.status !== "error";
+  const tried = useRef<{ chat: BuilderChat | null; ids: Set<string> }>({ chat: null, ids: new Set() });
+  useEffect(() => {
+    if (!ready || !chat) return;
+    if (tried.current.chat !== chat) tried.current = { chat, ids: new Set() };
+    const fresh = list.filter((bot) => !tried.current.ids.has(bot.id));
+    for (const bot of fresh) tried.current.ids.add(bot.id);
+    void (async () => {
+      for (const bot of fresh) {
+        const named = { getSnapshot: chat.getSnapshot, send: (text: string) => chat.send(`@${bot.name} ${text}`, { data: { viewing: bot.id } }) };
+        await kickoff(named, bot, sessionStore());
+      }
+    })();
+  }, [ready, chat, list]);
 
   // The bot the panel shows: pinned, else being @mentioned in the box, else the one the chat is about (since the bot
   // last opened for building, if there was one), else the first.
@@ -129,7 +149,7 @@ export function ChatPage({ me }: { me: Me }) {
           ) : null}
         </header>
         <p aria-live="polite" className="sr-only">
-          {asking ? `camel-builder is asking: ${asking}` : ""}
+          {asking ?? ""}
         </p>
         <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" aria-label="Messages with camel-builder" className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:thin]">
           <div className="mt-auto pb-4">

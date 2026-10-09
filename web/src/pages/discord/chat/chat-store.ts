@@ -17,8 +17,8 @@ export interface ChatUi {
   focus: { id: string; since: string | null } | null;
   /** The message box takes focus with its caret there (null: the end), and glows when asked: bumped each time. */
   cue: { tick: number; caret: number | null; glow: boolean };
-  /** A bot opened for building from another page, for the chat page to take when it shows. */
-  request: { bot: BotRef; ask?: string } | null;
+  /** A bot opened for building from another page, for the chat page to take when it shows; `quiet`: only shown in the panel. */
+  request: { bot: BotRef; ask?: string; quiet?: boolean } | null;
   /** Phones: the test channel is open over the chat. */
   trying: boolean;
 }
@@ -55,6 +55,14 @@ export function buildInChat(bot: BotRef, ask?: string) {
 }
 
 /**
+ * A bot just made (the create flow's Create): the chat opens on it, its test channel beside it, while camel-builder
+ * starts building it (the chat page sends what was asked, `lib/kickoff.ts`). The message box is left as it was.
+ */
+export function startInChat(bot: BotRef) {
+  set({ request: { bot, quiet: true } });
+}
+
+/**
  * The chat page applies an open request: the box gets its words (a draft about another bot is kept for that bot), the
  * panel shows the bot, and the box takes focus and glows. Returns the bot whose draft was put aside, for a toast.
  */
@@ -62,6 +70,10 @@ export function takeRequest(bots: readonly BotRef[], since: string | null): stri
   const request = state.request;
   if (!request) return null;
   const bot = bots.find((candidate) => candidate.id === request.bot.id) ?? request.bot;
+  if (request.quiet) {
+    set({ request: null, focus: { id: bot.id, since }, pinned: state.pinned === bot.id ? state.pinned : null, trying: false });
+    return null;
+  }
   const next = prefill(state.draft, bot, bots, request.ask);
   set({
     request: null,

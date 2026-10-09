@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Activity, BotApp } from "@/api/types";
-import { arrivalText, eventLine, eventSubject, eventText, fixRequest, MAX_RUN_MS, problemsLabel, reachesBefore, usesInLastDay } from "./activity";
+import { arrivalText, eventLine, eventSubject, eventText, fixAsk, fixRequest, MAX_RUN_MS, problemsLabel, reachesBefore, usesInLastDay } from "./activity";
 
 const mochi = { name: "mochi", app: null };
 const pebble: BotApp = { id: "1300000000000000077", name: "Pebble", avatarUrl: null, status: "ready" };
@@ -50,6 +50,8 @@ describe("fixRequest", () => {
     expect(fixRequest(mochi, { kind: "interaction", name: "roll-again" })).toBe("@mochi the roll-again button is failing, can you fix it?");
     expect(fixRequest(mochi, { kind: "schedule", name: "daily" })).toBe("@mochi its daily schedule is failing, can you fix it?");
     expect(fixRequest(mochi, { kind: "message", name: null })).toBe("@mochi answering messages is failing, can you fix it?");
+    // Without the mention, for the chat to put after it.
+    expect(fixAsk(mochi, { kind: "command", name: "Roll" })).toBe("the roll command is failing, can you fix it?");
   });
 });
 

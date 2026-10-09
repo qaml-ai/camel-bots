@@ -55,6 +55,8 @@ export function answerTokenRequest(id: string): boolean {
   return true;
 }
 
+/** The number of the version a release made, from its result's `version` ({version, …}). */
+const made = (result: Record<string, unknown>) => (result.version as { version: number }).version;
 /** A result as camel-builder's tools give it: JSON that starts with the bot. */
 const about = (entry: MockBot, rest: Record<string, unknown> = {}) => JSON.stringify({ bot: { id: entry.bot.id, name: entry.bot.name }, ...rest });
 const note = (since: number) => ({ answeredBy: ME.name, waited: `${Math.max(1, Math.round((Date.now() - since) / 1000))}s` });
@@ -311,8 +313,9 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       return approved(
         "bot__publish_bot",
         { bot: target.bot.id, ...(version ? { version } : {}) },
-        async () => JSON.parse(about(target, { version: (await actions.release(target.bot.id, version)).version, unsavedDraft: false })) as Record<string, unknown>,
-        { done: (result) => (version ? `@${name} is on v${version} again.` : `Published @${name} v${result.version}.`), declined: `OK, @${name} isn't published.`, failed: `I couldn't publish @${name}` },
+        // As the tool answers: the version itself ({version, …}), and whether the draft has changes since the last save.
+        async () => JSON.parse(about(target, { version: await actions.release(target.bot.id, version), unsavedDraft: false })) as Record<string, unknown>,
+        { done: (result) => (version ? `@${name} is on v${version} again.` : `Published @${name} v${made(result)}.`), declined: `OK, @${name} isn't published.`, failed: `I couldn't publish @${name}` },
       );
     }
     async function rollback(target: MockBot, version: number) {
@@ -320,8 +323,8 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       return approved(
         "bot__rollback_bot",
         { bot: target.bot.id, version },
-        async () => JSON.parse(about(target, { version: (await actions.rollback(target.bot.id, version)).version })) as Record<string, unknown>,
-        { done: (result) => `@${name} is back on v${version}'s code, as v${result.version}.`, declined: `OK, @${name} stays as it is.`, failed: `I couldn't roll @${name} back` },
+        async () => JSON.parse(about(target, { version: await actions.rollback(target.bot.id, version) })) as Record<string, unknown>,
+        { done: (result) => `@${name} is back on v${version}'s code, as v${made(result)}.`, declined: `OK, @${name} stays as it is.`, failed: `I couldn't roll @${name} back` },
       );
     }
     // A deleted bot answers {deleted: {id, name}}: it's no one's to name first any more.

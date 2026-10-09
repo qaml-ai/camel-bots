@@ -38,7 +38,7 @@ async function expectStep(page: Page, at: number, of: number) {
   await expect(dots(page).getByRole("button", { name: new RegExp(`^Step ${at}:`) })).toHaveAttribute("aria-current", "step");
 }
 
-test("a brand-new user lands in the flow, and Create opens the bot with its build started", async ({ page }) => {
+test("a brand-new user lands in the flow, and Create opens the chat with the bot's build started", async ({ page }) => {
   await page.goto("/?ui=discord&mock=new&fast");
   await page.getByRole("button", { name: "Sign in with Discord" }).click();
 
@@ -74,15 +74,22 @@ test("a brand-new user lands in the flow, and Create opens the bot with its buil
   await expect(discord).toContainText("replies come from camel");
   await expect(page.getByRole("region", { name: "In Camel" })).toContainText("mochi");
 
-  // Nothing is built until Create; then the bot's builder opens.
+  // Nothing is built until Create; then the chat with camel-builder opens on it, building it from what was asked.
   expect(await serverNames(page)).toEqual([]);
   await button(page, "Create mochi").click();
-  await expect(page).toHaveURL(/\/bots\/bot_\w+\?tab=build$/);
+  await expect(page).toHaveURL(/\/$/);
   expect(await serverNames(page)).toEqual(["mochi"]);
-  const builder = page.getByRole("region", { name: "Builder" });
-  await expect(builder.getByText("Roll dice for our D&D group, with a button to roll again")).toBeVisible();
-  await expect(builder.getByText(/is ready to try/)).toBeVisible({ timeout: 15_000 });
+  const asked = page.getByRole("article", { name: "Rowan" });
+  await expect(asked).toHaveCount(1);
+  await expect(asked).toContainText("@mochi Roll dice for our D&D group, with a button to roll again");
+  await expect(page.getByRole("region", { name: "mochi's test channel" })).toBeVisible();
+  await expect(page.getByText(/is ready to try/)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Built mochi · checks passed" })).toBeVisible();
   await expect(rail(page).getByRole("link", { name: /^mochi,/ })).toHaveText("🎲");
+  // Sent once: not again when the chat opens again.
+  await page.reload();
+  await expect(page.getByText(/is ready to try/)).toBeVisible();
+  await expect(asked).toHaveCount(1);
 });
 
 test("Back keeps what you typed and picked; the dots go back too", async ({ page }) => {
@@ -247,7 +254,7 @@ test("a double click or double tap never skips a step, or makes the bot twice", 
   expect(await serverNames(page)).toEqual(["mochi", "penny", "quizzy"]);
 
   await button(page, "Create brainy").dblclick();
-  await expect(page).toHaveURL(/\/bots\//);
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
   expect(await serverNames(page)).toEqual(["brainy", "mochi", "penny", "quizzy"]);
 });
 
@@ -267,7 +274,7 @@ test("a name the server turns down shows under it, with focus back on it and a f
   await expect(button(page, "Create brainy")).toBeDisabled();
   await page.getByRole("button", { name: "Use “brainy-2”" }).click();
   await button(page, "Create brainy-2").click();
-  await expect(page).toHaveURL(/\/bots\//);
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
   expect(await serverNames(page)).toEqual(["brainy", "brainy-2", "mochi", "penny", "quizzy"]);
 });
 

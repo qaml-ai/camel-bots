@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { AddToDiscord, type Returned } from "../../bot/add/add-to-discord";
 import { useLive } from "../../bot/dashboard/use-live";
 import { usePending, useRelease } from "../../bot/use-publish";
+import { buildInChat } from "../chat/chat-store";
 import { ActivityPanel } from "./activity";
 import { ChannelsPanel } from "./channels";
 import { BotProblems } from "./problems";
@@ -111,8 +112,11 @@ function Page({ bot }: { bot: Bot }) {
               className="px-3.5"
               title="Opens the chat with camel-builder"
               aria-label={`Build ${bot.name} in the chat`}
-              // TODO: open the new chat with camel-builder once it lands, with "@<name> " in its message box.
-              onClick={() => navigate({ search: { tab: "build" } })}
+              // The chat, with "@mochi " in its message box and mochi's test channel beside it.
+              onClick={() => {
+                buildInChat({ id: bot.id, name: bot.name });
+                void navigate({ to: "/" });
+              }}
             >
               <MessageSquare />
               Build

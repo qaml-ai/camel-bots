@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
-import { buildInChat, chatUi, resetChatUi, setDraftText, setPinned, showBot, takeRequest } from "./chat-store";
+import { buildInChat, chatUi, resetChatUi, setDraftText, setPinned, showBot, startInChat, takeRequest } from "./chat-store";
 
 const bots = [
   { id: "m", name: "mochi" },
@@ -37,4 +37,12 @@ it("keeps a pin on the bot opened, and moves it with the picker", () => {
   setPinned(null);
   showBot("m", "m5");
   expect(chatUi()).toMatchObject({ pinned: null, focus: { id: "m", since: "m5" } });
+});
+
+it("opens the chat on a bot just made, leaving the message box as it was", () => {
+  setDraftText("@quizzy add a leaderboard");
+  setPinned("q");
+  startInChat({ id: "n", name: "nova" });
+  expect(takeRequest([...bots, { id: "n", name: "nova" }], "m9")).toBeNull();
+  expect(chatUi()).toMatchObject({ request: null, draft: { text: "@quizzy add a leaderboard", kept: {} }, focus: { id: "n", since: "m9" }, pinned: null, cue: { tick: 0 } });
 });

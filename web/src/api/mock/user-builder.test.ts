@@ -176,7 +176,8 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     await act(chat.answer(input, true));
     await settle();
     expect(release).toHaveBeenCalledWith("bot_mochi", undefined);
-    expect(tools().at(-1)).toMatchObject({ name: "bot__publish_bot", state: "done", result: { data: { bot: { id: "bot_mochi" }, version: 7 } } });
+    // The version itself, as publish_bot answers ({version, …}).
+    expect(tools().at(-1)).toMatchObject({ name: "bot__publish_bot", state: "done", result: { data: { bot: { id: "bot_mochi" }, version: { version: 7 }, unsavedDraft: false } } });
 
     await chat.send("@mochi publish again");
     await settle();
@@ -257,7 +258,7 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     await act(chat.answer(chat.getSnapshot().inputs[0], true));
     await settle();
     expect(rollback).toHaveBeenCalledWith("bot_mochi", 1);
-    expect(tools().at(-1)).toMatchObject({ name: "bot__rollback_bot", state: "done", result: { data: { bot: { id: "bot_mochi" }, version: 8 } } });
+    expect(tools().at(-1)).toMatchObject({ name: "bot__rollback_bot", state: "done", result: { data: { bot: { id: "bot_mochi" }, version: { version: 8 } } } });
 
     // Not something in it: the bot.
     await chat.send("@penny delete it");
