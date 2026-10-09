@@ -22,10 +22,11 @@ const USERS = {
   cy: { id: "300000000000000003", username: "cy", global_name: "Cy", avatar: null },
   di: { id: "300000000000000004", username: "di", global_name: "Di", avatar: null },
   ed: { id: "300000000000000005", username: "ed", global_name: "Ed", avatar: null },
+  fy: { id: "300000000000000006", username: "fy", global_name: "Fy", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
-const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005" };
+const DMS: Record<Who, string> = { ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006" };
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -148,6 +149,34 @@ const create = async (where: Record<string, unknown>, idea?: string) => {
 const followUps = (token: string) => rest.find("POST", `/webhooks/${APP}/${token}`);
 const turnOf = async (requestId: string) => (await db.query("select * from builder_dm_turns where id = $1", [requestId])).rows[0];
 
+test("what the person tried in a test channel leads their next DM, once, as from the web", async () => {
+  await db.query("insert into users (id, name) values ($1, 'Fy') on conflict do nothing", [USERS.fy.id]);
+  // Each turn ended before the next message, as a person waits for an answer.
+  const answered = async (text: string) => {
+    const prompt = await prompted("fy", text);
+    camelRun.end(agentOf("fy")!.id, prompt.requestId, { reply: "ok" });
+    await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended");
+  };
+  dm("fy", "hi");
+  await answered("hi");
+  await db.query("insert into app_bots (bot, owner) values ('b00000000000000fy', $1)", [USERS.fy.id]);
+  await db.query("insert into discord_bots (bot, name) values ('b00000000000000fy', 'fyfy')");
+  const { rows: [{ seq }] } = await db.query(`
+    insert into preview_runs (bot, owner, actor, kind, code, request, outcome, actions)
+    values ('b00000000000000fy', $1, 'person', 'run', 'saved', '{"kind":"command","command":"roll","options":{}}', '{"ok":false,"reason":"code","error":"TypeError: boom","wallMs":1,"logs":[]}', '[]') returning seq`, [USERS.fy.id]);
+  const news = [
+    "<preview-news>",
+    "Since your last message, the person tried a bot in the test channel (saved code):",
+    "@fyfy:",
+    `- #${seq} the person used /roll → error (code): TypeError: boom`,
+    "</preview-news>",
+  ].join("\n");
+  dm("fy", "it broke");
+  await answered(`${news}\n\nit broke`);
+  dm("fy", "still?");
+  await answered("still?");
+});
+
 test("a DM from someone who never signed in: they become a user, and their camel-builder answers in the DM, streamed", async () => {
   const typing = rest.find("POST", `/channels/${DMS.ana}/typing`).length;
   const message = dm("ana", "make me a dice bot", { attachments: [{ id: "1", filename: "idea.png", url: "https://cdn.discordapp.com/idea.png", content_type: "image/png", size: 1000 }] });
@@ -179,6 +208,8 @@ test("status lines name what camel-builder is doing", () => {
   assert.equal(builderToolStatus("bot__open_bot", { bot: "dice" }), "📂 opening @dice");
   assert.equal(builderToolStatus("bot__open_bot", { bot: "b0123456789abcdef" }), "📂 opening a bot");
   assert.equal(builderToolStatus("web_search", {}), "🔎 searching the web");
+  assert.equal(builderToolStatus("bot__preview_transcript", { bot: "dice" }), "📋 reading the test channel");
+  assert.equal(builderToolStatus("bot__preview_data", { bot: "dice" }), "🗃 looking at its test data");
 });
 
 test("publishing waits on the person's click in the DM: a card, approved as them, and the resumed turn streams after it", async () => {

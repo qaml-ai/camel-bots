@@ -71,6 +71,8 @@ export function builderToolStatus(name: string, args: unknown): string {
     case "check": return "🔍 checking the code";
     case "save": return "💾 saving";
     case "preview": return "▶️ trying it out";
+    case "preview_transcript": return "📋 reading the test channel";
+    case "preview_data": return "🗃 looking at its test data";
     case "logs": return `📜 reading${bot}'s logs`.replace("reading's", "reading its");
     case "versions": case "read_version_file": return "🗂 looking at versions";
     case "update_bot": case "switch_app": case "enable_message_content": case "update_app_profile": return "⚙️ changing settings";
@@ -154,8 +156,11 @@ export class BuilderDm {
       insert into builder_dm_turns (id, owner, agent, channel, request, state, stream, lease_node, lease_until)
       values ($1, $2, $3, $4, $1, 'running', $5, $6, now() + $7 * interval '1 millisecond')`,
       [id, author.id, agent, channel, JSON.stringify(stream), this.options.node, BUILDER_DM_LIMITS.leaseMs]);
+    // What they tried in their bots' test channels since leads it, as from the web (Builder.previewNews).
+    const news = await builder.previewNews(author.id);
+    const said = skipped ? `${text}\n\n(${skipped} more file${skipped === 1 ? " was" : "s were"} too big to send along.)`.trim() : text;
     const prompt = (to: string) => this.options.camelRun.prompt(to, {
-      text: skipped ? `${text}\n\n(${skipped} more file${skipped === 1 ? " was" : "s were"} too big to send along.)`.trim() : text,
+      text: news ? `${news}\n\n${said}` : said,
       requestId: id, from: { id: author.id, name: author.global_name || author.username }, metadata: { via: "discord" },
       ...(files.length ? { files } : {}),
     });
