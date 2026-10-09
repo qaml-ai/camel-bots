@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
-import { BUILDER_INSTRUCTIONS, Builder, definitionKey, legacyDefinitionKey, userAgentKey } from "../src/api/builder.ts";
+import { BUILDER_INSTRUCTIONS, Builder, definitionKey, userAgentKey } from "../src/api/builder.ts";
 
 /** camelRun's definitions API: the upsert answers `definition` (as stored), PATCHes are recorded. */
 async function fakeCamelRun() {
@@ -97,9 +97,6 @@ test("each environment has its own definition key; production's is camel-builder
   assert.equal(definitionKey("https://insight-pressure-potter-asthma.trycloudflare.com"), "camel-builder-insight-pressure-potter-asthma-trycloudflare-com");
   assert.equal(definitionKey("http://localhost:8787"), "camel-builder-localhost-8787");
   assert.match(definitionKey(`https://${"a".repeat(100)}.example`), /^[A-Za-z0-9_-]{1,80}$/);
-  // The per-bot agents' definition, which nothing makes or applies any more (the cleanup deletes it).
-  assert.equal(legacyDefinitionKey("https://bots.camelai.com"), "camel-bots-builder");
-  assert.equal(legacyDefinitionKey("https://bots-next.camelai.com"), "camel-bots-builder-bots-next-camelai-com");
 
   camelRun.set({ revision: 1, updatedAt: 0 });
   camelRun.keys.length = 0;

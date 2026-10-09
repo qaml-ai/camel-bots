@@ -208,11 +208,8 @@ users' agents: the keys differ. (On 2026-10-08, before these guards, a dev node 
 builders at its tunnel.)
 
 Dev tunnels have been pointed at `camel-bots` all the same, so it can hold their leftovers: `camel-builder-<hash>-<user
-id>` agents, `camel-builder-<host>` definitions, and per-bot builders.
-
-The per-bot builders from before (definition `camel-bots-builder` or `camel-bots-builder-<host>`, agents
-`builder-<bot id>`) are no longer used: `scripts/drop-bot-builders.ts` deletes them (Maintenance scripts, below).
-Production's `camel-bots-builder` may still have its tools at a tunnel, from before keys were per environment.
+id>` agents and `camel-builder-<host>` definitions. (The per-bot builders from before one camel-builder per user were
+deleted from production on 2026-10-09.)
 
 ## Scaling up
 
@@ -255,34 +252,11 @@ secrets never leave AWS:
 ```sh
 task=$(aws ecs list-tasks --region us-west-2 --cluster camel-bots --service-name camel-bots --query 'taskArns[0]' --output text)
 aws ecs execute-command --region us-west-2 --cluster camel-bots --task "$task" --container camel-bots --interactive \
-  --command "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts --dry-run"
+  --command "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/<script>.ts"
 ```
 
-A script must be in the image that is running: one merged after the last deploy is not there yet.
-
-`scripts/drop-bot-builders.ts` deletes the per-bot builder agents from before one camel-builder per user (their old
-conversations and workspaces) and their definition. Bots' drafts, code, versions, data and apps stay, and so do the
-per-user agents. It prints every builder definition it finds (its tools' host now, how many agents it made, whether
-it is this environment's and whether it goes), then each agent and definition with what happened to it (`deleted`,
-`would delete`, `kept`, `failed`; agents with `running` and `connected`), and a summary that counts only what went. It
-exits 1 when anything failed; running it again retries. In production, run each step as a dry run, then for real, then
-as a dry run again to check that nothing is left: each line below is the `--command` of the ECS Exec call above.
-
-```sh
-node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts --dry-run
-node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts
-node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts --dry-run
-# Before this step, tell the developers: per-bot agents whose bot is in no row here go, dev environments' included
-# (all unused since one agent per user), then production's per-bot definition. It runs only in production.
-node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts --orphans --dry-run
-node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts --orphans
-node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts --orphans --dry-run
-```
-
-`--other-host <host>` clears another environment's camel-builder agents and definitions (a host the dry run lists under
-`hosts`). Those are a developer's current chats while their tunnel lives: use it only for a tunnel its developer
-confirms is gone, dry run first. It refuses while any of those agents is running or connected (`--force` to clear it
-anyway), and never takes this environment's or production's hosts (`*.camelai.com`).
+A script must be in the image that is running: one merged after the last deploy is not there yet. The session can
+drop a script's last lines: write its output to a file and `cat` it, in one `sh -c '…'`.
 
 ## Alarms
 

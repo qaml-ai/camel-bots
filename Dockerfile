@@ -52,7 +52,7 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY src ./src
 COPY migrations ./migrations
-# Maintenance scripts (scripts/release.ts, drop-bot-builders.ts, ...), run in a task with ECS Exec: they use the task's own
+# Maintenance scripts (scripts/release.ts, ...), run in a task with ECS Exec: they use the task's own
 # environment (DATABASE_URL, CAMELRUN_API_KEY). See infra/terraform/README.md, "Maintenance scripts".
 COPY scripts ./scripts
 # The builder's instructions (src/api/builder.ts).

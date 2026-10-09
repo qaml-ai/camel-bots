@@ -136,8 +136,7 @@ Each bot has one SQLite file, written by one node at a time:
   or a reset one) it asks for with `request_bot_token`: its call waits on a url input for `/connect/<id>`
   (`builder_token_requests`), the chat's card sends the pasted token to `POST /api/builder/token-requests/<id>`, which
   connects it and answers the input as the user, and the call goes on without it. The token reaches neither camelRun
-  nor the model. The per-bot agents it replaced are deleted by `scripts/drop-bot-builders.ts`
-  (`src/api/legacy-builders.ts`; how to run it: infra/terraform/README.md).
+  nor the model. The per-bot agents it replaced were deleted from production on 2026-10-09.
 - **Web** (React, shadcn/ui, Tailwind, Inter/zinc, TanStack Query, a router):
   1. sign in with Discord (guilds come with it);
   2. describe;

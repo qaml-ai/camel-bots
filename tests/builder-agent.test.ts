@@ -5,7 +5,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { CHAT_PATH, MAX_MESSAGE, definitionKey, legacyAgentKey, userAgentKey } from "../src/api/builder.ts";
+import { CHAT_PATH, MAX_MESSAGE, definitionKey, userAgentKey } from "../src/api/builder.ts";
 import { BOT_SDK, V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
@@ -381,6 +381,4 @@ test("a deleted bot's draft leaves the agent it is open in; a setup that changed
   assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`),
     ["POST /v1/agents", `GET /v1/agents/${agentId}/mounts`, `PUT /v1/agents/${agentId}/mounts`, `POST /v1/agents/${agentId}/browser-tokens`]);
   assert.deepEqual(mountsOf(agentId)[0], ["/bot", counterVolume]);
-  // Nothing about the per-bot agents' keys was asked for but their deletion with each bot.
-  assert.ok(!camelRun.calls.some(entry => entry.method === "POST" && entry.path === "/v1/agents" && String(entry.headers["idempotency-key"]).startsWith(legacyAgentKey(""))));
 });

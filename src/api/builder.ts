@@ -121,17 +121,6 @@ export function builderAudience(tenant: string, publicUrl: string): string {
   return `urn:camelrun:${tenant}:${definitionKey(publicUrl)}`;
 }
 
-/**
- * Before one agent per user: the per-bot agents' definition key (`camel-bots-builder`, or `camel-bots-builder-<host>`)
- * and their keys. Nothing makes or applies them any more; they stay for the cleanup that deletes them.
- */
-export function legacyDefinitionKey(publicUrl: string): string {
-  const url = new URL(publicUrl);
-  if (url.origin === PRODUCTION_URL) return "camel-bots-builder";
-  return `camel-bots-builder-${url.host.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 80);
-}
-export const legacyAgentKey = (bot: string) => `builder-${bot}`;
-
 /** The definition, with what camelRun takes that the SDK's DefinitionInput does not name yet. */
 type ToolSource = NonNullable<DefinitionInput["mcpServers"]>[number] & { approval?: { tools: Record<string, "always" | "never"> } };
 type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: number }; mcpServers: ToolSource[] };
@@ -486,8 +475,8 @@ export class Builder {
 
   /**
    * A bot is being deleted: its draft leaves its owner's agent if it is at /bot there (only that draft: another one
-   * stays), and the open bot recorded becomes whatever is mounted then; then its draft volume goes, and its per-bot
-   * builder agent if it still has one. Each is tried; the first failure is thrown after.
+   * stays), and the open bot recorded becomes whatever is mounted then; then its draft volume goes. Each is tried;
+   * the first failure is thrown after.
    */
   async remove(bot: string) {
     const failures: unknown[] = [];
@@ -500,20 +489,8 @@ export class Builder {
           where owner = $1`, [found.owner, mounted, bot]);
       }).catch(error => failures.push(error));
     }
-    const results = await Promise.allSettled([this.deleteAgent(bot), this.drafts.remove(bot)]);
-    failures.push(...results.flatMap(result => result.status === "rejected" ? [result.reason] : []));
+    await this.drafts.remove(bot).catch(error => failures.push(error));
     if (failures.length) throw failures[0];
-  }
-
-  /** A bot's per-bot builder agent, from before one agent per user, if it still has one. */
-  async deleteAgent(bot: string) {
-    const session = await this.agents.runtime.agentCredentials(legacyAgentKey(bot)).catch(() => null);
-    if (!session) return;
-    const response = await (this.config.camelRun.fetch ?? fetch)(new URL(`/v1/agents/${encodeURIComponent(session.id)}`, this.config.camelRun.url), {
-      // An operator's call: the agent's own token cannot delete it.
-      method: "DELETE", headers: { authorization: `Bearer ${this.config.camelRun.apiKey}` },
-    });
-    if (!response.ok && response.status !== 404) throw new Error(`camelRun refused to delete the builder agent (${response.status})`);
   }
 
   /** The tools, as a fetch handler for /builder/mcp, checking each call's identity token. */
@@ -530,7 +507,7 @@ export class Builder {
   }
 
   /**
-   * Who a call is for: a user's camel-builder (context `{ builder: "user" }`, which no per-bot agent has), and the one
+   * Who a call is for: a user's camel-builder (context `{ builder: "user" }`), and the one
    * recorded for its subject. Its user and agent.
    */
   private async caller(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string }> {
