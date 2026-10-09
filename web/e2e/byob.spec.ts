@@ -4,7 +4,7 @@ import { authorize } from "./mock-discord";
 const TOKEN = "MTMwMDAwMDAwMDAwMDAwMDA0Mg.GmOcK1.mockSecretPartOfTheTokenDoNotU";
 
 test("a live bot moves to its own Discord app, joins its server, gets a new profile, and moves back", async ({ page, context }) => {
-  await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard");
+  await page.goto("/bots/bot_mochi?ui=classic&mock=seeded&fast&tab=dashboard");
   await page.getByRole("tab", { name: "Discord app" }).click();
   await expect(page.getByRole("heading", { name: /mochi is part of camel bots/ })).toBeVisible();
   await page.getByRole("button", { name: "Use your own Discord app" }).click();

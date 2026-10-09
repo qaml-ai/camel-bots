@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-/** The create flow on your own Discord app (?ui=discord): connect it with its token, name it, and Create under it. */
+/** The create flow on your own Discord app: connect it with its token, name it, and Create under it. */
 
 const button = (page: Page, label: string | RegExp) => page.getByRole("button", { name: label, exact: typeof label === "string" });
 const dots = (page: Page) => page.getByRole("navigation", { name: "Steps" });
@@ -21,7 +21,7 @@ const server = (page: Page): Promise<Server> =>
 
 /** Seeded mode's mochi, quizzy and penny: a trivia bot that chats, on your own app, at "Connect your Discord app". */
 async function toConnect(page: Page, mock = "seeded") {
-  await page.goto(`/new?ui=discord&mock=${mock}&fast`);
+  await page.goto(`/new?mock=${mock}&fast`);
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked, and chat with people");
   await button(page, "Continue").click();
   await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).click();
@@ -178,7 +178,7 @@ test("Use Camel's app instead goes back to the choice, without adding it to the 
 });
 
 test("holding Enter in the name makes the bot once, not again with each repeat", async ({ page }) => {
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
   await button(page, "Continue").click();
   await button(page, "Continue").click();

@@ -12,7 +12,7 @@ const panel = (page: Page, bot: string) => page.getByRole("region", { name: `${b
 const button = (page: Page, label: string) => page.getByRole("button", { name: label, exact: true });
 const describe = (page: Page) => page.getByRole("textbox", { name: "What should your bot do?" });
 const open = async (page: Page) => {
-  await page.goto("/?ui=discord&mock=seeded&fast");
+  await page.goto("/?mock=seeded&fast");
   await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
 };
 
@@ -60,7 +60,7 @@ test("the app's own words never replace what was written: a fix request left unt
 
 test("a new bot's description leaves room for its name, and a first message too long to send is said and dropped", async ({ page }) => {
   // "@name " (a name is 32 at most) and the description fit in a message.
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await expect(describe(page)).toHaveAttribute("maxlength", String(8000 - 34));
 
   // One kept from before, too long once named: the server refuses it, and it isn't tried again.

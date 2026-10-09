@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test("sign in, describe a bot, try it, add it to Discord, see it live, roll back", async ({ page }) => {
-  await page.goto("/?mock=new&fast");
+  await page.goto("/?ui=classic&mock=new&fast");
 
   // Landing → sign in.
   await expect(page.getByRole("heading", { name: /Describe a Discord bot/ })).toBeVisible();
@@ -92,7 +92,7 @@ test("sign in, describe a bot, try it, add it to Discord, see it live, roll back
 });
 
 test("a server without the app goes through the install redirect and comes back to the dialog", async ({ page }) => {
-  await page.goto("/bots/bot_penny?mock=seeded&fast");
+  await page.goto("/bots/bot_penny?ui=classic&mock=seeded&fast");
   await page.getByRole("button", { name: "Add to Discord" }).click();
   await page.getByRole("combobox", { name: "Server" }).click();
   await page.getByRole("option", { name: /Study Hall/ }).click();
@@ -108,7 +108,7 @@ test("a server without the app goes through the install redirect and comes back 
 });
 
 test("live bots publish changes; settings rename and delete", async ({ page }) => {
-  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await page.goto("/bots/bot_mochi?ui=classic&mock=seeded&fast");
   await expect(page.getByRole("button", { name: /Up to date/ })).toBeVisible();
   await page.getByLabel("Message the builder").fill("Add a help command");
   await page.getByLabel("Message the builder").press("Enter");
@@ -134,7 +134,7 @@ test("live bots publish changes; settings rename and delete", async ({ page }) =
 });
 
 test("the code viewer is read-only", async ({ page }) => {
-  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await page.goto("/bots/bot_mochi?ui=classic&mock=seeded&fast");
   await page.getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: "Code" }).click();
   const dialog = page.getByRole("dialog");
@@ -144,7 +144,7 @@ test("the code viewer is read-only", async ({ page }) => {
 });
 
 test("the preview is honest: replies come from the camel app; the bot's name is only in our chrome", async ({ page }) => {
-  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await page.goto("/bots/bot_mochi?ui=classic&mock=seeded&fast");
   await expect(page.getByText(/Talking to 🎲 mochi/)).toBeVisible();
   const input = page.getByRole("combobox", { name: /Message #try-/ });
   await expect(page.getByText(/Try \/roll/)).toBeVisible();
@@ -157,10 +157,10 @@ test("the preview is honest: replies come from the camel app; the bot's name is 
 });
 
 test("redirect states: a failed sign-in, a cancelled install", async ({ page }) => {
-  await page.goto("/?mock=new&fast&signinError=access_denied");
+  await page.goto("/?ui=classic&mock=new&fast&signinError=access_denied");
   await expect(page.getByRole("alert")).toHaveText("You cancelled on Discord. Sign in whenever you're ready.");
 
-  await page.goto("/bots/bot_penny?mock=seeded&fast");
+  await page.goto("/bots/bot_penny?ui=classic&mock=seeded&fast");
   await page.getByRole("button", { name: "Add to Discord" }).click();
   await page.getByRole("combobox", { name: "Server" }).click();
   await page.getByRole("option", { name: /Study Hall/ }).click();

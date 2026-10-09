@@ -16,7 +16,7 @@ for (const theme of ["dark", "light"] as const) {
       const mobile = width < 600;
       await page.setViewportSize({ width, height: mobile ? 844 : 900 });
       await page.addInitScript((value) => localStorage.setItem("camel-bots:theme", value), theme);
-      await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard");
+      await page.goto("/bots/bot_mochi?ui=classic&mock=seeded&fast&tab=dashboard");
       if (mobile) await page.getByRole("button", { name: "More" }).click().then(() => page.getByRole("menuitem", { name: "Settings" }).click()).then(() => page.getByRole("button", { name: "Use your own app" }).click());
       else await page.getByRole("tab", { name: "Discord app" }).click();
       if (!mobile) {

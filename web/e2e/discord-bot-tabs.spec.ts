@@ -1,11 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { authorize } from "./mock-discord";
 
-/** The Discord-style bot page's Versions, Channels and Settings tabs, and the Switch app picker (?ui=discord). */
+/** The Discord-style bot page's Versions, Channels and Settings tabs, and the Switch app picker. */
 
 const token = (appId: string) => `${Buffer.from(appId).toString("base64").replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`;
 const open = async (page: Page, bot: string, scenario: string, tab: string) => {
-  await page.goto(`/bots/${bot}?ui=discord&mock=${scenario}&fast`);
+  await page.goto(`/bots/${bot}?mock=${scenario}&fast`);
   await page.getByRole("tab", { name: tab }).click();
   return page.getByRole("tabpanel");
 };
@@ -71,7 +71,7 @@ test("Channels: open one in Discord, take it out of one, add one, and how people
 });
 
 test("Channels: a second click on × takes it out of that channel only", async ({ page }) => {
-  await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast");
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
   await expect(page.getByRole("tab", { name: "Channels" })).toBeVisible();
   // A second channel, under the first; and the server's usual pace, so a request takes a moment.
   await page.evaluate(() => {
@@ -81,7 +81,7 @@ test("Channels: a second click on × takes it out of that channel only", async (
     sessionStorage.setItem("camel-bots:mock", JSON.stringify(state));
     sessionStorage.removeItem("camel-bots:mock:fast");
   });
-  await page.goto("/bots/bot_mochi?ui=discord");
+  await page.goto("/bots/bot_mochi");
   await page.getByRole("tab", { name: "Channels" }).click();
   const panel = page.getByRole("tabpanel");
   const channels = panel.getByRole("list", { name: "Its channels" }).getByRole("listitem");
@@ -237,7 +237,7 @@ test("Settings on its own app: the ⋯ menu, Message Content, a name and picture
 });
 
 test("Settings on a server without people's own apps: no Change, Camel's app is the only one", async ({ page }) => {
-  await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast&mockApps=off");
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&mockApps=off");
   await page.getByRole("tab", { name: "Settings" }).click();
   const panel = page.getByRole("tabpanel");
   await expect(panel).toContainText("Camel's app. Replies as camel, with /mochi roll.");
@@ -254,7 +254,7 @@ test("Settings while its app needs a new token: its name and picture wait", asyn
 
 
 const changeApp = async (page: Page, bot: string, scenario: string, flags = "") => {
-  await page.goto(`/bots/bot_${bot}?ui=discord&mock=${scenario}&fast${flags}`);
+  await page.goto(`/bots/bot_${bot}?mock=${scenario}&fast${flags}`);
   await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("tabpanel").getByRole("button", { name: "Change" }).click();
   return picker(page, bot);

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-/** The create flow's step 2 (?ui=discord): the two choices, the scene preview, and "See every difference". */
+/** The create flow's step 2: the two choices, the scene preview, and "See every difference". */
 
 const tab = (page: Page, name: string) => page.getByRole("tab", { name });
 const stage = (page: Page) => page.getByRole("img", { name: /, with / });
@@ -9,7 +9,7 @@ const scroller = (page: Page) => page.locator("main footer").locator("..");
 
 /** Seeded mode has mochi, quizzy and penny, so a trivia bot is "brainy", and its own app "Brainy". */
 async function toStep2(page: Page) {
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();

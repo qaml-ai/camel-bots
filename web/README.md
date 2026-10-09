@@ -24,10 +24,11 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
 
 A build uses the real API unless `VITE_API=mock`; a real build carries no mock code.
 
-**The Discord-style UI** is being built behind a switch: `?ui=discord` turns it on in this browser (remembered), and
-`?ui=classic` turns it off. It's dark only, with Discord's colours under `.discord` in `src/index.css`. Without the
-switch nothing changes. So far it has its shell (`src/components/discord/`): the rail (camel-builder, your bots, + and
-the account menu) beside each signed-in page, and its own sign-in page; a bot's page (`src/pages/discord/bot/`), which
+**The Discord-style UI** is the default (`src/lib/ui-flag.ts`). It's dark only, with Discord's colours under `.discord`
+in `src/index.css`. For now the classic UI is still reachable: `?ui=classic` switches this browser to it (remembered,
+with its light/dark toggle), and `?ui=discord` switches back. The Discord-style UI has its shell
+(`src/components/discord/`): the rail (camel-builder, your bots, + and the account menu) beside each signed-in page, and
+its own sign-in page; its home, the chat with camel-builder (`src/pages/discord/chat/`); a bot's page (`src/pages/discord/bot/`), which
 is its dashboard (Activity, Versions, Channels, Settings and the Switch app picker), with the private token field
 (`src/components/discord/token-field.tsx`); and the create flow (`src/pages/discord/create/`, `/new?step=`), which **+**
 opens and where someone with no bots yet lands (`?mock=empty`). The bot page's Build button opens the current builder
