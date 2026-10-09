@@ -174,6 +174,8 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
 
   // Nothing is open yet.
   assert.match((await tool("check", { bot: "counter-bot" })).value, /No bot is open at \/bot: open_bot "counter-bot" first/);
+  // save takes no bot: it saves the draft at /bot, whichever that is.
+  assert.match((await tool("save", {})).value, /No bot is open at \/bot: open_bot first/);
 
   // Open one: its draft (made now, from its saved code) at /bot, the workspace kept.
   const opened = (await tool("open_bot", { bot: "@counter-bot" })).value;
@@ -189,8 +191,8 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
   const notes = (await tool("open_bot", { bot: counter.id })).value.notes as string;
   assert.ok(notes.startsWith("Counts.\n") && notes.length < 2_200 && notes.endsWith("read /bot/NOTES.md for the rest)"), notes.slice(-80));
 
-  // Another bot's draft is not the open one: check, save and preview refuse it, naming what is open.
-  for (const [name, args] of [["check", {}], ["save", {}], ["preview", { kind: "message", content: "hi" }]] as const) {
+  // Another bot's draft is not the open one: check and preview refuse it, naming what is open.
+  for (const [name, args] of [["check", {}], ["preview", { kind: "message", content: "hi" }]] as const) {
     const refused = await tool(name, { bot: "dice-bot", ...args });
     assert.equal(refused.error, true, name);
     assert.match(refused.value, /\/bot holds counter-bot's draft, not dice-bot's: open_bot "dice-bot" first/, name);
@@ -287,6 +289,7 @@ test("the open bot is the draft camelRun has at /bot: open_bot calls made at onc
   const own = camelRun.agent(agentId)!.mounts;
   camelRun.agent(agentId)!.mounts = [{ ...own[0], volumeId: (await draftVolume(boBot.id))! }, own[1]];
   assert.match((await tool("check", { bot: "dice-bot" })).value, /\/bot holds no draft of this person's bots, not dice-bot's/);
+  assert.match((await tool("save", {})).value, /\/bot holds no draft of this person's bots: open_bot first/);
   camelRun.agent(agentId)!.mounts = own;
   await db.query("update builder_agents set open_bot = $2 where owner = $1", [USERS.ana.id, dice.id]);
 });
@@ -332,8 +335,12 @@ test("results stay small: problems, ignored files, files, versions and log lines
   for (let index = 0; index < 190; index++) draft.files.set(`/scratch/${index}.txt`, { content: Buffer.from("x"), version: ++draft.seq });
   const checked = (await tool("check", { bot: "dice-bot" })).value;
   assert.deepEqual([checked.ok, checked.problems.length, checked.moreProblems, checked.ignored.length, checked.moreIgnored], [false, 20, 1, 20, 170]);
-  const saved = (await tool("save", { bot: "dice-bot" })).value;
-  assert.deepEqual([saved.saved, saved.problems.length, saved.moreProblems], [false, 20, 1]);
+  // save fails with them, one a line, as many as check shows, and nothing is saved.
+  const saved = await tool("save", {});
+  assert.equal(saved.error, true);
+  const lines = saved.value.split("\n").slice(1);
+  assert.deepEqual([lines.length, lines.slice(0, -1).every((line: string) => /^big\d+\.ts: A file is at most/.test(line)), lines.at(-1)], [21, true, "…and 1 more"]);
+  assert.equal(camelRun.volumes.get((await draftVolume(dice.id))!)!.snapshots.size, 0, "a save that fails keeps no version");
   const opened = (await tool("open_bot", { bot: "dice-bot" })).value;
   assert.deepEqual([opened.files.length, opened.moreFiles], [200, 12]);
   for (const path of [...draft.files.keys()]) if (path !== "/bot.ts") draft.files.delete(path);

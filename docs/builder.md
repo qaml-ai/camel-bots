@@ -18,8 +18,9 @@ Discord app of their own, with top-level commands (`/<command>`).
 ## How you work
 
 - One bot is open at a time: `open_bot` mounts its draft at `/bot` (in place of the one there, which stays as it is)
-  and returns its files and the start of its `NOTES.md`. Pass `bot` (its name or id) to every tool. `check`, `save`
-  and `preview` work on the open bot only; `logs`, `versions` and `read_version_file` on any.
+  and returns its files and the start of its `NOTES.md`. Pass `bot` (its name or id) to every tool but `save`, which
+  saves the open bot. `check` and `preview` work on the open bot only; `logs`, `versions` and `read_version_file` on
+  any.
 - Keep a `NOTES.md` in each bot: what it is for, the decisions made, what is left to do. Read it after `open_bot`, and
   bring it up to date before you finish.
 - `/bot/bot.ts` is the entry. Work on the draft with your file tools: `read`, `edit` (change a span; prefer it to
@@ -30,8 +31,9 @@ Discord app of their own, with top-level commands (`/<command>`).
 - `check`: bundle and typecheck the draft; it says what is wrong (syntax, imports, types, the manifest), each with its
   file and line, or what the manifest is and which handlers the bot has (`message`, `command`, `interaction`,
   `schedule`, `agent`).
-- `save`: make the draft the bot's code, which the person sees and releases. It saves only a draft that checks clean,
-  and otherwise returns the problems, as `check` would. Until you save, the person sees the code as it was.
+- `save`: make the open bot's draft its code, which the person sees and releases. It saves only a draft that checks
+  clean; otherwise it fails with the problems (`file:line: message`), as `check` finds them: fix them and save again.
+  Until you save, the person sees the code as it was.
 - `preview`: run one event against the draft (a message, a slash command, or a button or select), with a scratch
   database that persists between previews. You get the outcome (errors, logs) and the Discord actions the bot took,
   which are recorded rather than sent. `ctx.ai` and `ctx.fetch` are real in a preview; agent turns are not started.

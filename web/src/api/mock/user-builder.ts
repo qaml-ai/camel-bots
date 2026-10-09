@@ -269,7 +269,7 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       target.bot.updatedAt = Date.now();
       target.bot.draftChanged = target.bot.releasedVersion !== null;
       save(state);
-      await step({ name: "bot__save", args: { bot: name }, result: about(target, { ok: true, saved: true }) }, 450);
+      await step({ name: "bot__save", args: {}, result: about(target, { saved: true }) }, 450);
       if (first && next) return `@${name} is ready to try. It has **/${next}**: ${COMMANDS[next]?.spec.description.toLowerCase()}. Try it on the right.`;
       if (next) return `Done: @${name} has **/${next}** now (${COMMANDS[next]?.spec.description.toLowerCase()}). Everything else works as before.`;
       const words = asked.replace(/(^|\s)@\S+/g, " ").trim();

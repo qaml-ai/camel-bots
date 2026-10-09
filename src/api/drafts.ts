@@ -1,5 +1,5 @@
-import type { AgentRuntime, VolumeHandle } from "@camelai/run";
-import { transaction, type Db } from "../db.ts";
+import { Project, type AgentRuntime, type ProjectFile, type VolumeHandle } from "@camelai/run";
+import type { Db } from "../db.ts";
 import { BUNDLE_LIMITS } from "../runtime/index.ts";
 import { filePath } from "./bots.ts";
 
@@ -47,78 +47,78 @@ async function listAll(volume: VolumeHandle): Promise<Array<{ path: string; size
   return listed;
 }
 
-/** How many times a read starts over because the agent changed the draft while it was being read. */
-const READ_ATTEMPTS = 5;
-
 export interface Draft {
-  /** The volume's change number the files were read at. */
-  seq: number;
   /** Every file that can be part of the bot (sources and notes), by path. */
   files: Record<string, string>;
-  /** What stops the files from being the bot's: too many, too large. */
+  /** What stops the files from being the bot's: too many, too large, not text. */
   problems: Array<{ file?: string; message: string }>;
   /** Files that cannot be part of a bot (their path or kind), left out. */
   ignored: string[];
 }
 
+/** A draft as a project's files have it (read at one seq, or a snapshot's): what can be the bot's, and what can't. */
+export function draftOf(read: ProjectFile[]): Draft {
+  const files: Record<string, string> = {};
+  const problems: Draft["problems"] = [];
+  const ignored: string[] = [];
+  for (const file of read) {
+    const path = file.path.replace(/^\//, "");
+    try { filePath(path); } catch { ignored.push(path); continue; }
+    if (file.size > BUNDLE_LIMITS.fileBytes) problems.push({ file: path, message: `A file is at most ${BUNDLE_LIMITS.fileBytes} bytes` });
+    else if (file.text === undefined) problems.push({ file: path, message: "Not UTF-8 text" });
+    else files[path] = file.text;
+  }
+  if (Object.keys(files).length > BUNDLE_LIMITS.files) return { files: {}, problems: [...problems, { message: `A bot has at most ${BUNDLE_LIMITS.files} files` }], ignored };
+  return { files, problems, ignored };
+}
+
+/** A bot's draft as a camelRun project, with the bot it is. */
+export class DraftProject extends Project {
+  readonly bot: { id: string; name: string };
+  constructor(volume: VolumeHandle, bot: { id: string; name: string }) { super(volume); this.bot = bot; }
+}
+
 /**
- * Each bot's draft: a camelRun volume of its own, which its owner's builder agent works in with camelRun's file tools
- * while the bot is open (mounted at /bot), and camel-bots reads with its API key when the agent checks, previews or
- * saves. The saved code is
- * camel-bots' own (bot_files): the web app and releases never read the volume.
+ * Each bot's draft: a camelRun project (a volume of its own), which its owner's builder agent works in with camelRun's
+ * file tools while the bot is open (mounted at /bot), and camel-bots reads with its API key when the agent checks,
+ * previews or saves. Saving publishes the project (a snapshot, read and checked) into camel-bots' own bot_files: the
+ * web app and releases never read the volume.
  */
 export class Drafts {
   private readonly db: Db;
   private readonly runtime: AgentRuntime;
-  constructor(db: Db, runtime: AgentRuntime) { this.db = db; this.runtime = runtime; }
+  /** A bot's draft project's key (draftKey). */
+  private readonly keyOf: (bot: string) => string;
+  constructor(db: Db, runtime: AgentRuntime, keyOf: (bot: string) => string) { this.db = db; this.runtime = runtime; this.keyOf = keyOf; }
 
   /**
-   * The bot's volume, made the first time it is needed and seeded with the bot's saved code, under the bot's row lock
-   * so two nodes never make two.
+   * The bot's draft volume, made the first time it is needed (its project's key makes it once, whichever node asks)
+   * and seeded with the bot's saved code. Bots whose draft was made before projects keep their volume.
    */
   async volume(bot: string): Promise<VolumeHandle> {
     const known = (await this.db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0]?.draft_volume;
     if (known) return this.runtime.volume(known);
-    return transaction(this.db, async sql => {
-      const { rows } = await sql.query("select draft_volume from app_bots where bot = $1 for update", [bot]);
-      if (!rows[0]) throw new Error(`No bot ${bot}`);
-      if (rows[0].draft_volume) return this.runtime.volume(rows[0].draft_volume);
-      const volume = this.runtime.volume((await this.runtime.createVolume({ name: `camel-bots draft ${bot}` })).id);
-      const saved = await sql.query("select path, content from bot_files where bot = $1", [bot]);
-      await Promise.all(saved.rows.map(row => volume.write(row.path, row.content, { contentType: "text/plain" })));
-      // The saved code is the volume as seeded.
-      await sql.query("update app_bots set draft_volume = $2, saved_seq = $3 where bot = $1", [bot, volume.id, (await volume.info()).seq]);
-      return volume;
+    const saved = await this.db.query("select path, content from bot_files where bot = $1", [bot]);
+    const project = await this.runtime.projects.create({
+      key: this.keyOf(bot), name: `camel-bots draft ${bot}`,
+      template: Object.fromEntries(saved.rows.map(row => [row.path, row.content])),
     });
+    // The saved code is the volume as seeded; the first to record it wins.
+    const seq = (await project.volume.info()).seq ?? 0;
+    const { rows } = await this.db.query(`
+      update app_bots set saved_seq = case when draft_volume is null then $3 else saved_seq end, draft_volume = coalesce(draft_volume, $2)
+      where bot = $1 returning draft_volume`, [bot, project.id, seq]);
+    if (!rows[0]) throw new Error(`No bot ${bot}`);
+    return this.runtime.volume(rows[0].draft_volume);
   }
 
-  /**
-   * The draft as of one change number: listed and read, then read again from the start if the agent changed it
-   * meanwhile.
-   */
+  /** The draft as of one change number, read at once. */
   async read(bot: string): Promise<Draft> {
     const volume = await this.volume(bot);
-    for (let attempt = 1; ; attempt++) {
-      const seq = (await volume.info()).seq ?? 0;
-      const listed = await listAll(volume);
-      const problems: Draft["problems"] = [];
-      const ignored: string[] = [];
-      const wanted: string[] = [];
-      for (const { path: absolute, size } of listed) {
-        const path = absolute.replace(/^\//, "");
-        try { filePath(path); } catch { ignored.push(path); continue; }
-        if (size > BUNDLE_LIMITS.fileBytes) problems.push({ file: path, message: `A file is at most ${BUNDLE_LIMITS.fileBytes} bytes` });
-        else wanted.push(path);
-      }
-      if (wanted.length > BUNDLE_LIMITS.files) {
-        problems.push({ message: `A bot has at most ${BUNDLE_LIMITS.files} files` });
-        wanted.length = 0;
-      }
-      const contents = await Promise.all(wanted.map(path => volume.readText(path)));
-      if (((await volume.info()).seq ?? 0) === seq) {
-        return { seq, files: Object.fromEntries(wanted.map((path, index) => [path, contents[index]])), problems, ignored };
-      }
-      if (attempt === READ_ATTEMPTS) throw new Error("The draft kept changing while it was read; try again");
+    try { return draftOf((await volume.readAll()).files); }
+    catch (error) {
+      if ((error as { status?: number }).status !== 413) throw error;
+      return { files: {}, problems: [{ message: `The draft is too large to read (${(error as Error).message}): keep only the bot's files in /bot` }], ignored: [] };
     }
   }
 

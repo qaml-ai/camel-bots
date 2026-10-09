@@ -16,6 +16,8 @@
 // - only an agent whose definition sets humanInput or the ask_user builtin can be asked for input; an input is for
 //   the person whose message started the turn; a new message supersedes the pending ones;
 // - an answer must fit its input (a url's or a decline's carries no content), and the same answer again is 200;
+// - a volume made with a key is the same volume every time after (`existing: true`); a write with If-None-Match: * of a
+//   file that exists is a 412; a snapshot keeps the files as they are, without a new change number;
 // - creates answer 201; errors are `{ error, code }`.
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
@@ -49,7 +51,11 @@ export interface FakeAgent {
   running?: boolean;
   connected?: boolean;
 }
-export interface FakeVolume { seq: number; files: Map<string, { content: Buffer; version: number }> }
+export interface FakeVolume {
+  seq: number; files: Map<string, { content: Buffer; version: number }>;
+  /** Its snapshots: each one's name and seq, and its files as they were. */
+  snapshots: Map<string, { name: string; seq: number; createdAt: number; files: Map<string, { content: Buffer; version: number }> }>;
+}
 
 const TENANT = "test";
 const MAX_MOUNTS = 16;
@@ -276,19 +282,48 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
 
     // Volumes: files by path, each write a new change number.
     if (method === "POST" && path === "/v1/volumes") {
-      const id = `vol_${randomBytes(12).toString("hex")}`;
-      volumes.set(id, { seq: 0, files: new Map() });
+      const key = typeof body?.key === "string" ? body.key : undefined;
+      const id = key === undefined ? `vol_${randomBytes(12).toString("hex")}` : `vol_${createHash("sha256").update(`volume-key:${TENANT}:${key}`).digest("hex").slice(0, 24)}`;
+      const existing = volumes.get(id);
+      if (existing) return [200, { id, name: body?.name ?? "", createdAt: 0, seq: existing.seq, files: existing.files.size, bytes: 0, existing: true }];
+      volumes.set(id, { seq: 0, files: new Map(), snapshots: new Map() });
       return [201, { id, name: body?.name ?? "", createdAt: Date.now(), seq: 0, files: 0, bytes: 0 }];
     }
-    const [, id, file] = /^\/v1\/volumes\/(vol_[0-9a-f]{24})(?:\/files(\/.*)?)?$/.exec(path) ?? [];
+    const [, id, rest, file] = /^\/v1\/volumes\/(vol_[0-9a-f]{24})(?:\/(snapshots(?:\/[^/]+)?)|\/files(\/.*)?)?$/.exec(path) ?? [];
     const volume = id ? volumes.get(id) : undefined;
     if (!volume) return refuse(404, "not_found", `fake camelRun has no ${method} ${path}`);
     const entry = (name: string, value: { content: Buffer; version: number }) => ({ path: name, version: value.version, size: value.content.length, updatedAt: 0, contentType: "text/plain" });
-    if (file === undefined && path.endsWith("/files")) return [200, { files: [...volume.files].sort(([a], [b]) => a < b ? -1 : 1).map(([name, value]) => entry(name, value)) }];
+    if (rest === "snapshots" && method === "POST") {
+      const snapshot = { id: `snap_${randomBytes(4).toString("hex")}`, volume: id, name: body?.name ?? `seq ${volume.seq}`, seq: volume.seq, createdAt: Date.now(), files: volume.files.size, bytes: 0 };
+      volume.snapshots.set(snapshot.id, { name: snapshot.name, seq: snapshot.seq, createdAt: snapshot.createdAt, files: new Map(volume.files) });
+      return [201, snapshot];
+    }
+    if (rest === "snapshots") return [200, [...volume.snapshots].map(([snapshot, value]) => ({ id: snapshot, volume: id, name: value.name, seq: value.seq, createdAt: value.createdAt, files: value.files.size, bytes: 0 }))];
+    if (rest?.startsWith("snapshots/") && method === "DELETE") {
+      if (!volume.snapshots.delete(decodeURIComponent(rest.slice("snapshots/".length)))) refuse(404, "not_found", "No such snapshot");
+      return [200, { deleted: true }];
+    }
+    if (file === undefined && path.endsWith("/files")) {
+      const snapshot = query.get("snapshot");
+      const at = snapshot === null ? { files: volume.files, seq: volume.seq } : volume.snapshots.get(snapshot);
+      if (!at) return refuse(404, "not_found", "No such snapshot");
+      const listed = [...at.files].sort(([a], [b]) => a < b ? -1 : 1);
+      if (query.get("content") !== "true") return [200, { files: listed.map(([name, value]) => entry(name, value)) }];
+      return [200, {
+        seq: at.seq, ...(snapshot !== null ? { snapshot } : {}),
+        files: listed.map(([name, value]) => {
+          const text = new TextDecoder("utf-8", { fatal: true });
+          let decoded: string | undefined;
+          try { decoded = text.decode(value.content); } catch { decoded = undefined; }
+          return { ...entry(name, value), sha256: createHash("sha256").update(value.content).digest("hex"), ...(decoded !== undefined ? { text: decoded } : { data: value.content.toString("base64") }) };
+        }),
+      }];
+    }
     if (file === undefined && method === "GET") return [200, { id, name: "", createdAt: 0, seq: volume.seq, files: volume.files.size, bytes: 0 }];
     if (file === undefined && method === "DELETE") { volumes.delete(id); return [200, { deleted: true }]; }
     const name = decodeURIComponent(file!);
     if (method === "PUT") {
+      if (req.headers["if-none-match"] === "*" && volume.files.has(name)) refuse(412, "precondition_failed", `${name} exists`);
       volume.files.set(name, { content: raw, version: ++volume.seq });
       return [200, entry(name, volume.files.get(name)!)];
     }

@@ -42,9 +42,11 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   // The bot SDK's types, which it reads before writing code: not the bot's code.
   if (name === "read_sdk_reference") return done ? "Looked up how bots work" : "Looking up how bots work";
   if (name === "save") {
-    const problems = Array.isArray(data?.problems) ? data.problems.length : 0;
-    if (!done) return "Saving";
-    return problems ? `Found ${problems} ${problems === 1 ? "problem" : "problems"}` : "Saved";
+    if (done) return "Saved";
+    if (!failed) return "Saving";
+    // Not saved: the problems follow its first line, one a line ("bot.ts:3: …").
+    const problems = (part.result?.text ?? "").split("\n").slice(1).filter(Boolean).length;
+    return problems ? `Found ${problems} ${problems === 1 ? "problem" : "problems"}` : "Didn't save";
   }
   if (/delete|remove/.test(name)) return `${done ? "Removed" : "Removing"} ${words.plain ? "a file" : (path ?? "a file")}`;
   if (name === "edit") return words.plain ? `${done ? "Changed" : "Changing"} its code` : `${done ? "Edited" : "Editing"} ${code}`;

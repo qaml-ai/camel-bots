@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Agents, schema, tool, type AgentInput, type DefinitionInput, type Mount, type ToolContext } from "@camelai/run";
+import { Agents, publishTool, schema, tool, type AgentInput, type DefinitionInput, type Mount, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -8,7 +8,7 @@ import { appInstallUrl, MAX_APPS_PER_OWNER, type AppInspection, type AppRecord, 
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
-import { Drafts, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
+import { DraftProject, Drafts, draftOf, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
@@ -94,6 +94,15 @@ export function userAgentKey(publicUrl: string, user: string): string {
   // Keys are 1 to 80 letters, digits, _ and -; a Discord id always fits.
   if (!KEY.test(key)) throw new Error(`No camel-builder key for user ${JSON.stringify(user)}`);
   return key;
+}
+
+/**
+ * A bot's draft project's key in camelRun (src/api/drafts.ts): `bot-<id>` for production, and
+ * `bot-<8 hex of sha256(host)>-<id>` for any other public URL, as userAgentKey: environments share a camelRun tenant.
+ */
+export function draftKey(publicUrl: string, bot: string): string {
+  const url = new URL(publicUrl);
+  return url.origin === PRODUCTION_URL ? `bot-${bot}` : `bot-${createHash("sha256").update(url.host).digest("hex").slice(0, 8)}-${bot}`;
 }
 
 /**
@@ -190,7 +199,7 @@ export class Builder {
   constructor(config: BuilderConfig) {
     this.config = config;
     this.agents = new Agents({ apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
-    this.drafts = new Drafts(config.db, this.agents.runtime);
+    this.drafts = new Drafts(config.db, this.agents.runtime, bot => draftKey(config.publicUrl, bot));
     this.chat = createAgentHandler({
       apiKey: config.camelRun.apiKey,
       url: config.camelRun.url,
@@ -559,11 +568,11 @@ export class Builder {
    * Whose draft the agent has at /bot as camelRun has it now (not as builder_agents says): one of the owner's bots, or
    * `none` (nothing mounted), or `other` (a volume that is no draft of theirs).
    */
-  private async mounted(owner: string, agent: string): Promise<{ id: string; name: string } | "none" | "other"> {
+  private async mounted(owner: string, agent: string): Promise<{ id: string; name: string; volume: string } | "none" | "other"> {
     const volume = await mountedDraft(this.agents.runtime, agent);
     if (!volume) return "none";
     const { rows } = await this.config.db.query("select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.draft_volume = $1 and b.owner = $2", [volume, owner]);
-    return rows[0] ? { id: rows[0].bot, name: rows[0].name } : "other";
+    return rows[0] ? { id: rows[0].bot, name: rows[0].name, volume } : "other";
   }
 
   /**
@@ -590,6 +599,18 @@ export class Builder {
     if (typeof open === "object" && open.id === bot.id) return { owner, bot };
     if (open === "none") throw new Error(`No bot is open at /bot: open_bot "${bot.name}" first`);
     throw new Error(`/bot holds ${open === "other" ? "no draft of this person's bots" : `${open.name}'s draft`}, not ${bot.name}'s: open_bot "${bot.name}" first`);
+  }
+
+  /**
+   * The draft `save` publishes: the one camelRun has at /bot for the calling agent (never one the model names), which
+   * must be one of its person's bots.
+   */
+  private async openDraft(identity: RuntimeIdentity): Promise<DraftProject> {
+    const { owner, agent } = await this.caller(identity);
+    const open = await this.mounted(owner, agent);
+    if (open === "none") throw new Error("No bot is open at /bot: open_bot first");
+    if (open === "other") throw new Error("/bot holds no draft of this person's bots: open_bot first");
+    return new DraftProject(this.agents.runtime.volume(open.volume), { id: open.id, name: open.name });
   }
 
   /**
@@ -824,13 +845,22 @@ export class Builder {
           return { bot: found, ...capped(await bots.check(found.id, await this.drafts.read(found.id))) };
         },
       }),
-      save: tool({
-        description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the problems are returned.",
-        input: schema.Object({ bot }),
-        execute: async (args, context) => {
-          const { bot: found } = await this.openBot(context.identity, args.bot);
-          return { bot: found, ...capped(await bots.save(found.id, await this.drafts.read(found.id))) };
+      // camelRun's project publish: the draft at /bot snapshotted, read at the snapshot, checked, and stored as the
+      // saved code. What was checked is exactly what is saved, whatever the agent writes meanwhile.
+      save: publishTool({
+        description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the call fails with the problems (file:line: message).",
+        project: identity => this.openDraft(identity),
+        validate: async files => {
+          const { problems } = await bots.checkDraft(draftOf(files));
+          const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) => ({ ...(file ? { path: file } : {}), ...(line ? { line } : {}), message }));
+          return problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown;
         },
+        store: async (files, version, { project }) => {
+          const { bot: found } = project as DraftProject;
+          const draft = draftOf(files);
+          return { bot: found, ...await bots.saveDraft(found.id, draft.files, version.seq), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
+        },
+        published: ({ stored }) => stored,
       }),
       preview: tool({
         description: "Run one event against the open bot's draft (/bot), with a scratch database that persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent). kind tool calls one of the bot's tools as an agent would; agent turns (agent.send) are not run in a preview.",

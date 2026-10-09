@@ -29,7 +29,8 @@ it("names camelRun's file tools on the draft (at /bot) and save", () => {
   expect(stepLabel(tool("ls", { path: "/bot" }))).toBe("Looked through the files");
   expect(stepLabel(tool("glob", { pattern: "**/*.ts" }))).toBe("Looked through the files");
   expect(stepLabel(tool("save", {}, "done", '{"ok":true}'))).toBe("Saved");
-  expect(stepLabel(tool("save", {}, "done", '{"ok":false,"problems":[{"message":"x"},{"message":"y"}]}'))).toBe("Found 2 problems");
+  expect(stepLabel(tool("save", {}, "error", "Error: Not published. Fix these and publish again:\nbot.ts:1: x\nbot.ts:2: y"))).toBe("Found 2 problems");
+  expect(stepLabel(tool("save", {}, "error", "Error: No bot is open at /bot: open_bot first"))).toBe("Didn't save");
   expect(stepLabel(tool("save", {}, "running"))).toBe("Saving");
 });
 
@@ -42,7 +43,7 @@ it("sums a turn up by what it changed and tried", () => {
 
 it("reads camel-builder's own tools, which reach the chat as bot__<tool> with the bot named", () => {
   expect(stepLabel(tool("bot__save", { bot: "mochi" }, "done", '{"bot":{"id":"b1","name":"mochi"},"ok":true}'))).toBe("Saved");
-  expect(stepLabel(tool("bot__save", { bot: "mochi" }, "done", '{"bot":{"id":"b1","name":"mochi"},"ok":false,"problems":[{"message":"x"}]}'))).toBe("Found 1 problem");
+  expect(stepLabel(tool("bot__save", {}, "error", "Error: Not published. Fix these and publish again:\nbot.ts:1: x"))).toBe("Found 1 problem");
   expect(stepLabel(tool("bot__check", { bot: "mochi" }, "done", '{"bot":{"id":"b1","name":"mochi"},"ok":true,"checks":3}'))).toBe("Ran 3 checks");
   expect(stepLabel(tool("bot__preview", { bot: "mochi", kind: "command", command: "roll" }))).toBe("Tried /roll");
   expect(stepLabel(tool("bot__open_bot", { bot: "@mochi" }))).toBe("Opened mochi");

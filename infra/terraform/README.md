@@ -255,7 +255,7 @@ secrets never leave AWS:
 ```sh
 task=$(aws ecs list-tasks --region us-west-2 --cluster camel-bots --service-name camel-bots --query 'taskArns[0]' --output text)
 aws ecs execute-command --region us-west-2 --cluster camel-bots --task "$task" --container camel-bots --interactive \
-  --command "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/migrate-drafts.ts --dry-run"
+  --command "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/drop-bot-builders.ts --dry-run"
 ```
 
 A script must be in the image that is running: one merged after the last deploy is not there yet.

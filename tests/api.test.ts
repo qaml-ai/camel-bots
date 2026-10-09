@@ -2,11 +2,11 @@
 // the user's and the app's REST calls) and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { definitionKey, userAgentKey } from "../src/api/builder.ts";
+import { definitionKey, draftKey, userAgentKey } from "../src/api/builder.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
@@ -179,12 +179,16 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const tools = `${publicUrl}/builder/mcp`;
   const mcp = (request: Request) => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
   const tool = async (name: string, args: Record<string, unknown>, identity = { subject: USERS.ana.id, context: { builder: "user" } as Record<string, unknown>, agent: agent.id }) => {
-    const result = await runtime.callTool(mcp, tools, name, args, identity);
+    // Each call with its own idempotency key, as camelRun sends one (without it, every call here would be JSON-RPC id 1).
+    const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": randomUUID() } } };
+    const result = (await (await mcp(await runtime.request(tools, message, identity))).json()).result;
     const text = (result.content[0] as { text: string }).text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
   };
   assert.deepEqual((await tool("open_bot", { bot: "counter-bot" })).value.files, ["bot.ts"]);
   const [draftVolume] = camelRun.volumes.keys();
+  // The draft is a camelRun project, made once by its key (`bot-<id>`, with the environment's part off production).
+  assert.equal(camelRun.calls.find(entry => entry.method === "POST" && entry.path === "/v1/volumes")!.body.key, draftKey(publicUrl, bot.id));
   assert.deepEqual(agent.mounts, [{ volumeId: draftVolume, path: "/bot", mode: "rw" }, { volumeId: agent.mounts[1].volumeId, path: "/workspace", mode: "rw" }]);
   const volume = camelRun.volumes.get(draftVolume)!;
   assert.deepEqual([...volume.files.keys()], ["/bot.ts"]);
@@ -466,8 +470,11 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual(unresolved.bot, { id: bot.id, name: "counter-bot" });
   assert.equal(unresolved.ok, false);
   assert.match(unresolved.problems[0].message, /word/);
-  const refusedSave = (await tool("save", { bot: "counter-bot" })).value;
-  assert.deepEqual([refusedSave.saved, refusedSave.problems], [false, unresolved.problems]);
+  // save takes no bot (it saves the draft at /bot), and fails with the problems check finds, one a line.
+  const refusedSave = await tool("save", {});
+  assert.equal(refusedSave.error, true);
+  assert.match(refusedSave.value, new RegExp(`^Error: Not published\\. Fix these and publish again:\nbot\\.ts:${unresolved.problems[0].line}: .*word`));
+  assert.equal(volume.snapshots.size, 0, "a save that fails keeps no version");
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content, saved, "a draft with problems is not saved");
   edit("bot.ts", `import { word } from "./lib/words";\n${reply}`);
   edit("lib/words.ts", "export const word = 'hi';");
@@ -478,8 +485,10 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // A preview runs the draft; the owner's preview runs the saved code.
   assert.equal((await tool("preview", { bot: "@counter-bot", kind: "command", command: "add" })).value.actions[0].message.content, "hi 2");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "add" })).body.actions[0].message.content, "count 3");
-  const savedNow = (await tool("save", { bot: "counter-bot" })).value;
-  assert.deepEqual([savedNow.saved, savedNow.handlers, savedNow.files], [true, ["command"], ["NOTES.md", "bot.ts", "lib/words.ts"]]);
+  // Saved: a snapshot of the draft (a version of its project), read, checked and stored as the saved code.
+  const savedNow = (await tool("save", {})).value;
+  assert.deepEqual(savedNow, { bot: { id: bot.id, name: "counter-bot" }, saved: true, files: ["NOTES.md", "bot.ts", "lib/words.ts"], ignored: ["scratch.txt"] });
+  assert.deepEqual([...volume.snapshots.values()].map(snapshot => [snapshot.name.startsWith("published:"), snapshot.seq]), [[true, volume.seq]]);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["NOTES.md", "bot.ts", "lib/words.ts"]);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, true);
   assert.equal((await db.query("select saved_seq from app_bots where bot = $1", [bot.id])).rows[0].saved_seq, String(volume.seq));
@@ -499,9 +508,18 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.match((await tool("read_version_file", { bot: bot.id, version: 1, path: "bot.ts" }, { subject: USERS.bo.id, context: { builder: "user" }, agent: agent.id })).value, /not its person's camel-builder/);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`)).body.version, 5);
   assert.equal((await tool("logs", { bot: "counter-bot" })).value.events.length, 4);
+  // A draft made before projects (its volume made without a key) is a project all the same: opened and saved in place.
+  const oldDraft = `vol_${"ab".repeat(12)}`;
+  camelRun.volumes.set(oldDraft, volume);
+  camelRun.volumes.delete(draftVolume);
+  await db.query("update app_bots set draft_volume = $2 where bot = $1", [bot.id, oldDraft]);
+  assert.equal((await tool("open_bot", { bot: bot.id })).error, false);
+  assert.equal(agent.mounts[0].volumeId, oldDraft);
+  assert.deepEqual((await tool("save", {})).value.saved, true);
+  assert.equal(volume.snapshots.size, 2);
   // Another user's agent, a per-bot agent, or another bot: refused.
-  assert.match((await tool("save", { bot: bot.id }, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
-  assert.match((await tool("save", { bot: bot.id }, { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id })).value, /not a camel-builder chat/);
+  assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
+  assert.match((await tool("save", {}, { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id })).value, /not a camel-builder chat/);
   assert.match((await tool("check", { bot: "bnope" })).value, /No bot "bnope" among this person's bots/);
   // A token for another tenant is not accepted at all.
   const foreign = await runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check", arguments: { bot: bot.id } } }, { subject: USERS.ana.id, context: { builder: "user" }, agent: agent.id, tenant: "someone-else" });

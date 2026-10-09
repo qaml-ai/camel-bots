@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { transaction, type Db } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotEvent, BotManifest, HandlerName } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
@@ -352,23 +352,30 @@ export class Bots {
 
   /** Make `files` the bot's saved code, at the draft's change number `seq` when known. */
   private async replaceSaved(bot: string, files: Record<string, string>, seq: number | null) {
-    await transaction(this.deps.db, async sql => {
-      await sql.query("delete from bot_files where bot = $1", [bot]);
-      const paths = Object.keys(files);
-      await sql.query("insert into bot_files (bot, path, content) select $1, unnest($2::text[]), unnest($3::text[])", [bot, paths, paths.map(path => files[path])]);
-      await sql.query("update app_bots set saved_seq = coalesce($2, saved_seq), saved_at = now(), updated_at = now() where bot = $1", [bot, seq]);
-    });
+    await transaction(this.deps.db, sql => this.replaceSavedIn(sql, bot, files, seq));
+  }
+
+  private async replaceSavedIn(sql: Sql, bot: string, files: Record<string, string>, seq: number | null) {
+    await sql.query("delete from bot_files where bot = $1", [bot]);
+    const paths = Object.keys(files);
+    await sql.query("insert into bot_files (bot, path, content) select $1, unnest($2::text[]), unnest($3::text[])", [bot, paths, paths.map(path => files[path])]);
+    await sql.query("update app_bots set saved_seq = coalesce($2, saved_seq), saved_at = now(), updated_at = now() where bot = $1", [bot, seq]);
   }
 
   /**
-   * Save the builder's draft as the bot's code, when it checks clean (types included): what the web app shows, a
-   * preview of the owner's runs and a release bundles. Otherwise nothing changes, and the problems say why.
+   * Make a draft the builder published (a snapshot of its volume at `seq`, checked clean) the bot's code: what the web
+   * app shows, a preview of the owner's runs and a release bundles. A save of an older snapshot than the saved code's
+   * (two saves crossing) changes nothing: `saved` false.
    */
-  async save(bot: string, draft: Draft) {
-    const checked = await this.check(bot, draft);
-    if (!checked.ok) return { ...checked, saved: false };
-    await this.replaceSaved(bot, draft.files, draft.seq);
-    return { ...checked, saved: true, files: Object.keys(draft.files).sort() };
+  async saveDraft(bot: string, files: Record<string, string>, seq: number): Promise<{ saved: boolean; files: string[] }> {
+    const saved = await transaction(this.deps.db, async sql => {
+      const { rows } = await sql.query("select saved_seq from app_bots where bot = $1 for update", [bot]);
+      if (!rows[0]) throw notFound("No such bot");
+      if (rows[0].saved_seq !== null && Number(rows[0].saved_seq) > seq) return false;
+      await this.replaceSavedIn(sql, bot, files, seq);
+      return true;
+    });
+    return { saved, files: Object.keys(files).sort() };
   }
 
   /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
@@ -387,11 +394,16 @@ export class Bots {
    * preview, which only needs it to run.
    */
   async check(bot: string, draft?: Draft) {
-    const sources = draft ? codeOf(draft.files) : await this.sources(bot);
-    const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, sources);
+    return this.checkDraft(draft ?? { files: await this.saved(bot), problems: [], ignored: [] });
+  }
+
+  /** check, of a draft's files. */
+  async checkDraft(draft: Draft) {
+    const sources = codeOf(draft.files);
+    const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", sources);
     const types = bundled.ok ? typecheck(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
-    return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems, ...(draft?.ignored.length ? { ignored: draft.ignored } : {}) };
+    return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems, ...(draft.ignored.length ? { ignored: draft.ignored } : {}) };
   }
 
   /** Run the saved code, or a draft of the builder's, for a synthetic event against the bot's preview database; Discord actions are recorded, not sent. */
