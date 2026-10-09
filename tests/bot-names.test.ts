@@ -26,6 +26,12 @@ test("an app's name becomes a handle: accents dropped, lowercase, dashes for the
   ]) assert.equal(nameFromApp(app), name, app);
 });
 
+test("a handle never looks like a bot's id: an app named like one gets -bot", () => {
+  assert.equal(nameFromApp("b0123456789abcdef"), "b0123456789abcdef-bot");
+  assert.equal(nameFromApp("B0123456789ABCDEF"), "b0123456789abcdef-bot");
+  assert.equal(nameFromApp("b0123456789abcde"), "b0123456789abcde", "one hex digit short is no id");
+});
+
 test("a handle is at most 32 characters and never ends on a dash after the cut", () => {
   assert.equal(nameFromApp("The Extraordinarily Long Bot Name Of Doom"), "the-extraordinarily-long-bot-nam");
   assert.equal(nameFromApp("abcdefghijklmnopqrstuvwxyz abcde fgh"), "abcdefghijklmnopqrstuvwxyz-abcde");

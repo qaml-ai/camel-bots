@@ -131,9 +131,10 @@ Each bot has one SQLite file, written by one node at a time:
   bots, check, save and try (synthetic events through the same runtime) the open bot's draft, read any bot's logs
   and versions, and change settings: create a bot, rename, describe, pause it, move it between the camel app and the
   user's own Discord apps, and what those apps show (`builder_calls` keeps a create to once per call). Every call names
-  its bot, and is checked against the agent's user each time. Publishing is the user's click, never automatic. The
-  per-bot agents it replaced are deleted by `scripts/drop-bot-builders.ts` (`src/api/legacy-builders.ts`; how to run
-  it: infra/terraform/README.md).
+  its bot, and is checked against the agent's user each time. Publishing, rolling back and deleting are the user's
+  click, never automatic: in the app, or approving camel-builder's call in the chat. The per-bot agents it replaced
+  are deleted by `scripts/drop-bot-builders.ts` (`src/api/legacy-builders.ts`; how to run it:
+  infra/terraform/README.md).
 - **Web** (React, shadcn/ui, Tailwind, Inter/zinc, TanStack Query, a router):
   1. sign in with Discord (guilds come with it);
   2. describe;
