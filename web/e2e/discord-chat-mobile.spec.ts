@@ -46,7 +46,7 @@ test("phone: a card's buttons and the suggestions fit", async ({ page }) => {
   await noSideScroll(page);
   await box(page).fill("@mochi publish it");
   await page.getByRole("button", { name: "Send" }).tap();
-  const publish = page.getByRole("button", { name: "Publish" });
+  const publish = page.getByRole("button", { name: "Publish", exact: true });
   await expect(publish).toBeVisible();
   const button = (await publish.boundingBox())!;
   expect(button.x + button.width).toBeLessThanOrEqual(390);

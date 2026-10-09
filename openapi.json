@@ -1398,6 +1398,44 @@
         }
       }
     },
+    "/api/bots/{id}/changes": {
+      "get": {
+        "summary": "What publishing now would release: the next version and the code files changed since the live one",
+        "operationId": "getApiBotsBy_idChanges",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotChanges"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/bindings": {
       "post": {
         "summary": "Put the bot in a channel",
@@ -3033,6 +3071,53 @@
         },
         "required": [
           "token"
+        ]
+      },
+      "BotChanges": {
+        "type": "object",
+        "properties": {
+          "live": {
+            "nullable": true,
+            "description": "The live version, or null",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "nextVersion": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The number publishing now would give"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "change": {
+                  "type": "string",
+                  "enum": [
+                    "added",
+                    "changed",
+                    "removed"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "change"
+              ]
+            },
+            "description": "Code files changed since the live version (notes left out)"
+          }
+        },
+        "required": [
+          "live",
+          "nextVersion",
+          "files"
         ]
       },
       "AppClientSecret": {

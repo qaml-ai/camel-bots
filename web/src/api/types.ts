@@ -262,6 +262,14 @@ export const versionSchema = z.object({
 });
 export type Version = z.output<typeof versionSchema>;
 
+/** What publishing now would release: the next version, and the code files changed since the live one. */
+export const botChangesSchema = z.object({
+  live: z.number().nullable(),
+  nextVersion: z.number(),
+  files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })),
+});
+export type BotChanges = z.output<typeof botChangesSchema>;
+
 /** An event the bot handled. */
 export const activitySchema = z.object({
   id: z.string(),

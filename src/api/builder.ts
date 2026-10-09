@@ -564,6 +564,33 @@ export class Builder {
     return { app: record, answered };
   }
 
+  /** An install request of the owner's (request_install) still open, for its link (GET /bots/:id/add); else null. */
+  async installRequest(owner: string, id: string): Promise<{ bot: string; guild: string | null } | null> {
+    const { rows: [row] } = await this.config.db.query(
+      "select bot, guild from builder_install_requests where id = $1 and owner = $2 and expires_at > now() and fulfilled_at is null", [id, owner]);
+    return row ? { bot: row.bot, guild: row.guild } : null;
+  }
+
+  /**
+   * The bot of an install request was added to a channel (the install callback): the request is fulfilled, and
+   * camel-builder's call waiting on it is answered as the owner, so it goes on (the web chat's and the DM's cards
+   * settle with it). Once: a second install through the same link changes nothing here.
+   */
+  async installed(owner: string, id: string, guild: string, channel: string) {
+    const { rows: [row] } = await this.config.db.query(`
+      update builder_install_requests set fulfilled_at = now(), fulfilled_guild = $3, fulfilled_channel = $4
+      where id = $1 and owner = $2 and fulfilled_at is null returning agent, bot`, [id, owner, guild, channel]);
+    if (!row) return;
+    const page = this.installPage(row.bot, id);
+    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
+    if (input) await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+  }
+
+  /** An install request's link: Discord's one screen for its bot, which answers the request once the bot is in. */
+  private installPage(bot: string, id: string) {
+    return new URL(`/bots/${encodeURIComponent(bot)}/add?request=${encodeURIComponent(id)}`, this.config.publicUrl).toString();
+  }
+
   /** A token request's row, the owner's only (else a 404), with its bot's and app's names. */
   private async tokenRow(owner: string, id: string) {
     const { rows: [row] } = await this.config.db.query(`
@@ -737,6 +764,7 @@ export class Builder {
     const prune = (type: string, sql: string) => void this.config.db.query(sql).catch(error => console.error(JSON.stringify({ type, error: (error as Error).message })));
     prune("builder_calls_prune_failed", `delete from builder_calls where created_at < now() - interval '${ONCE_KEEP}'`);
     prune("builder_token_requests_prune_failed", `delete from builder_token_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
+    prune("builder_install_requests_prune_failed", `delete from builder_install_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
   }
 
   /** The owner's own Discord apps, or an error when they are off on this server. */
@@ -838,6 +866,70 @@ export class Builder {
     }
     if (!accepted) return { done: false, reason: "The person chose not to add a token now" };
     throw new Error("No token was added: the person closed the card without one");
+  }
+
+  /**
+   * request_install: the person adds a bot to a server and channel on Discord's own screen, from a card in the chat (a
+   * url input at its link, GET /bots/:id/add). The install callback answers the input once the bot is in a channel
+   * (installed); camelRun then calls again, with the same key, so the same request, and this says where.
+   */
+  private async requestInstall(caller: { owner: string; agent: string }, args: { bot: string; guild?: string | undefined }, context: ToolContext) {
+    const { db } = this.config;
+    if (context.idempotencyKey === context.callId) throw new Error("camelRun gave this call no key to find its answer by, so it can't ask");
+    const id = createHash("sha256").update(`install:${caller.agent}:${context.idempotencyKey}`).digest("base64url").slice(0, 32);
+    this.pruneCalls();
+    if (!(await db.query("select 1 from builder_install_requests where id = $1", [id])).rowCount) {
+      const bot = await this.botFor(caller.owner, args.bot);
+      if (args.guild !== undefined && !/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_installs)");
+      const listed = await this.config.bots.get(caller.owner, bot.id);
+      if (listed.app && !listed.app.oneScreenInstall) {
+        throw new Error(`@${bot.name} runs under its own Discord app, which has no client secret: the person adds it from the bot's page in the app (Add to Discord), or adds the client secret in its Settings first`);
+      }
+      await db.query(`
+        insert into builder_install_requests (id, owner, agent, bot, guild, expires_at)
+        values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6)) on conflict (id) do nothing`,
+        [id, caller.owner, caller.agent, bot.id, args.guild ?? null, INPUT_EXPIRES_SECONDS]);
+    }
+    const { rows: [row] } = await db.query(`
+      select r.bot, d.name, r.fulfilled_at, r.fulfilled_guild, g.name as guild_name, r.fulfilled_channel, c.name as channel_name
+      from builder_install_requests r join discord_bots d using (bot) left join discord_guilds g on g.guild = r.fulfilled_guild
+        left join bot_channels c on c.channel = r.fulfilled_channel
+      where r.id = $1 and r.owner = $2`, [id, caller.owner]);
+    if (!row) throw new Error("This call's key is another call's");
+    const accepted = await context.requireUrl(this.installPage(row.bot, id), `Add @${row.name} to Discord: pick a server and a channel`);
+    if (row.fulfilled_at) {
+      return {
+        done: true, bot: { id: row.bot, name: row.name },
+        guild: { id: row.fulfilled_guild, name: row.guild_name ?? null }, channel: { id: row.fulfilled_channel, name: row.channel_name ?? null },
+      };
+    }
+    if (!accepted) return { done: false, reason: "The person chose not to add it now" };
+    throw new Error("It wasn't added: the person closed the card first");
+  }
+
+  /** Where the person's bots are: each one's servers (whether its app is in each) and channels there. */
+  private async installs(owner: string, only?: string) {
+    const { bots, db } = this.config;
+    const listed = (await bots.list(owner)).filter(entry => !only || entry.id === only).slice(0, MAX_BOTS);
+    const guilds = [...new Set(listed.flatMap(entry => entry.bindings.map(binding => binding.guildId)))];
+    const shared = new Set((await db.query("select guild from discord_guilds where guild = any($1) and installed", [guilds])).rows.map(row => row.guild as string));
+    // An own app's servers, as Discord says now: once per app.
+    const own = new Map<string, Set<string> | null>();
+    for (const entry of listed) {
+      if (!entry.app || own.has(entry.app.id)) continue;
+      own.set(entry.app.id, await this.appsOn().botGuilds(owner, entry.app.id).then(list => new Set(list.map(guild => guild.id)), () => null));
+    }
+    return listed.map(entry => {
+      type Server = { id: string; name: string | null; appInServer: boolean | null; channels: Array<{ id: string; name: string | null }> };
+      const servers = new Map<string, Server>();
+      for (const binding of entry.bindings) {
+        const joined = entry.app ? own.get(entry.app.id) : shared;
+        const server: Server = servers.get(binding.guildId) ?? { id: binding.guildId, name: binding.guildName, appInServer: joined ? joined.has(binding.guildId) : null, channels: [] };
+        server.channels.push({ id: binding.channelId, name: binding.channelName });
+        servers.set(binding.guildId, server);
+      }
+      return { id: entry.id, name: entry.name, status: entry.status, app: entry.app ? entry.app.name : "camel", servers: [...servers.values()] };
+    });
   }
 
   /** A token request's page, which its url input opens: `<publicUrl>/connect/<id>`. */
@@ -1085,6 +1177,20 @@ export class Builder {
         // camelRun honours a remote tool's own deadline; the wait for the person is not part of it.
         timeoutMs: 60_000,
         execute: async (args, context) => this.requestToken(await this.caller(context.identity), args, context),
+      }),
+      list_installs: tool({
+        description: "Where the person's bots are in Discord: for each (or `bot`), the servers it is in, whether its app is in each (appInServer; null when Discord couldn't say), and its channels there. A released bot with no servers isn't in Discord yet: request_install adds it.",
+        input: schema.Object({ bot: schema.Optional(bot) }),
+        execute: async (args, context) => {
+          const { owner } = await this.caller(context.identity);
+          return { bots: await this.installs(owner, args.bot === undefined ? undefined : (await this.botFor(owner, args.bot)).id) };
+        },
+      }),
+      request_install: tool({
+        description: "Show the person an Add to Discord card in the chat: it opens Discord's own screen, where they pick a server and a channel, and adds the bot there (released first when it needs it). `guild` (list_installs) starts it on that server only. Returns once they did: done, with the server and channel, or done false when they chose not to. A bot under its own Discord app needs that app's client secret first.",
+        input: schema.Object({ bot, guild: schema.Optional(schema.String({ description: "A server's id, to add it there only" })) }),
+        timeoutMs: 60_000,
+        execute: async (args, context) => this.requestInstall(await this.caller(context.identity), args, context),
       }),
       switch_app: tool({
         description: "Run a bot under one of the person's own Discord apps (`app`: its id; ready, and running no other bot), where it takes the app's name and its commands become the app's own (/roll), or back under the camel app (`app`: null), where it keeps its name. Its channels stay; needsAdding lists the servers its app still has to be added to, with a link for each to share (back on the camel app, the person adds it from the bot's page).",

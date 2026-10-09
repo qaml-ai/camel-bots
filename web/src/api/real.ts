@@ -3,7 +3,7 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  meSchema, pageSchema, previewRunSchema, previewRunsSchema, versionSchema,
+  meSchema, pageSchema, previewRunSchema, previewRunsSchema, versionSchema, botChangesSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -71,6 +71,7 @@ export const realApi: Api = {
   },
 
   versions: (id) => json(versionSchema.array(), "GET", `/api/bots/${enc(id)}/versions`),
+  changes: (id) => json(botChangesSchema, "GET", `/api/bots/${enc(id)}/changes`),
   release: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/release`, version === undefined ? {} : { version }),
   rollback: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/versions/${version}/rollback`),
   versionFiles: (id, version) => json(botFileSchema.array(), "GET", `/api/bots/${enc(id)}/versions/${version}/files`),

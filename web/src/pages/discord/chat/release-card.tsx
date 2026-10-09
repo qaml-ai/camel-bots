@@ -1,0 +1,161 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { LoaderCircle, Plug, Rocket } from "lucide-react";
+import { useEffect, useState } from "react";
+import { api, ApiError, type Bot } from "@/api";
+import { errorText, keys } from "@/api/queries";
+import { Button } from "@/components/ui/button";
+import { type Anchor, dismiss, dismissed as readDismissed, releaseCard } from "@/lib/release-cards";
+import { BLURPLE, Embed, GREEN } from "./cards";
+
+/** How long a card that sent the person to Discord's screen looks for the bot in a channel (it checks every few seconds). */
+const WAIT_MS = 10 * 60_000;
+const POLL_MS = 3_000;
+
+/**
+ * The app's card after a bot's newest save or release in the chat (lib/release-cards.ts): Publish vN while the saved
+ * code is ahead of what's live, then Add to Discord while a released bot is in no channel. Not now closes it; each goes
+ * once done.
+ */
+export function ReleaseCard({ bot, anchor }: { bot: Bot; anchor: Anchor }) {
+  const [closed, setClosed] = useState(readDismissed);
+  const card = releaseCard(bot, anchor, {
+    publish: closed.publish.includes(anchor.part),
+    install: closed.install.includes(bot.id),
+  });
+  const close = (kind: "publish" | "install", id: string) => {
+    dismiss(kind, id);
+    setClosed(readDismissed());
+  };
+  if (card === "publish") return <PublishCard bot={bot} onClose={() => close("publish", anchor.part)} />;
+  if (card === "install") return <InstallCard bot={bot} onClose={() => close("install", bot.id)} />;
+  return null;
+}
+
+const CHANGE = {
+  added: "added",
+  changed: "changed",
+  removed: "removed",
+} as const;
+
+/** Publish vN: what the saved code changes since live, and one click to release it (the click is the approval). */
+function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+  const client = useQueryClient();
+  const changes = useQuery({
+    queryKey: [...keys.bot(bot.id), "changes", bot.updatedAt],
+    queryFn: () => api.changes(bot.id),
+  });
+  const publish = useMutation({
+    mutationFn: () => api.release(bot.id),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
+      void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+    },
+  });
+  const next = changes.data?.nextVersion;
+  const files = changes.data?.files ?? [];
+  const shown = files.slice(0, 5);
+  return (
+    <section aria-label={`Publish @${bot.name}`} className="ml-[72px] pr-4 max-md:ml-4">
+      <Embed accent={GREEN}>
+        <p className="text-sm font-semibold text-dc-strong">
+          Publish @{bot.name}
+          {next ? ` as version ${next}` : ""}?
+        </p>
+        <p className="text-[13px] text-muted-foreground">
+          {bot.releasedVersion === null ? "It isn't live yet." : `Live is version ${bot.releasedVersion}.`}{" "}
+          {files.length ? (
+            <>
+              Changed:{" "}
+              {shown.map((file, index) => (
+                <span key={file.path}>
+                  {index ? ", " : ""}
+                  <code className="font-mono text-[12px] text-dc-text">{file.path}</code> {CHANGE[file.change]}
+                </span>
+              ))}
+              {files.length > shown.length ? `, and ${files.length - shown.length} more` : ""}.
+            </>
+          ) : null}
+        </p>
+        {publish.isError ? (
+          <p role="alert" className="text-sm text-dc-red-text">
+            {errorText(publish.error)}
+          </p>
+        ) : null}
+        <div className="mt-1 flex flex-wrap gap-2">
+          <Button variant="green" size="sm" className="px-3.5" disabled={publish.isPending} onClick={() => publish.mutate()}>
+            {publish.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}
+            {next ? `Publish v${next}` : "Publish"}
+          </Button>
+          <Button variant="grey" size="sm" className="px-3.5" disabled={publish.isPending} onClick={onClose}>
+            Not now
+          </Button>
+        </div>
+      </Embed>
+    </section>
+  );
+}
+
+/**
+ * Add to Discord, once it's published and in no channel: Discord's own screen, in a new tab, picks the server and the
+ * channel; this card looks for the bot there meanwhile, and goes once it's in one. A bot under its own app without a
+ * client secret picks on its page instead.
+ */
+function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const [since, setSince] = useState<number | null>(null);
+  const open = useMutation({
+    mutationFn: () => api.installUrl(bot.id),
+    onSuccess: (url) => {
+      window.open(url, "_blank", "noopener");
+      setSince(Date.now());
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === "needs_client_secret")
+        void navigate({
+          to: "/bots/$botId",
+          params: { botId: bot.id },
+          search: { pick: "1" },
+        });
+    },
+  });
+  // Back from Discord's tab, or not: ask for the bot again every few seconds until it's in a channel.
+  useEffect(() => {
+    if (since === null) return;
+    const timer = setInterval(() => {
+      if (Date.now() - since > WAIT_MS) return setSince(null);
+      void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+      void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [since, client, bot.id]);
+  return (
+    <section aria-label={`Add @${bot.name} to Discord`} className="ml-[72px] pr-4 max-md:ml-4">
+      <Embed accent={BLURPLE}>
+        <p className="text-sm font-semibold text-dc-strong">@{bot.name} is published. Add it to Discord?</p>
+        <p className="text-[13px] text-muted-foreground">Discord's own screen picks the server and the channel, in a new tab.</p>
+        {open.isError && !(open.error instanceof ApiError && open.error.code === "needs_client_secret") ? (
+          <p role="alert" className="text-sm text-dc-red-text">
+            {errorText(open.error)}
+          </p>
+        ) : null}
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <Button variant="blurple" size="sm" className="px-3.5" disabled={open.isPending} onClick={() => open.mutate()}>
+            <Plug aria-hidden />
+            Add to Discord
+          </Button>
+          <Button variant="grey" size="sm" className="px-3.5" onClick={onClose}>
+            Not now
+          </Button>
+          {since !== null ? (
+            <span aria-live="polite" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+              <LoaderCircle aria-hidden className="size-3.5 animate-spin" />
+              Waiting for Discord…
+            </span>
+          ) : null}
+        </div>
+      </Embed>
+    </section>
+  );
+}

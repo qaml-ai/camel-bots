@@ -74,15 +74,27 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
   const app = (record: Parameters<typeof appView>[0]) => ok(S.DiscordApp, appView(record, appsOn().interactionsUrl(record.applicationId)));
 
+  /**
+   * The link to Discord's one screen for the user's bot: `guild` locks the server (else Discord's picker starts on the
+   * last one used); `request`, the chat's install request it answers. A bot under its own app needs its client secret.
+   */
+  const installLink = async (user: string, bot: string, guild?: string, request?: string) => {
+    const app = (await bots.get(user, bot)).app;
+    if (app && !app.oneScreenInstall) throw new ApiError(409, "needs_client_secret", "Add the app's client secret first (Settings), or pick the channel here");
+    const start = guild ?? (await bots.lastGuild(user)) ?? undefined;
+    const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: user, e: Date.now() + INSTALL_MS, ...(app ? { a: app.id } : {}), ...(request ? { r: request } : {}) })).toString("base64url"));
+    return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, ...(start ? { guildId: start, lockGuild: !!guild } : {}) });
+  };
+
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
 
   // Sign-in.
-  route("GET", "/auth/discord", async () => new Response(null, { status: 302, headers: { location: await auth.start() } }));
+  route("GET", "/auth/discord", async request => new Response(null, { status: 302, headers: { location: await auth.start(new URL(request.url).searchParams.get("next") ?? undefined) } }));
   route("GET", "/auth/discord/callback", async request => {
     try {
-      const { cookie } = await auth.finish(new URL(request.url));
-      return new Response(null, { status: 302, headers: { location: "/", "set-cookie": cookie } });
+      const { cookie, next } = await auth.finish(new URL(request.url));
+      return new Response(null, { status: 302, headers: { location: next ?? "/", "set-cookie": cookie } });
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "signin_failed";
       if (!(error instanceof ApiError)) console.error(JSON.stringify({ type: "signin_failed", error: (error as Error).message }));
@@ -94,8 +106,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const url = new URL(request.url);
     const state = url.searchParams.get("state") ?? "";
     const sealed = auth.unseal(state);
-    // b: the bot, u: its owner, e: when the link expires, a: the bot's own app (else the shared one).
-    let claim: { b: string; u: string; e: number; a?: string } | null = null;
+    // b: the bot, u: its owner, e: when the link expires, a: the bot's own app (else the shared one), r: the chat's
+    // install request (request_install) it answers.
+    let claim: { b: string; u: string; e: number; a?: string; r?: string } | null = null;
     try { claim = sealed ? JSON.parse(Buffer.from(sealed, "base64url").toString("utf8")) : null; } catch {}
     if (!claim || claim.e < Date.now() || claim.u !== context.session?.user.id) {
       return new Response(null, { status: 302, headers: { location: `/?installError=${encodeURIComponent("This install link expired. Start again.")}` } });
@@ -131,12 +144,41 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       console.error(JSON.stringify({ type: "install_webhook_delete_failed", guild: guildId, channel: channel.channelId, error: (error as Error).message })));
     try {
       await bots.add(claim.u, claim.b, guildId, channel.channelId);
+      // camel-builder's call that asked for it goes on, told where.
+      if (claim.r && config.builder) {
+        await config.builder.installed(claim.u, claim.r, guildId, channel.channelId).catch(error =>
+          console.error(JSON.stringify({ type: "install_request_answer_failed", request: claim!.r, error: (error as Error).message })));
+      }
       return back(`added=1&guildId=${guildId}&channelId=${channel.channelId}`);
     } catch (error) {
       // In the server, but not in that channel: its page opens the picker there, saying why.
       const message = error instanceof ApiError ? error.message : "Something went wrong adding it to that channel";
       if (!(error instanceof ApiError)) console.error(JSON.stringify({ type: "install_bind_failed", bot: claim.b, guild: guildId, error: (error as Error).message }));
       return back(`installed=1&guildId=${guildId}&installError=${encodeURIComponent(message)}`);
+    }
+  });
+
+  // One click to Discord's one screen for a bot (from a DM, or a card in the chat): signed out, sign in and come back;
+  // a bot under its own app without a client secret goes to its page, which picks the channel.
+  route("GET", "/bots/:id/add", async (request, params, context) => {
+    const url = new URL(request.url);
+    const go = (location: string) => new Response(null, { status: 302, headers: { location } });
+    if (!context.session) return go(`/auth/discord?next=${encodeURIComponent(url.pathname + url.search)}`);
+    const user = context.session.user.id;
+    try { await bots.owned(user, params.id); }
+    catch { return go(`/?installError=${encodeURIComponent("That bot isn't one of yours (signed in as someone else?)")}`); }
+    const requestId = url.searchParams.get("request") ?? undefined;
+    const pick = () => go(`/bots/${encodeURIComponent(params.id)}?pick=1`);
+    let guild: string | undefined;
+    if (requestId) {
+      const asked = config.builder && await config.builder.installRequest(user, requestId).catch(() => null);
+      if (!asked || asked.bot !== params.id) return go(`/bots/${encodeURIComponent(params.id)}?installError=${encodeURIComponent("This link expired. Ask camel-builder again, or add it here.")}`);
+      guild = asked.guild ?? undefined;
+    }
+    try { return go(await installLink(user, params.id, guild, requestId)); }
+    catch (error) {
+      if (error instanceof ApiError && error.code === "needs_client_secret") return pick();
+      throw error;
     }
   });
 
@@ -245,14 +287,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { session, bot } = await owned(context, params);
     const picked = new URL(request.url).searchParams.get("guildId") ?? undefined;
     if (picked !== undefined && !/^\d{15,21}$/.test(picked)) throw new ApiError(400, "invalid_request", "guildId: a Discord id");
-    // A server picked here is the one; else Discord's picker starts on the server the user last added a bot to.
-    const guildId = picked ?? (await bots.lastGuild(session.user.id)) ?? undefined;
-    // A bot under its own app adds that app, which needs its client secret for the code grant.
-    const app = (await bots.get(session.user.id, bot)).app;
-    if (app && !app.oneScreenInstall) throw new ApiError(409, "needs_client_secret", "Add the app's client secret first (Settings), or pick the channel here");
-    const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: session.user.id, e: Date.now() + INSTALL_MS, ...(app ? { a: app.id } : {}) })).toString("base64url"));
-    return ok(S.InstallLink, { url: installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, ...(guildId ? { guildId, lockGuild: !!picked } : {}) }) });
+    return ok(S.InstallLink, { url: await installLink(session.user.id, bot, picked) });
   });
+  route("GET", "/api/bots/:id/changes", async (_request, params, context) => ok(S.BotChanges, await bots.changes((await owned(context, params)).bot)));
   route("POST", "/api/bots/:id/bindings", async (request, params, context) => {
     const { session, bot } = await owned(context, params);
     const { guildId, channelId } = await body(request, S.CreateBinding);
@@ -328,7 +365,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     try {
       // The builder's tools: camelRun calls them with its identity tokens, which serveTools checks.
       if (path === "/builder/mcp") return await (await builder().toolServer())(request);
-      const isApi = path.startsWith("/api/") || path.startsWith("/auth/");
+      // /bots/:id/add is a page's address, which this answers with a redirect (the app's other pages are the web's).
+      const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path);
       if (!isApi) return null;
       if (mutation(request.method)) {
         const from = request.headers.get("origin");
@@ -389,6 +427,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },
   { method: "POST", path: "/api/bots/{id}/versions/{version}/rollback", summary: "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix)", response: S.Version },
   { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 (a bot under its own app: 409 needs_client_secret until the app has one)", query: { guildId: "Only this server (else Discord's picker starts on the last one used)" }, response: S.InstallLink },
+  { method: "GET", path: "/api/bots/{id}/changes", summary: "What publishing now would release: the next version and the code files changed since the live one", response: S.BotChanges },
   { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel", body: S.CreateBinding, response: S.Bot, status: 201 },
   { method: "DELETE", path: "/api/bots/{id}/bindings/{guildId}/{channelId}", summary: "Take the bot out of a channel", status: 204 },
   { method: "GET", path: "/api/bots/{id}/events", summary: "Recent events, newest first", query: { cursor: "From a page's nextCursor" }, response: S.EventPage },

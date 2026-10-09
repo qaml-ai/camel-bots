@@ -1,6 +1,6 @@
 import type { AssistantChatMessage, ChatInput, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
-import { cardKind, chatRows, tokenRequestId } from "./chat-rows";
+import { cardKind, chatRows, installRequestBot, tokenRequestId } from "./chat-rows";
 
 const bots = [
   { id: "b1", name: "mochi" },
@@ -29,6 +29,15 @@ describe("cards in the chat", () => {
     expect(cardKind(tool("8", "something", {}, { state: "input_required", input: input("url", { url: "https://camel.example/docs" }) }))).toBeNull();
     expect(cardKind(tool("9", "bot__check", { bot: "b1" }))).toBeNull();
     expect(cardKind(tool("10", "read", { path: "/bot/bot.ts" }))).toBeNull();
+  });
+
+  it("show request_install's Discord screen as its own card, by its path with a request", () => {
+    expect(cardKind(tool("1", "bot__request_install", { bot: "b1" }))).toBe("install");
+    expect(cardKind(tool("2", "something", {}, { state: "input_required", input: input("url", { url: "https://camel.example/bots/b1/add?request=r1" }) }))).toBe("install");
+    expect(installRequestBot("http://localhost:5178/bots/b1/add?request=r1")).toBe("b1");
+    // The bot's own add link, with no request, is no card's.
+    expect(installRequestBot("https://camel.example/bots/b1/add")).toBeNull();
+    expect(installRequestBot("https://camel.example/bots/b1?request=r1")).toBeNull();
   });
 
   it("find a token request by its path, whatever the origin", () => {

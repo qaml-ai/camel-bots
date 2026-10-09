@@ -1,6 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  Activity, AppCheck, AppGuild, AppPatch, Bot, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewRequest, PreviewRun, PreviewRuns, TokenRequest, TokenRequestAnswer, Version,
+  Activity, AppCheck, BotChanges, AppGuild, AppPatch, Bot, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewRequest, PreviewRun, PreviewRuns, TokenRequest, TokenRequestAnswer, Version,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -72,6 +72,8 @@ export interface Api {
 
   /** Discord's screen that adds the bot to a server and channel picked there; `guildId`: only that server. */
   installUrl(id: string, guildId?: string): Promise<string>;
+  /** What publishing now would release. */
+  changes(id: string): Promise<BotChanges>;
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;
   unbind(id: string, guildId: string, channelId: string): Promise<void>;
 

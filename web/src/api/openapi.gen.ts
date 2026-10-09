@@ -438,6 +438,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What publishing now would release: the next version and the code files changed since the live one */
+        get: operations["getApiBotsBy_idChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/bindings": {
         parameters: {
             query?: never;
@@ -943,6 +960,18 @@ export interface components {
         };
         AppToken: {
             token: string;
+        };
+        BotChanges: {
+            /** @description The live version, or null */
+            live: number | null;
+            /** @description The number publishing now would give */
+            nextVersion: number;
+            /** @description Code files changed since the live version (notes left out) */
+            files: {
+                path: string;
+                /** @enum {string} */
+                change: "added" | "changed" | "removed";
+            }[];
         };
         AppClientSecret: {
             /** @description From the app's OAuth2 page */
@@ -2082,6 +2111,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstallLink"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idChanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotChanges"];
                 };
             };
             /** @description An error */

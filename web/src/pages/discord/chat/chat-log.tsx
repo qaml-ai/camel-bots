@@ -12,7 +12,9 @@ import { splitPreviewNews } from "@/lib/preview-news";
 import { stepLabel, workLine } from "@/lib/steps";
 import { discordTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import { releaseAnchors } from "@/lib/release-cards";
 import { CARDS } from "./cards";
+import { ReleaseCard } from "./release-card";
 
 const initial = "text-[0.42em] font-bold text-white";
 
@@ -164,30 +166,37 @@ function BuilderBlock({ block, chat, bots, mentions, onMention }: { block: Block
 export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Parameters<typeof chatRows>[0]; chat: BuilderChat; bots: readonly Bot[]; me: Me; onMention: (bot: Bot) => void }) {
   const rows = useMemo(() => chatRows(messages, bots), [messages, bots]);
   const mentions = useMemo(() => withMentions(bots, onMention), [bots, onMention]);
-  return (
-    <>
-      {rows.map((row) => {
-        if (row.kind === "day")
-          return (
-            <div key={row.key} role="separator" className="mx-4 mt-6 mb-1 flex items-center gap-1 text-xs font-semibold text-muted-foreground before:h-px before:flex-1 before:bg-input after:h-px after:flex-1 after:bg-input [&+article]:mt-2">
-              <span className="px-1">{new Date(row.at).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}</span>
-            </div>
-          );
-        if (row.kind === "work") return <WorkRow key={row.key} row={row} bots={bots} />;
-        if (row.kind === "user")
-          return (
-            <Message key={row.key} who={me.name} label={me.name} at={row.at} grouped={row.grouped} avatar={<UserAvatar me={me} className="size-10 text-[40px]" initialClassName={initial} />}>
-              <UserText message={row.message} mentions={mentions} onRetry={() => void chat.retry(row.message.id)} />
-            </Message>
-          );
-        return (
-          <Message key={row.key} who="camel-builder" label="camel-builder" at={row.at} grouped={row.grouped} avatar={<CamelAvatar className="size-10" />}>
-            {row.blocks.map((block) => (
-              <BuilderBlock key={block.key} block={block} chat={chat} bots={bots} mentions={mentions} onMention={onMention} />
-            ))}
-          </Message>
-        );
-      })}
-    </>
-  );
+  const anchors = useMemo(() => releaseAnchors(messages, bots), [messages, bots]);
+  /** The app's card after a row holding a bot's newest save or release. */
+  const after = (row: Row) => {
+    const parts = row.kind === "work" ? row.parts.map((part) => part.id) : row.kind === "builder" ? row.blocks.filter((block) => block.kind === "card").map((block) => block.key) : [];
+    return parts.flatMap((id) => {
+      const anchor = anchors.get(id);
+      const bot = anchor && bots.find((candidate) => candidate.id === anchor.bot);
+      return anchor && bot ? [<ReleaseCard key={`release-${id}`} bot={bot} anchor={anchor} />] : [];
+    });
+  };
+  const view = (row: Row): ReactNode => {
+    if (row.kind === "day")
+      return (
+        <div key={row.key} role="separator" className="mx-4 mt-6 mb-1 flex items-center gap-1 text-xs font-semibold text-muted-foreground before:h-px before:flex-1 before:bg-input after:h-px after:flex-1 after:bg-input [&+article]:mt-2">
+          <span className="px-1">{new Date(row.at).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}</span>
+        </div>
+      );
+    if (row.kind === "work") return <WorkRow key={row.key} row={row} bots={bots} />;
+    if (row.kind === "user")
+      return (
+        <Message key={row.key} who={me.name} label={me.name} at={row.at} grouped={row.grouped} avatar={<UserAvatar me={me} className="size-10 text-[40px]" initialClassName={initial} />}>
+          <UserText message={row.message} mentions={mentions} onRetry={() => void chat.retry(row.message.id)} />
+        </Message>
+      );
+    return (
+      <Message key={row.key} who="camel-builder" label="camel-builder" at={row.at} grouped={row.grouped} avatar={<CamelAvatar className="size-10" />}>
+        {row.blocks.map((block) => (
+          <BuilderBlock key={block.key} block={block} chat={chat} bots={bots} mentions={mentions} onMention={onMention} />
+        ))}
+      </Message>
+    );
+  };
+  return <>{rows.flatMap((row) => [view(row), ...after(row)])}</>;
 }

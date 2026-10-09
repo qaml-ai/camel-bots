@@ -151,16 +151,17 @@ test("publishing waits for the person's click on a card, in plain words", async 
   await expect(card).toContainText("Published @mochi v3.");
 
   await ask(page, "@mochi publish again");
-  await page.getByRole("button", { name: "Not now" }).click();
+  // The card's own Not now (penny's Publish card, from the app, has one too).
+  await page.getByRole("article", { name: "camel-builder" }).last().getByRole("button", { name: "Not now" }).click();
   await expect(page.getByText("Not published")).toBeVisible();
   await expect(page.getByText("OK, @mochi isn't published.")).toBeVisible();
 
   // A new message instead: the card closes, saying why.
   await ask(page, "@mochi publish");
-  await expect(page.getByRole("button", { name: "Publish" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeVisible();
   await ask(page, "@penny add the rules");
   await expect(page.getByText("Not answered: you sent a new message")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Publish" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
 });
 
 test("asks for a bot token on a card with the private token field, never in the chat", async ({ page }) => {
@@ -183,7 +184,7 @@ test("asks for a bot token on a card with the private token field, never in the 
   expect(await page.content()).not.toContain(TOKEN);
 
   await ask(page, "@quizzy use my own app");
-  await page.getByRole("button", { name: "Not now" }).click();
+  await page.getByRole("article", { name: "camel-builder" }).last().getByRole("button", { name: "Not now" }).click();
   await expect(page.getByText("No token added")).toBeVisible();
 });
 

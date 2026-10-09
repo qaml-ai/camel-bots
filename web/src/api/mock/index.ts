@@ -1,6 +1,6 @@
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import type { Api, BuilderChat } from "../contract";
-import { ApiError, type Activity, type Bot, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
+import { ApiError, type Activity, type Bot, type BotChanges, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
@@ -334,6 +334,22 @@ export const mockApi: Api = {
     if (app && !app.oneScreenInstall) throw new ApiError(409, "needs_client_secret", "Add the app's client secret first (Settings), or pick the channel here");
     return `/mock-discord/install?bot=${encodeURIComponent(id)}${guildId ? `&guildId=${encodeURIComponent(guildId)}` : ""}`;
   },
+  async changes(id) {
+    await latency();
+    const entry = find(id);
+    const live = entry.versions.find((version) => version.version === entry.bot.releasedVersion);
+    const files: BotChanges["files"] = [];
+    for (const path of [...new Set([...Object.keys(entry.files), ...Object.keys(live?.files ?? {})])].sort()) {
+      if (path.endsWith(".md")) continue;
+      const before = live?.files?.[path];
+      if (before === undefined) files.push({ path, change: "added" });
+      else if (entry.files[path] === undefined) files.push({ path, change: "removed" });
+      else if (before !== entry.files[path]) files.push({ path, change: "changed" });
+    }
+    // The mock's commands stand for its code when its files didn't change.
+    if (!files.length && entry.bot.draftChanged) files.push({ path: "bot.ts", change: "changed" });
+    return { live: entry.bot.releasedVersion, nextVersion: (entry.versions.at(-1)?.version ?? 0) + 1, files };
+  },
   async bind(id, guildId, channelId) {
     await latency();
     const entry = find(id);
@@ -456,4 +472,26 @@ export async function mockAdd(botId: string, guildId: string, channelId: string)
     await mockApi.release(botId);
   }
   await mockApi.bind(botId, guildId, channelId);
+}
+
+/** The pretend Discord screen in another tab added a bot: every tab's mock takes it (BroadcastChannel). */
+const CHANNEL = "camel-bots:mock-installs";
+export function announceMockAdd(botId: string, guildId: string, channelId: string) {
+  try {
+    const channel = new BroadcastChannel(CHANNEL);
+    channel.postMessage({ botId, guildId, channelId });
+    channel.close();
+  } catch {
+    // No BroadcastChannel: only this tab knows.
+  }
+}
+try {
+  new BroadcastChannel(CHANNEL).onmessage = (event: MessageEvent<{ botId: string; guildId: string; channelId: string }>) => {
+    const { botId, guildId, channelId } = event.data;
+    if (!state.bots.some((entry) => entry.bot.id === botId)) return;
+    mockInstall(guildId, botId);
+    void mockAdd(botId, guildId, channelId).catch(() => undefined);
+  };
+} catch {
+  // No BroadcastChannel.
 }

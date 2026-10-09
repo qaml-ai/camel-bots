@@ -180,6 +180,11 @@ export const AppCheck = z.object({
 
 const botToken = z.string().trim().min(1).max(200);
 export const AppToken = z.object({ token: botToken }).meta({ id: "AppToken" });
+export const BotChanges = z.object({
+  live: z.number().int().nullable().describe("The live version, or null"),
+  nextVersion: z.number().int().describe("The number publishing now would give"),
+  files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })).describe("Code files changed since the live version (notes left out)"),
+}).meta({ id: "BotChanges" });
 export const AppClientSecret = z.object({ secret: z.string().min(1).max(200).describe("From the app's OAuth2 page") }).meta({ id: "AppClientSecret" });
 const image = z.string().max(1_000_000).nullable();
 export const UpdateApp = z.object({

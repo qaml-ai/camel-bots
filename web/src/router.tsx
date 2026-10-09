@@ -91,6 +91,8 @@ const botSearch = z.object({
   guildId: z.string().optional(),
   channelId: z.string().optional(),
   installError: z.string().optional(),
+  /** Open Add to Discord's picker (a bot whose own app picks here, sent from the chat or a DM). */
+  pick: z.string().optional(),
 });
 export const botRoute = createRoute({
   getParentRoute: () => root,

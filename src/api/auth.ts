@@ -69,11 +69,14 @@ export class Auth {
     return JSON.parse(Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8"));
   }
 
-  /** GET /auth/discord: where to send the browser, with a new state and PKCE challenge. */
-  async start(): Promise<string> {
+  /**
+   * GET /auth/discord: where to send the browser, with a new state and PKCE challenge. `next`: a path of this app to go
+   * back to once signed in (anything else is dropped).
+   */
+  async start(next?: string): Promise<string> {
     const state = base64url(randomBytes(24)), verifier = base64url(randomBytes(48));
     await this.config.db.query("delete from oauth_states where created_at < now() - make_interval(secs => $1)", [STATE_MS / 1000]);
-    await this.config.db.query("insert into oauth_states (state, verifier) values ($1, $2)", [state, verifier]);
+    await this.config.db.query("insert into oauth_states (state, verifier, next) values ($1, $2, $3)", [state, verifier, localPath(next)]);
     const url = new URL("/oauth2/authorize", this.config.oauthBase ?? "https://discord.com");
     url.search = new URLSearchParams({
       client_id: this.config.clientId, response_type: "code", redirect_uri: this.redirectUri, scope: "identify guilds", state,
@@ -95,12 +98,12 @@ export class Auth {
   }
 
   /** GET /auth/discord/callback: the session cookie for the user who signed in. */
-  async finish(url: URL): Promise<{ cookie: string; user: User }> {
+  async finish(url: URL): Promise<{ cookie: string; user: User; next: string | null }> {
     const state = url.searchParams.get("state"), code = url.searchParams.get("code");
     if (url.searchParams.get("error")) throw new ApiError(400, "signin_cancelled", "The sign-in was cancelled");
     if (!state || !code) throw new ApiError(400, "invalid_callback", "The sign-in callback is missing its code or state");
     const { rows } = await this.config.db.query(
-      "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier", [state, STATE_MS / 1000]);
+      "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier, next", [state, STATE_MS / 1000]);
     if (!rows[0]) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
     const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: rows[0].verifier });
     const me = await this.discord<{ id: string; username: string; global_name?: string | null; avatar?: string | null }>(tokens.access, "/users/@me");
@@ -114,7 +117,7 @@ export class Auth {
     const id = base64url(randomBytes(32));
     await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
       [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);
-    return { cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user };
+    return { cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user, next: localPath(rows[0].next) };
   }
 
   cookie(value: string, maxAgeSeconds: number) {
@@ -170,4 +173,9 @@ export class Auth {
     if (!response.ok) throw new ApiError(502, "discord_error", `Discord answered ${response.status}`);
     return await response.json() as T;
   }
+}
+
+/** A path of this app (`/bots/b1/add?request=x`), or null: never another origin, nor `//host`. */
+export function localPath(path: string | null | undefined): string | null {
+  return typeof path === "string" && /^\/(?![/\\])[^\s]{0,500}$/.test(path) ? path : null;
 }

@@ -9,7 +9,7 @@ import { toolName } from "./steps";
  */
 
 /** Which card a call shows as: keyed by what it asks (`input.kind`) and its tool, so more can join. */
-export type CardKind = "question" | "approval" | "token";
+export type CardKind = "question" | "approval" | "token" | "install";
 
 /** The tools that ask before they run (camel-builder's approvals, docs/builder.md). */
 const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot"]);
@@ -26,12 +26,25 @@ export function tokenRequestId(url: string | undefined): string | null {
   }
 }
 
+/** A url input for Discord's one screen (request_install): `/bots/<bot>/add?request=<id>`; its bot, else null. */
+export const ADD_PATH = /^\/bots\/([A-Za-z0-9_-]+)\/add$/;
+export function installRequestBot(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url, "https://camel.invalid");
+    return parsed.searchParams.has("request") ? (ADD_PATH.exec(parsed.pathname)?.[1] ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function cardKind(part: ToolPart): CardKind | null {
   const name = toolName(part.name);
   const kind = part.input?.kind;
   if (kind === "question" || name === "ask_user") return "question";
   if (kind === "approval" || (part.name.startsWith("bot__") && APPROVALS.has(name))) return "approval";
   if ((kind === "url" && tokenRequestId(part.input?.detail.url)) || name === "request_bot_token") return "token";
+  if ((kind === "url" && installRequestBot(part.input?.detail.url)) || name === "request_install") return "install";
   return null;
 }
 

@@ -9,7 +9,7 @@ import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { approvalWords, closedWords } from "@/lib/approval";
 import { botById, findBot } from "@/lib/cards";
-import { type CardKind, tokenRequestId } from "@/lib/chat-rows";
+import { type CardKind, installRequestBot, tokenRequestId } from "@/lib/chat-rows";
 import { inputOutcome } from "@/lib/inputs";
 import { toolName } from "@/lib/steps";
 import { cn } from "@/lib/utils";
@@ -34,14 +34,15 @@ export const CARDS: Record<CardKind, (props: CardProps) => ReactNode> = {
   question: QuestionCard,
   approval: ApprovalCard,
   token: TokenCard,
+  install: InstallRequestCard,
 };
 
-const BLURPLE = "#5865f2";
-const GREEN = "#23a55a";
+export const BLURPLE = "#5865f2";
+export const GREEN = "#23a55a";
 const RED = "#da373c";
 const GREY = "#4e5058";
 
-function Embed({ accent, className, children }: { accent: string; className?: string; children: ReactNode }) {
+export function Embed({ accent, className, children }: { accent: string; className?: string; children: ReactNode }) {
   return (
     <div style={{ "--accent": accent } as CSSProperties} className={cn("mt-1.5 grid max-w-[440px] gap-1.5 rounded-[4px] border border-l-4 border-l-(--accent) bg-dc-embed pt-2.5 pr-3.5 pb-3.5 pl-3 whitespace-normal", className)}>
       {children}
@@ -50,7 +51,7 @@ function Embed({ accent, className, children }: { accent: string; className?: st
 }
 
 /** How a card's call ended, in a line. */
-function Resolved({ tone = "ok", children }: { tone?: "ok" | "muted" | "warn"; children: ReactNode }) {
+export function Resolved({ tone = "ok", children }: { tone?: "ok" | "muted" | "warn"; children: ReactNode }) {
   const Icon = tone === "ok" ? Check : tone === "warn" ? TriangleAlert : X;
   return (
     <p className={cn("flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground", tone === "warn" && "text-warning")}>
@@ -394,5 +395,62 @@ function TokenCard({ part, chat, bots }: CardProps) {
       </div>
       <AnswerError input={input} local={problem} />
     </>
+  );
+}
+
+/**
+ * request_install: camel-builder offers to add a bot to Discord. Add to Discord opens Discord's own screen (the input's
+ * page) in a new tab, where the person picks a server and a channel; the app answers the call once the bot is in one,
+ * so this card settles by itself. Not now declines.
+ */
+function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
+  const input = part.state === "input_required" ? part.input : undefined;
+  const url = input?.detail.url;
+  const bot = botById(bots, installRequestBot(url)) ?? findBot(bots, part.args?.bot);
+  const { problem, answer } = useAnswer(chat);
+  const [opened, setOpened] = useState(false);
+  const outcome = inputOutcome(part);
+  const data = part.result?.data as { done?: boolean; guild?: { name?: string | null }; channel?: { name?: string | null } } | undefined;
+  if (!input) {
+    if (outcome === "done" && data?.done) {
+      const where = data.channel?.name ? `#${data.channel.name}${data.guild?.name ? ` on ${data.guild.name}` : ""}` : "Discord";
+      return <Resolved>{bot ? `@${bot.name} is in ${where}` : `Added to ${where}`}</Resolved>;
+    }
+    const closed = closedWords(outcome);
+    if (closed) return <Resolved tone="muted">{closed}</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted">Not added for now</Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn">{part.result?.text || "It wasn't added"}</Resolved>;
+    return null;
+  }
+  return (
+    <Embed accent={BLURPLE}>
+      <p className="text-sm font-semibold text-dc-strong">
+        Add {bot ? <Mention bot={bot} onMention={onMention} /> : "it"} to Discord
+      </p>
+      <p className="text-[13px] text-muted-foreground">Discord's own screen picks the server and the channel, in a new tab. This updates once it's in.</p>
+      <AnswerError input={input} local={problem} />
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <Button
+          variant="blurple"
+          size="sm"
+          className="px-3.5"
+          disabled={input.answering}
+          onClick={() => {
+            if (url) window.open(url, "_blank", "noopener");
+            setOpened(true);
+          }}
+        >
+          Add to Discord
+        </Button>
+        <Button variant="grey" size="sm" className="px-3.5" disabled={input.answering} onClick={() => void answer(input, null)}>
+          Not now
+        </Button>
+        {opened ? (
+          <span aria-live="polite" className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+            <Dots /> Waiting for Discord…
+          </span>
+        ) : null}
+      </div>
+    </Embed>
   );
 }

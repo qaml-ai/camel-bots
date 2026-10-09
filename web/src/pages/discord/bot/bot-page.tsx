@@ -78,7 +78,7 @@ function Page({ bot }: { bot: Bot }) {
     : search.installed && search.guildId ? { guildId: search.guildId, ...(search.installError ? { error: search.installError } : {}) }
     : search.installError ? { error: search.installError }
     : null;
-  const [adding, setAdding] = useState(!!returned);
+  const [adding, setAdding] = useState(!!returned || !!search.pick);
   const [switching, setSwitching] = useState(false);
   const [section, setSection] = useState<Section>("activity");
   const { servers, waiting, waitFor } = useAppServers(bot);
@@ -172,8 +172,8 @@ function Page({ bot }: { bot: Bot }) {
         returned={returned}
         onOpenChange={(open) => {
           setAdding(open);
-          if (!open && (search.installed || search.added || search.installError)) {
-            void navigate({ search: (prev) => ({ ...prev, installed: undefined, added: undefined, guildId: undefined, channelId: undefined, installError: undefined }), replace: true });
+          if (!open && (search.installed || search.added || search.installError || search.pick)) {
+            void navigate({ search: (prev) => ({ ...prev, installed: undefined, added: undefined, guildId: undefined, channelId: undefined, installError: undefined, pick: undefined }), replace: true });
           }
         }}
         onDashboard={() => {

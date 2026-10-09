@@ -1,0 +1,76 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * The app's own cards in the chat (lib/release-cards.ts), not camel-builder's: Publish vN after a save that leaves the
+ * draft ahead of what's live, then Add to Discord while a published bot is in no channel.
+ */
+
+const box = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
+const ask = async (page: Page, text: string, done: string | RegExp) => {
+  await box(page).fill(text);
+  await box(page).press("Enter");
+  await expect(page.getByText(done)).toBeVisible({ timeout: 15_000 });
+};
+const open = async (page: Page) => {
+  await page.goto("/?mock=seeded&fast");
+  await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
+};
+
+test("a save offers Publish vN with what changed; publishing a bot in no channel offers Add to Discord, which goes once it's in", async ({ page, context }) => {
+  await open(page);
+  // penny was saved but never published: its card is there already.
+  const publish = page.getByRole("button", { name: /^Publish v\d+$/ });
+  await expect(publish).toHaveCount(1);
+  await expect(page.getByText(/^Publish @penny as version \d+\?$/)).toBeVisible();
+  await expect(page.getByText(/It isn.t live yet\./)).toBeVisible();
+
+  // A newer save replaces it: still one card, now after the newest save.
+  await ask(page, "@penny add a rules command", /Done: @penny has/);
+  await expect(publish).toHaveCount(1);
+  await expect(page.getByText(/Changed: .*bot\.ts/)).toBeVisible();
+
+  // The click is the approval: published, and, in no channel yet, it offers Add to Discord.
+  await publish.click();
+  await expect(publish).toHaveCount(0);
+  const offer = page.getByText("@penny is published. Add it to Discord?");
+  await expect(offer).toBeVisible();
+
+  // Discord's own screen, in a new tab; the chat sees the bot arrive and the card goes.
+  const card = page.getByRole("region", { name: "Add @penny to Discord" });
+  const [discord] = await Promise.all([context.waitForEvent("page"), card.getByRole("button", { name: "Add to Discord" }).click()]);
+  await expect(discord).toHaveURL(/\/mock-discord\/install\?bot=bot_penny/);
+  await discord.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
+  await discord.getByRole("combobox", { name: "Channel" }).selectOption({ label: "#tavern" });
+  await discord.getByRole("button", { name: "Authorize" }).click();
+  await expect(page.getByText("Waiting for Discord…")).toBeVisible();
+  await expect(offer).toHaveCount(0, { timeout: 10_000 });
+});
+
+test("Not now closes a card: Publish until the next save, Add to Discord for good", async ({ page }) => {
+  await open(page);
+  await page.getByRole("region", { name: "Publish @penny" }).getByRole("button", { name: "Not now" }).click();
+  await expect(page.getByRole("button", { name: /^Publish v\d+$/ })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Publish v\d+$/ })).toHaveCount(0);
+
+  await ask(page, "@penny add a rules command", /Done: @penny has/);
+  await page.getByRole("button", { name: /^Publish v\d+$/ }).click();
+  await expect(page.getByText("@penny is published. Add it to Discord?")).toBeVisible();
+  await page.getByRole("region", { name: "Add @penny to Discord" }).getByRole("button", { name: "Not now" }).click();
+  await expect(page.getByText("@penny is published. Add it to Discord?")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
+  await expect(page.getByText("@penny is published. Add it to Discord?")).toHaveCount(0);
+});
+
+test("a bot already in Discord: Publish vN, and nothing after", async ({ page }) => {
+  await open(page);
+  await ask(page, "@mochi add a help command", /Done: @mochi has/);
+  const card = page.getByRole("region", { name: "Publish @mochi" });
+  await expect(page.getByText(/^Publish @mochi as version \d+\?$/)).toBeVisible();
+  await expect(page.getByText(/Live is version \d+\./)).toBeVisible();
+  await card.getByRole("button", { name: /^Publish v\d+$/ }).click();
+  await expect(card).toHaveCount(0);
+  await expect(page.getByText("@mochi is published. Add it to Discord?")).toHaveCount(0);
+});

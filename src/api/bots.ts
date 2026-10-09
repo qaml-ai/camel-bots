@@ -365,6 +365,25 @@ export class Bots {
     return (await this.deps.drafts.saved(bot)).files;
   }
 
+  /**
+   * What publishing now would release: the next version's number, and the code files (notes left out) the saved code
+   * adds, changes or removes since the live version (all of them when nothing is live, or the live one's sources were
+   * not kept).
+   */
+  async changes(bot: string) {
+    const [saved, live] = await Promise.all([this.sources(bot), this.deps.db.query("select version from bot_releases where bot = $1", [bot])]);
+    const version: number | null = live.rows[0]?.version ?? null;
+    const before = version === null ? {} : codeOf((await this.deps.drafts.version(bot, version)) ?? {});
+    const files: Array<{ path: string; change: "added" | "changed" | "removed" }> = [];
+    for (const path of [...new Set([...Object.keys(saved), ...Object.keys(before)])].sort()) {
+      if (!(path in before)) files.push({ path, change: "added" });
+      else if (!(path in saved)) files.push({ path, change: "removed" });
+      else if (before[path] !== saved[path]) files.push({ path, change: "changed" });
+    }
+    const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
+    return { live: version, nextVersion: next, files };
+  }
+
   /** The saved code's sources (its notes left out). */
   private async sources(bot: string): Promise<Record<string, string>> {
     return codeOf(await this.saved(bot));

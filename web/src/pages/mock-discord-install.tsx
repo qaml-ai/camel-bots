@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Check } from "lucide-react";
 import { useState } from "react";
-import { mockAdd, mockInstall } from "@/api/mock";
+import { announceMockAdd, mockAdd, mockInstall } from "@/api/mock";
 import { mockInstallApp } from "@/api/mock/apps";
 import { CHANNELS, GUILDS } from "@/api/mock/db";
 import { Button } from "@/components/ui/button";
@@ -51,6 +51,8 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
             disabled={!picked || busy}
             onClick={async () => {
               setBusy(true);
+              // Opened in a tab of its own (from a card in the chat), its mock is that tab's: the chat's tab hears it too.
+              announceMockAdd(botId, chosen, picked);
               mockInstall(chosen, botId);
               try {
                 await mockAdd(botId, chosen, picked);
