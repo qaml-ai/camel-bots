@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { MAX_MESSAGE } from "@/lib/kickoff";
+import { MAX_ASK } from "@/lib/kickoff";
 import { StepHead } from "./step-head";
 
 /** Ideas, one click from a filled-in box. */
@@ -40,7 +40,8 @@ export function DescribeStep({ words, onWords, onNext }: { words: string; onWord
         <textarea
           ref={box}
           value={words}
-          maxLength={MAX_MESSAGE}
+          // Room for the "@name " camel-builder gets it with.
+          maxLength={MAX_ASK}
           rows={4}
           placeholder="Roll dice for our D&D group, with a button to roll again"
           aria-label="What should your bot do?"
