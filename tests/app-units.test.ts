@@ -245,8 +245,9 @@ test("scheduler: an alarm set on this node wakes it, to fire within its second; 
   const db = pool();
   await migrate(db);
   const schedules = new Schedules(db);
-  const fired: Array<ScheduleEvent & { seen: number }> = [];
-  const dispatch = async (event: ScheduleEvent) => { fired.push({ ...event, seen: Date.now() }); await schedules.take(event); };
+  // Each event as dispatched, with its take (deleting its alarm), which the scheduler does not wait for.
+  const fired: Array<ScheduleEvent & { seen: number; taken: Promise<boolean> }> = [];
+  const dispatch = async (event: ScheduleEvent) => { const seen = Date.now(), taken = schedules.take(event); fired.push({ ...event, seen, taken }); await taken; };
   // A long tick: only the wake makes it on time.
   const scheduler = new Scheduler(schedules, dispatch, 60_000);
   scheduler.start();
@@ -261,6 +262,7 @@ test("scheduler: an alarm set on this node wakes it, to fire within its second; 
       assert.ok(event.seen >= event.scheduledAt - 50, `${event.name} fired early`);
       assert.ok(event.seen - event.scheduledAt < 500, `${event.name} fired ${event.seen - event.scheduledAt} ms late`);
     }
+    assert.deepEqual(await Promise.all(fired.map(event => event.taken)), [true, true]);
     assert.equal((await db.query("select count(*)::int as n from bot_schedules")).rows[0].n, 0);
   } finally { scheduler.stop(); }
 
