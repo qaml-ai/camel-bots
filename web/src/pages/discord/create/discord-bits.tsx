@@ -21,12 +21,19 @@ export function Mark({ children }: { children: ReactNode }) {
   return <mark className="rounded-[3px] bg-brand/35 px-0.5 text-dc-strong">{children}</mark>;
 }
 
-/** What differs between the two choices: a soft blurple outline. */
+/**
+ * What differs between the two choices: when it's shown, its words go blue twice, holding it a moment each time, then
+ * are as before (its label says the rest). It takes no room, so nothing around it moves or gets crowded.
+ */
 export function Callout({ on, children }: { on: boolean; children: ReactNode }) {
   return (
     <span
       data-callout={on || undefined}
-      className={cn("relative inline-flex items-center rounded-md transition-shadow duration-300", on && "shadow-[0_0_0_2px_rgb(88_101_242/0.85),0_0_0_6px_rgb(88_101_242/0.16)]")}
+      className={cn(
+        "relative inline-flex items-center",
+        // Its own words and its children's (a picture inside, like camel's, keeps its colour).
+        on && "[animation:dc-callout_1s_ease-in-out_2] *:[animation:dc-callout_1s_ease-in-out_2]",
+      )}
     >
       {children}
     </span>

@@ -238,6 +238,11 @@
   40% { opacity: 1; transform: none; }
 }
 
+/* What differs between the two choices in the create flow's previews: its words fade to blue, hold, and fade back. */
+@keyframes dc-callout {
+  25%, 75% { color: #7c86ff; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

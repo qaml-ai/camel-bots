@@ -146,8 +146,9 @@ function Page({ bot }: { bot: Bot }) {
         ) : null}
         <Tabs value={shown} onValueChange={(value) => setSection(value as Section)} className="gap-4">
           <TabsList variant="underline" aria-label={`${bot.name}'s sections`} className="max-md:gap-0">
+            {/* On a phone the tabs share the width with no gap, so the focus ring keeps to its tab. */}
             {sections.map(([id, label]) => (
-              <TabsTrigger key={id} value={id} className="max-md:flex-auto!">
+              <TabsTrigger key={id} value={id} className="max-md:flex-auto! max-md:before:inset-x-0!">
                 {label}
               </TabsTrigger>
             ))}
