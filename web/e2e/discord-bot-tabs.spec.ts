@@ -101,6 +101,76 @@ test("Channels: each server's picture, else its initials", async ({ page }) => {
   await expect(cozy.locator("img")).toHaveCount(0);
 });
 
+test("Channels: a placeholder while the list of servers and then the picture come, in the picture's place", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  // The list of servers waits for the test, and gives Dice Goblins a picture from Discord that waits too.
+  let sendPicture!: () => void;
+  const picture = new Promise<void>((resolve) => (sendPicture = resolve));
+  await page.route("https://cdn.discordapp.com/icons/**", async (route) => {
+    await picture;
+    await route.fulfill({ contentType: "image/png", body: PNG });
+  });
+  await page.evaluate(() => {
+    const { api } = window as unknown as MockWindow;
+    const guilds = api.guilds;
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    (window as unknown as { answerGuilds: () => void }).answerGuilds = answer;
+    api.guilds = async () => {
+      api.guilds = guilds;
+      await answered;
+      return (await guilds()).map((guild) => (guild.name === "Dice Goblins" ? { ...guild, iconUrl: `https://cdn.discordapp.com/icons/${guild.id}/a1b2.png` } : guild));
+    };
+  });
+  await page.getByRole("tab", { name: "Channels" }).click();
+  const row = page.getByRole("tabpanel").getByRole("listitem").filter({ hasText: "#dice-tower" });
+  const placeholder = row.locator('[data-slot="skeleton"]');
+  const img = row.locator("img");
+  const initials = row.getByText("DG", { exact: true });
+
+  // Not known yet whether it has a picture: a placeholder, not its initials.
+  await expect(placeholder).toBeVisible();
+  await expect(placeholder).toHaveAttribute("aria-hidden", "true");
+  await expect(img).toHaveCount(0);
+  await expect(initials).toHaveCount(0);
+  const box = await placeholder.boundingBox();
+  // It pulses, but not for someone who turned motion down.
+  await expect(placeholder).toHaveCSS("animation-name", "pulse");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(placeholder).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: null });
+
+  // It has one, still on its way: the placeholder stays, the picture not shown yet.
+  await page.evaluate(() => (window as unknown as { answerGuilds: () => void }).answerGuilds());
+  await expect(img).toHaveAttribute("src", /^https:\/\/cdn\.discordapp\.com\/icons\//);
+  await expect(img).toHaveAttribute("alt", "");
+  await expect(img).toHaveCSS("opacity", "0");
+  await expect(placeholder).toBeVisible();
+  await expect(initials).toHaveCount(0);
+
+  // Come: it fades in, in the very box the placeholder took, and the placeholder goes.
+  sendPicture();
+  await expect(img).toHaveCSS("opacity", "1");
+  await expect(placeholder).toHaveCount(0);
+  expect(await img.boundingBox()).toEqual(box);
+  await expect(initials).toHaveCount(0);
+});
+
+test("Channels: when the list of servers doesn't come, initials", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await page.evaluate(() => {
+    const { api } = window as unknown as MockWindow;
+    api.guilds = async () => {
+      throw new Error("Discord is rate limiting this");
+    };
+  });
+  await page.getByRole("tab", { name: "Channels" }).click();
+  const row = page.getByRole("tabpanel").getByRole("listitem").filter({ hasText: "#dice-tower" });
+  await expect(row.getByText("DG", { exact: true })).toBeVisible();
+  await expect(row.locator('[data-slot="skeleton"]')).toHaveCount(0);
+  await expect(row.locator("img")).toHaveCount(0);
+});
+
 test("Channels: a second click on × takes it out of that channel only", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
   await expect(page.getByRole("tab", { name: "Channels" })).toBeVisible();

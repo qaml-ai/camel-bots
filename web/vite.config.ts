@@ -7,7 +7,16 @@ import { defineConfig } from "vitest/config";
 export default defineConfig(({ command }) => {
   const api = process.env.VITE_API ?? (command === "build" ? "real" : "mock");
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      // The dev server isn't production: the blue icons, as a node that isn't production's serves them (src/app/static.ts).
+      {
+        name: "staging-icons",
+        apply: "serve",
+        transformIndexHtml: (html: string) => html.replace(/href="\/(favicon|favicon-32|apple-touch-icon)\.(svg|png)"/g, 'href="/$1-staging.$2"'),
+      },
+    ],
     resolve: {
       alias: {
         "@api-impl": path.resolve(import.meta.dirname, `src/api/impl.${api === "real" ? "real" : "mock"}.ts`),

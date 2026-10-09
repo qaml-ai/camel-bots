@@ -1,5 +1,5 @@
 import { Check, ChevronsUpDown, Hash, Lock } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Channel, Guild } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -7,14 +7,55 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
-/** A server's picture, else its initials (also when the picture doesn't load). `className` sizes and shapes either. */
-export function GuildIcon({ guild, className }: { guild: Pick<Guild, "name" | "iconUrl">; className?: string }) {
+/** How long a server's picture takes to fade in over its placeholder (its `duration-150`). */
+const FADE_MS = 150;
+
+/**
+ * A server's picture, else its initials (also when the picture doesn't load). `className` sizes and shapes all of it:
+ * a placeholder the same size while the picture comes (or while `loading`, before it's known whether there is one),
+ * then the picture, fading in.
+ */
+export function GuildIcon({ guild, loading = false, className }: { guild: Pick<Guild, "name" | "iconUrl">; loading?: boolean; className?: string }) {
   // The picture that didn't load (gone from Discord since): its initials, till the server has another.
   const [broken, setBroken] = useState<string | null>(null);
-  const url = guild.iconUrl;
-  if (url && url !== broken) return <img src={url} alt="" onError={() => setBroken(url)} className={cn("size-6 shrink-0 rounded-full", className)} />;
+  // The picture that has come (it fades in over its placeholder), and the one done fading (its placeholder gone).
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const [settled, setSettled] = useState<string | null>(null);
+  const img = useRef<HTMLImageElement>(null);
+  const url = !loading && guild.iconUrl && guild.iconUrl !== broken ? guild.iconUrl : null;
+  const shown = !!url && loaded === url;
+  // One the browser already has shows at once, before it's painted: no placeholder, no fade.
+  useLayoutEffect(() => {
+    if (url && img.current?.complete && img.current.naturalWidth) {
+      setLoaded(url);
+      setSettled(url);
+    }
+  }, [url]);
+  useEffect(() => {
+    if (!shown || settled === url) return;
+    const timer = setTimeout(() => setSettled(url), FADE_MS);
+    return () => clearTimeout(timer);
+  }, [shown, settled, url]);
+  const box = cn("size-6 shrink-0 rounded-full", className);
+  if (loading) return <Skeleton aria-hidden className={cn(box, "motion-reduce:animate-none")} />;
+  if (url) {
+    return (
+      <span className={cn("relative block overflow-hidden", box)}>
+        {/* Under the picture as it fades in, then gone (at once without motion). */}
+        {settled !== url ? <Skeleton aria-hidden className={cn("absolute inset-0 rounded-none motion-reduce:animate-none", shown && "motion-reduce:invisible")} /> : null}
+        <img
+          ref={img}
+          src={url}
+          alt=""
+          onLoad={() => setLoaded(url)}
+          onError={() => setBroken(url)}
+          className={cn("relative block size-full object-cover opacity-0 transition-opacity duration-150 motion-reduce:transition-none", shown && "opacity-100")}
+        />
+      </span>
+    );
+  }
   const initials = guild.name.split(/\s+/).map((word) => word[0]).join("").slice(0, 2);
-  return <span aria-hidden className={cn("grid size-6 shrink-0 place-items-center rounded-full bg-[#5865f2] text-[10px] font-semibold text-white", className)}>{initials}</span>;
+  return <span aria-hidden className={cn("grid place-items-center bg-[#5865f2] text-[10px] font-semibold text-white", box)}>{initials}</span>;
 }
 
 export function GuildPicker({ guilds, loading, value, onChange }: { guilds: Guild[]; loading: boolean; value: Guild | null; onChange: (guild: Guild) => void }) {
