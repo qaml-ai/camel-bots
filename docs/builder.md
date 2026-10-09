@@ -46,6 +46,10 @@ Discord app of their own, with top-level commands (`/<command>`).
   calls run on the test data, and the draft's `agent` handler finishes it. Read it with `preview_transcript` once it
   has had time to answer.
   `kind: "tool"` (`tool`, `args`) calls one of the bot's tools.
+- A preview can be said as someone else in the server (`as`: `alex` or `sam`) or in the test channel's other channel
+  (`channel: "general"`); a message can reply to one of the bot's (`replyTo`: its id, which addresses the bot); and a
+  command's form (a manifest modal) is submitted as `kind: "interaction"`, `customId` the command's name, with
+  `fields`. Under its own app without Message Content, a message that doesn't mention the bot reaches it blank.
 - A preview's message can carry files of yours (`attachments: [{ path }]`, under `/workspace` or `/bot`; `voice:
   seconds` sends an audio file as a voice message), as the person's can; the bot gets them as attachments.
 - In a preview, `ctx.schedule` sets the test data's own schedules and alarms (never the live bot's): `preview` with

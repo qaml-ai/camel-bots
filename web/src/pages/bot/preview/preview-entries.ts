@@ -30,6 +30,13 @@ export interface PreviewEntry {
   streaming?: boolean;
   /** Started by the bot, not someone (an agent's answer, an alarm going off): its trigger line names no one. */
   byBot?: boolean;
+  /** A message said as someone else in the server (their name), and where, when not the test channel's own. */
+  as?: string;
+  channel?: string;
+  /** A message's reply: what it replies to, in a few words (or that it's gone). */
+  replyTo?: { id: string; author: string; text: string };
+  /** The bot got this message with no text or files (its own app lacks Message Content). */
+  blank?: boolean;
 }
 
 /** A run of the page's own, until the server has it. */
@@ -50,6 +57,9 @@ export interface EntryWords {
   address: string;
 }
 
+/** Markdown's marks off, for a quote of a message in a line. */
+export const plain = (text: string) => text.replace(/[*_`~|]+/g, "").replace(/\s+/g, " ").trim();
+
 /** A component's label, from the message it's on (or any message, when that isn't known). */
 function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?: string): string | undefined {
   const candidates = messageId ? entries.filter((entry) => entry.messageId === messageId) : entries;
@@ -63,13 +73,17 @@ function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?:
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent"; agent?: string; schedule?: string; once?: boolean; auto?: boolean; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string };
+type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent"; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {
   if (request.kind === "command") {
     const command = words.command(request.command ?? "");
     return { trigger: `used ${command}`, failedOn: command };
+  }
+  if (request.kind === "interaction" && request.fields) {
+    const command = words.command(request.customId ?? "");
+    return { trigger: `filled in ${command}'s form`, failedOn: `${command}'s form` };
   }
   if (request.kind === "interaction") {
     const shown = label ?? (request.customId ? labelOf(entries, request.customId, request.messageId) : undefined);
@@ -116,9 +130,17 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
     let own: PreviewEntry | undefined;
     if (request.kind === "message") {
       const files = (request.attachments ?? []).map((file) => ({ name: file.name, contentType: file.contentType ?? "application/octet-stream", size: file.size, url: file.url, ...(file.voice ? { voice: file.voice } : {}) }));
-      own = push({ id: `${run.seq}-me`, at: run.at, author: "me", message: { content: request.content ?? "", ...(files.length ? { files } : {}) }, messageId: request.messageId });
+      const replied = request.replyTo ? byMessage.get(request.replyTo) : undefined;
+      own = push({
+        id: `${run.seq}-me`, at: run.at, author: "me", message: { content: request.content ?? "", ...(files.length ? { files } : {}) }, messageId: request.messageId,
+        ...(request.as ? { as: request.as } : {}), ...(request.channel ? { channel: request.channel } : {}), ...(request.blank ? { blank: true } : {}),
+        ...(request.replyTo ? { replyTo: { id: request.replyTo, author: replied ? (replied.author === "bot" ? "bot" : replied.as ?? "you") : "", text: plain(replied?.message.content ?? "").slice(0, 80) } } : {}),
+      });
     }
-    const { trigger, failedOn } = described(request, out, words);
+    const { trigger: said, failedOn } = described(request, out, words);
+    // Someone else, or elsewhere: the trigger line says so.
+    const place = `${request.as ? ` as ${request.as}` : ""}${request.channel ? ` in #${request.channel}` : ""}`;
+    const trigger = said && place ? `${said}${place}` : said;
     if (!run.outcome) {
       // An agent's answer shows as it streams; anything else, as the bot thinking.
       const streamed = request.kind === "agent" ? (run.actions ?? []).filter((action) => action.message) : [];
@@ -166,7 +188,13 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
   for (const local of locals) {
     if (shown.has(local.clientId)) continue;
     const { request } = local;
-    if (request.kind === "message") out.push({ id: `local-${local.clientId}-me`, at: local.at, author: "me", message: { content: request.content, ...(local.files?.length ? { files: local.files } : {}) } });
+    const as = request.as ? `${request.as[0].toUpperCase()}${request.as.slice(1)}` : undefined;
+    if (request.kind === "message") {
+      out.push({
+        id: `local-${local.clientId}-me`, at: local.at, author: "me", message: { content: request.content, ...(local.files?.length ? { files: local.files } : {}) },
+        ...(as ? { as } : {}), ...(request.channel && request.channel !== "try" ? { channel: request.channel } : {}),
+      });
+    }
     out.push({ id: `local-${local.clientId}`, at: local.at, author: "bot", message: {}, pending: true, trigger: described(request, out, words, local.label).trigger });
   }
   return out;

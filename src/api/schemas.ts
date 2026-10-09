@@ -85,6 +85,10 @@ export const PreviewRequest = z.object({
   messageId: z.string().max(20).optional().describe("interaction: the id of the message the component is on"),
   clientId: z.string().max(64).optional().describe("The page's own id for the run, echoed in it (so the page knows its own runs)"),
   attachments: z.array(z.string().max(40)).max(10).optional().describe("message: files uploaded to the test channel (POST …/preview/files), by id"),
+  replyTo: z.string().max(20).optional().describe("message: the id of the message it replies to (a reply to the bot addresses it)"),
+  fields: z.record(z.string(), z.string().max(4000)).optional().describe("interaction: a command's form, submitted (customId: the command's name), by field id"),
+  as: z.enum(["alex", "sam"]).optional().describe("Say it as someone else in the server, not the bot's owner"),
+  channel: z.enum(["try", "general"]).optional().describe("In the test channel's other channel (#general), not its own"),
 }).meta({ id: "PreviewRequest" });
 
 export const LogLine = z.object({ level: z.enum(["info", "warn", "error"]), message: z.string(), at: z.number() });
@@ -116,6 +120,9 @@ export const PreviewRun = z.object({
       id: z.string(), name: z.string(), url: z.string(), contentType: z.string().nullable(), size: z.number(),
       voice: z.object({ seconds: z.number() }).optional(),
     })).optional().describe("A message: its files, as the bot got them"),
+    replyTo: z.string().optional(), blank: z.boolean().optional().describe("A message the bot got without text or files (its own app lacks Message Content, and it didn't mention the bot)"),
+    fields: z.record(z.string(), z.string()).optional().describe("interaction: a command's form, submitted"),
+    as: z.string().optional().describe("Who said it, when not the owner"), channel: z.string().optional().describe("Where, when not the test channel's own"),
     schedule: z.string().optional().describe("schedule: which fired"), once: z.boolean().optional().describe("schedule: an alarm"),
     auto: z.boolean().optional().describe("schedule: an alarm that went off by itself, not fired by hand"),
     agent: z.string().optional().describe("agent, or a tool its agent called: the agent's name"),

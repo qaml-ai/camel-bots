@@ -37,6 +37,14 @@ export interface PreviewRunRequest {
   messageId?: Snowflake;
   /** A message: whether it addressed the bot, as Discord would tell it (`mentionsBot`). */
   mentionsBot?: boolean;
+  /** Who said it (someone else in the server) and where (the test channel's other channel), when not the owner in it. */
+  as?: string;
+  channel?: string;
+  /** A message: the bot's message it replies to; `blank`, Discord gave the bot no text or files (no Message Content). */
+  replyTo?: string;
+  blank?: boolean;
+  /** interaction: a command's form, submitted. */
+  fields?: Record<string, string>;
   /** A message's files, as the bot got them. */
   attachments?: Array<{ id: string; name: string; url: string; contentType: string | null; size: number; voice?: { seconds: number } }>;
   /** schedule: which schedule or alarm fired; `once`, an alarm; `auto`, one that went off by itself (not fired by hand). */
@@ -233,16 +241,22 @@ export const usd = (value: number) => value >= 0.01 ? value.toFixed(2) : value.t
 
 const quote = (text: string, length = 160) => `“${clip(text.replace(/\s+/g, " ").trim(), length)}”`;
 
+/** Who said it and where, when not the owner in the test channel. */
+const placeOf = (request: PreviewRunRequest) => `${request.as ? ` as ${request.as}` : ""}${request.channel ? ` in #${request.channel}` : ""}`;
+
 /** What the run was asked, in a few words: “hi”, /roll sides=6, clicked roll-again. */
 function triggerText(request: PreviewRunRequest): string {
   switch (request.kind) {
     case "message": {
       const files = request.attachments ?? [];
       const attached = files.map(file => file.voice ? `a voice message (${Math.round(file.voice.seconds)} s)` : `${file.name} (${file.contentType ?? "file"})`).join(", ");
-      return request.content ? `said ${quote(request.content)}${attached ? ` with ${attached}` : ""}` : `sent ${attached}`;
+      const said = request.content ? `said ${quote(request.content)}${attached ? ` with ${attached}` : ""}` : `sent ${attached}`;
+      return `${said}${request.replyTo ? ` (a reply to message ${request.replyTo})` : ""}${request.blank ? " (the bot got it with no text or files: its app lacks Message Content, and it didn't mention the bot)" : ""}${placeOf(request)}`;
     }
-    case "command": return `used /${request.command}${Object.entries(request.options ?? {}).map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("")}`;
-    case "interaction": return `clicked ${request.customId}${request.values?.length ? ` (picked ${request.values.join(", ")})` : ""}`;
+    case "command": return `used /${request.command}${Object.entries(request.options ?? {}).map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("")}${placeOf(request)}`;
+    case "interaction": return request.fields
+      ? `submitted /${request.customId}'s form (${Object.entries(request.fields).map(([name, value]) => `${name}=${JSON.stringify(clip(value, 60))}`).join(", ")})${placeOf(request)}`
+      : `clicked ${request.customId}${request.values?.length ? ` (picked ${request.values.join(", ")})` : ""}${placeOf(request)}`;
     case "tool": return `called tool ${request.tool}(${clip(JSON.stringify(request.args ?? {}), 120)})`;
     case "agent": return `agent ${request.agent} (key ${request.key}) answered`;
     case "schedule": return request.auto ? `alarm ${request.schedule} went off` : `fired ${request.once ? "alarm" : "schedule"} ${request.schedule}`;

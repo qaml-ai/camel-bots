@@ -125,7 +125,19 @@ const optionSchema = z.object({
   required: z.boolean().optional().catch(undefined),
   choices: z.array(z.object({ name: z.string(), value: z.union([z.string(), z.number()]) })).optional().catch(undefined),
 });
-const commandSchema = z.object({ name: z.string(), description: z.string().catch(""), options: z.array(optionSchema).optional().catch(undefined) });
+/** A command's form (a manifest modal): opened instead of running the bot; its submit is an interaction with the fields. */
+const modalSchema = z.object({
+  title: z.string(),
+  fields: z.array(z.object({
+    id: z.string(), label: z.string(), style: z.enum(["short", "paragraph"]).optional(), required: z.boolean().optional(),
+    placeholder: z.string().optional(), min: z.number().optional(), max: z.number().optional(),
+  })),
+});
+const commandSchema = z.object({
+  name: z.string(), description: z.string().catch(""), options: z.array(optionSchema).optional().catch(undefined),
+  modal: modalSchema.optional().catch(undefined), ephemeral: z.boolean().optional().catch(undefined),
+});
+export type CommandModal = z.output<typeof modalSchema>;
 /** The draft's manifest. Commands the app can't read are skipped rather than failing the whole check. */
 export const manifestSchema = z.object({
   commands: z.array(z.unknown()).optional().transform((commands) => commands?.flatMap((command) => {
@@ -235,6 +247,12 @@ export const previewRunSchema = z.object({
       /** A message's own id, or the message whose component was used. */
       messageId: z.string().optional(),
       mentionsBot: z.boolean().optional(),
+      /** Who said it and where, when not the person in the test channel's own; a reply's message; a form's fields. */
+      as: z.string().optional(),
+      channel: z.string().optional(),
+      replyTo: z.string().optional(),
+      blank: z.boolean().optional(),
+      fields: z.record(z.string(), z.string()).optional(),
       /** A message's files, as the bot got them. */
       attachments: z
         .array(z.object({ id: z.string(), name: z.string(), url: z.string(), contentType: z.string().nullable(), size: z.number(), voice: z.object({ seconds: z.number() }).optional() }))
@@ -258,11 +276,17 @@ export type PreviewRun = Omit<z.output<typeof previewRunSchema>, "actions"> & { 
 export const previewRunsSchema = z.object({ runs: z.array(previewRunSchema), rev: z.number() });
 export type PreviewRuns = { runs: PreviewRun[]; rev: number };
 
+/** Who says it (someone else in the server) and where (the test channel's other channel), when not the person in its own. */
+export interface PreviewPlace {
+  as?: "alex" | "sam";
+  channel?: "try" | "general";
+}
+
 /** `clientId`: the page's own id for the run, echoed in it. */
-export type PreviewRequest = { clientId?: string } & (
-  | { kind: "message"; content: string; attachments?: string[] }
+export type PreviewRequest = { clientId?: string } & PreviewPlace & (
+  | { kind: "message"; content: string; attachments?: string[]; replyTo?: string }
   | { kind: "command"; command: string; options: Record<string, string | number | boolean> }
-  | { kind: "interaction"; customId: string; values?: string[]; messageId?: string }
+  | { kind: "interaction"; customId: string; values?: string[]; messageId?: string; fields?: Record<string, string> }
   | { kind: "schedule"; schedule: string }
 );
 

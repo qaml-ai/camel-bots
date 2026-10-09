@@ -1067,6 +1067,10 @@ export class Builder {
           customId: schema.Optional(schema.String({ description: "interaction: the component's customId" })),
           values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values" })),
           messageId: schema.Optional(schema.String({ description: "interaction: the id of the message the component is on (an action's id)" })),
+          fields: schema.Optional(schema.Record(schema.String(), schema.String(), { description: "interaction: a command's form (manifest modal), submitted: customId is the command's name, fields by field id" })),
+          replyTo: schema.Optional(schema.String({ description: "message: the id of the bot's message it replies to (a reply addresses the bot)" })),
+          as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam")], { description: "Say it as someone else in the server (Alex or Sam), not the person" })),
+          channel: schema.Optional(schema.Union([schema.Literal("try"), schema.Literal("general")], { description: "In the test channel's other channel (#general), not its own (try)" })),
           tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
           args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),
           attachments: schema.Optional(schema.Array(schema.Object({

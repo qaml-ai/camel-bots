@@ -137,3 +137,48 @@ test("the test channel's ⏰ lists what the bot scheduled, and runs one now", as
   await expect(channel).toContainText("ran the ⏰ schedule “daily-roll”");
   await expect(channel).toContainText("Daily roll: 🎲");
 });
+
+test("in the test channel you can talk as someone else, in #general, reply to the bot, and fill in a command's form", async ({ page }) => {
+  await open(page);
+  // mochi gets a command with a form (as a manifest modal would give it).
+  await page.evaluate(() => {
+    const state = JSON.parse(window.sessionStorage.getItem("camel-bots:mock")!);
+    state.bots.find((entry: { bot: { id: string } }) => entry.bot.id === "bot_mochi").commands.push("feedback");
+    window.sessionStorage.setItem("camel-bots:mock", JSON.stringify(state));
+  });
+  await page.goto("/");
+  await message(page).fill("@mochi ");
+  const channel = panel(page, "mochi");
+  const replies = channel.getByRole("article", { name: "camel" });
+
+  // As Alex, in #general.
+  await channel.getByRole("button", { name: /^Talking as Rowan in #try-mochi/ }).click();
+  await page.getByRole("menuitemradio", { name: "Alex" }).click();
+  await channel.getByRole("button", { name: /^Talking as Alex in #try-mochi/ }).click();
+  await page.getByRole("menuitemradio", { name: "general" }).click();
+  const field = channel.getByRole("combobox", { name: "Message #general" });
+  await field.fill("mochi, hi");
+  await field.press("Enter");
+  await expect(channel.getByRole("article", { name: "Alex" })).toContainText("in #general");
+  await expect(replies.last()).toContainText("Hi Alex (in #general)!");
+
+  // A reply to the bot addresses it, without its name.
+  await replies.last().hover();
+  await replies.last().getByRole("button", { name: "Reply to camel" }).click();
+  await expect(channel.getByText("Replying to camel")).toBeVisible();
+  await field.fill("thanks");
+  await field.press("Enter");
+  await expect(channel.getByText("Replying to camel")).toHaveCount(0);
+  await expect(replies.last()).toContainText("You're welcome, Alex!");
+
+  // A command with a form opens it; its submit is the bot's.
+  await field.fill("/mochi feedback");
+  await field.press("Enter");
+  const form = page.getByRole("dialog", { name: "Feedback" });
+  await expect(form.getByRole("button", { name: "Submit" })).toBeDisabled();
+  await form.getByLabel(/What's on your mind/).fill("love it");
+  await form.getByRole("button", { name: "Submit" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(replies.last()).toContainText("Thanks for the feedback, Alex: “love it”");
+  await expect(channel).toContainText("filled in /mochi feedback's form as Alex in #general");
+});

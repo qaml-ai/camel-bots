@@ -798,6 +798,22 @@ export interface components {
             clientId?: string;
             /** @description message: files uploaded to the test channel (POST …/preview/files), by id */
             attachments?: string[];
+            /** @description message: the id of the message it replies to (a reply to the bot addresses it) */
+            replyTo?: string;
+            /** @description interaction: a command's form, submitted (customId: the command's name), by field id */
+            fields?: {
+                [key: string]: string;
+            };
+            /**
+             * @description Say it as someone else in the server, not the bot's owner
+             * @enum {string}
+             */
+            as?: "alex" | "sam";
+            /**
+             * @description In the test channel's other channel (#general), not its own
+             * @enum {string}
+             */
+            channel?: "try" | "general";
         };
         Outcome: {
             ok: boolean;
@@ -883,6 +899,17 @@ export interface components {
                         seconds: number;
                     };
                 }[];
+                replyTo?: string;
+                /** @description A message the bot got without text or files (its own app lacks Message Content, and it didn't mention the bot) */
+                blank?: boolean;
+                /** @description interaction: a command's form, submitted */
+                fields?: {
+                    [key: string]: string;
+                };
+                /** @description Who said it, when not the owner */
+                as?: string;
+                /** @description Where, when not the test channel's own */
+                channel?: string;
                 /** @description schedule: which fired */
                 schedule?: string;
                 /** @description schedule: an alarm */

@@ -145,6 +145,13 @@ export const COMMANDS: Record<string, CommandDef> = {
       })];
     },
   },
+  // A form: Discord opens it instead of running the bot; its submit is the bot's interaction (not in any kind's
+  // features: tests give it to a bot).
+  feedback: {
+    spec: { name: "feedback", description: "Send feedback", ephemeral: true, modal: { title: "Feedback", fields: [{ id: "what", label: "What's on your mind?", style: "paragraph" }] } },
+    source: `  // manifest: { name: "feedback", description: "Send feedback", ephemeral: true, modal: { title: "Feedback", fields: [{ id: "what", label: "What's on your mind?", style: "paragraph" }] } }`,
+    run: () => [],
+  },
   ping: {
     spec: { name: "ping", description: "Check the bot is awake" },
     source: `  if (event.name === "ping") return ctx.reply("Pong! 🏓");`,

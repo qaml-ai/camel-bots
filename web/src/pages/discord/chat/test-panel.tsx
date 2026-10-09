@@ -3,7 +3,7 @@ import { ArrowLeft, Check, ChevronDown, Hash, Lock, MoreHorizontal, Pencil, Pin,
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, type Bot, type Me } from "@/api";
+import { api, type Bot, type CommandModal, type Me, type PreviewPlace } from "@/api";
 import { errorText, keys, useBuilderBudget, useCheck, usePreviewSchedules } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
@@ -20,6 +20,9 @@ import { DiscordMessage, dollars } from "../../bot/preview/discord-message";
 import { SlashInput } from "../../bot/preview/slash-input";
 import { Timers } from "../../bot/preview/timers";
 import { AttachButton, StagedFiles, VoiceButton, useStaged } from "../../bot/preview/attachments";
+import { CommandForm, PlacePicker, ReplyingTo } from "../../bot/preview/place";
+import type { PreviewEntry } from "../../bot/preview/use-preview";
+import { plain } from "../../bot/preview/preview-entries";
 import { usePreview } from "../../bot/preview/use-preview";
 
 const menu = "min-w-[240px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
@@ -82,13 +85,23 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   const [adding, setAdding] = useState(false);
   // Files for the next message, and voice messages (sent as soon as they're recorded and uploaded).
   const staged = useStaged(bot.id);
+  // Who and where you talk to it as, what you reply to, and a command's form while it's open.
+  const [place, setPlace] = useState<PreviewPlace>({});
+  const [replying, setReplying] = useState<PreviewEntry | null>(null);
+  const [form, setForm] = useState<{ command: string; modal: CommandModal } | null>(null);
   const sendText = (text: string) => {
-    void preview.sendText(text, staged.files);
+    void preview.sendText(text, staged.files, { ...place, ...(replying?.messageId ? { replyTo: replying.messageId } : {}) });
     staged.clear();
+    setReplying(null);
+  };
+  const sendCommand = (command: string, options: Record<string, string | number | boolean>) => {
+    const modal = commands.find((spec) => spec.name === command)?.modal;
+    if (modal) setForm({ command, modal });
+    else void preview.sendCommand(command, options, place);
   };
   const sendVoice = async (file: File, seconds: number) => {
     try {
-      void preview.sendText("", [await api.uploadPreviewFile(bot.id, file, { name: file.name, voiceSeconds: seconds })]);
+      void preview.sendText("", [await api.uploadPreviewFile(bot.id, file, { name: file.name, voiceSeconds: seconds })], place);
     } catch (error) {
       toast.error(errorText(error));
     }
@@ -222,23 +235,52 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
             </p>
           </div>
           {preview.entries.map((entry) => (
-            <DiscordMessage key={entry.id} entry={entry} author={author} me={me} onClick={preview.click} face={bot.app ? undefined : <CamelAvatar className="size-10" />} />
+            <DiscordMessage
+              key={entry.id}
+              entry={entry}
+              author={author}
+              me={me}
+              onClick={(customId, label, values, messageId) => void preview.click(customId, label, values, messageId, place)}
+              onReply={setReplying}
+              face={bot.app ? undefined : <CamelAvatar className="size-10" />}
+            />
           ))}
         </div>
       </div>
       <SlashInput
         commands={commands}
-        channel={channel}
+        channel={place.channel === "general" ? "general" : channel}
         botName={bot.name}
         onText={sendText}
-        onCommand={preview.sendCommand}
+        onCommand={sendCommand}
         command={(name) => commandText(bot, name)}
-        above={<StagedFiles staged={staged.staged} onRemove={staged.remove} />}
-        start={<AttachButton onFiles={staged.add} />}
+        above={
+          <>
+            {replying ? <ReplyingTo author={author.name} text={plain(replying.message.content ?? "").slice(0, 80)} onCancel={() => setReplying(null)} /> : null}
+            <StagedFiles staged={staged.staged} onRemove={staged.remove} />
+          </>
+        }
+        start={
+          <>
+            <PlacePicker place={place} me={me.name} channel={channel} onChange={setPlace} />
+            <AttachButton onFiles={staged.add} />
+          </>
+        }
         end={<VoiceButton onRecorded={(file, seconds) => void sendVoice(file, seconds)} />}
         ready={staged.ready}
         onFiles={staged.add}
       />
+      {form ? (
+        <CommandForm
+          command={commandText(bot, form.command)}
+          modal={form.modal}
+          onClose={() => setForm(null)}
+          onSubmit={(fields) => {
+            void preview.submitForm(form.command, fields, place);
+            setForm(null);
+          }}
+        />
+      ) : null}
       <AddToDiscord bot={bot} open={adding} returned={null} onOpenChange={setAdding} onDashboard={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })} />
     </section>
   );

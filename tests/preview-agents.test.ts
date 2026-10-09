@@ -294,3 +294,60 @@ test("files in previews: uploads attached to a message (a voice message too), th
   assert.equal((await call("DELETE", `/api/bots/${bot.id}/preview`)).status, 204);
   assert.equal((await fetch(`${node.url}${new URL(image.body.url).pathname}`)).status, 404);
 });
+
+const PEOPLE = `
+  import type { Bot, Manifest } from "camel-bots";
+  export const manifest = {
+    commands: [{ name: "apply", description: "Apply", ephemeral: true, modal: { title: "Apply", fields: [{ id: "why", label: "Why", style: "paragraph" }] } }],
+  } satisfies Manifest;
+  export default {
+    async message(event, ctx) {
+      await ctx.reply(event.user.name + " in " + event.channel + " mentions=" + event.message.mentionsBot + " reply=" + (event.message.replyTo ?? "-") + " text=" + JSON.stringify(event.message.content));
+    },
+    async interaction(event, ctx) {
+      await ctx.reply("form " + JSON.stringify(event.fields));
+    },
+  } satisfies Bot;`;
+
+test("who and where: others in the server, the other channel, replies to the bot, a command's form, and an own app without Message Content", async () => {
+  const bot = (await call("POST", "/api/bots", { name: "people", description: "People" })).body as { id: string; name: string };
+  const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
+  const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    return result.error ? result.text : JSON.parse(result.text);
+  };
+  await tool("open_bot", { bot: "people" });
+  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
+  const volume = camelRun.volumes.get(volumeId)!;
+  volume.files.set("/bot.ts", { content: Buffer.from(PEOPLE), version: ++volume.seq });
+  const said = async (args: Record<string, unknown>) => {
+    const run = await tool("preview", { bot: "people", kind: "message", ...args });
+    return typeof run === "string" ? run : run.actions[0]?.message.content as string;
+  };
+
+  // Someone else, in the other channel.
+  const first = await tool("preview", { bot: "people", kind: "message", content: "people, hi", as: "alex", channel: "general" });
+  assert.equal(first.actions[0].message.content, `Alex in 100000000000000002 mentions=true reply=- text="people, hi"`);
+  // A reply to the bot's message addresses it; to anything else, not.
+  const mine = first.actions[0].id;
+  assert.equal(await said({ content: "thanks", replyTo: mine }), `Ana in ${PREVIEW_CHANNEL} mentions=true reply=${mine} text="thanks"`);
+  assert.equal(await said({ content: "thanks", replyTo: "123456789012345678" }), `Ana in ${PREVIEW_CHANNEL} mentions=false reply=123456789012345678 text="thanks"`);
+  assert.match((await tool("preview_transcript", { bot: "people", limit: 3 })).runs, /said “people, hi” as Alex in #general/);
+
+  // A command with a form: opened, not run; its submit is an interaction with the fields, private as the command is.
+  assert.match(await tool("preview", { bot: "people", kind: "command", command: "apply" }), /\/apply opens a form/);
+  const form = await tool("preview", { bot: "people", kind: "interaction", customId: "apply", fields: { why: "because" } });
+  assert.deepEqual(form.actions[0].message, { content: `form {"why":"because"}`, ephemeral: true });
+  assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "apply", fields: {} }), /The form needs Why/);
+
+  // Under its own app without Message Content, Discord blanks a message that doesn't mention the bot; a mention gets through.
+  await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, flags) values ('900000000000000001', $1, '900000000000000002', 'Pebble', 'k', 't', 'ready', 0)`, [ANA.id]);
+  await db.query("update discord_bots set app = '900000000000000001' where bot = $1", [bot.id]);
+  assert.equal(await said({ content: "people, hi" }), `Ana in ${PREVIEW_CHANNEL} mentions=false reply=- text=""`);
+  assert.equal(await said({ content: "@Pebble hi" }), `Ana in ${PREVIEW_CHANNEL} mentions=true reply=- text="@Pebble hi"`);
+  assert.match((await tool("preview_transcript", { bot: "people", limit: 2 })).runs, /the bot got it with no text or files/);
+  // With it on, its name is enough.
+  await db.query("update discord_apps set flags = $1 where application_id = '900000000000000001'", [1 << 18]);
+  assert.equal(await said({ content: "Pebble, hi" }), `Ana in ${PREVIEW_CHANNEL} mentions=true reply=- text="Pebble, hi"`);
+});

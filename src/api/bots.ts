@@ -11,7 +11,7 @@ import {
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import type { PreviewTurn } from "../app/agents.ts";
 import type { Dispatched, Dispatcher } from "../app/dispatcher.ts";
-import { previewMentionsBot, type PreviewAction } from "../app/preview.ts";
+import { messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
@@ -26,10 +26,21 @@ export const ENTRY = "bot.ts";
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
+/** The test channel's other channel, to try what a bot does across channels. */
+export const PREVIEW_CHANNELS = Object.freeze({ try: PREVIEW_CHANNEL, general: "100000000000000002" });
+/** People who aren't the bot's owner, to talk to it as: ids that read like Discord's. */
+export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", name: "Alex" }, sam: { id: "200000000000000102", name: "Sam" } });
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
   kind: "message" | "command" | "interaction" | "tool" | "schedule";
+  /** Who says it, when not the owner (someone else in the server), and in which channel (the test channel's own by default). */
+  as?: keyof typeof PREVIEW_PEOPLE;
+  channel?: keyof typeof PREVIEW_CHANNELS;
+  /** message: the bot's message it replies to (a reply to the bot addresses it). */
+  replyTo?: string;
+  /** interaction: a command's modal, submitted (`customId` is the command's name). */
+  fields?: Record<string, string>;
   /** message: files uploaded to the test channel (uploadPreviewFile), by id, as its attachments. */
   attachments?: string[];
   /** schedule: which of its schedules or alarms (or its manifest's schedules) to fire. */
@@ -470,25 +481,44 @@ export class Bots {
     const actor = options.actor ?? "person";
     const { draft } = options;
     const id = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(Math.floor(Math.random() * 4096)));
-    const base = { bot, guild: PREVIEW_GUILD, channel: PREVIEW_CHANNEL, user: { id: user.id, name: user.name }, at: Date.now() };
+    const person = input.as ? PREVIEW_PEOPLE[input.as] : undefined;
+    const channel = input.channel ? PREVIEW_CHANNELS[input.channel] : PREVIEW_CHANNEL;
+    if ((input.as && !person) || !channel) throw badRequest("as: alex or sam; channel: try or general");
+    const base = { bot, guild: PREVIEW_GUILD, channel, user: person ?? { id: user.id, name: user.name }, at: Date.now() };
+    // Who and where, as the run records it, when not the owner in the test channel.
+    const where = { ...(person ? { as: person.name } : {}), ...(input.channel && input.channel !== "try" ? { channel: input.channel } : {}) };
     // The event as asked, with the ids it gets: checked before anything is recorded.
     let event: (bundled: { manifest: BotManifest }) => BotEvent;
     let taken: PreviewSchedule | null = null;
     let request: PreviewRunRequest;
     if (input.kind === "message") {
-      const content = input.content ?? "";
+      const typed = input.content ?? "";
       const messageId = id();
-      const mentionsBot = await this.mentionsBot(bot, content);
+      const replyTo = input.replyTo && /^\d{17,20}$/.test(input.replyTo) ? input.replyTo : undefined;
+      // A reply addresses the bot when it is to one of the bot's messages (as Discord tells by its author).
+      const toBot = !!replyTo && !!(await this.deps.db.query("select 1 from preview_runs where bot = $1 and actions @> $2::jsonb limit 1", [bot, JSON.stringify([{ id: replyTo }])])).rowCount;
+      const heard = await this.heard(bot, typed, toBot);
       const files = await this.attachments(bot, previewGeneration, input.attachments);
-      if (!content.trim() && !files.length) throw badRequest("A message needs some text or a file");
-      const attachments = files.map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size, ...(file.voice ? { voice: file.voice } : {}) }));
-      request = { kind: "message", content, messageId, mentionsBot, ...(attachments.length ? { attachments } : {}) };
-      event = () => ({ ...base, kind: "message", message: { id: messageId, content, mentionsBot, ...(attachments.length ? { attachments } : {}) } });
+      if (!typed.trim() && !files.length) throw badRequest("A message needs some text or a file");
+      // What the bot gets: without Message Content (its own app's), Discord blanks what doesn't mention it.
+      const content = heard.blank ? "" : typed;
+      const attachments = heard.blank ? [] : files.map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size, ...(file.voice ? { voice: file.voice } : {}) }));
+      const shown = files.map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size, ...(file.voice ? { voice: file.voice } : {}) }));
+      request = {
+        kind: "message", content: typed, messageId, mentionsBot: heard.mentionsBot, ...(shown.length ? { attachments: shown } : {}),
+        ...(replyTo ? { replyTo } : {}), ...(heard.blank ? { blank: true } : {}), ...where,
+      };
+      event = () => ({ ...base, kind: "message", message: { id: messageId, content, mentionsBot: heard.mentionsBot, ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}) } });
     } else if (input.kind === "command") {
       if (!input.command) throw badRequest("command: which subcommand to run");
       const { command, options: values = {} } = input;
-      request = { kind: "command", command, options: values };
-      event = () => ({ ...base, kind: "command", name: command, options: values, interaction: { id: id(), token: "preview" } });
+      request = { kind: "command", command, options: values, ...where };
+      // An ephemeral command's replies are private, as the live edge defers it.
+      event = bundled => {
+        const spec = bundled.manifest.commands?.find(entry => entry.name === command);
+        if (spec?.modal) throw badRequest(`/${command} opens a form: submit it (kind interaction, customId "${command}", fields)`);
+        return { ...base, kind: "command", name: command, options: values, interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) } };
+      };
     } else if (input.kind === "schedule") {
       const name = input.schedule;
       if (!name) throw badRequest("schedule: which schedule or alarm to fire");
@@ -513,11 +543,24 @@ export class Bots {
       event = bundled => ({ ...base, kind: "tool", name: tool, args, call: call ?? { id: `preview-${id()}`, agent: { name: Object.keys(bundled.manifest.agents ?? {})[0] ?? "preview", key: "preview" }, turn: null } });
     } else {
       if (!input.customId) throw badRequest("customId: which component was used");
-      const { customId, values } = input;
-      // The message the component is on, when it is one the preview showed (else one that reads like one).
-      const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
-      request = { kind: "interaction", customId, ...(values ? { values } : {}), messageId };
-      event = () => ({ ...base, kind: "interaction", customId, ...(values ? { values } : {}), interaction: { id: id(), token: "preview" }, message: { id: messageId } });
+      const { customId, values, fields } = input;
+      if (fields) {
+        // A command's form, submitted: as the live edge makes its event (no message; private when the command is).
+        request = { kind: "interaction", customId, fields, ...where };
+        event = bundled => {
+          const spec = bundled.manifest.commands?.find(entry => entry.name === customId);
+          if (!spec?.modal) throw badRequest(`/${customId} has no form`);
+          const missing = spec.modal.fields.filter(field => field.required !== false && !fields[field.id]?.trim()).map(field => field.label);
+          if (missing.length) throw badRequest(`The form needs ${missing.join(", ")}`);
+          const known = Object.fromEntries(spec.modal.fields.map(field => [field.id, fields[field.id] ?? ""]));
+          return { ...base, kind: "interaction", customId, fields: known, interaction: { id: id(), token: "preview", ...(spec.ephemeral ? { ephemeral: true } : {}) } };
+        };
+      } else {
+        // The message the component is on, when it is one the preview showed (else one that reads like one).
+        const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
+        request = { kind: "interaction", customId, ...(values ? { values } : {}), messageId, ...where };
+        event = () => ({ ...base, kind: "interaction", customId, ...(values ? { values } : {}), interaction: { id: id(), token: "preview" }, message: { id: messageId } });
+      }
     }
     const runs = this.runs;
     const seq = await runs.start({ bot, owner: user.id, actor, code: draft ? "draft" : "saved", request, ...(options.clientId ? { clientId: options.clientId } : {}) });
@@ -623,11 +666,22 @@ export class Bots {
     return found;
   }
 
-  /** Whether a message in the bot's test channel addresses it, as Discord would tell the bot. */
-  private async mentionsBot(bot: string, content: string): Promise<boolean> {
-    const { rows } = await this.deps.db.query("select a.name as app_name from discord_bots d left join discord_apps a on a.application_id = d.app where d.bot = $1", [bot]);
+  /**
+   * How a message in the bot's test channel reaches it, as Discord would deliver it: whether it addresses the bot
+   * (`mentionsBot`: its name, prefix or mention, or a reply to it), and whether its text and files are blanked (`blank`:
+   * under its own app without Message Content, Discord blanks a message that neither mentions nor replies to it).
+   */
+  private async heard(bot: string, content: string, reply: boolean): Promise<{ mentionsBot: boolean; blank: boolean }> {
+    const { rows } = await this.deps.db.query("select a.name as app_name, a.flags from discord_bots d left join discord_apps a on a.application_id = d.app where d.bot = $1", [bot]);
     const profile = await this.deps.admin.directory.bot(bot);
-    return profile ? previewMentionsBot(profile, content, rows[0]?.app_name ?? undefined) : true;
+    if (!profile) return { mentionsBot: true, blank: false };
+    const appName = rows[0]?.app_name ?? undefined;
+    if (profile.app && !messageContentOn(Number(rows[0]?.flags ?? 0))) {
+      // Only a mention (or a reply) gets through with its text: naming the bot needs the text.
+      const mentioned = reply || previewMentionsBot(profile, content, appName, { mentionOnly: true });
+      return { mentionsBot: mentioned, blank: !mentioned };
+    }
+    return { mentionsBot: reply || previewMentionsBot(profile, content, appName), blank: false };
   }
 
   /** The test channel's runs written after `after` (a rev), waiting up to `waitMs` for one. */

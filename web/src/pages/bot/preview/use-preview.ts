@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { api, type PreviewFile, type PreviewRequest, type PreviewRun } from "@/api";
+import { api, type PreviewFile, type PreviewPlace, type PreviewRequest, type PreviewRun } from "@/api";
 import { errorText } from "@/api/queries";
 import { previewEntries, type EntryWords, type LocalRun, type PreviewEntry } from "./preview-entries";
 
@@ -107,10 +107,14 @@ export function usePreview(botId: string, words: EntryWords) {
 
   return {
     entries,
-    /** A message, with files uploaded for it (a voice message is one file and no text). */
-    sendText: (content: string, files: readonly PreviewFile[] = []) => run({ kind: "message", content, ...(files.length ? { attachments: files.map((file) => file.id) } : {}) }, undefined, files),
-    sendCommand: (command: string, options: Record<string, string | number | boolean>) => run({ kind: "command", command, options }),
-    click: (customId: string, label: string, values?: string[], messageId?: string) => run({ kind: "interaction", customId, values, ...(messageId ? { messageId } : {}) }, label),
+    /** A message, with files uploaded for it (a voice message is one file and no text), maybe a reply, said by whom and where. */
+    sendText: (content: string, files: readonly PreviewFile[] = [], extra: PreviewPlace & { replyTo?: string } = {}) =>
+      run({ kind: "message", content, ...(files.length ? { attachments: files.map((file) => file.id) } : {}), ...extra }, undefined, files),
+    sendCommand: (command: string, options: Record<string, string | number | boolean>, place: PreviewPlace = {}) => run({ kind: "command", command, options, ...place }),
+    /** A command's form, submitted. */
+    submitForm: (command: string, fields: Record<string, string>, place: PreviewPlace = {}) => run({ kind: "interaction", customId: command, fields, ...place }),
+    click: (customId: string, label: string, values?: string[], messageId?: string, place: PreviewPlace = {}) =>
+      run({ kind: "interaction", customId, values, ...(messageId ? { messageId } : {}), ...place }, label),
     fire: (schedule: string) => run({ kind: "schedule", schedule }),
     async reset() {
       try {

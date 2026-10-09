@@ -124,10 +124,18 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
   const mentionsBot = asked.kind === "message" && (asked.content.toLowerCase().startsWith(mention.toLowerCase()) || new RegExp(`^${entry.bot.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s,:]|$)`, "i").test(asked.content));
   // A message's files, as the bot gets them.
   const attachments = asked.kind === "message" ? (asked.attachments ?? []).flatMap((file) => mockRuns.file(file) ?? []) : [];
+  // Who said it and where, as the server records them; a reply to the bot addresses it.
+  const people = { alex: "Alex", sam: "Sam" } as const;
+  const where = { ...(asked.as ? { as: people[asked.as] } : {}), ...(asked.channel === "general" ? { channel: "general" } : {}) };
+  const replyTo = asked.kind === "message" ? asked.replyTo : undefined;
+  const addressed = mentionsBot || !!replyTo;
   const started = mockRuns.start(id, {
     actor, code: actor === "builder" ? "draft" : "saved", clientId: clientId ?? null,
-    request: asked.kind === "message" ? { kind: "message", content: asked.content, messageId: snowflake(), mentionsBot, ...(attachments.length ? { attachments } : {}) } : asked,
+    request: asked.kind === "message"
+      ? { kind: "message", content: asked.content, messageId: snowflake(), mentionsBot: addressed, ...(attachments.length ? { attachments } : {}), ...(replyTo ? { replyTo } : {}), ...where }
+      : { ...asked, ...where },
   });
+  const speaker = asked.as ? people[asked.as] : ME.name;
   await latency();
   // A bot answers a message addressed to it with ctx.ai, at about what a short answer costs.
   const finish = (result: Result, costUsd = 0) => mockRuns.finish(id, started, result.outcome, result.actions, costUsd);
@@ -137,6 +145,9 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
     const command = has.includes(asked.command) ? COMMANDS[asked.command] : undefined;
     if (!command) return finish({ outcome: { ok: false, error: `${entry.bot.name} doesn't have /${asked.command} yet.`, reason: "code", wallMs: 4, logs: [] }, actions: [] });
     return finish(runPreview(entry, (ctx) => command.run({ ...ctx, options: asked.options })));
+  }
+  if (asked.kind === "interaction" && asked.fields) {
+    return finish(runPreview(entry, () => [{ type: "reply", message: { content: `Thanks for the feedback, ${speaker}: “${Object.values(asked.fields!).join(" ")}”`, ephemeral: true } }]));
   }
   if (asked.kind === "interaction") return finish(runPreview(entry, (ctx) => runInteraction(asked.customId, ctx)));
   if (asked.kind === "schedule") {
@@ -149,13 +160,14 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
   const messageId = started.request?.messageId;
   return finish(runPreview(entry, (ctx) => {
     if (greeting) return [{ type: "react", emoji: "👋", messageId }, { type: "reply", message: { content: `Welcome aboard, **${ctx.user.name}**! 🎉` } }];
-    if (!mentionsBot && !attachments.length) return [];
+    if (!addressed && !attachments.length) return [];
     // Files: what it got, by name (a voice message by its length).
     if (attachments.length) {
       return [{ type: "reply", message: { content: `Got ${attachments.map((file) => (file.voice ? `your voice message (${Math.round(file.voice.seconds)} s)` : `**${file.name}**`)).join(" and ")}.` } }];
     }
-    return [{ type: "reply", message: { content: `Hi ${ctx.user.name}! Type **/** to see what I can do.` } }];
-  }), mentionsBot && !greeting ? 0.0031 : 0);
+    if (replyTo) return [{ type: "reply", message: { content: `You're welcome, ${speaker}!` } }];
+    return [{ type: "reply", message: { content: `Hi ${speaker}${asked.channel === "general" ? " (in #general)" : ""}! Type **/** to see what I can do.` } }];
+  }), addressed && !greeting ? 0.0031 : 0);
 }
 
 const apps = mockApps(state, latency, find);

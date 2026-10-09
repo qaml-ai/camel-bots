@@ -86,3 +86,14 @@ it("a schedule run by hand says who ran it; an alarm that went off by itself, no
     ["system", "The alarm “remind” ran without posting anything.", undefined, true],
   ]);
 });
+
+it("someone else, elsewhere, a reply to the bot, a form, and a message the bot got blank", () => {
+  const answer = run({ request: { kind: "command", command: "roll" }, actions: [{ type: "reply", id: "70", message: { content: "**4**" } }] });
+  const reply = run({ request: { kind: "message", content: "thanks", messageId: "71", mentionsBot: true, replyTo: "70", as: "Alex", channel: "general" } });
+  const blank = run({ request: { kind: "message", content: "hi", messageId: "72", mentionsBot: false, blank: true } });
+  const form = run({ request: { kind: "interaction", customId: "feedback", fields: { what: "nice" }, as: "Sam" }, actions: [{ type: "reply", id: "73", message: { content: "thanks" } }] });
+  const entries = previewEntries([answer, reply, blank, form], [], words);
+  expect(entries[1]).toMatchObject({ as: "Alex", channel: "general", replyTo: { id: "70", author: "bot", text: "4" } });
+  expect(entries.find((entry) => entry.messageId === "72")).toMatchObject({ blank: true });
+  expect(entries.at(-1)).toMatchObject({ trigger: "filled in /mochi feedback's form as Sam" });
+});

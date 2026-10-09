@@ -76,7 +76,10 @@ export class RecordingDiscordHost implements Pick<BotHost["discord"], "reply" | 
     if (this.event.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
     const id = fakeId();
     this.responded = true;
-    this.actions.push({ type: "reply", id, message: this.message(message, this.event.kind !== "message") });
+    const written = this.message(message, this.event.kind !== "message");
+    // An ephemeral command's response is private, whatever the reply says (the edge deferred it privately).
+    if ((this.event.kind === "command" || this.event.kind === "interaction") && this.event.interaction.ephemeral) written.ephemeral = true;
+    this.actions.push({ type: "reply", id, message: written });
     return { id };
   }
 
@@ -134,12 +137,16 @@ function asWritten(payload: DiscordMessagePayload): PreviewMessage {
  * Discord: it @mentions the bot (`@camel` on Camel's app, else the app's name), or addresses it by prefix or name
  * (src/discord/messages.ts).
  */
-export function previewMentionsBot(profile: BotProfile, content: string, appName?: string): boolean {
+export function previewMentionsBot(profile: BotProfile, content: string, appName?: string, options: { mentionOnly?: boolean } = {}): boolean {
   const mention = (profile.app ? appName : "camel")?.normalize("NFC").trim();
   const text = content.normalize("NFC").trimStart();
   if (mention && new RegExp(`^@${mention.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}\\p{M}_-])`, "iu").test(text)) return true;
+  if (options.mentionOnly) return false;
   return profile.app ? addressesOwnBot(profile, content, appName) : addresses(profile, content);
 }
+
+/** Whether an app's flags have the Message Content intent (either kind). */
+export const messageContentOn = (flags: number) => (flags & ((1 << 18) | (1 << 19))) !== 0;
 
 /** Where a preview's agent turn streams: its run in the test channel (PreviewRuns.progress). */
 export interface PreviewProgress {
