@@ -311,6 +311,26 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   // Another person's agent, approved by them: not their bot.
   assert.match((await tool("publish_bot", { bot: dice, version: version.version }, { as: asBo, key: "pub-4", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No bot/);
 
+  // Ids only, never a name. No name may look like an id (the API, the builder, an app's name)...
+  assert.match((await tool("update_bot", { bot: dice, name: "b0000000000000000" })).value, /looks like a bot's id/);
+  assert.match((await tool("create_bot", { description: "x", name: "b0000000000000000" })).value, /looks like a bot's id/);
+  assert.deepEqual((await api(ana, "PATCH", `/api/bots/${dice}`, { name: pebble })).body.error.code, "invalid_request");
+  assert.equal((await named(dice)).name, "dicey-bot");
+  // ...and one that did (made before this rule, or by hand) never stands for a bot: the id does.
+  await db.query("update discord_bots set name = $2 where bot = $1", [dice, pebble]);
+  try {
+    const target = await tool("publish_bot", { bot: pebble, version: version.version }, { key: "pub-5", approvedBy: byAna });
+    assert.match(target.value, /No version/, "the bot whose id it is (pebble), not the one named so (dice)");
+    await db.query("update discord_bots set name = 'b0000000000000000' where bot = $1", [dice]);
+    assert.match((await tool("delete_bot", { bot: "b0000000000000000" }, { key: "del-0", approvedBy: byAna })).value, /No bot "b0000000000000000"/);
+    assert.equal((await api(ana, "GET", `/api/bots/${dice}`)).status, 200);
+  } finally { await db.query("update discord_bots set name = 'dicey-bot' where bot = $1", [dice]); }
+  // Another person's agent, approved by them, reaches none of these bots.
+  const asBoApproved = { as: asBo, approvedBy: { via: "api", from: USERS.bo.id } };
+  assert.match((await tool("rollback_bot", { bot: dice, version: version.version }, { ...asBoApproved, key: "rb-bo" })).value, /No bot/);
+  assert.match((await tool("delete_bot", { bot: dice }, { ...asBoApproved, key: "del-bo" })).value, /No bot/);
+  assert.equal((await api(ana, "GET", `/api/bots/${dice}`)).status, 200);
+
   // Delete: asked first; approved, gone (its draft leaves the agent); called again, the same answer.
   assert.ok((await tool("delete_bot", { bot: pebble }, { key: "del-1" })).inputRequired);
   await tool("open_bot", { bot: pebble });

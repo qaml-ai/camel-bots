@@ -7,6 +7,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import { appInstallUrl, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appView } from "./apps.ts";
+import { BOT_ID_SHAPE } from "./names.ts";
 import { Drafts, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError } from "./http.ts";
 import type { Bots } from "./bots.ts";
@@ -117,7 +118,7 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  */
 const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot"] as const;
 /** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
-const BOT_ID = /^b[0-9a-f]{16}$/;
+const BOT_ID = BOT_ID_SHAPE;
 
 /** The bot a request to the old per-bot chat route is about (/api/bots/:id/builder), or undefined for any other. */
 function aliasOf(request: Request): string | undefined {
@@ -587,13 +588,17 @@ export class Builder {
 
   /** A version of a bot's, as `versions` shows it; just its number once the bot is gone. */
   private async versionOf(bot: string, version: number) {
-    return (await this.config.bots.listVersions(bot)).find(entry => entry.version === version) ?? { version };
+    const versions = await this.config.bots.listVersions(bot).catch(() => []);
+    return versions.find(entry => entry.version === version) ?? { version };
   }
 
   /** The owner's bot by its id, as the approved tools take it (a name could move to another bot before the click). */
-  private async botById(owner: string, ref: string) {
+  private async botById(owner: string, ref: string): Promise<{ id: string; name: string }> {
     if (!BOT_ID.test(ref)) throw new Error(`Pass the bot's id (list_bots), not "${ref.slice(0, 100)}"`);
-    return this.botFor(owner, ref);
+    // By its id alone: never a name, even one shaped like an id.
+    const { rows } = await this.config.db.query("select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.owner = $1 and b.bot = $2", [owner, ref]);
+    if (!rows[0]) throw new Error(`No bot "${ref}" among this person's bots (list_bots lists them)`);
+    return { id: rows[0].bot, name: rows[0].name };
   }
 
   /** The owner's bot `ref` names, open or not (for what reads no draft). */
@@ -871,18 +876,22 @@ export class Builder {
           summary: schema.Optional(schema.String({ description: "What changed, for the person's card: a sentence", maxLength: 200 })),
         }),
         needsApproval: true,
+        // A release bundles and typechecks the bot: as long as a preview may take.
+        timeoutMs: 120_000,
         execute: async (args, context) => {
           const caller = await this.approvedCaller(context.identity);
           const found = await this.botById(caller.owner, args.bot);
           return this.once(context, caller, "publish_bot",
             async () => ({ bot: found, version: (await bots.release(found.id, args.version, caller.owner)).version }),
-            async kept => ({ bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id) }));
+            // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).
+            async kept => ({ bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null) }));
         },
       }),
       rollback_bot: tool({
         description: "Roll a bot back: release a new version made from an earlier one's code (history only grows), and make that code its saved code and its draft. The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots).",
         input: schema.Object({ bot: botId, version: schema.Integer({ description: "The version to go back to (versions)", minimum: 1 }) }),
         needsApproval: true,
+        timeoutMs: 120_000,
         execute: async (args, context) => {
           const caller = await this.approvedCaller(context.identity);
           const found = await this.botById(caller.owner, args.bot);

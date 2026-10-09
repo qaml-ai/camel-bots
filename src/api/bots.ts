@@ -15,7 +15,7 @@ import type { Versions } from "../app/versions.ts";
 import { avatarUrl } from "./apps.ts";
 import type { Draft } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
-import { isNameFrom, nameFromApp, uniqueName } from "./names.ts";
+import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 
 export const ENTRY = "bot.ts";
@@ -244,8 +244,9 @@ export class Bots {
 
   // Names: a bot's name is unique among its owner's bots, and under its own app it is made from the app's name.
 
-  /** 409 name_taken when another of the owner's bots (not `except`) is called `name`. */
+  /** 409 name_taken when another of the owner's bots (not `except`) is called `name`; 400 for a name shaped like a bot's id. */
   private async nameFree(user: string, name: string, except?: string) {
+    if (BOT_ID_SHAPE.test(name)) throw new ApiError(400, "invalid_request", `${name} looks like a bot's id (b and 16 hex digits). Pick another name.`);
     if ((await this.otherNames(user, except)).includes(name)) throw new ApiError(409, "name_taken", `You already have a bot called ${name}. Pick another name.`);
   }
 
