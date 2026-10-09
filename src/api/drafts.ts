@@ -10,10 +10,10 @@ export interface MigrationPlan { bot: string; project: "existing" | "new"; versi
 
 /**
  * A snapshot made from `files` (camelRun writes them as its own, never touching the live volume), pinned and labelled
- * when asked. The SDK's snapshot options name these once camelRun's pinned snapshots ship in it.
+ * when asked.
  */
 function withFiles(name: string, files: Record<string, string>, options: { pinned?: boolean; labels?: Record<string, string> }) {
-  return { name, files: Object.fromEntries(Object.entries(files).map(([path, content]) => [`/${path}`, content])), ...options } as { name: string };
+  return { name, files: Object.fromEntries(Object.entries(files).map(([path, content]) => [`/${path}`, content])), ...options };
 }
 
 /**
@@ -240,7 +240,8 @@ export class Drafts {
       const expected = Object.entries(files).map(([path, content]) => [`/${path}`, createHash("sha256").update(content).digest("hex")]).sort();
       const got = read.map(file => [file.path, file.sha256]).sort();
       if (JSON.stringify(got) !== JSON.stringify(expected)) {
-        await volume.deleteSnapshot(snapshot.id).catch(() => {});
+        // Pinned: only a forced delete takes it.
+        await volume.deleteSnapshot(snapshot.id, { force: true }).catch(() => {});
         throw new Error(`Bot ${bot}: snapshot ${name} does not read back as written`);
       }
       return snapshot.id;
