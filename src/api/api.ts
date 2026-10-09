@@ -1,6 +1,7 @@
 import type { z } from "zod";
-import { AppError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
+import { AppError, InstallExchangeError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
+import { installPage } from "./install-page.ts";
 import type { Auth, Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
@@ -102,6 +103,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
   });
   route("POST", "/auth/logout", async request => new Response(null, { status: 204, headers: { "set-cookie": await auth.logout(request) } }));
+  /**
+   * Back from Discord's install screen. The state says whose bot it is and where it was started; the person may come
+   * back to another browser than they started in (Discord's own in-app one, say), so it is theirs when this browser is
+   * signed in as them, or when the Discord account that just authorized (identify) is theirs. Signed in as them, the
+   * bot's page says how it went; otherwise a page of its own does, which needs no session. Every outcome is logged
+   * (install_completed, or install_failed with its stage); secrets and codes never are.
+   */
   route("GET", "/auth/install/callback", async (request, _params, context) => {
     const url = new URL(request.url);
     const state = url.searchParams.get("state") ?? "";
@@ -110,52 +118,86 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     // install request (request_install) it answers.
     let claim: { b: string; u: string; e: number; a?: string; r?: string } | null = null;
     try { claim = sealed ? JSON.parse(Buffer.from(sealed, "base64url").toString("utf8")) : null; } catch {}
-    if (!claim || claim.e < Date.now() || claim.u !== context.session?.user.id) {
-      return new Response(null, { status: 302, headers: { location: `/?installError=${encodeURIComponent("This install link expired. Start again.")}` } });
+    const signedInAs = context.session?.user.id ?? null;
+    const failed = (stage: string, fields: Record<string, unknown> = {}) =>
+      console.error(JSON.stringify({ type: "install_failed", stage, bot: claim?.b ?? null, app: claim?.a ?? null, session: signedInAs === null ? "none" : signedInAs === claim?.u ? "owner" : "other", ...fields }));
+    if (!claim || claim.e < Date.now()) {
+      failed(claim ? "state_expired" : "state_invalid");
+      const message = "This install link expired. Start again from camel bots.";
+      if (signedInAs && claim) return new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(claim.b)}?installError=${encodeURIComponent(message)}` } });
+      return installPage({ ok: false, title: "This link expired", detail: message, links: claim ? [{ label: "Try again", href: `/bots/${encodeURIComponent(claim.b)}/add` }, { label: "Open camel bots", href: "/" }] : [{ label: "Open camel bots", href: "/" }] }, 400);
     }
-    const back = (query: string) => new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(claim!.b)}?${query}` } });
+    const bot = claim.b;
+    const owner = signedInAs === claim.u;
+    const retry = [{ label: "Try again", href: `/bots/${encodeURIComponent(bot)}/add` }, { label: "Pick the channel in camel bots", href: `/bots/${encodeURIComponent(bot)}?pick=1` }];
+    /** Something went wrong: the bot's page says so (signed in as its owner), else a page of its own. */
+    const fail = (message: string, guildId?: string) => owner
+      ? new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(bot)}?${guildId ? `installed=1&guildId=${guildId}&` : ""}installError=${encodeURIComponent(message)}` } })
+      : installPage({ ok: false, title: "It wasn't added", detail: message, links: retry }, 400);
     const redirect = readInstallRedirect(url, state);
-    if (!redirect.ok) return back(`installError=${encodeURIComponent(redirect.error)}`);
+    if (!redirect.ok) {
+      failed("redirect", { discordError: url.searchParams.get("error") });
+      return fail(redirect.error);
+    }
     const discord = config.discord.apiBase ? { apiBase: config.discord.apiBase } : {};
+    // The bot's own app: the code is its app's, exchanged with its client secret.
+    const app = claim.a;
     let installed: Awaited<ReturnType<typeof completeInstall>>;
     try {
-      // The bot's own app: the code is its app's, exchanged with its client secret.
-      const app = claim.a;
       const clientSecret = app ? await appsOn().clientSecret(app) : config.discord.clientSecret;
-      if (!clientSecret) return back(`installError=${encodeURIComponent("The app's client secret was removed. Add it again, or pick the channel here.")}`);
-      try {
-        installed = await completeInstall({ clientId: app ?? config.discord.clientId, clientSecret, redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, ...discord });
-      } catch (error) {
-        // Reset in the portal since: forget it, so the bot's page picks channels itself again.
-        if (app && /\(401\)/.test((error as Error).message)) {
-          await appsOn().dropClientSecret(app);
-          return back(`installError=${encodeURIComponent("Discord stopped accepting the app's client secret (was it reset?). Add the new one in Settings, or pick the channel here.")}`);
-        }
-        throw error;
+      if (!clientSecret) {
+        failed("client_secret_missing");
+        return fail("The app's client secret was removed. Add it again in the bot's Settings, or pick the channel in camel bots.");
       }
-      if (!app) await directory.guildInstalled(installed.guildId, installed.guildName ?? "");
+      installed = await completeInstall({ clientId: app ?? config.discord.clientId, clientSecret, redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, ...discord });
     } catch (error) {
-      return back(`installError=${encodeURIComponent((error as Error).message)}`);
+      if (error instanceof InstallExchangeError) {
+        failed("exchange", { discordStatus: error.status, code: error.code, redirectUri: installRedirect });
+        // Reset in the portal since: forget it, so the bot's page picks channels itself again.
+        if (app && (error.status === 401 || error.code === "invalid_client")) {
+          await appsOn().dropClientSecret(app);
+          return fail("Discord stopped accepting the app's client secret (was it reset?). Add the new one in the bot's Settings, or pick the channel in camel bots.");
+        }
+      } else failed("exchange", { error: (error as Error).message });
+      return fail((error as Error).message);
+    }
+    // Another browser than it started in: the Discord account that authorized must be the bot's owner's.
+    if (!owner && installed.installer?.id !== claim.u) {
+      failed("not_owner", { installer: installed.installer?.id ?? null });
+      return fail("This link is for someone else's bot. Open it signed in to Discord as the bot's owner.");
     }
     const { guildId, channel } = installed;
-    // No channel picked (a link without webhook.incoming): the bot's page opens its channel picker on that server.
-    if (!channel) return back(`installed=1&guildId=${guildId}`);
-    void deleteInstallWebhook(channel.webhook, discord).catch(error =>
-      console.error(JSON.stringify({ type: "install_webhook_delete_failed", guild: guildId, channel: channel.channelId, error: (error as Error).message })));
-    try {
-      await bots.add(claim.u, claim.b, guildId, channel.channelId);
-      // camel-builder's call that asked for it goes on, told where.
-      if (claim.r && config.builder) {
-        await config.builder.installed(claim.u, claim.r, guildId, channel.channelId).catch(error =>
-          console.error(JSON.stringify({ type: "install_request_answer_failed", request: claim!.r, error: (error as Error).message })));
-      }
-      return back(`added=1&guildId=${guildId}&channelId=${channel.channelId}`);
-    } catch (error) {
-      // In the server, but not in that channel: its page opens the picker there, saying why.
-      const message = error instanceof ApiError ? error.message : "Something went wrong adding it to that channel";
-      if (!(error instanceof ApiError)) console.error(JSON.stringify({ type: "install_bind_failed", bot: claim.b, guild: guildId, error: (error as Error).message }));
-      return back(`installed=1&guildId=${guildId}&installError=${encodeURIComponent(message)}`);
+    if (!app) {
+      await directory.guildInstalled(guildId, installed.guildName ?? "").catch(error => failed("guild_installed", { guild: guildId, error: (error as Error).message }));
     }
+    // No channel picked (a link without webhook.incoming): the bot's page opens its channel picker on that server.
+    if (!channel) {
+      failed("no_channel", { guild: guildId });
+      return owner ? new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(bot)}?installed=1&guildId=${guildId}` } })
+        : installPage({ ok: false, title: "No channel picked", detail: "It's in the server: pick its channel in camel bots.", links: retry.slice(1) }, 400);
+    }
+    void deleteInstallWebhook(channel.webhook, discord).catch(error => failed("webhook_delete", { guild: guildId, channel: channel.channelId, error: (error as Error).message }));
+    let added: Awaited<ReturnType<typeof bots.add>>;
+    try {
+      added = await bots.add(claim.u, bot, guildId, channel.channelId);
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : null;
+      failed(code === "draft_invalid" ? "release" : "bind", { guild: guildId, channel: channel.channelId, code, status: error instanceof ApiError ? error.status : null, ...(error instanceof ApiError ? {} : { error: (error as Error).message }) });
+      // In the server, but not in that channel: its page opens the picker there, saying why.
+      return fail(error instanceof ApiError ? error.message : "Something went wrong adding it to that channel. Try again, or pick the channel in camel bots.", guildId);
+    }
+    console.log(JSON.stringify({ type: "install_completed", bot, app: app ?? null, guild: guildId, channel: channel.channelId, session: owner ? "owner" : signedInAs ? "other" : "none" }));
+    // camel-builder's call that asked for it goes on, told where.
+    if (claim.r && config.builder) {
+      await config.builder.installed(claim.u, claim.r, guildId, channel.channelId).catch(error => failed("request_answer", { request: claim!.r, error: (error as Error).message }));
+    }
+    if (owner) return new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(bot)}?added=1&guildId=${guildId}&channelId=${channel.channelId}` } });
+    const binding = added.bindings.find(entry => entry.channelId === channel.channelId);
+    return installPage({
+      ok: true, title: `@${added.name} is in #${binding?.channelName ?? "your channel"}`,
+      detail: `On ${binding?.guildName ?? "your server"}. Type / there to use its commands.`,
+      links: [{ label: "Open in Discord", href: `https://discord.com/channels/${guildId}/${channel.channelId}` }, { label: "Open camel bots", href: `/bots/${encodeURIComponent(bot)}` }],
+    });
   });
 
   // One click to Discord's one screen for a bot (from a DM, or a card in the chat): signed out, sign in and come back;
@@ -163,21 +205,40 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/bots/:id/add", async (request, params, context) => {
     const url = new URL(request.url);
     const go = (location: string) => new Response(null, { status: 302, headers: { location } });
-    if (!context.session) return go(`/auth/discord?next=${encodeURIComponent(url.pathname + url.search)}`);
+    const step = (stage: string, fields: Record<string, unknown> = {}) => console.log(JSON.stringify({ type: "install_link", stage, bot: params.id, ...fields }));
+    if (!context.session) {
+      step("signin");
+      return go(`/auth/discord?next=${encodeURIComponent(url.pathname + url.search)}`);
+    }
     const user = context.session.user.id;
     try { await bots.owned(user, params.id); }
-    catch { return go(`/?installError=${encodeURIComponent("That bot isn't one of yours (signed in as someone else?)")}`); }
+    catch {
+      console.error(JSON.stringify({ type: "install_failed", stage: "link_not_owner", bot: params.id, session: "other" }));
+      return installPage({
+        ok: false, title: "That bot isn't yours here", detail: `You're signed in to camel bots as ${context.session.user.name}, who doesn't own this bot. Sign in as its owner and try again.`,
+        links: [{ label: "Sign in as someone else", href: `/auth/discord?next=${encodeURIComponent(url.pathname + url.search)}` }, { label: "Open camel bots", href: "/" }],
+      }, 403);
+    }
     const requestId = url.searchParams.get("request") ?? undefined;
-    const pick = () => go(`/bots/${encodeURIComponent(params.id)}?pick=1`);
     let guild: string | undefined;
     if (requestId) {
       const asked = config.builder && await config.builder.installRequest(user, requestId).catch(() => null);
-      if (!asked || asked.bot !== params.id) return go(`/bots/${encodeURIComponent(params.id)}?installError=${encodeURIComponent("This link expired. Ask camel-builder again, or add it here.")}`);
+      if (!asked || asked.bot !== params.id) {
+        console.error(JSON.stringify({ type: "install_failed", stage: "link_request_expired", bot: params.id }));
+        return go(`/bots/${encodeURIComponent(params.id)}?installError=${encodeURIComponent("This link expired. Ask camel-builder again, or add it here.")}`);
+      }
       guild = asked.guild ?? undefined;
     }
-    try { return go(await installLink(user, params.id, guild, requestId)); }
-    catch (error) {
-      if (error instanceof ApiError && error.code === "needs_client_secret") return pick();
+    try {
+      const link = await installLink(user, params.id, guild, requestId);
+      step("discord");
+      return go(link);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "needs_client_secret") {
+        step("pick");
+        return go(`/bots/${encodeURIComponent(params.id)}?pick=1`);
+      }
+      console.error(JSON.stringify({ type: "install_failed", stage: "link", bot: params.id, error: (error as Error).message }));
       throw error;
     }
   });

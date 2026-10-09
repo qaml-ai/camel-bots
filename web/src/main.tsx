@@ -6,7 +6,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { toast } from "sonner";
 import { ApiError } from "@/api";
+import { reloadOnStaleBuild } from "@/lib/stale-build";
 import { router } from "./router";
+
+reloadOnStaleBuild();
 
 // A session that ended (401 anywhere): back to the sign-in page, with a word about why.
 const signedOut = (error: unknown) => {

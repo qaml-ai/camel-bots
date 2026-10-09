@@ -1,0 +1,31 @@
+import type { ErrorComponentProps } from "@tanstack/react-router";
+import { Button } from "@/components/ui/button";
+import { isStaleBuild } from "@/lib/stale-build";
+
+/**
+ * What a page that couldn't show says, in place of the router's bare "Something went wrong!": what happened, and a
+ * way on. A page whose code is of another build (camel bots was just updated) only needs loading again.
+ */
+export function PageError({ error, reset }: ErrorComponentProps) {
+  const stale = isStaleBuild(error);
+  return (
+    <div role="alert" className="grid min-h-dvh place-items-center bg-background p-6 text-center">
+      <div className="max-w-sm">
+        <h1 className="text-lg font-semibold text-dc-strong">{stale ? "camel bots was just updated" : "This page didn't load"}</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          {stale
+            ? "Load the page again to get the new version. Anything you just did in Discord went through."
+            : "Something on this page went wrong. Try again, or go back to camel-builder."}
+        </p>
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          <Button variant="blurple" size="sm" className="px-3.5" onClick={() => (stale ? window.location.reload() : reset())}>
+            {stale ? "Load it again" : "Try again"}
+          </Button>
+          <Button asChild variant="grey" size="sm" className="px-3.5">
+            <a href="/">Back to camel-builder</a>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

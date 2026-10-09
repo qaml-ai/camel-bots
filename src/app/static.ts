@@ -37,8 +37,9 @@ export function serveWeb(dir: string): (request: Request) => Promise<Response | 
     const file = normalize(join(root, path));
     if (!file.startsWith(root + sep) && file !== root) return null;
     if (await isFile(file)) return send(file, request.method);
-    // A missing asset is a 404, not the app.
-    if (extname(path)) return null;
+    // A missing asset is a 404, not the app. Never cached (Cloudflare keeps 404s of files for minutes by default):
+    // during a rolling deploy a node of the other build may answer for a moment, and the next ask should find it.
+    if (extname(path)) return new Response("not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
     const index = join(root, "index.html");
     return (await isFile(index)) ? send(index, request.method) : null;
   };

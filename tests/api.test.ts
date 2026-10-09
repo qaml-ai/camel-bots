@@ -497,7 +497,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const back = await fetch(`${base}/auth/install/callback?code=install-1&state=${encodeURIComponent(state)}&guild_id=${GUILD}`, { headers: { cookie: ana }, redirect: "manual" });
   assert.equal(back.headers.get("location"), `/bots/${bot.id}?installed=1&guildId=${GUILD}`);
   const stolen = await fetch(`${base}/auth/install/callback?code=install-1&state=${encodeURIComponent(state)}&guild_id=${GUILD}`, { headers: { cookie: bo }, redirect: "manual" });
-  assert.match(stolen.headers.get("location")!, /installError/);
+  // Someone else's browser, and Discord says another account authorized: a page saying so, nothing added.
+  assert.equal(stolen.status, 400);
+  assert.match(await stolen.text(), /someone else&#39;s bot/);
 
   // The builder: a browser token for the owner's own agent, and the tools, answered only for the owner's own agent,
   // about their own bots.

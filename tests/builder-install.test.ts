@@ -93,8 +93,10 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   assert.equal(screen.searchParams.get("scope"), "bot applications.commands identify webhook.incoming");
   // Only a path of this app comes back after a sign-in.
   assert.equal((await signIn("ana", `/auth/discord?next=${encodeURIComponent("//evil.example/x")}`)).next, "/");
-  // Someone else's bot: not theirs to add.
-  assert.match(await go(`/bots/${bot}/add`, bo), /^\/\?installError=/);
+  // Someone else's bot: not theirs to add; a page says so, with a way to sign in as someone else.
+  const notYours = await fetch(`${base}/bots/${bot}/add`, { redirect: "manual", headers: { cookie: bo } });
+  assert.equal(notYours.status, 403);
+  assert.match(await notYours.text(), /doesn&#39;t own this bot/);
 
   // The tools, as camelRun calls them.
   const tools = `${publicUrl}/builder/mcp`;
@@ -120,8 +122,8 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   const [, request] = new RegExp(`^${publicUrl}/bots/${bot}/add\\?request=([A-Za-z0-9_-]{32})$`).exec(asked.url) ?? [];
   assert.ok(request, asked.url);
   const input = camelRun.ask(identity.agent, { kind: "url", message: asked.message, detail: { url: asked.url, origin: publicUrl }, audience: [USERS.ana.id] });
-  // Not someone else's to use, nor another bot's.
-  assert.match(await go(`/bots/${bot}/add?request=${request}`, bo), /installError/);
+  // Not someone else's to use.
+  assert.equal((await fetch(`${base}/bots/${bot}/add?request=${request}`, { redirect: "manual", headers: { cookie: bo } })).status, 403);
 
   // The card's page: Discord's one screen; back from it, the bot is in the channel and camel-builder's input answered.
   const link = new URL(await go(`/bots/${bot}/add?request=${request}`, ana));

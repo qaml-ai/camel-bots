@@ -1,6 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { BOT_PERMISSIONS, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect } from "../src/discord/install.ts";
+import { BOT_PERMISSIONS, InstallExchangeError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect } from "../src/discord/install.ts";
 import { FakeRest } from "./discord/fakes.ts";
 
 const CLIENT = "500000000000000001";
@@ -68,7 +68,10 @@ test("completing the install trusts the token response's guild, not the URL's", 
   await assert.rejects(completeInstall({ ...base, guildId: GUILD }), /without a channel/);
 
   fake.handler = () => ({ status: 400, body: { error: "invalid_grant" } });
-  await assert.rejects(completeInstall({ ...base, guildId: GUILD }), /refused the install code \(400\)/);
+  // Discord's error code comes along (never a secret); a used or expired code says to start again.
+  await assert.rejects(completeInstall({ ...base, guildId: GUILD }), (error: InstallExchangeError) => error instanceof InstallExchangeError && error.status === 400 && error.code === "invalid_grant" && /Start again/.test(error.message));
+  fake.handler = () => ({ status: 401, body: { error: "invalid_client" } });
+  await assert.rejects(completeInstall({ ...base, guildId: GUILD }), /refused the install code \(401: invalid_client\)/);
 });
 
 test("the install webhook is deleted with its own token (no bot token); one already gone is fine", async () => {

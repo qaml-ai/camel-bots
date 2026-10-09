@@ -40,6 +40,8 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
 
   // What the next install code's token response says: the guild the bot joined, and the webhook made in the channel picked.
   let install: { guild: string; webhook?: Record<string, string> } = { guild: GUILD };
+  /** Who authorized on Discord's screen (identify). */
+  let installer: (typeof USERS)[keyof typeof USERS] = USERS.ana;
   let globalCommands: any[] = [];
   const apps = new FakeApps();
   // An own app's client secret, as Discord knows it (null: reset since).
@@ -66,7 +68,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     }
     const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
-    if (req.path === "/users/@me" && req.headers.authorization === "Bearer installer") return { body: USERS.ana };
+    if (req.path === "/users/@me" && req.headers.authorization === "Bearer installer") return { body: installer };
     if (req.path === `/guilds/${GUILD}/channels`) {
       return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }, { id: VOICE, name: "Voice", type: 2 }] };
     }
@@ -151,8 +153,29 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   // No channel asked for (a link from before): the page's own picker opens on that server.
   install = { guild: GUILD };
   assert.equal(await back(ana, again.searchParams.get("state")!), `/bots/${bot.id}?installed=1&guildId=${GUILD}`);
-  // Someone else's session can't use the link.
-  assert.match(await back(bo, again.searchParams.get("state")!), /^\/\?installError=/);
+  // Back in another browser (Discord's own, say), signed in as nobody or as someone else: the Discord account that
+  // authorized must be the owner's. Then a page of its own says how it went, needing no session.
+  const page = async (cookie: string | null, state: string) => {
+    const response = await fetch(`${base}/auth/install/callback?code=install-2&state=${encodeURIComponent(state)}&guild_id=${GUILD}`, { headers: cookie ? { cookie } : {}, redirect: "manual" });
+    return { status: response.status, location: response.headers.get("location"), text: await response.text(), cache: response.headers.get("cache-control") };
+  };
+  install = { guild: GUILD, webhook: { id: "700000000000000009", token: "t9", channel_id: PLAYGROUND, guild_id: GUILD } };
+  const elsewhere = await page(null, again.searchParams.get("state")!);
+  assert.deepEqual([elsewhere.status, elsewhere.location, elsewhere.cache], [200, null, "no-store"]);
+  assert.match(elsewhere.text, /@counter-bot is in #playground/);
+  assert.match(elsewhere.text, new RegExp(`https://discord.com/channels/${GUILD}/${PLAYGROUND}`));
+  installer = USERS.bo;
+  const stranger = await page(bo, again.searchParams.get("state")!);
+  assert.equal(stranger.status, 400);
+  assert.match(stranger.text, /someone else&#39;s bot/);
+  // Its ways on: try again, or pick the channel in the app.
+  assert.match(stranger.text, new RegExp(`href="/bots/${bot.id}/add"`));
+  assert.match(stranger.text, new RegExp(`href="/bots/${bot.id}\\?pick=1"`));
+  installer = USERS.ana;
+  // A state that isn't ours: a page saying the link expired.
+  const forged = await page(null, "nope");
+  assert.equal(forged.status, 400);
+  assert.match(forged.text, /This link expired/);
 
   // /camel, signed as Discord would.
   const camel = async (sub: string, value: string, user: (typeof USERS)[keyof typeof USERS], options: { type?: number; channel?: string; permissions?: string } = {}) => {

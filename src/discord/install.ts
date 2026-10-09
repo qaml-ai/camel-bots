@@ -81,6 +81,18 @@ export function readInstallRedirect(url: URL | string, expectedState: string): I
   return { ok: true, code, guildId, permissions: permissions && /^\d+$/.test(permissions) ? BigInt(permissions) : null };
 }
 
+/** Discord refused to exchange the install code: its HTTP status and its error code (`invalid_grant`: used or expired). */
+export class InstallExchangeError extends Error {
+  readonly status: number;
+  readonly code: string | null;
+  constructor(status: number, code: string | null) {
+    super(code === "invalid_grant" ? "Discord says this install already finished or took too long. Start again." : `Discord refused the install code (${status}${code ? `: ${code}` : ""})`);
+    this.name = "InstallExchangeError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 /** The channel the user picked on Discord's screen (`webhook.incoming`); the webhook Discord made there to say so. */
 export interface InstallChannel {
   channelId: Snowflake;
@@ -110,7 +122,11 @@ export async function completeInstall(options: {
     body: new URLSearchParams({ grant_type: "authorization_code", code: options.code, redirect_uri: options.redirectUri }),
     signal,
   });
-  if (!response.ok) throw new Error(`Discord refused the install code (${response.status})`);
+  if (!response.ok) {
+    // Discord's error code (invalid_grant, invalid_client, …) says why; its body never carries a secret.
+    const said = await response.json().catch(() => null) as { error?: unknown } | null;
+    throw new InstallExchangeError(response.status, typeof said?.error === "string" ? said.error.slice(0, 60) : null);
+  }
   const token = (await response.json()) as { access_token?: string; guild?: { id?: string; name?: string }; webhook?: { id?: string; token?: string; channel_id?: string; guild_id?: string } };
   const guildId = token.guild?.id;
   if (!isSnowflake(guildId)) throw new Error("Discord's token response has no guild (was the bot scope requested?)");

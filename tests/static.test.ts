@@ -25,7 +25,9 @@ test("the web app: files, the SPA fallback, and never the server's own paths", a
     assert.equal(page?.headers.get("cache-control"), "no-cache");
     assert.match(await page!.text(), /<title>app/);
   }
-  assert.equal(await get("/assets/missing.js"), null);
+  // A file that isn't there (another build's, during a rolling deploy): a 404 nobody keeps.
+  const missing = await get("/assets/missing.js");
+  assert.deepEqual([missing?.status, missing?.headers.get("cache-control")], [404, "no-store"]);
   for (const path of ["/api/me", "/auth/discord", "/builder/mcp", "/interactions", "/healthz", "/internal/x"]) assert.equal(await get(path), null);
   assert.equal(await get("/", "POST"), null);
   assert.equal(await get("/..%2fsecret.txt"), null);

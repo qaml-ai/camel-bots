@@ -9,6 +9,7 @@ import { RequireMe } from "@/pages/require-me";
 import { CreateFlow } from "@/pages/discord/create/create-flow";
 import { chatUi } from "@/pages/discord/chat/chat-store";
 import { BotsFailed } from "@/pages/discord/bots-failed";
+import { PageError } from "@/pages/page-error";
 import { api, type Me } from "@/api";
 import { keys, useBots } from "@/api/queries";
 
@@ -162,6 +163,7 @@ export const router = createRouter({
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },
   scrollRestoration: true,
+  defaultErrorComponent: PageError,
   // Plain query strings: Discord ids are too big for JSON numbers, so every value stays a string.
   parseSearch: (search) => Object.fromEntries(new URLSearchParams(search)),
   stringifySearch: (search) => {
