@@ -8,6 +8,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { userAgentKey } from "../src/api/builder.ts";
+import { OPENAI_APPS_CHALLENGE } from "../src/api/apps-challenge.ts";
 import { hashPassword } from "../src/api/passwords.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -63,8 +64,9 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.equal(server.issuer, publicUrl);
   assert.deepEqual(server.code_challenge_methods_supported, ["S256"]);
   assert.equal(server.authorization_response_iss_parameter_supported, true);
-  // Nothing at the directory's challenge until its token is set.
-  assert.equal((await fetch(`${base}/.well-known/openai-apps-challenge`)).status, 404);
+  // The directory's domain challenge: its public token, as plain text.
+  const appsChallenge = await fetch(`${base}/.well-known/openai-apps-challenge`);
+  assert.deepEqual([appsChallenge.status, await appsChallenge.text()], [200, OPENAI_APPS_CHALLENGE]);
 
   // Registration, as ChatGPT registers: a confidential client posting its secret.
   const registered = await fetch(`${base}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
