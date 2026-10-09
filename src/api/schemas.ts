@@ -55,6 +55,19 @@ export const CreateBot = z.object({
   appId: snowflake.optional().describe("Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app"),
 }).refine(input => (input.name === undefined) !== (input.appId === undefined), "Give either name (a bot on the camel app) or appId (a bot under your own Discord app)")
   .meta({ id: "CreateBot", description: "Exactly one of name and appId" });
+export const Idea = z.object({
+  prompt: z.string().describe("The idea, as plain text (2,000 characters at most)"),
+  botId: z.string().nullable().describe("The bot made from it already, if one was (and still is)"),
+}).meta({ id: "Idea", description: "A new bot's idea, from a link (/new?prompt=…)" });
+export const StartIdea = z.object({
+  name: botName.describe("Its name: numbered (name-2, …) when the user has a bot by that name"),
+  description: z.string().trim().min(1).max(100),
+  avatarEmoji: z.string().min(1).max(16).optional(),
+}).meta({ id: "StartIdea" });
+export const IdeaStarted = z.object({
+  bot: Bot,
+  created: z.boolean().describe("This call made the bot (false: an earlier call did, and this is that bot)"),
+}).meta({ id: "IdeaStarted" });
 export const UpdateBot = z.object({
   name: botName.optional().describe("Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app)"), description: z.string().trim().min(1).max(100).optional(),
   avatarEmoji: z.string().min(1).max(16).optional(), paused: z.boolean().optional(),

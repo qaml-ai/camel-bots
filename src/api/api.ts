@@ -4,14 +4,21 @@ import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
 import type { Auth, Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
+import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
+import type { CamelRun } from "../app/camelrun.ts";
+import type { Db } from "../db.ts";
+import { createMcp } from "./mcp.ts";
+import type { OAuth } from "./oauth.ts";
+import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import * as S from "./schemas.ts";
 
 export interface ApiConfig {
   auth: Auth;
   bots: Bots;
+  ideas: Ideas;
   /** Absent when camelRun is not configured: the builder's routes answer 503. */
   builder?: Builder;
   directory: PgBotDirectory;
@@ -19,6 +26,11 @@ export interface ApiConfig {
   apps?: DiscordApps;
   publicUrl: string;
   discord: { clientId: string; clientSecret: string; apiBase?: string };
+  /**
+   * The MCP endpoint (/mcp, src/api/mcp.ts) and its OAuth server (src/api/oauth.ts), with camelRun's REST calls for
+   * camel-builder's turns. Absent: neither is served.
+   */
+  mcp?: { db: Db; oauth: OAuth; camelRun: CamelRun; turnWaitMs?: number };
 }
 
 const MANAGE_GUILD = 1n << 5n;
@@ -41,7 +53,7 @@ type Handler = (request: Request, params: Params, context: Context) => Promise<R
  * `X-Requested-With` header, and an `Origin`, when sent, of the app's own (CSRF).
  */
 export function createApi(config: ApiConfig): (request: Request) => Promise<Response | null> {
-  const { auth, bots, directory } = config;
+  const { auth, bots, ideas, directory } = config;
   const origin = new URL(config.publicUrl).origin;
   const installRedirect = new URL("/auth/install/callback", config.publicUrl).toString();
 
@@ -87,6 +99,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, ...(start ? { guildId: start, lockGuild: !!guild } : {}) });
   };
 
+  const mcp = config.mcp && config.builder
+    ? createMcp({ db: config.mcp.db, oauth: config.mcp.oauth, bots, builder: config.builder, camelRun: config.mcp.camelRun, publicUrl: config.publicUrl, installLink, ...(config.mcp.turnWaitMs ? { turnWaitMs: config.mcp.turnWaitMs } : {}) })
+    : undefined;
+
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
 
@@ -94,8 +110,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/auth/discord", async request => new Response(null, { status: 302, headers: { location: await auth.start(new URL(request.url).searchParams.get("next") ?? undefined) } }));
   route("GET", "/auth/discord/callback", async request => {
     try {
-      const { cookie, next } = await auth.finish(new URL(request.url));
-      return new Response(null, { status: 302, headers: { location: next ?? "/", "set-cookie": cookie } });
+      const { cookie, user, next, idea } = await auth.finish(new URL(request.url));
+      // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
+      const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : next ?? "/";
+      return new Response(null, { status: 302, headers: { location, "set-cookie": cookie } });
     } catch (error) {
       const code = error instanceof ApiError ? error.code : "signin_failed";
       if (!(error instanceof ApiError)) console.error(JSON.stringify({ type: "signin_failed", error: (error as Error).message }));
@@ -241,6 +259,47 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       console.error(JSON.stringify({ type: "install_failed", stage: "link", bot: params.id, error: (error as Error).message }));
       throw error;
     }
+  });
+
+  // Links to share (the sales site's, say), answered with a redirect. Never cached: they depend on who is signed in.
+  const redirect = (location: string) => new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } });
+  /**
+   * A new bot from an idea: `/new?prompt=<idea>&ref=<source>` (ideas.ts). Opening it makes nothing. Signed out, it
+   * signs in with Discord, the idea and source kept with the sign-in (an account it makes gets `signup_ref`); signed
+   * in, the idea is kept, and the web app's `/new?idea=<id>` makes the bot and sends the idea to camel-builder. Without
+   * a prompt, the create flow.
+   */
+  route("GET", "/new", async (request, _params, context) => {
+    const url = new URL(request.url);
+    const prompt = cleanIdea(url.searchParams.get("prompt")), ref = cleanRef(url.searchParams.get("ref"));
+    console.log(JSON.stringify({ type: "idea_link", ref, prompt: prompt !== null, session: context.session ? "user" : "none" }));
+    if (!context.session) return redirect(await auth.start("/new", prompt || ref ? { prompt, ref } : undefined));
+    return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : "/new");
+  });
+  /**
+   * Add camel to Discord: `/add?ref=<source>`, Discord's screen for the shared app as a user install (to "my apps"),
+   * which needs no server and no Manage Server: `/camel create` then works in any server, DM or group DM, and camel can
+   * DM the person (camel-builder in DMs). A bot goes into a server later, with its own one-screen install.
+   */
+  route("GET", "/add", async request => {
+    const ref = cleanRef(new URL(request.url).searchParams.get("ref"));
+    console.log(JSON.stringify({ type: "add_link", ref }));
+    const url = new URL("https://discord.com/oauth2/authorize");
+    url.search = new URLSearchParams({ client_id: config.discord.clientId, integration_type: "1", scope: "applications.commands" }).toString();
+    return redirect(url.toString());
+  });
+
+  // Ideas (GET /new?prompt=): the web app's /new?idea=<id> reads one and makes its bot, once.
+  route("GET", "/api/ideas/:id", async (_request, params, context) => {
+    const idea = await ideas.get(signedIn(context).user.id, params.id);
+    return ok(S.Idea, { prompt: idea.prompt, botId: idea.botId });
+  });
+  route("POST", "/api/ideas/:id/start", async (request, params, context) => {
+    const user = signedIn(context).user.id;
+    const input = await body(request, S.StartIdea);
+    const started = await ideas.start(user, params.id, async () =>
+      (await bots.create(user, { name: await bots.freeName(user, input.name), description: input.description, ...(input.avatarEmoji ? { avatarEmoji: input.avatarEmoji } : {}) })).id);
+    return ok(S.IdeaStarted, { bot: await bots.get(user, started.botId), created: started.created }, started.created ? 201 : 200);
   });
 
   // The user.
@@ -446,8 +505,18 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     try {
       // The builder's tools: camelRun calls them with its identity tokens, which serveTools checks.
       if (path === "/builder/mcp") return await (await builder().toolServer())(request);
+      // The MCP endpoint and its OAuth server, with their own checks (bearer tokens; the pages' same-origin forms).
+      if (mcp && path === "/mcp") return await mcp(request);
+      const oauthAnswer = config.mcp && await config.mcp.oauth.handle(request);
+      if (oauthAnswer) return oauthAnswer;
+      // The app directory's domain check: a public token, answered as plain text.
+      if (path === "/.well-known/openai-apps-challenge" && request.method === "GET") {
+        return OPENAI_APPS_CHALLENGE ? new Response(OPENAI_APPS_CHALLENGE, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }) : new Response("not found", { status: 404 });
+      }
       // /bots/:id/add is a page's address, which this answers with a redirect (the app's other pages are the web's).
-      const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path);
+      // So are /add, and /new with an idea or a source (without, /new is the web's create flow).
+      const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
+        || (path === "/new" && (url.searchParams.has("prompt") || url.searchParams.has("ref")));
       if (!isApi) return null;
       if (mutation(request.method)) {
         const from = request.headers.get("origin");
@@ -522,6 +591,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/logs", summary: "Recent logs, newest first", query: { cursor: "From a page's nextCursor" }, response: S.LogPage },
   { method: "GET", path: "/api/bots/{id}/live", summary: "Server-sent events: `event` (a BotEvent) and `log` (a BotLog) as they are recorded", produces: "text/event-stream" },
   { method: "GET", path: "/api/bots/{id}/export", summary: "The bot's live SQLite database", produces: "application/vnd.sqlite3" },
+  { method: "GET", path: "/api/ideas/{ideaId}", summary: "A new bot's idea the user opened a link with (GET /new?prompt=…&ref=…, which answers /new?idea={ideaId}): its prompt, and the bot made from it if one was. 404 when it is someone else's or a day old", response: S.Idea },
+  { method: "POST", path: "/api/ideas/{ideaId}/start", summary: "Make the idea's bot on the camel app, once (named `name`, numbered when taken): 201 with created true; again, 200 with the bot made the first time; 409 idea_starting while the first call is still making it; 410 idea_used once that bot was deleted", body: S.StartIdea, response: S.IdeaStarted, status: 201 },
   { method: "GET", path: "/api/builder", summary: "The user's camel-builder chat: its route, its agent (null until the chat first opens) and the bot open in it", response: S.BuilderState },
   { method: "GET", path: "/api/builder/budget", summary: "The user's camel-builder budget today (UTC), and what their builder's turns and their bots' previews (their AI) spent of it", response: S.BuilderBudget },
   { method: "POST", path: "/api/builder/session", summary: "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint", response: S.BuilderSession },

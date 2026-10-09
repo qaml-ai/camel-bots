@@ -8,7 +8,7 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2", ".woff": "font/woff", ".txt": "text/plain; charset=utf-8", ".map": "application/json",
 };
 /** Paths the app answers itself: never the web app's index.html. */
-const SERVER_PATHS = /^\/(api|auth|builder|interactions|internal|healthz)(\/|$)/;
+const SERVER_PATHS = /^\/(api|auth|builder|interactions|internal|healthz|mcp|oauth|\.well-known)(\/|$)/;
 
 /** Where every build's /assets files are kept, by name (hashed names: one name, one content). */
 const ASSETS = "web-assets/";

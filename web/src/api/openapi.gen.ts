@@ -609,6 +609,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ideas/{ideaId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A new bot's idea the user opened a link with (GET /new?prompt=…&ref=…, which answers /new?idea={ideaId}): its prompt, and the bot made from it if one was. 404 when it is someone else's or a day old */
+        get: operations["getApiIdeasBy_ideaId"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ideas/{ideaId}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make the idea's bot on the camel app, once (named `name`, numbered when taken): 201 with created true; again, 200 with the bot made the first time; 409 idea_starting while the first call is still making it; 410 idea_used once that bot was deleted */
+        post: operations["postApiIdeasBy_ideaIdStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/builder": {
         parameters: {
             query?: never;
@@ -777,6 +811,24 @@ export interface components {
             avatarEmoji?: string;
             /** @description Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app */
             appId?: string;
+        };
+        /** @description A new bot's idea, from a link (/new?prompt=…) */
+        Idea: {
+            /** @description The idea, as plain text (2,000 characters at most) */
+            prompt: string;
+            /** @description The bot made from it already, if one was (and still is) */
+            botId: string | null;
+        };
+        StartIdea: {
+            /** @description Its name: numbered (name-2, …) when the user has a bot by that name */
+            name: string;
+            description: string;
+            avatarEmoji?: string;
+        };
+        IdeaStarted: {
+            bot: components["schemas"]["Bot"];
+            /** @description This call made the bot (false: an earlier call did, and this is that bot) */
+            created: boolean;
         };
         UpdateBot: {
             /** @description Only a bot on the camel app: under its own app its name comes from the app's (409 name_from_app) */
@@ -2697,6 +2749,72 @@ export interface operations {
                 };
                 content: {
                     "application/vnd.sqlite3": string;
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiIdeasBy_ideaId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ideaId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Idea"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiIdeasBy_ideaIdStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ideaId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartIdea"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdeaStarted"];
                 };
             };
             /** @description An error */

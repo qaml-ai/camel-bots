@@ -10,6 +10,13 @@ import { CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
 const state = load();
+/** Ideas from links (`/new?idea=<id>`): the server's bot_ideas. `mockIdea` adds one. */
+const ideas = new Map<string, { prompt: string; botId: string | null }>();
+export function mockIdea(prompt: string): string {
+  const id = `idea_${ideas.size + 1}`;
+  ideas.set(id, { prompt, botId: null });
+  return id;
+}
 /**
  * `?mockBots=slow|fail` (this page load): your bots' list takes a few seconds, or fails, as a slow or broken server's
  * would. Failing, it works again once sessionStorage has `camel-bots:mock:bots-back` (a test's way of fixing the
@@ -244,6 +251,20 @@ export const mockApi: Api = {
     save(state);
     if (app) await apps.setBotApp(id, app.id);
     return clone(find(id).bot);
+  },
+  async idea(id) {
+    await latency();
+    const idea = ideas.get(id);
+    if (!idea) throw new ApiError(404, "not_found", "This idea expired. Open its link again.");
+    return { prompt: idea.prompt, botId: idea.botId && state.bots.some((entry) => entry.bot.id === idea.botId) ? idea.botId : null };
+  },
+  async startIdea(id, { name, description, avatarEmoji }) {
+    const idea = ideas.get(id);
+    if (!idea) throw new ApiError(404, "not_found", "This idea expired. Open its link again.");
+    if (idea.botId) return { bot: clone(find(idea.botId).bot), created: false };
+    const bot = await mockApi.createBot({ name: uniqueName(name, state.bots.map((entry) => entry.bot.name)), description, avatarEmoji });
+    idea.botId = bot.id;
+    return { bot, created: true };
   },
   async updateBot(id, patch) {
     await latency();

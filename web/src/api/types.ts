@@ -411,6 +411,14 @@ export const secretRequestSchema = z.object({
 });
 export type SecretRequest = z.output<typeof secretRequestSchema>;
 
+/** A new bot's idea, from a link (`/new?prompt=`, which the server answers with `/new?idea=<id>`). */
+export const ideaSchema = z.object({ prompt: z.string(), botId: z.string().nullable() });
+export type Idea = z.output<typeof ideaSchema>;
+/** Its bot: made by this call (`created`), or by an earlier one. */
+export const ideaStartedSchema = z.object({ bot: botSchema, created: z.boolean() });
+export type IdeaStarted = z.output<typeof ideaStartedSchema>;
+export type StartIdea = { name: string; description: string; avatarEmoji?: string };
+
 export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji">> & { paused?: boolean };
 /** A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). */
 export type NewBot = { description: string; avatarEmoji?: string } & ({ name: string; appId?: never } | { appId: string; name?: never });

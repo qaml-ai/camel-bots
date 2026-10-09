@@ -1,0 +1,174 @@
+// Links to share, on a real node (Postgres, v8-exec) with Discord faked at its HTTP boundary: a new bot from an idea
+// (/new?prompt=…&ref=…, through sign-in when signed out, its bot made once) and Add to Discord (/add).
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import { cleanIdea, cleanRef, MAX_IDEA } from "../src/api/ideas.ts";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { LocalTokenVault } from "../src/discord/index.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+
+const APP = "500000000000000001";
+const USERS = {
+  ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null },
+  bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
+  cy: { id: "300000000000000003", username: "cy", global_name: null, avatar: null },
+};
+
+test("an idea from a link is plain text, cut to 2,000 characters; a ref is a short name", () => {
+  assert.equal(cleanIdea("  A dice bot\r\nthat rolls\u0000 d20s   "), "A dice bot\nthat rolls d20s");
+  assert.equal(cleanIdea("<script>alert(1)</script>"), "<script>alert(1)</script>", "kept as typed: it is text, never HTML");
+  assert.equal(cleanIdea("   "), null);
+  assert.equal(cleanIdea(null), null);
+  const long = cleanIdea("🎲".repeat(MAX_IDEA + 50))!;
+  assert.equal([...long].length, MAX_IDEA);
+  assert.ok(long.endsWith("🎲"), "never half an emoji");
+  assert.equal(cleanRef("Discord-Landing_2.0"), "discord-landing_2.0");
+  for (const bad of ["", "a b", "x".repeat(65), "<b>", "a/b", null]) assert.equal(cleanRef(bad), null);
+});
+
+test("/new?prompt= through sign-in to one new bot, and /add", { skip, timeout: 120_000 }, async () => {
+  const discord = await new FakeRest().start();
+  const camelRun = await fakeCamelRun();
+  const v8 = new V8Exec({ prespawn: 1 });
+  let node: BotsNode | undefined;
+  after(async () => {
+    await node?.crash().catch(() => {});
+    v8.close();
+    await Promise.all([discord.stop(), camelRun.close()]);
+  });
+  const apps = new FakeApps();
+  discord.handler = async req => {
+    const app = await apps.handle(req);
+    if (app) return app;
+    if (req.method === "POST" && req.path === "/oauth2/token") {
+      const user = new URLSearchParams(req.body).get("code")!.split(":")[0];
+      return { body: { access_token: `token-${user}`, refresh_token: `refresh-${user}`, expires_in: 3600 } };
+    }
+    const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
+    if (req.path === "/users/@me" && user) return { body: USERS[user] };
+    if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+    return undefined;
+  };
+
+  const { pool } = await testDatabase();
+  const db = pool();
+  const publicUrl = "https://bots.example";
+  node = await createNode({
+    node: "idea-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
+    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+    web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+    apps: { vault: new LocalTokenVault(randomBytes(32)) },
+  });
+  const base = node.url;
+
+  const open = (path: string, cookie?: string) => fetch(`${base}${path}`, { redirect: "manual", ...(cookie ? { headers: { cookie } } : {}) });
+  /** Discord's authorize page sends `user` back to the callback: the session cookie, and where it lands. */
+  const back = async (authorize: string, user: keyof typeof USERS) => {
+    const state = new URL(authorize).searchParams.get("state")!;
+    const callback = await open(`/auth/discord/callback?code=${user}:${state}&state=${state}`);
+    assert.equal(callback.status, 302);
+    return { cookie: callback.headers.get("set-cookie")!.split(";")[0]!, location: callback.headers.get("location")! };
+  };
+  const call = async (cookie: string, method: string, path: string, json?: unknown) => {
+    const response = await fetch(`${base}${path}`, {
+      method, redirect: "manual",
+      headers: { cookie, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },
+      ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
+    });
+    return { status: response.status, body: await response.json().catch(() => null) };
+  };
+  const count = async (table: string) => Number((await db.query(`select count(*) as n from ${table}`)).rows[0].n);
+
+  // Add to Discord: the shared app, installed to the person's apps (no server needed). Never cached.
+  const add = await open("/add?ref=discord-landing");
+  assert.equal(add.status, 302);
+  assert.equal(add.headers.get("cache-control"), "no-store");
+  const install = new URL(add.headers.get("location")!);
+  assert.equal(install.origin + install.pathname, "https://discord.com/oauth2/authorize");
+  assert.deepEqual(Object.fromEntries(install.searchParams), { client_id: APP, integration_type: "1", scope: "applications.commands" });
+
+  // Signed out: straight to Discord's sign-in, the idea kept with it, cleaned and cut. Nothing else is made.
+  const idea = `Build a <b>trivia</b> bot\u0000 that asks a question every morning. ${"More detail. ".repeat(300)}`;
+  const link = await open(`/new?prompt=${encodeURIComponent(idea)}&ref=Discord-Landing`);
+  assert.equal(link.status, 302);
+  assert.equal(link.headers.get("cache-control"), "no-store");
+  const authorize = link.headers.get("location")!;
+  assert.ok(authorize.startsWith("https://discord.test/oauth2/authorize?"), authorize);
+  assert.equal(await count("bot_ideas"), 0);
+  assert.equal(await count("app_bots"), 0);
+  const waiting = (await db.query("select idea_prompt, idea_ref from oauth_states")).rows[0];
+  assert.equal(waiting.idea_prompt, cleanIdea(idea));
+  assert.equal([...waiting.idea_prompt].length, MAX_IDEA);
+  assert.equal(waiting.idea_ref, "discord-landing");
+
+  // Back from Discord: signed in, on /new?idea=<id>. Still no bot.
+  const { cookie: ana, location } = await back(authorize, "ana");
+  const id = /^\/new\?idea=([A-Za-z0-9_-]{32})$/.exec(location)?.[1];
+  assert.ok(id, location);
+  assert.equal(await count("app_bots"), 0);
+  assert.deepEqual((await db.query("select owner, ref from bot_ideas")).rows, [{ owner: USERS.ana.id, ref: "discord-landing" }]);
+
+  // The web app reads it: the idea as plain text. Only its person can.
+  assert.deepEqual((await call(ana, "GET", `/api/ideas/${id}`)).body, { prompt: cleanIdea(idea), botId: null });
+  const { cookie: bo } = await back((await open("/auth/discord")).headers.get("location")!, "bo");
+  assert.equal((await call(bo, "GET", `/api/ideas/${id}`)).status, 404);
+  assert.equal((await call(bo, "POST", `/api/ideas/${id}/start`, { name: "quizzy", description: "Trivia" })).status, 404);
+  assert.equal((await call("", "GET", `/api/ideas/${id}`)).status, 401);
+  // A mutation from elsewhere (no X-Requested-With) is refused.
+  assert.equal((await fetch(`${base}/api/ideas/${id}/start`, { method: "POST", headers: { cookie: ana, "content-type": "application/json" }, body: JSON.stringify({ name: "quizzy", description: "Trivia" }) })).status, 403);
+
+  // Started twice at once (a reload, a second tab): one bot. Then again: that bot, not another.
+  const input = { name: "quizzy", description: "Trivia every morning", avatarEmoji: "🧠" };
+  const both = await Promise.all([call(ana, "POST", `/api/ideas/${id}/start`, input), call(ana, "POST", `/api/ideas/${id}/start`, input)]);
+  const made = both.find(result => result.status === 201)!;
+  assert.ok(made, JSON.stringify(both.map(result => result.status)));
+  assert.equal(made.body.created, true);
+  assert.equal(made.body.bot.name, "quizzy");
+  assert.equal(made.body.bot.avatarEmoji, "🧠");
+  const other = both.find(result => result !== made)!;
+  assert.ok(other.status === 409 && other.body.error.code === "idea_starting" || other.status === 200 && other.body.bot.id === made.body.bot.id, JSON.stringify(other));
+  const again = await call(ana, "POST", `/api/ideas/${id}/start`, input);
+  assert.equal(again.status, 200);
+  assert.deepEqual([again.body.bot.id, again.body.created], [made.body.bot.id, false]);
+  assert.equal((await call(ana, "GET", "/api/bots")).body.length, 1);
+  assert.equal((await call(ana, "GET", `/api/ideas/${id}`)).body.botId, made.body.bot.id);
+
+  // Signed in: the link keeps the idea and goes straight to /new?idea=; its name, taken, is numbered.
+  const second = await open(`/new?prompt=${encodeURIComponent("Another trivia bot")}`, ana);
+  const secondId = /^\/new\?idea=([A-Za-z0-9_-]{32})$/.exec(second.headers.get("location")!)?.[1];
+  assert.ok(secondId);
+  assert.equal((await call(ana, "GET", "/api/bots")).body.length, 1, "opening the link makes no bot");
+  const numbered = await call(ana, "POST", `/api/ideas/${secondId}/start`, { name: "quizzy", description: "Another trivia bot" });
+  assert.equal(numbered.status, 201);
+  assert.equal(numbered.body.bot.name, "quizzy-2");
+
+  // Its bot deleted, the idea doesn't make another.
+  assert.equal((await call(ana, "DELETE", `/api/bots/${numbered.body.bot.id}`)).status, 204);
+  assert.equal((await call(ana, "GET", `/api/ideas/${secondId}`)).body.botId, null);
+  const used = await call(ana, "POST", `/api/ideas/${secondId}/start`, { name: "quizzy", description: "Another trivia bot" });
+  assert.equal(used.status, 410);
+  assert.equal(used.body.error.code, "idea_used");
+
+  // No prompt: the create flow, after signing in when signed out. A source alone keeps nothing.
+  assert.equal((await open("/new?ref=discord-landing", ana)).headers.get("location"), "/new");
+  assert.equal((await open("/new?prompt=%20%20&ref=x", ana)).headers.get("location"), "/new");
+  const ideas = await count("bot_ideas");
+  const plain = await open("/new?ref=discord-landing");
+  assert.equal((await back(plain.headers.get("location")!, "bo")).location, "/new");
+  assert.equal(await count("bot_ideas"), ideas);
+  // The source is the account's signup_ref only when the link's sign-in made the account: bo had one already.
+  assert.equal((await back((await open("/new?ref=Sales-Hero")).headers.get("location")!, "cy")).location, "/new");
+  const refs = Object.fromEntries((await db.query("select id, signup_ref from users")).rows.map(row => [row.id, row.signup_ref]));
+  assert.deepEqual(refs, { [USERS.ana.id]: "discord-landing", [USERS.bo.id]: null, [USERS.cy.id]: "sales-hero" });
+  // Plain /new is the web app's page, not answered here.
+  assert.notEqual((await open("/new")).status, 302);
+});

@@ -1,0 +1,439 @@
+import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from "node:crypto";
+import type { Db } from "../db.ts";
+import type { Auth } from "./auth.ts";
+import { localPath } from "./auth.ts";
+
+/**
+ * camel bots as an OAuth 2.1 authorization server for its MCP endpoint (/mcp, src/api/mcp.ts), as MCP's authorization
+ * spec asks (ported from camelRun's src/oauth.ts): protected-resource metadata (RFC 9728), authorization server metadata
+ * (RFC 8414), dynamic client registration (RFC 7591), the authorization code flow with PKCE (S256 only), refresh tokens
+ * that rotate (a reused one ends its grant, but within REFRESH_GRACE_MS of its rotation gets the same successor), and
+ * revocation (RFC 7009). People sign in with the web app's session (Discord), or with an email and password where an
+ * operator gave their account one (src/api/passwords.ts), and consent on a page of ours. Access tokens are opaque and
+ * act for that person at /mcp only, until they expire or the grant is revoked.
+ *
+ * Clients have no rows: a client_id is its registration, signed, and a confidential client's secret is an HMAC of its id
+ * (keys derived from SESSION_SECRET). Each registration's id carries a random nonce, so registering the same metadata
+ * again makes another client, never one whose secret is someone else's.
+ */
+export interface OAuthConfig {
+  db: Db;
+  auth: Auth;
+  /** Where browsers reach the app (the issuer), and the other URLs it answers at, where /mcp is too. */
+  publicUrl: string;
+  publicAliases?: string[];
+  /** SESSION_SECRET: client ids are signed, and client secrets derived, with keys made from it. */
+  secret: string;
+}
+
+export const SCOPE = "bots";
+export const ACCESS_TOKEN_MS = 3600_000;
+export const REFRESH_TOKEN_MS = 30 * 86_400_000;
+export const REFRESH_GRACE_MS = 10_000;
+const CODE_MS = 600_000;
+const ACCESS = "cbo_", REFRESH = "cbr_", CODE = "cbc_";
+const AUTH_METHODS = ["none", "client_secret_post", "client_secret_basic"] as const;
+type AuthMethod = typeof AUTH_METHODS[number];
+interface Client { name: string; redirectUris: string[]; method: AuthMethod; nonce: string }
+interface AuthorizationRequest { client: Client; clientId: string; redirectUri: string; state?: string; challenge: string }
+/** Who an access token acts for. */
+export interface McpPrincipal { owner: string; grantId: string }
+
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const b64 = (value: string | Buffer) => Buffer.from(value).toString("base64url");
+const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char]!);
+
+/** A rotated refresh token's successor, sealed with a key only that refresh token derives. */
+const sealKey = (refreshToken: string) => createHash("sha256").update(`mcp-successor:${refreshToken}`).digest();
+function seal(refreshToken: string, value: object) {
+  const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", sealKey(refreshToken), iv);
+  const body = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
+  return [iv, cipher.getAuthTag(), body].map(part => part.toString("base64url")).join(".");
+}
+function unseal(refreshToken: string, sealed: string) {
+  const [iv, tag, body] = sealed.split(".").map(part => Buffer.from(part, "base64url"));
+  const decipher = createDecipheriv("aes-256-gcm", sealKey(refreshToken), iv);
+  decipher.setAuthTag(tag);
+  return JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8"));
+}
+
+/** An OAuth error, answered as RFC 6749 says: JSON at the token endpoint, a redirect from the authorization endpoint. */
+class OAuthError extends Error {
+  readonly code: string; readonly status: 400 | 401;
+  redirect?: { redirectUri: string; state?: string };
+  constructor(code: string, description: string, status: 400 | 401 = 400) { super(description); this.code = code; this.status = status; }
+}
+
+/** Clients in browsers call the metadata, registration, token and revocation endpoints directly: they take no cookies. */
+const OPEN = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "Authorization, Content-Type, MCP-Protocol-Version", "cache-control": "no-store" };
+/**
+ * The sign-in and consent pages: never framed or cached. Referrer-Policy same-origin, never no-referrer: with
+ * no-referrer Chrome posts the page's forms with `Origin: null`, which the same-origin check refuses.
+ */
+const PAGE_HEADERS = {
+  "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "same-origin",
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'",
+};
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...OPEN, ...headers } });
+
+export class OAuth {
+  private readonly config: OAuthConfig;
+  private readonly origins: string[];
+  private swept = 0;
+  readonly issuer: string;
+
+  constructor(config: OAuthConfig) {
+    this.config = config;
+    this.issuer = new URL(config.publicUrl).origin;
+    this.origins = [this.issuer, ...(config.publicAliases ?? []).map(alias => new URL(alias).origin)];
+  }
+
+  /** The origin the request reached (one of the app's), by its Host: behind the load balancer, its URL says http. */
+  reached(request: Request): string {
+    const host = request.headers.get("host");
+    return this.origins.find(origin => new URL(origin).host === host) ?? this.issuer;
+  }
+
+  metadata() {
+    return {
+      issuer: this.issuer,
+      authorization_endpoint: `${this.issuer}/oauth/authorize`, token_endpoint: `${this.issuer}/oauth/token`,
+      registration_endpoint: `${this.issuer}/oauth/register`, revocation_endpoint: `${this.issuer}/oauth/revoke`,
+      scopes_supported: [SCOPE], response_types_supported: ["code"], response_modes_supported: ["query"],
+      grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: [...AUTH_METHODS], revocation_endpoint_auth_methods_supported: [...AUTH_METHODS],
+      authorization_response_iss_parameter_supported: true,
+      service_documentation: `${this.issuer}/`,
+    };
+  }
+
+  protectedResource(origin: string) {
+    return { resource: `${origin}/mcp`, authorization_servers: [this.issuer], scopes_supported: [SCOPE], bearer_methods_supported: ["header"], resource_name: "camelBots" };
+  }
+
+  /** Who an OAuth access token acts for, while it is unexpired and its grant stands. */
+  async authenticate(authorization: string | null): Promise<McpPrincipal | undefined> {
+    if (!authorization?.startsWith(`Bearer ${ACCESS}`)) return undefined;
+    const { rows: [row] } = await this.config.db.query(`
+      select g.id, g.owner from mcp_tokens t join mcp_grants g on g.id = t.grant_id
+      where t.sha256 = $1 and t.kind = 'access' and t.expires_at > now()`, [sha(authorization.slice(7))]);
+    return row ? { owner: row.owner, grantId: row.id } : undefined;
+  }
+
+  // Clients: the registration is the id.
+  private sign(payload: string, purpose: string) { return createHmac("sha256", this.config.secret).update(`mcp-oauth-${purpose}:${payload}`).digest("base64url"); }
+  private clientId(client: Client) {
+    const payload = b64(JSON.stringify({ n: client.name, r: client.redirectUris, m: client.method, i: client.nonce }));
+    return `mcp_${payload}.${this.sign(payload, "client").slice(0, 32)}`;
+  }
+  private clientSecret(clientId: string) { return this.sign(clientId, "client-secret"); }
+  private client(clientId: string | null | undefined): Client | undefined {
+    const [, payload, signature] = /^mcp_([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{32})$/.exec(clientId ?? "") ?? [];
+    if (!payload || !same(signature, this.sign(payload, "client").slice(0, 32))) return undefined;
+    const { n, r, m, i } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return { name: n, redirectUris: r, method: m, nonce: i };
+  }
+
+  /** Register a client (RFC 7591): anyone may, and nothing is stored. */
+  register(body: any) {
+    if (!body || typeof body !== "object") throw new OAuthError("invalid_client_metadata", "Send the client's metadata as JSON");
+    const uris = body.redirect_uris;
+    if (!Array.isArray(uris) || !uris.length || uris.length > 10) throw new OAuthError("invalid_redirect_uri", "redirect_uris is a list of 1 to 10 URIs");
+    for (const uri of uris) if (!validRedirect(uri)) throw new OAuthError("invalid_redirect_uri", `Not a redirect URI this server accepts: ${String(uri).slice(0, 200)} (https, http on a loopback address, or an app's own scheme; no fragment)`);
+    const method: AuthMethod = body.token_endpoint_auth_method ?? "client_secret_basic";
+    if (!AUTH_METHODS.includes(method)) throw new OAuthError("invalid_client_metadata", `token_endpoint_auth_method is one of ${AUTH_METHODS.join(", ")}`);
+    const grantTypes: string[] = body.grant_types ?? ["authorization_code", "refresh_token"];
+    if (!Array.isArray(grantTypes) || grantTypes.some(type => type !== "authorization_code" && type !== "refresh_token")) throw new OAuthError("invalid_client_metadata", "grant_types are authorization_code and refresh_token");
+    if (body.response_types !== undefined && (!Array.isArray(body.response_types) || body.response_types.some((type: unknown) => type !== "code"))) throw new OAuthError("invalid_client_metadata", "response_types is [\"code\"]");
+    const name = typeof body.client_name === "string" && body.client_name.trim() ? body.client_name.trim().slice(0, 100) : "An MCP client";
+    const client: Client = { name, redirectUris: uris, method, nonce: randomBytes(12).toString("base64url") };
+    const clientId = this.clientId(client);
+    if (clientId.length > 4000) throw new OAuthError("invalid_client_metadata", "The registration is too large");
+    return {
+      client_id: clientId, client_id_issued_at: Math.floor(Date.now() / 1000), client_name: name, redirect_uris: uris,
+      grant_types: grantTypes, response_types: ["code"], token_endpoint_auth_method: method, scope: SCOPE,
+      ...(method === "none" ? {} : { client_secret: this.clientSecret(clientId), client_secret_expires_at: 0 }),
+    };
+  }
+
+  /** Check an authorization request. Errors before the redirect URI is known are shown, not redirected. */
+  private authorization(params: URLSearchParams): AuthorizationRequest {
+    const client = this.client(params.get("client_id"));
+    if (!client) throw new OAuthError("invalid_client", "This application is not registered here (unknown client_id). Try connecting it again.");
+    const redirectUri = params.get("redirect_uri") ?? (client.redirectUris.length === 1 ? client.redirectUris[0] : "");
+    if (!client.redirectUris.some(registered => redirectMatches(registered, redirectUri))) throw new OAuthError("invalid_request", "The redirect URI is not one this application registered.");
+    const request = { client, clientId: params.get("client_id")!, redirectUri, ...(params.get("state") !== null ? { state: params.get("state")! } : {}) };
+    const fail = (code: string, description: string) => Object.assign(new OAuthError(code, description), { redirect: request });
+    if (params.get("response_type") !== "code") throw fail("unsupported_response_type", "response_type must be code");
+    const challenge = params.get("code_challenge") ?? "";
+    if (params.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9._~-]{43,128}$/.test(challenge)) throw fail("invalid_request", "PKCE is required: code_challenge with code_challenge_method S256");
+    const resource = params.get("resource");
+    if (resource !== null && !this.origins.some(origin => [`${origin}/mcp`, `${origin}/mcp/`, origin, `${origin}/`].includes(resource))) throw fail("invalid_target", `The resource is ${this.issuer}/mcp`);
+    if ((request.state?.length ?? 0) > 2000) throw fail("invalid_request", "state is too long");
+    return { ...request, challenge };
+  }
+
+  private redirectTo(to: { redirectUri: string; state?: string }, params: Record<string, string>) {
+    const url = new URL(to.redirectUri);
+    for (const [key, value] of Object.entries({ ...params, ...(to.state !== undefined ? { state: to.state } : {}), iss: this.issuer })) url.searchParams.set(key, value);
+    return new Response(null, { status: 302, headers: { location: url.href, "cache-control": "no-store", "referrer-policy": "same-origin" } });
+  }
+
+  private async code(owner: string, request: AuthorizationRequest) {
+    const code = `${CODE}${randomBytes(32).toString("base64url")}`;
+    await this.config.db.query("insert into mcp_tokens (sha256, kind, expires_at, data) values ($1, 'code', now() + make_interval(secs => $2), $3)", [sha(code), CODE_MS / 1000, JSON.stringify({
+      owner, clientId: request.clientId, clientName: request.client.name, redirectUri: request.redirectUri, challenge: request.challenge,
+    })]);
+    return code;
+  }
+
+  /** The client's credentials from HTTP Basic or the body, checked as it registered. */
+  private authenticateClient(request: Request, form: URLSearchParams): { clientId: string; client: Client } {
+    let clientId = form.get("client_id") ?? undefined, secret = form.get("client_secret") ?? undefined;
+    const basic = /^Basic\s+(.+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+    if (basic) {
+      const decoded = Buffer.from(basic, "base64").toString("utf8");
+      const colon = decoded.indexOf(":");
+      if (colon < 0) throw new OAuthError("invalid_client", "Malformed Basic credentials", 401);
+      clientId = decodeURIComponent(decoded.slice(0, colon)); secret = decodeURIComponent(decoded.slice(colon + 1));
+    }
+    const client = this.client(clientId);
+    if (!client) throw new OAuthError("invalid_client", "Unknown client", 401);
+    if (client.method !== "none" && (!secret || !same(secret, this.clientSecret(clientId!)))) throw new OAuthError("invalid_client", "Wrong or missing client secret", 401);
+    return { clientId: clientId!, client };
+  }
+
+  private async issue(grantId: string) {
+    const access = `${ACCESS}${randomBytes(32).toString("base64url")}`, refresh = `${REFRESH}${randomBytes(32).toString("base64url")}`;
+    await this.config.db.query(`
+      insert into mcp_tokens (sha256, kind, grant_id, expires_at) values
+        ($1, 'access', $3, now() + make_interval(secs => $4)), ($2, 'refresh', $3, now() + make_interval(secs => $5))`,
+    [sha(access), sha(refresh), grantId, ACCESS_TOKEN_MS / 1000, REFRESH_TOKEN_MS / 1000]);
+    await this.config.db.query("update mcp_grants set used_at = now() where id = $1", [grantId]);
+    // Expired tokens go now and then; used refresh tokens stay until they expire, to catch their reuse.
+    if (Date.now() - this.swept > 60_000) {
+      this.swept = Date.now();
+      await this.config.db.query("delete from mcp_tokens where expires_at < now() - interval '1 day'").catch(() => {});
+    }
+    return { access_token: access, token_type: "Bearer", expires_in: ACCESS_TOKEN_MS / 1000, refresh_token: refresh, scope: SCOPE };
+  }
+
+  private async exchange(request: Request, form: URLSearchParams) {
+    const { clientId, client } = this.authenticateClient(request, form);
+    const db = this.config.db;
+    switch (form.get("grant_type")) {
+      case "authorization_code": {
+        // Deleting it is what makes a code single-use.
+        const { rows: [row] } = await db.query("delete from mcp_tokens where sha256 = $1 and kind = 'code' returning expires_at > now() as fresh, data", [sha(form.get("code") ?? "")]);
+        if (!row?.fresh) throw new OAuthError("invalid_grant", "The code is unknown, used or expired");
+        const data = row.data;
+        if (data.clientId !== clientId) throw new OAuthError("invalid_grant", "The code was issued to another client");
+        if ((form.get("redirect_uri") ?? data.redirectUri) !== data.redirectUri) throw new OAuthError("invalid_grant", "redirect_uri differs from the authorization request's");
+        const verifier = form.get("code_verifier") ?? "";
+        if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || !same(b64(createHash("sha256").update(verifier).digest()), data.challenge)) throw new OAuthError("invalid_grant", "The code_verifier does not match the code_challenge");
+        if (!(await db.query("select 1 from users where id = $1", [data.owner])).rowCount) throw new OAuthError("invalid_grant", "The account no longer exists");
+        const grantId = `grt_${randomBytes(12).toString("hex")}`;
+        await db.query("insert into mcp_grants (id, owner, client_id, client_name) values ($1, $2, $3, $4)", [grantId, data.owner, clientId, client.name]);
+        return this.issue(grantId);
+      }
+      case "refresh_token": {
+        const presented = form.get("refresh_token") ?? "", hash = sha(presented);
+        const { rows: [current] } = await db.query(`
+          select t.grant_id, t.expires_at > now() as fresh, t.used_at, g.client_id from mcp_tokens t join mcp_grants g on g.id = t.grant_id
+          where t.sha256 = $1 and t.kind = 'refresh'`, [hash]);
+        if (!current) throw new OAuthError("invalid_grant", "The refresh token is unknown, used or revoked");
+        if (current.client_id !== clientId) throw new OAuthError("invalid_grant", "The refresh token was issued to another client");
+        if (!current.fresh) throw new OAuthError("invalid_grant", "The refresh token expired; connect again");
+        if (current.used_at === null) {
+          // The successor is stored before the rotation is claimed, so a request that loses the claim finds it.
+          const tokens = await this.issue(current.grant_id);
+          const claimed = (await db.query("update mcp_tokens set used_at = now(), data = $2 where sha256 = $1 and used_at is null returning 1", [hash, { successor: seal(presented, tokens) }])).rowCount;
+          if (claimed) return tokens;
+          await db.query("delete from mcp_tokens where sha256 = any($1)", [[sha(tokens.access_token), sha(tokens.refresh_token)]]);
+        }
+        // Used already: within the grace, a retry or a concurrent refresh gets what the rotation issued.
+        const { rows: [used] } = await db.query("select data, used_at > now() - make_interval(secs => $2) as recent from mcp_tokens where sha256 = $1", [hash, REFRESH_GRACE_MS / 1000]);
+        if (used?.data?.successor && used.recent) return unseal(presented, used.data.successor);
+        // Past it, a used refresh token is a copy someone kept: end the grant it belongs to.
+        await db.query("delete from mcp_grants where id = $1", [current.grant_id]);
+        throw new OAuthError("invalid_grant", "The refresh token is unknown, used or revoked");
+      }
+      default: throw new OAuthError("unsupported_grant_type", "grant_type is authorization_code or refresh_token");
+    }
+  }
+
+  /** A browser's form of ours: it names our origin in Origin or, leaving that out, says same-origin in Sec-Fetch-Site. */
+  private sameOrigin(request: Request) {
+    const origin = request.headers.get("origin");
+    if (origin === null) return request.headers.get("sec-fetch-site") === "same-origin";
+    return this.origins.includes(origin);
+  }
+
+  private page(status: number, title: string, body: string) { return new Response(PAGE(title, body), { status, headers: PAGE_HEADERS }); }
+  private forbidden() { return this.page(403, "Forbidden", "<h1>Forbidden</h1><p>This form must be sent from this site.</p>"); }
+  private shown(error: unknown) {
+    if (!(error instanceof OAuthError)) throw error;
+    if (error.redirect) return this.redirectTo(error.redirect, { error: error.code, error_description: error.message });
+    return this.page(400, "Cannot connect", `<h1>Can't connect this application</h1><p>${escapeHtml(error.message)}</p>`);
+  }
+
+  /** The OAuth routes and the password sign-in page; null for any other path. */
+  async handle(request: Request): Promise<Response | null> {
+    const url = new URL(request.url);
+    const path = url.pathname, method = request.method;
+    const open = ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/oauth/register", "/oauth/token", "/oauth/revoke"];
+    if (method === "OPTIONS" && open.includes(path)) return new Response(null, { status: 204, headers: { ...OPEN, "access-control-max-age": "86400" } });
+    const oauthError = (error: unknown) => {
+      if (!(error instanceof OAuthError)) throw error;
+      return json({ error: error.code, error_description: error.message }, error.status, error.status === 401 ? { "www-authenticate": "Basic realm=\"oauth\"" } : {});
+    };
+    const form = async () => {
+      const text = await request.text();
+      if ((request.headers.get("content-type") ?? "").includes("application/json")) {
+        let body: Record<string, unknown> = {};
+        try { body = text ? JSON.parse(text) : {}; } catch { throw new OAuthError("invalid_request", "The body is not JSON"); }
+        return new URLSearchParams(Object.entries(body).filter(([, value]) => typeof value === "string") as [string, string][]);
+      }
+      return new URLSearchParams(text);
+    };
+
+    if (method === "GET" && (path === open[0] || path === open[1])) return json(this.protectedResource(this.reached(request)), 200, { "cache-control": "public, max-age=300" });
+    if (method === "GET" && path === open[2]) return json(this.metadata(), 200, { "cache-control": "public, max-age=300" });
+    if (method === "POST" && path === "/oauth/register") {
+      try {
+        let body: unknown;
+        try { body = JSON.parse(await request.text()); } catch { throw new OAuthError("invalid_client_metadata", "Send the client's metadata as JSON"); }
+        return json(this.register(body), 201);
+      } catch (error) { return oauthError(error); }
+    }
+    if (method === "POST" && path === "/oauth/token") {
+      try { return json(await this.exchange(request, await form()), 200, { pragma: "no-cache" }); }
+      catch (error) { return oauthError(error); }
+    }
+    // Revoking a token ends its grant, and every token of it (RFC 7009 answers 200 whatever the token was).
+    if (method === "POST" && path === "/oauth/revoke") {
+      try {
+        const params = await form();
+        this.authenticateClient(request, params);
+        const { rows: [row] } = await this.config.db.query("select grant_id from mcp_tokens where sha256 = $1 and kind in ('access', 'refresh')", [sha(params.get("token") ?? "")]);
+        if (row?.grant_id) await this.config.db.query("delete from mcp_grants where id = $1", [row.grant_id]);
+        return new Response(null, { status: 200, headers: OPEN });
+      } catch (error) { return oauthError(error); }
+    }
+
+    if (path === "/oauth/authorize" && method === "GET") {
+      let authorization: AuthorizationRequest;
+      try { authorization = this.authorization(url.searchParams); } catch (error) { return this.shown(error); }
+      const session = await this.config.auth.session(request);
+      const here = `/oauth/authorize?${url.searchParams}`;
+      if (!session) return this.signInPage(authorization, here);
+      const destination = escapeHtml(destinationOf(authorization.redirectUri));
+      return this.page(200, "Connect", `<h1>Connect an application?</h1>
+<p class="muted">Signed in to camelBots as <strong>${escapeHtml(session.user.name)}</strong></p>
+<p class="destination">Access goes to<br><strong><code>${destination}</code></strong></p>
+<p>An application calling itself <strong>${escapeHtml(authorization.client.name)}</strong> <span class="muted">(a name it chose; camelBots has not verified it)</span> is asking to build and manage your Discord bots: create bots, talk to camel-builder for you, publish them and get their links to add them to Discord. It acts for this account until you revoke it.</p>
+<p class="muted">Only connect if you trust <code>${destination}</code>, whatever the application calls itself.</p>
+<form method="post" action="/oauth/authorize">${[...url.searchParams].map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`).join("")}
+<button type="submit" name="decision" value="allow">Allow</button> <button type="submit" name="decision" value="deny" class="secondary">Deny</button></form>`);
+    }
+    if (path === "/oauth/authorize" && method === "POST") {
+      if (!this.sameOrigin(request)) return this.forbidden();
+      const params = new URLSearchParams(await request.text());
+      const decision = params.get("decision");
+      params.delete("decision");
+      let authorization: AuthorizationRequest;
+      try { authorization = this.authorization(params); } catch (error) { return this.shown(error); }
+      const session = await this.config.auth.session(request);
+      if (!session) return new Response(null, { status: 303, headers: { location: `/oauth/authorize?${params}` } });
+      if (decision !== "allow") return this.redirectTo(authorization, { error: "access_denied", error_description: "The person declined" });
+      console.log(JSON.stringify({ type: "mcp_consent", owner: session.user.id, client: authorization.client.name }));
+      return this.redirectTo(authorization, { code: await this.code(session.user.id, authorization) });
+    }
+
+    // Sign in with an email and password (accounts an operator made), then on to `next`: the consent page, or the app.
+    if (path === "/auth/password" && method === "GET") return this.passwordPage(localPath(url.searchParams.get("next")) ?? "/");
+    if (path === "/auth/password" && method === "POST") {
+      if (!this.sameOrigin(request)) return this.forbidden();
+      const params = new URLSearchParams(await request.text());
+      const next = localPath(params.get("next")) ?? "/";
+      const email = params.get("email") ?? "";
+      const signedIn = await this.config.auth.passwordSession(email, params.get("password"));
+      if ("error" in signedIn) {
+        console.log(JSON.stringify({ type: "password_signin_failed" }));
+        if (next.startsWith("/oauth/authorize?")) {
+          try { return this.signInPage(this.authorization(new URLSearchParams(next.slice("/oauth/authorize?".length))), next, signedIn.error, email, 401); }
+          catch { /* an expired or forged request: the plain page */ }
+        }
+        return this.passwordPage(next, signedIn.error, email, 401);
+      }
+      console.log(JSON.stringify({ type: "password_signin", user: signedIn.user }));
+      return new Response(null, { status: 303, headers: { location: next, "set-cookie": signedIn.cookie, "cache-control": "no-store" } });
+    }
+    return null;
+  }
+
+  private passwordForm(next: string, email: string, primary: boolean) {
+    return `<form method="post" action="/auth/password"><input type="hidden" name="next" value="${escapeHtml(next)}">
+<label>Email <input type="email" name="email" value="${escapeHtml(email)}" autocomplete="username" required></label>
+<label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+<button type="submit"${primary ? "" : " class=\"secondary\""}>Sign in</button></form>`;
+  }
+
+  /** The sign-in page before consent: Discord, or an email and password; `error` says why the last try failed. */
+  private signInPage(request: AuthorizationRequest, here: string, error?: string, email = "", status = 200) {
+    return this.page(status, "Sign in", `<h1>Sign in to camelBots</h1>
+<p>An application calling itself <strong>${escapeHtml(request.client.name)}</strong> <span class="muted">(unverified)</span>, at <code>${escapeHtml(destinationOf(request.redirectUri))}</code>, wants to connect to your camelBots account. Sign in first.</p>
+<p><a class="button" href="/auth/discord?next=${encodeURIComponent(here)}">Sign in with Discord</a></p>
+<p class="muted or">or with the email and password you were given</p>${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ""}
+${this.passwordForm(here, email, false)}`);
+  }
+
+  /** The plain password sign-in page (the app reviewers' login URL), going on to `next`. */
+  private passwordPage(next: string, error?: string, email = "", status = 200) {
+    return this.page(status, "Sign in", `<h1>Sign in to camelBots</h1>
+<p class="muted">With the email and password you were given. Everyone else: <a href="/auth/discord?next=${encodeURIComponent(next)}">sign in with Discord</a>.</p>
+${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ""}${this.passwordForm(next, email, true)}`);
+  }
+}
+
+/** https anywhere, http only on a loopback address, or a native app's own scheme; never a fragment. */
+function validRedirect(uri: unknown) {
+  if (typeof uri !== "string" || uri.length > 2000) return false;
+  let url: URL;
+  try { url = new URL(uri); } catch { return false; }
+  if (url.hash || uri.includes("#")) return false;
+  if (url.protocol === "https:") return true;
+  if (url.protocol === "http:") return LOOPBACK.has(url.hostname);
+  return /^[a-z][a-z0-9+.-]*:$/.test(url.protocol) && !["javascript:", "data:", "file:", "vbscript:", "blob:", "about:", "ftp:", "ws:", "wss:"].includes(url.protocol);
+}
+
+/** Where a redirect URI sends the code, as the consent page shows it: a web address's scheme and host. */
+function destinationOf(uri: string) {
+  const url = new URL(uri);
+  if (url.protocol === "https:" || url.protocol === "http:") return `${url.protocol}//${url.host}`;
+  const shown = `${url.protocol}${uri.slice(url.protocol.length).split("?")[0]}`;
+  return shown.length > 200 ? `${shown.slice(0, 200)}…` : shown;
+}
+
+/** The same URI, or for a loopback http one the same but for its port (RFC 8252). */
+function redirectMatches(registered: string, given: string) {
+  if (registered === given) return true;
+  try {
+    const a = new URL(registered), b = new URL(given);
+    return a.protocol === "http:" && b.protocol === "http:" && LOOPBACK.has(a.hostname) && a.hostname === b.hostname && a.pathname === b.pathname && a.search === b.search;
+  } catch { return false; }
+}
+
+const PAGE = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)} · camelBots</title><link rel="icon" href="/favicon.svg"><style>
+:root{color-scheme:light dark;--bg:#f2f3f5;--fg:#060607;--muted:#5c5e66;--card:#fff;--line:#e3e5e8;--accent:#5865f2;--on:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#1e1f22;--fg:#f2f3f5;--muted:#b5bac1;--card:#2b2d31;--line:#3f4147;--accent:#5865f2;--on:#fff}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;padding:16px;box-sizing:border-box}
+main{max-width:440px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px;box-sizing:border-box}
+h1{font-size:20px;margin:0 0 12px}.muted{color:var(--muted);font-size:13px}code{font-size:13px}a{color:var(--accent)}
+button,.button{display:inline-block;border:1px solid var(--accent);background:var(--accent);color:var(--on);border-radius:8px;padding:8px 16px;font:inherit;cursor:pointer;text-decoration:none}
+.secondary{background:transparent;color:var(--fg);border-color:var(--line)}label{display:block;font-size:13px}input[type=password],input[type=email]{display:block;width:100%;box-sizing:border-box;margin:4px 0 12px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+.error{color:#da373c}.or{margin-top:20px}.brand{font-weight:600;margin-bottom:16px}.destination{border:1px solid var(--line);border-radius:8px;padding:10px 12px;word-break:break-all}.destination code{font-size:15px}</style></head><body><main><div class="brand">🐫 camelBots</div>${body}</main></body></html>`;

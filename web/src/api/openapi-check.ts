@@ -2,7 +2,7 @@ import type { z } from "zod";
 import type { components } from "./openapi.gen";
 import type {
   activitySchema, appCheckSchema, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  meSchema, NewBot, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewScheduleSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
+  ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewScheduleSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
 } from "./types";
 
 /**
@@ -39,6 +39,8 @@ export type Contract = [
   Check<Fits<S["AppGuild"], z.input<typeof appGuildSchema>>>,
   Check<Fits<S["TokenRequest"], z.input<typeof tokenRequestSchema>>>,
   Check<Fits<S["TokenAdded"], z.input<typeof tokenRequestAnswerSchema>>>,
+  Check<Fits<S["Idea"], z.input<typeof ideaSchema>>>,
+  Check<Fits<S["IdeaStarted"], z.input<typeof ideaStartedSchema>>>,
   // Requests.
   Check<Fits<AppPatch, S["UpdateApp"]>>,
   Check<Fits<{ token: string }, S["AppToken"]>>,
@@ -46,4 +48,5 @@ export type Contract = [
   Check<Fits<PreviewRequest, S["PreviewRequest"]>>,
   Check<Fits<NewBot, S["CreateBot"]>>,
   Check<Fits<BotPatch, S["UpdateBot"]>>,
+  Check<Fits<StartIdea, S["StartIdea"]>>,
 ];

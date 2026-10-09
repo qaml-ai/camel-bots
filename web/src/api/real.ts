@@ -3,7 +3,7 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema,
+  ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -54,6 +54,8 @@ export const realApi: Api = {
   async deleteBot(id) {
     await request("DELETE", `/api/bots/${enc(id)}`);
   },
+  idea: (id) => json(ideaSchema, "GET", `/api/ideas/${enc(id)}`),
+  startIdea: (id, input) => json(ideaStartedSchema, "POST", `/api/ideas/${enc(id)}/start`, input),
 
   files: (id) => json(botFileSchema.array(), "GET", `/api/bots/${enc(id)}/files`),
   async file(id, path) {

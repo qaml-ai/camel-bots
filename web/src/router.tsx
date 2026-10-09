@@ -7,6 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { DiscordLayout } from "@/components/discord/shell";
 import { RequireMe } from "@/pages/require-me";
 import { CreateFlow } from "@/pages/discord/create/create-flow";
+import { StartFromIdea } from "@/pages/discord/create/start-idea";
 import { chatUi } from "@/pages/discord/chat/chat-store";
 import { BotsFailed } from "@/pages/discord/bots-failed";
 import { PageError } from "@/pages/page-error";
@@ -79,9 +80,15 @@ const create = createRoute({
   getParentRoute: () => root,
   path: "/new",
   staticData: { shell: true },
-  /** The create flow is stepped: `?step=app|connect|name` (none: the first step). */
-  validateSearch: z.object({ step: z.enum(["describe", "app", "connect", "name"]).optional().catch(undefined) }),
-  component: () => <RequireMe>{(me) => <CreateFlow me={me} />}</RequireMe>,
+  /**
+   * The create flow is stepped: `?step=app|connect|name` (none: the first step). `?idea=<id>`: a bot from an idea's link
+   * (`/new?prompt=`, which the server answers with it), made at once.
+   */
+  validateSearch: z.object({ step: z.enum(["describe", "app", "connect", "name"]).optional().catch(undefined), idea: z.string().optional() }),
+  component: function Create() {
+    const { idea } = create.useSearch();
+    return <RequireMe>{(me) => (idea ? <StartFromIdea idea={idea} /> : <CreateFlow me={me} />)}</RequireMe>;
+  },
 });
 
 const botSearch = z.object({
