@@ -555,6 +555,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/builder/token-requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A bot token camel-builder asked the user for (request_bot_token: its url input's page is /connect/{requestId}): what it is for, and whether it is still open. The user's own only (404 otherwise) */
+        get: operations["getApiBuilderTokenrequestsBy_requestId"];
+        put?: never;
+        /** Add the token camel-builder asked for: the app is connected (or given it), and camel-builder's question is answered as the user, without the token (answered false: accept it from the chat). 409 request_closed when a token was added already or is being added now, it expired, its app was removed, or camel-builder no longer waits on it; connect errors as POST /api/apps, and the request stays open */
+        post: operations["postApiBuilderTokenrequestsBy_requestId"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/builder/session": {
         parameters: {
             query?: never;
@@ -881,6 +899,37 @@ export interface components {
         SetBotApp: {
             /** @description null: back to the shared camel app */
             appId: string | null;
+        };
+        TokenRequest: {
+            id: string;
+            /**
+             * @description connect: a new Discord app; replace: a new token for `app`
+             * @enum {string}
+             */
+            purpose: "connect" | "replace";
+            /** @description The bot it is for, when camel-builder named one */
+            bot: {
+                id: string;
+                name: string;
+            } | null;
+            /** @description replace: the app; connect: the app connected, once it is */
+            app: {
+                id: string;
+                name: string;
+                /** @enum {string} */
+                status: "ready" | "needs_token" | "disabled";
+            } | null;
+            /**
+             * @description done: a token was added; a pending one can still be closed in the chat (a newer message closes it)
+             * @enum {string}
+             */
+            state: "pending" | "done" | "expired";
+            expiresAt: string;
+        };
+        TokenAdded: {
+            app: components["schemas"]["DiscordApp"];
+            /** @description Whether camel-builder was told; when false, accept its input from the chat */
+            answered: boolean;
         };
     };
     responses: never;
@@ -2121,6 +2170,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BuilderSession"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBuilderTokenrequestsBy_requestId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenRequest"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBuilderTokenrequestsBy_requestId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppToken"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenAdded"];
                 };
             };
             /** @description An error */

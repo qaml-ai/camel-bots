@@ -234,6 +234,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // camel-builder: one chat per user, about all their bots.
   route("GET", "/api/builder", async (_request, _params, context) => ok(S.BuilderState, await builder().state(signedIn(context).user.id)));
   route("POST", "/api/builder/session", async (_request, _params, context) => ok(S.BuilderSession, await builder().session(signedIn(context).user.id)));
+  // A bot token camel-builder asked for (request_bot_token): the card in its chat sends it here, never to camelRun.
+  route("GET", "/api/builder/token-requests/:request", async (_request, params, context) => ok(S.TokenRequest, await builder().tokenRequest(signedIn(context).user.id, params.request)));
+  route("POST", "/api/builder/token-requests/:request", async (request, params, context) => {
+    const owner = signedIn(context).user.id;
+    const { token } = await body(request, S.AppToken);
+    const { app: record, answered } = await builder().submitToken(owner, params.request, token);
+    return ok(S.TokenAdded, { app: appView(record, appsOn().interactionsUrl(record.applicationId)), answered });
+  });
   // Deprecated (the old bot page's): the user's own chat, through the bot's route, which names the bot in each message.
   route("POST", "/api/bots/:id/builder/session", async (_request, params, context) => {
     const { session, bot } = await owned(context, params);
@@ -343,5 +351,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/export", summary: "The bot's live SQLite database", produces: "application/vnd.sqlite3" },
   { method: "GET", path: "/api/builder", summary: "The user's camel-builder chat: its route, its agent (null until the chat first opens) and the bot open in it", response: S.BuilderState },
   { method: "POST", path: "/api/builder/session", summary: "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint", response: S.BuilderSession },
+  { method: "GET", path: "/api/builder/token-requests/{requestId}", summary: "A bot token camel-builder asked the user for (request_bot_token: its url input's page is /connect/{requestId}): what it is for, and whether it is still open. The user's own only (404 otherwise)", response: S.TokenRequest },
+  { method: "POST", path: "/api/builder/token-requests/{requestId}", summary: "Add the token camel-builder asked for: the app is connected (or given it), and camel-builder's question is answered as the user, without the token (answered false: accept it from the chat). 409 request_closed when a token was added already or is being added now, it expired, its app was removed, or camel-builder no longer waits on it; connect errors as POST /api/apps, and the request stays open", body: S.AppToken, response: S.TokenAdded },
   { method: "POST", path: "/api/bots/{id}/builder/session", summary: "Deprecated: the user's camel-builder session, through the bot's own chat route (/api/bots/{id}/builder), which names the bot in each message", response: S.BuilderSession },
 ];
