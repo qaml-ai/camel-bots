@@ -11,10 +11,14 @@ export function ago(at: number, now = Date.now()): string {
   return rtf.format(Math.round(hours / 24), "day");
 }
 
-/** "Today at 3:04 PM", as Discord shows it. */
-export function discordTime(at: number): string {
+/** "Today at 3:04 PM", "Yesterday at 9:05 PM", as Discord shows it. */
+export function discordTime(at: number, now = Date.now()): string {
   const time = new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return new Date(at).toDateString() === new Date().toDateString() ? `Today at ${time}` : `${new Date(at).toLocaleDateString("en-US")} ${time}`;
+  const day = new Date(at).toDateString();
+  if (day === new Date(now).toDateString()) return `Today at ${time}`;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  return day === yesterday.toDateString() ? `Yesterday at ${time}` : `${new Date(at).toLocaleDateString("en-US")} ${time}`;
 }
 
 export function clock(at: number): string {

@@ -257,6 +257,23 @@ export type BuilderSession = z.infer<typeof builderSessionSchema>;
 export const builderStateSchema = z.object({ endpoint: z.string(), agentId: z.string().nullable(), openBot: z.string().nullable() });
 export type BuilderState = z.infer<typeof builderStateSchema>;
 
+/**
+ * camel-builder asking for a bot token (`GET /api/builder/token-requests/{id}`): the person adds it on a card (or at
+ * /connect/<id>), never in the chat. `connect` adds a new app; `replace` gives `app` a new token.
+ */
+export const tokenRequestSchema = z.object({
+  id: z.string(),
+  purpose: z.enum(["connect", "replace"]),
+  bot: z.object({ id: z.string(), name: z.string() }).nullable(),
+  app: z.object({ id: z.string(), name: z.string(), status: z.string() }).nullable(),
+  state: z.enum(["pending", "done", "expired"]),
+  expiresAt: time,
+});
+export type TokenRequest = z.output<typeof tokenRequestSchema>;
+/** A token added for a request: the app, and whether the server answered camel-builder's call (else the page does). */
+export const tokenRequestAnswerSchema = z.object({ app: discordAppSchema, answered: z.boolean() });
+export type TokenRequestAnswer = z.output<typeof tokenRequestAnswerSchema>;
+
 export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji">> & { paused?: boolean };
 /** A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). */
 export type NewBot = { description: string; avatarEmoji?: string } & ({ name: string; appId?: never } | { appId: string; name?: never });

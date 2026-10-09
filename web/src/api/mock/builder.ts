@@ -65,11 +65,9 @@ export function mockBuilder(entry: () => MockBot, commit: (change: { commands: s
   };
   const replaceLast = (message: AssistantChatMessage) => set({ messages: [...snapshot.messages.slice(0, -1), message] });
 
-  async function turn(text: string) {
+  async function turn(text: string, id: string, at: number) {
     busy = true;
     stopped = false;
-    const at = Date.now();
-    const id = `u${at}`;
     set({ status: "submitted", messages: [...snapshot.messages, userMessage(id, text, at, "sending")] });
     await wait(300 * speed());
     set({ messages: snapshot.messages.map((message) => (message.id === id ? userMessage(id, text, at) : message)) });
@@ -114,12 +112,19 @@ export function mockBuilder(entry: () => MockBot, commit: (change: { commands: s
       return () => listeners.delete(listener);
     },
     async send(text) {
+      if (!text.trim()) throw new Error("Send some text");
+      // The classic UI sends nothing while the builder works.
       if (busy) return;
-      void turn(text);
+      const at = Date.now();
+      const id = `u${at}`;
+      void turn(text, id, at);
+      return { id };
     },
     // The classic builder never waits on the person.
     answer: async () => {},
     decline: async () => {},
+    // Its messages don't fail.
+    retry: async () => {},
     loadOlder: async () => false,
     async stop() {
       stopped = true;

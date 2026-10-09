@@ -1,0 +1,203 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { toast } from "sonner";
+import type { Bot, Me } from "@/api";
+import { errorText, useBots } from "@/api/queries";
+import { BotPicture } from "@/components/discord/bot-picture";
+import { CamelAvatar } from "@/components/discord/camel-mark";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { waitingCard } from "@/lib/chat-rows";
+import { chatBot, panelBot } from "@/lib/current-bot";
+import { cn } from "@/lib/utils";
+import { cardPrompt } from "./cards";
+import { ChatLog } from "./chat-log";
+import { buildInChat, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
+import { Composer } from "./composer";
+import { TestPanel } from "./test-panel";
+import { useBuilderState, useUserChat } from "./use-user-chat";
+
+/** Keeps a scrolled log at its newest message while the person is there (or just sent one), as content grows. */
+function useStickToBottom(force: unknown) {
+  const ref = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element) element.scrollTop = element.scrollHeight;
+    atBottom.current = true;
+  }, [force]);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    // Messages arriving, a card opening, the suggestions above the message box taking room: stay at the bottom.
+    const keep = new ResizeObserver(() => {
+      if (atBottom.current) element.scrollTop = element.scrollHeight;
+    });
+    keep.observe(element);
+    if (element.firstElementChild) keep.observe(element.firstElementChild);
+    return () => keep.disconnect();
+  }, []);
+  const onScroll = () => {
+    const element = ref.current;
+    if (element) atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+  };
+  return { ref, onScroll };
+}
+
+/** "camel-builder is typing…", and a way to stop it, while it works. */
+function Working({ on, onStop }: { on: boolean; onStop: () => void }) {
+  return (
+    <div aria-live="polite" className="flex h-6 items-center gap-1 pl-0.5 text-[13px] text-dc-text">
+      {on ? (
+        <>
+          <span aria-hidden className="mr-1 inline-flex gap-[3px]">
+            {[0, 0.15, 0.3].map((delay) => (
+              <i key={delay} className="size-[5px] rounded-full bg-current [animation:dc-dots_1.4s_ease-in-out_infinite_both]" style={{ animationDelay: `${delay}s` }} />
+            ))}
+          </span>
+          <strong className="font-semibold">camel-builder</strong> is working…
+          {/* A finger-sized target on phones. */}
+          <button type="button" onClick={onStop} className="ml-1 rounded-sm px-1 text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring max-md:-my-2.5 max-md:min-h-11 max-md:px-3">
+            Stop
+          </button>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The home page of the Discord-style UI for someone with bots (docs/discord-ui.md): the one chat with camel-builder in
+ * the middle, and the test channel of the bot it's about on the right. Phones show the chat, with **Try** opening the
+ * test channel over it.
+ */
+export function ChatPage({ me }: { me: Me }) {
+  const bots = useBots();
+  const list = useMemo(() => bots.data ?? [], [bots.data]);
+  const builder = useBuilderState();
+  const { chat, snapshot, problem, retry } = useUserChat(list);
+  const ui = useChatUi();
+  const messages = snapshot.messages;
+
+  const newest = messages.at(-1)?.id ?? null;
+  // A bot opened for building (Build, ✎, a mention, another page): its words go in the box once the chat is read.
+  useEffect(() => {
+    if (!ui.request || !bots.data || !snapshot.loaded) return;
+    const kept = takeRequest(bots.data, newest);
+    if (kept) toast(`What you were writing about ${kept} is kept. It comes back when you build ${kept} again.`);
+  }, [ui.request, bots.data, snapshot.loaded, newest]);
+
+  // The bot the panel shows: pinned, else being @mentioned in the box, else the one the chat is about (since the bot
+  // last opened for building, if there was one), else the first.
+  const since = ui.focus?.since ? messages.findIndex((message) => message.id === ui.focus!.since) : -1;
+  const newer = ui.focus ? (ui.focus.since === null ? messages : since >= 0 ? messages.slice(since + 1) : []) : messages;
+  const about = ui.focus ? (chatBot(newer, list, null) ?? ui.focus.id) : chatBot(messages, list, builder.data?.openBot ?? null);
+  // The newest card waiting for an answer, said to screen readers.
+  const waiting = waitingCard(messages);
+  const asking = waiting ? cardPrompt(waiting, list) : null;
+  const shown = panelBot({ bots: list, pinned: ui.pinned, typing: ui.draft.text, chat: about });
+  const panel = list.find((bot) => bot.id === shown) ?? null;
+
+  const onMention = useCallback((bot: Bot) => buildInChat({ id: bot.id, name: bot.name }), []);
+  const sent = useRef(0);
+  const scroll = useStickToBottom(`${sent.current}:${snapshot.loaded}`);
+  const send = async (text: string) => {
+    // Not connected yet: the message stays in the box.
+    if (!chat) return void toast("camel-builder is still connecting. Send it again in a moment.");
+    setDraftText("");
+    sent.current++;
+    try {
+      await chat.send(text, { data: { viewing: panel?.id } });
+    } catch (error) {
+      setDraftText(text);
+      toast.error(errorText(error));
+    }
+  };
+  const working = snapshot.status === "submitted" || snapshot.status === "streaming";
+
+  return (
+    <div className="flex h-dvh min-w-0">
+      <div data-chat-status={snapshot.status} className="flex min-w-0 flex-[1_1_0] flex-col">
+        <header className="flex h-[52px] flex-none items-center gap-2.5 border-b pr-3 pl-4">
+          <CamelAvatar className="size-6" />
+          <h1 className="text-base font-semibold whitespace-nowrap text-dc-strong">camel-builder</h1>
+          <span className="flex-1" />
+          {panel ? (
+            <Button variant="grey" size="sm" aria-label={`Try ${panel.name} in its test channel`} onClick={() => setTrying(true)} className="px-2.5 min-[901px]:hidden">
+              <BotPicture picture={panel.app?.avatarUrl} emoji={panel.avatarEmoji} className="size-4 text-[16px]" />
+              Try
+            </Button>
+          ) : null}
+        </header>
+        <p aria-live="polite" className="sr-only">
+          {asking ? `camel-builder is asking: ${asking}` : ""}
+        </p>
+        <div ref={scroll.ref} onScroll={scroll.onScroll} role="log" aria-label="Messages with camel-builder" className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:thin]">
+          <div className="mt-auto pb-4">
+            {snapshot.hasOlder ? (
+              <div className="flex justify-center pt-4">
+                <Button variant="grey" size="sm" onClick={() => void chat?.loadOlder()}>
+                  Show earlier messages
+                </Button>
+              </div>
+            ) : (
+              <div className="px-4 pt-4 pb-1">
+                <CamelAvatar className="size-[72px]" />
+                <h2 className="mt-2 mb-1 text-[28px] font-bold text-dc-strong">camel-builder</h2>
+                <p className="max-w-[640px] text-muted-foreground">
+                  Tell camel-builder what you want a bot to do. It builds and tries the bot, and you publish it when you're happy.
+                  {list[0] ? (
+                    <>
+                      {" "}
+                      Mention a bot, like <span className="rounded-[3px] bg-dc-mention px-0.5 font-medium text-dc-mention-text">@{list[0].name}</span>, to change it.
+                    </>
+                  ) : null}
+                </p>
+              </div>
+            )}
+            {!snapshot.loaded && !problem ? (
+              <div aria-busy="true" aria-label="Loading the chat" className="grid gap-5 px-4 pt-6">
+                {[0, 1, 2].map((index) => (
+                  <div key={index} className="flex gap-4">
+                    <Skeleton className="size-10 rounded-full" />
+                    <div className="grid flex-1 gap-2">
+                      <Skeleton className="h-4 w-40" />
+                      <Skeleton className="h-4 w-3/4" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : chat ? (
+              <ChatLog messages={messages} chat={chat} bots={list} me={me} onMention={onMention} />
+            ) : null}
+          </div>
+        </div>
+        <div className="flex-none px-4">
+          {problem ? (
+            <div role="alert" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-input bg-dc-embed px-3 py-2 text-sm">
+              <span className="text-dc-text">We couldn't reach camel-builder. {problem}</span>
+              <Button variant="grey" size="sm" onClick={retry} className="ml-auto">
+                Try again
+              </Button>
+            </div>
+          ) : null}
+          <Composer bots={list} value={ui.draft.text} onChange={setDraftText} onSend={(text) => void send(text)} cue={ui.cue} />
+          <Working on={working} onStop={() => void chat?.stop()} />
+        </div>
+      </div>
+      {panel ? (
+        <TestPanel
+          key={panel.id}
+          bot={panel}
+          bots={list}
+          me={me}
+          pinned={ui.pinned === panel.id}
+          onShow={(id) => showBot(id, newest)}
+          onPin={setPinned}
+          onBuild={() => buildInChat({ id: panel.id, name: panel.name })}
+          onBack={() => setTrying(false)}
+          className={cn("flex-[1.15_1_0] border-l max-[900px]:hidden", ui.trying && "max-[900px]:fixed max-[900px]:inset-0 max-[900px]:z-50 max-[900px]:flex max-[900px]:border-l-0")}
+        />
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,131 @@
+import type { Bot } from "@/api/types";
+import type { InputOutcome } from "./inputs";
+import { toolName } from "./steps";
+
+/**
+ * An approval card's words (docs/discord-ui.md), written from the call itself, its tool and arguments (camelRun's
+ * `detail.tool` and `detail.arguments`), never from the input's message ("Allow bot__publish_bot to run?") or the
+ * model's: "Publish mochi's changes?", with what it does in plain words and the button that does it. The tools
+ * (src/api/builder.ts): `publish_bot {bot, version?, summary?}`, `rollback_bot {bot, version}`, `delete_bot {bot}`
+ * (which answers `{deleted: {id, name}}`); any other tool that asks gets a plain "Allow …?".
+ */
+export interface ApprovalWords {
+  title: string;
+  detail: string;
+  /** The button that lets it run, and its colour. */
+  confirm: string;
+  tone: "green" | "blurple" | "danger";
+  /** While it runs. */
+  busy: string;
+  /** Once it ran. */
+  done: string;
+  /** Not now, or the person said no. */
+  declined: string;
+  /** It ran and failed. */
+  failed: string;
+}
+
+type CardBot = Pick<Bot, "name" | "status" | "bindings" | "releasedVersion">;
+
+/** The bot a result names: `bot: {name}` first in camel-builder's results, or `deleted: {name}` for a bot it deleted. */
+function resultName(result: Record<string, unknown> | undefined): string | null {
+  for (const key of ["bot", "deleted"]) {
+    const name = (result?.[key] as { name?: unknown } | undefined)?.name;
+    if (typeof name === "string") return name;
+  }
+  return null;
+}
+
+/** Where a live bot answers: "mochi in #dice-tower", "and 2 more channels". */
+function where(bot: CardBot, name: string): string | null {
+  const [first, ...rest] = bot.bindings;
+  if (!first) return null;
+  return `${name} in #${first.channelName}${rest.length ? ` and ${rest.length} more ${rest.length === 1 ? "channel" : "channels"}` : ""}`;
+}
+
+export function approvalWords(tool: string, args: Record<string, unknown>, bot: CardBot | null, result?: Record<string, unknown>): ApprovalWords {
+  const name = bot?.name ?? resultName(result) ?? "this bot";
+  const asked = typeof args.version === "number" ? args.version : null;
+  const made = typeof result?.version === "number" ? result.version : null;
+  const live = bot ? where(bot, name) : null;
+  switch (toolName(tool)) {
+    case "publish_bot": {
+      // An earlier version, live again.
+      if (asked !== null)
+        return {
+          title: `Put v${asked} of ${name} live again?`,
+          detail:
+            bot?.status === "paused"
+              ? `v${asked} becomes its published version again. ${name} stays paused until you resume it.`
+              : live
+                ? `${live} goes back to v${asked}.`
+                : `v${asked} becomes its published version again.`,
+          confirm: `Publish v${asked}`,
+          tone: "green",
+          busy: "Publishing…",
+          done: `You put v${asked} live again`,
+          declined: "Not published",
+          failed: "Didn't publish",
+        };
+      return {
+        title: `Publish ${name}'s changes?`,
+        detail:
+          bot?.status === "paused"
+            ? `Saves the changes as a new version. ${name} stays paused until you resume it.`
+            : live
+              ? `${live} switches to the changes you just tried.`
+              : "Saves the changes as a new version, ready to add to Discord.",
+        confirm: "Publish",
+        tone: "green",
+        busy: "Publishing…",
+        done: made === null ? "You published it" : `You published v${made}`,
+        declined: "Not published",
+        failed: "Didn't publish",
+      };
+    }
+    case "rollback_bot":
+      return {
+        title: asked === null ? `Go back to an earlier version of ${name}?` : `Go back to v${asked}?`,
+        detail: `${name} uses ${asked === null ? "it" : `v${asked}`} in Discord right away. Saved data stays as it is; only the code goes back.`,
+        confirm: asked === null ? "Go back" : `Go back to v${asked}`,
+        tone: "blurple",
+        busy: "Going back…",
+        done: asked === null ? "You went back" : `You went back to v${asked}`,
+        declined: "Kept the current version",
+        failed: "Didn't go back",
+      };
+    case "delete_bot":
+      return {
+        title: `Delete ${name}?`,
+        detail: `This erases ${name} for good: its code, its versions and what it saved. It stops answering in Discord.`,
+        confirm: `Delete ${name}`,
+        tone: "danger",
+        busy: "Deleting…",
+        done: `You deleted ${name}`,
+        declined: `Kept ${name}`,
+        failed: "Didn't delete",
+      };
+    default: {
+      // Another tool that asks first: what it is, in words, and whom it's for.
+      const what = toolName(tool).replace(/[_-]+/g, " ").trim();
+      return {
+        title: `Allow “${what}”?`,
+        detail: `camel-builder wants to run this${typeof args.bot === "string" ? ` for ${name}` : ""}. It runs only if you allow it.`,
+        confirm: "Allow",
+        tone: "blurple",
+        busy: "Running…",
+        done: "You allowed it",
+        declined: "Not allowed",
+        failed: "It didn't work",
+      };
+    }
+  }
+}
+
+/** A card's call that closed without an answer, in plain words; null when it was answered (or still waits). */
+export function closedWords(outcome: InputOutcome): string | null {
+  if (outcome === "superseded") return "Not answered: you sent a new message";
+  if (outcome === "expired") return "Not answered in time";
+  if (outcome === "cancelled") return "Stopped before you answered";
+  return null;
+}

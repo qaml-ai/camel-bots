@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, Link, Navigate, Outlet } from "@tanstack/react-router";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useRef, type ReactNode } from "react";
 import { z } from "zod";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -19,6 +19,8 @@ const BotPage = lazy(() => loadBotPage().then((module) => ({ default: module.Bot
 // The Discord-style UI's bot page (its dashboard); its builder is still the page above, at ?tab=build.
 const loadDiscordBotPage = () => import("@/pages/discord/bot/bot-page");
 const DiscordBotPage = lazy(() => loadDiscordBotPage().then((module) => ({ default: module.DiscordBotPage })));
+// The Discord-style UI's home: the chat with camel-builder.
+const ChatPage = lazy(() => import("@/pages/discord/chat/chat-page").then((module) => ({ default: module.ChatPage })));
 /** Whether this bot page is the Discord-style UI's own, rather than a builder. */
 const discordBotPage = (tab: string | undefined) => pageUi() === "discord" && tab !== "build";
 import { signinErrorText } from "@/lib/errors";
@@ -61,11 +63,22 @@ const index = createRoute({
   },
 });
 
-/** In the Discord-style UI, someone with no bots yet lands in the create flow (without a glimpse of the home page). */
+/**
+ * In the Discord-style UI, home is the chat with camel-builder; someone with no bots yet lands in the create flow
+ * (without a glimpse of the chat).
+ */
 function DiscordHome({ me }: { me: Me }) {
   const bots = useBots();
+  // Once the chat shows, it stays: deleting your last bot there doesn't send you away mid-conversation.
+  const chatting = useRef(false);
   if (bots.isPending) return <div className="min-h-dvh" aria-busy="true" />;
-  return bots.data?.length === 0 ? <Navigate to="/new" replace /> : <Home me={me} />;
+  if (bots.data?.length === 0 && !chatting.current) return <Navigate to="/new" replace />;
+  chatting.current = true;
+  return (
+    <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+      <ChatPage me={me} />
+    </Suspense>
+  );
 }
 
 const create = createRoute({

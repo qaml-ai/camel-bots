@@ -1,0 +1,181 @@
+import type { ToolPart, UserChatMessage } from "@camelai/run/chat";
+import { Check, ChevronRight, LoaderCircle, Wrench, X } from "lucide-react";
+import { type ReactNode, useMemo, useState } from "react";
+import type { Bot, BuilderChat, Me } from "@/api";
+import { CamelAvatar } from "@/components/discord/camel-mark";
+import { Markdown } from "@/components/markdown";
+import { UserAvatar } from "@/components/user-menu";
+import { type Block, chatRows, type Row } from "@/lib/chat-rows";
+import { commandText } from "@/lib/commands";
+import { findMentions } from "@/lib/mentions";
+import { stepLabel, workLine } from "@/lib/steps";
+import { discordTime } from "@/lib/time";
+import { cn } from "@/lib/utils";
+import { CARDS } from "./cards";
+
+const initial = "text-[0.42em] font-bold text-white";
+
+/** Text with the person's bots' @mentions as pills: clicking one opens it for building. */
+function withMentions(bots: readonly Bot[], onMention: (bot: Bot) => void) {
+  const names = bots.map((bot) => bot.name);
+  return (text: string, key: string): ReactNode => {
+    const mentions = findMentions(text, names);
+    if (!mentions.length) return text;
+    const out: ReactNode[] = [];
+    let last = 0;
+    for (const mention of mentions) {
+      const bot = bots.find((candidate) => candidate.name === mention.name)!;
+      out.push(text.slice(last, mention.start));
+      out.push(
+        <button
+          key={`${key}-${mention.start}`}
+          type="button"
+          onClick={() => onMention(bot)}
+          aria-label={`@${bot.name}: open it for building`}
+          className="rounded-[3px] bg-dc-mention px-0.5 font-medium text-dc-mention-text hover:bg-brand hover:text-white"
+        >
+          @{text.slice(mention.start + 1, mention.end)}
+        </button>,
+      );
+      last = mention.end;
+    }
+    out.push(text.slice(last));
+    return out;
+  };
+}
+
+/** Text still arriving: hide a "**" or "`" that hasn't closed yet, so half-written bold doesn't flash. */
+function settle(text: string): string {
+  let out = text;
+  if ((out.match(/\*\*/g)?.length ?? 0) % 2) out = out.replace(/\*\*(?!.*\*\*)/s, "");
+  if ((out.match(/`/g)?.length ?? 0) % 2) out = out.replace(/`(?!.*`)/s, "");
+  return out;
+}
+
+const prose = "text-base leading-[1.375] break-words text-dc-text [overflow-wrap:anywhere] [&_code]:rounded-[4px] [&_code]:border [&_code]:border-input [&_code]:bg-dc-embed [&_code]:px-[3px] [&_code]:text-[85%] [&_strong]:font-semibold [&_strong]:text-dc-strong";
+
+/** A message in Discord's layout: the avatar in a 72 px gutter, a header (name, time) unless it follows its author's last. */
+function Message({ who, avatar, at, grouped, children, label }: { who: string; avatar: ReactNode; at: number; grouped: boolean; children: ReactNode; label: string }) {
+  return (
+    <article aria-label={label} className={cn("group grid grid-cols-[72px_minmax(0,1fr)] py-0.5 pr-12 hover:bg-white/[0.025] max-md:pr-4", grouped ? "mt-0" : "mt-[17px]")}>
+      <div className="flex justify-center pt-0.5">
+        {grouped ? (
+          <time className="invisible text-[11px] leading-[22px] text-muted-foreground group-hover:visible">{new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</time>
+        ) : (
+          avatar
+        )}
+      </div>
+      <div className="min-w-0">
+        {grouped ? null : (
+          <p className="flex flex-wrap items-baseline gap-x-1.5 leading-[22px]">
+            <span className="font-medium text-dc-strong">{who}</span>
+            <time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at)}</time>
+          </p>
+        )}
+        {children}
+      </div>
+    </article>
+  );
+}
+
+/** camel-builder's work, folded into one line ("Updated mochi · checks passed"), live while it works; its steps inside. */
+function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: readonly Bot[] }) {
+  const [open, setOpen] = useState(false);
+  const bot = bots.find((candidate) => candidate.name === row.bot);
+  const words = { plain: true, command: (name: string) => (bot ? commandText(bot, name) : `/${name}`), bot: row.bot };
+  const running = [...row.parts].reverse().find((part) => part.state === "running");
+  const live = row.live || !!running;
+  const failed = !live && row.parts.some((part) => part.state === "error");
+  // Live, it says what it's doing now ("Changing its code…"), even between two steps.
+  const summary = live ? `${stepLabel({ ...(running ?? row.parts.at(-1)!), state: "running" }, words)}…` : workLine(row.parts, words);
+  return (
+    <div className="mt-2 grid grid-cols-[72px_minmax(0,1fr)] py-[3px] pr-12 text-[15px] text-muted-foreground hover:bg-white/[0.025] max-md:pr-4 [&+&]:mt-0">
+      <span aria-hidden className="grid h-[22px] w-6 place-items-center justify-self-center">
+        <Wrench className="size-4" />
+      </span>
+      <div className="min-w-0">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex max-w-full items-center gap-1.5 rounded-sm text-left hover:text-dc-text focus-visible:outline-2 focus-visible:outline-ring">
+          <ChevronRight aria-hidden className={cn("size-3.5 flex-none transition-transform", open && "rotate-90")} />
+          {live ? <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin" /> : null}
+          <span className="min-w-0">{summary}</span>
+          {live ? null : failed ? <X aria-hidden className="size-3.5 flex-none" /> : <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" />}
+        </button>
+        {open ? (
+          <ul className="mt-1.5 mb-0.5 grid max-w-[420px] gap-0.5 rounded-md border bg-dc-embed px-3 py-2 text-[13px] text-dc-text">
+            {row.parts.map((part) => (
+              <li key={part.id} className="flex items-center gap-1.5">
+                {part.state === "running" ? (
+                  <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin text-muted-foreground" />
+                ) : part.state === "error" ? (
+                  <X aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+                ) : (
+                  <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" />
+                )}
+                {stepLabel(part, words)}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function UserText({ message, mentions, onRetry }: { message: UserChatMessage; mentions: ReturnType<typeof withMentions>; onRetry: () => void }) {
+  return (
+    <>
+      <div className={cn(prose, "whitespace-pre-wrap", message.status === "sending" && "opacity-60")}>{mentions(message.text, message.id)}</div>
+      {message.status === "failed" ? (
+        <p className="flex flex-wrap items-center gap-x-2 text-sm text-dc-red-text">
+          Didn't send.{message.error?.message ? ` ${message.error.message}` : ""}
+          <button type="button" onClick={onRetry} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+            Try again
+          </button>
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function BuilderBlock({ block, chat, bots, mentions, onMention }: { block: Block; chat: BuilderChat; bots: readonly Bot[]; mentions: ReturnType<typeof withMentions>; onMention: (bot: Bot) => void }) {
+  if (block.kind === "text")
+    return (
+      <div className={prose}>
+        <Markdown blocks text={block.streaming ? settle(block.text) : block.text} plain={mentions} />
+      </div>
+    );
+  const Card = CARDS[block.card];
+  return <Card part={block.part as ToolPart} chat={chat} bots={bots} onMention={onMention} />;
+}
+
+/** The chat so far, laid out as Discord does. */
+export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Parameters<typeof chatRows>[0]; chat: BuilderChat; bots: readonly Bot[]; me: Me; onMention: (bot: Bot) => void }) {
+  const rows = useMemo(() => chatRows(messages, bots), [messages, bots]);
+  const mentions = useMemo(() => withMentions(bots, onMention), [bots, onMention]);
+  return (
+    <>
+      {rows.map((row) => {
+        if (row.kind === "day")
+          return (
+            <div key={row.key} role="separator" className="mx-4 mt-6 mb-1 flex items-center gap-1 text-xs font-semibold text-muted-foreground before:h-px before:flex-1 before:bg-input after:h-px after:flex-1 after:bg-input [&+article]:mt-2">
+              <span className="px-1">{new Date(row.at).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}</span>
+            </div>
+          );
+        if (row.kind === "work") return <WorkRow key={row.key} row={row} bots={bots} />;
+        if (row.kind === "user")
+          return (
+            <Message key={row.key} who={me.name} label={me.name} at={row.at} grouped={row.grouped} avatar={<UserAvatar me={me} className="size-10 text-[40px]" initialClassName={initial} />}>
+              <UserText message={row.message} mentions={mentions} onRetry={() => void chat.retry(row.message.id)} />
+            </Message>
+          );
+        return (
+          <Message key={row.key} who="camel-builder" label="camel-builder" at={row.at} grouped={row.grouped} avatar={<CamelAvatar className="size-10" />}>
+            {row.blocks.map((block) => (
+              <BuilderBlock key={block.key} block={block} chat={chat} bots={bots} mentions={mentions} onMention={onMention} />
+            ))}
+          </Message>
+        );
+      })}
+    </>
+  );
+}

@@ -1,0 +1,377 @@
+import type { ChatInput, ToolPart } from "@camelai/run/chat";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import { api, type Bot, type BuilderChat, type DiscordApp } from "@/api";
+import { errorText, keys, storeApp } from "@/api/queries";
+import { BotPicture } from "@/components/discord/bot-picture";
+import { TokenField } from "@/components/discord/token-field";
+import { Button } from "@/components/ui/button";
+import { approvalWords, closedWords } from "@/lib/approval";
+import { type CardKind, cardKind, tokenRequestId } from "@/lib/chat-rows";
+import { inputOutcome } from "@/lib/inputs";
+import { toolName } from "@/lib/steps";
+import { cn } from "@/lib/utils";
+import { AppTag } from "../create/discord-bits";
+import { focusComposer } from "./chat-store";
+
+/**
+ * Cards in camel-builder's messages, for the calls that wait on the person (camelRun inputs): which bot ("Which bot?"),
+ * an approval (publish, roll back, delete), and a bot token (a url input at /connect/<id>). Each says how its call
+ * went once it's settled, read from the call's result. Keyed by `CardKind` (`lib/chat-rows.ts`): add a kind there and
+ * its card here.
+ */
+export interface CardProps {
+  part: ToolPart;
+  chat: BuilderChat;
+  bots: readonly Bot[];
+  /** A bot's @mention was clicked: open it for building. */
+  onMention: (bot: Bot) => void;
+}
+
+export const CARDS: Record<CardKind, (props: CardProps) => ReactNode> = {
+  question: QuestionCard,
+  approval: ApprovalCard,
+  token: TokenCard,
+};
+
+const BLURPLE = "#5865f2";
+const GREEN = "#23a55a";
+const RED = "#da373c";
+
+function Embed({ accent, className, children }: { accent: string; className?: string; children: ReactNode }) {
+  return (
+    <div style={{ "--accent": accent } as CSSProperties} className={cn("mt-1.5 grid max-w-[440px] gap-1.5 rounded-[4px] border border-l-4 border-l-(--accent) bg-dc-embed pt-2.5 pr-3.5 pb-3.5 pl-3 whitespace-normal", className)}>
+      {children}
+    </div>
+  );
+}
+
+/** How a card's call ended, in a line. */
+function Resolved({ tone = "ok", children }: { tone?: "ok" | "muted" | "warn"; children: ReactNode }) {
+  const Icon = tone === "ok" ? Check : tone === "warn" ? TriangleAlert : X;
+  return (
+    <p className={cn("flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground", tone === "warn" && "text-warning")}>
+      <Icon aria-hidden className={cn("size-4 flex-none", tone === "ok" && "text-dc-green-text")} />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** Discord's loading dots, in a busy button. */
+function Dots() {
+  return (
+    <span aria-hidden className="inline-flex gap-[3px]">
+      {[0, 0.2, 0.4].map((delay) => (
+        <i key={delay} className="size-1.5 rounded-full bg-current [animation:dc-dots_1.4s_ease-in-out_infinite_both]" style={{ animationDelay: `${delay}s` }} />
+      ))}
+    </span>
+  );
+}
+
+/** An answer that didn't go through: the card stays open to try again. */
+function AnswerError({ input, local }: { input?: ChatInput; local: string | null }) {
+  const text = local ?? (input?.error ? errorText(input.error) : null);
+  return text ? (
+    <p role="alert" className="text-sm text-dc-red-text">
+      {text}
+    </p>
+  ) : null;
+}
+
+function Mention({ bot, onMention }: { bot: Bot; onMention: (bot: Bot) => void }) {
+  return (
+    <button type="button" onClick={() => onMention(bot)} className="rounded-[3px] bg-dc-mention px-0.5 font-medium text-dc-mention-text hover:bg-brand hover:text-white">
+      @{bot.name}
+    </button>
+  );
+}
+
+const findBot = (bots: readonly Bot[], ref: unknown) =>
+  typeof ref === "string" ? bots.find((bot) => bot.id === ref || bot.name.toLowerCase() === ref.replace(/^@/, "").toLowerCase()) ?? null : null;
+
+/**
+ * Answer an input, keeping what went wrong for the card. Once it's answered, the message box takes focus: the card's
+ * buttons go away with it.
+ */
+function useAnswer(chat: BuilderChat) {
+  const [problem, setProblem] = useState<string | null>(null);
+  const answer = async (input: ChatInput, value: boolean | string | null) => {
+    setProblem(null);
+    try {
+      await (value === null ? chat.decline(input) : chat.answer(input, value));
+      if (!chat.getSnapshot().inputs.some((pending) => pending.id === input.id && pending.error)) focusComposer();
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  };
+  return { problem, answer };
+}
+
+/** "Which bot?": camel-builder's question (ask_user), one button per answer. */
+function QuestionCard({ part, chat, bots, onMention }: CardProps) {
+  const input = part.state === "input_required" ? part.input : undefined;
+  const questions = input?.detail.questions ?? (part.args?.questions as NonNullable<ChatInput["detail"]["questions"]> | undefined) ?? [];
+  const question = questions[0];
+  const { problem, answer } = useAnswer(chat);
+  const [picked, setPicked] = useState<string | null>(null);
+  const outcome = inputOutcome(part);
+  if (!question) return null;
+  if (input) {
+    const busy = input.answering;
+    return (
+      <div className="mt-1.5 grid gap-2">
+        <p className="font-medium text-dc-strong">{question.question}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {question.options.map((option) => {
+            const bot = findBot(bots, option.label);
+            const mine = busy && picked === option.label;
+            return (
+              <Button
+                key={option.label}
+                variant="grey"
+                size="sm"
+                title={option.description}
+                disabled={busy && !mine}
+                aria-disabled={mine || undefined}
+                onClick={() => {
+                  if (busy) return;
+                  setPicked(option.label);
+                  void answer(input, option.label);
+                }}
+                className="px-3"
+              >
+                {bot ? <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-5 text-[20px]" /> : null}
+                {option.label}
+                {mine ? <Dots /> : null}
+              </Button>
+            );
+          })}
+        </div>
+        <AnswerError input={input} local={problem} />
+      </div>
+    );
+  }
+  const closed = closedWords(outcome);
+  if (closed) return <Resolved tone="muted">{closed}</Resolved>;
+  if (outcome === "declined") return <Resolved tone="muted">Not answered</Resolved>;
+  if (outcome === "failed") return <Resolved tone="warn">The question didn't go through</Resolved>;
+  // Answered (or on its way): what was picked.
+  let label = picked;
+  try {
+    const answers = (JSON.parse(part.result?.text ?? "") as { answers?: Record<string, unknown> }).answers ?? {};
+    const value = answers[question.question];
+    label = Array.isArray(value) ? value.map(String).join(", ") : typeof value === "string" ? value : label;
+  } catch {
+    // Still on its way: what was clicked.
+  }
+  if (!label) return null;
+  const bot = findBot(bots, label);
+  return (
+    <Resolved>
+      You picked {bot ? <Mention bot={bot} onMention={onMention} /> : label === "All bots" ? "all bots" : label}
+    </Resolved>
+  );
+}
+
+/** The words a card waiting for an answer is asking, for screen readers ("camel-builder is asking: …"). */
+export function cardPrompt(part: ToolPart, bots: readonly Bot[]): string | null {
+  const kind = cardKind(part);
+  const input = part.input;
+  if (kind === "question") return input?.detail.questions?.[0]?.question ?? null;
+  if (kind === "approval") {
+    const args = (input?.detail.arguments ?? part.args ?? {}) as Record<string, unknown>;
+    return approvalWords(input?.detail.tool ?? part.name, args, findBot(bots, args.bot)).title;
+  }
+  if (kind === "token") {
+    const bot = findBot(bots, part.args?.bot);
+    return bot ? `Connect ${bot.name}'s Discord app` : "Connect your Discord app";
+  }
+  return null;
+}
+
+/**
+ * The person's one check before what can't be undone: publishing (a new version, or an earlier one again), rolling
+ * back, deleting, or any other call that asks first. It runs only once they say so. Only for a bot they have: one
+ * missing from their list is looked for again, and the card offers nothing until it's found.
+ */
+function ApprovalCard({ part, chat, bots }: CardProps) {
+  const client = useQueryClient();
+  const input = part.state === "input_required" ? part.input : undefined;
+  const args = (input?.detail.arguments ?? part.args ?? {}) as Record<string, unknown>;
+  const data = part.result?.data as Record<string, unknown> | undefined;
+  const bot = findBot(bots, args.bot) ?? findBot(bots, (data?.bot as { id?: unknown } | undefined)?.id);
+  const tool = input?.detail.tool ?? part.name;
+  const words = approvalWords(tool, args, bot, data);
+  const outcome = inputOutcome(part);
+  const { problem, answer } = useAnswer(chat);
+  const [choice, setChoice] = useState<boolean | null>(null);
+  // A bot the card names, not in the list: maybe made a moment ago. Read the list again, once.
+  const unknown = !!input && typeof args.bot === "string" && !bot;
+  const [looked, setLooked] = useState(false);
+  useEffect(() => {
+    if (!unknown || looked) return;
+    void client.refetchQueries({ queryKey: keys.bots, exact: true }).finally(() => setLooked(true));
+  }, [unknown, looked, client]);
+  if (unknown)
+    return looked ? (
+      <Resolved tone="muted">This bot is gone.</Resolved>
+    ) : (
+      <p aria-busy="true" className="mt-1.5 flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground">
+        <Dots /> Looking for this bot…
+      </p>
+    );
+
+  const accent = outcome === "done" ? GREEN : words.tone === "danger" ? RED : BLURPLE;
+  const closed = closedWords(outcome);
+  const busy = input?.answering || part.state === "running";
+  // camel-builder's own words about a release, kept apart from the card's.
+  const summary = toolName(tool) === "publish_bot" && typeof args.summary === "string" && args.summary.trim() ? args.summary.trim() : null;
+
+  let footer: ReactNode;
+  if (input && !busy) {
+    footer = (
+      <>
+        <Button variant={words.tone} size="sm" className="px-3.5" onClick={() => (setChoice(true), void answer(input, true))}>
+          {words.tone === "green" ? <Rocket aria-hidden /> : words.tone === "danger" ? <Trash2 aria-hidden /> : toolName(tool) === "rollback_bot" ? <Undo2 aria-hidden /> : null}
+          {words.confirm}
+        </Button>
+        <Button variant="grey" size="sm" className="px-3.5" onClick={() => (setChoice(false), void answer(input, false))}>
+          {words.tone === "green" ? "Not now" : "Cancel"}
+        </Button>
+      </>
+    );
+  } else if (busy) {
+    footer =
+      choice === false ? (
+        <Button variant="grey" size="sm" aria-disabled className="px-3.5">
+          <Dots />
+          <span className="sr-only">Answering</span>
+        </Button>
+      ) : (
+        <Button variant={words.tone} size="sm" aria-disabled className="px-3.5">
+          <Dots /> {words.busy}
+        </Button>
+      );
+  } else if (outcome === "done") footer = <Resolved>{words.done}</Resolved>;
+  else if (outcome === "declined") footer = <Resolved tone="muted">{words.declined}</Resolved>;
+  else if (closed) footer = <Resolved tone="muted">{closed}</Resolved>;
+  else if (outcome === "failed") footer = <Resolved tone="warn">{`${words.failed}. ${part.result?.text ?? ""}`.trim()}</Resolved>;
+
+  return (
+    <>
+      <Embed accent={accent}>
+        <p className="font-semibold text-dc-strong">{words.title}</p>
+        <p className="text-sm">{words.detail}</p>
+        {summary ? (
+          <p className="text-[13px] text-muted-foreground">
+            camel-builder's note: <q className="italic">{summary}</q>
+          </p>
+        ) : null}
+      </Embed>
+      <div className="mt-2 flex flex-wrap items-center gap-2">{footer}</div>
+      <AnswerError input={input} local={problem} />
+    </>
+  );
+}
+
+/**
+ * camel-builder asking for a bot token: the private token field, on this page, never in the chat. The token goes to
+ * Camel (POST /api/builder/token-requests/{id}), which answers camel-builder's call; if it can't, this page does, and
+ * if that fails too, the card says so, with a way to try again.
+ */
+function TokenCard({ part, chat, bots }: CardProps) {
+  const client = useQueryClient();
+  const input = part.state === "input_required" ? part.input : undefined;
+  const id = tokenRequestId(input?.detail.url);
+  const request = useQuery({ queryKey: ["builder", "token-requests", id], queryFn: () => api.tokenRequest(id!), enabled: !!id, retry: false });
+  const [connected, setConnected] = useState<DiscordApp | null>(null);
+  const [checking, setChecking] = useState(false);
+  const { problem, answer } = useAnswer(chat);
+  const outcome = inputOutcome(part);
+  const data = part.result?.data as { done?: boolean; app?: { id: string; name: string } } | undefined;
+  const forBot = findBot(bots, request.data?.bot?.id) ?? findBot(bots, part.args?.bot);
+  const title =
+    request.data?.purpose === "replace"
+      ? `New token for ${request.data.app?.name ?? "your Discord app"}`
+      : forBot
+        ? `Connect ${forBot.name}'s Discord app`
+        : "Connect your Discord app";
+
+  // Done: only that it came through, never the token.
+  const app = connected ?? (outcome === "done" && data?.done ? data.app : null);
+  if (app) {
+    const picture = connected?.avatarUrl ?? null;
+    // Connected, but camel-builder hasn't heard: the answer that tells it didn't go through.
+    const unheard = !!input && (!!input.error || !!problem) && !input.answering;
+    return (
+      <>
+        <Embed accent={GREEN} className="grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3">
+          <div className="grid gap-1.5">
+            <p className="flex flex-wrap items-center gap-1.5 font-semibold text-dc-strong">
+              Connected: {app.name} <AppTag />
+            </p>
+            <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
+              <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
+              <span>
+                Token saved privately. <span className="whitespace-nowrap">camel-builder</span> never saw it.
+              </span>
+            </p>
+          </div>
+          {picture ? <img src={picture} alt="" className="size-12 rounded-full" /> : null}
+        </Embed>
+        {unheard ? (
+          <>
+            <AnswerError input={input} local={problem} />
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Button variant="blurple" size="sm" className="px-3.5" onClick={() => void answer(input!, true)}>
+                Tell camel-builder
+              </Button>
+            </div>
+          </>
+        ) : null}
+      </>
+    );
+  }
+  if (!input) {
+    const closed = closedWords(outcome);
+    if (closed) return <Resolved tone="muted">{closed}</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted">No token added</Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn">The token request didn't go through</Resolved>;
+    return null;
+  }
+  return (
+    <>
+      <Embed accent={BLURPLE}>
+        <p className="font-semibold text-dc-strong">{title}</p>
+        <TokenField
+          submitLabel="Connect"
+          autoFocus
+          appId={request.data?.app?.id}
+          onToken={async (token) => {
+            if (!id) throw new Error("This request isn't there anymore.");
+            setChecking(true);
+            try {
+              await api.checkAppToken(token);
+              const done = await api.submitTokenRequest(id, token);
+              storeApp(client, done.app);
+              void client.invalidateQueries({ queryKey: keys.apps });
+              setConnected(done.app);
+              // The server couldn't answer camel-builder's call: this page does.
+              if (!done.answered) await answer(input, true);
+            } finally {
+              setChecking(false);
+            }
+          }}
+        />
+        {request.isError ? <p className="text-sm text-dc-red-text">{errorText(request.error)}</p> : null}
+      </Embed>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button variant="grey" size="sm" className="px-3.5" disabled={checking || input.answering} onClick={() => void answer(input, null)}>
+          Not now
+        </Button>
+      </div>
+      <AnswerError input={input} local={problem} />
+    </>
+  );
+}

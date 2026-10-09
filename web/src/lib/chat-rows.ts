@@ -1,0 +1,115 @@
+import type { ChatMessage, ToolPart, UserChatMessage } from "@camelai/run/chat";
+import { type BotRef, partBot } from "./current-bot";
+import { toolName } from "./steps";
+
+/**
+ * camel-builder's chat laid out as Discord does (docs/discord-ui.md): messages from one author a few minutes apart
+ * share a header, a day starts with a divider, and the builder's work folds into its own row between its messages.
+ * A call that waits on the person (or that they decide on) shows as a card, inside the builder's message.
+ */
+
+/** Which card a call shows as: keyed by what it asks (`input.kind`) and its tool, so more can join. */
+export type CardKind = "question" | "approval" | "token";
+
+/** The tools that ask before they run (camel-builder's approvals, docs/builder.md). */
+const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot"]);
+/** A url input for a bot token: `/connect/<request id>`, recognized by its path, not its origin. */
+export const CONNECT_PATH = /^\/connect\/([A-Za-z0-9_-]+)$/;
+
+/** The token request a url input is for, from its `detail.url`; null for any other url. */
+export function tokenRequestId(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    return CONNECT_PATH.exec(new URL(url, "https://camel.invalid").pathname)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function cardKind(part: ToolPart): CardKind | null {
+  const name = toolName(part.name);
+  const kind = part.input?.kind;
+  if (kind === "question" || name === "ask_user") return "question";
+  if (kind === "approval" || (part.name.startsWith("bot__") && APPROVALS.has(name))) return "approval";
+  if ((kind === "url" && tokenRequestId(part.input?.detail.url)) || name === "request_bot_token") return "token";
+  return null;
+}
+
+export type Block = { kind: "text"; key: string; text: string; streaming: boolean } | { kind: "card"; key: string; card: CardKind; part: ToolPart };
+
+export type Row =
+  | { kind: "day"; key: string; at: number }
+  | { kind: "user"; key: string; at: number; grouped: boolean; message: UserChatMessage }
+  | { kind: "builder"; key: string; at: number; grouped: boolean; blocks: Block[] }
+  /** A run of the builder's steps: `bot`, the one they're about (its name); `live` while it's the newest thing still going. */
+  | { kind: "work"; key: string; at: number; parts: ToolPart[]; bot: string | null; live: boolean };
+
+/** Messages this close together, by the same author, share a header. */
+const GROUP_MS = 7 * 60_000;
+const day = (at: number) => new Date(at).toDateString();
+
+export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef[]): Row[] {
+  const rows: Row[] = [];
+  let lastAt: number | null = null;
+  // The bot the builder's steps are about so far: its file tools don't say, but its own calls do.
+  let current: string | null = null;
+  const nameOf = (id: string | null) => bots.find((bot) => bot.id === id)?.name ?? null;
+
+  const header = (author: "user" | "builder", at: number) => {
+    const previous = rows.at(-1);
+    return !!previous && previous.kind === author && at - previous.at < GROUP_MS;
+  };
+  for (const [index, message] of messages.entries()) {
+    const at = message.createdAt;
+    if (lastAt === null || day(lastAt) !== day(at)) rows.push({ kind: "day", key: `day-${message.id}`, at });
+    lastAt = at;
+    if (message.role === "user") {
+      rows.push({ kind: "user", key: message.id, at, grouped: header("user", at), message });
+      continue;
+    }
+    const newest = index === messages.length - 1 && message.streaming;
+    let open: Extract<Row, { kind: "builder" }> | null = null;
+    let work: Extract<Row, { kind: "work" }> | null = null;
+    const builder = () => {
+      if (!open) {
+        open = { kind: "builder", key: `${message.id}-${rows.length}`, at, grouped: header("builder", at), blocks: [] };
+        rows.push(open);
+      }
+      work = null;
+      return open;
+    };
+    for (const part of message.parts) {
+      if (part.type === "text") {
+        if (part.text.trim()) builder().blocks.push({ kind: "text", key: part.id, text: part.text, streaming: part.streaming });
+        continue;
+      }
+      if (part.type !== "tool") continue;
+      current = partBot(part, bots) ?? current;
+      const card = cardKind(part);
+      if (card) {
+        builder().blocks.push({ kind: "card", key: part.id, card, part });
+        continue;
+      }
+      open = null;
+      if (!work) {
+        work = { kind: "work", key: part.id, at, parts: [], bot: null, live: false };
+        rows.push(work);
+      }
+      work.parts.push(part);
+      work.bot = nameOf(current);
+    }
+    // Still going: its last run of steps is live until something comes after it.
+    const last = rows.at(-1);
+    if (newest && last?.kind === "work") last.live = true;
+  }
+  return rows;
+}
+
+/** The newest card still waiting on the person, if any. */
+export function waitingCard(messages: readonly ChatMessage[]): ToolPart | null {
+  for (const message of [...messages].reverse()) {
+    if (message.role !== "assistant") continue;
+    for (const part of [...message.parts].reverse()) if (part.type === "tool" && part.state === "input_required" && cardKind(part)) return part;
+  }
+  return null;
+}

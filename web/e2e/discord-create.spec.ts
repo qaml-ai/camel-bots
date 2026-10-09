@@ -221,7 +221,7 @@ test("+ opens the flow beside the rail; Close goes back", async ({ page }) => {
   await expect(rail(page)).toBeVisible();
   await page.getByRole("link", { name: "Close" }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole("heading", { name: "Your bots" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
 });
 
 test("without the switch, /new is the classic page", async ({ page }) => {

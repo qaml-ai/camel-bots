@@ -15,13 +15,13 @@ const byRef = (bots: readonly BotRef[], ref: unknown): string | null => {
 
 /**
  * The bot one of camel-builder's calls is about: its result names it (`bot: {id, name}`, first in every `bot__*`
- * result); while it runs, its `bot` argument does, by id or name. Not its own tools (camelRun's file tools,
- * `ask_user`): null.
+ * result); until it has one, its `bot` argument does, by id or name. A call that failed (or didn't run) isn't about
+ * the bot it asked for. Not its own tools (camelRun's file tools, `ask_user`): null.
  */
 export function partBot(part: ToolPart, bots: readonly BotRef[]): string | null {
   if (!part.name.startsWith("bot__")) return null;
   const named = (part.result?.data as { bot?: { id?: unknown } } | undefined)?.bot?.id;
-  return byRef(bots, named) ?? byRef(bots, part.args?.bot);
+  return byRef(bots, named) ?? (part.state === "error" ? null : byRef(bots, part.args?.bot));
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  Activity, AppCheck, AppGuild, AppPatch, Bot, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewRequest, PreviewResult, Version,
+  Activity, AppCheck, AppGuild, AppPatch, Bot, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewRequest, PreviewResult, TokenRequest, TokenRequestAnswer, Version,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -24,6 +24,8 @@ export interface BuilderChat {
   /** Answers an input: true/false for an approval or a url, a label (or labels, or own words) for a question. */
   answer(input: ChatInput | string, value: InputValue | InputAnswer): Promise<void>;
   decline(input: ChatInput | string): Promise<void>;
+  /** Sends a message that failed again, as itself (the same id, so it's never sent twice). */
+  retry(messageId: string): Promise<void>;
   /** The page of history before the oldest message shown; false when there is none (`snapshot.hasOlder`). */
   loadOlder(): Promise<boolean>;
   stop(): Promise<void>;
@@ -82,6 +84,10 @@ export interface Api {
   builder(bot?: string): Promise<BuilderChat>;
   /** The chat's agent and the bot it has open (`GET /api/builder`); nothing is made by asking. */
   builderState(): Promise<BuilderState>;
+  /** A bot token camel-builder asked for (the url input at /connect/<id>). */
+  tokenRequest(id: string): Promise<TokenRequest>;
+  /** Adds the token: connects (or re-tokens) the app, and answers camel-builder's call when the server can. */
+  submitTokenRequest(id: string, token: string): Promise<TokenRequestAnswer>;
 
   /** Bring your own Discord app: tokens go in, never come out. */
   apps(): Promise<DiscordApp[]>;

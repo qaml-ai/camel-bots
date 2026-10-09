@@ -1,0 +1,195 @@
+import { SendHorizontal } from "lucide-react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Bot } from "@/api";
+import { BotPicture } from "@/components/discord/bot-picture";
+import { MAX_MESSAGE } from "@/lib/kickoff";
+import { completeMention, findMentions, typingMention } from "@/lib/mentions";
+import { statusLine } from "@/lib/status";
+import { cn } from "@/lib/utils";
+import type { ChatUi } from "./chat-store";
+
+/** The box's text with its @mentions as pills, drawn under the (transparent) text the person types. */
+function mirror(text: string, names: readonly string[]): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+  for (const mention of findMentions(text, names)) {
+    out.push(text.slice(last, mention.start));
+    out.push(
+      <span key={mention.start} className="rounded-[3px] bg-dc-mention text-dc-mention-text">
+        {text.slice(mention.start, mention.end)}
+      </span>,
+    );
+    last = mention.end;
+  }
+  out.push(text.slice(last));
+  return out;
+}
+
+/**
+ * The message box to camel-builder (docs/discord-ui.md): @mentions of your bots show as pills, and typing "@" suggests
+ * them, in the flow above the box (so they push the chat up rather than cover a card's buttons). Enter sends, Shift+Enter
+ * starts a new line. `cue` gives it focus, with the caret where asked and, for a bot opened for building, a soft glow.
+ */
+export function Composer({ bots, value, onChange, onSend, cue }: {
+  bots: readonly Bot[];
+  value: string;
+  onChange: (text: string) => void;
+  onSend: (text: string) => void;
+  cue: ChatUi["cue"];
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const list = useId();
+  const [caret, setCaret] = useState(value.length);
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const pendingCaret = useRef<number | null>(null);
+  const names = useMemo(() => bots.map((bot) => bot.name), [bots]);
+
+  // Asked to: focus, the caret where it goes, and a glow for about a second so you see where to type.
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (!cue.tick || !element) return;
+    element.focus();
+    const at = cue.caret ?? element.value.length;
+    element.setSelectionRange(at, at);
+    setCaret(at);
+    // Only when asked again, not as the caret moves.
+  }, [cue.tick]);
+  useEffect(() => {
+    const element = box.current;
+    if (!cue.tick || !cue.glow || !element || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const on = "0 0 0 2px rgb(88 101 242 / 0.9), 0 0 24px rgb(88 101 242 / 0.45)";
+    // After the next paint, once a prefilled request has grown the box.
+    const frame = requestAnimationFrame(() => element.animate([{ boxShadow: on }, { offset: 0.3, boxShadow: on }, { boxShadow: "0 0 0 2px rgb(88 101 242 / 0), 0 0 24px rgb(88 101 242 / 0)" }], { duration: 1200, easing: "ease-out" }));
+    return () => cancelAnimationFrame(frame);
+  }, [cue.tick, cue.glow]);
+  // After picking a suggestion: the caret goes after the mention.
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null || !field.current) return;
+    field.current.setSelectionRange(pendingCaret.current, pendingCaret.current);
+    setCaret(pendingCaret.current);
+    pendingCaret.current = null;
+  });
+
+  const typed = typingMention(value, caret, names);
+  const open = !!typed && dismissed !== `${typed.start}:${typed.query}`;
+  const matches = open ? typed.matches.map((name) => bots.find((bot) => bot.name === name)!).filter(Boolean) : [];
+  const current = Math.min(active, Math.max(0, matches.length - 1));
+  useEffect(() => setActive(0), [typed?.query]);
+  const tooLong = value.length > MAX_MESSAGE;
+
+  const pick = (bot: Bot) => {
+    if (!typed) return;
+    const next = completeMention(value, typed, bot.name);
+    pendingCaret.current = next.caret;
+    onChange(next.text);
+    field.current?.focus();
+  };
+  const send = () => {
+    if (!value.trim() || tooLong) return;
+    onSend(value);
+  };
+
+  return (
+    <div className="relative">
+      {open && matches.length ? (
+        <div className="mb-2 rounded-lg border border-input bg-popover p-2 shadow-[0_8px_24px_rgb(0_0_0/0.5)]">
+          <div id={`${list}-head`} className="px-2 pt-1 pb-2 text-xs font-semibold text-muted-foreground uppercase">
+            Bots matching <strong className="text-dc-strong normal-case">@{typed!.query}</strong>
+          </div>
+          <div id={list} role="listbox" aria-labelledby={`${list}-head`}>
+            {matches.map((bot, index) => (
+              <div
+                key={bot.id}
+                id={`${list}-${index}`}
+                role="option"
+                aria-selected={index === current}
+                onMouseEnter={() => setActive(index)}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  pick(bot);
+                }}
+                className={cn("flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5", index === current && "bg-white/10")}
+              >
+                <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-6 text-[24px]" />
+                <span className="font-medium text-dc-strong">{bot.name}</span>
+                <span className="ml-auto text-xs text-muted-foreground">{statusLine(bot).text}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      <div ref={box} className={cn("flex items-end rounded-lg border border-input bg-dc-embed focus-within:border-[#42434a]", tooLong && "border-dc-red-text focus-within:border-dc-red-text")}>
+        <div className="grid max-h-[40vh] min-w-0 flex-1 overflow-y-auto">
+          <div aria-hidden className="pointer-events-none col-start-1 row-start-1 min-h-11 px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-dc-text [overflow-wrap:anywhere]">
+            {mirror(value, names)}
+            {"​"}
+          </div>
+          <textarea
+            ref={field}
+            rows={1}
+            value={value}
+            role="combobox"
+            aria-label="Message camel-builder"
+            placeholder="Message camel-builder"
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            aria-expanded={open && matches.length > 0}
+            aria-controls={open && matches.length ? list : undefined}
+            aria-activedescendant={open && matches.length ? `${list}-${current}` : undefined}
+            aria-invalid={tooLong || undefined}
+            aria-describedby={tooLong ? `${list}-long` : undefined}
+            onChange={(event) => {
+              onChange(event.target.value);
+              setCaret(event.target.selectionStart);
+              setDismissed(null);
+            }}
+            onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (open && matches.length) {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setActive((current + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+                  return;
+                }
+                if (event.key === "Enter" || event.key === "Tab") {
+                  event.preventDefault();
+                  pick(matches[current]);
+                  return;
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setDismissed(`${typed!.start}:${typed!.query}`);
+                  return;
+                }
+              }
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                send();
+              }
+            }}
+            className="col-start-1 row-start-1 min-h-11 w-full resize-none overflow-hidden bg-transparent px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-transparent caret-dc-strong outline-none [overflow-wrap:anywhere] placeholder:text-dc-faint selection:bg-brand/45 selection:text-transparent"
+          />
+        </div>
+        {/* Phones have no Enter that sends. */}
+        <button
+          type="button"
+          aria-label="Send"
+          disabled={!value.trim() || tooLong}
+          onClick={send}
+          className="mr-1.5 mb-1.5 grid size-8 flex-none place-items-center rounded-md text-muted-foreground hover:text-dc-strong disabled:opacity-40 md:hidden"
+        >
+          <SendHorizontal className="size-4" />
+        </button>
+      </div>
+      {tooLong ? (
+        // Said once as it gets too long, not again with each key: only the count changes.
+        <p id={`${list}-long`} className="mt-1 text-sm text-dc-red-text">
+          <span role="alert">That's too long to send.</span> {value.length.toLocaleString("en-US")} of {MAX_MESSAGE.toLocaleString("en-US")} characters.
+        </p>
+      ) : null}
+    </div>
+  );
+}

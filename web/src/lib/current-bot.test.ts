@@ -21,6 +21,9 @@ describe("the bot a call is about", () => {
     expect(partBot(tool("bot__open_bot", { bot: "@penny" }, undefined, "running"), bots)).toBe(penny);
     expect(partBot(tool("bot__check", { bot: mochi }, undefined, "running"), bots)).toBe(mochi);
     expect(partBot(tool("bot__check", { bot: "nobody" }, undefined, "running"), bots)).toBeNull();
+    // A call that failed, or didn't run, isn't about the bot it asked for.
+    expect(partBot(tool("bot__publish_bot", { bot: mochi }, undefined, "error"), bots)).toBeNull();
+    expect(partBot(tool("bot__publish_bot", { bot: mochi }, { bot: { id: mochi, name: "mochi" } }, "error"), bots)).toBe(mochi);
     // camelRun's own tools don't name one.
     expect(partBot(tool("read", { path: "/bot/bot.ts" }), bots)).toBeNull();
     expect(partBot(tool("ask_user", { questions: [] }), bots)).toBeNull();
