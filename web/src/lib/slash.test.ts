@@ -72,3 +72,21 @@ describe("Discord's /bot command form, on Camel's app", () => {
     expect(applySuggestion("/claude-smoke poll ", question, bot)).toBe("/claude-smoke poll question:");
   });
 });
+
+it("offers the command typed in full first, so Enter takes it, not a longer one", () => {
+  const both: CommandSpec[] = [{ name: "rollall", description: "Roll for everyone" }, { name: "roll", description: "Roll dice" }];
+  const offered = suggest(withoutBotName("/dice roll", "dice"), both);
+  expect(offered.map((s) => (s.kind === "command" ? s.command.name : ""))).toEqual(["roll", "rollall"]);
+  expect(enterPicks("/dice roll", offered, 0, "dice")).toBe(false);
+  expect(applySuggestion("/dice rol", suggest("/rol", both)[0], "dice")).toBe("/dice rollall ");
+  expect(applySuggestion("/dice roll", offered[0], "dice")).toBe("/dice roll ");
+});
+
+it("takes an option named with nothing after it as not given", () => {
+  // /poll picked, then its option picked, then Enter: the question is missing, not "question:".
+  expect(parseSlash("/poll question:", commands)).toMatchObject({ options: {}, problems: ["question is required"] });
+  expect(parseSlash(withoutBotName("/claude-smoke poll question:", "claude-smoke"), commands)?.problems).toEqual(["question is required"]);
+  expect(parseSlash("/roll sides: count:2", commands)).toMatchObject({ options: { count: 2 }, problems: [] });
+  // A value, quoted or not, still counts.
+  expect(parseSlash('/poll question:"pizza?"', commands)?.options).toEqual({ question: "pizza?" });
+});

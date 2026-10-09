@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cardPrompt } from "@/lib/cards";
 import { waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
-import { kickoff, kickoffWaitsUntil, sessionStore } from "@/lib/kickoff";
+import { KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, sessionStore } from "@/lib/kickoff";
 import { cn } from "@/lib/utils";
 import { ChatLog } from "./chat-log";
 import { buildInChat, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
@@ -96,9 +96,13 @@ export function ChatPage({ me }: { me: Me }) {
   const tried = useRef<{ chat: BuilderChat | null; ids: Set<string> }>({ chat: null, ids: new Set() });
   const [recheck, setRecheck] = useState(0);
   const timers = useRef(new Map<string, number>());
+  // Gone (the page left): what's still running sets no timer.
+  const mounted = useRef(true);
   useEffect(() => {
+    mounted.current = true;
     const waiting = timers.current;
     return () => {
+      mounted.current = false;
       for (const timer of waiting.values()) window.clearTimeout(timer);
       waiting.clear();
     };
@@ -114,14 +118,19 @@ export function ChatPage({ me }: { me: Me }) {
         const result = await kickoff(named, bot, sessionStore());
         // Too long to send (it would fail every time): dropped, and said.
         if (result === "too-long") toast.error(`What you asked ${bot.name} to do was too long to send. Tell camel-builder again in fewer words.`);
+        window.clearTimeout(timers.current.get(bot.id));
+        timers.current.delete(bot.id);
         if (result !== "waiting") continue;
+        // Waiting: tried again as the history or camel-builder's state changes, and once its minute is up (never more
+        // than a minute away, whatever the clock says). Past the minute, it waits for camel-builder's turn to end.
         tried.current.ids.delete(bot.id);
         const until = kickoffWaitsUntil(bot.id, sessionStore());
-        window.clearTimeout(timers.current.get(bot.id));
-        if (until) timers.current.set(bot.id, window.setTimeout(() => setRecheck((count) => count + 1), Math.max(0, until - Date.now()) + 50));
+        const delay = until === null ? null : until - Date.now();
+        if (!mounted.current || delay === null || delay <= 0) continue;
+        timers.current.set(bot.id, window.setTimeout(() => setRecheck((count) => count + 1), Math.min(delay, KICKOFF_WAIT_MS) + 50));
       }
     })();
-  }, [ready, chat, list, recheck, messages.length]);
+  }, [ready, chat, list, recheck, messages.length, snapshot.status]);
 
   // The bot the panel shows: pinned, else being @mentioned in the box, else the one the chat is about (since the bot
   // last opened for building, if there was one), else the first.

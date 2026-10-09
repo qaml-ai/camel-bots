@@ -80,9 +80,13 @@ export async function kickoff(chat: Pick<BuilderChat, "send" | "getSnapshot">, b
     forget(key, sending);
     return "none";
   }
-  // On its way from before a reload: wait for it, rather than send it twice.
+  // On its way from before a reload: wait for it, rather than send it twice. While camel-builder is busy, a message
+  // queued behind its turn isn't in the history yet, so it's waited for past the minute too. A mark from the future
+  // (the clock was set back) is stale.
   const since = Number(read(sending));
-  if (since && now - since < KICKOFF_WAIT_MS) return "waiting";
+  const { status } = chat.getSnapshot();
+  const busy = status === "streaming" || status === "submitted";
+  if (since && since <= now && (now - since < KICKOFF_WAIT_MS || busy)) return "waiting";
   try {
     storage?.setItem(sending, String(now));
   } catch {

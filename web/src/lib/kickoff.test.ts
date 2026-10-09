@@ -9,7 +9,7 @@ function memory(initial: Record<string, string> = {}) {
 
 type Ending = "sent" | "failed" | "throws" | "too-long" | "too-long-throws" | "never";
 /** A chat whose messages already hold another bot's conversation; `ending` is how the new message's send ends. Its sends name the bot, as the chat page's do. */
-function chat(ending: Ending, name = "dicey") {
+function chat(ending: Ending, name = "dicey", status: BuilderSnapshot["status"] = "ready") {
   const messages: Array<{ id: string; role: "user"; status: string; text: string; error?: { code: string; message: string; status?: number } }> = [
     { id: "m0", role: "user", status: "sent", text: "@mochi make it purr" },
   ];
@@ -26,7 +26,7 @@ function chat(ending: Ending, name = "dicey") {
       });
       return Promise.resolve({ id: `m${messages.length - 1}` });
     }),
-    getSnapshot: () => ({ messages }) as unknown as BuilderSnapshot,
+    getSnapshot: () => ({ messages, status }) as unknown as BuilderSnapshot,
   };
 }
 
@@ -102,6 +102,25 @@ describe("kickoff", () => {
     expect(await kickoff(reloaded, b1, storage, 1_000 + KICKOFF_WAIT_MS)).toBe("sent");
     expect(reloaded.send).toHaveBeenCalledTimes(1);
     expect(storage.items.size).toBe(0);
+  });
+
+  it("keeps waiting past the minute while camel-builder is busy: one queued behind its turn isn't in the history yet", async () => {
+    for (const status of ["streaming", "submitted"] as const) {
+      const storage = memory({ [KICKOFF_KEY("b1")]: "Roll dice", [KICKOFF_SENDING_KEY("b1")]: "1000" });
+      const busy = chat("sent", "dicey", status);
+      expect(await kickoff(busy, b1, storage, 1_000 + 10 * KICKOFF_WAIT_MS)).toBe("waiting");
+      expect(busy.send).not.toHaveBeenCalled();
+    }
+    // Its turn over, and still not there: lost, so sent.
+    const storage = memory({ [KICKOFF_KEY("b1")]: "Roll dice", [KICKOFF_SENDING_KEY("b1")]: "1000" });
+    expect(await kickoff(chat("sent", "dicey", "ready"), b1, storage, 1_000 + 10 * KICKOFF_WAIT_MS)).toBe("sent");
+  });
+
+  it("takes a mark from the future (the clock set back) as stale, and sends", async () => {
+    const storage = memory({ [KICKOFF_KEY("b1")]: "Roll dice", [KICKOFF_SENDING_KEY("b1")]: String(1_000 + 30 * 86_400_000) });
+    const sent = chat("sent");
+    expect(await kickoff(sent, b1, storage, 1_000)).toBe("sent");
+    expect(sent.send).toHaveBeenCalledTimes(1);
   });
 
   it("says until when one on its way is waited for, so the page can look again then", () => {
