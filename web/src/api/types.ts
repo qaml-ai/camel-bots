@@ -400,6 +400,17 @@ export type TokenRequest = z.output<typeof tokenRequestSchema>;
 export const tokenRequestAnswerSchema = z.object({ app: discordAppSchema, answered: z.boolean() });
 export type TokenRequestAnswer = z.output<typeof tokenRequestAnswerSchema>;
 
+/** A Discord app's client secret camel-builder asked for (request_client_secret): its card and page. */
+export const secretRequestSchema = z.object({
+  id: z.string(),
+  app: z.object({ id: z.string(), name: z.string() }),
+  state: z.enum(["pending", "done", "expired"]),
+  expiresAt: time,
+  installRedirectUri: z.string(),
+  oauthPortalUrl: z.string(),
+});
+export type SecretRequest = z.output<typeof secretRequestSchema>;
+
 export type BotPatch = Partial<Pick<Bot, "name" | "description" | "avatarEmoji">> & { paused?: boolean };
 /** A new bot: `name` on Camel's app, or `appId` under one of the user's own apps from the start (named after it). */
 export type NewBot = { description: string; avatarEmoji?: string } & ({ name: string; appId?: never } | { appId: string; name?: never });

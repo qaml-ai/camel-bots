@@ -1949,6 +1949,90 @@
         }
       }
     },
+    "/api/builder/secret-requests/{requestId}": {
+      "get": {
+        "summary": "A Discord app's client secret camel-builder asked the user for (request_client_secret: its url input's page is /client-secret/{requestId}). The user's own only",
+        "operationId": "getApiBuilderSecretrequestsBy_requestId",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretRequest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add the client secret camel-builder asked for: checked with Discord and sealed as the app's Settings do, and camel-builder's question answered as the user. 409 request_closed when done or expired; invalid_secret when Discord refuses it (the request stays open)",
+        "operationId": "postApiBuilderSecretrequestsBy_requestId",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppClientSecret"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretAdded"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/builder/token-requests/{requestId}": {
       "get": {
         "summary": "A bot token camel-builder asked the user for (request_bot_token: its url input's page is /connect/{requestId}): what it is for, and whether it is still open. The user's own only (404 otherwise)",
@@ -3842,6 +3926,74 @@
           "app",
           "state",
           "expiresAt"
+        ]
+      },
+      "SecretRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "app": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{15,21}$"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "description": "The app whose client secret it asks for"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "done",
+              "expired"
+            ]
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "installRedirectUri": {
+            "type": "string",
+            "description": "The redirect to add under the app's OAuth2 Redirects"
+          },
+          "oauthPortalUrl": {
+            "type": "string",
+            "description": "The app's OAuth2 page in Discord's developer portal"
+          }
+        },
+        "required": [
+          "id",
+          "app",
+          "state",
+          "expiresAt",
+          "installRedirectUri",
+          "oauthPortalUrl"
+        ]
+      },
+      "SecretAdded": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/DiscordApp"
+          },
+          "answered": {
+            "type": "boolean",
+            "description": "Whether camel-builder was told"
+          }
+        },
+        "required": [
+          "app",
+          "answered"
         ]
       },
       "TokenAdded": {

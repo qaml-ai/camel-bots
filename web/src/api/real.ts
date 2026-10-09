@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema,
 } from "./types";
 
@@ -138,6 +138,8 @@ export const realApi: Api = {
   builderState: () => json(builderStateSchema, "GET", "/api/builder"),
   builderBudget: () => json(builderBudgetSchema, "GET", "/api/builder/budget"),
   tokenRequest: (id) => json(tokenRequestSchema, "GET", `/api/builder/token-requests/${enc(id)}`),
+  secretRequest: (id) => json(secretRequestSchema, "GET", `/api/builder/secret-requests/${enc(id)}`),
+  submitSecretRequest: (id, secret) => json(tokenRequestAnswerSchema, "POST", `/api/builder/secret-requests/${enc(id)}`, { secret }),
   submitTokenRequest: (id, token) => json(tokenRequestAnswerSchema, "POST", `/api/builder/token-requests/${enc(id)}`, { token }),
 
   apps: () => json(discordAppSchema.array(), "GET", "/api/apps"),

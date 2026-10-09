@@ -1,6 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  Activity, AppCheck, BotChanges, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, Version,
+  Activity, AppCheck, BotChanges, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, Version,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -100,6 +100,9 @@ export interface Api {
   tokenRequest(id: string): Promise<TokenRequest>;
   /** Adds the token: connects (or re-tokens) the app, and answers camel-builder's call when the server can. */
   submitTokenRequest(id: string, token: string): Promise<TokenRequestAnswer>;
+  /** request_client_secret's request, and the secret pasted for it (the server answers camel-builder's call). */
+  secretRequest(id: string): Promise<SecretRequest>;
+  submitSecretRequest(id: string, secret: string): Promise<TokenRequestAnswer>;
 
   /** Bring your own Discord app: tokens go in, never come out. */
   apps(): Promise<DiscordApp[]>;

@@ -97,6 +97,8 @@ const LOG_LENGTH = 500;
 const KEY = /^[A-Za-z0-9_-]{1,80}$/;
 /** A token request's page, which its url input opens (request_bot_token): `<publicUrl>/connect/<id>`. */
 const CONNECT_PATH = "/connect/";
+/** A client secret request's page (request_client_secret): `<publicUrl>/client-secret/<id>`. */
+const SECRET_PATH = "/client-secret/";
 
 /**
  * A user's camel-builder agent's key in camelRun: `camel-builder-<user>` for production, and
@@ -144,7 +146,7 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
  * their approval in the identity token): what can't be undone.
  */
-const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot"] as const;
+const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall"] as const;
 /** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
 const BOT_ID = BOT_ID_SHAPE;
 
@@ -630,6 +632,76 @@ export class Builder {
     if (input) await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
   }
 
+  /** A client secret request of the owner's (request_client_secret), as its card and page show it; anyone else's: 404. */
+  async secretRequest(owner: string, id: string) {
+    const { rows: [row] } = await this.config.db.query(`
+      select r.id, r.app, a.name as app_name, r.fulfilled_at, r.expires_at, r.expires_at <= now() as expired
+      from builder_secret_requests r join discord_apps a on a.application_id = r.app where r.id = $1 and r.owner = $2`, [id, owner]);
+    if (!row) throw notFound("No such request");
+    return {
+      id: row.id as string, app: { id: row.app as string, name: row.app_name as string },
+      state: row.fulfilled_at ? "done" as const : row.expired ? "expired" as const : "pending" as const,
+      expiresAt: (row.expires_at as Date).toISOString(),
+      installRedirectUri: new URL("/auth/install/callback", this.config.publicUrl).toString(),
+      oauthPortalUrl: `https://discord.com/developers/applications/${row.app}/oauth2`,
+    };
+  }
+
+  /**
+   * The client secret the person pasted for a request: set on the app as its Settings do (checked with Discord, sealed;
+   * a wrong one is the AppError, and the request stays open), the request closed, and camel-builder's url input answered
+   * as the person. The secret goes to Discord and the vault only: never to camelRun, nor to the model.
+   */
+  async submitSecret(owner: string, id: string, secret: string): Promise<{ app: AppRecord; answered: boolean }> {
+    const request = await this.secretRequest(owner, id);
+    if (request.state !== "pending") throw new ApiError(409, "request_closed", request.state === "done" ? "A client secret was added for this already." : "This request expired. Ask camel-builder again.");
+    const app = await this.appsOn().setClientSecret(owner, request.app.id, secret);
+    const { rows: [row] } = await this.config.db.query(
+      "update builder_secret_requests set fulfilled_at = now() where id = $1 and fulfilled_at is null returning agent", [id]);
+    let answered = false;
+    if (row) {
+      try {
+        const page = this.secretPage(id);
+        const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
+        if (input) {
+          await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+          answered = true;
+        }
+      } catch (error) {
+        console.error(JSON.stringify({ type: "builder_secret_answer_failed", request: id, error: (error as Error).message }));
+      }
+    }
+    return { app, answered };
+  }
+
+  private secretPage(id: string) {
+    return new URL(`${SECRET_PATH}${id}`, this.config.publicUrl).toString();
+  }
+
+  /**
+   * request_client_secret: the person pastes their own Discord app's client secret on a page of this app (a card in the
+   * chat, a link in a DM), with the redirect to add on the app's OAuth2 page: then Add to Discord is Discord's one screen
+   * for its bot. The app answers the call once it is set (submitSecret); the call made again says so.
+   */
+  private async requestSecret(caller: { owner: string; agent: string }, args: { app: string }, context: ToolContext) {
+    const { db } = this.config;
+    if (context.idempotencyKey === context.callId) throw new Error("camelRun gave this call no key to find its answer by, so it can't ask");
+    const id = createHash("sha256").update(`secret:${caller.agent}:${context.idempotencyKey}`).digest("base64url").slice(0, 32);
+    this.pruneCalls();
+    if (!(await db.query("select 1 from builder_secret_requests where id = $1", [id])).rowCount) {
+      const app = await this.appsOn().get(caller.owner, args.app);
+      if (!app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
+      await db.query(`
+        insert into builder_secret_requests (id, owner, agent, app, expires_at) values ($1, $2, $3, $4, now() + make_interval(secs => $5))
+        on conflict (id) do nothing`, [id, caller.owner, caller.agent, app.applicationId, INPUT_EXPIRES_SECONDS]);
+    }
+    const request = await this.secretRequest(caller.owner, id).catch(error => { throw error instanceof ApiError ? new Error("This call's key is another call's") : error; });
+    const accepted = await context.requireUrl(this.secretPage(id), `Add ${request.app.name}'s client secret`);
+    if (request.state === "done") return { done: true, app: request.app };
+    if (!accepted) return { done: false, reason: "The person chose not to add it now" };
+    throw new Error("No client secret was added: the person closed the card first");
+  }
+
   /** An install request's link: Discord's one screen for its bot, which answers the request once the bot is in. */
   private installPage(bot: string, id: string) {
     return new URL(`/bots/${encodeURIComponent(bot)}/add?request=${encodeURIComponent(id)}`, this.config.publicUrl).toString();
@@ -808,6 +880,7 @@ export class Builder {
     const prune = (type: string, sql: string) => void this.config.db.query(sql).catch(error => console.error(JSON.stringify({ type, error: (error as Error).message })));
     prune("builder_calls_prune_failed", `delete from builder_calls where created_at < now() - interval '${ONCE_KEEP}'`);
     prune("builder_token_requests_prune_failed", `delete from builder_token_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
+    prune("builder_secret_requests_prune_failed", `delete from builder_secret_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
     prune("builder_install_requests_prune_failed", `delete from builder_install_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
   }
 
@@ -1266,6 +1339,12 @@ export class Builder {
         timeoutMs: 60_000,
         execute: async (args, context) => this.requestInstall(await this.caller(context.identity), args, context),
       }),
+      request_client_secret: tool({
+        description: "Ask the person for their own Discord app's client secret, in a card in the chat (a link in a DM) where they paste it, with the redirect to add on the app's OAuth2 page: the secret reaches the app, never the chat or you. With it, Add to Discord (request_install) is Discord's one screen for a bot under that app. `app`: its id (list_apps). Returns once they answer: done, or done false.",
+        input: schema.Object({ app: schema.String({ description: "The app's id (list_apps)" }) }),
+        timeoutMs: 60_000,
+        execute: async (args, context) => this.requestSecret(await this.caller(context.identity), args, context),
+      }),
       switch_app: tool({
         description: "Run a bot under one of the person's own Discord apps (`app`: its id; ready, and running no other bot), where it takes the app's name and its commands become the app's own (/roll), or back under the camel app (`app`: null), where it keeps its name. Its channels stay; needsAdding lists the servers its app still has to be added to, with a link for each to share (back on the camel app, the person adds it from the bot's page).",
         input: schema.Object({ bot, app: schema.Union([schema.String(), schema.Null()], { description: "An app's id (list_apps), or null for the camel app" }) }),
@@ -1392,6 +1471,23 @@ export class Builder {
           return this.once(context, caller, "rollback_bot",
             async () => ({ bot: found, version: (await bots.rollback(found.id, args.version, caller.owner)).version }),
             async kept => ({ bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version) }));
+        },
+      }),
+      uninstall: tool({
+        description: "Take a bot out of one of its channels (list_installs): it stops reading and answering there. The person approves it in a card that shows this call; don't call it again after a decline. Returns the channels it is still in.",
+        input: schema.Object({ bot: botId, guild: schema.String({ description: "The server's id" }), channel: schema.String({ description: "The channel's id" }) }),
+        needsApproval: true,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          return this.once(context, caller, "uninstall", async () => {
+            const found = await this.botById(caller.owner, args.bot);
+            const was = (await bots.get(caller.owner, found.id)).bindings.find(binding => binding.guildId === args.guild && binding.channelId === args.channel);
+            await bots.unbind(found.id, args.guild, args.channel);
+            return {
+              bot: found, removed: { guild: args.guild, guildName: was?.guildName ?? null, channel: args.channel, channelName: was?.channelName ?? null },
+              channels: (await bots.get(caller.owner, found.id)).bindings,
+            };
+          }, async kept => kept);
         },
       }),
       delete_bot: tool({

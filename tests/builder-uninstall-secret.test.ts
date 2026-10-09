@@ -1,0 +1,159 @@
+// camel-builder's uninstall (behind the person's approval, like delete_bot) and request_client_secret (a secure page
+// for an own app's client secret, like request_bot_token's): a real node on Postgres, Discord faked at its HTTP
+// boundary, camelRun at its API (tests/camelrun.ts).
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { LocalTokenVault } from "../src/discord/index.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+
+const APP = "500000000000000001";
+const GUILD = "100000000000000002";
+const GENERAL = "200000000000000002";
+const PLAYGROUND = "200000000000000003";
+const USERS = {
+  ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null },
+  bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
+};
+const publicUrl = "https://bots.example";
+const SECRET = "own-client-secret-0123456789";
+
+test("uninstall waits for the owner's approval; request_client_secret takes the secret on its own page, never in the chat", { skip, timeout: 120_000 }, async () => {
+  const discord = await new FakeRest().start();
+  const camelRun = await fakeCamelRun();
+  const v8 = new V8Exec({ prespawn: 1 });
+  const apps = new FakeApps();
+  let node: BotsNode | undefined;
+  after(async () => {
+    await node?.crash().catch(() => {});
+    v8.close();
+    await Promise.all([discord.stop(), camelRun.close()]);
+  });
+  discord.handler = async req => {
+    const app = await apps.handle(req);
+    if (app) return app;
+    if (req.method === "POST" && req.path === "/oauth2/token") {
+      const form = new URLSearchParams(req.body);
+      const [client, secret] = Buffer.from(String(req.headers.authorization ?? "").replace(/^Basic /, ""), "base64").toString().split(":");
+      if (client && apps.byId(client)) return secret === SECRET ? { body: { access_token: "cc", token_type: "Bearer" } } : { status: 401, body: { error: "invalid_client" } };
+      const user = form.get("code")!.split(":")[0];
+      return { body: { access_token: `token-${user}`, refresh_token: `refresh-${user}`, expires_in: 3600 } };
+    }
+    const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
+    if (req.path === "/users/@me" && user) return { body: USERS[user] };
+    if (req.path === "/users/@me/guilds" && user) return { body: [{ id: GUILD, name: "Test server", icon: null, owner: user === "ana", permissions: user === "ana" ? "8" : "0" }] };
+    if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }] };
+    if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+    return undefined;
+  };
+  const { pool } = await testDatabase();
+  node = await createNode({
+    node: "uninstall-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
+    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+    web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+    apps: { vault: new LocalTokenVault(randomBytes(32)) },
+  });
+  const base = node.url;
+  const signIn = async (user: keyof typeof USERS) => {
+    const state = new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
+    return (await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
+  };
+  const [ana, bo] = [await signIn("ana"), await signIn("bo")];
+  const api = async (cookie: string, method: string, path: string, json?: unknown) => {
+    const response = await fetch(`${base}${path}`, {
+      method, headers: { cookie, ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },
+      ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
+    });
+    return { status: response.status, body: response.status === 204 ? null : await response.json() };
+  };
+
+  const tools = `${publicUrl}/builder/mcp`;
+  const mcp = camelRun.recorded(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
+  const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
+  const call = async (name: string, args: Record<string, unknown>, options: { key?: string; approvedBy?: Record<string, unknown>; answer?: { action: "accept" | "decline" } } = {}) => {
+    const message = {
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}), ...(options.answer ? { inputResponses: { input_1: options.answer } } : {}) },
+    };
+    const request = options.approvedBy
+      ? new Request(tools, {
+        method: "POST", body: JSON.stringify(message),
+        headers: {
+          "content-type": "application/json", accept: "application/json, text/event-stream",
+          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
+        },
+      })
+      : await camelRun.runtime.request(tools, message, identity);
+    const result = (await (await mcp(request)).json()).result;
+    if (result.resultType === "input_required") return { asked: (result.inputRequests.input_1?.params ?? Object.values(result.inputRequests)[0]) as { mode?: string; url?: string; message: string }, value: null as any };
+    const text = (result.content[0] as { text: string }).text;
+    return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
+  };
+
+  // uninstall: a bot in two channels of a server the camel app is in.
+  await pool().query("insert into discord_guilds (guild, name, installed) values ($1, 'Test server', true)", [GUILD]);
+  const bot = (await api(ana, "POST", "/api/bots", { name: "dice", description: "Rolls dice" })).body.id as string;
+  assert.equal((await api(ana, "POST", `/api/bots/${bot}/release`, {})).status, 200);
+  for (const channel of [GENERAL, PLAYGROUND]) assert.equal((await api(ana, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: channel })).status, 201);
+  // It asks first; someone else's approval, or none, isn't the owner's.
+  assert.ok((await call("uninstall", { bot, guild: GUILD, channel: GENERAL }, { key: "un-1" })).asked);
+  assert.match(String((await call("uninstall", { bot, guild: GUILD, channel: GENERAL }, { key: "un-1", approvedBy: { via: "api", from: USERS.bo.id } })).value), /needs the person's own approval/);
+  const removed = await call("uninstall", { bot, guild: GUILD, channel: GENERAL }, { key: "un-1", approvedBy: { via: "api", from: USERS.ana.id } });
+  assert.deepEqual(removed.value, {
+    bot: { id: bot, name: "dice" }, removed: { guild: GUILD, guildName: "Test server", channel: GENERAL, channelName: "general" },
+    channels: [{ guildId: GUILD, guildName: "Test server", channelId: PLAYGROUND, channelName: "playground" }],
+  });
+  // Made again after a lost connection: the same answer, not "not in that channel".
+  assert.deepEqual((await call("uninstall", { bot, guild: GUILD, channel: GENERAL }, { key: "un-1", approvedBy: { via: "api", from: USERS.ana.id } })).value, removed.value);
+  assert.match(String((await call("uninstall", { bot, guild: GUILD, channel: GENERAL }, { key: "un-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /not in that channel/);
+  assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}`)).body.bindings.map((binding: { channelId: string }) => binding.channelId), [PLAYGROUND]);
+
+  // request_client_secret: for one of the person's apps only.
+  const own = apps.add({ owner: USERS.ana.id, username: "Tally" });
+  assert.equal((await api(ana, "POST", "/api/apps", { token: own.token })).status, 200);
+  assert.match(String((await call("request_client_secret", { app: "700000000000009999" }, { key: "sec-0" })).value), /No Discord app/);
+  const { asked } = await call("request_client_secret", { app: own.id }, { key: "sec-1" });
+  assert.ok(asked);
+  const [, id] = new RegExp(`^${publicUrl}/client-secret/([A-Za-z0-9_-]{32})$`).exec(asked.url!) ?? [];
+  assert.ok(id, asked.url);
+  assert.equal(asked.message, "Add Tally's client secret");
+  const input = camelRun.ask(identity.agent, { kind: "url", message: asked.message, detail: { url: asked.url!, origin: publicUrl }, audience: [USERS.ana.id] });
+
+  // Its page: what to do, the owner's only.
+  const shown = await api(ana, "GET", `/api/builder/secret-requests/${id}`);
+  assert.deepEqual({ ...shown.body, expiresAt: undefined }, {
+    id, app: { id: own.id, name: "Tally" }, state: "pending", expiresAt: undefined,
+    installRedirectUri: `${publicUrl}/auth/install/callback`, oauthPortalUrl: `https://discord.com/developers/applications/${own.id}/oauth2`,
+  });
+  assert.equal((await api(bo, "GET", `/api/builder/secret-requests/${id}`)).status, 404);
+  assert.equal((await api(bo, "POST", `/api/builder/secret-requests/${id}`, { secret: SECRET })).status, 404);
+  // One Discord doesn't take: said so, and the request stays open.
+  const wrong = await api(ana, "POST", `/api/builder/secret-requests/${id}`, { secret: "not-the-secret-0123456789" });
+  assert.deepEqual([wrong.status, wrong.body.error.code], [400, "invalid_secret"]);
+  assert.equal(input.state, "pending");
+  // The right one: set on the app, and camel-builder's question answered as the person, with nothing in it.
+  const added = await api(ana, "POST", `/api/builder/secret-requests/${id}`, { secret: SECRET });
+  assert.equal(added.status, 200, JSON.stringify(added.body));
+  assert.deepEqual([added.body.app.clientSecret, added.body.answered], [true, true]);
+  assert.ok(!JSON.stringify(added.body).includes(SECRET));
+  assert.equal(input.state, "answered");
+  assert.deepEqual(input.answer?.by, { via: "api", from: { id: USERS.ana.id } });
+  assert.equal(input.answer?.content, undefined);
+  assert.equal((await api(ana, "GET", `/api/builder/secret-requests/${id}`)).body.state, "done");
+  assert.equal((await api(ana, "POST", `/api/builder/secret-requests/${id}`, { secret: SECRET })).body.error.code, "request_closed");
+  // The call made again: done, with the app; the secret never reached camelRun.
+  assert.deepEqual((await call("request_client_secret", { app: own.id }, { key: "sec-1", answer: { action: "accept" } })).value, { done: true, app: { id: own.id, name: "Tally" } });
+  assert.ok(!JSON.stringify(camelRun.calls).includes(SECRET));
+  // Declined: done false.
+  assert.ok((await call("request_client_secret", { app: own.id }, { key: "sec-2" })).asked);
+  assert.deepEqual((await call("request_client_secret", { app: own.id }, { key: "sec-2", answer: { action: "decline" } })).value, { done: false, reason: "The person chose not to add it now" });
+});

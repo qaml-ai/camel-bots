@@ -51,6 +51,7 @@ const APPROVALS: Record<string, { verb: string; yes: string; no: string; danger?
   publish_bot: { verb: "Publish", yes: "Publish", no: "Not now" },
   rollback_bot: { verb: "Roll back", yes: "Roll back", no: "Not now" },
   delete_bot: { verb: "Delete", yes: "Delete it", no: "Keep it", danger: true },
+  uninstall: { verb: "Remove", yes: "Remove it", no: "Keep it", danger: true },
 };
 
 const toolName = (name: string) => name.replace(/^bot__/, "");
@@ -271,7 +272,7 @@ export class BuilderDm {
     if (input.kind === "approval") {
       const tool = toolName(String(input.detail.tool ?? ""));
       const known = APPROVALS[tool];
-      const args = (input.detail.arguments ?? {}) as { bot?: unknown; version?: unknown; summary?: unknown };
+      const args = (input.detail.arguments ?? {}) as { bot?: unknown; version?: unknown; summary?: unknown; channel?: unknown };
       const name = typeof args.bot === "string"
         ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, owner])).rows[0]?.name as string | undefined
         : undefined;
@@ -280,6 +281,7 @@ export class BuilderDm {
         ...(tool === "publish_bot" && typeof args.version === "number" ? [`-# Version ${args.version} again`] : []),
         ...(typeof args.summary === "string" && args.summary.trim() ? [`> ${clipText(args.summary.trim(), 300)}`] : []),
         ...(tool === "delete_bot" ? ["-# Its code, versions and data go for good."] : []),
+        ...(tool === "uninstall" && typeof args.channel === "string" && /^\d{15,21}$/.test(args.channel) ? [`-# From <#${args.channel}>: it stops reading and answering there.`] : []),
       ];
       return {
         content: lines.join("\n"),
@@ -292,7 +294,8 @@ export class BuilderDm {
     if (input.kind === "url") {
       const url = String(input.detail.url ?? "");
       // The app's own install page (request_install) is Discord's "add to a server" screen.
-      const label = /^\/bots\/[^/]+\/add$/.test(URL.canParse(url) ? new URL(url).pathname : "") ? "Add to Discord" : "Open";
+      const path = URL.canParse(url) ? new URL(url).pathname : "";
+      const label = /^\/bots\/[^/]+\/add$/.test(path) ? "Add to Discord" : /^\/client-secret\/[^/]+$/.test(path) ? "Add the client secret" : "Open";
       return { content: `**${clipText(input.message, 300)}**\n-# It opens in your browser.`, components: url.startsWith("https://") ? [row([button(label, ButtonStyle.link, { url })])] : [] };
     }
     const questions = (input.detail.questions ?? []) as Question[];

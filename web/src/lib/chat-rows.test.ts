@@ -1,6 +1,6 @@
 import type { AssistantChatMessage, ChatInput, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
-import { cardKind, chatRows, installRequestBot, tokenRequestId } from "./chat-rows";
+import { cardKind, chatRows, installRequestBot, secretRequestId, tokenRequestId } from "./chat-rows";
 
 const bots = [
   { id: "b1", name: "mochi" },
@@ -29,6 +29,14 @@ describe("cards in the chat", () => {
     expect(cardKind(tool("8", "something", {}, { state: "input_required", input: input("url", { url: "https://camel.example/docs" }) }))).toBeNull();
     expect(cardKind(tool("9", "bot__check", { bot: "b1" }))).toBeNull();
     expect(cardKind(tool("10", "read", { path: "/bot/bot.ts" }))).toBeNull();
+  });
+
+  it("show request_client_secret's page as its own card, and uninstall as an approval", () => {
+    expect(cardKind(tool("1", "bot__request_client_secret", { app: "1" }))).toBe("secret");
+    expect(cardKind(tool("2", "something", {}, { state: "input_required", input: input("url", { url: "https://camel.example/client-secret/abc_12-3" }) }))).toBe("secret");
+    expect(secretRequestId("http://localhost:5178/client-secret/xyz")).toBe("xyz");
+    expect(secretRequestId("https://camel.example/client-secret/xyz/more")).toBeNull();
+    expect(cardKind(tool("3", "bot__uninstall", { bot: "b1", guild: "g", channel: "c" }))).toBe("approval");
   });
 
   it("show request_install's Discord screen as its own card, by its path with a request", () => {

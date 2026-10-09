@@ -120,6 +120,25 @@ export const botRoute = createRoute({
   },
 });
 
+// A client secret camel-builder asked for (request_client_secret), on a page of its own: where a DM's link goes.
+const ClientSecretPage = lazy(() => import("@/pages/client-secret-page").then((module) => ({ default: module.ClientSecretPage })));
+const clientSecret = createRoute({
+  getParentRoute: () => root,
+  path: "/client-secret/$requestId",
+  component: function ClientSecret() {
+    const { requestId } = clientSecret.useParams();
+    return (
+      <RequireMe>
+        {() => (
+          <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+            <ClientSecretPage requestId={requestId} />
+          </Suspense>
+        )}
+      </RequireMe>
+    );
+  },
+});
+
 // Mock mode only: stands in for Discord's install page.
 const MockDiscordInstall =
   import.meta.env.VITE_API === "mock"
@@ -158,7 +177,7 @@ const mockAppInstall = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, mockInstall, mockAppInstall] : [index, create, botRoute]),
+  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, clientSecret, mockInstall, mockAppInstall] : [index, create, botRoute, clientSecret]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

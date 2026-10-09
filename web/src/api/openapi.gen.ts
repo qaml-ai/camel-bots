@@ -660,6 +660,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/builder/secret-requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A Discord app's client secret camel-builder asked the user for (request_client_secret: its url input's page is /client-secret/{requestId}). The user's own only */
+        get: operations["getApiBuilderSecretrequestsBy_requestId"];
+        put?: never;
+        /** Add the client secret camel-builder asked for: checked with Discord and sealed as the app's Settings do, and camel-builder's question answered as the user. 409 request_closed when done or expired; invalid_secret when Discord refuses it (the request stays open) */
+        post: operations["postApiBuilderSecretrequestsBy_requestId"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/builder/token-requests/{requestId}": {
         parameters: {
             query?: never;
@@ -1211,6 +1229,26 @@ export interface components {
              */
             state: "pending" | "done" | "expired";
             expiresAt: string;
+        };
+        SecretRequest: {
+            id: string;
+            /** @description The app whose client secret it asks for */
+            app: {
+                id: string;
+                name: string;
+            };
+            /** @enum {string} */
+            state: "pending" | "done" | "expired";
+            expiresAt: string;
+            /** @description The redirect to add under the app's OAuth2 Redirects */
+            installRedirectUri: string;
+            /** @description The app's OAuth2 page in Discord's developer portal */
+            oauthPortalUrl: string;
+        };
+        SecretAdded: {
+            app: components["schemas"]["DiscordApp"];
+            /** @description Whether camel-builder was told */
+            answered: boolean;
         };
         TokenAdded: {
             app: components["schemas"]["DiscordApp"];
@@ -2746,6 +2784,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BuilderSession"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBuilderSecretrequestsBy_requestId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretRequest"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBuilderSecretrequestsBy_requestId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppClientSecret"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretAdded"];
                 };
             };
             /** @description An error */

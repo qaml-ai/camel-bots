@@ -101,6 +101,24 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         declined: "Kept the current version",
         failed: "Didn't go back",
       };
+    case "uninstall": {
+      // The channel by its name: from the bot while it's there, from the result once it's gone.
+      const removed = result?.removed as { channelName?: unknown; guildName?: unknown } | undefined;
+      const channel = typeof args.channel === "string" ? bot?.bindings.find((binding) => binding.channelId === args.channel) : undefined;
+      const channelName = channel?.channelName ?? (typeof removed?.channelName === "string" ? removed.channelName : null);
+      const guildName = channel?.guildName ?? (typeof removed?.guildName === "string" ? removed.guildName : null);
+      const from = channelName ? `#${channelName}${guildName ? ` on ${guildName}` : ""}` : "that channel";
+      return {
+        title: `Remove ${name} from ${from}?`,
+        detail: `${name} stops reading and answering in ${from}. Its other channels, code and data stay; you can add it back any time.`,
+        confirm: "Remove it",
+        tone: "danger",
+        busy: "Removing…",
+        done: `You removed ${name} from ${from}`,
+        declined: `${name} stays in ${from}`,
+        failed: "Didn't remove it",
+      };
+    }
     case "delete_bot":
       return {
         title: `Delete ${name}?`,

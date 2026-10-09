@@ -9,7 +9,8 @@ import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { approvalWords, closedWords } from "@/lib/approval";
 import { botById, findBot } from "@/lib/cards";
-import { type CardKind, installRequestBot, tokenRequestId } from "@/lib/chat-rows";
+import { type CardKind, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
+import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
 import { toolName } from "@/lib/steps";
 import { cn } from "@/lib/utils";
@@ -35,6 +36,7 @@ export const CARDS: Record<CardKind, (props: CardProps) => ReactNode> = {
   approval: ApprovalCard,
   token: TokenCard,
   install: InstallRequestCard,
+  secret: SecretRequestCard,
 };
 
 export const BLURPLE = "#5865f2";
@@ -451,6 +453,75 @@ function InstallRequestCard({ part, chat, bots, onMention }: CardProps) {
           </span>
         ) : null}
       </div>
+    </Embed>
+  );
+}
+
+/**
+ * request_client_secret: the person pastes their own Discord app's client secret here (or on its page, from a DM), with
+ * the redirect to add first. It goes to camel bots only (POST /api/builder/secret-requests/:id), which answers the
+ * call: camel-builder never sees it.
+ */
+function SecretRequestCard({ part }: CardProps) {
+  const client = useQueryClient();
+  const input = part.state === "input_required" ? part.input : undefined;
+  const id = secretRequestId(input?.detail.url);
+  const request = useQuery({ queryKey: ["builder", "secret-requests", id], queryFn: () => api.secretRequest(id!), enabled: !!id, retry: false });
+  const [saved, setSaved] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const outcome = inputOutcome(part);
+  const data = part.result?.data as { done?: boolean; app?: { name?: string } } | undefined;
+  if (saved || (outcome === "done" && data?.done)) {
+    return (
+      <Embed accent={GREEN}>
+        <p className="font-semibold text-dc-strong">Client secret saved{request.data ? ` for ${request.data.app.name}` : data?.app?.name ? ` for ${data.app.name}` : ""}</p>
+        <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
+          <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
+          <span>
+            Kept privately. <span className="whitespace-nowrap">camel-builder</span> never saw it.
+          </span>
+        </p>
+      </Embed>
+    );
+  }
+  if (!input) {
+    const closed = closedWords(outcome);
+    if (closed) return <Resolved tone="muted">{closed}</Resolved>;
+    if (outcome === "declined" || (outcome === "done" && data?.done === false)) return <Resolved tone="muted">No client secret added</Resolved>;
+    if (outcome === "failed") return <Resolved tone="warn">The client secret request didn't go through</Resolved>;
+    return null;
+  }
+  const asked = request.data;
+  return (
+    <Embed accent={BLURPLE}>
+      <p className="font-semibold text-dc-strong">{asked ? `${asked.app.name}'s client secret` : "Your app's client secret"}</p>
+      <p className="text-[13px] text-muted-foreground">With it, Add to Discord is Discord's own screen for its bot. It goes straight to camel bots, not into the chat.</p>
+      {request.isError ? <p role="alert" className="text-sm text-dc-red-text">{errorText(request.error)}</p> : null}
+      {asked ? (
+        <ClientSecretForm
+          appName={asked.app.name}
+          oauthPortalUrl={asked.oauthPortalUrl}
+          installRedirectUri={asked.installRedirectUri}
+          busy={busy}
+          submitLabel="Save"
+          onSecret={async (secret) => {
+            setBusy(true);
+            setProblem(null);
+            try {
+              const answer = await api.submitSecretRequest(asked.id, secret);
+              storeApp(client, answer.app);
+              setSaved(true);
+            } catch (error) {
+              setProblem(errorText(error));
+              throw error;
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      ) : null}
+      {problem ? <p role="alert" className="text-sm text-dc-red-text">{problem}</p> : null}
     </Embed>
   );
 }

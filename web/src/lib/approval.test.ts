@@ -55,3 +55,18 @@ it("says why a call closed without an answer", () => {
   expect(closedWords("declined")).toBeNull();
   expect(closedWords("done")).toBeNull();
 });
+
+it("words taking a bot out of a channel by the channel's name, from the bot, or from the result once it's gone", () => {
+  expect(approvalWords("bot__uninstall", { bot: "b1", guild: "g", channel: "c" }, mochi)).toMatchObject({
+    title: "Remove mochi from #dice-tower on Dice Goblins?",
+    detail: "mochi stops reading and answering in #dice-tower on Dice Goblins. Its other channels, code and data stay; you can add it back any time.",
+    confirm: "Remove it",
+    tone: "danger",
+    declined: "mochi stays in #dice-tower on Dice Goblins",
+  });
+  const gone = { ...mochi, bindings: [] };
+  expect(approvalWords("bot__uninstall", { bot: "b1", guild: "g", channel: "c" }, gone, { removed: { channel: "c", channelName: "dice-tower", guildName: "Dice Goblins" } }).done).toBe(
+    "You removed mochi from #dice-tower on Dice Goblins",
+  );
+  expect(approvalWords("bot__uninstall", { bot: "b1", guild: "g", channel: "x" }, gone).title).toBe("Remove mochi from that channel?");
+});

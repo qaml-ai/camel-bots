@@ -475,6 +475,21 @@ export const mockApi: Api = {
     save(state);
     return { app, answered: answerTokenRequest(id) };
   },
+  /** Mock mode: any request is for the first of your apps (camel-builder's mock doesn't ask for secrets). */
+  async secretRequest(id) {
+    await latency();
+    const app = state.apps[0]?.app;
+    if (!app) throw new ApiError(404, "not_found", "That request isn't there anymore.");
+    return {
+      id, app: { id: app.id, name: app.name }, state: app.clientSecret ? "done" : "pending", expiresAt: Date.now() + 86_400_000,
+      installRedirectUri: app.installRedirectUri, oauthPortalUrl: app.oauthPortalUrl,
+    };
+  },
+  async submitSecretRequest(id, secret) {
+    const request = await mockApi.secretRequest(id);
+    if (request.state !== "pending") throw new ApiError(409, "request_closed", "A client secret was added for this already.");
+    return { app: await apps.setAppClientSecret(request.app.id, secret), answered: false };
+  },
   exportUrl: (id) => `data:application/json,${encodeURIComponent(JSON.stringify({ bot: id, testData: find(id).testData }))}`,
 
   async builder() {

@@ -9,10 +9,10 @@ import { toolName } from "./steps";
  */
 
 /** Which card a call shows as: keyed by what it asks (`input.kind`) and its tool, so more can join. */
-export type CardKind = "question" | "approval" | "token" | "install";
+export type CardKind = "question" | "approval" | "token" | "install" | "secret";
 
 /** The tools that ask before they run (camel-builder's approvals, docs/builder.md). */
-const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot"]);
+const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot", "uninstall"]);
 /** A url input for a bot token: `/connect/<request id>`, recognized by its path, not its origin. */
 export const CONNECT_PATH = /^\/connect\/([A-Za-z0-9_-]+)$/;
 
@@ -21,6 +21,17 @@ export function tokenRequestId(url: string | undefined): string | null {
   if (!url) return null;
   try {
     return CONNECT_PATH.exec(new URL(url, "https://camel.invalid").pathname)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** A url input for a client secret (request_client_secret): `/client-secret/<request id>`; its request, else null. */
+export const SECRET_PATH = /^\/client-secret\/([A-Za-z0-9_-]+)$/;
+export function secretRequestId(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    return SECRET_PATH.exec(new URL(url, "https://camel.invalid").pathname)?.[1] ?? null;
   } catch {
     return null;
   }
@@ -45,6 +56,7 @@ export function cardKind(part: ToolPart): CardKind | null {
   if (kind === "approval" || (part.name.startsWith("bot__") && APPROVALS.has(name))) return "approval";
   if ((kind === "url" && tokenRequestId(part.input?.detail.url)) || name === "request_bot_token") return "token";
   if ((kind === "url" && installRequestBot(part.input?.detail.url)) || name === "request_install") return "install";
+  if ((kind === "url" && secretRequestId(part.input?.detail.url)) || name === "request_client_secret") return "secret";
   return null;
 }
 

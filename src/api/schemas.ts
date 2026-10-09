@@ -248,6 +248,18 @@ export const TokenRequest = z.object({
   state: z.enum(["pending", "done", "expired"]).describe("done: a token was added; a pending one can still be closed in the chat (a newer message closes it)"),
   expiresAt: z.string(),
 }).meta({ id: "TokenRequest" });
+export const SecretRequest = z.object({
+  id: z.string(),
+  app: z.object({ id: snowflake, name: z.string() }).describe("The app whose client secret it asks for"),
+  state: z.enum(["pending", "done", "expired"]),
+  expiresAt: z.string(),
+  installRedirectUri: z.string().describe("The redirect to add under the app's OAuth2 Redirects"),
+  oauthPortalUrl: z.string().describe("The app's OAuth2 page in Discord's developer portal"),
+}).meta({ id: "SecretRequest" });
+export const SecretAdded = z.object({
+  app: DiscordApp,
+  answered: z.boolean().describe("Whether camel-builder was told"),
+}).meta({ id: "SecretAdded" });
 export const TokenAdded = z.object({
   app: DiscordApp,
   answered: z.boolean().describe("Whether camel-builder was told; when false, accept its input from the chat"),
