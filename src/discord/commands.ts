@@ -296,8 +296,10 @@ export class CommandRegistrar {
   /**
    * On a release (or rollback, rename, move) of a bot: sync every guild it is bound to. Each is tried, so one that fails
    * doesn't keep the others behind; the first failure is thrown after. But when Discord didn't answer in time, or is
-   * limiting requests, the rest aren't tried (each would wait as long, one after another): they are logged as not
-   * attempted, and a sync (the next release, or moving the bot where it is) catches them up.
+   * limiting all of the token's requests (its global limit), the rest aren't tried (each would wait as long, or fail
+   * the same, one after another): they are logged as not attempted, and a sync (the next release, or moving the bot
+   * where it is) catches them up. One server's limit (commands are limited per server: a day's creates, say) is that
+   * server's alone, and the others go on.
    */
   async registerBot(bot: string): Promise<SyncResult[]> {
     const results: SyncResult[] = [];
@@ -307,8 +309,9 @@ export class CommandRegistrar {
       try { results.push(await this.syncGuild(guild, bot)); }
       catch (error) {
         failures.push(error);
-        if (error instanceof DiscordTimeoutError || error instanceof RateLimitedError) {
-          if (index + 1 < guilds.length) console.error(JSON.stringify({ type: "register_bot_stopped", bot, after: guild, reason: error.name, notAttempted: guilds.slice(index + 1) }));
+        const reason = error instanceof DiscordTimeoutError ? "timeout" : error instanceof RateLimitedError && error.global ? "global rate limit" : null;
+        if (reason) {
+          if (index + 1 < guilds.length) console.error(JSON.stringify({ type: "register_bot_stopped", bot, after: guild, reason, notAttempted: guilds.slice(index + 1) }));
           break;
         }
       }

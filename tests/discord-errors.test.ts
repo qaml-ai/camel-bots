@@ -35,6 +35,12 @@ test("Discord's answer as it said it; a rate limit or no answer said plainly; an
   assert.equal(discordFailure("Discord couldn't check the token", refused), "Discord couldn't check the token: Must be 32 or fewer in length.");
   assert.equal(discordFailure("Discord couldn't check the token", silent), "Discord didn't answer in time; try again");
   assert.equal(discordFailure("Discord couldn't list the bot's servers", limited), "Discord is rate limiting this; try again in 30 s");
+  // Which call, and whose app, are in the log.
+  let said = "";
+  const lines = logged(() => { said = discordFailure("Discord couldn't be asked", new TypeError("fetch failed"), "700000000000000001"); });
+  assert.equal(said, "Something went wrong talking to Discord; try again");
+  assert.deepEqual(lines, [{ type: "discord_call_failed", what: "Discord couldn't be asked", app: "700000000000000001", error: "TypeError: fetch failed" }]);
+  assert.deepEqual(logged(() => discordFailure("Discord couldn't check the token", new TypeError("fetch failed"))), [{ type: "discord_call_failed", what: "Discord couldn't check the token", error: "TypeError: fetch failed" }]);
 });
 
 test("after a move: Discord's answer quoted, a rate limit said once, and an unknown failure logged with its step", () => {
@@ -44,7 +50,11 @@ test("after a move: Discord's answer quoted, a rate limit said once, and an unkn
   assert.equal(rateLimited, "The bot moved, but its commands in its servers couldn't be updated. Discord is rate limiting this; try again in 30 s. Move it there again to retry.");
   assert.doesNotMatch(rateLimited, /Discord said: Discord/);
   assert.equal(message(new MoveIncomplete("old app", silent)), "The bot moved, with its commands where it is now, but its old Discord app's commands couldn't be removed (they reach no bot). Discord didn't answer in time.");
-  assert.equal(message(limited), "Discord didn't take the bot's commands. Discord is rate limiting this; try again in 30 s.");
+  // Not after a move (creating a bot under an app, say): "Discord" once, too.
+  assert.equal(message(refused), "The bot's commands couldn't be set up. Discord said: Must be 32 or fewer in length.");
+  assert.equal(message(limited), "The bot's commands couldn't be set up. Discord is rate limiting this; try again in 30 s.");
+  assert.equal(message(silent), "The bot's commands couldn't be set up. Discord didn't answer in time; try again.");
+  for (const error of [refused, limited, silent]) assert.doesNotMatch(message(error), /Discord.*Discord/);
 
   // Ours to look into: logged with the bot and the step; the person reads only that something went wrong.
   let error: unknown;

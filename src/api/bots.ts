@@ -647,7 +647,11 @@ export function refusalError(error: unknown, bot: string) {
     if (error.cause instanceof ManifestError) return new ApiError(422, "manifest_invalid", `${moved}: ${error.cause.message}`);
     return new ApiError(502, "discord", `${moved}. ${why(error.cause)}.${error.step === "old app" ? "" : " Move it there again to retry."}`);
   }
-  if (discord(error) || error instanceof DiscordTimeoutError) return new ApiError(502, "discord", `Discord didn't take the bot's commands. ${why(error)}.`);
+  if (discord(error) || error instanceof DiscordTimeoutError) {
+    // "Discord" once: its answer ("Discord said: …"), or what happened, with when to try again.
+    const said = error instanceof DiscordApiError ? why(error) : discordMessage(error);
+    return new ApiError(502, "discord", `The bot's commands couldn't be set up. ${said}.`);
+  }
   return conflictError(error);
 }
 
