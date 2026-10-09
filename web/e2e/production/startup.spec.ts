@@ -1,0 +1,112 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const botId = "b46a89c3ff7dbf0b3";
+// These must survive the callback and reload as strings, without rounding Discord's large IDs.
+const guildId = "1061384544193892392";
+const channelId = "1061384544193892393";
+const returned = `/bots/${botId}?installed=1&guildId=${guildId}`;
+const bot = {
+  id: botId, name: "penny", description: "Test bot", avatarEmoji: "🐧", status: "draft",
+  releasedVersion: null, bindings: [], updatedAt: "2026-10-09T12:00:00Z", draftChanged: true,
+  lastActivityAt: null, app: null,
+};
+
+async function signedOut(page: Page) {
+  await page.route("**/api/**", (route) => route.fulfill({ status: 401, json: { error: "signed out" } }));
+}
+
+test("the shipped build loads the sign-in page", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await signedOut(page);
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
+  await expect(page.locator("#startup")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a signed-in install return opens the channel picker, and home still renders", async ({ page }) => {
+  const errors: string[] = [];
+  const unexpected: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === `/api/bots/${botId}/live`) return route.fulfill({ contentType: "text/event-stream", body: ": ready\n\n" });
+    const responses: Record<string, unknown> = {
+      "/api/me": { id: "test-user", name: "Rowan", avatarUrl: null },
+      "/api/bots": [bot],
+      [`/api/bots/${botId}`]: bot,
+      "/api/guilds": [{ id: guildId, name: "Test Server", iconUrl: null, canManage: true, botInstalled: true }],
+      [`/api/guilds/${guildId}/channels`]: [{ id: channelId, name: "general", category: null }],
+      [`/api/bots/${botId}/versions`]: [],
+      [`/api/bots/${botId}/check`]: { ok: true, problems: [] },
+      [`/api/bots/${botId}/preview`]: { runs: [], rev: 0 },
+      [`/api/bots/${botId}/preview/schedules`]: [],
+      [`/api/bots/${botId}/events`]: { items: [], nextCursor: null },
+      [`/api/bots/${botId}/logs`]: { items: [], nextCursor: null },
+      "/api/builder": { endpoint: "/builder", agentId: null, openBot: null },
+      "/api/builder/budget": { dailyUsd: 10, spentUsd: 0, previewsUsd: 0 },
+    };
+    if (path.startsWith("/api/builder/chat")) return route.fulfill({ status: 503, json: { error: "offline" } });
+    if (path in responses) return route.fulfill({ json: responses[path] });
+    unexpected.push(path);
+    return route.fulfill({ status: 500, json: { error: "Unexpected test request" } });
+  });
+  // The chat can render even when its stream is unavailable; no real bot or conversation is created.
+  await page.goto(returned);
+  const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("status")).toHaveText("camel bots is in Test Server now. Pick a channel for penny.");
+  await expect(dialog.getByRole("button", { name: "Add penny to #general" })).toBeEnabled();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
+  expect(unexpected).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+for (const path of ["/", returned]) {
+  test(`blocked application assets show recovery instructions at ${path}`, async ({ page }, testInfo) => {
+    await page.clock.install();
+    await signedOut(page);
+    // Both CSS and JavaScript may be unavailable. The recovery screen must need neither.
+    await page.route("**/assets/**", (route) => route.abort("blockedbyclient"));
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: "Camel couldn't load" })).toBeVisible();
+    await expect(page.getByText("Check your connection, then reload the page to try again.")).toBeVisible();
+    await expect(page.locator("#startup")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+    if (path === "/") await page.screenshot({ path: testInfo.outputPath("startup-recovery.png") });
+
+    await page.unroute("**/assets/**");
+    await page.getByRole("link", { name: "Reload page" }).click();
+    await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
+    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(path);
+    await expect(page.locator("#startup")).toHaveCount(0);
+  });
+}
+
+test("an exception before React mounts also leaves a recovery screen", async ({ page }) => {
+  await page.clock.install();
+  await page.route(/\/assets\/index-[^/]+\.js$/, (route) => route.fulfill({
+    contentType: "text/javascript", body: 'throw new Error("Startup failed");',
+  }));
+  await page.goto(returned);
+  await page.clock.fastForward(10_001);
+  await expect(page.getByRole("heading", { name: "Camel couldn't load" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Reload page" })).toBeVisible();
+});
+
+test("a slow start says it's loading, but an ordinary load doesn't flash that", async ({ page }) => {
+  await page.clock.install();
+  // The entry never arrives: the page stays on the startup screen.
+  await page.route(/\/assets\/index-[^/]+\.js$/, () => {});
+  await page.goto(returned, { waitUntil: "commit" });
+  const heading = page.locator("#startup h1");
+  await heading.waitFor({ state: "attached" });
+  expect(await heading.evaluate((element) => getComputedStyle(element).visibility)).toBe("hidden");
+  await page.clock.fastForward(801);
+  await expect(page.getByRole("heading", { name: "Loading Camel…" })).toBeVisible();
+  // Neither timer may wait for DOMContentLoaded: the hung module prevents that event.
+  await page.clock.fastForward(10_000);
+  await expect(page.getByRole("heading", { name: "Camel couldn't load" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Reload page" })).toBeVisible();
+});

@@ -127,6 +127,13 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   });
   const base = node.url;
 
+  // A file-looking URL outside the web handler must not inherit a CDN's cacheable default for 404s either.
+  for (const method of ["GET", "HEAD"]) {
+    const missing = await fetch(`${base}/healthz/missing.js`, { method });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.headers.get("cache-control"), "no-store");
+  }
+
   // Sign in: the redirect carries a state and a PKCE challenge, the callback exchanges the code with its verifier.
   const signIn = async (user: keyof typeof USERS) => {
     const start = await fetch(`${base}/auth/discord`, { redirect: "manual" });

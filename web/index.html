@@ -6,9 +6,126 @@
     <meta name="description" content="Describe a Discord bot in plain words, try it, and add it to your server." />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐫</text></svg>" />
     <title>Camel</title>
+    <script>
+      // This must run before the entry script and stylesheet: neither React nor Vite's lazy-import handler can
+      // recover a failure of the entry itself. The same guard is used by src/lib/stale-build.ts.
+      (function () {
+        var recovering = false;
+        var refreshing = false;
+        var failedUrl = null;
+        function ready(run) {
+          if (document.readyState !== "loading" || document.getElementById("startup")) return run();
+          // DOMContentLoaded waits for module scripts, including a hung entry. Only wait for the HTML to be parsed.
+          document.addEventListener("readystatechange", function parsed() {
+            if (document.readyState === "loading") return;
+            document.removeEventListener("readystatechange", parsed);
+            run();
+          });
+        }
+        function failed() {
+          ready(function () {
+            var startup = document.getElementById("startup");
+            if (!startup) return;
+            startup.classList.add("failed");
+            startup.querySelector("h1").textContent = "Camel couldn't load";
+            document.getElementById("startup-help").hidden = false;
+          });
+        }
+        function asset(element) {
+          if (!element || (element.tagName !== "SCRIPT" && !(element.tagName === "LINK" && /^(stylesheet|modulepreload)$/.test(element.rel)))) return null;
+          var value = element.src || element.href;
+          if (!value) return null;
+          var url = new URL(value, document.baseURI);
+          return url.origin === location.origin && url.pathname.startsWith("/assets/") ? url.href : null;
+        }
+        function reserveReload() {
+          try {
+            var key = "camel-bots:stale-build-reload";
+            var now = Date.now();
+            var last = Number(sessionStorage.getItem(key) || 0);
+            if (last && now - last < 60000) return false;
+            sessionStorage.setItem(key, String(now));
+            return true;
+          } catch (_) {
+            // Without a persistent guard, a reload could loop. Leave the manual recovery link instead.
+            return false;
+          }
+        }
+        function refreshAssets() {
+          if (refreshing) return;
+          refreshing = true;
+          var urls = new Set(failedUrl ? [failedUrl] : []);
+          document.querySelectorAll("script[src], link[href]").forEach(function (element) {
+            var href = asset(element);
+            if (href) urls.add(href);
+          });
+          var controller = new AbortController();
+          var timeout = setTimeout(function () { controller.abort(); }, 6000);
+          // A normal reload may reuse a cached 404. Refresh the HTTP cache and read the whole response before
+          // reloading. Even if an old file is gone, new HTML on the reload may name a working build's files.
+          Promise.allSettled(Array.from(urls, function (href) {
+            return fetch(href, { cache: "reload", signal: controller.signal }).then(function (response) { return response.arrayBuffer(); });
+          })).then(function () {
+            clearTimeout(timeout);
+            // As loadAfresh in src/lib/stale-build.ts: Safari's engine reuses a failed module on location.reload(), so
+            // load this address with `_fresh` (the app takes it off as it starts) instead.
+            var fresh = new URL(location.href);
+            fresh.searchParams.set("_fresh", String(Date.now()));
+            location.replace(fresh.href);
+          });
+        }
+        window.addEventListener("error", function (event) {
+          var url = asset(event.target);
+          // Later lazy imports have their own error UI and recovery; ignore avatars and third-party scripts too.
+          if (!url || recovering || (document.readyState !== "loading" && !document.getElementById("startup"))) return;
+          recovering = true;
+          failedUrl = url;
+          ready(function () {
+            if (!reserveReload()) return failed();
+            refreshAssets();
+          });
+        }, true);
+        document.addEventListener("click", function (event) {
+          if (!event.target.closest || !event.target.closest("#startup-retry") || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          // An explicit retry also clears a cached failure, even when the automatic attempt was already used.
+          reserveReload();
+          refreshAssets();
+        });
+        // WebKit can defer CSS animations until a pending module loads, so reveal the loading text with a timer.
+        setTimeout(function () {
+          ready(function () {
+            var startup = document.getElementById("startup");
+            if (startup) startup.classList.add("slow");
+          });
+        }, 800);
+        // Hangs and exceptions before React mounts still get a readable screen. Never replace a mounted app.
+        setTimeout(failed, 10000);
+      })();
+    </script>
+    <!-- Keep this independent of the app's assets: it must work when those files cannot load. React replaces it. -->
+    <style>
+      body { margin: 0; background: #000; }
+      #startup { box-sizing: border-box; min-height: 100dvh; display: grid; place-content: center; padding: 24px; background: #000; color: #f2f3f5; font: 16px/1.5 system-ui, sans-serif; text-align: center; }
+      #startup h1 { margin: 0; font-size: 24px; visibility: hidden; }
+      /* "Loading" shows only when starting takes a moment, so an ordinary load doesn't flash it; a failure shows at once. */
+      #startup.slow h1, #startup.failed h1 { visibility: visible; }
+      #startup p { max-width: 420px; color: #b5bac1; }
+      #startup a { color: #a9b5ff; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main id="startup" aria-live="polite">
+        <h1>Loading Camel…</h1>
+        <div id="startup-help" hidden>
+          <p>Check your connection, then reload the page to try again.</p>
+          <!-- An empty href keeps the bot and Discord return parameters intact. -->
+          <a id="startup-retry" href="">Reload page</a>
+        </div>
+        <noscript><p>Enable JavaScript for this site to open Camel.</p></noscript>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
