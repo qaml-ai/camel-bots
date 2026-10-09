@@ -1,6 +1,6 @@
 // A support agent (docs/agents.md): a camelRun agent per channel that answers questions about Acme's orders with a
 // lookup tool over the bot's own database and web search. Its answers stream into Discord: a reply to a message in its
-// channel, or the response to `/support ask`. `/support reset` starts the channel's conversation over.
+// channel (a voice message too), or the response to `/support ask`. `/support reset` starts the channel's conversation over.
 import type { Bot, Manifest, Tools } from "camel-bots";
 
 export const manifest = {
@@ -45,7 +45,9 @@ export const tools = {
 
 export default {
   async message(event, ctx) {
-    await ctx.agent(event.channel).send(event.message.content, { stream: true });
+    // A voice message's recording goes along: camelRun transcribes it, and the agent reads what was said.
+    const audio = event.message.attachments?.filter(file => file.voice);
+    await ctx.agent(event.channel).send(event.message.content, { stream: true, audio });
   },
   async command(event, ctx) {
     if (event.name === "reset") {

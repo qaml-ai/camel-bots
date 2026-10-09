@@ -123,10 +123,22 @@ export interface RawMessage {
   author: RawUser;
   member?: RawMember;
   content: string;
+  /** IS_VOICE_MESSAGE (8192) among them: its one attachment is the recording. */
+  flags?: number;
+  attachments?: RawAttachment[];
   webhook_id?: Snowflake;
   mentions?: RawUser[];
   message_reference?: { message_id?: Snowflake; channel_id?: Snowflake };
   referenced_message?: { id: Snowflake; author?: RawUser } | null;
+}
+
+export interface RawAttachment {
+  id: Snowflake;
+  filename: string;
+  url: string;
+  content_type?: string;
+  size: number;
+  duration_secs?: number;
 }
 
 export interface RawCommandOption {

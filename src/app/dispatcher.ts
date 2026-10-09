@@ -186,6 +186,7 @@ export class Dispatcher {
       sql: database.sql,
       fetch: (url, init) => outbound.fetch(event.bot, url, init),
       ai: request => ai.run(event.bot, request),
+      transcribe: (audio, options) => ai.transcribe(event.bot, audio, options),
       schedule: {
         every: (name, spec, data) => schedules.every(event.bot, name, spec, data),
         at: (name, when, data) => schedules.at(event.bot, name, when, data),
@@ -270,6 +271,7 @@ export class Dispatcher {
       // Real, and billed to the bot, as its live events are.
       fetch: (url, init) => outbound.fetch(bot, url, init),
       ai: req => ai.run(bot, req),
+      transcribe: (audio, options) => ai.transcribe(bot, audio, options),
       // A preview sets no schedules: they would fire the live bot.
       schedule: { every: async () => {}, at: async () => {}, cancel: async () => {} },
       // A preview starts no turns: they would be real, and stream into Discord.

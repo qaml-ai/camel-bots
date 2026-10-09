@@ -219,6 +219,37 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   assert.equal(Number((await a.db.query("select usd from bot_ai_spend where bot = $1", [BOT])).rows[0].usd), 0.0123);
 });
 
+test("a voice message: camelRun transcribes it, its transcript leads the turn's text, and its cost counts on the bot's day", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  after(env.cleanup);
+  const { camelRun, a } = env;
+  camelRun.state.script = async turn => { await turn.say("Order A-1001 has shipped."); return { reply: "Order A-1001 has shipped.", costUsd: 0.002 }; };
+  const voice = env.message("");
+  const url = `https://cdn.discordapp.com/attachments/${CHANNEL}/1/voice-message.ogg?ex=1&is=2&hm=3`;
+  voice.message.attachments = [{ id: "1", name: "voice-message.ogg", url, contentType: "audio/ogg", size: 12_538, voice: { seconds: 8 } }];
+  const dispatched = await a.dispatcher.dispatch(voice);
+  assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
+  const transcription = camelRun.calls.find(call => call.path === "/v1/transcriptions")!;
+  assert.deepEqual(transcription.body, { url, context: { bot: BOT } });
+  assert.equal(transcription.headers.authorization, "Bearer camelrun-key");
+  const prompt = camelRun.calls.find(call => call.method === "POST" && call.path.endsWith("/prompt"))!;
+  assert.equal(prompt.body.text, "[Audio voice-message.ogg (0:08, en), transcript:\nWhat voice-message.ogg said.\n]");
+  const [row] = await env.delivered(1);
+  assert.equal(row.outcome.text, "Order A-1001 has shipped.");
+  assert.ok(Math.abs(Number((await a.db.query("select usd from bot_ai_spend where bot = $1", [BOT])).rows[0].usd) - 0.0026) < 1e-9);
+
+  // Audio camelRun won't take fails the send in its words, and starts no turn.
+  camelRun.state.transcription = { status: 413, body: { error: "The audio is 2400 seconds long; transcription takes at most 1800", code: "AUDIO_TOO_LONG" } };
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const refused = await a.dispatcher.dispatch(voice);
+    assert.ok(refused.ran && !refused.outcome.ok);
+    assert.match(refused.outcome.error!, /The audio could not be transcribed: The audio is 2400 seconds long/);
+  } finally { console.error = errors; }
+  assert.equal((await env.turnRows()).length, 1);
+});
+
 test("a command's answer streams into its response, past 2,000 characters in follow-ups; reset forgets the agent", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   after(env.cleanup);

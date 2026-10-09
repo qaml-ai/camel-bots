@@ -28,9 +28,9 @@ Await each call before the next one (or use `transaction`); calls run one at a t
   the handler returns, its writes are saved together; when it throws, none of them are.
 - `ctx.sql.transaction` is a smaller unit inside the event. Only one can be open at a time (no nesting); one the
   handler leaves open is rolled back.
-- **Discord actions are not transactional.** `ctx.reply`, `ctx.discord.*`, `ctx.fetch` and `ctx.ai` happen when you call
-  them, so you can send a message and then edit it. If the handler later throws, or (rarely) its writes cannot be saved,
-  the message stays sent. Write first, then reply, when the reply announces a write ("Saved!").
+- **Discord actions are not transactional.** `ctx.reply`, `ctx.discord.*`, `ctx.fetch`, `ctx.ai` and `ctx.transcribe`
+  happen when you call them, so you can send a message and then edit it. If the handler later throws, or (rarely) its
+  writes cannot be saved, the message stays sent. Write first, then reply, when the reply announces a write ("Saved!").
 - An event whose save fails is not run again; the user can repeat the command.
 
 ## Schedules and alarms

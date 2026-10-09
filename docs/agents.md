@@ -72,6 +72,12 @@ export default {
   - `maxUsd`, `maxSeconds`: lower this turn's limits below the manifest's (**later** for `maxSeconds`: camelRun takes
     run limits per agent only; see the gaps).
   - `data`: up to 8 string values of the bot's own, given back on the turn's `agent` event.
+  - `audio`: up to 5 audio attachments of the event's message (a voice message's: `event.message.attachments`),
+    transcribed by camelRun (`POST /v1/transcriptions`) before the turn starts, their transcripts ahead of `text`
+    (which may then be ""). Each costs its seconds of audio against the bot's day, like `ctx.transcribe`; audio camelRun
+    won't take (over 25 MB or 30 minutes, a format it can't read) fails the send in its words, with no turn started.
+    `send` waits for the transcripts (a second or two for a voice note). The audio is transcribed on its own rather
+    than attached to the camelRun message, so its cost is checked against and added to the bot's day like ctx.ai's.
   - Messages sent while the agent's turn runs queue behind it (camelRun's default), and count against the bot's turns.
 - `agent.stop()`: end its running turn (and those queued behind it).
 - `agent.reset()`: delete the camelRun agent: its history and files are gone, and the next `send` starts fresh.

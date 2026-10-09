@@ -21,7 +21,25 @@ declare module "camel-bots" {
   /** A message the bot sees: in its channels, one that mentions or names it, a reply to it, or a DM. */
   export interface MessageEvent extends EventBase {
     kind: "message";
-    message: { id: Snowflake; content: string; mentionsBot: boolean; replyTo?: Snowflake };
+    message: { id: Snowflake; content: string; mentionsBot: boolean; replyTo?: Snowflake; attachments?: Attachment[] };
+  }
+
+  /** A file on a message; `url` is signed for about a day. A voice message has one, with `voice` (its content is ""). */
+  export interface Attachment {
+    id: Snowflake;
+    name: string;
+    url: string;
+    contentType: string | null;
+    size: number;
+    voice?: { seconds: number };
+  }
+
+  /** What was said in an audio attachment. */
+  export interface Transcript {
+    text: string;
+    /** ISO 639-1, as detected (or as given). */
+    language: string | null;
+    seconds: number;
   }
 
   /** One of the bot's slash commands: `/<bot> <name> option:value`. */
@@ -157,6 +175,8 @@ declare module "camel-bots" {
     model?: string;
     /** Ask for a JSON object: it comes back as `json`. */
     json?: boolean;
+    /** Audio attachments (5 at most), transcribed first: the model reads their transcripts before the prompt. */
+    audio?: Attachment[];
   }
 
   export interface Ctx {
@@ -178,6 +198,11 @@ declare module "camel-bots" {
     fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<FetchResponse>;
     /** A language model's answer, billed to the bot's owner within a daily budget. */
     ai(request: string | AiRequest): Promise<{ text: string; json?: unknown }>;
+    /**
+     * Transcribe an audio attachment (a voice message's): 25 MB and 30 minutes at most, billed to the AI budget.
+     * `language` (ISO 639-1) is detected when left out; `prompt` hints names and jargon.
+     */
+    transcribe(attachment: Attachment, options?: { language?: string; prompt?: string }): Promise<Transcript>;
     /**
      * Schedules and alarms the bot sets itself, each running the `schedule` handler with its name. Schedules and alarms
      * share names: setting a name replaces what had it (but a manifest schedule's), and `cancel` removes either.
@@ -204,10 +229,12 @@ declare module "camel-bots" {
     user?: { id: string; name: string };
     maxUsd?: number;
     data?: Record<string, string>;
+    /** Audio attachments (5 at most), transcribed before the turn starts: the agent reads their transcripts first. */
+    audio?: Attachment[];
   }
 
   export interface Agent {
-    /** Start a turn and return at once; the answer streams and comes as an agent event. */
+    /** Start a turn and return once it is accepted; the answer streams and comes as an agent event. `text` may be "" with audio. */
     send(text: string, options?: AgentSendOptions): Promise<{ turn: string }>;
     stop(): Promise<void>;
     reset(): Promise<void>;

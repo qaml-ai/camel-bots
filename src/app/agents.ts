@@ -2,8 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import { AgentRuntime } from "@camelai/run";
 import { transaction } from "../db.ts";
-import type { AgentSendOptions, BotAgentConfig, BotEvent, BotManifest, Snowflake } from "../types.ts";
+import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
+import { withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
 import type { Versions } from "./versions.ts";
 
@@ -51,6 +52,8 @@ export interface AgentsOptions {
   dailyUsd: number;
   /** Where camelRun reaches bots' tools (`<publicUrl>/agents/mcp/<bot>`); without it agents get no bot tools. */
   publicUrl?: string;
+  /** `send`'s audio, transcribed and billed to the bot's day (ctx.transcribe's). */
+  transcribe?: (bot: string, audio: AudioInput) => Promise<Transcript>;
   /** A turn was started here: watch it now (src/app/turns.ts). */
   onStarted?: (turn: string) => void;
 }
@@ -230,8 +233,9 @@ export class BotAgents {
   }): Promise<{ turn: string }> {
     const { db } = this.options;
     const { bot, event, key, options } = request;
-    const text = request.text;
-    if (!text.trim()) throw new HostError("send needs some text");
+    const audio = options.audio ?? [];
+    if (!request.text.trim() && !audio.length) throw new HostError("send needs some text or audio");
+    let text = request.text;
     if (text.length > TURN_LIMITS.textCharacters) throw new HostError(`send takes at most ${TURN_LIMITS.textCharacters} characters`);
     this.checkKey(key);
     if (options.data && (Object.keys(options.data).length > 8 || Object.entries(options.data).some(([k, v]) => k.length > 64 || v.length > 512))) {
@@ -265,6 +269,13 @@ export class BotAgents {
     }
 
     const agentId = await this.agentFor(bot, name, key, manifest);
+    if (audio.length) {
+      // Heard here, before the turn is recorded: its transcripts lead the text the agent gets.
+      if (!this.options.transcribe) throw new HostError("Transcription is not set up on this server");
+      const heard = [];
+      for (const entry of audio) heard.push({ audio: entry, transcript: await this.options.transcribe(bot, entry) });
+      text = withTranscripts(text, heard);
+    }
     const turn = `t${randomBytes(12).toString("hex")}`;
     const spend = Math.max(0.000001, Math.round(budget * 1e6) / 1e6);
     const busy = await transaction(db, async sql => {

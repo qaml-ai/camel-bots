@@ -122,7 +122,8 @@ Name a query's row shape: `await ctx.sql.query<{ user: string; points: number }>
 `await ctx.kv.get<number>("count")`.
 
 Every handler is optional and async. Every event has `bot`, `guild`, `channel`, `user` (`{ id, name }`) and `at`
-(ms). A message event has `message: { id, content, mentionsBot, replyTo? }`. A schedule has no guild, channel or
+(ms). A message event has `message: { id, content, mentionsBot, replyTo?, attachments? }`; an attachment is `{ id, name,
+url, contentType, size, voice? }`, and a voice message has `content` "" and one attachment with `voice: { seconds }`. A schedule has no guild, channel or
 user; it has `scheduledAt` and `firedAt` (ms), `data` when it was set with some, and `once: true` for an alarm. Option types: string, integer, number, boolean, user, channel; up to 25 commands, 25 options each, 25 choices
 each. Command and option names are 1-32 lowercase letters, digits, `-` or `_`; descriptions 1-100 characters.
 
@@ -148,6 +149,10 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   `{ status, ok, headers, body, text(), json() }`.
 - `ctx.ai(prompt)` or `ctx.ai({ prompt | messages, system, model, json })`: a language model's answer,
   `{ text, json? }` (`json: true` asks for a JSON object). Billed to the bot's owner, within a daily budget.
+- `ctx.transcribe(attachment, { language?, prompt? })`: what an audio attachment says, `{ text, language, seconds }`
+  (25 MB and 30 min at most; billed to the same budget). Only when the bot needs it: nothing is transcribed unasked.
+  `ctx.ai({ prompt, audio: [attachment] })` and `agent.send(text, { audio: [attachment] })` transcribe it for you (5
+  at most; `text` may be ""): `send(event.message.content, { audio: event.message.attachments?.filter(a => a.voice) })`.
 - `ctx.schedule.at(name, when, data?)`: run the `schedule` handler once, later: for reminders, timeouts and
   follow-ups. `when` is a delay in ms, a `Date` or an ISO-8601 string, 1 s to a year ahead (a past time is refused),
   precise to the second. `data` (JSON, 4 KB at most) comes back as `event.data`, so the handler knows whom to remind

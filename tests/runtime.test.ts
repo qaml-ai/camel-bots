@@ -57,6 +57,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
     },
     fetch: async (url, init) => (record("fetch", url, init), { status: 201, headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }),
     ai: overrides.ai ?? (async request => (record("ai", request), { text: `echo: ${request.prompt}` })),
+    transcribe: async (audio, options) => (record("transcribe", audio, options), { text: "heard", language: "en", seconds: audio.seconds ?? 1 }),
     schedule: { every: async (name, spec, data) => record("every", name, spec, data), at: async (name, when, data) => record("at", name, when, data), cancel: async name => record("cancel", name) },
     agent: {
       send: async (name, key, text, options) => (record("agent_send", name, key, text, options), { turn: "t1" }),
@@ -442,6 +443,51 @@ test("an agent event reaches the agent handler without its delivery id; ctx.agen
     ["agent_reset", null, "c1"],
   ]);
   assert.match(logs[1], /refused: data's values must be strings/);
+});
+
+test("audio: a message's attachments reach the bot, and ctx.transcribe, ctx.ai and agent.send take them checked", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const [voice, image] = event.message.attachments;
+        ctx.log(JSON.stringify(await ctx.transcribe(voice, { language: "en" })));
+        await ctx.ai({ prompt: "Summarize", audio: [voice] });
+        await ctx.ai({ audio: [voice] });
+        await ctx.agent("c1").send("", { audio: [voice] });
+        const refuse = async (attachment) => { try { await ctx.transcribe(attachment); } catch (error) { ctx.log(error.message); } };
+        await refuse(image);
+        await refuse({ ...voice, url: "https://example.com/a.ogg" });
+        await refuse({ ...voice, url: "http://cdn.discordapp.com/a.ogg" });
+        await refuse({ ...voice, voice: { seconds: 1801 } });
+        await refuse({ ...voice, size: 26_000_000 });
+        try { await ctx.ai({ audio: [voice, voice, voice, voice, voice, voice] }); } catch (error) { ctx.log(error.message); }
+      },
+    };
+  `);
+  const url = "https://cdn.discordapp.com/attachments/c1/1/voice-message.ogg?ex=1";
+  const event = { ...events.message, message: { ...events.message.message, content: "", attachments: [
+    { id: "1", name: "voice-message.ogg", url, contentType: "audio/ogg", size: 12_538, voice: { seconds: 5.2 } },
+    { id: "2", name: "cat.png", url: "https://cdn.discordapp.com/attachments/c1/2/cat.png", contentType: "image/png", size: 100 },
+  ] } } satisfies BotEvent;
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const audio = { url, name: "voice-message.ogg", contentType: "audio/ogg", seconds: 5.2 };
+  assert.deepEqual(calls, [
+    ["transcribe", audio, { language: "en" }],
+    ["ai", { prompt: "Summarize", audio: [audio] }],
+    ["ai", { audio: [audio] }],
+    ["agent_send", null, "c1", "", { audio: [audio] }],
+  ]);
+  assert.deepEqual(logs.map(line => line.slice("info: ".length)), [
+    JSON.stringify({ text: "heard", language: "en", seconds: 5.2 }),
+    "the attachment is image/png, not audio",
+    "the attachment must be an attachment of a Discord message (its url on cdn.discordapp.com)",
+    "the attachment must be an attachment of a Discord message (its url on cdn.discordapp.com)",
+    "the attachment is over 30 minutes, the most transcription takes",
+    "the attachment is over 25 MB, the most transcription takes",
+    "audio takes at most 5 attachments",
+  ]);
 });
 
 test("a tool event runs its tool with the call, and its result is the outcome's", { skip, timeout: 30_000 }, async () => {

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, HANDLERS, type BotEvent, type BotHost, type BotVisibleEvent, type BotVersion, type EventOutcome, type HandlerName, type Json, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, HANDLERS, type BotEvent, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type Json, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { errorText } from "./rpc.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 
@@ -127,7 +127,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 }
 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
-export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset"] as const;
+export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -151,6 +151,30 @@ const sqlValue = (value: unknown): SqlValue => {
 const sqlParams = (value: unknown) => {
   if (!Array.isArray(value)) throw new TypeError("params must be an array");
   return value.map(sqlValue);
+};
+/** camelRun's limits on one audio file, and on the audio of one ctx.ai call or agent turn. */
+export const AUDIO_LIMITS = Object.freeze({ bytes: 25_000_000, seconds: 30 * 60, files: 5 });
+const AUDIO_HOSTS = ["cdn.discordapp.com", "media.discordapp.net"];
+/** An attachment of a message event, as audio to transcribe: its URL on Discord's CDN, and what it says of itself. */
+const audioInput = (value: unknown, name: string): AudioInput => {
+  const given = record(value, name);
+  const url = string(given.url, `${name}.url`);
+  let host;
+  try { const parsed = new URL(url); host = parsed.protocol === "https:" ? parsed.hostname : null; } catch { host = null; }
+  if (!host || !AUDIO_HOSTS.includes(host)) throw new TypeError(`${name} must be an attachment of a Discord message (its url on cdn.discordapp.com)`);
+  const contentType = optional(given.contentType, `${name}.contentType`, string);
+  if (contentType && !/^(audio|video)\//.test(contentType)) throw new TypeError(`${name} is ${contentType}, not audio`);
+  if (typeof given.size === "number" && given.size > AUDIO_LIMITS.bytes) throw new TypeError(`${name} is over 25 MB, the most transcription takes`);
+  const voice = given.voice && typeof given.voice === "object" ? (given.voice as Record<string, unknown>).seconds : undefined;
+  const seconds = typeof voice === "number" ? voice : typeof given.seconds === "number" ? given.seconds : undefined;
+  if (seconds !== undefined && seconds > AUDIO_LIMITS.seconds) throw new TypeError(`${name} is over 30 minutes, the most transcription takes`);
+  const file = optional(given.name, `${name}.name`, string);
+  return { url, ...(file ? { name: file } : {}), ...(contentType ? { contentType } : {}), ...(seconds !== undefined && seconds >= 0 ? { seconds } : {}) };
+};
+const audioList = (value: unknown) => {
+  if (!Array.isArray(value)) throw new TypeError("audio must be an array of attachments");
+  if (value.length > AUDIO_LIMITS.files) throw new TypeError(`audio takes at most ${AUDIO_LIMITS.files} attachments`);
+  return value.map((entry, index) => audioInput(entry, `audio[${index}]`));
 };
 const encodeRow = (row: SqlRow) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key,
   typeof value === "bigint" ? { $bigint: String(value) } : value instanceof Uint8Array ? { $bytes: Buffer.from(value).toString("base64") } : value]));
@@ -199,8 +223,14 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
         return value.map(entry => ({ role: entry.role as "user" | "assistant", content: entry.content as string }));
       });
       const prompt = optional(args.prompt, "prompt", string), system = optional(args.system, "system", string), model = optional(args.model, "model", string);
-      if (prompt === undefined && !messages) throw new TypeError("ctx.ai takes a prompt or messages");
-      return host.ai({ ...(prompt !== undefined ? { prompt } : {}), ...(messages ? { messages } : {}), ...(system !== undefined ? { system } : {}), ...(model ? { model } : {}), ...(args.json === true ? { json: true } : {}) });
+      const audio = optional(args.audio, "audio", audioList);
+      if (prompt === undefined && !messages && !audio?.length) throw new TypeError("ctx.ai takes a prompt, messages or audio");
+      return host.ai({ ...(prompt !== undefined ? { prompt } : {}), ...(messages ? { messages } : {}), ...(system !== undefined ? { system } : {}), ...(model ? { model } : {}), ...(args.json === true ? { json: true } : {}), ...(audio?.length ? { audio } : {}) });
+    },
+    transcribe: args => {
+      const options = optional(args.options, "options", record) ?? {};
+      const language = optional(options.language, "language", string), prompt = optional(options.prompt, "prompt", string);
+      return host.transcribe(audioInput(args.audio, "the attachment"), { ...(language ? { language } : {}), ...(prompt ? { prompt } : {}) });
     },
     schedule_every: args => {
       if (typeof args.spec !== "string" && typeof args.spec !== "number") throw new TypeError("spec must be a cron string or milliseconds");
@@ -231,8 +261,9 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
         if (!Object.values(given).every(entry => typeof entry === "string")) throw new TypeError("data's values must be strings");
         return given as Record<string, string>;
       });
+      const audio = optional(options.audio, "audio", audioList);
       return host.agent.send(agentName(args.name), string(args.key, "key"), string(args.text, "text"), {
-        ...(stream ? { stream } : {}), ...(user ? { user } : {}), ...(maxUsd !== undefined ? { maxUsd } : {}), ...(data ? { data } : {}),
+        ...(stream ? { stream } : {}), ...(user ? { user } : {}), ...(maxUsd !== undefined ? { maxUsd } : {}), ...(data ? { data } : {}), ...(audio?.length ? { audio } : {}),
       });
     },
     agent_stop: args => host.agent.stop(agentName(args.name), string(args.key, "key")),

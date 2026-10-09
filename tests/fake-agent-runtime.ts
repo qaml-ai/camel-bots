@@ -38,6 +38,8 @@ export async function fakeAgentRuntime() {
     script: (async turn => { await turn.say("ok"); return { reply: "ok", costUsd: 0.001 }; }) as Script,
     /** Answer prompts with this status instead (402, 429…). */
     refusePrompt: 0,
+    /** POST /v1/transcriptions answers this status and body (a transcript of the URL by default). */
+    transcription: null as null | { status: number; body: unknown },
     /** Where the bots' MCP endpoint is, and the public URL its tokens are for. */
     toolsUrl: "", publicUrl: "",
   };
@@ -71,6 +73,10 @@ export async function fakeAgentRuntime() {
       return res.end(await answer.text());
     }
     if (path === "/v1/me") return send(200, { tenant: "test", via: "key" });
+    if (req.method === "POST" && path === "/v1/transcriptions") {
+      if (state.transcription) return send(state.transcription.status, state.transcription.body);
+      return send(200, { text: `What ${new URL(body.url).pathname.split("/").at(-1)} said.`, language: "en", durationSeconds: 8, model: "openai/gpt-transcribe", costUsd: 0.0006 });
+    }
     if (req.method === "POST" && path === "/v1/definitions") {
       const key = String(req.headers["idempotency-key"]);
       const known = definitions.get(key);

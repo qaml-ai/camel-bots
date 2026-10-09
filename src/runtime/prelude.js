@@ -123,6 +123,7 @@
       });
     },
     ai: request => call("ai", typeof request === "string" ? { prompt: request } : request),
+    transcribe: (attachment, options = {}) => call("transcribe", { audio: attachment, options }),
     schedule: Object.freeze({
       every: (name, spec, data) => call("schedule_every", { name, spec, data }),
       // A Date crosses as its ISO string (an invalid one throws here).

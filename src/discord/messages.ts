@@ -9,7 +9,7 @@
  * replies to. Messages by bots and webhooks are ignored, so bots can't loop each other.
  */
 
-import type { MessageEvent, Snowflake } from "../types.ts";
+import type { Attachment, MessageEvent, Snowflake } from "../types.ts";
 import { displayName, snowflakeTime, type RawMessage } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
@@ -47,6 +47,18 @@ export function addressesOwnBot(bot: BotProfile, content: string, appName?: stri
   return names.some(name => new RegExp(`^${escape(name)}${SEPARATED}`, "iu").test(text));
 }
 
+const IS_VOICE_MESSAGE = 1 << 13;
+
+/** The event's `message`: its attachments as bots see them, a voice message's with its length. */
+function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake | undefined): MessageEvent["message"] {
+  const voice = ((message.flags ?? 0) & IS_VOICE_MESSAGE) !== 0;
+  const attachments = (message.attachments ?? []).map((file): Attachment => ({
+    id: file.id, name: file.filename, url: file.url, contentType: file.content_type ?? null, size: file.size,
+    ...(voice && typeof file.duration_secs === "number" ? { voice: { seconds: file.duration_secs } } : {}),
+  }));
+  return { id: message.id, content: message.content, mentionsBot, ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}) };
+}
+
 export async function routeMessage(directory: BotDirectory, appUserId: Snowflake, message: RawMessage, threads?: ThreadMap): Promise<MessageEvent[]> {
   if (message.author.bot || message.webhook_id) return [];
   const replyTo = message.message_reference?.message_id;
@@ -58,7 +70,7 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
     channel: message.channel_id,
     user: { id: message.author.id, name: displayName(message.author, message.member) },
     at: snowflakeTime(message.id),
-    message: { id: message.id, content: message.content, mentionsBot, ...(replyTo ? { replyTo } : {}) },
+    message: messageOf(message, mentionsBot, replyTo),
   });
 
   if (!message.guild_id) {
@@ -109,7 +121,7 @@ export async function routeAppMessage(
     channel: message.channel_id,
     user: { id: message.author.id, name: displayName(message.author, message.member) },
     at: snowflakeTime(message.id),
-    message: { id: message.id, content: message.content, mentionsBot, ...(replyTo ? { replyTo } : {}) },
+    message: messageOf(message, mentionsBot, replyTo),
   });
   if (!message.guild_id) return [event(true)];
   const mentioned =

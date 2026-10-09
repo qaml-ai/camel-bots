@@ -350,6 +350,56 @@ test("ai: a spend limit says which: the bot's daily budget, or camelRun's own (t
   } finally { console.error = errors; server.close(); }
 });
 
+test("ai: transcription through camelRun (ctx.transcribe, and audio in ctx.ai), billed to the bot's day", async () => {
+  // POST /v1/transcriptions answers the next scripted reply; /v1/runs answers a finished run.
+  const replies: Array<{ status: number; body: unknown }> = [];
+  const calls: Array<{ path: string; body: any }> = [];
+  const server = await serve(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    calls.push({ path: req.url!, body: JSON.parse(text) });
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/v1/runs") return res.end(JSON.stringify({ id: "run_1", status: "completed", text: "a summary", output: undefined, error: null, usage: { costUsd: 0.01 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null }));
+    const reply = replies.shift() ?? { status: 200, body: { text: "Hello from camelRun.", language: "en", durationSeconds: 65, model: "openai/gpt-transcribe", costUsd: 0.004875 } };
+    res.statusCode = reply.status;
+    res.end(JSON.stringify(reply.body));
+  });
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const spent = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1", [bot])).rows[0]?.usd ?? 0);
+    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
+    const url = "https://cdn.discordapp.com/attachments/1/2/voice-message.ogg?ex=1";
+    assert.deepEqual(await ai.transcribe("b", { url, seconds: 65 }, { language: "en", prompt: "Acme" }), { text: "Hello from camelRun.", language: "en", seconds: 65 });
+    assert.deepEqual(calls[0], { path: "/v1/transcriptions", body: { url, context: { bot: "b" }, language: "en", prompt: "Acme" } });
+    assert.equal(await spent("b"), 0.004875);
+
+    // ctx.ai with audio: transcribed first, its transcript ahead of the prompt, both costs on the day.
+    assert.deepEqual(await ai.run("b", { prompt: "Summarize it", audio: [{ url, name: "voice-message.ogg" }] }), { text: "a summary" });
+    assert.equal(calls[2].body.input, "[Audio voice-message.ogg (1:05, en), transcript:\nHello from camelRun.\n]\n\nSummarize it");
+    assert.ok(Math.abs(await spent("b") - (0.004875 * 2 + 0.01)) < 1e-9);
+
+    // camelRun's refusals, in words for people.
+    replies.push({ status: 415, body: { error: "The audio is not audio transcription takes", code: "UNSUPPORTED_AUDIO" } });
+    await assert.rejects(ai.transcribe("b", { url }), /The audio could not be transcribed: The audio is not audio transcription takes/);
+    replies.push({ status: 402, body: { error: "This tenant has reached its monthly spend limit", code: "SPEND_LIMIT" } });
+    await assert.rejects(ai.transcribe("b", { url }), /AI service's spending limit/);
+    replies.push({ status: 502, body: { error: "provider down", code: "TRANSCRIPTION_FAILED" } });
+    await assert.rejects(ai.transcribe("b", { url }), /The transcription failed; try again/);
+
+    // The budget: audio it can't pay for is refused before camelRun is asked, and a used-up day refuses any.
+    const before = calls.length;
+    await db.query("update bot_ai_spend set usd = 0.999 where bot = 'b'");
+    await assert.rejects(ai.transcribe("b", { url, seconds: 1_800 }), /costs about \$0\.1350, more than the \$0\.0010 left of today's AI budget/);
+    await db.query("update bot_ai_spend set usd = 1 where bot = 'b'");
+    await assert.rejects(ai.transcribe("b", { url }), /used today's AI budget/);
+    assert.equal(calls.length, before);
+  } finally { console.error = errors; server.close(); }
+});
+
 test("a failed commit's reason: what the bot's writes ran into is code, losing the bot is host", () => {
   const failed = (code?: string) => Object.assign(new Error("x"), code ? { code } : {});
   assert.deepEqual(["quota", "timeout", "refused", "ERR_SQLITE_ERROR", "lost_claim", undefined].map(code => commitReason(failed(code))), ["code", "code", "code", "code", "host", "host"]);

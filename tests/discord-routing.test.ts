@@ -168,3 +168,19 @@ test("the message ledger is bounded", async () => {
   assert.equal(await d.sentBy("1", "1"), null);
   assert.equal(await d.sentBy("1", "3"), "a");
 });
+
+test("attachments: a message's files reach its bots, a voice message's recording with its length", async () => {
+  const d = await directory();
+  const file = (id: string, filename: string, content_type?: string, duration_secs?: number) => ({
+    id, filename, url: `https://cdn.discordapp.com/attachments/${GENERAL}/${id}/${filename}?ex=1`, size: 1000, ...(content_type ? { content_type } : {}), ...(duration_secs !== undefined ? { duration_secs } : {}),
+  });
+  const [voice] = await routeMessage(d, APP_USER, message("", { channel_id: GENERAL, flags: 8192, attachments: [file("1", "voice-message.ogg", "audio/ogg", 4.5)] }));
+  assert.deepEqual(voice.message.attachments, [
+    { id: "1", name: "voice-message.ogg", url: `https://cdn.discordapp.com/attachments/${GENERAL}/1/voice-message.ogg?ex=1`, contentType: "audio/ogg", size: 1000, voice: { seconds: 4.5 } },
+  ]);
+  // An ordinary file is no voice message, even audio; a message with none has no attachments.
+  const [plain] = await routeMessage(d, APP_USER, message("look", { channel_id: GENERAL, attachments: [file("2", "song.mp3", "audio/mpeg", 200), file("3", "notes")] }));
+  assert.deepEqual(plain.message.attachments!.map(a => [a.name, a.contentType, a.voice]), [["song.mp3", "audio/mpeg", undefined], ["notes", null, undefined]]);
+  const [none] = await routeMessage(d, APP_USER, message("hi", { channel_id: GENERAL, attachments: [] }));
+  assert.equal("attachments" in none.message, false);
+});
