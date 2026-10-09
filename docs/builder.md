@@ -76,12 +76,13 @@ name, description or profile.
 ## The bot module
 
 One ES module, `bot.ts`, in TypeScript, which may import the bot's other files (relative imports only; no npm
-packages, no Node or browser APIs: no `setTimeout`, `process` or `document`; to act later, use `ctx.schedule.at`). Its types come from `"camel-bots"` (in
-full at the end): import them with `import type`, and type the manifest and the handlers with `satisfies`, so every
-event and `ctx` is typed and `check` catches mistakes:
+packages, no Node or browser APIs: no `setTimeout`, `process` or `document`; to act later, use `ctx.schedule.at`).
+Its types come from `"camel-bots"`: `read_sdk_reference` returns them in full; read it before you write a bot's code.
+Import them with `import type`, and type the manifest and the handlers with `satisfies`, so every event and `ctx` is
+typed and `check` catches mistakes:
 
 ```ts
-import type { Bot, Manifest } from "camel-bots";
+import type { Bot, Manifest, Tools } from "camel-bots";
 
 export const manifest = {
   commands: [
