@@ -1,7 +1,7 @@
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
 import type { Api } from "../contract";
 import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
-import { appPicture, countCall, GUILDS, type MockApp, type MockBot, type MockState, save } from "./db";
+import { appPicture, countCall, GUILDS, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";
 
 /**
  * Bring your own Discord app, imitated: a pasted token stands for an application whose id is the token's first part
@@ -11,7 +11,6 @@ import { appPicture, countCall, GUILDS, type MockApp, type MockBot, type MockSta
 
 const TOKEN = /^[A-Za-z0-9_-]{18,40}\.[A-Za-z0-9_-]{4,12}\.[A-Za-z0-9_-]{20,64}$/;
 const NAMES = ["Sprocket", "Biscuit", "Nimbus", "Pickles", "Juniper", "Waffles"];
-const INSTALLS = "camel-bots:mock:app-installs";
 const MAX_APPS = 5;
 
 function hash(text: string) {
@@ -44,13 +43,7 @@ export function exampleToken(id = "1300000000000000042") {
   return `${btoa(id).replace(/=+$/, "")}.GmOcK1.${"mockSecretPartOfTheTokenDoNotUse".slice(0, 30)}`;
 }
 
-function installs(): Record<string, string[]> {
-  try {
-    return JSON.parse(window.localStorage.getItem(INSTALLS) ?? "{}") as Record<string, string[]>;
-  } catch {
-    return {};
-  }
-}
+const installs = readInstalls;
 
 /** Whether an app's bot is in a server (added through the pretend Discord page). */
 export function appInServer(appId: string, guildId: string): boolean {
@@ -61,16 +54,32 @@ export function appInServer(appId: string, guildId: string): boolean {
 export function mockInstallApp(appId: string, guildId: string) {
   const all = installs();
   all[appId] = [...new Set([...(all[appId] ?? []), guildId])];
-  try {
-    window.localStorage.setItem(INSTALLS, JSON.stringify(all));
-  } catch {
-    // Mock mode without storage: installs don't show.
-  }
+  seedInstalls(all);
 }
 
 export function mockApps(state: MockState, latency: () => Promise<unknown>, find: (id: string) => MockBot): Pick<Api,
   "apps" | "app" | "checkAppToken" | "connectApp" | "replaceAppToken" | "updateApp" | "refreshApp" | "enableMessageContent" | "appGuilds" | "appInstallUrl" | "disconnectApp" | "setBotApp"> {
   const clone = <T>(value: T): T => structuredClone(value);
+  /**
+   * `?fail=switch`: a bot's first switch of app moves it, then its new app doesn't take its commands, as when Discord
+   * refuses them (a 502, and moving it there again retries); `?fail=switch-manifest`: the same, but its commands are
+   * what the app can't take (a 422: moving it again won't help). Both in the server's words (src/api/bots.ts).
+   */
+  const params = new URLSearchParams(window.location.search);
+  const failFlag = params.get("fail");
+  /**
+   * `?mockApps=off`: this server doesn't offer people's own apps (503 apps_unavailable); `=fail`: listing them fails,
+   * until sessionStorage has `camel-bots:mock:apps-back` (a test's way of fixing the server, to try again).
+   */
+  const appsMode = params.get("mockApps");
+  const appsBack = () => {
+    try {
+      return window.sessionStorage.getItem("camel-bots:mock:apps-back") === "1";
+    } catch {
+      return false;
+    }
+  };
+  let failingSwitch: "discord" | "manifest" | null = failFlag === "switch" ? "discord" : failFlag === "switch-manifest" ? "manifest" : null;
   const get = (appId: string): MockApp => {
     const entry = state.apps.find((candidate) => candidate.app.id === appId);
     if (!entry) throw new ApiError(404, "not_found", "No such Discord application");
@@ -98,6 +107,8 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
   return {
     async apps() {
       await latency();
+      if (appsMode === "off") throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord applications are not enabled on this server");
+      if (appsMode === "fail" && !appsBack()) throw new ApiError(500, "internal", "Listing the Discord applications failed");
       return clone(state.apps.map((entry) => entry.app));
     },
     async app(appId) {
@@ -222,6 +233,10 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       }
       bot.bot.updatedAt = Date.now();
       save(state);
+      const failing = failingSwitch;
+      failingSwitch = null;
+      if (failing === "discord") throw new ApiError(502, "discord", "The bot moved, but its Discord app didn't take its commands. Discord said: Missing Access. Move it there again to retry.");
+      if (failing === "manifest") throw new ApiError(422, "manifest_invalid", "The bot moved, but its Discord app didn't take its commands: commands[0] (Roll): the name must be 1-32 lowercase letters, digits, - or _");
       return clone(bot.bot);
     },
   };

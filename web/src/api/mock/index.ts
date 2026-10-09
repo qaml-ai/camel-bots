@@ -1,6 +1,6 @@
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import type { Api } from "../contract";
-import { ApiError, type Activity, type Bot, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
+import { ApiError, type Activity, type Bot, type CheckResult, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
 import { appInServer, mockApps } from "./apps";
 import { mockBuilder } from "./builder";
 import { mockUserBuilder } from "./user-builder";
@@ -198,7 +198,9 @@ export const mockApi: Api = {
   async check(id) {
     await latency();
     const entry = find(id);
-    return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)) } };
+    // Welcome and general bots read ordinary messages; the others work with commands and buttons.
+    const handlers: CheckResult["handlers"] = entry.kind === "welcome" || entry.kind === "general" ? ["message", "command"] : ["command", "interaction"];
+    return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)) }, handlers };
   },
 
   async preview(id, request) {

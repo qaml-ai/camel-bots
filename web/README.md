@@ -9,8 +9,12 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
   `?mock=empty` signed in with none, `?mock=seeded` with three, `?mock=needs-token` with a fourth on its own Discord
   app that needs a new token, `?mock=problems` with that one and two more own-app bots, one whose app isn't in its
   server yet and one whose app is turned off, `?mock=free-app` with a Discord app connected before and running no bot,
-  `?mock=apps-full` with five (the most); `?fast` shortens every delay, and `?mockBots=slow` or `=fail` makes the list
-  of your bots slow or fail. "Use your own Discord app" offers a sample
+  `?mock=apps-full` with five (the most), `?mock=apps` with juniper on its own app and four apps no bot uses (five apps,
+  the most one account can have); `?fast` shortens every delay, `?mockBots=slow` or `=fail` makes the list of your bots
+  slow or fail, and `?fail=switch` moves a bot on its first switch of app but says Discord refused its commands (a 502;
+  switching again retries), `?fail=switch-manifest` the same with its commands at fault (a 422); `?mockApps=off` is a
+  server without people's own Discord apps, and `?mockApps=fail` one whose list of them fails.
+  "Use your own Discord app" offers a sample
   token in mock mode, and adding that app to a server goes through a pretend Discord page in a new tab.
 - **Against a local node:** `npm run dev:web-api` at the repo root runs the real node (Postgres from `DATABASE_URL`,
   v8-exec, SQLite, the web API) with Discord and camelRun faked at their HTTP edges; sign-in goes through the fake
@@ -24,12 +28,13 @@ A build uses the real API unless `VITE_API=mock`; a real build carries no mock c
 `?ui=classic` turns it off. It's dark only, with Discord's colours under `.discord` in `src/index.css`. Without the
 switch nothing changes. So far it has its shell (`src/components/discord/`): the rail (camel-builder, your bots, + and
 the account menu) beside each signed-in page, and its own sign-in page; a bot's page (`src/pages/discord/bot/`), which
-is its dashboard, with the private token field (`src/components/discord/token-field.tsx`); and the create flow
-(`src/pages/discord/create/`, `/new?step=`), which **+** opens and where someone with no bots yet lands
-(`?mock=empty`). The bot page's Build button opens the current builder (`?tab=build`) for now; the other pages inside
-are still the current ones. In mock mode, a bot token for an own app is its id in base64, `.GmOcK1.`, then any 20 or
-more letters (with "reset" in them, Discord refuses it; with "grant", its app has Requires OAuth2 Code Grant on; with "elsewhere", its Interactions Endpoint URL points to
-another service; with "nopicture", it has no picture yet).
+is its dashboard (Activity, Versions, Channels, Settings and the Switch app picker), with the private token field
+(`src/components/discord/token-field.tsx`); and the create flow (`src/pages/discord/create/`, `/new?step=`), which **+**
+opens and where someone with no bots yet lands (`?mock=empty`). The bot page's Build button opens the current builder
+(`?tab=build`) for now; the other pages inside are still the current ones. In mock mode, a bot token for an own app is
+its id in base64, `.GmOcK1.`, then any 20 or more letters (with "reset" in them, Discord refuses it; with "grant", its
+app has Requires OAuth2 Code Grant on; with "elsewhere", its Interactions Endpoint URL points to another service; with
+"nopicture", it has no picture yet).
 
 ## The API
 

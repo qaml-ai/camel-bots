@@ -172,32 +172,61 @@ const PEBBLE_PICTURE = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#3b82a0"/><ellipse cx="32" cy="38" rx="20" ry="14" fill="#d9dde3"/><ellipse cx="25" cy="33" rx="7" ry="3.5" fill="#fff" opacity=".7"/></svg>',
 )}`;
 
-/** A live bot on its own Discord app, in one channel. Its app is in no server yet (see `installs` in apps.ts). */
-function seedOwnApp(
-  now: number,
-  bot: { id: string; name: string; emoji: string; description: string; kind: Kind },
-  app: { id: string; name: string; picture: string | null; status: DiscordApp["status"]; statusDetail?: string },
-  binding: { guild: Guild; channelId: string; channelName: string },
-): { bot: MockBot; app: MockApp } {
+type SeedApp = { id: string; name: string; picture: string | null; status: DiscordApp["status"]; statusDetail?: string };
+
+/** One of the person's Discord apps, connected (`botId`: the bot it runs, if any). */
+function seedApp(now: number, app: SeedApp, botId: string | null): MockApp {
   const discordApp: DiscordApp = {
     id: app.id, botUserId: app.id, name: app.name, avatarUrl: app.picture, bannerUrl: null, description: "", activity: null,
-    status: app.status, statusDetail: app.statusDetail ?? null, botId: bot.id, messageContent: false,
+    status: app.status, statusDetail: app.statusDetail ?? null, botId, messageContent: false,
     interactionsUrl: `${window.location.origin}/interactions/${app.id}`,
     installUrl: `https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
     portalUrl: `https://discord.com/developers/applications/${app.id}/bot`, createdAt: now - 26 * 60 * MIN, updatedAt: now - 60 * MIN,
   };
-  const entry = seedBot(bot.id, bot.name, bot.emoji, bot.description, bot.kind, 1, now, {
+  return { app: discordApp, token: `${btoa(app.id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] };
+}
+
+/**
+ * A live bot on its own Discord app, in one channel. Its app is in no server unless `answering` (see `installs`):
+ * then it's in that channel's server. One that can't answer was last used a while ago, before it stopped.
+ */
+function seedOwnApp(
+  now: number,
+  bot: { id: string; name: string; emoji: string; description: string; kind: Kind },
+  app: SeedApp,
+  binding: { guild: Guild; channelId: string; channelName: string },
+  answering = false,
+  // Versions after the first are newer than the live one: made, not published.
+  versions = 1,
+): { bot: MockBot; app: MockApp } {
+  const entry = seedBot(bot.id, bot.name, bot.emoji, bot.description, bot.kind, versions, now, {
     status: "live", releasedVersion: 1,
     bindings: [{ guildId: binding.guild.id, guildName: binding.guild.name, channelId: binding.channelId, channelName: binding.channelName }],
     app: { id: app.id, name: app.name, avatarUrl: app.picture, status: app.status },
   });
-  // None of these can answer now (their app needs a token, is off, or isn't in the server), so they were last used a
-  // while ago, before it stopped.
-  const quiet = 20 * 60 * MIN;
+  const quiet = answering ? 0 : 20 * 60 * MIN;
   entry.events = entry.events.map((event) => ({ ...event, at: event.at - quiet, channelName: binding.channelName }));
   entry.logs = entry.logs.map((line) => ({ ...line, at: line.at - quiet }));
   entry.bot.lastActivityAt = entry.events[0]?.at ?? null;
-  return { bot: entry, app: { app: discordApp, token: `${btoa(app.id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] } };
+  if (answering) seedInstalls({ ...readInstalls(), [app.id]: [binding.guild.id] });
+  return { bot: entry, app: seedApp(now, app, bot.id) };
+}
+
+/** Which servers each own app's bot is in: the pretend Discord page adds to it (apps.ts), in localStorage. */
+const INSTALLS = "camel-bots:mock:app-installs";
+export function readInstalls(): Record<string, string[]> {
+  try {
+    return JSON.parse(window.localStorage.getItem(INSTALLS) ?? "{}") as Record<string, string[]>;
+  } catch {
+    return {};
+  }
+}
+export function seedInstalls(installs: Record<string, string[]>) {
+  try {
+    window.localStorage.setItem(INSTALLS, JSON.stringify(installs));
+  } catch {
+    // Mock mode without storage: installs don't show.
+  }
 }
 
 const COLORS = ["#3b82a0", "#c0392b", "#8e44ad", "#16a085", "#d35400", "#2c3e50"];
@@ -234,10 +263,13 @@ const seedPebble = (now: number) =>
 /**
  * `?mock=seeded`: mochi (live, with a failed event), quizzy (paused) and penny (a draft). `?mock=needs-token` adds
  * pebble (above). `?mock=problems` adds pebble, nimbus, whose own app isn't in its server yet, and juniper, whose own
- * app is turned off.
+ * app is turned off. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
+ * needing a new token, Biscuit, Waffles turned off): five, the most one account can have.
  */
 export function seedState(scenario: string | null): MockState {
   const now = Date.now();
+  // A new start (not a tab that opened without one, like the pretend Discord page): no app is in any server yet.
+  if (scenario) seedInstalls({});
   if (scenario === "empty" || scenario === "new") return { signedIn: scenario === "empty", bots: [], installed: [], seq: 1, apps: [] };
   const state = seeded(now);
   const add = ({ bot, app }: { bot: MockBot; app: MockApp }) => {
@@ -270,6 +302,22 @@ export function seedState(scenario: string | null): MockState {
       { id: "1300000000000000099", name: "Juniper", picture: "/mock-avatars/juniper.png", status: "disabled", statusDetail: "Discord turned this application off." },
       { guild: GUILDS[0], channelId: "910000000000000003", channelName: "memes" },
     ));
+  }
+  if (scenario === "apps") {
+    add(seedOwnApp(
+      now,
+      { id: "bot_juniper", name: "juniper", emoji: "🌿", description: "Welcomes people to Cozy Corner.", kind: "welcome" },
+      { id: "1300000000000000099", name: "Juniper", picture: null, status: "ready" },
+      { guild: GUILDS[0], channelId: "910000000000000003", channelName: "memes" },
+      true,
+      2,
+    ));
+    state.apps.push(
+      seedApp(now, { id: "1300000000000000077", name: "Pebble", picture: PEBBLE_PICTURE, status: "ready" }, null),
+      seedApp(now, { id: "1300000000000000066", name: "Sprocket", picture: null, status: "needs_token", statusDetail: "Discord stopped accepting its token." }, null),
+      seedApp(now, { id: "1300000000000000055", name: "Biscuit", picture: null, status: "ready" }, null),
+      seedApp(now, { id: "1300000000000000044", name: "Waffles", picture: null, status: "disabled", statusDetail: "Discord turned this application off." }, null),
+    );
   }
   return state;
 }

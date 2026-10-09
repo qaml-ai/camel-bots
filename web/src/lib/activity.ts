@@ -41,11 +41,8 @@ export function eventText(bot: ActivityBot, event: Pick<Activity, "kind" | "name
 }
 
 /**
- * Whether a page of logs (newest first, as they were saved) reaches back far enough that older pages can't hold an
- * event's lines. An event's `at` is when it finished; its lines were logged while it ran, so up to its run time before
- * that, and saved just after it. Lines saved later may belong to other runs that started earlier, up to the longest a
- * run can take (`MAX_RUN_MS`). So a line logged before `at - MAX_RUN_MS` (and a minute's leeway for clocks) was saved
- * before this event's.
+ * The longest one event can run: the backend's most wall time for an event, `EVENT_LIMITS.max.wallMs`
+ * (src/runtime/run.ts). Keep the two the same.
  */
 export const MAX_RUN_MS = 120_000;
 
@@ -60,6 +57,14 @@ export function arrivalText(bot: ActivityBot, told: readonly Activity[], more: b
   const head = told.length === 1 && !more ? latest : `${told.length}${more ? " or more" : ""} new ${what}, the latest: ${latest}`;
   return `${head}. ${total} new since you opened this.`;
 }
+
+/**
+ * Whether a page of logs (newest first, as they were saved) reaches back far enough that older pages can't hold an
+ * event's lines. An event's `at` is when it finished; its lines were logged while it ran, so up to its run time before
+ * that, and saved just after it. Lines saved later may belong to other runs that started earlier, up to the longest a
+ * run can take (`MAX_RUN_MS`). So a line logged before `at - MAX_RUN_MS` (and a minute's leeway for clocks) was saved
+ * before this event's.
+ */
 export function reachesBefore(page: readonly Pick<LogLine, "at">[], at: number): boolean {
   return page.some((line) => line.at < at - MAX_RUN_MS - 60_000);
 }

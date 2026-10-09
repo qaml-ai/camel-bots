@@ -1,12 +1,13 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, Info, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { api, type Bot } from "@/api";
-import { keys, storeApp, useApp, useUpdateBot } from "@/api/queries";
+import { keys, useApp, useUpdateBot } from "@/api/queries";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { botProblem } from "@/lib/bot-problem";
+import { useNewToken } from "./use-token";
 
 /** A notice's small button, like the prototype's. */
 export const small = "h-7 gap-1.5 px-2.5 text-[13px]";
@@ -30,7 +31,8 @@ function Notice({ icon = "warn", text, children, ref }: { icon?: "warn" | "info"
  * What stops the bot answering, with the fix right in the notice (docs/discord-ui.md): above the tabs, so every tab
  * shows it, one at a time (`botProblem`). `servers` are its own app's servers, once known, and `waiting` those whose
  * Discord page was opened (`useAppServers`). Once a fix makes the notice go, focus moves to the next notice, or to
- * `onFixed`'s choice when there's none.
+ * `onFixed`'s choice when there's none. The same goes when what had the focus in it goes by itself (its "Waiting for
+ * Discord…" once the app joins, say), so the focus never falls to the page.
  */
 export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixed }: {
   bot: Bot;
@@ -44,16 +46,30 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
   const problem = botProblem(bot, servers);
   const notice = useRef<HTMLDivElement>(null);
   const fixed = useRef(false);
+  // What in the notice has the focus, if anything does.
+  const focused = useRef<Element | null>(null);
+  const toNext = () => {
+    if (notice.current) notice.current.focus();
+    else onFixed();
+  };
   useEffect(() => {
     if (!fixed.current || problem?.kind === "token") return;
     fixed.current = false;
-    if (notice.current) notice.current.focus();
-    else onFixed();
+    toNext();
   }, [problem?.kind, onFixed]);
+  // What had the focus was taken off the page by this render (not left by the person): the focus fell to the page.
+  useEffect(() => {
+    const was = focused.current;
+    if (!was || was.isConnected) return;
+    focused.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    toNext();
+  });
   if (!problem) return null;
 
+  let shown: ReactNode;
   if (problem.kind === "token")
-    return (
+    shown = (
       <TokenNotice
         key={bot.app!.id}
         ref={notice}
@@ -65,16 +81,16 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         }}
       />
     );
-  if (problem.kind === "app_off")
-    return (
+  else if (problem.kind === "app_off")
+    shown = (
       <Notice ref={notice} text={`Its Discord app is turned off, so ${bot.name} isn't answering. Switch to another app to keep it going.`}>
         <Button variant="blurple" className={small} onClick={onSwitchApp}>
           Switch app
         </Button>
       </Notice>
     );
-  if (problem.kind === "paused")
-    return (
+  else if (problem.kind === "paused")
+    shown = (
       <Notice ref={notice} icon="info" text={`${bot.name} is paused. It ignores messages and commands until you resume it.`}>
         <Button
           variant="blurple"
@@ -89,26 +105,35 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         </Button>
       </Notice>
     );
+  else
+    shown = (
+      <Notice ref={notice} text={`${problem.app} isn't in ${problem.servers.map((server) => server.name).join(" or ")} yet, so it can't answer there.`}>
+        <AddToServers appId={bot.app!.id} servers={problem.servers} waiting={waiting} onWait={onWait} />
+      </Notice>
+    );
   return (
-    <Notice ref={notice} text={`${problem.app} isn't in ${problem.servers.map((server) => server.name).join(" or ")} yet, so it can't answer there.`}>
-      <AddToServers appId={bot.app!.id} servers={problem.servers} waiting={waiting} onWait={onWait} />
-    </Notice>
+    <div
+      className="contents"
+      onFocus={(event) => {
+        focused.current = event.target;
+      }}
+      onBlur={(event) => {
+        // Moved elsewhere on the page. (Removed, it has no next element: the effect above sees to that.)
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) focused.current = null;
+      }}
+    >
+      {shown}
+    </div>
   );
 }
 
 /** Discord stopped accepting its app's token: a new one, pasted into the private token field right here. */
 function TokenNotice({ bot, appId, app, onSaved, ref }: { bot: Bot; appId: string; app: string; onSaved: () => void; ref: RefObject<HTMLDivElement | null> }) {
-  const client = useQueryClient();
   const [pasting, setPasting] = useState(false);
+  const newToken = useNewToken(appId, app);
   const save = async (token: string) => {
-    // Checked first, so a token for another app says so before anything is saved.
-    const found = await api.checkAppToken(token);
-    if (found.id !== appId) throw new Error(`That token is for ${found.name}, not ${app}. Paste ${app}'s token.`);
-    const saved = await api.replaceAppToken(appId, token);
+    await newToken(token);
     onSaved();
-    storeApp(client, saved);
-    void client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true });
-    void client.invalidateQueries({ queryKey: keys.bots, exact: true });
     setPasting(false);
     toast.success(bot.status === "paused" ? `New token saved. ${bot.name} stays paused until you resume it.` : `New token saved. ${bot.name} is answering again.`);
   };

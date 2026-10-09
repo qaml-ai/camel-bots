@@ -1,0 +1,602 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { ChevronRight, Download, ExternalLink, Info, Loader2, MoreHorizontal, Trash2, Upload } from "lucide-react";
+import { useId, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { api, type AppPatch, type Bot, type DiscordApp } from "@/api";
+import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, useBots, useCheck, useUpdateBot } from "@/api/queries";
+import { BotPicture } from "@/components/discord/bot-picture";
+import { CamelAvatar } from "@/components/discord/camel-mark";
+import { TokenField } from "@/components/discord/token-field";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Switch } from "@/components/ui/switch";
+import { handleProblem } from "@/lib/bot-settings";
+import { commandText } from "@/lib/commands";
+import { imageDataUri } from "@/lib/image";
+import { EMOJI_CHOICES, slugName } from "@/lib/naming";
+import { cn } from "@/lib/utils";
+import { useFirstCommand } from "./channels";
+import { small } from "./problems";
+import { useNewToken } from "./use-token";
+
+const PORTAL = "https://discord.com/developers/applications";
+const field =
+  "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand disabled:text-muted-foreground sm:w-52";
+/** The APP tag Discord puts beside a bot's name. */
+export const AppTag = () => <span className="rounded bg-brand px-1 text-[10px] leading-4 font-semibold text-white">APP</span>;
+export const STATUS_LABEL: Record<DiscordApp["status"], string> = { ready: "Ready", needs_token: "Needs a new token", disabled: "Turned off" };
+export function StatusChip({ status }: { status: DiscordApp["status"] }) {
+  if (status === "ready") return null;
+  return (
+    <span className={cn("rounded-full px-2 py-px text-xs font-semibold whitespace-nowrap", status === "needs_token" ? "bg-warning/15 text-warning" : "bg-secondary text-muted-foreground")}>
+      {STATUS_LABEL[status]}
+    </span>
+  );
+}
+
+function Row({ title, hint, error, column, children }: { title: string; hint?: ReactNode; error?: string | null; column?: boolean; children?: ReactNode }) {
+  return (
+    <div className={cn("flex gap-4 border-t px-4 py-3.5 first:border-t-0", column ? "flex-col" : "flex-col sm:flex-row sm:items-center")}>
+      <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
+        <b className="font-semibold text-dc-strong">{title}</b>
+        {hint ? <span className="text-[13px] text-muted-foreground">{hint}</span> : null}
+        {error ? (
+          <span role="alert" className="text-[13px] text-dc-red-text">
+            {error}
+          </span>
+        ) : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Only settings (docs/discord-ui.md): the Discord app it runs on, its name and picture, More profile options on its own
+ * app, and Pause, download or delete. What stops it answering shows above the tabs instead, with its fix.
+ */
+export function SettingsPanel({ bot, onSwitchApp }: { bot: Bot; onSwitchApp: () => void }) {
+  const app = useApp(bot.app?.id ?? null);
+  return (
+    <div className="rounded-xl border bg-card">
+      <AppRow bot={bot} app={app.data} onSwitchApp={onSwitchApp} />
+      {bot.app ? <OwnNameRow key={bot.app.name} bot={bot} appId={bot.app.id} /> : <NameRow key={bot.name} bot={bot} />}
+      {bot.app ? <OwnPictureRow bot={bot} app={app.data} /> : <PictureRow bot={bot} />}
+      <MoreRow bot={bot} />
+    </div>
+  );
+}
+
+/** The Discord app it runs on, in one line, with Change (the Switch app picker) and, for its own app, a ⋯ menu. */
+function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefined; onSwitchApp: () => void }) {
+  const client = useQueryClient();
+  const command = useFirstCommand(bot);
+  const check = useCheck(bot.id);
+  const own = bot.app;
+  const [pasting, setPasting] = useState(false);
+  // Chosen from the menu: the field takes the focus, not the menu's button.
+  const toField = useRef(false);
+  const tokenBox = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  // The field goes once it's done with: the focus goes back to the menu's button.
+  const donePasting = () => {
+    setPasting(false);
+    more.current?.focus();
+  };
+  const newToken = useNewToken(own?.id ?? "", own?.name ?? "");
+  // On a server that doesn't offer people's own apps, Camel's app is the only one: nothing to change to. (A list that
+  // only failed to load still offers Change: the picker says so, with Try again.)
+  const apps = useApps();
+  const canChange = !!own || !appsUnavailable(apps.error);
+  const refresh = useMutation({
+    mutationFn: () => api.refreshApp(own!.id),
+    onSuccess: (fresh) => {
+      storeApp(client, fresh);
+      void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+    },
+  });
+  const content = useMutation({
+    mutationFn: () => api.enableMessageContent(own!.id),
+    onSuccess: (fresh) => {
+      storeApp(client, fresh);
+      toast.success(`Message Content is on for ${fresh.name}`);
+    },
+    onError: (error) => toast.error(errorText(error)),
+  });
+  const replies = own ? own.name : "camel";
+  const readsMessages = check.data?.handlers?.includes("message") ?? false;
+  return (
+    <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
+      <b className="text-sm font-semibold text-dc-strong">Discord app</b>
+      <div className="flex flex-wrap items-center gap-3 max-md:gap-y-2">
+        {own ? <BotPicture picture={own.avatarUrl} emoji={bot.avatarEmoji} className="size-10 text-[40px]" /> : <CamelAvatar className="size-10" />}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5 text-dc-strong">
+            <strong className="font-semibold">{own ? own.name : "camel"}</strong>
+            <AppTag />
+            {own ? <StatusChip status={own.status} /> : null}
+          </div>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            {own ? "Your app" : "Camel's app"}. Replies as {replies}
+            {command ? (
+              <>
+                , with <code className="font-mono text-[13px] text-foreground">{commandText(bot, command)}</code>
+              </>
+            ) : null}
+            .
+          </p>
+        </div>
+        <div className="flex flex-none items-center gap-2 max-md:basis-full max-md:pl-[52px]">
+          {canChange ? (
+            <Button variant="grey" className={small} onClick={onSwitchApp}>
+              Change
+            </Button>
+          ) : null}
+          {own ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button ref={more} variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`More for ${own.name}`}>
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="min-w-[260px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]"
+                onCloseAutoFocus={(event) => {
+                  if (!toField.current) return;
+                  toField.current = false;
+                  event.preventDefault();
+                  tokenBox.current?.querySelector("input")?.focus();
+                }}
+              >
+                <DropdownMenuItem onSelect={() => refresh.mutate()}>Update from Discord</DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    toField.current = true;
+                    setPasting(true);
+                  }}
+                >
+                  Paste a new token
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <a href={app?.portalUrl ?? `${PORTAL}/${own.id}/bot`} target="_blank" rel="noreferrer">
+                    Open Discord's developer site
+                    <ExternalLink aria-hidden className="ml-auto" />
+                    <span className="sr-only"> (opens in a new tab)</span>
+                  </a>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+        </div>
+      </div>
+      <div aria-live="polite" className="text-[13px] text-muted-foreground empty:hidden">
+        {refresh.isPending ? (
+          <span className="inline-flex items-center gap-1.5">
+            <Loader2 aria-hidden className="size-3 animate-spin" />
+            Asking Discord…
+          </span>
+        ) : refresh.isError ? (
+          <span className="text-dc-red-text">{errorText(refresh.error)}</span>
+        ) : refresh.isSuccess ? (
+          "Up to date with Discord."
+        ) : null}
+      </div>
+      {own && pasting ? (
+        <div ref={tokenBox}>
+          <TokenField
+            appId={own.id}
+            submitLabel="Save"
+            onCancel={donePasting}
+            onToken={async (token) => {
+              const saved = await newToken(token);
+              donePasting();
+              toast.success(`New token saved for ${saved.name}`);
+            }}
+          />
+        </div>
+      ) : null}
+      {own?.status === "ready" && app && !app.messageContent && readsMessages ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm">
+          <Info aria-hidden className="size-[18px] shrink-0 text-dc-blurple-text" />
+          <p className="min-w-[200px] flex-1">Message Content is off, so {own.name} only reads messages that mention it, reply to it, or are DMs.</p>
+          <Button variant="grey" className={small} disabled={content.isPending} onClick={() => content.mutate()}>
+            Turn it on
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Its name on Camel's app: also its command, so lowercase. The rules only show when one is broken. */
+function NameRow({ bot }: { bot: Bot }) {
+  const client = useQueryClient();
+  const bots = useBots();
+  const command = useFirstCommand(bot);
+  const id = useId();
+  const [typed, setTyped] = useState(bot.name);
+  const next = slugName(typed);
+  const others = (bots.data ?? []).filter((other) => other.id !== bot.id).map((other) => other.name);
+  const problem = handleProblem(typed, others);
+  const changed = !!next && next !== bot.name;
+  const rename = useMutation({
+    mutationFn: () => api.updateBot(bot.id, { name: next }),
+    onSuccess: (renamed) => {
+      storeBot(client, renamed);
+      toast.success(`Renamed to ${renamed.name}`);
+    },
+  });
+  return (
+    <Row
+      title="Name"
+      hint={
+        <>
+          People use <code className="font-mono text-foreground">{commandText({ ...bot, name: next || bot.name }, command ?? "help")}</code>. Lowercase, because it's also the command.
+        </>
+      }
+      error={(changed ? problem : null) ?? (rename.isError ? errorText(rename.error) : null)}
+    >
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (changed && !problem) rename.mutate();
+        }}
+      >
+        <label htmlFor={id} className="sr-only">
+          Name
+        </label>
+        <input
+          id={id}
+          value={typed}
+          maxLength={32}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => {
+            setTyped(event.target.value);
+            rename.reset();
+          }}
+          className={field}
+        />
+        {changed ? (
+          <Button type="submit" variant="blurple" className={small} disabled={!!problem || rename.isPending}>
+            Save
+          </Button>
+        ) : null}
+      </form>
+    </Row>
+  );
+}
+
+/** Discord's own words when it says no, as the server passes them on ("Try again in 58 minutes"). */
+const discordSays = (error: unknown) => errorText(error);
+
+/** On its own app the name is the app's, and changes it in Discord too; the bot's name in Camel follows. */
+function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
+  const id = useId();
+  const own = bot.app!;
+  const locked = own.status !== "ready";
+  const [typed, setTyped] = useState(own.name);
+  const update = useAppUpdate(appId, bot.id);
+  const next = typed.trim();
+  const changed = !!next && next !== own.name;
+  return (
+    <Row
+      title="Name"
+      hint={locked ? "You can change it once Discord accepts its token again." : "Changes it in Discord too. Discord allows about two name changes an hour."}
+      error={update.isError ? discordSays(update.error) : null}
+    >
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (changed && !locked) update.mutate({ name: next }, { onSuccess: (app) => toast.success(`Renamed to ${app.name}, in Discord too`) });
+        }}
+      >
+        <label htmlFor={id} className="sr-only">
+          Name
+        </label>
+        <input
+          id={id}
+          value={typed}
+          minLength={2}
+          maxLength={32}
+          disabled={locked}
+          autoComplete="off"
+          onChange={(event) => {
+            setTyped(event.target.value);
+            update.reset();
+          }}
+          className={field}
+        />
+        {changed && !locked ? (
+          <Button type="submit" variant="blurple" className={small} disabled={update.isPending || next.length < 2}>
+            Save
+          </Button>
+        ) : null}
+      </form>
+    </Row>
+  );
+}
+
+/** A change to its own app in Discord (PATCH /api/apps/{id}); its bot's name follows the app's. */
+function useAppUpdate(appId: string, botId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: AppPatch) => api.updateApp(appId, patch),
+    onSuccess: (app) => {
+      storeApp(client, app);
+      void client.invalidateQueries({ queryKey: keys.bot(botId), exact: true });
+      void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+    },
+  });
+}
+
+/** Its picture on Camel's app: an emoji, shown in Camel only. It saves on click. */
+function PictureRow({ bot }: { bot: Bot }) {
+  const update = useUpdateBot(bot.id);
+  return (
+    <Row title="Picture" hint="Shown in Camel." column>
+      <div role="radiogroup" aria-label={`Picture for ${bot.name}`} className="flex flex-wrap gap-1.5">
+        {EMOJI_CHOICES.map((emoji) => (
+          <button
+            key={emoji}
+            type="button"
+            role="radio"
+            aria-checked={emoji === bot.avatarEmoji}
+            aria-label={emoji}
+            onClick={() => emoji !== bot.avatarEmoji && update.mutate({ avatarEmoji: emoji })}
+            className={cn(
+              "grid size-10 place-items-center rounded-full bg-muted text-xl transition-colors outline-none hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring",
+              emoji === bot.avatarEmoji && "ring-2 ring-brand",
+            )}
+          >
+            {emoji}
+          </button>
+        ))}
+      </div>
+    </Row>
+  );
+}
+
+/** Its own app's picture, in Discord too, and More profile options (About me, custom status). */
+function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) {
+  const own = bot.app!;
+  const locked = own.status !== "ready";
+  const update = useAppUpdate(own.id, bot.id);
+  const file = useRef<HTMLInputElement>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <Row
+      title="Picture"
+      hint={locked ? "You can change it once Discord accepts its token again." : "Changes it in Discord too."}
+      error={problem ?? (update.isError ? discordSays(update.error) : null)}
+      column
+    >
+      <div className="flex flex-wrap items-center gap-3">
+        <BotPicture picture={own.avatarUrl} emoji={bot.avatarEmoji} className="size-16 text-[64px]" />
+        <input
+          ref={file}
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+          onChange={async (event) => {
+            const picked = event.target.files?.[0];
+            event.target.value = "";
+            if (!picked) return;
+            setProblem(null);
+            try {
+              const avatar = await imageDataUri(picked, 1024, 1024);
+              update.mutate({ avatar }, { onSuccess: (saved) => toast.success(`${saved.name}'s picture is updated in Discord`) });
+            } catch (error) {
+              setProblem(errorText(error));
+            }
+          }}
+        />
+        <Button variant="grey" className={small} disabled={locked || update.isPending} onClick={() => file.current?.click()}>
+          <Upload aria-hidden />
+          Upload a picture
+        </Button>
+      </div>
+      {!locked && app ? <ProfileMore key={app.id} bot={bot} app={app} /> : null}
+    </Row>
+  );
+}
+
+/** About me and custom status, one click away; Save to Discord once something changed. */
+function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
+  const update = useAppUpdate(app.id, bot.id);
+  const [about, setAbout] = useState(app.description);
+  const [status, setStatus] = useState(app.activity ?? "");
+  const aboutId = useId();
+  const statusId = useId();
+  const changed = about !== app.description || status.trim() !== (app.activity ?? "");
+  return (
+    <Collapsible>
+      <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+        More profile options
+        <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-1 grid gap-3">
+        <label htmlFor={aboutId} className="grid gap-1 text-[13px] text-muted-foreground">
+          About me
+          <textarea
+            id={aboutId}
+            rows={3}
+            maxLength={400}
+            value={about}
+            placeholder="What it does, in a line or two."
+            onChange={(event) => setAbout(event.target.value)}
+            className="resize-none rounded-md border border-input bg-dc-field px-2.5 py-2 text-sm text-dc-strong outline-none focus:border-brand"
+          />
+        </label>
+        <label htmlFor={statusId} className="grid gap-1 text-[13px] text-muted-foreground">
+          Custom status
+          <input
+            id={statusId}
+            maxLength={128}
+            value={status}
+            placeholder="🎯 Playing trivia"
+            onChange={(event) => setStatus(event.target.value)}
+            className="h-8 rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand"
+          />
+        </label>
+        {update.isError ? (
+          <p role="alert" className="text-[13px] text-dc-red-text">
+            {discordSays(update.error)}
+          </p>
+        ) : null}
+        {changed ? (
+          <div>
+            <Button
+              variant="blurple"
+              className={small}
+              disabled={update.isPending}
+              onClick={() =>
+                update.mutate({ description: about, activity: status.trim() || null }, { onSuccess: (saved) => toast.success(`${saved.name}'s profile is updated in Discord`) })
+              }
+            >
+              Save to Discord
+            </Button>
+          </div>
+        ) : null}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/** Pause, download or delete, behind one row. */
+function MoreRow({ bot }: { bot: Bot }) {
+  const update = useUpdateBot(bot.id);
+  const [deleting, setDeleting] = useState(false);
+  const pauseId = useId();
+  const paused = bot.status === "paused";
+  return (
+    <div className="border-t px-4 py-2">
+      <Collapsible>
+        <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm py-1 text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+          Pause, download or delete
+          <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="grid">
+          {bot.releasedVersion !== null || paused ? (
+            <div className="flex items-center gap-4 py-3">
+              <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
+                <label htmlFor={pauseId} className="font-semibold text-dc-strong">
+                  Pause
+                </label>
+                <span className="text-[13px] text-muted-foreground">{paused ? `${bot.name} is paused: it ignores messages and commands.` : "Stop answering in Discord for now. Nothing is lost."}</span>
+              </div>
+              <Switch
+                id={pauseId}
+                checked={paused}
+                className="data-[state=checked]:bg-brand"
+                onCheckedChange={(next) => update.mutate({ paused: next }, { onSuccess: (saved) => toast(next ? `${saved.name} is paused` : `${saved.name} is answering again`) })}
+              />
+            </div>
+          ) : null}
+          <div className="flex flex-col gap-3 border-t py-3 sm:flex-row sm:items-center">
+            <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
+              <b className="font-semibold text-dc-strong">Download its data</b>
+              <span className="text-[13px] text-muted-foreground">A copy of everything {bot.name} has saved.</span>
+            </div>
+            <Button asChild variant="grey" className={small}>
+              <a href={api.exportUrl(bot.id)} download={`${bot.name}.sqlite`}>
+                <Download aria-hidden />
+                Download
+              </a>
+            </Button>
+          </div>
+          <div className="flex flex-col gap-3 border-t py-3 sm:flex-row sm:items-center">
+            <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
+              <b className="font-semibold text-dc-red-text">Delete bot</b>
+              <span className="text-[13px] text-muted-foreground">Removes it from Discord and erases its versions and data for good.</span>
+            </div>
+            <Button variant="ghost" className={cn(small, "border border-destructive text-dc-red-text hover:bg-destructive hover:text-white")} onClick={() => setDeleting(true)}>
+              <Trash2 aria-hidden />
+              Delete
+            </Button>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+      <DeleteDialog bot={bot} open={deleting} onOpenChange={setDeleting} />
+    </div>
+  );
+}
+
+/** Deleting erases it for good: a copy first if you want one, then its name typed to confirm. */
+function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const [typed, setTyped] = useState("");
+  const inputId = useId();
+  const remove = useMutation({
+    mutationFn: () => api.deleteBot(bot.id),
+    onSuccess: () => {
+      client.setQueryData<Bot[]>(keys.bots, (bots) => bots?.filter((candidate) => candidate.id !== bot.id));
+      client.removeQueries({ queryKey: keys.bot(bot.id) });
+      toast(`${bot.name} is deleted`);
+      void navigate({ to: "/" });
+    },
+  });
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        setTyped("");
+        remove.reset();
+      }}
+    >
+      <AlertDialogContent className="border-input bg-popover">
+        <AlertDialogHeader>
+          <AlertDialogTitle className="text-dc-strong">Delete {bot.name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {bot.bindings.length ? `${bot.name} leaves every server it's in, and its` : `${bot.name}'s`} versions and saved data are gone for good. This can't be
+            undone.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted px-3 py-2.5">
+          <span className="text-[13px] text-muted-foreground">Want to keep its data?</span>
+          <Button asChild variant="grey" className={small}>
+            <a href={api.exportUrl(bot.id)} download={`${bot.name}.sqlite`}>
+              Download a copy first
+            </a>
+          </Button>
+        </div>
+        <form
+          id="delete-bot"
+          className="grid gap-1.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (typed === bot.name) remove.mutate();
+          }}
+        >
+          <label htmlFor={inputId} className="text-[13px] text-muted-foreground">
+            Type <strong className="text-dc-strong">{bot.name}</strong> to confirm
+          </label>
+          <input id={inputId} value={typed} autoComplete="off" autoFocus onChange={(event) => setTyped(event.target.value)} className={cn(field, "sm:w-full")} />
+        </form>
+        {remove.isError ? (
+          <p role="alert" className="text-[13px] text-dc-red-text">
+            {errorText(remove.error)}
+          </p>
+        ) : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel asChild>
+            <Button variant="text-link">Cancel</Button>
+          </AlertDialogCancel>
+          <Button type="submit" form="delete-bot" variant="danger" disabled={typed !== bot.name || remove.isPending}>
+            Delete {bot.name}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
