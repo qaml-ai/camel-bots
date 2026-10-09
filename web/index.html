@@ -14,7 +14,8 @@
         var refreshing = false;
         var failedUrl = null;
         function ready(run) {
-          if (document.readyState !== "loading" || document.getElementById("startup")) return run();
+          // #startup-retry is the startup screen's last element: everything run() uses has been parsed.
+          if (document.readyState !== "loading" || document.getElementById("startup-retry")) return run();
           // DOMContentLoaded waits for module scripts, including a hung entry. Only wait for the HTML to be parsed.
           document.addEventListener("readystatechange", function parsed() {
             if (document.readyState === "loading") return;
