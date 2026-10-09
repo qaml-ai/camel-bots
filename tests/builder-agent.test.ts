@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, definitionKey, legacyAgentKey, userAgentKey } from "../src/api/builder.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { BOT_SDK, V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -237,6 +237,21 @@ test("tools refuse per-bot agents, another agent than the user's, and bots the u
   assert.deepEqual((await tool("list_bots", {}, asBo)).value.bots.map((bot: { id: string }) => bot.id), [boBot.id]);
   assert.match((await tool("open_bot", { bot: counter.id }, asBo)).value, new RegExp(`No bot "${counter.id}" among this person's bots`));
   assert.deepEqual(mountsOf(boAgent).map(([path]) => path), ["/workspace"]);
+});
+
+test("the bot SDK's types are read_sdk_reference's answer, as they are (not in the prompt), to the person's own agent only", async () => {
+  const listed = await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, asAna()))).json();
+  const reference = listed.result.tools.find((entry: { name: string }) => entry.name === "read_sdk_reference");
+  assert.match(reference.description, /"camel-bots" module/);
+  assert.deepEqual(reference.inputSchema.required ?? [], []);
+  const read = await camelRun.runtime.callTool(mcp, tools, "read_sdk_reference", {}, asAna());
+  assert.deepEqual(read, { content: [{ type: "text", text: BOT_SDK }] });
+  assert.match(BOT_SDK, /declare module "camel-bots"/);
+  assert.doesNotMatch(camelRun.definitions.get(definitionKey(publicUrl))!.fields.systemPrompt, /declare module "camel-bots"/);
+  // Only a camel-builder's, and only its person's own.
+  const legacy = { subject: USERS.ana.id, context: { bot: counter.id }, agent: agentId };
+  assert.match((await tool("read_sdk_reference", {}, legacy)).value, /not a camel-builder chat/);
+  assert.match((await tool("read_sdk_reference", {}, { ...asAna(), agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
 });
 
 test("the open bot is the draft camelRun has at /bot: open_bot calls made at once leave the record and the mount agreeing", async () => {
