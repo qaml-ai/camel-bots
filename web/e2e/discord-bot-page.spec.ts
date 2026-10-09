@@ -29,12 +29,17 @@ test("the header: who it is, how it's doing, Build, and Publish changes once the
   await expect(page.getByText(/^1\d uses$/)).toBeVisible();
   await expect(page.getByText(/\d+ ms\b/)).toHaveCount(0);
 
-  // Build opens the builder (for now), where a change makes something to publish.
+  // Build opens the chat with camel-builder: "@mochi " in its message box, ready to type, and mochi's test channel
+  // beside it. A change there makes something to publish.
   await page.getByRole("button", { name: "Build mochi in the chat" }).click();
-  await expect(page).toHaveURL(/\/bots\/bot_mochi\?tab=build$/);
-  await page.getByLabel("Message the builder").fill("Add a help command");
-  await page.getByLabel("Message the builder").press("Enter");
-  await expect(page.getByRole("button", { name: /Publish changes/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page).toHaveURL(/\/$/);
+  const message = page.getByRole("combobox", { name: "Message camel-builder" });
+  await expect(message).toHaveValue("@mochi ");
+  await expect(message).toBeFocused();
+  await expect(page.getByRole("region", { name: "mochi's test channel" })).toBeVisible();
+  await message.pressSequentially("add a help command");
+  await message.press("Enter");
+  await expect(page.getByText("Done: @mochi has /help now")).toBeVisible({ timeout: 15_000 });
 
   await rail(page).getByRole("link", { name: /^mochi,/ }).click();
   await expect(header).toContainText("Unpublished changes");
@@ -309,10 +314,13 @@ test("Activity: plain rows, commands as people type them, problems with a filter
   await expect(chip).toHaveAttribute("aria-pressed", "false");
   expect(await everything.getByRole("listitem").count()).toBeGreaterThanOrEqual(14);
 
-  // Ask camel-builder to fix: the builder opens with the request in its message box.
+  // Ask camel-builder to fix: the chat opens with the request in its message box.
   await page.getByRole("button", { name: "Ask camel-builder to fix" }).click();
-  await expect(page).toHaveURL(/\/bots\/bot_mochi\?tab=build$/);
-  await expect(page.getByLabel("Message the builder")).toHaveValue("@mochi the roll command is failing, can you fix it?");
+  await expect(page).toHaveURL(/\/$/);
+  const message = page.getByRole("combobox", { name: "Message camel-builder" });
+  await expect(message).toHaveValue("@mochi the roll command is failing, can you fix it?");
+  await expect(message).toBeFocused();
+  await expect(page.getByRole("region", { name: "mochi's test channel" })).toBeVisible();
 });
 
 test("Activity on a bot's own app shows its commands at the top level", async ({ page }) => {

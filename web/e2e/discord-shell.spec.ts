@@ -40,10 +40,10 @@ test("a bot's icon opens its page, with the pill beside it", async ({ page }) =>
   await expect(pill(page, /^camel-builder/)).toBeHidden();
   await expect(pill(page, /^quizzy,/)).toBeHidden();
 
-  // Still its page in its builder (?tab=build).
+  // Build opens the chat with camel-builder.
   await page.getByRole("button", { name: "Build mochi in the chat" }).click();
-  await expect(page).toHaveURL(/\/bots\/bot_mochi\?tab=build$/);
-  await expect(icon(page, /^mochi,/)).toHaveAttribute("aria-current", "page");
+  await expect(page).toHaveURL(/\/$/);
+  await expect(icon(page, /^camel-builder/)).toHaveAttribute("aria-current", "page");
 
   await icon(page, /^quizzy,/).click();
   await expect(page).toHaveURL(/\/bots\/bot_quizzy$/);

@@ -9,6 +9,7 @@ import { RequireMe } from "@/pages/require-me";
 import { Home } from "@/pages/home/home";
 import { Describe } from "@/pages/describe";
 import { CreateFlow } from "@/pages/discord/create/create-flow";
+import { chatUi } from "@/pages/discord/chat/chat-store";
 import { api, type Me } from "@/api";
 import { startBuilderChat } from "@/api/builder-start";
 import { keys, useBots } from "@/api/queries";
@@ -72,7 +73,8 @@ function DiscordHome({ me }: { me: Me }) {
   // Once the chat shows, it stays: deleting your last bot there doesn't send you away mid-conversation.
   const chatting = useRef(false);
   if (bots.isPending) return <div className="min-h-dvh" aria-busy="true" />;
-  if (bots.data?.length === 0 && !chatting.current) return <Navigate to="/new" replace />;
+  // Nor while a bot just made is on its way into the list (the create flow's Create).
+  if (bots.data?.length === 0 && !chatting.current && !chatUi().request) return <Navigate to="/new" replace />;
   chatting.current = true;
   return (
     <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>

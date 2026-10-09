@@ -6,10 +6,10 @@ import { api, type Activity, type Bot, type LogLine } from "@/api";
 import { useEvents } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { arrivalText, eventLine, fixRequest, problemsLabel, reachesBefore } from "@/lib/activity";
-import { handDraft } from "@/lib/builder-draft";
+import { arrivalText, eventLine, fixAsk, problemsLabel, reachesBefore } from "@/lib/activity";
 import { ago, clock } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import { buildInChat } from "../chat/chat-store";
 import { small } from "./problems";
 
 const ICONS: Record<string, typeof Slash> = { command: Slash, message: MessageSquare, interaction: MousePointerClick, schedule: Timer };
@@ -44,9 +44,9 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
   const problems = items.filter((event) => !event.ok).length;
   const showing = only && problems > 0;
   const fix = (event: Activity) => {
-    handDraft(bot.id, fixRequest(bot, event));
-    // TODO: open the new chat with camel-builder once it lands, with "@<name> " and this request in its message box.
-    void navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { tab: "build" } });
+    // The chat with camel-builder, with "@mochi the roll command is failing, can you fix it?" in its message box.
+    buildInChat({ id: bot.id, name: bot.name }, fixAsk(bot, event));
+    void navigate({ to: "/" });
   };
   return (
     <section aria-label="Activity" className="grid grid-cols-[minmax(0,1fr)] gap-2.5">

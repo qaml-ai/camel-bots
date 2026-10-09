@@ -27,6 +27,7 @@ import {
 } from "@/lib/create-flow";
 import { emojiPicture } from "@/lib/image";
 import { KICKOFF_KEY } from "@/lib/kickoff";
+import { startInChat } from "../chat/chat-store";
 import { shortDescription, slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
 import { AppStep } from "./app-step";
@@ -390,16 +391,17 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
       setTooSoon(null);
     },
     onSuccess: async ({ bot, words }) => {
-      // TODO: the new camel-builder chat (one per user) will start the build there. Until then, the bot's own builder
-      // starts on what was asked (all of it, not the short description), once, as the classic UI does.
+      // camel-builder starts on what was asked (all of it, not the short description), once, in the person's chat:
+      // "@mochi <what it should do>" (the chat page sends it, and forgets it once sent).
       try {
         window.sessionStorage.setItem(KICKOFF_KEY(bot.id), words);
       } catch {
-        // Without storage the builder waits for the first message.
+        // Without storage camel-builder waits for the first message.
       }
       client.setQueryData(keys.bot(bot.id), bot);
-      // The bot's builder (for now; its dashboard is the page without ?tab=build).
-      await navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { tab: "build" }, replace: true });
+      // The chat, with the new bot's test channel beside it.
+      startInChat({ id: bot.id, name: bot.name });
+      await navigate({ to: "/", replace: true });
       // Only after leaving, so the flow never shows its own name as taken.
       client.setQueryData<Bot[]>(keys.bots, (list) => list && [bot, ...list.filter((other) => other.id !== bot.id)]);
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });

@@ -71,7 +71,9 @@ test("your own app: its token is checked and connected as it's pasted, then its 
   // Nothing goes to Discord, and no bot is made, until Create.
   expect((await server(page)).apps[0].name).toBe(appName);
   await button(page, "Create Trivia Pal").click();
-  await expect(page).toHaveURL(/\/bots\/bot_\w+\?tab=build$/);
+  // The chat with camel-builder opens on it, building it from what was asked.
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
+  await expect(page.getByRole("article", { name: "Rowan" }).last()).toContainText("@trivia-pal Post a trivia question when asked, and chat with people");
   const after = await server(page);
   expect(after.apps[0].name).toBe("Trivia Pal");
   expect(after.apps[0].avatarUrl).toMatch(/^data:image\/png/);
@@ -120,7 +122,7 @@ test("an app you connected before is one click, with no token; back on step 2 it
   await button(page, "Continue").click();
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Marble");
   await button(page, "Create Marble").click();
-  await expect(page).toHaveURL(/\/bots\//);
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
   const after = await server(page);
   const bot = after.bots.find((candidate) => candidate.app?.id === "1300000000000000101")!;
   expect(bot.name).toBe("marble");
@@ -162,7 +164,7 @@ test("when Discord says a name change is too soon, nothing is made, and you can 
   await button(page, "Keep Marble").click();
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Marble");
   await button(page, "Create Marble").click();
-  await expect(page).toHaveURL(/\/bots\//);
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
 });
 
 test("Use Camel's app instead goes back to the choice, without adding it to the history again", async ({ page }) => {
@@ -187,7 +189,7 @@ test("holding Enter in the name makes the bot once, not again with each repeat",
   await page.waitForTimeout(300);
   await expect(page).toHaveURL(/step=name$/);
   await name.press("Enter");
-  await expect(page).toHaveURL(/\/bots\//);
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
   expect((await server(page)).bots.filter((bot) => bot.name.startsWith("brainy")).map((bot) => bot.name)).toEqual(["brainy"]);
 });
 
@@ -205,7 +207,7 @@ test("picking Camel's app after connecting your own makes the bot on Camel's app
   await expect(page.getByText("We suggested one. Change it if you like.")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("brainy");
   await button(page, "Create brainy").click();
-  await expect(page).toHaveURL(/\/bots\//);
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
   const after = await server(page);
   expect(after.bots.find((bot) => bot.name === "brainy")!.app).toBeNull();
   // Nothing went to its app: not its name, not a bot.
@@ -255,7 +257,7 @@ test("a new app with no picture gets the suggested preset, sent to Discord at Cr
   await expect(page.getByRole("region", { name: "In Discord" }).locator("img").first()).toHaveAttribute("src", /^data:image\/png/);
   const name = (await page.getByRole("textbox", { name: "Name" }).inputValue());
   await button(page, `Create ${name}`).click();
-  await expect(page).toHaveURL(/\/bots\//);
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
   const after = await server(page);
   expect(after.apps[0].avatarUrl).toMatch(/^data:image\/png/);
   expect(after.bots.find((bot) => bot.app?.id === "1300000000000000045")!.avatarEmoji).toBe("💡");
@@ -288,7 +290,7 @@ test("an app with no picture can keep Discord's default when a picture change is
   await button(page, "Keep the current picture").click();
   await expect(page.getByRole("radio", { name: "Picture 💡" })).not.toBeChecked();
   await button(page, `Create ${name}`).click();
-  await expect(page).toHaveURL(/\/bots\//);
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
   const after = await server(page);
   expect(after.apps.find((app) => app.id === "1300000000000000046")!.avatarUrl).toBeNull();
   expect(after.bots.find((bot) => bot.app?.id === "1300000000000000046")!.avatarEmoji).toBe("💡");
@@ -315,7 +317,7 @@ test("a second try after Create failed makes the bot with the picture already se
   const sent = (await server(page)).apps.find((app) => app.id === "1300000000000000047")!.avatarUrl;
   expect(sent).toMatch(/^data:image\/png/);
   await button(page, `Create ${name}`).click();
-  await expect(page).toHaveURL(/\/bots\//);
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
   const after = await server(page);
   expect(after.apps.find((app) => app.id === "1300000000000000047")!.avatarUrl).toBe(sent);
   expect(after.bots.find((bot) => bot.app?.id === "1300000000000000047")!.avatarEmoji).toBe("🐙");
