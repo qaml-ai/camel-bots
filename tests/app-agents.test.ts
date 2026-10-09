@@ -154,12 +154,16 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
     name: "bot", url: `${PUBLIC_URL}/agents/mcp/support`, auth: { type: "runtime" }, allowTools: ["lookup_order"], exposure: "direct", timeoutMs: 20_000,
   }]);
 
-  // The turn: some text, a web search, the bot's lookup tool, then the answer.
+  // The turn: some text, a web search, the bot's lookup tool, then the answer. The search starts once the reply is
+  // posted (so its status line can only show in an edit, however late the node's first poll), and runs until an edit
+  // shows it (at most 5 s: past that the assertion below says it never showed), not for a fixed time.
   const toolResults: unknown[] = [];
+  const searchShown = () => rest.find("PATCH", /^\/channels\/200000000000000001\/messages\//).some(edit => /-# 🔎 searching the web/.test(edit.body.content));
   camelRun.state.script = async turn => {
     await turn.say("Let me check that order.");
+    await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 5_000);
     turn.emit({ type: "tool_execution_start", toolCallId: "w1", toolName: "web_search", args: { query: "corne keyboard" } });
-    await new Promise(resolve => setTimeout(resolve, 1_300));
+    await until(searchShown, 5_000).catch(() => {});
     turn.emit({ type: "tool_execution_end", toolCallId: "w1", toolName: "web_search", result: {}, isError: false });
     toolResults.push(await turn.callTool("lookup_order", { order: "a-1001" }));
     const answer = `Order A-1001 (Corne keyboard kit) has shipped and should arrive on 2026-10-12. ${"More detail. ".repeat(200)}`;
