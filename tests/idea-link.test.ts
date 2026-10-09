@@ -19,6 +19,7 @@ const APP = "500000000000000001";
 const USERS = {
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null },
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
+  cy: { id: "300000000000000003", username: "cy", global_name: null, avatar: null },
 };
 
 test("an idea from a link is plain text, cut to 2,000 characters; a ref is a short name", () => {
@@ -164,6 +165,10 @@ test("/new?prompt= through sign-in to one new bot, and /add", { skip, timeout: 1
   const plain = await open("/new?ref=discord-landing");
   assert.equal((await back(plain.headers.get("location")!, "bo")).location, "/new");
   assert.equal(await count("bot_ideas"), ideas);
+  // The source is the account's signup_ref only when the link's sign-in made the account: bo had one already.
+  assert.equal((await back((await open("/new?ref=Sales-Hero")).headers.get("location")!, "cy")).location, "/new");
+  const refs = Object.fromEntries((await db.query("select id, signup_ref from users")).rows.map(row => [row.id, row.signup_ref]));
+  assert.deepEqual(refs, { [USERS.ana.id]: "discord-landing", [USERS.bo.id]: null, [USERS.cy.id]: "sales-hero" });
   // Plain /new is the web app's page, not answered here.
   assert.notEqual((await open("/new")).status, 302);
 });

@@ -65,7 +65,8 @@ Links to share (the sales site's, say), with the web API on:
 - `/new?prompt=<idea>&ref=<source>`: a new bot on the camel app, with the idea (plain text, cut to 2,000 characters)
   sent as camel-builder's first message. Signed out, it signs in with Discord first and keeps the idea through it;
   opening it makes nothing until the person is signed in, and the bot is made once (`src/api/ideas.ts`). Without
-  `prompt`, the create flow.
+  `prompt`, the create flow. `ref` is kept with the idea, and as the account's `signup_ref` when that sign-in made it
+  (no cookie, nothing sent elsewhere).
 - `/add?ref=<source>`: Discord's screen adding the shared camel app to the person's apps (a user install), for
   `/camel create` anywhere.
 

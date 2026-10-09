@@ -251,14 +251,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const redirect = (location: string) => new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } });
   /**
    * A new bot from an idea: `/new?prompt=<idea>&ref=<source>` (ideas.ts). Opening it makes nothing. Signed out, it
-   * signs in with Discord, the idea kept with the sign-in; signed in, the idea is kept, and the web app's
-   * `/new?idea=<id>` makes the bot and sends the idea to camel-builder. Without a prompt, the create flow.
+   * signs in with Discord, the idea and source kept with the sign-in (an account it makes gets `signup_ref`); signed
+   * in, the idea is kept, and the web app's `/new?idea=<id>` makes the bot and sends the idea to camel-builder. Without
+   * a prompt, the create flow.
    */
   route("GET", "/new", async (request, _params, context) => {
     const url = new URL(request.url);
     const prompt = cleanIdea(url.searchParams.get("prompt")), ref = cleanRef(url.searchParams.get("ref"));
     console.log(JSON.stringify({ type: "idea_link", ref, prompt: prompt !== null, session: context.session ? "user" : "none" }));
-    if (!context.session) return redirect(await auth.start("/new", prompt ? { prompt, ref } : undefined));
+    if (!context.session) return redirect(await auth.start("/new", prompt || ref ? { prompt, ref } : undefined));
     return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : "/new");
   });
   /**

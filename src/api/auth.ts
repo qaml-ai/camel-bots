@@ -71,14 +71,14 @@ export class Auth {
 
   /**
    * GET /auth/discord: where to send the browser, with a new state and PKCE challenge. `next`: a path of this app to go
-   * back to once signed in (anything else is dropped). `idea`: a new bot's idea (ideas.ts), kept with the sign-in until
-   * it finishes.
+   * back to once signed in (anything else is dropped). `from`: a link's new bot's idea and its source (ideas.ts), kept
+   * with the sign-in until it finishes; the source becomes the account's `signup_ref` when the sign-in makes it.
    */
-  async start(next?: string, idea?: { prompt: string; ref: string | null }): Promise<string> {
+  async start(next?: string, from?: { prompt: string | null; ref: string | null }): Promise<string> {
     const state = base64url(randomBytes(24)), verifier = base64url(randomBytes(48));
     await this.config.db.query("delete from oauth_states where created_at < now() - make_interval(secs => $1)", [STATE_MS / 1000]);
     await this.config.db.query("insert into oauth_states (state, verifier, next, idea_prompt, idea_ref) values ($1, $2, $3, $4, $5)",
-      [state, verifier, localPath(next), idea?.prompt ?? null, idea?.ref ?? null]);
+      [state, verifier, localPath(next), from?.prompt ?? null, from?.ref ?? null]);
     const url = new URL("/oauth2/authorize", this.config.oauthBase ?? "https://discord.com");
     url.search = new URLSearchParams({
       client_id: this.config.clientId, response_type: "code", redirect_uri: this.redirectUri, scope: "identify guilds", state,
@@ -113,9 +113,10 @@ export class Auth {
       id: me.id, name: me.global_name || me.username,
       avatarUrl: me.avatar ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png` : null,
     };
+    // signup_ref only on the account's first sign-in: an existing account keeps its own.
     await this.config.db.query(`
-      insert into users (id, name, avatar_url) values ($1, $2, $3)
-      on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now()`, [user.id, user.name, user.avatarUrl]);
+      insert into users (id, name, avatar_url, signup_ref) values ($1, $2, $3, $4)
+      on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now()`, [user.id, user.name, user.avatarUrl, rows[0].idea_ref ?? null]);
     const id = base64url(randomBytes(32));
     await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
       [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);
