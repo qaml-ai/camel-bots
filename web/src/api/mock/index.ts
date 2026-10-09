@@ -140,6 +140,7 @@ export const mockApi: Api = {
   },
 
   async bots() {
+    countCall("bots");
     await latency();
     if (botsMode === "fail" && !botsBack()) throw new ApiError(500, "internal", "Listing the bots failed");
     if (botsMode === "slow") await new Promise((resolve) => setTimeout(resolve, 2500));

@@ -10,6 +10,7 @@ import { Home } from "@/pages/home/home";
 import { Describe } from "@/pages/describe";
 import { CreateFlow } from "@/pages/discord/create/create-flow";
 import { chatUi } from "@/pages/discord/chat/chat-store";
+import { BotsFailed } from "@/pages/discord/bots-failed";
 import { api, type Me } from "@/api";
 import { startBuilderChat } from "@/api/builder-start";
 import { keys, useBots } from "@/api/queries";
@@ -66,12 +67,14 @@ const index = createRoute({
 
 /**
  * In the Discord-style UI, home is the chat with camel-builder; someone with no bots yet lands in the create flow
- * (without a glimpse of the chat).
+ * (without a glimpse of the chat). When the bots didn't load, one steady screen says so, with Try again, until a list
+ * comes (while it tries too): not the chat, which asks again each time it mounts, and back to busy, and so on.
  */
 function DiscordHome({ me }: { me: Me }) {
   const bots = useBots();
   // Once the chat shows, it stays: deleting your last bot there doesn't send you away mid-conversation.
   const chatting = useRef(false);
+  if (!bots.data && bots.errorUpdateCount > 0) return <BotsFailed bots={bots} />;
   if (bots.isPending) return <div className="min-h-dvh" aria-busy="true" />;
   // Nor while a bot just made is on its way into the list (the create flow's Create).
   if (bots.data?.length === 0 && !chatting.current && !chatUi().request) return <Navigate to="/new" replace />;

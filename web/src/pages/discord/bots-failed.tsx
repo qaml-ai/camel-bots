@@ -1,0 +1,32 @@
+import { TriangleAlert } from "lucide-react";
+import type { UseQueryResult } from "@tanstack/react-query";
+import { CamelAvatar } from "@/components/discord/camel-mark";
+import { Button } from "@/components/ui/button";
+
+/**
+ * Home (the chat with camel-builder) when your bots didn't load (`GET /api/bots` failed, after its own retries): the
+ * chat's header, and one steady screen with Try again, which asks once. It stays while that try is on (Try again keeps
+ * the focus, saying "Trying again…"), and says "still" when it fails again, so a screen reader hears that too.
+ */
+export function BotsFailed({ bots }: { bots: Pick<UseQueryResult<unknown>, "isFetching" | "errorUpdateCount" | "refetch"> }) {
+  const trying = bots.isFetching;
+  return (
+    <div className="flex h-dvh min-w-0 flex-col">
+      <header className="flex h-[52px] flex-none items-center gap-2.5 border-b pr-3 pl-4">
+        <CamelAvatar className="size-6" />
+        <h1 className="text-base font-semibold whitespace-nowrap text-dc-strong">camel-builder</h1>
+      </header>
+      <main className="grid flex-1 place-items-center px-4 py-10">
+        <div className="grid max-w-sm justify-items-center gap-3 text-center">
+          <TriangleAlert aria-hidden className="size-8 text-warning" />
+          <p role="alert" className="text-base font-semibold text-dc-strong">
+            {bots.errorUpdateCount > 1 ? "Your bots still didn't load." : "Your bots didn't load."}
+          </p>
+          <Button variant="blurple" className="mt-1 px-4 aria-disabled:opacity-70" aria-disabled={trying || undefined} onClick={() => !trying && void bots.refetch()}>
+            {trying ? "Trying again…" : "Try again"}
+          </Button>
+        </div>
+      </main>
+    </div>
+  );
+}

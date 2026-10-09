@@ -46,3 +46,10 @@ test("phone: the rail works by tap, leaves no tooltip behind, and steps aside wh
   await page.getByRole("link", { name: "Close" }).tap();
   await expect(rail(page)).toBeVisible();
 });
+
+test("phone: when your bots don't load, home says so, with Try again, and fits", async ({ page }) => {
+  await page.goto("/?ui=discord&mock=seeded&fast&mockBots=fail");
+  await expect(page.getByRole("alert").filter({ hasText: "Your bots didn't load." })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("main").getByRole("button", { name: "Try again" })).toBeInViewport();
+  await noSideScroll(page);
+});
