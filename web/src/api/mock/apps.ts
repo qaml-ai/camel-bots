@@ -1,7 +1,7 @@
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
 import type { Api } from "../contract";
 import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
-import { appPicture, countCall, GUILDS, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";
+import { appPicture, countCall, GUILDS, oauthFields, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";
 
 /**
  * Bring your own Discord app, imitated: a pasted token stands for an application whose id is the token's first part
@@ -58,7 +58,7 @@ export function mockInstallApp(appId: string, guildId: string) {
 }
 
 export function mockApps(state: MockState, latency: () => Promise<unknown>, find: (id: string) => MockBot): Pick<Api,
-  "apps" | "app" | "checkAppToken" | "connectApp" | "replaceAppToken" | "updateApp" | "refreshApp" | "enableMessageContent" | "appGuilds" | "appInstallUrl" | "disconnectApp" | "setBotApp"> {
+  "apps" | "app" | "checkAppToken" | "connectApp" | "replaceAppToken" | "updateApp" | "refreshApp" | "enableMessageContent" | "setAppClientSecret" | "appGuilds" | "appInstallUrl" | "disconnectApp" | "setBotApp"> {
   const clone = <T>(value: T): T => structuredClone(value);
   /**
    * `?fail=switch`: a bot's first switch of app moves it, then its new app doesn't take its commands, as when Discord
@@ -88,7 +88,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
   const ready = (entry: MockApp) => {
     if (entry.app.status !== "ready") throw new ApiError(409, "invalid_token", "This application needs a new bot token first.");
   };
-  const summary = (app: DiscordApp): Bot["app"] => ({ id: app.id, name: app.name, avatarUrl: app.avatarUrl, status: app.status });
+  const summary = (app: DiscordApp): Bot["app"] => ({ id: app.id, name: app.name, avatarUrl: app.avatarUrl, status: app.status, oneScreenInstall: app.clientSecret });
   const otherNames = (bot: MockBot) => state.bots.filter((other) => other !== bot).map((other) => other.bot.name);
   /**
    * Keep the bot's copy of its app's summary in step, and, after what may rename the app (`named`), its name, which
@@ -142,7 +142,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
         id: found.id, botUserId: found.id, name: found.name, avatarUrl: found.picture ? appPicture(found.id, found.name) : null, bannerUrl: null, description: "", activity: null, status: "ready", statusDetail: null,
         botId: null, messageContent: false, interactionsUrl: `${window.location.origin}/interactions/${found.id}`,
         installUrl: `https://discord.com/oauth2/authorize?client_id=${found.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
-        portalUrl: `https://discord.com/developers/applications/${found.id}/bot`, createdAt: now, updatedAt: now,
+        portalUrl: `https://discord.com/developers/applications/${found.id}/bot`, ...oauthFields(found.id), createdAt: now, updatedAt: now,
       };
       state.apps.unshift({ app, token: found.token, nameChanges: [] });
       save(state);
@@ -195,6 +195,17 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       const entry = get(appId);
       ready(entry);
       entry.app.messageContent = true;
+      sync(entry, { named: false });
+      return clone(entry.app);
+    },
+    /** A secret with "wrong" in it is one Discord doesn't accept. */
+    async setAppClientSecret(appId, secret) {
+      await latency();
+      const entry = get(appId);
+      if (secret !== null && (secret.trim().length < 16 || /wrong/i.test(secret))) {
+        throw new ApiError(400, "invalid_secret", "Discord didn't accept that client secret for this app. Copy it again (or reset it) on the app's OAuth2 page.");
+      }
+      entry.app.clientSecret = secret !== null;
       sync(entry, { named: false });
       return clone(entry.app);
     },

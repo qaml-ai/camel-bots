@@ -126,6 +126,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/apps/{appId}/client-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the app's OAuth2 client secret (checked with Discord): Add to Discord is then one Discord screen for its bot, once installRedirectUri is under its OAuth2 Redirects */
+        put: operations["putApiAppsBy_appIdClientsecret"];
+        post?: never;
+        /** Remove the app's client secret: its bot's page picks channels itself */
+        delete: operations["deleteApiAppsBy_appIdClientsecret"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/apps/{appId}/refresh": {
         parameters: {
             query?: never;
@@ -409,7 +427,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 */
+        /** The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 (a bot under its own app: 409 needs_client_secret until the app has one) */
         get: operations["getApiBotsBy_idInstall"];
         put?: never;
         post?: never;
@@ -621,6 +639,8 @@ export interface components {
             avatarUrl: string | null;
             /** @enum {string} */
             status: "ready" | "needs_token" | "disabled";
+            /** @description The app has a client secret: Add to Discord picks the server and channel on Discord's screen */
+            oneScreenInstall: boolean;
         };
         Bot: {
             id: string;
@@ -845,6 +865,12 @@ export interface components {
             installUrl: string;
             /** @description Its Bot page in Discord's developer portal */
             portalUrl: string;
+            /** @description Whether its client secret is set: Add to Discord is then one Discord screen (server and channel) for its bot */
+            clientSecret: boolean;
+            /** @description Its OAuth2 page in Discord's developer portal (the client secret, and Redirects) */
+            oauthPortalUrl: string;
+            /** @description The redirect to add under OAuth2 > Redirects for that screen */
+            installRedirectUri: string;
             createdAt: string;
             updatedAt: string;
         };
@@ -866,6 +892,10 @@ export interface components {
         };
         AppToken: {
             token: string;
+        };
+        AppClientSecret: {
+            /** @description From the app's OAuth2 page */
+            secret: string;
         };
         UpdateApp: {
             name?: string;
@@ -1219,6 +1249,72 @@ export interface operations {
                 "application/json": components["schemas"]["AppToken"];
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscordApp"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiAppsBy_appIdClientsecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppClientSecret"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscordApp"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiAppsBy_appIdClientsecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {

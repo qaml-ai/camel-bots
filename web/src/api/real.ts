@@ -125,6 +125,8 @@ export const realApi: Api = {
   updateApp: (appId, patch) => json(discordAppSchema, "PATCH", `/api/apps/${enc(appId)}`, patch),
   refreshApp: (appId) => json(discordAppSchema, "POST", `/api/apps/${enc(appId)}/refresh`, {}),
   enableMessageContent: (appId) => json(discordAppSchema, "POST", `/api/apps/${enc(appId)}/message-content`, {}),
+  setAppClientSecret: (appId, secret) =>
+    secret === null ? json(discordAppSchema, "DELETE", `/api/apps/${enc(appId)}/client-secret`) : json(discordAppSchema, "PUT", `/api/apps/${enc(appId)}/client-secret`, { secret }),
   appGuilds: (appId) => json(appGuildSchema.array(), "GET", `/api/apps/${enc(appId)}/guilds`),
   async appInstallUrl(app, guildId) {
     const url = new URL(app.installUrl);

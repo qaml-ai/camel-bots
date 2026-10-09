@@ -23,7 +23,8 @@ export const CAMEL = "camel";
 /** Who ran a subcommand, where, and with what. */
 export interface CamelInvocation {
   interaction: RawInteraction;
-  user: { id: Snowflake; name: string };
+  /** The Discord user (their camel bots user, when they have one, has the same id). `avatar`: Discord's hash, or null. */
+  user: { id: Snowflake; name: string; avatar: string | null };
   /** Null in DMs. */
   guild: Snowflake | null;
   /** The channel it ran in; in a thread, the thread's channel (bots are bound to channels, not threads). */
@@ -107,7 +108,7 @@ function invocationOf(interaction: RawInteraction, options: RawCommandOption[]):
   for (const option of options) if (option.value !== undefined) values[option.name] = option.value;
   return {
     interaction,
-    user: { id: raw.id, name: interaction.member?.nick || raw.global_name || raw.username },
+    user: { id: raw.id, name: interaction.member?.nick || raw.global_name || raw.username, avatar: raw.avatar ?? null },
     guild: interaction.guild_id ?? null,
     channel: channel?.type !== undefined && THREAD_TYPES.has(channel.type) && channel.parent_id ? channel.parent_id : (interaction.channel_id ?? channel?.id ?? null),
     permissions: permissionsOf(interaction),

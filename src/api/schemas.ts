@@ -28,6 +28,7 @@ export const BotStatus = z.enum(["draft", "live", "paused", "error"]);
 export const AppStatus = z.enum(["ready", "needs_token", "disabled"]);
 export const BotApp = z.object({
   id: snowflake, name: z.string(), avatarUrl: z.string().nullable(), status: AppStatus,
+  oneScreenInstall: z.boolean().describe("The app has a client secret: Add to Discord picks the server and channel on Discord's screen"),
 }).meta({ id: "BotApp" });
 
 export const Bot = z.object({
@@ -144,6 +145,9 @@ export const DiscordApp = z.object({
   interactionsUrl: z.string().describe("Its Interactions Endpoint URL, which camel set"),
   installUrl: z.string().describe("Adds its bot to a server"),
   portalUrl: z.string().describe("Its Bot page in Discord's developer portal"),
+  clientSecret: z.boolean().describe("Whether its client secret is set: Add to Discord is then one Discord screen (server and channel) for its bot"),
+  oauthPortalUrl: z.string().describe("Its OAuth2 page in Discord's developer portal (the client secret, and Redirects)"),
+  installRedirectUri: z.string().describe("The redirect to add under OAuth2 > Redirects for that screen"),
   createdAt: z.string(), updatedAt: z.string(),
 }).meta({ id: "DiscordApp" });
 
@@ -156,6 +160,7 @@ export const AppCheck = z.object({
 
 const botToken = z.string().trim().min(1).max(200);
 export const AppToken = z.object({ token: botToken }).meta({ id: "AppToken" });
+export const AppClientSecret = z.object({ secret: z.string().min(1).max(200).describe("From the app's OAuth2 page") }).meta({ id: "AppClientSecret" });
 const image = z.string().max(1_000_000).nullable();
 export const UpdateApp = z.object({
   name: z.string().trim().min(2).max(32).optional(), avatar: image.optional().describe("A data: URI (PNG, JPEG, GIF or WebP), or null"),

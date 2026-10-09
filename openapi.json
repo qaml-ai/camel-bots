@@ -381,6 +381,90 @@
         }
       }
     },
+    "/api/apps/{appId}/client-secret": {
+      "put": {
+        "summary": "Set the app's OAuth2 client secret (checked with Discord): Add to Discord is then one Discord screen for its bot, once installRedirectUri is under its OAuth2 Redirects",
+        "operationId": "putApiAppsBy_appIdClientsecret",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppClientSecret"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordApp"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove the app's client secret: its bot's page picks channels itself",
+        "operationId": "deleteApiAppsBy_appIdClientsecret",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordApp"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps/{appId}/refresh": {
       "post": {
         "summary": "Read the app's profile and intents from Discord again; the bot it runs follows its name",
@@ -1215,7 +1299,7 @@
     },
     "/api/bots/{id}/install": {
       "get": {
-        "summary": "The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1",
+        "summary": "The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 (a bot under its own app: 409 needs_client_secret until the app has one)",
         "operationId": "getApiBotsBy_idInstall",
         "parameters": [
           {
@@ -1838,13 +1922,18 @@
               "needs_token",
               "disabled"
             ]
+          },
+          "oneScreenInstall": {
+            "type": "boolean",
+            "description": "The app has a client secret: Add to Discord picks the server and channel on Discord's screen"
           }
         },
         "required": [
           "id",
           "name",
           "avatarUrl",
-          "status"
+          "status",
+          "oneScreenInstall"
         ]
       },
       "Bot": {
@@ -2623,6 +2712,18 @@
             "type": "string",
             "description": "Its Bot page in Discord's developer portal"
           },
+          "clientSecret": {
+            "type": "boolean",
+            "description": "Whether its client secret is set: Add to Discord is then one Discord screen (server and channel) for its bot"
+          },
+          "oauthPortalUrl": {
+            "type": "string",
+            "description": "Its OAuth2 page in Discord's developer portal (the client secret, and Redirects)"
+          },
+          "installRedirectUri": {
+            "type": "string",
+            "description": "The redirect to add under OAuth2 > Redirects for that screen"
+          },
           "createdAt": {
             "type": "string"
           },
@@ -2645,6 +2746,9 @@
           "interactionsUrl",
           "installUrl",
           "portalUrl",
+          "clientSecret",
+          "oauthPortalUrl",
+          "installRedirectUri",
           "createdAt",
           "updatedAt"
         ]
@@ -2721,6 +2825,20 @@
         },
         "required": [
           "token"
+        ]
+      },
+      "AppClientSecret": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "From the app's OAuth2 page"
+          }
+        },
+        "required": [
+          "secret"
         ]
       },
       "UpdateApp": {

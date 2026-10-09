@@ -107,7 +107,8 @@ export class Bots {
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         (select max(at) from bot_events e where e.bot = b.bot) as last_activity,
         v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
-        a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status
+        a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
+        a.client_secret is not null as app_secret
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
@@ -126,7 +127,7 @@ export class Bots {
       lastActivityAt: row.last_activity ? iso(row.last_activity) : null,
       bindings: bindings.filter(binding => binding.bot === row.bot)
         .map(binding => ({ guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name })),
-      app: row.app_id ? { id: row.app_id, name: row.app_name, avatarUrl: avatarUrl(row.app_user, row.app_avatar), status: row.app_status } : null,
+      app: row.app_id ? { id: row.app_id, name: row.app_name, avatarUrl: avatarUrl(row.app_user, row.app_avatar), status: row.app_status, oneScreenInstall: row.app_secret === true } : null,
       updatedAt: iso(row.updated_at),
     }));
   }

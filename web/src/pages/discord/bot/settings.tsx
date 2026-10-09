@@ -63,6 +63,7 @@ export function SettingsPanel({ bot, onSwitchApp }: { bot: Bot; onSwitchApp: () 
   return (
     <div className="rounded-xl border bg-card">
       <AppRow bot={bot} app={app.data} onSwitchApp={onSwitchApp} />
+      {bot.app && app.data ? <ClientSecretRow bot={bot} app={app.data} /> : null}
       {bot.app ? <OwnNameRow key={bot.app.name} bot={bot} appId={bot.app.id} /> : <NameRow key={bot.name} bot={bot} />}
       {bot.app ? <OwnPictureRow bot={bot} app={app.data} /> : <PictureRow bot={bot} />}
       <MoreRow bot={bot} />
@@ -209,6 +210,87 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
         </div>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * An own app's client secret: with it, Add to Discord is one Discord screen that picks the server and the channel (its
+ * code grant needs the secret, and our redirect under the app's OAuth2 Redirects). Without it, the page picks.
+ */
+function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
+  const client = useQueryClient();
+  const [secret, setSecret] = useState("");
+  const [copied, setCopied] = useState(false);
+  const id = useId();
+  const save = useMutation({
+    mutationFn: (value: string | null) => api.setAppClientSecret(app.id, value),
+    onSuccess: (fresh) => {
+      storeApp(client, fresh);
+      setSecret("");
+      void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
+      void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+      toast.success(fresh.clientSecret ? `Add to Discord is one screen for ${app.name} now` : `${app.name}'s client secret is removed`);
+    },
+  });
+  if (app.clientSecret)
+    return (
+      <Row title="Add to Discord in one screen" hint={`On: Discord's own screen picks the server and the channel for ${bot.name}.`} error={save.isError ? errorText(save.error) : null}>
+        <Button variant="grey" className={small} disabled={save.isPending} onClick={() => save.mutate(null)}>
+          Turn off
+        </Button>
+      </Row>
+    );
+  return (
+    <Row
+      column
+      title="Add to Discord in one screen"
+      hint={`Optional. With ${app.name}'s client secret, Discord's own screen picks the server and the channel; without it, you pick the channel here.`}
+      error={save.isError ? errorText(save.error) : null}
+    >
+      <ol className="grid min-w-0 list-decimal gap-2 pl-5 text-[13px] text-muted-foreground">
+        <li>
+          Open{" "}
+          <a className="text-dc-link hover:underline" href={app.oauthPortalUrl} target="_blank" rel="noreferrer">
+            {app.name}'s OAuth2 page<span className="sr-only"> (opens in a new tab)</span>
+          </a>
+          . Under <b className="text-foreground">Redirects</b>, add this and save:
+          <span className="mt-1 flex flex-wrap items-center gap-2">
+            <code className="min-w-0 rounded bg-dc-field px-1.5 py-0.5 font-mono text-[12px] break-all text-foreground">{app.installRedirectUri}</code>
+            <Button
+              variant="grey"
+              className={small}
+              onClick={() =>
+                void navigator.clipboard.writeText(app.installRedirectUri).then(
+                  () => setCopied(true),
+                  () => toast.error("Couldn't copy: select it and copy it instead"),
+                )
+              }
+            >
+              {copied ? "Copied" : "Copy"}
+            </Button>
+          </span>
+        </li>
+        <li>
+          Copy its <b className="text-foreground">Client Secret</b> (Reset Secret shows a new one), paste it here, and turn it on.
+        </li>
+      </ol>
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (secret.trim()) save.mutate(secret.trim());
+        }}
+      >
+        <label htmlFor={id} className="sr-only">
+          Client secret
+        </label>
+        <input id={id} type="password" autoComplete="off" spellCheck={false} placeholder="Client secret" value={secret} onChange={(event) => setSecret(event.target.value)} className={field} />
+        <Button type="submit" variant="blurple" className={small} disabled={!secret.trim() || save.isPending}>
+          {save.isPending ? <Loader2 className="animate-spin" /> : null}
+          Turn on
+        </Button>
+      </form>
+    </Row>
   );
 }
 

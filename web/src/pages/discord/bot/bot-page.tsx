@@ -1,14 +1,15 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
-import { Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
+import { Check, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot } from "@/api";
-import { errorText, useBot, useEvents, useVersions } from "@/api/queries";
+import { errorText, useBot, useCheck, useEvents, useVersions } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usesInLastDay } from "@/lib/activity";
 import { statusLine } from "@/lib/status";
 import { ago } from "@/lib/time";
@@ -96,7 +97,7 @@ function Page({ bot }: { bot: Bot }) {
         <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-6 text-[24px]" />
         <h1 className="truncate text-base font-semibold text-dc-strong">{bot.name}</h1>
         <div className="flex-1" />
-        <AddButton bot={bot} onPick={() => setAdding(true)} />
+        <HeaderActions bot={bot} onPick={() => setAdding(true)} />
       </header>
       <main className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-6 pt-6 pb-16">
         <div className="flex flex-wrap items-center gap-4">
@@ -130,7 +131,6 @@ function Page({ bot }: { bot: Bot }) {
               <MessageSquare />
               Build
             </Button>
-            <PrimaryAction bot={bot} />
           </div>
         </div>
         <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} />
@@ -187,34 +187,53 @@ function Page({ bot }: { bot: Bot }) {
 }
 
 /**
- * Add to Discord, always there: Discord's own screen picks the server and the channel, and the bot is in it when Discord
- * sends the user back. A bot under its own Discord app adds that app to the server first, so it picks here instead.
+ * The header's actions, as the classic header had them: Add to Discord always (disabled, saying why, until the bot has a
+ * command or a release), and once it's in Discord, Publish changes with their count, or Up to date. Add to Discord goes
+ * straight to Discord's own screen, which picks the server and the channel; a bot under its own Discord app picks here
+ * unless its app has a client secret (we need it for that screen's code grant).
  */
-function AddButton({ bot, onPick }: { bot: Bot; onPick: () => void }) {
+function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
+  const pending = usePending(bot);
+  const release = useRelease(bot);
+  const commands = useCheck(bot.id).data?.manifest?.commands?.length ?? 0;
+  const ready = commands > 0 || bot.releasedVersion !== null;
+  const inDiscord = bot.bindings.length > 0 && bot.releasedVersion !== null;
   const go = useMutation({
     mutationFn: () => api.installUrl(bot.id),
     onSuccess: (url) => window.location.assign(url),
     onError: (error) => toast.error(errorText(error)),
   });
-  return (
-    <Button variant="blurple" size="sm" className="px-3.5" disabled={go.isPending} onClick={() => (bot.app ? onPick() : go.mutate())}>
+  const oneScreen = !bot.app || bot.app.oneScreenInstall;
+  const add = (
+    <Button variant="blurple" size="sm" className="px-3.5" disabled={!ready || go.isPending} onClick={() => (oneScreen ? go.mutate() : onPick())}>
       {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}
       <span className="max-sm:hidden">Add to Discord</span>
       <span className="sm:hidden">Add</span>
     </Button>
   );
-}
-
-/** Publish changes, once it's in Discord and there are some (Add to Discord is in the header). */
-function PrimaryAction({ bot }: { bot: Bot }) {
-  const pending = usePending(bot);
-  const release = useRelease(bot);
-  const inDiscord = bot.bindings.length > 0 && bot.releasedVersion !== null;
-  if (!inDiscord || !pending) return null;
   return (
-    <Button variant="green" size="sm" className="px-3.5" disabled={release.isPending} onClick={() => release.mutate({})}>
-      <Rocket />
-      Publish changes
-    </Button>
+    <div className="flex items-center gap-2">
+      {ready ? add : (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span tabIndex={0} className="rounded-md">{add}</span>
+          </TooltipTrigger>
+          <TooltipContent>Ready to add once camel-builder gives it a command</TooltipContent>
+        </Tooltip>
+      )}
+      {inDiscord && pending ? (
+        <Button variant="green" size="sm" className="px-3.5" disabled={release.isPending} onClick={() => release.mutate({})}>
+          <Rocket />
+          <span className="max-sm:hidden">Publish changes</span>
+          <span className="sm:hidden">Publish</span>
+          <span className="rounded-full bg-white/20 px-1.5 text-xs tabular-nums" aria-label={`${pending} unpublished ${pending === 1 ? "change" : "changes"}`}>{pending}</span>
+        </Button>
+      ) : inDiscord ? (
+        <Button variant="grey" size="sm" className="px-3.5" disabled>
+          <Check className="text-success" />
+          <span className="max-sm:hidden">Up to date</span>
+        </Button>
+      ) : null}
+    </div>
   );
 }

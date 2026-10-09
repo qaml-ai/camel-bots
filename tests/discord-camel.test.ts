@@ -40,6 +40,7 @@ function fakeBots() {
       calls.push(`add ${user} ${bot} ${guild} ${channel}`);
       if (!owned.get(user)?.some(entry => entry.id === bot)) throw Object.assign(new Error("No such bot"), { status: 404, code: "not_found" });
       if (bot === "rex1" && !rexInstalled) throw Object.assign(new Error("The bot's Discord app is not in that server: add it first"), { status: 409, code: "app_not_installed" });
+      if (guild === "100000000000000055") throw Object.assign(new Error("camel bots is not in that server anymore: install it again"), { status: 409, code: "app_not_installed" });
       if (channel === "200000000000000077") throw Object.assign(new Error("That channel is not a text channel of that server"), { status: 400, code: "invalid_request" });
       bindings.set(channel, new Set([...(bindings.get(channel) ?? []), bot]));
     },
@@ -49,6 +50,7 @@ function fakeBots() {
       bindings.get(channel)?.delete(bot);
     },
     appInstallUrl: (app, guild) => `https://discord.com/oauth2/authorize?client_id=${app}&guild_id=${guild}`,
+    sharedAppId: APP,
     publicUrl: "https://bots.test",
   };
   return { bots, calls, bindings, installRex: () => (rexInstalled = true) };
@@ -134,6 +136,10 @@ test("/camel add: the invoker's own bots only, in a server, with Manage Server o
   assert.equal(needsApp.components![0].components[0].url, `https://discord.com/oauth2/authorize?client_id=600000000000000001&guild_id=${GUILD}`);
   installRex();
   assert.match((await run("rex1")).content!, /rex is in/);
+  // /camel installed to the user, in a server the camel app isn't in: a link that adds it.
+  const away = await answer(handle, { ...interaction(InteractionType.APPLICATION_COMMAND, "add", [{ name: "bot", value: "mochi1" }]), guild_id: "100000000000000055" });
+  assert.match(away.data.content!, /camel bots isn't in this server yet/);
+  assert.equal(away.data.components![0].components[0].url, `https://discord.com/oauth2/authorize?client_id=${APP}&guild_id=100000000000000055`);
   assert.ok(bindings.get(CHANNEL)!.has("rex1"));
 });
 

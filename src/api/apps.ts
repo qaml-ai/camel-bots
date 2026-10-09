@@ -17,6 +17,10 @@ export function appView(app: AppRecord, interactionsUrl: string) {
     botId: app.bot, messageContent: hasContent(app.flags), interactionsUrl,
     installUrl: appInstallUrl(app.applicationId),
     portalUrl: `https://discord.com/developers/applications/${app.applicationId}/bot`,
+    clientSecret: app.hasClientSecret,
+    oauthPortalUrl: `https://discord.com/developers/applications/${app.applicationId}/oauth2`,
+    // The same service as the interactions endpoint.
+    installRedirectUri: new URL("/auth/install/callback", interactionsUrl).toString(),
     createdAt: app.createdAt.toISOString(), updatedAt: app.updatedAt.toISOString(),
   };
 }

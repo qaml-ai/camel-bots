@@ -183,7 +183,7 @@ function seedApp(now: number, app: SeedApp, botId: string | null): MockApp {
     status: app.status, statusDetail: app.statusDetail ?? null, botId, messageContent: false,
     interactionsUrl: `${window.location.origin}/interactions/${app.id}`,
     installUrl: `https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
-    portalUrl: `https://discord.com/developers/applications/${app.id}/bot`, createdAt: now - 26 * 60 * MIN, updatedAt: now - 60 * MIN,
+    portalUrl: `https://discord.com/developers/applications/${app.id}/bot`, ...oauthFields(app.id), createdAt: now - 26 * 60 * MIN, updatedAt: now - 60 * MIN,
   };
   return { app: discordApp, token: `${btoa(app.id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] };
 }
@@ -204,7 +204,7 @@ function seedOwnApp(
   const entry = seedBot(bot.id, bot.name, bot.emoji, bot.description, bot.kind, versions, now, {
     status: "live", releasedVersion: 1,
     bindings: [{ guildId: binding.guild.id, guildName: binding.guild.name, channelId: binding.channelId, channelName: binding.channelName }],
-    app: { id: app.id, name: app.name, avatarUrl: app.picture, status: app.status },
+    app: { id: app.id, name: app.name, avatarUrl: app.picture, status: app.status, oneScreenInstall: false },
   });
   const quiet = answering ? 0 : 20 * 60 * MIN;
   entry.events = entry.events.map((event) => ({ ...event, at: event.at - quiet, channelName: binding.channelName }));
@@ -248,7 +248,7 @@ function freeApp(now: number, id: string, name: string, status: DiscordApp["stat
     statusDetail: status === "needs_token" ? "Discord stopped accepting its token. It may have been reset." : null, botId: null, messageContent: false,
     interactionsUrl: `${window.location.origin}/interactions/${id}`,
     installUrl: `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
-    portalUrl: `https://discord.com/developers/applications/${id}/bot`, createdAt: now - 3 * 24 * 60 * MIN, updatedAt: now - 2 * 24 * 60 * MIN,
+    portalUrl: `https://discord.com/developers/applications/${id}/bot`, ...oauthFields(id), createdAt: now - 3 * 24 * 60 * MIN, updatedAt: now - 2 * 24 * 60 * MIN,
   };
   return { app, token: `${btoa(id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] };
 }
@@ -394,4 +394,9 @@ export function save(state: MockState) {
   } catch {
     // The mock still works in memory.
   }
+}
+
+/** An own app's OAuth2 fields: no client secret yet. */
+export function oauthFields(id: string) {
+  return { clientSecret: false, oauthPortalUrl: `https://discord.com/developers/applications/${id}/oauth2`, installRedirectUri: `${window.location.origin}/auth/install/callback` };
 }

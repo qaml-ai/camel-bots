@@ -62,6 +62,26 @@ export function appInstallUrl(applicationId: Snowflake, guildId?: Snowflake): st
 
 export type AppStatus = "ready" | "needs_token" | "disabled";
 
+/** What a client secret is sealed under: not the token's, so neither opens as the other. */
+const secretContext = (applicationId: Snowflake) => `${applicationId}:client-secret`;
+
+/** Whether Discord takes `secret` as the app's client secret: a client_credentials grant, whose token is thrown away. */
+export async function checkClientSecret(applicationId: Snowflake, secret: string, apiBase = "https://discord.com/api/v10"): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBase.replace(/\/$/, "")}/oauth2/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Basic ${Buffer.from(`${applicationId}:${secret}`).toString("base64")}` },
+      body: new URLSearchParams({ grant_type: "client_credentials", scope: "identify" }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new AppError("discord", 503, "Couldn't reach Discord to check the client secret; try again");
+  }
+  if (response.status === 401 || response.status === 400) throw new AppError("invalid_secret", 400, "Discord didn't accept that client secret for this app. Copy it again (or reset it) on the app's OAuth2 page.");
+  if (!response.ok) throw new AppError("discord", 502, `Discord couldn't check the client secret (${response.status}); try again`);
+}
+
 export interface AppRecord {
   applicationId: Snowflake;
   owner: string;
@@ -78,6 +98,8 @@ export interface AppRecord {
   activity: string | null;
   /** The bot it serves, or null while it serves none. */
   bot: string | null;
+  /** Whether its OAuth2 client secret is set (Add to Discord is then one Discord screen for it too). */
+  hasClientSecret: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -106,7 +128,7 @@ export interface AppInspection {
   guildCount: number | null;
 }
 
-export type AppErrorCode = "invalid_token" | "not_owner" | "reserved" | "taken" | "limit" | "attached" | "endpoint" | "invalid_image" | "rate_limited" | "discord" | "not_found";
+export type AppErrorCode = "invalid_secret" | "invalid_token" | "not_owner" | "reserved" | "taken" | "limit" | "attached" | "endpoint" | "invalid_image" | "rate_limited" | "discord" | "not_found";
 
 /** A problem to show the app's owner, with its API status. */
 export class AppError extends Error {
@@ -247,13 +269,15 @@ export function checkImage(dataUri: string, field: string): string {
 }
 
 const COLUMNS = `a.application_id, a.owner, a.bot_user_id, a.name, a.avatar, a.banner, a.description, a.public_key, a.flags, a.token_generation,
-  a.status, a.status_detail, a.activity, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot`;
+  a.status, a.status_detail, a.activity, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot,
+  a.client_secret is not null as has_client_secret`;
 
 function record(row: Record<string, any>): AppRecord {
   return {
     applicationId: row.application_id, owner: row.owner, botUserId: row.bot_user_id, name: row.name, avatar: row.avatar, banner: row.banner,
     description: row.description, publicKey: row.public_key, flags: Number(row.flags), generation: row.token_generation, status: row.status,
-    statusDetail: row.status_detail, activity: row.activity, bot: row.bot ?? null, createdAt: row.created_at, updatedAt: row.updated_at,
+    statusDetail: row.status_detail, activity: row.activity, bot: row.bot ?? null, hasClientSecret: row.has_client_secret === true,
+    createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
 
@@ -422,6 +446,36 @@ export class DiscordApps {
       console.error(JSON.stringify({ type: "app_needs_token", app: applicationId, generation }));
     }
     return !!rowCount;
+  }
+
+  /**
+   * Set the app's OAuth2 client secret (from the developer portal's OAuth2 page), once Discord accepts it for the app
+   * (a client_credentials grant), or remove it (null).
+   */
+  async setClientSecret(owner: string, applicationId: Snowflake, secret: string | null): Promise<AppRecord> {
+    await this.owned(owner, applicationId);
+    let sealed: string | null = null;
+    if (secret !== null) {
+      const clean = secret.trim();
+      if (!/^[A-Za-z0-9_-]{16,128}$/.test(clean)) throw new AppError("invalid_secret", 400, "That isn't a client secret: copy it from the OAuth2 page of your app in Discord's developer portal.");
+      await checkClientSecret(applicationId, clean, this.#options.apiBase);
+      sealed = await this.#options.vault.seal(secretContext(applicationId), clean);
+    }
+    await this.#options.db.query("update discord_apps set client_secret = $2, updated_at = now() where application_id = $1", [applicationId, sealed]);
+    return (await this.get(owner, applicationId))!;
+  }
+
+  /** The app's client secret, or null when none is set. Never log it. */
+  async clientSecret(applicationId: Snowflake): Promise<string | null> {
+    const { rows } = await this.#options.db.query<{ client_secret: string | null }>("select client_secret from discord_apps where application_id = $1", [applicationId]);
+    const sealed = rows[0]?.client_secret;
+    return sealed ? this.#options.vault.open(secretContext(applicationId), sealed) : null;
+  }
+
+  /** The secret stopped working (reset in the portal): forget it, so the bot's page picks channels itself again. */
+  async dropClientSecret(applicationId: Snowflake): Promise<void> {
+    await this.#options.db.query("update discord_apps set client_secret = null, updated_at = now() where application_id = $1", [applicationId]);
+    console.error(JSON.stringify({ type: "app_client_secret_dropped", app: applicationId }));
   }
 
   /** An app of `owner`'s, or AppError not_found. */

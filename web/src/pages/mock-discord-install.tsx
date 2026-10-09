@@ -51,7 +51,7 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
             disabled={!picked || busy}
             onClick={async () => {
               setBusy(true);
-              mockInstall(chosen);
+              mockInstall(chosen, botId);
               try {
                 await mockAdd(botId, chosen, picked);
                 void navigate({ to: "/bots/$botId", params: { botId }, search: { added: "1", guildId: chosen, channelId: picked } });

@@ -18,8 +18,10 @@ export interface ChannelBots {
   /** The camel bots in a channel. */
   inChannel(guild: Snowflake, channel: Snowflake): Promise<Array<{ id: string; name: string }>>;
   remove(bot: string, guild: Snowflake, channel: Snowflake): Promise<void>;
-  /** The link that adds a bot's own Discord app to the server. */
+  /** The link that adds a Discord app (a bot's own, or the shared one) to the server. */
   appInstallUrl(app: Snowflake, guild: Snowflake): string;
+  /** The shared camel app: `/camel` installed to a user runs in servers it isn't in. */
+  sharedAppId: Snowflake;
   /** Where people make bots. */
   publicUrl: string;
 }
@@ -69,6 +71,12 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
           return {
             content: `${bot.name} runs as its own Discord app, ${bot.app.name}, which isn't in this server yet. Add it, then run \`/camel add\` again.`,
             components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: `Add ${bot.app.name}`.slice(0, 80), url: bots.appInstallUrl(bot.app.id, place.guild) }] }],
+          };
+        }
+        if (code === "app_not_installed") {
+          return {
+            content: `camel bots isn't in this server yet. Add it, then run \`/camel add\` again.`,
+            components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Add camel bots", url: bots.appInstallUrl(bots.sharedAppId, place.guild) }] }],
           };
         }
         if (code === "invalid_request") return `${bot.name} can't live here: bots go in text and announcement channels it can see.`;

@@ -8,7 +8,9 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { InteractionType, OptionType } from "../src/discord/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
-import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+import { FakeApps, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+import { LocalTokenVault } from "../src/discord/index.ts";
+import { randomBytes } from "node:crypto";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -39,9 +41,23 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   // What the next install code's token response says: the guild the bot joined, and the webhook made in the channel picked.
   let install: { guild: string; webhook?: Record<string, string> } = { guild: GUILD };
   let globalCommands: any[] = [];
+  const apps = new FakeApps();
+  // An own app's client secret, as Discord knows it (null: reset since).
+  let ownSecret: string | null = "own-client-secret-0123456789";
   discord.handler = async req => {
+    if (req.path === `/applications/${APP}/commands`) {
+      if (req.method === "GET") return { body: globalCommands };
+      if (req.method === "POST") { globalCommands = [{ ...req.body, id: "900000000000000001" }]; return { body: globalCommands[0] }; }
+    }
+    const app = await apps.handle(req);
+    if (app) return app;
     if (req.method === "POST" && req.path === "/oauth2/token") {
       const form = new URLSearchParams(req.body);
+      const [client, secret] = Buffer.from(String(req.headers.authorization).replace(/^Basic /, ""), "base64").toString().split(":");
+      if (client && apps.byId(client)) {
+        if (secret !== ownSecret) return { status: 401, body: { error: "invalid_client" } };
+        if (form.get("grant_type") === "client_credentials") return { body: { access_token: "cc", token_type: "Bearer", scope: "identify" } };
+      }
       if (form.get("grant_type") === "authorization_code" && form.get("code")!.startsWith("install-")) {
         return { body: { access_token: "installer", guild: { id: install.guild, name: "Test server" }, ...(install.webhook ? { webhook: install.webhook } : {}) } };
       }
@@ -55,10 +71,6 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
       return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }, { id: VOICE, name: "Voice", type: 2 }] };
     }
     if (req.method === "DELETE" && req.path.startsWith("/webhooks/")) return { status: 204 };
-    if (req.path === `/applications/${APP}/commands`) {
-      if (req.method === "GET") return { body: globalCommands };
-      if (req.method === "POST") { globalCommands = [{ ...req.body, id: "900000000000000001" }]; return { body: globalCommands[0] }; }
-    }
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     return undefined;
   };
@@ -70,6 +82,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+    apps: { vault: new LocalTokenVault(randomBytes(32)) },
   });
   const base = node.url;
 
@@ -166,4 +179,43 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   assert.equal((await camel("add", bot.id, USERS.ana, { channel: PLAYGROUND })).content, `counter-bot is in <#${PLAYGROUND}> now. Type / here to use its commands.`);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}`)).body.bindings.map((binding: { channelId: string }) => binding.channelId), [GENERAL, PLAYGROUND]);
   assert.match((await camel("add", bot.id, USERS.ana, { channel: VOICE })).content, /can't live here/);
+
+  // A bot under its own Discord app: one screen once the app's client secret is set, through the same callback.
+  const own = apps.add({ owner: USERS.ana.id, username: "Tally" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: own.token })).status, 200);
+  const made = await call(ana, "POST", "/api/bots", { appId: own.id, description: "Tallies" });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const tally = made.body;
+  assert.equal(tally.app.oneScreenInstall, false);
+  assert.equal((await call(ana, "GET", `/api/bots/${tally.id}/install`)).body.error.code, "needs_client_secret");
+  // Checked with Discord before it's kept; never sent back; sealed at rest.
+  assert.equal((await call(ana, "PUT", `/api/apps/${own.id}/client-secret`, { secret: "not-the-secret-0123456789" })).body.error.code, "invalid_secret");
+  assert.equal((await call(bo, "PUT", `/api/apps/${own.id}/client-secret`, { secret: ownSecret })).status, 404);
+  const set = await call(ana, "PUT", `/api/apps/${own.id}/client-secret`, { secret: ownSecret });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  assert.deepEqual([set.body.clientSecret, set.body.installRedirectUri, set.body.oauthPortalUrl], [true, `${publicUrl}/auth/install/callback`, `https://discord.com/developers/applications/${own.id}/oauth2`]);
+  assert.ok(!JSON.stringify(set.body).includes(ownSecret!));
+  const stored = (await pool().query("select client_secret from discord_apps where application_id = $1", [own.id])).rows[0].client_secret as string;
+  assert.ok(stored.startsWith("aes:") && !stored.includes(ownSecret!));
+  assert.equal((await call(ana, "GET", `/api/bots/${tally.id}`)).body.app.oneScreenInstall, true);
+
+  const ownLink = await link().then(() => call(ana, "GET", `/api/bots/${tally.id}/install`)).then(answer => new URL(answer.body.url));
+  assert.deepEqual([ownLink.searchParams.get("client_id"), ownLink.searchParams.get("scope")], [own.id, "bot applications.commands identify webhook.incoming"]);
+  install = { guild: GUILD, webhook: { id: "700000000000000005", token: "t5", channel_id: GENERAL, guild_id: GUILD } };
+  const exchanges = discord.find("POST", "/oauth2/token").length;
+  assert.equal(await back(ana, ownLink.searchParams.get("state")!), `/bots/${tally.id}?added=1&guildId=${GUILD}&channelId=${GENERAL}`);
+  // The code was the app's, exchanged with its secret.
+  assert.equal(discord.find("POST", "/oauth2/token").slice(exchanges)[0]!.headers.authorization, `Basic ${Buffer.from(`${own.id}:${ownSecret}`).toString("base64")}`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${tally.id}`)).body.bindings.map((binding: { channelId: string }) => binding.channelId), [GENERAL]);
+  await until(() => discord.find("DELETE", "/webhooks/700000000000000005/t5").length === 1);
+
+  // Reset in the portal since: the secret is forgotten, and the page picks channels itself again.
+  ownSecret = null;
+  install = { guild: GUILD, webhook: { id: "700000000000000006", token: "t6", channel_id: PLAYGROUND, guild_id: GUILD } };
+  assert.match(decodeURIComponent(await back(ana, ownLink.searchParams.get("state")!)), /installError=Discord stopped accepting the app's client secret/);
+  assert.equal((await call(ana, "GET", `/api/apps/${own.id}`)).body.clientSecret, false);
+  // And removing it is the owner's too.
+  ownSecret = "own-client-secret-0123456789";
+  await call(ana, "PUT", `/api/apps/${own.id}/client-secret`, { secret: ownSecret });
+  assert.equal((await call(ana, "DELETE", `/api/apps/${own.id}/client-secret`)).body.clientSecret, false);
 });

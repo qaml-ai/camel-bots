@@ -291,7 +291,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       add: async (user, bot, guild, channel) => { await bots.add(user, bot, guild, channel); },
       inChannel: (guild, channel) => bots.inChannel(guild, channel),
       remove: (bot, guild, channel) => bots.unbind(bot, guild, channel),
-      appInstallUrl, publicUrl: config.web.publicUrl,
+      appInstallUrl, sharedAppId: config.discord.applicationId, publicUrl: config.web.publicUrl,
     };
     const subcommands: CamelSubcommand[] = [createCommand(builderDm), addCommand(channelBots), removeCommand(channelBots)];
     camel = createCamelHandler({ subcommands, rest });

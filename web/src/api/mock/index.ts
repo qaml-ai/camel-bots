@@ -1,7 +1,7 @@
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import type { Api, BuilderChat } from "../contract";
 import { ApiError, type Activity, type Bot, type CheckResult, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
-import { appInServer, mockApps } from "./apps";
+import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
 import { CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
@@ -305,6 +305,8 @@ export const mockApi: Api = {
 
   async installUrl(id, guildId) {
     await latency();
+    const app = find(id).bot.app;
+    if (app && !app.oneScreenInstall) throw new ApiError(409, "needs_client_secret", "Add the app's client secret first (Settings), or pick the channel here");
     return `/mock-discord/install?bot=${encodeURIComponent(id)}${guildId ? `&guildId=${encodeURIComponent(guildId)}` : ""}`;
   },
   async bind(id, guildId, channelId) {
@@ -409,7 +411,10 @@ export const mockApi: Api = {
 };
 
 /** The fake Discord install page calls this when you "authorize". */
-export function mockInstall(guildId: string) {
+export function mockInstall(guildId: string, botId?: string) {
+  // A bot under its own app: that app joins the server.
+  const app = botId ? find(botId).bot.app : null;
+  if (app) return mockInstallApp(app.id, guildId);
   if (!state.installed.includes(guildId)) state.installed.push(guildId);
   save(state);
 }

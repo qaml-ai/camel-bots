@@ -399,3 +399,30 @@ test("Add a channel: when a server's channels don't load, it says why and what t
   await expect(dialog.getByRole("button", { name: "Install in Cozy Corner" })).toBeVisible();
   await expect(dialog.getByRole("combobox", { name: "Channel" })).toHaveCount(0);
 });
+
+test("an own app's client secret makes Add to Discord one Discord screen for its bot too", async ({ page }) => {
+  await page.goto("/bots/bot_nimbus?mock=problems&fast");
+  // Without it, Add to Discord picks here.
+  await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
+  await expect(page.getByRole("dialog", { name: /Add nimbus to/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("tab", { name: "Settings" }).click();
+  const panel = page.getByRole("tabpanel");
+  await expect(panel.getByText("/auth/install/callback")).toBeVisible();
+  await expect(panel.getByRole("link", { name: /OAuth2 page/ })).toHaveAttribute("href", /\/oauth2$/);
+  const secret = panel.getByRole("textbox", { name: "Client secret" });
+  await secret.fill("a-wrong-secret-0123456789");
+  await panel.getByRole("button", { name: "Turn on", exact: true }).click();
+  await expect(panel.getByRole("alert")).toContainText("Discord didn't accept that client secret");
+  await secret.fill("the-right-secret-0123456789");
+  await panel.getByRole("button", { name: "Turn on", exact: true }).click();
+  await expect(panel).toContainText("On: Discord's own screen picks the server and the channel");
+
+  await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
+  await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_nimbus/);
+  await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
+  await page.getByRole("combobox", { name: "Channel" }).selectOption({ label: "#dice-tower" });
+  await page.getByRole("button", { name: "Authorize" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: /nimbus is live in #dice-tower/ })).toBeVisible();
+});

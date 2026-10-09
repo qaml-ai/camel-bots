@@ -36,7 +36,14 @@ export const appStatusSchema = z.enum(["ready", "needs_token", "disabled"]);
 export type AppStatus = z.infer<typeof appStatusSchema>;
 
 /** The bot's own Discord app, when it has one (it runs as that app's bot user instead of in camel bots). */
-export const botAppSchema = z.object({ id: z.string(), name: z.string(), avatarUrl: z.string().nullable(), status: appStatusSchema });
+export const botAppSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  avatarUrl: z.string().nullable(),
+  status: appStatusSchema,
+  /** The app has a client secret: Add to Discord picks the server and channel on Discord's screen (absent: no). */
+  oneScreenInstall: z.boolean().optional(),
+});
 export type BotApp = z.infer<typeof botAppSchema>;
 
 export const botSchema = z.object({
@@ -74,6 +81,12 @@ export const discordAppSchema = z.object({
   interactionsUrl: z.string(),
   installUrl: z.string(),
   portalUrl: z.string(),
+  /** Whether its client secret is set (Add to Discord is then one Discord screen for its bot). */
+  clientSecret: z.boolean(),
+  /** Its OAuth2 page in the developer portal: the client secret, and Redirects. */
+  oauthPortalUrl: z.string(),
+  /** The redirect to add under OAuth2 > Redirects for that screen. */
+  installRedirectUri: z.string(),
   createdAt: time,
   updatedAt: time,
 });

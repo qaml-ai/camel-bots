@@ -96,6 +96,8 @@ export interface Api {
   updateApp(appId: string, patch: AppPatch): Promise<DiscordApp>;
   refreshApp(appId: string): Promise<DiscordApp>;
   enableMessageContent(appId: string): Promise<DiscordApp>;
+  /** Its client secret (checked with Discord), or null to remove it. */
+  setAppClientSecret(appId: string, secret: string | null): Promise<DiscordApp>;
   /** The servers the app's bot is in now. */
   appGuilds(appId: string): Promise<AppGuild[]>;
   /** The link that adds the app's bot to a server (preselected when given). */
