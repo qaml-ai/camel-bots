@@ -1,0 +1,176 @@
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ArrowLeft, Check, ChevronDown, Hash, Lock, MoreHorizontal, Pencil, Pin, Plug, RotateCcw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { Bot, Me } from "@/api";
+import { useCheck } from "@/api/queries";
+import { BotPicture } from "@/components/discord/bot-picture";
+import { CamelAvatar } from "@/components/discord/camel-mark";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { commandText } from "@/lib/commands";
+import { slugName } from "@/lib/naming";
+import { statusLine } from "@/lib/status";
+import { cn } from "@/lib/utils";
+import { AddToDiscord } from "../../bot/add/add-to-discord";
+import { CAMEL_APP, type PreviewAuthor } from "../../bot/preview/author";
+import { DiscordMessage } from "../../bot/preview/discord-message";
+import { SlashInput } from "../../bot/preview/slash-input";
+import { usePreview } from "../../bot/preview/use-preview";
+
+const menu = "min-w-[240px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
+
+/** "[🎲 mochi ▾]": the bots, and "Keep testing mochi here", which pins the panel to it. */
+function Picker({ bot, bots, pinned, onShow, onPin }: { bot: Bot; bots: readonly Bot[]; pinned: boolean; onShow: (id: string) => void; onPin: (id: string | null) => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Testing ${bot.name}${pinned ? ", kept here" : ""}. Pick a bot to test`}
+        className="flex h-8 min-w-0 items-center gap-2 rounded-md border border-input pr-2 pl-1.5 text-dc-strong outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-white/5"
+      >
+        <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-5 text-[20px]" />
+        <strong className="truncate font-semibold">{bot.name}</strong>
+        {pinned ? <Pin aria-hidden className="size-3.5 text-dc-blurple-text" /> : null}
+        <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className={menu}>
+        {bots.map((other) => (
+          <DropdownMenuItem key={other.id} onSelect={() => onShow(other.id)} className={cn("gap-2.5", other.id === bot.id && "bg-white/5")}>
+            <BotPicture picture={other.app?.avatarUrl} emoji={other.avatarEmoji} className="size-[22px] text-[22px]" />
+            <span className="text-dc-strong">{other.name}</span>
+            <span className="ml-auto pl-3 text-xs text-muted-foreground">{statusLine(other).text}</span>
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
+        <DropdownMenuItem onSelect={() => onPin(pinned ? null : bot.id)} role="menuitemcheckbox" aria-checked={pinned} className="gap-2.5">
+          <Pin aria-hidden />
+          Keep testing {bot.name} here
+          {pinned ? <Check aria-hidden className="ml-auto" /> : null}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * The right side of the chat (docs/discord-ui.md): the bot's private test channel (`# try-mochi`), running its draft
+ * as Discord would. Its header picks the bot (and pins it), says how it's doing, and opens it for building (✎) or its
+ * dashboard. On phones it opens over the chat, with a way back.
+ */
+export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBack, className }: {
+  bot: Bot;
+  bots: readonly Bot[];
+  me: Me;
+  pinned: boolean;
+  onShow: (id: string) => void;
+  onPin: (id: string | null) => void;
+  onBuild: () => void;
+  onBack: () => void;
+  className?: string;
+}) {
+  const preview = usePreview(bot.id, bot.name);
+  const check = useCheck(bot.id);
+  const commands = check.data?.manifest?.commands ?? [];
+  const channel = `try-${slugName(bot.name)}`;
+  const status = statusLine(bot);
+  const [adding, setAdding] = useState(false);
+  const navigate = useNavigate();
+  // Under its own Discord app, its replies come from that app; else from camel, as Discord will show them.
+  const author: PreviewAuthor = bot.app ? { name: bot.app.name, avatar: bot.app.avatarUrl ? { url: bot.app.avatarUrl } : { emoji: bot.avatarEmoji } } : CAMEL_APP;
+  const replied = preview.entries.some((entry) => entry.author === "bot" && !entry.pending);
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+  }, [preview.entries]);
+
+  return (
+    <section aria-label={`${bot.name}'s test channel`} className={cn("flex min-h-0 min-w-0 flex-col bg-[#0c0c0e]", className)}>
+      <div className="flex min-h-[52px] flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b px-3 py-2">
+        <Button variant="ghost" size="icon-sm" aria-label="Back to the chat" onClick={onBack} className="-ml-1 min-[901px]:hidden">
+          <ArrowLeft />
+        </Button>
+        {bots.length > 1 ? (
+          <Picker bot={bot} bots={bots} pinned={pinned} onShow={onShow} onPin={onPin} />
+        ) : (
+          <span className="flex min-w-0 items-center gap-2 text-dc-strong">
+            <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-5 text-[20px]" />
+            <strong className="truncate font-semibold">{bot.name}</strong>
+          </span>
+        )}
+        <p className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[13px] whitespace-nowrap text-muted-foreground max-[900px]:order-5 max-[900px]:basis-full max-[900px]:pl-1">
+          {status.dot ? <span aria-hidden className={cn("size-2 flex-none rounded-full", status.dot === "green" ? "bg-success" : "bg-warning")} /> : null}
+          <span className="truncate">{status.text}</span>
+          {status.changes ? <span className="rounded-full bg-brand/20 px-2 py-px text-xs font-semibold text-dc-blurple-text">{status.changes}</span> : null}
+        </p>
+        <span className="flex-1" />
+        {replied && !bot.bindings.length ? (
+          <Button variant="blurple" size="sm" onClick={() => setAdding(true)} className="px-2.5">
+            <Plug />
+            Add to Discord
+          </Button>
+        ) : null}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label={`Ask camel-builder to change ${bot.name}`} onClick={onBuild} className="text-muted-foreground hover:text-dc-strong">
+              <Pencil />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Ask camel-builder to change {bot.name}</TooltipContent>
+        </Tooltip>
+        <Button asChild variant="grey" size="sm" className="px-2.5">
+          <Link to="/bots/$botId" params={{ botId: bot.id }}>
+            Dashboard
+          </Link>
+        </Button>
+      </div>
+      <div className="flex h-10 flex-none items-center gap-2 border-b px-3 text-muted-foreground">
+        <Hash aria-hidden className="size-5" />
+        <strong className="truncate font-semibold text-dc-strong">{channel}</strong>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span tabIndex={0} role="img" aria-label="Only you see this. Nothing goes to Discord." className="inline-flex rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-ring">
+              <Lock aria-hidden className="size-3.5" />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>Only you see this. Nothing goes to Discord.</TooltipContent>
+        </Tooltip>
+        <span className="flex-1" />
+        <DropdownMenu>
+          <DropdownMenuTrigger aria-label={`More for #${channel}`} className="grid size-8 place-items-center rounded-md outline-none hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-ring">
+            <MoreHorizontal aria-hidden className="size-5" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className={menu}>
+            <DropdownMenuItem onSelect={() => void preview.reset()} title={`Clear what ${bot.name} saved while you tried it`} className="gap-2.5">
+              <RotateCcw aria-hidden />
+              Reset test data
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <div ref={scroller} role="log" aria-label={`Messages in #${channel}`} className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
+        <div className="flex min-h-full flex-col justify-end pb-4">
+          <div className="px-4 pt-4 pb-2">
+            <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-14 text-[56px]" />
+            <h2 className="mt-2 mb-1 text-[22px] font-bold text-dc-strong">Welcome to #{channel}!</h2>
+            <p className="max-w-[640px] text-muted-foreground">
+              Only you see this.{" "}
+              {commands.length ? (
+                <>
+                  Try <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commands[0].name)}</code> or just say something.
+                </>
+              ) : (
+                "Say something, or try a command once camel-builder makes one."
+              )}
+              {bot.releasedVersion !== null ? " What it saves here is kept apart from the live bot's." : ""}
+            </p>
+          </div>
+          {preview.entries.map((entry) => (
+            <DiscordMessage key={entry.id} entry={entry} author={author} me={me} onClick={preview.click} face={bot.app ? undefined : <CamelAvatar className="size-10" />} />
+          ))}
+        </div>
+      </div>
+      <SlashInput commands={commands} channel={channel} botName={bot.name} onText={preview.sendText} onCommand={preview.sendCommand} command={(name) => commandText(bot, name)} />
+      <AddToDiscord bot={bot} open={adding} returned={null} onOpenChange={setAdding} onDashboard={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })} />
+    </section>
+  );
+}

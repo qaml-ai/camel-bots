@@ -19,6 +19,8 @@ const BotPage = lazy(() => loadBotPage().then((module) => ({ default: module.Bot
 // The Discord-style UI's bot page (its dashboard); its builder is still the page above, at ?tab=build.
 const loadDiscordBotPage = () => import("@/pages/discord/bot/bot-page");
 const DiscordBotPage = lazy(() => loadDiscordBotPage().then((module) => ({ default: module.DiscordBotPage })));
+// The Discord-style UI's home: the chat with camel-builder.
+const ChatPage = lazy(() => import("@/pages/discord/chat/chat-page").then((module) => ({ default: module.ChatPage })));
 /** Whether this bot page is the Discord-style UI's own, rather than a builder. */
 const discordBotPage = (tab: string | undefined) => pageUi() === "discord" && tab !== "build";
 import { signinErrorText } from "@/lib/errors";
@@ -61,11 +63,19 @@ const index = createRoute({
   },
 });
 
-/** In the Discord-style UI, someone with no bots yet lands in the create flow (without a glimpse of the home page). */
+/**
+ * In the Discord-style UI, home is the chat with camel-builder; someone with no bots yet lands in the create flow
+ * (without a glimpse of the chat).
+ */
 function DiscordHome({ me }: { me: Me }) {
   const bots = useBots();
   if (bots.isPending) return <div className="min-h-dvh" aria-busy="true" />;
-  return bots.data?.length === 0 ? <Navigate to="/new" replace /> : <Home me={me} />;
+  if (bots.data?.length === 0) return <Navigate to="/new" replace />;
+  return (
+    <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+      <ChatPage me={me} />
+    </Suspense>
+  );
 }
 
 const create = createRoute({

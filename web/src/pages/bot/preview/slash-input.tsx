@@ -4,16 +4,22 @@ import type { CommandSpec } from "@/api";
 import { applySuggestion, parseSlash, suggest, type Suggestion, withoutBotName } from "@/lib/slash";
 import { cn } from "@/lib/utils";
 
-/** The preview's message box: plain messages, or slash commands with Discord-style autocomplete. */
-export function SlashInput({ commands, channel, botName, disabled, onText, onCommand }: {
+/**
+ * The preview's message box: plain messages, or slash commands with Discord-style autocomplete. `command` writes a
+ * command as people type it in Discord (`/mochi roll`); with it (the Discord-style UI) the box says just "Message
+ * #channel" and leaves the hints to the channel's welcome.
+ */
+export function SlashInput({ commands, channel, botName, disabled, onText, onCommand, command }: {
   commands: CommandSpec[];
   channel: string;
   botName: string;
   disabled?: boolean;
   onText: (text: string) => void;
   onCommand: (name: string, options: Record<string, string | number | boolean>) => void;
+  command?: (name: string) => string;
 }) {
   const [value, setValue] = useState("");
+  const shown = command ?? ((name: string) => `/${name}`);
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -53,7 +59,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
       {open ? (
         <ul id={list} role="listbox" aria-label={suggestions[0].kind === "command" ? "Commands" : "Options"} className="absolute inset-x-4 bottom-full mb-2 max-h-64 overflow-y-auto rounded-lg border bg-popover p-1.5 shadow-xl">
           <li role="presentation" className="px-2 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-            {suggestions[0].kind === "command" ? `${botName}'s commands` : `/${suggestions[0].command.name} options`}
+            {suggestions[0].kind === "command" ? `${botName}'s commands` : `${shown(suggestions[0].command.name)} options`}
           </li>
           {suggestions.map((suggestion, index) => {
             const key = suggestion.kind === "command" ? suggestion.command.name : suggestion.option.name;
@@ -70,7 +76,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
                 onMouseEnter={() => setActive(index)}
                 className={cn("flex cursor-pointer items-baseline gap-2 rounded-md px-2 py-1.5 text-sm", index === current && "bg-accent")}
               >
-                <span className="font-medium">{suggestion.kind === "command" ? `/${key}` : `${key}:`}</span>
+                <span className="font-medium">{suggestion.kind === "command" ? shown(key) : `${key}:`}</span>
                 {suggestion.kind === "option" && suggestion.option.required ? <span className="text-xs text-brand">required</span> : null}
                 <span className="truncate text-muted-foreground">{suggestion.kind === "command" ? suggestion.command.description : suggestion.option.description}</span>
               </li>
@@ -117,15 +123,15 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
               setDismissed(true);
             }
           }}
-          placeholder={`Message #${channel} — type / for commands`}
+          placeholder={command ? `Message #${channel}` : `Message #${channel} — type / for commands`}
           className="h-11 min-w-0 flex-1 bg-transparent text-[15px] text-dc-text outline-none placeholder:text-dc-muted"
         />
         <button type="submit" aria-label="Send" disabled={!value.trim() || disabled} className="grid size-8 shrink-0 place-items-center rounded-md text-dc-muted hover:text-dc-text disabled:opacity-40">
           <SendHorizontal className="size-4" />
         </button>
       </form>
-      <p id={hint} aria-live="polite" className={cn("mt-1.5 min-h-4 text-xs", problem ? "text-destructive" : "text-dc-muted")}>
-        {problem ?? (commands.length ? `Try ${commands.slice(0, 3).map((command) => `/${command.name}`).join(", ")}, or just say hi` : "")}
+      <p id={hint} aria-live="polite" className={cn("mt-1.5 min-h-4 text-xs empty:hidden", !command && "empty:block", problem ? "text-destructive" : "text-dc-muted")}>
+        {problem ?? (command ? "" : commands.length ? `Try ${commands.slice(0, 3).map((spec) => `/${spec.name}`).join(", ")}, or just say hi` : "")}
       </p>
     </div>
   );

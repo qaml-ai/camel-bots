@@ -1,4 +1,5 @@
 import { CornerUpRight, Eye } from "lucide-react";
+import type { ReactNode } from "react";
 import type { Me } from "@/api";
 import { Markdown } from "@/components/markdown";
 import { discordTime } from "@/lib/time";
@@ -15,10 +16,12 @@ function Face({ who }: { who: { emoji?: string; name: string; avatarUrl?: string
   return <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-[#5865f2] font-semibold text-white">{who.name.slice(0, 1).toUpperCase()}</span>;
 }
 
-export function DiscordMessage({ entry, author, me, onClick, onFix }: {
+export function DiscordMessage({ entry, author, me, onClick, onFix, face }: {
   entry: PreviewEntry;
   /** Who the bot's messages come from (the camel app, for now). */
   author: PreviewAuthor;
+  /** The bot's picture, when the page draws its own (the Discord-style UI's camel mark). */
+  face?: ReactNode;
   me: Me;
   onClick: (customId: string, label: string, values?: string[]) => void;
   onFix?: (text: string) => void;
@@ -43,7 +46,7 @@ export function DiscordMessage({ entry, author, me, onClick, onFix }: {
         </div>
       ) : null}
       <div className="flex gap-4">
-        <Face who={isBot ? { name: author.name, ...("emoji" in author.avatar ? { emoji: author.avatar.emoji } : { avatarUrl: author.avatar.url }) } : me} />
+        {isBot && face ? face : <Face who={isBot ? { name: author.name, ...("emoji" in author.avatar ? { emoji: author.avatar.emoji } : { avatarUrl: author.avatar.url }) } : me} />}
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5">
             <span className="font-medium text-dc-text">{isBot ? author.name : me.name}</span>

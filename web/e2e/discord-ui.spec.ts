@@ -7,9 +7,10 @@ const look = (page: Page) =>
     classes: [...document.documentElement.classList].sort(),
     background: getComputedStyle(document.body).backgroundColor,
   }));
-const home = async (page: Page, url: string) => {
+/** Home: the list of bots in the current UI, the chat with camel-builder in the Discord-style one. */
+const home = async (page: Page, url: string, discord = false) => {
   await page.goto(url);
-  await expect(page.getByRole("heading", { name: "Your bots" })).toBeVisible();
+  await expect(discord ? page.getByRole("heading", { level: 1, name: "camel-builder" }) : page.getByRole("heading", { name: "Your bots" })).toBeVisible();
 };
 /** The account menu's items: the header's in the current UI, the rail's in the Discord-style one. */
 const accountMenu = async (page: Page, button: string) => {
@@ -24,12 +25,12 @@ test("?ui=discord turns on Discord's look, dark only, until ?ui=classic", async 
   // Someone who picked light mode in the current UI.
   await page.addInitScript(() => window.localStorage.setItem("camel-bots:theme", "light"));
 
-  await home(page, "/?ui=discord&mock=seeded&fast");
+  await home(page, "/?ui=discord&mock=seeded&fast", true);
   expect(await look(page)).toEqual({ classes: ["dark", "discord"], background: "rgb(0, 0, 0)" });
   expect(await accountMenu(page, "Rowan: your account")).toEqual(["Sign out"]);
 
   // Remembered without the switch in the address, and across the app.
-  await home(page, "/?mock=seeded&fast");
+  await home(page, "/?mock=seeded&fast", true);
   expect(await look(page)).toEqual({ classes: ["dark", "discord"], background: "rgb(0, 0, 0)" });
   await page.getByRole("link", { name: /mochi/ }).first().click();
   await expect(page).toHaveURL(/\/bots\/bot_mochi/);
