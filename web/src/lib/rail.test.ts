@@ -33,6 +33,10 @@ describe("railBot", () => {
   it("turns yellow when its app needs a new token, and says so", () => {
     expect(railBot({ ...mochi, app: pebble({ status: "needs_token" }) })).toMatchObject({ dot: "yellow", label: "mochi, Needs a new token" });
   });
+  it("says, as its page does, where its own app isn't in the server", () => {
+    expect(railBot({ ...mochi, app: pebble({}) }, [])).toMatchObject({ dot: "yellow", label: "mochi, Not answering in #dice-tower" });
+    expect(railBot({ ...mochi, app: pebble({}) }, ["900000000000000002"])).toMatchObject({ dot: "green", label: "mochi, Live in #dice-tower" });
+  });
   it("has no dot for a draft or a paused bot", () => {
     expect(railBot({ ...mochi, status: "draft", releasedVersion: null, bindings: [] })).toMatchObject({ dot: null, label: "mochi, Draft" });
     expect(railBot({ ...mochi, status: "paused" })).toMatchObject({ dot: null, label: "mochi, Paused" });

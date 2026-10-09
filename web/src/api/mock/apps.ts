@@ -1,7 +1,7 @@
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
 import type { Api } from "../contract";
 import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
-import { GUILDS, type MockApp, type MockBot, type MockState, save } from "./db";
+import { countCall, GUILDS, type MockApp, type MockBot, type MockState, save } from "./db";
 
 /**
  * Bring your own Discord app, imitated: a pasted token stands for an application whose id is the token's first part
@@ -46,6 +46,11 @@ function installs(): Record<string, string[]> {
   } catch {
     return {};
   }
+}
+
+/** Whether an app's bot is in a server (added through the pretend Discord page). */
+export function appInServer(appId: string, guildId: string): boolean {
+  return installs()[appId]?.includes(guildId) ?? false;
 }
 
 /** The pretend Discord page calls this when you authorize the app in a server. */
@@ -171,6 +176,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       return clone(entry.app);
     },
     async appGuilds(appId) {
+      countCall("appGuilds");
       await latency();
       const ids = installs()[get(appId).app.id] ?? [];
       return GUILDS.filter((guild) => ids.includes(guild.id)).map((guild) => ({ id: guild.id, name: guild.name }));

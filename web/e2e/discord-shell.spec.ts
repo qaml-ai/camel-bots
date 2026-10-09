@@ -140,6 +140,33 @@ test("back from adding to a server, the bot's page opens Add to Discord inside t
   await expect(icon(page, /^penny,/)).toHaveAttribute("aria-current", "page");
 });
 
+test("when your bots don't load, the rail says so and tries again", async ({ page }) => {
+  // The mock's bots list fails (after the app's own two retries) until the pretend server is back. (On a bot's page:
+  // the home page asks again for itself.)
+  await page.goto("/bots/bot_penny?ui=discord&mock=seeded&fast&mockBots=fail");
+  const retry = rail(page).getByRole("button", { name: "Your bots didn't load. Try again" });
+  await expect(retry).toBeVisible({ timeout: 10_000 });
+  await expect(icon(page, /^mochi,/)).toHaveCount(0);
+  await page.evaluate(() => window.sessionStorage.setItem("camel-bots:mock:bots-back", "1"));
+  await retry.click();
+  await expect(icon(page, /^mochi,/)).toBeVisible();
+  await expect(retry).toHaveCount(0);
+});
+
+test("an own app's picture that doesn't load shows the bot's emoji instead", async ({ page }) => {
+  await page.route("**/mock-avatars/juniper.png", (route) => route.abort());
+  await page.goto("/?ui=discord&mock=problems&fast");
+  const juniper = icon(page, /^juniper,/);
+  await expect(juniper).toHaveText("🌿");
+  await expect(juniper.locator("img")).toHaveCount(0);
+  // When it does load, it's the picture.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  await page.unroute("**/mock-avatars/juniper.png");
+  await page.route("**/mock-avatars/juniper.png", (route) => route.fulfill({ contentType: "image/png", body: png }));
+  await page.reload();
+  await expect(juniper.locator("img")).toHaveAttribute("src", "/mock-avatars/juniper.png");
+});
+
 test("without the switch there's no rail", async ({ page }) => {
   await page.goto("/?mock=seeded&fast");
   await expect(page.getByRole("heading", { name: "Your bots" })).toBeVisible();

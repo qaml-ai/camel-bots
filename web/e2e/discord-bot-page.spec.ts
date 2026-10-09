@@ -8,6 +8,8 @@ const notice = (page: Page, text: string | RegExp) => page.locator("main").getBy
 /** A token the mock "Discord" knows: its first part is the app's id in base64, and "reset" makes Discord refuse it. */
 const token = (appId: string, secret = "mockSecretPartOfTheTokenDoNotU") => `${Buffer.from(appId).toString("base64").replace(/=+$/, "")}.GmOcK1.${secret}`;
 const PEBBLE = "1300000000000000077";
+/** How often the mock was asked which servers an app is in: each is a call to Discord. */
+const appGuildsCalls = (page: Page) => page.evaluate(() => (window as unknown as { mockCalls?: Record<string, number> }).mockCalls?.appGuilds ?? 0);
 
 test("the header: who it is, how it's doing, Build, and Publish changes once there are some", async ({ page }) => {
   await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast");
@@ -54,18 +56,28 @@ test("a draft that isn't in Discord yet offers Add to Discord", async ({ page })
   await expect(page.getByRole("button", { name: /problem/ })).toHaveCount(0);
 });
 
-test("a token Discord stopped accepting: paste a new one right in the notice", async ({ page }) => {
+test("a token Discord stopped accepting: paste a new one right in the notice", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/bots/bot_pebble?ui=discord&mock=problems&fast");
   await expect(notice(page, "Discord stopped accepting Pebble's token, so it isn't answering. It keeps its channels.")).toBeVisible();
   await page.getByRole("button", { name: "Paste a new token" }).click();
   const field = page.getByLabel("Bot token");
   await expect(field).toBeFocused();
+  // A password field (only its value stays out of the accessibility tree), that browsers take for a one-time code, not
+  // a password to save, and that writing assistants leave alone.
   await expect(field).toHaveAttribute("type", "password");
-  await expect(field).toHaveAttribute("autocomplete", "off");
+  await expect(field).toHaveAttribute("autocomplete", "one-time-code");
+  await expect(field).toHaveAttribute("data-gramm", "false");
   await expect(page.getByText("Goes straight to Camel, not into the chat. camel-builder never sees it.")).toBeVisible();
 
-  // Not a token: caught here, never sent, and the field is cleared.
+  // What's typed never reaches the accessibility tree, which screen readers and other apps read.
   await field.fill("my-client-secret");
+  const cdp = await context.newCDPSession(page);
+  const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+  expect(JSON.stringify(nodes)).not.toContain("my-client-secret");
+  await cdp.detach();
+
+  // Not a token: caught here, never sent, and the field is cleared.
   await field.press("Enter");
   await expect(page.getByText("That's not a bot token.")).toBeVisible();
   await expect(field).toHaveValue("");
@@ -85,14 +97,48 @@ test("a token Discord stopped accepting: paste a new one right in the notice", a
   await page.getByRole("button", { name: "How do I find my token?" }).click();
   await expect(page.getByText("Click Copy, then paste it above.")).toBeVisible();
 
-  // Pasted: checked with Discord, saved, and the notice goes.
-  await field.fill(token(PEBBLE));
-  await field.dispatchEvent("paste");
+  // Pasted, for real (from the clipboard): checked with Discord as it's pasted, saved, and the notice goes.
+  const secret = "pastedSecretOnlyInTheClipboard01";
+  await page.evaluate((text) => navigator.clipboard.writeText(text), token(PEBBLE, secret));
+  await field.focus();
+  await page.keyboard.press("ControlOrMeta+V");
   await expect(page.getByText("New token saved. pebble is answering again.")).toBeVisible();
   await expect(notice(page, /Discord stopped accepting/)).toHaveCount(0);
-  await expect(page.locator("main > div").first()).toContainText("Live in #general");
-  await expect(rail(page).getByRole("link", { name: /^pebble,/ })).toHaveAccessibleName("pebble, Live in #general");
-  expect(page.url()).not.toContain("mockSecret");
+  // Focus isn't lost with the field: it goes to what the page says now.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
+  // Its app works again, but it isn't in its server yet: that's the next notice, and the header says so.
+  await expect(notice(page, "Pebble isn't in Study Hall yet, so it can't answer there.")).toBeVisible();
+  await expect(page.locator("main > div").first()).toContainText("Not answering in #general");
+  // The rail says the same.
+  await expect(rail(page).getByRole("link", { name: /^pebble,/ })).toHaveAccessibleName("pebble, Not answering in #general");
+
+  // The token went to the (pretend) server and nowhere else: not the address, history, the page or storage.
+  expect(page.url()).not.toContain(secret);
+  const leftovers = await page.evaluate(() => ({
+    history: `${window.location.href} ${JSON.stringify(window.history.state)} ${window.history.length}`,
+    page: `${document.documentElement.outerHTML} ${[...document.querySelectorAll("input, textarea")].map((field) => (field as HTMLInputElement).value).join(" ")}`,
+    // The mock server's own state stands in for the server's database, which keeps it: everything else is the app's.
+    storage: JSON.stringify([
+      Object.entries(window.localStorage),
+      Object.entries(window.sessionStorage).filter(([key]) => key !== "camel-bots:mock"),
+    ]),
+  }));
+  expect(leftovers.history).not.toContain(secret);
+  expect(leftovers.page).not.toContain(secret);
+  expect(leftovers.storage).not.toContain(secret);
+});
+
+test("on an error the token field stays red, even while it has focus", async ({ page }) => {
+  await page.goto("/bots/bot_pebble?ui=discord&mock=problems&fast");
+  await page.getByRole("button", { name: "Paste a new token" }).click();
+  const field = page.getByLabel("Bot token");
+  await field.fill("not-a-token");
+  await field.press("Enter");
+  await expect(field).toBeFocused();
+  const box = field.locator("..");
+  const red = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--dc-red-text").trim());
+  expect(red).toBe("#f23f42");
+  await expect(box).toHaveCSS("border-color", "rgb(242, 63, 66)");
 });
 
 test("Cancel closes the token field", async ({ page }) => {
@@ -113,15 +159,65 @@ test("an app that's turned off: Switch app opens its Discord app settings", asyn
 test("an own app that isn't in the bot's server: Add to server on Discord, and the notice goes once it's there", async ({ page, context }) => {
   await page.goto("/bots/bot_nimbus?ui=discord&mock=problems&fast");
   await expect(notice(page, "Nimbus isn't in Dice Goblins yet, so it can't answer there.")).toBeVisible();
-  const add = page.getByRole("link", { name: "Add to server" });
+  // The header agrees: it can't answer there, and it hasn't for a while.
+  const header = page.locator("main > div").first();
+  await expect(header).toContainText("Not answering in #tavern");
+  await expect(header.locator("[data-dot=yellow]")).toHaveCount(1);
+  await expect(header).not.toContainText("Last used just now");
+  const add = page.getByRole("link", { name: "Add to server (opens in a new tab)" });
   await expect(add).toHaveAttribute("href", /app=1300000000000000088.*guildId=900000000000000002/);
   await expect(add).toHaveAttribute("target", "_blank");
   const popup = context.waitForEvent("page");
   await add.click();
-  await expect(page.getByText("Waiting for Discord…")).toBeVisible();
+  // The link is replaced by the wait, which takes the focus; Try again opens Discord's page again.
+  const waiting = page.locator("[data-slot=waiting]");
+  await expect(waiting).toHaveText("Waiting for Discord…");
+  await expect(waiting).toBeFocused();
+  await expect(page.getByRole("link", { name: "Try again (opens in a new tab)" })).toHaveAttribute("href", /guildId=900000000000000002/);
   const discord = await popup;
   await discord.getByRole("button", { name: "Authorize" }).click();
   await expect(notice(page, /isn't in Dice Goblins yet/)).toHaveCount(0, { timeout: 10_000 });
+  await expect(header).toContainText("Live in #tavern");
+});
+
+test("closed or cancelled on Discord: Try again, and the link comes back after a few minutes", async ({ page, context }) => {
+  await page.clock.install();
+  await page.goto("/bots/bot_nimbus?ui=discord&mock=problems&fast");
+  const popup = context.waitForEvent("page");
+  await page.getByRole("link", { name: /^Add to server/ }).click();
+  await (await popup).close();
+  await expect(page.getByText("Waiting for Discord…")).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Try again/ })).toBeVisible();
+  await page.clock.fastForward("05:01");
+  await expect(page.getByText("Waiting for Discord…")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Add to server/ })).toBeVisible();
+  // And Discord isn't asked again.
+  const asked = await appGuildsCalls(page);
+  await page.clock.fastForward(60_000);
+  expect(await appGuildsCalls(page)).toBe(asked);
+});
+
+test("Discord is asked about the app's servers only while a page opened for one is waiting", async ({ page, context }) => {
+  await page.clock.install();
+  await page.goto("/bots/bot_nimbus?ui=discord&mock=problems&fast");
+  const add = page.getByRole("link", { name: /^Add to server/ });
+  await expect(add).toBeVisible();
+  const before = await appGuildsCalls(page);
+  await page.clock.fastForward(30_000);
+  expect(await appGuildsCalls(page)).toBe(before);
+
+  const popup = context.waitForEvent("page");
+  await add.click();
+  const discord = await popup;
+  await page.clock.fastForward(10_000);
+  expect(await appGuildsCalls(page)).toBeGreaterThan(before);
+  await discord.getByRole("button", { name: "Authorize" }).click();
+  await page.clock.fastForward(4_000);
+  await expect(notice(page, /isn't in Dice Goblins yet/)).toHaveCount(0);
+  // It's in: no more asking.
+  const joined = await appGuildsCalls(page);
+  await page.clock.fastForward(60_000);
+  expect(await appGuildsCalls(page)).toBe(joined);
 });
 
 test("paused: Resume", async ({ page }) => {
@@ -131,6 +227,39 @@ test("paused: Resume", async ({ page }) => {
   await expect(page.getByText("quizzy is answering again")).toBeVisible();
   await expect(notice(page, /is paused/)).toHaveCount(0);
   await expect(page.locator("main > div").first()).toContainText("Live in #bot-playground");
+  // The button went with the notice: focus moves to the line that says how it's doing.
+  await expect(page.locator("main p", { hasText: "Live in #bot-playground" })).toBeFocused();
+});
+
+test("Activity says new rows as they come, not the whole list; the same row twice, and only problems while they're filtered", async ({ page }) => {
+  // Every pretend tick (5 s) brings the same use (by kit, the first command).
+  await page.addInitScript(() => {
+    Math.random = () => 0.1;
+  });
+  await page.clock.install();
+  await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast");
+  const list = page.getByRole("list", { name: "Everything it did" });
+  await expect(list).toBeVisible();
+  await expect(list).not.toHaveAttribute("aria-live");
+  const said = page.getByRole("status").filter({ hasText: /new since you opened this/ });
+  await expect(said).toHaveCount(0);
+  await page.clock.fastForward(5_000);
+  await expect(said).toHaveText("kit used /mochi roll in #dice-tower. 1 new since you opened this.");
+  await page.clock.fastForward(5_000);
+  await expect(said).toHaveText("kit used /mochi roll in #dice-tower. 2 new since you opened this.");
+  // Only problems show: a use that worked isn't news.
+  await page.getByRole("button", { name: "1 problem" }).click();
+  await page.clock.fastForward(5_000);
+  await expect(list).toHaveCount(0);
+  await expect(said).toHaveText("kit used /mochi roll in #dice-tower. 2 new since you opened this.");
+});
+
+test("Details reads back through the logs, page by page, to the event's", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast&mockLogs=3");
+  await page.getByRole("button", { name: "Details" }).click();
+  await expect(page.getByRole("list", { name: "Its logs" })).toContainText(/error\s+\/roll failed/i);
+  // Its lines were on the second page of three lines.
+  expect(await page.evaluate(() => (window as unknown as { mockCalls: Record<string, number> }).mockCalls.logs)).toBeGreaterThanOrEqual(2);
 });
 
 test("one notice at a time: a token problem comes before a pause", async ({ page }) => {

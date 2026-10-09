@@ -96,9 +96,12 @@ export function TokenField({
 
   const button = !!submitLabel;
   // Too narrow for the button inside (a card on a phone): the field takes the whole width and the button goes under
-  // it, like Discord's mobile Add Friend screen.
+  // it, like Discord's mobile Add Friend screen. Red stays red while it's focused.
   const narrow = button
-    ? "@max-[300px]:h-11 @max-[300px]:basis-full @max-[300px]:rounded-md @max-[300px]:border @max-[300px]:bg-dc-field @max-[300px]:px-3 @max-[300px]:focus:border-brand"
+    ? cn(
+        "@max-[300px]:h-11 @max-[300px]:basis-full @max-[300px]:rounded-md @max-[300px]:border @max-[300px]:bg-dc-field @max-[300px]:px-3",
+        problem ? "@max-[300px]:border-dc-red-text @max-[300px]:focus:border-dc-red-text" : "@max-[300px]:focus:border-brand",
+      )
     : "";
   const bot = (
     <a href={appId ? `${PORTAL}/${appId}/bot` : PORTAL} target="_blank" rel="noreferrer" className="text-dc-link hover:underline">
@@ -110,31 +113,39 @@ export function TokenField({
       <div className={cn("flex min-w-0 items-center gap-2", button && "@max-[300px]:flex-wrap")}>
         <div
           className={cn(
-            "flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border bg-dc-field pr-1.5 pl-3 transition-colors focus-within:border-brand",
-            problem ? "border-dc-red-text" : "border-input",
+            "flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border bg-dc-field pr-1.5 pl-3 transition-colors",
+            problem ? "border-dc-red-text focus-within:border-dc-red-text" : "border-input focus-within:border-brand",
             button && "@max-[300px]:contents",
           )}
         >
           <input
             ref={input}
+            // A password field everywhere: only its value stays out of the accessibility tree (a text field with
+            // dots drawn over it would hand the token to screen readers and to every app reading that tree).
             type="password"
             aria-label="Bot token"
             aria-invalid={!!problem}
             aria-describedby={statusId}
             aria-busy={busy}
             placeholder={problem?.kind === "rejected" || appId ? "Paste a new token" : "Paste your bot token"}
-            autoComplete="off"
+            // A one-time code, to the browser: not a password to offer to save or fill in (if one still offers, it's a
+            // prompt to decline, not a leak).
+            autoComplete="one-time-code"
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
             autoFocus={autoFocus}
             enterKeyHint="go"
             readOnly={busy}
-            // Password managers: this isn't a password to save or fill.
+            // Password managers and writing assistants: nothing to save, fill or read here.
             data-1p-ignore=""
             data-lpignore="true"
             data-bwignore=""
             data-form-type="other"
+            data-gramm="false"
+            data-gramm_editor="false"
+            data-enable-grammarly="false"
+            data-lt-active="false"
             onInput={(event) => {
               const text = event.currentTarget.value.trim();
               setHasText(!!text);
@@ -153,7 +164,6 @@ export function TokenField({
             className={cn(
               "h-full min-w-0 flex-1 border-0 border-input bg-transparent text-base tracking-[0.04em] text-dc-strong outline-none placeholder:tracking-normal placeholder:text-muted-foreground read-only:text-muted-foreground",
               narrow,
-              problem && "@max-[300px]:border-dc-red-text",
             )}
           />
           {button ? (

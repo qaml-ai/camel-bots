@@ -1,8 +1,8 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { Plus, RotateCw } from "lucide-react";
 import type { FocusEvent, ReactElement } from "react";
-import type { Me } from "@/api";
-import { useBots } from "@/api/queries";
+import type { Bot, Me } from "@/api";
+import { useAppGuilds, useBots } from "@/api/queries";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { railBot, type RailBot } from "@/lib/rail";
 import type { StatusDot } from "@/lib/status";
@@ -51,7 +51,7 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
             </button>
           </RailItem>
         ) : null}
-        {bots.data?.map((bot) => <BotItem key={bot.id} bot={railBot(bot)} active={!!match({ to: "/bots/$botId", params: { botId: bot.id }, ...onPage })} />)}
+        {bots.data?.map((bot) => <BotItem key={bot.id} bot={bot} active={!!match({ to: "/bots/$botId", params: { botId: bot.id }, ...onPage })} />)}
         <RailItem tip="Make a new bot" active={making}>
           <Link
             to="/new"
@@ -70,7 +70,12 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
   );
 }
 
-function BotItem({ bot, active }: { bot: RailBot; active: boolean }) {
+function BotItem({ bot: full, active }: { bot: Bot; active: boolean }) {
+  // A live bot on its own app: the servers that app is in (one ask per such bot, shared with its page), so it says
+  // what its page says when the app isn't in one of its servers.
+  const asks = full.app?.status === "ready" && full.status !== "paused" && full.status !== "draft" && full.bindings.length > 0;
+  const servers = useAppGuilds(asks ? full.app!.id : null).data?.map((guild) => guild.id);
+  const bot: RailBot = railBot(full, servers);
   return (
     <RailItem tip={bot.name} sub={bot.status} active={active} dot={bot.dot}>
       <Link to="/bots/$botId" params={{ botId: bot.id }} activeOptions={exact} aria-label={bot.label} className={cn(icon, active && "rounded-[14px]")}>

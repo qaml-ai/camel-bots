@@ -1,17 +1,28 @@
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import type { Api } from "../contract";
 import { ApiError, type Activity, type Bot, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
-import { mockApps } from "./apps";
+import { appInServer, mockApps } from "./apps";
 import { mockBuilder } from "./builder";
 import { mockUserBuilder } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
-import { CHANNELS, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
+import { CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
 const state = load();
-/** `?mockBots=slow|fail` (this page load): your bots' list takes a few seconds, or fails, as a slow or broken server's would. */
+/**
+ * `?mockBots=slow|fail` (this page load): your bots' list takes a few seconds, or fails, as a slow or broken server's
+ * would. Failing, it works again once sessionStorage has `camel-bots:mock:bots-back` (a test's way of fixing the
+ * server, to try again).
+ */
 const botsMode = new URLSearchParams(window.location.search).get("mockBots");
+const botsBack = () => {
+  try {
+    return window.sessionStorage.getItem("camel-bots:mock:bots-back") === "1";
+  } catch {
+    return false;
+  }
+};
 const latency = () => new Promise((resolve) => setTimeout(resolve, fast() ? 30 : 180 + Math.random() * 220));
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -76,8 +87,10 @@ function recordActivity(entry: MockBot, event: Activity, log: LogLine) {
 
 const PEOPLE = [{ id: "300000000000000001", name: "kit" }, { id: "300000000000000002", name: "ozzie" }, { id: "300000000000000003", name: "marlowe" }];
 function simulateTraffic(entry: MockBot) {
-  // A bot whose own app isn't working doesn't answer anyone.
-  if (statusOf(entry) === "paused" || !entry.bot.bindings.length || (entry.bot.app && entry.bot.app.status !== "ready")) return;
+  if (statusOf(entry) === "paused" || !entry.bot.bindings.length) return;
+  // A bot whose own app isn't working, or isn't in its server, doesn't answer anyone there.
+  const app = entry.bot.app;
+  if (app && (app.status !== "ready" || !entry.bot.bindings.some((binding) => appInServer(app.id, binding.guildId)))) return;
   const user = PEOPLE[Math.floor(Math.random() * PEOPLE.length)];
   const commands = entry.versions.find((version) => version.version === entry.bot.releasedVersion)?.commands ?? entry.commands;
   const name = commands[Math.floor(Math.random() * commands.length)] ?? "help";
@@ -87,6 +100,8 @@ function simulateTraffic(entry: MockBot) {
 }
 
 const apps = mockApps(state, latency, find);
+const LOG_PAGE = Number(new URLSearchParams(window.location.search).get("mockLogs")) || 100;
+
 
 export const mockApi: Api = {
   ...apps,
@@ -120,7 +135,7 @@ export const mockApi: Api = {
 
   async bots() {
     await latency();
-    if (botsMode === "fail") throw new ApiError(500, "internal", "Listing the bots failed");
+    if (botsMode === "fail" && !botsBack()) throw new ApiError(500, "internal", "Listing the bots failed");
     if (botsMode === "slow") await new Promise((resolve) => setTimeout(resolve, 2500));
     return state.bots.map((entry) => clone(entry.bot)).sort((a, b) => b.updatedAt - a.updatedAt);
   },
@@ -293,9 +308,14 @@ export const mockApi: Api = {
     await latency();
     return { items: clone(find(id).events.slice(0, 50)), nextCursor: null };
   },
-  async logs(id) {
+  async logs(id, cursor) {
+    countCall("logs");
     await latency();
-    return { items: clone(find(id).logs.slice(0, 100)), nextCursor: null };
+    // Pages of 100, or `?mockLogs=<n>` to see paging with a few lines; the cursor is where the next page starts.
+    const from = Number(cursor ?? 0);
+    const lines = find(id).logs;
+    const next = from + LOG_PAGE;
+    return { items: clone(lines.slice(from, next)), nextCursor: next < lines.length ? String(next) : null };
   },
   live(id, onMessage) {
     const set = subscribers.get(id) ?? new Set();

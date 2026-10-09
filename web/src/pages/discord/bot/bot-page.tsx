@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { MessageSquare, Plug, Rocket } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ApiError, type Bot } from "@/api";
 import { useBot, useCheck, useEvents, useVersions } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
@@ -20,6 +20,7 @@ import { usePending, useRelease } from "../../bot/use-publish";
 import { VersionsList } from "../../bot/versions-list";
 import { ActivityPanel } from "./activity";
 import { BotProblems } from "./problems";
+import { useAppServers } from "./use-app-servers";
 
 type Section = "activity" | "versions" | "channels" | "settings";
 
@@ -71,7 +72,11 @@ function Page({ bot }: { bot: Bot }) {
   const [adding, setAdding] = useState(!!returned);
   const [switching, setSwitching] = useState(false);
   const [section, setSection] = useState<Section>("activity");
-  const status = statusLine(bot);
+  const { servers, waiting, waitFor } = useAppServers(bot);
+  const status = statusLine(bot, servers);
+  // Where focus goes once a fix makes the last notice go: the line that now says how it's doing.
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const onFixed = useCallback(() => statusRef.current?.focus(), []);
   const uses = usesInLastDay(events);
   // Versions only matter from the second one.
   const sections: Array<[Section, string]> = [["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["channels", "Channels"], ["settings", "Settings"]];
@@ -89,7 +94,7 @@ function Page({ bot }: { bot: Bot }) {
           <div className="grid min-w-60 flex-1 gap-1">
             <h2 className="text-2xl font-bold text-dc-strong">{bot.name}</h2>
             {/* Each part wraps as a whole, spaced apart rather than with "·". */}
-            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+            <p ref={statusRef} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground outline-none">
               <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                 {status.dot ? <span aria-hidden data-dot={status.dot} className={cn("size-2.5 rounded-full", status.dot === "green" ? "bg-success" : "bg-warning")} /> : null}
                 {status.text}
@@ -115,7 +120,7 @@ function Page({ bot }: { bot: Bot }) {
             <PrimaryAction bot={bot} onAdd={() => setAdding(true)} />
           </div>
         </div>
-        <BotProblems bot={bot} onSwitchApp={() => setSwitching(true)} />
+        <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} />
         {events.length ? (
           <div className="grid gap-3 md:grid-cols-3">
             <div className="grid gap-0.5 rounded-xl border bg-card px-4 py-3">
