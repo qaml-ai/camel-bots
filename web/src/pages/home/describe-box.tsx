@@ -7,7 +7,7 @@ import { api, ApiError } from "@/api";
 import { errorText, keys } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { CHIPS } from "@/lib/examples";
-import { KICKOFF_KEY, MAX_MESSAGE } from "@/lib/kickoff";
+import { KICKOFF_KEY, MAX_ASK } from "@/lib/kickoff";
 import { shortDescription, suggestIdentity } from "@/lib/naming";
 import { cn } from "@/lib/utils";
 
@@ -63,7 +63,8 @@ export function DescribeBox({ autoFocus = true, className }: { autoFocus?: boole
           ref={area}
           autoFocus={autoFocus}
           value={text}
-          maxLength={MAX_MESSAGE}
+          // Room for the "@name " the builder gets it with.
+          maxLength={MAX_ASK}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {

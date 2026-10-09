@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { type ChatDraft, prefill } from "@/lib/chat-draft";
+import { type ChatDraft, prefill, setAside } from "@/lib/chat-draft";
 import type { BotRef } from "@/lib/current-bot";
 
 /**
@@ -56,7 +56,8 @@ export function buildInChat(bot: BotRef, ask?: string) {
 
 /**
  * A bot just made (the create flow's Create): the chat opens on it, its test channel beside it, while camel-builder
- * starts building it (the chat page sends what was asked, `lib/kickoff.ts`). The message box is left as it was.
+ * starts building it (the chat page sends what was asked, `lib/kickoff.ts`). A draft about another bot is set aside for
+ * it, so the panel shows the new one; anything else in the box stays.
  */
 export function startInChat(bot: BotRef) {
   set({ request: { bot, quiet: true } });
@@ -71,13 +72,14 @@ export function takeRequest(bots: readonly BotRef[], since: string | null): stri
   if (!request) return null;
   const bot = bots.find((candidate) => candidate.id === request.bot.id) ?? request.bot;
   if (request.quiet) {
-    set({ request: null, focus: { id: bot.id, since }, pinned: state.pinned === bot.id ? state.pinned : null, trying: false });
-    return null;
+    const aside = setAside(state.draft, bot, bots);
+    set({ request: null, draft: { text: aside.text, kept: aside.kept, generated: aside.generated }, focus: { id: bot.id, since }, pinned: state.pinned === bot.id ? state.pinned : null, trying: false });
+    return aside.keptFor;
   }
   const next = prefill(state.draft, bot, bots, request.ask);
   set({
     request: null,
-    draft: { text: next.text, kept: next.kept },
+    draft: { text: next.text, kept: next.kept, generated: next.generated },
     focus: { id: bot.id, since },
     // The panel follows the bot opened, unless the person pinned this one.
     pinned: state.pinned === bot.id ? state.pinned : null,

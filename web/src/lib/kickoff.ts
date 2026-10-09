@@ -2,11 +2,17 @@ import type { BuilderChat } from "@/api";
 
 /** The longest message the builder's chat takes, in characters (the server's MAX_MESSAGE refuses longer with a 413). */
 export const MAX_MESSAGE = 8_000;
+/** The longest a new bot's description can be: its kickoff goes out as "@name <description>" (a name is 32 at most). */
+export const MAX_ASK = MAX_MESSAGE - "@ ".length - 32;
 
 /** The builder starts on what the person asked for (all of it, not just the short description), once. */
 export const KICKOFF_KEY = (botId: string) => `camel-bots:kickoff:${botId}`;
+/** When a kickoff was last sent and not yet known to have arrived: a reload meanwhile doesn't send it again. */
+export const KICKOFF_SENDING_KEY = (botId: string) => `camel-bots:kickoff:${botId}:sending`;
+/** How long a kickoff on its way is waited for before it's taken as lost and sent again. */
+export const KICKOFF_WAIT_MS = 60_000;
 
-type Storage = Pick<globalThis.Storage, "getItem" | "removeItem">;
+type Storage = Pick<globalThis.Storage, "getItem" | "removeItem" | "setItem">;
 
 /** The session's storage, or null where there is none (private modes, blocked storage). */
 export function sessionStore(): Storage | null {
@@ -18,44 +24,82 @@ export function sessionStore(): Storage | null {
 }
 
 /**
- * Start a brand-new bot's builder on what was asked for: send it, and forget it only once it was sent. One that
- * failed (refused, or the connection dropped) stays in storage, for the next time the chat opens. The chat is the
- * person's one conversation about all their bots, so it may hold messages already. Returns whether it sent one.
+ * How a kickoff went: `sent`; `none` (nothing to send, or it's in the chat already); `waiting` (one on its way, from
+ * before a reload); `failed` (kept, to try again the next time the chat opens); `too-long` (the server refused it for
+ * its length: forgotten, since it would fail again).
  */
-export async function kickoff(chat: Pick<BuilderChat, "send" | "getSnapshot">, bot: { id: string; name: string }, storage: Storage | null): Promise<boolean> {
-  const botId = bot.id;
-  let ask: string | null = null;
-  try {
-    ask = storage?.getItem(KICKOFF_KEY(botId)) ?? null;
-  } catch {
-    // No storage: the person sends the first message.
-  }
-  if (!ask) return false;
-  // Sent before, though its answer was lost (as it was asked, or as the server sends it from the bot's page, naming the
-  // bot first): forgotten, not sent again.
-  const sentAs = [ask, `@${bot.name} ${ask}`];
-  if (chat.getSnapshot().messages.some((entry) => entry.role === "user" && sentAs.includes(entry.text))) {
+export type KickoffResult = "sent" | "none" | "waiting" | "failed" | "too-long";
+
+const tooLong = (error: unknown) => {
+  const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown };
+  return status === 413 || code === "message_too_long";
+};
+
+/**
+ * Start a brand-new bot's builder on what was asked for, "@name <ask>": send it, and forget it only once it was sent.
+ * One that failed (refused, or the connection dropped) stays in storage, for the next time the chat opens; one too
+ * long to send is dropped. It's marked as on its way before it goes, so a reload before the answer doesn't send it
+ * twice: it's waited for, and sent again only if it hasn't arrived after a minute. `send` names the bot itself (the
+ * chat page's sends "@name <ask>"; the classic builder's route names it on the server); the chat holds it as "@name ask".
+ */
+export async function kickoff(chat: Pick<BuilderChat, "send" | "getSnapshot">, bot: { id: string; name: string }, storage: Storage | null, now = Date.now()): Promise<KickoffResult> {
+  const key = KICKOFF_KEY(bot.id);
+  const sending = KICKOFF_SENDING_KEY(bot.id);
+  const read = (name: string) => {
     try {
-      storage?.removeItem(KICKOFF_KEY(botId));
+      return storage?.getItem(name) ?? null;
     } catch {
-      // Storage that reads but can't remove: nothing more to do.
+      // No storage: the person sends the first message.
+      return null;
     }
-    return false;
+  };
+  const forget = (...names: string[]) => {
+    for (const name of names)
+      try {
+        storage?.removeItem(name);
+      } catch {
+        // Storage that reads but can't remove: nothing more to do.
+      }
+  };
+  const ask = read(key);
+  if (!ask) return "none";
+  // Sent before, though its answer was lost: forgotten, not sent again. Only as camel-builder has it, naming the bot: the
+  // same words about another bot, or without the name, aren't it.
+  const sentAs = `@${bot.name} ${ask}`;
+  if (chat.getSnapshot().messages.some((entry) => entry.role === "user" && entry.status !== "failed" && entry.text === sentAs)) {
+    forget(key, sending);
+    return "none";
+  }
+  // On its way from before a reload: wait for it, rather than send it twice.
+  const since = Number(read(sending));
+  if (since && now - since < KICKOFF_WAIT_MS) return "waiting";
+  try {
+    storage?.setItem(sending, String(now));
+  } catch {
+    // Without storage it can't be marked: a reload mid-send is the only way to send it twice.
   }
   let sent: unknown;
   try {
     sent = await chat.send(ask);
-  } catch {
-    return false;
+  } catch (error) {
+    if (tooLong(error)) {
+      forget(key, sending);
+      return "too-long";
+    }
+    forget(sending);
+    return "failed";
   }
   // The chat client reports a failed send on the message (its status), not by throwing.
   const id = (sent as { id?: unknown } | undefined)?.id;
   const message = typeof id === "string" ? chat.getSnapshot().messages.find((entry) => entry.id === id) : undefined;
-  if (message?.role === "user" && message.status === "failed") return false;
-  try {
-    storage?.removeItem(KICKOFF_KEY(botId));
-  } catch {
-    // Storage that reads but can't remove: nothing more to do.
+  if (message?.role === "user" && message.status === "failed") {
+    if (tooLong(message.error)) {
+      forget(key, sending);
+      return "too-long";
+    }
+    forget(sending);
+    return "failed";
   }
-  return true;
+  forget(key, sending);
+  return "sent";
 }
