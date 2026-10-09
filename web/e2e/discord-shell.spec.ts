@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-/** The Discord-style UI's shell (?ui=discord): the rail and the account menu around the pages, and its sign-in page. */
+/** The Discord-style UI's shell: the rail and the account menu around the pages, and its sign-in page. */
 
 const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder and your bots" });
 const icon = (page: Page, name: RegExp | string) => rail(page).getByRole("link", { name });
@@ -12,7 +12,7 @@ const dot = (page: Page, name: RegExp | string) => item(page, name).locator("[da
 const names = (page: Page) => rail(page).getByRole("link").evaluateAll((links) => links.map((link) => link.getAttribute("aria-label")));
 
 test("the rail lists your bots, with a dot only when it means something", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=seeded&fast");
+  await page.goto("/?mock=seeded&fast");
   await expect(icon(page, /^penny,/)).toBeVisible();
   expect(await names(page)).toEqual(["camel-builder, make and change your bots", "mochi, Live in #dice-tower", "quizzy, Paused", "penny, Draft", "Make a new bot"]);
   await expect(dot(page, /^mochi,/)).toHaveAttribute("data-dot", "green");
@@ -21,14 +21,14 @@ test("the rail lists your bots, with a dot only when it means something", async 
   await expect(icon(page, /^mochi,/)).toHaveText("🎲");
 
   // A bot on its own Discord app shows that app's picture, and turns yellow when the app needs a new token.
-  await page.goto("/?ui=discord&mock=needs-token&fast");
+  await page.goto("/?mock=needs-token&fast");
   await expect(dot(page, /^pebble,/)).toHaveAttribute("data-dot", "yellow");
   await expect(icon(page, "pebble, Needs a new token").locator("img")).toHaveAttribute("src", /^data:image\/svg\+xml/);
   await expect(dot(page, /^mochi,/)).toHaveAttribute("data-dot", "green");
 });
 
 test("a bot's icon opens its page, with the pill beside it", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=seeded&fast");
+  await page.goto("/?mock=seeded&fast");
   await expect(icon(page, /^camel-builder/)).toHaveAttribute("aria-current", "page");
   await expect(pill(page, /^camel-builder/)).toHaveCSS("height", "40px");
 
@@ -54,7 +54,7 @@ test("a bot's icon opens its page, with the pill beside it", async ({ page }) =>
 });
 
 test("+ opens a new bot", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=seeded&fast");
+  await page.goto("/?mock=seeded&fast");
   await icon(page, "Make a new bot").click();
   await expect(page).toHaveURL(/\/new$/);
   await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
@@ -63,7 +63,7 @@ test("+ opens a new bot", async ({ page }) => {
 });
 
 test("tooltips show the name on hover and on keyboard focus", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=seeded&fast");
+  await page.goto("/?mock=seeded&fast");
   const tip = (name: string) => page.getByRole("tooltip", { name });
   await icon(page, /^mochi,/).hover();
   await expect(tip("mochi Live in #dice-tower")).toBeVisible();
@@ -82,7 +82,7 @@ test("tooltips show the name on hover and on keyboard focus", async ({ page }) =
 });
 
 test("the account menu: who you are, closes on Escape, and signs out", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=seeded&fast");
+  await page.goto("/?mock=seeded&fast");
   const avatar = rail(page).getByRole("button", { name: "Rowan: your account" });
   await avatar.click();
   const menu = page.getByRole("menu");
@@ -110,7 +110,7 @@ test("the account menu: who you are, closes on Escape, and signs out", async ({ 
 });
 
 test("the shell doesn't remount the page as it appears: a notice from the address shows once", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=seeded&fast&installError=boom");
+  await page.goto("/?mock=seeded&fast&installError=boom");
   await expect(icon(page, /^mochi,/)).toBeVisible();
   const toast = page.getByText("Adding camel bots to a server didn't finish: boom");
   await expect(toast).toHaveCount(1);
@@ -119,7 +119,7 @@ test("the shell doesn't remount the page as it appears: a notice from the addres
 });
 
 test("signed out, its own sign-in page, with why the last sign-in didn't finish", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=new&fast&signinError=access_denied");
+  await page.goto("/?mock=new&fast&signinError=access_denied");
   await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: "You cancelled on Discord" })).toBeVisible();
   await expect(rail(page)).toHaveCount(0);
@@ -129,7 +129,7 @@ test("signed out, its own sign-in page, with why the last sign-in didn't finish"
 });
 
 test("back from adding to a server, the bot's page opens Add to Discord inside the shell", async ({ page }) => {
-  await page.goto("/bots/bot_penny?ui=discord&mock=seeded&fast&installed=1&guildId=900000000000000001");
+  await page.goto("/bots/bot_penny?mock=seeded&fast&installed=1&guildId=900000000000000001");
   const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
   await expect(dialog.getByRole("status")).toContainText("Cozy Corner");
   await dialog.getByRole("button", { name: "Close" }).click();
@@ -145,7 +145,7 @@ test("back from adding to a server, the bot's page opens Add to Discord inside t
 test("when your bots don't load, home says so once and stays, and Try again, there or on the rail, asks again", async ({ page }) => {
   await page.clock.install();
   // The mock's bots list fails (after the app's own two retries) until the pretend server is back.
-  await page.goto("/?ui=discord&mock=seeded&fast&mockBots=fail");
+  await page.goto("/?mock=seeded&fast&mockBots=fail");
   await page.clock.fastForward(5_000);
   const failed = page.getByRole("alert").filter({ hasText: "Your bots didn't load." });
   await expect(failed).toBeVisible();
@@ -181,7 +181,7 @@ test("when your bots don't load, home says so once and stays, and Try again, the
 
 test("an own app's picture that doesn't load shows the bot's emoji instead", async ({ page }) => {
   await page.route("**/mock-avatars/juniper.png", (route) => route.abort());
-  await page.goto("/?ui=discord&mock=problems&fast");
+  await page.goto("/?mock=problems&fast");
   const juniper = icon(page, /^juniper,/);
   await expect(juniper).toHaveText("🌿");
   await expect(juniper.locator("img")).toHaveCount(0);
@@ -193,8 +193,8 @@ test("an own app's picture that doesn't load shows the bot's emoji instead", asy
   await expect(juniper.locator("img")).toHaveAttribute("src", "/mock-avatars/juniper.png");
 });
 
-test("without the switch there's no rail", async ({ page }) => {
-  await page.goto("/?mock=seeded&fast");
+test("with ?ui=classic there's no rail (remembered for the next page)", async ({ page }) => {
+  await page.goto("/?ui=classic&mock=seeded&fast");
   await expect(page.getByRole("heading", { name: "Your bots" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Account: Rowan" })).toBeVisible();
   await expect(rail(page)).toHaveCount(0);

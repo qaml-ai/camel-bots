@@ -7,7 +7,7 @@ const panel = (page: Page, bot: string) => page.getByRole("region", { name: `${b
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
 test("phone: the chat alone, Try opens the bot's test channel full screen, and back", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=seeded&fast");
+  await page.goto("/?mock=seeded&fast");
   await expect(box(page)).toBeVisible();
   await expect(panel(page, "penny")).toBeHidden();
   await noSideScroll(page);
@@ -39,7 +39,7 @@ test("phone: the chat alone, Try opens the bot's test channel full screen, and b
 });
 
 test("phone: a card's buttons and the suggestions fit", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=seeded&fast");
+  await page.goto("/?mock=seeded&fast");
   await box(page).tap();
   await box(page).pressSequentially("@");
   await expect(page.getByRole("listbox", { name: "Bots matching @" }).getByRole("option")).toHaveCount(3);

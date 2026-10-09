@@ -4,7 +4,7 @@ const noSideScroll = async (page: import("@playwright/test").Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
 test("mobile: describe, chat and try it as tabs, add to Discord", async ({ page }) => {
-  await page.goto("/?mock=new&fast");
+  await page.goto("/?ui=classic&mock=new&fast");
   await noSideScroll(page);
   await page.getByRole("button", { name: "Sign in with Discord" }).click();
   await page.getByRole("button", { name: "👋 Welcome new members" }).click();

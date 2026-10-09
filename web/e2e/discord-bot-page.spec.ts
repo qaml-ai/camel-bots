@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { authorize } from "./mock-discord";
 
-/** The Discord-style UI's bot page (?ui=discord): its header, the notices with their fixes, and Activity. */
+/** The Discord-style UI's bot page: its header, the notices with their fixes, and Activity. */
 
 const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder and your bots" });
 const hero = (page: Page, name: string) => page.getByRole("heading", { level: 2, name, exact: true });
@@ -13,7 +13,7 @@ const PEBBLE = "1300000000000000077";
 const appGuildsCalls = (page: Page) => page.evaluate(() => (window as unknown as { mockCalls?: Record<string, number> }).mockCalls?.appGuilds ?? 0);
 
 test("the header: who it is, how it's doing, Build, and Publish changes once there are some", async ({ page }) => {
-  await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast");
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
   await expect(hero(page, "mochi")).toBeVisible();
   const header = page.locator("main > div").first();
   await expect(header).toContainText("Live in #dice-tower");
@@ -50,7 +50,7 @@ test("the header: who it is, how it's doing, Build, and Publish changes once the
 });
 
 test("a draft that isn't in Discord yet offers Add to Discord", async ({ page }) => {
-  await page.goto("/bots/bot_penny?ui=discord&mock=seeded&fast");
+  await page.goto("/bots/bot_penny?mock=seeded&fast");
   await expect(hero(page, "penny")).toBeVisible();
   await expect(page.locator("main > div").first()).toContainText("Draft");
   await page.getByRole("button", { name: "Add to Discord" }).click();
@@ -64,7 +64,7 @@ test("a draft that isn't in Discord yet offers Add to Discord", async ({ page })
 
 test("a token Discord stopped accepting: paste a new one right in the notice", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/bots/bot_pebble?ui=discord&mock=problems&fast");
+  await page.goto("/bots/bot_pebble?mock=problems&fast");
   await expect(notice(page, "Discord stopped accepting Pebble's token, so it isn't answering. It keeps its channels.")).toBeVisible();
   await page.getByRole("button", { name: "Paste a new token" }).click();
   const field = page.getByLabel("Bot token");
@@ -135,7 +135,7 @@ test("a token Discord stopped accepting: paste a new one right in the notice", a
 });
 
 test("on an error the token field stays red, even while it has focus", async ({ page }) => {
-  await page.goto("/bots/bot_pebble?ui=discord&mock=problems&fast");
+  await page.goto("/bots/bot_pebble?mock=problems&fast");
   await page.getByRole("button", { name: "Paste a new token" }).click();
   const field = page.getByLabel("Bot token");
   await field.fill("not-a-token");
@@ -148,7 +148,7 @@ test("on an error the token field stays red, even while it has focus", async ({ 
 });
 
 test("Cancel closes the token field", async ({ page }) => {
-  await page.goto("/bots/bot_pebble?ui=discord&mock=problems&fast");
+  await page.goto("/bots/bot_pebble?mock=problems&fast");
   await page.getByRole("button", { name: "Paste a new token" }).click();
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByLabel("Bot token")).toHaveCount(0);
@@ -156,7 +156,7 @@ test("Cancel closes the token field", async ({ page }) => {
 });
 
 test("an app that's turned off: Switch app opens the Switch app picker", async ({ page }) => {
-  await page.goto("/bots/bot_juniper?ui=discord&mock=problems&fast");
+  await page.goto("/bots/bot_juniper?mock=problems&fast");
   await expect(notice(page, "Its Discord app is turned off, so juniper isn't answering. Switch to another app to keep it going.")).toBeVisible();
   await page.getByRole("button", { name: "Switch app" }).click();
   const dialog = page.getByRole("dialog", { name: "Switch juniper's app" });
@@ -170,7 +170,7 @@ test("an app that's turned off: Switch app opens the Switch app picker", async (
 });
 
 test("an own app that isn't in the bot's server: Add to server on Discord, and the notice goes once it's there", async ({ page, context }) => {
-  await page.goto("/bots/bot_nimbus?ui=discord&mock=problems&fast");
+  await page.goto("/bots/bot_nimbus?mock=problems&fast");
   await expect(notice(page, "Nimbus isn't in Dice Goblins yet, so it can't answer there.")).toBeVisible();
   // The header agrees: it can't answer there, and it hasn't for a while.
   const header = page.locator("main > div").first();
@@ -197,7 +197,7 @@ test("an own app that isn't in the bot's server: Add to server on Discord, and t
 
 test("closed or cancelled on Discord: Try again, and the link comes back after a few minutes", async ({ page, context }) => {
   await page.clock.install();
-  await page.goto("/bots/bot_nimbus?ui=discord&mock=problems&fast");
+  await page.goto("/bots/bot_nimbus?mock=problems&fast");
   const popup = context.waitForEvent("page");
   await page.getByRole("link", { name: /^Add to server/ }).click();
   await (await popup).close();
@@ -214,7 +214,7 @@ test("closed or cancelled on Discord: Try again, and the link comes back after a
 
 test("Discord is asked about the app's servers only while a page opened for one is waiting", async ({ page, context }) => {
   await page.clock.install();
-  await page.goto("/bots/bot_nimbus?ui=discord&mock=problems&fast");
+  await page.goto("/bots/bot_nimbus?mock=problems&fast");
   const add = page.getByRole("link", { name: /^Add to server/ });
   await expect(add).toBeVisible();
   const before = await appGuildsCalls(page);
@@ -236,7 +236,7 @@ test("Discord is asked about the app's servers only while a page opened for one 
 });
 
 test("paused: Resume", async ({ page }) => {
-  await page.goto("/bots/bot_quizzy?ui=discord&mock=seeded&fast");
+  await page.goto("/bots/bot_quizzy?mock=seeded&fast");
   await expect(notice(page, "quizzy is paused. It ignores messages and commands until you resume it.")).toBeVisible();
   await page.getByRole("button", { name: "Resume" }).click();
   await expect(page.getByText("quizzy is answering again")).toBeVisible();
@@ -252,7 +252,7 @@ test("Activity says new rows as they come, not the whole list; the same row twic
     Math.random = () => 0.1;
   });
   await page.clock.install();
-  await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast");
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
   const list = page.getByRole("list", { name: "Everything it did" });
   await expect(list).toBeVisible();
   await expect(list).not.toHaveAttribute("aria-live");
@@ -270,7 +270,7 @@ test("Activity says new rows as they come, not the whole list; the same row twic
 });
 
 test("Details reads back through the logs, page by page, to the event's", async ({ page }) => {
-  await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast&mockLogs=3");
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&mockLogs=3");
   await page.getByRole("button", { name: "Details" }).click();
   await expect(page.getByRole("list", { name: "Its logs" })).toContainText(/error\s+\/roll failed/i);
   // Its lines were on the second page of three lines.
@@ -278,7 +278,7 @@ test("Details reads back through the logs, page by page, to the event's", async 
 });
 
 test("one notice at a time: a token problem comes before a pause", async ({ page }) => {
-  await page.goto("/bots/bot_pebble?ui=discord&mock=problems&fast");
+  await page.goto("/bots/bot_pebble?mock=problems&fast");
   await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Pause, download or delete" }).click();
   await page.getByRole("switch", { name: "Pause" }).click();
@@ -288,7 +288,7 @@ test("one notice at a time: a token problem comes before a pause", async ({ page
 });
 
 test("Activity: plain rows, commands as people type them, problems with a filter, details and a fix", async ({ page }) => {
-  await page.goto("/bots/bot_mochi?ui=discord&mock=seeded&fast");
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
   // The mock's live traffic may add rows while this runs; they all work.
   const everything = page.getByRole("list", { name: "Everything it did" });
   await expect(everything.getByRole("listitem").filter({ hasText: /^kit used \/mochi roll in #dice-tower/ }).first()).toBeVisible();
@@ -324,7 +324,7 @@ test("Activity: plain rows, commands as people type them, problems with a filter
 });
 
 test("Activity on a bot's own app shows its commands at the top level", async ({ page }) => {
-  await page.goto("/bots/bot_nimbus?ui=discord&mock=problems&fast");
+  await page.goto("/bots/bot_nimbus?mock=problems&fast");
   const everything = page.getByRole("list", { name: "Everything it did" });
   await expect(everything.getByRole("listitem").filter({ hasText: /^kit used \/ping in #tavern/ }).first()).toBeVisible();
   await expect(everything).toContainText("Failed on /ping for kit in #tavern");
@@ -332,7 +332,7 @@ test("Activity on a bot's own app shows its commands at the top level", async ({
 });
 
 test("Versions (from the second), Channels and Settings", async ({ page }) => {
-  await page.goto("/bots/bot_quizzy?ui=discord&mock=seeded&fast");
+  await page.goto("/bots/bot_quizzy?mock=seeded&fast");
   await page.getByRole("tab", { name: "Versions" }).click();
   await expect(page.getByText("Version 3")).toBeVisible();
   await page.getByRole("tab", { name: "Channels" }).click();
@@ -344,8 +344,8 @@ test("Versions (from the second), Channels and Settings", async ({ page }) => {
   await expect(page.getByRole("tab")).toHaveText(["Activity", "Channels", "Settings"]);
 });
 
-test("without the switch, the bot page is as it was", async ({ page }) => {
-  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+test("with ?ui=classic, the bot page is the classic one", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?ui=classic&mock=seeded&fast");
   await expect(page.getByRole("button", { name: /Up to date/ })).toBeVisible();
   await expect(page.getByLabel("Message the builder")).toBeVisible();
   await expect(page.getByRole("button", { name: "Build mochi in the chat" })).toHaveCount(0);

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-/** The Discord-style UI's create flow (?ui=discord, docs/discord-ui.md "Making a bot"). */
+/** The Discord-style UI's create flow (docs/discord-ui.md "Making a bot"). */
 
 const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder and your bots" });
 const dots = (page: Page) => page.getByRole("navigation", { name: "Steps" });
@@ -39,7 +39,7 @@ async function expectStep(page: Page, at: number, of: number) {
 }
 
 test("a brand-new user lands in the flow, and Create opens the chat with the bot's build started", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=new&fast");
+  await page.goto("/?mock=new&fast");
   await page.getByRole("button", { name: "Sign in with Discord" }).click();
 
   // No bots yet: the flow, with no rail and nothing to close.
@@ -93,7 +93,7 @@ test("a brand-new user lands in the flow, and Create opens the chat with the bot
 });
 
 test("Back keeps what you typed and picked; the dots go back too", async ({ page }) => {
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await box(page).fill("Roll dice for my group, called Ziggy");
   // Enter continues; Shift+Enter is a new line.
   await box(page).press("Enter");
@@ -128,7 +128,7 @@ test("Back keeps what you typed and picked; the dots go back too", async ({ page
 });
 
 test("3 steps on Camel's app, 4 on your own app", async ({ page }) => {
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await expectStep(page, 1, 3);
   await box(page).fill("Post a trivia question when asked");
   await button(page, "Continue").click();
@@ -158,7 +158,7 @@ test("3 steps on Camel's app, 4 on your own app", async ({ page }) => {
 });
 
 test("a name's rules show only when it breaks one, with a one-click fix; pictures your bots use are left out", async ({ page }) => {
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await box(page).fill("Roll dice for our D&D group");
   await button(page, "Continue").click();
   await button(page, "Continue").click();
@@ -192,13 +192,13 @@ test("a name's rules show only when it breaks one, with a one-click fix; picture
 });
 
 test("an address past what's filled in starts at the first step", async ({ page }) => {
-  await page.goto("/new?step=name&ui=discord&mock=seeded&fast");
+  await page.goto("/new?step=name&mock=seeded&fast");
   await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
   await expect(page).toHaveURL(/\/new$/);
 });
 
 test("Back and Continue sit under the step, and stick with a fade only while content scrolls under them", async ({ page }) => {
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await box(page).fill("Post a trivia question when asked");
   // A short step: right under it, no fade.
   let bar = (await footer(page).boundingBox())!;
@@ -222,7 +222,7 @@ test("Back and Continue sit under the step, and stick with a fade only while con
 });
 
 test("+ opens the flow beside the rail; Close goes back", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=seeded&fast");
+  await page.goto("/?mock=seeded&fast");
   await rail(page).getByRole("link", { name: "Make a new bot" }).click();
   await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
   await expect(rail(page)).toBeVisible();
@@ -231,15 +231,15 @@ test("+ opens the flow beside the rail; Close goes back", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
 });
 
-test("without the switch, /new is the classic page", async ({ page }) => {
-  await page.goto("/new?mock=seeded&fast");
+test("with ?ui=classic, /new is the classic page", async ({ page }) => {
+  await page.goto("/new?ui=classic&mock=seeded&fast");
   await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Create bot" })).toBeVisible();
   await expect(dots(page)).toHaveCount(0);
 });
 
 test("a double click or double tap never skips a step, or makes the bot twice", async ({ page }) => {
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await box(page).fill("Post a trivia question when asked");
   await button(page, "Continue").dblclick();
   await expect(page).toHaveURL(/step=app$/);
@@ -259,7 +259,7 @@ test("a double click or double tap never skips a step, or makes the bot twice", 
 });
 
 test("a name the server turns down shows under it, with focus back on it and a fix", async ({ page }) => {
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await box(page).fill("Post a trivia question when asked");
   await button(page, "Continue").click();
   await button(page, "Continue").click();
@@ -279,7 +279,7 @@ test("a name the server turns down shows under it, with focus back on it and a f
 });
 
 test("while your bots are still loading, the flow works and its suggestion moves off a name you have", async ({ page }) => {
-  await page.goto("/new?ui=discord&mock=seeded&fast&mockBots=slow");
+  await page.goto("/new?mock=seeded&fast&mockBots=slow");
   await expect(page.getByRole("link", { name: "Close" })).toBeVisible();
   await box(page).fill("Post a trivia question when asked");
   await button(page, "Continue").click();
@@ -289,7 +289,7 @@ test("while your bots are still loading, the flow works and its suggestion moves
 });
 
 test("when your bots can't be listed, Close still leads out, and the server's word on a name still shows", async ({ page }) => {
-  await page.goto("/new?ui=discord&mock=seeded&fast&mockBots=fail");
+  await page.goto("/new?mock=seeded&fast&mockBots=fail");
   await expect(page.getByRole("link", { name: "Close" })).toBeVisible();
   await box(page).fill("Post a trivia question when asked");
   await button(page, "Continue").click();

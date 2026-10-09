@@ -23,7 +23,7 @@ async function docked(page: Page) {
 }
 
 test("phone: a full-screen sheet with Back and Continue docked on every step, and no sideways scroll", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=seeded&fast");
+  await page.goto("/?mock=seeded&fast");
   await rail(page).getByRole("link", { name: "Make a new bot" }).tap();
   await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
   await expect(rail(page)).toBeHidden();
@@ -66,7 +66,7 @@ test("phone: a full-screen sheet with Back and Continue docked on every step, an
 });
 
 test("phone: a double tap on Continue goes one step, and never makes the bot", async ({ page }) => {
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await page.getByRole("button", { name: "Trivia night" }).tap();
   await page.getByRole("button", { name: "Continue" }).tap();
   await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
@@ -85,7 +85,7 @@ test("phone: a double tap on Continue goes one step, and never makes the bot", a
 
 test("phone: step 2 has the cards first, then the preview; the comparison stacks", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await page.getByRole("button", { name: "Trivia night" }).tap();
   await page.getByRole("button", { name: "Continue" }).tap();
   const cards = (await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).boundingBox())!;
@@ -117,7 +117,7 @@ test("phone: step 2 has the cards first, then the preview; the comparison stacks
 
 test("phone: the longest name still fits step 2's cards, preview and comparison", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/new?ui=discord&mock=seeded&fast");
+  await page.goto("/new?mock=seeded&fast");
   await page.getByRole("button", { name: "Trivia night" }).tap();
   await page.getByRole("button", { name: "Continue" }).tap();
   await page.getByRole("button", { name: "Continue" }).tap();
@@ -139,7 +139,7 @@ test("phone: the longest name still fits step 2's cards, preview and comparison"
 
 test("phone: connecting your own app and naming it fit, with Back and Continue docked", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/new?ui=discord&mock=free-app&fast");
+  await page.goto("/new?mock=free-app&fast");
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
   await page.getByRole("button", { name: "Continue" }).tap();
   await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).tap();
@@ -161,7 +161,7 @@ test("phone: connecting your own app and naming it fit, with Back and Continue d
 });
 
 test("phone: a brand-new user goes from the flow to the bot", async ({ page }) => {
-  await page.goto("/?ui=discord&mock=empty&fast");
+  await page.goto("/?mock=empty&fast");
   await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
   await expect(rail(page)).toBeHidden();
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Welcome new members and show them the rules");

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * The Discord-style UI's home (?ui=discord): the chat with camel-builder about all your bots, and the test channel of
+ * The Discord-style UI's home: the chat with camel-builder about all your bots, and the test channel of
  * the bot it's about beside it. Mock mode's camel-builder asks as camelRun does (src/api/mock/user-builder.ts).
  */
 
@@ -23,7 +23,7 @@ const ask = async (page: Page, text: string) => {
 };
 /** Seeded mode's chat, once it's read (its newest message, about penny, shows). */
 const open = async (page: Page, query = "", fast = true) => {
-  await page.goto(`/?ui=discord&mock=seeded${fast ? "&fast" : ""}${query}`);
+  await page.goto(`/?mock=seeded${fast ? "&fast" : ""}${query}`);
   await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
 };
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -284,12 +284,12 @@ test("deleting your last bot in the chat keeps you in the chat", async ({ page }
   await open(page);
   await expect(panel(page, "penny")).toBeVisible();
   await deleteBots(page, ["bot_mochi", "bot_quizzy"]);
-  await page.goto("/?ui=discord&fast");
+  await page.goto("/?fast");
   await ask(page, "@penny delete it");
   await page.getByRole("button", { name: "Delete penny" }).click();
   await expect(page.getByText("You deleted penny")).toBeVisible();
   await expect(page.getByText("Deleted penny.")).toBeVisible();
-  await expect(page).toHaveURL(/\/\?ui=discord&fast$/);
+  await expect(page).toHaveURL(/\/\?fast$/);
   await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
   await expect(panel(page, "penny")).toHaveCount(0);
 });

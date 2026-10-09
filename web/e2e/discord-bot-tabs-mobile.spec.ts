@@ -6,7 +6,7 @@ test.use({ viewport: { width: 375, height: 812 } });
 
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 const open = async (page: Page, bot: string, scenario: string, tab: string) => {
-  await page.goto(`/bots/${bot}?ui=discord&mock=${scenario}&fast`);
+  await page.goto(`/bots/${bot}?mock=${scenario}&fast`);
   await page.getByRole("tab", { name: tab }).tap();
   return page.getByRole("tabpanel");
 };

@@ -32,15 +32,15 @@ for (const theme of ["dark", "light"] as const) {
       await page.setViewportSize({ width, height: mobile ? 844 : 900 });
       await page.addInitScript((value) => localStorage.setItem("camel-bots:theme", value), theme);
 
-      await page.goto("/?mock=new&fast");
+      await page.goto("/?ui=classic&mock=new&fast");
       await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
       await shot(page, "01-landing", width, theme);
 
-      await page.goto("/?mock=empty&fast");
+      await page.goto("/?ui=classic&mock=empty&fast");
       await page.getByRole("button", { name: "🎲 Dice roller" }).click();
       await shot(page, "02-home-empty", width, theme);
 
-      await page.goto("/?mock=seeded&fast");
+      await page.goto("/?ui=classic&mock=seeded&fast");
       await expect(page.getByText("mochi", { exact: true })).toBeVisible();
       await shot(page, "03-home", width, theme);
 
@@ -59,12 +59,12 @@ for (const theme of ["dark", "light"] as const) {
       await page.evaluate(() => sessionStorage.setItem("camel-bots:mock:fast", "1"));
       await shot(page, "06-builder-built", width, theme);
 
-      await page.goto("/bots/bot_mochi?mock=seeded&fast");
+      await page.goto("/bots/bot_mochi?ui=classic&mock=seeded&fast");
       if (mobile) await page.getByRole("tab", { name: "Try it" }).click();
       await tryRoll(page);
       await shot(page, "07-builder-try", width, theme);
 
-      await page.goto("/bots/bot_penny?fast");
+      await page.goto("/bots/bot_penny?ui=classic&fast");
       await page.getByRole("button", { name: /^Add/ }).first().click();
       await page.getByRole("combobox", { name: "Server" }).click();
       await shot(page, "08-add-pick-server", width, theme);
@@ -77,7 +77,7 @@ for (const theme of ["dark", "light"] as const) {
       await page.waitForTimeout(600);
       await shot(page, "10-add-success", width, theme);
 
-      await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard");
+      await page.goto("/bots/bot_mochi?ui=classic&mock=seeded&fast&tab=dashboard");
       await expect(page.getByRole("tab", { name: "Activity" })).toBeVisible();
       await expect(page.getByRole("list", { name: "Activity" }).getByRole("listitem").first()).toBeVisible();
       await shot(page, "11-dashboard", width, theme);

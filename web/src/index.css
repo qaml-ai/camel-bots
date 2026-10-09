@@ -103,7 +103,7 @@
 }
 
 /*
- * The Discord-style UI (?ui=discord, src/lib/ui-flag.ts): the Discord colours of the prototype
+ * The Discord-style UI (the default; src/lib/ui-flag.ts): the Discord colours of the prototype
  * (web/prototype/style.css, docs/discord-ui.md), on <html>
  * beside .dark (dark only), so dialogs and menus get them too. The --dc-* tokens after the preview's
  * are Discord's own button colours and text; :root and .dark have stand-ins, so those kinds work outside it too.
