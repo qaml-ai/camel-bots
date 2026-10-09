@@ -45,3 +45,11 @@ agree, so a server change that breaks the app fails `npm run typecheck`. `src/ap
 
 `npm run typecheck`, `npm test` (vitest), `npx playwright test --project=desktop --project=mobile` (against mock
 mode; set `E2E_PORT` when another checkout's suite may be running, since an existing dev server on the port is reused), and `npm run shots` for every screen at 1440 and 390.
+
+`npm run e2e:production` tests the production build and real API client, including the Discord install return and
+startup recovery. The cached-404 cases use a local HTTP server and the browser's real cache (Playwright request
+routing disables caching): a failed entry, stylesheet, or preloaded dependency gets refreshed and the page reloads
+once, preserving its address. Persistent failures stop at a recovery screen. The suite uses port 5187 by default and
+never connects to Discord or the production API.
+Run `npx playwright install webkit` once and `npm run e2e:production -- --browser=webkit` to check Safari's engine
+too; CI runs the production suite in both Chromium and WebKit.

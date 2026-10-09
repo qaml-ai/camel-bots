@@ -364,7 +364,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     }
     const page = web && await web(request);
     if (page) return page;
-    return new Response("not found", { status: 404 });
+    return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
   };
   // A test channel's file uploads take up to a file's limit; everything else a megabyte.
   const server: Server = createServer(nodeListener(handler, { maxBodyBytes: url => PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : 1 << 20 }));

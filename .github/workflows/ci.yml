@@ -96,6 +96,10 @@ jobs:
           key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
       - run: npx playwright install chromium
       - run: npx playwright test --project=desktop --project=mobile --shard=${{ matrix.shard }}/4 --workers=2
+      - if: matrix.shard == 1
+        run: npm run e2e:production -- --workers=2
+      - if: matrix.shard == 1
+        run: npx playwright install --with-deps webkit && npm run e2e:production -- --browser=webkit --workers=2
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: "playwright-traces-${{ matrix.shard }}", path: web/test-results, retention-days: 7 }

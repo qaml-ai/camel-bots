@@ -36,12 +36,14 @@ export function isStaleBuild(error: unknown): boolean {
 
 /** Reload the page, unless it was reloaded for this a moment ago. Whether it did. */
 export function reloadForNewBuild(storage: Pick<Storage, "getItem" | "setItem"> | null, reload: () => void, now = Date.now()): boolean {
+  if (!storage) return false;
   try {
-    const last = Number(storage?.getItem(KEY) ?? 0);
-    if (now - last < AGAIN_MS) return false;
-    storage?.setItem(KEY, String(now));
+    const last = Number(storage.getItem(KEY) ?? 0);
+    if (last && now - last < AGAIN_MS) return false;
+    storage.setItem(KEY, String(now));
   } catch {
-    // No storage: reload anyway; the browser stops a loop of them.
+    // Without a persistent guard, repeated asset failures could reload for ever. Keep the manual recovery UI.
+    return false;
   }
   reload();
   return true;

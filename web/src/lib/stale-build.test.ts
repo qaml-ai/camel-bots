@@ -18,4 +18,14 @@ describe("a page whose code is of another build", () => {
     expect(reloadForNewBuild(storage, reload, 1_061_000)).toBe(true);
     expect(reloads).toBe(2);
   });
+
+  it("does not reload when storage cannot remember the attempt", () => {
+    let reloads = 0;
+    const reload = () => void reloads++;
+    const denied = () => { throw new Error("Storage disabled"); };
+    expect(reloadForNewBuild(null, reload)).toBe(false);
+    expect(reloadForNewBuild({ getItem: denied, setItem() {} }, reload)).toBe(false);
+    expect(reloadForNewBuild({ getItem: () => null, setItem: denied }, reload)).toBe(false);
+    expect(reloads).toBe(0);
+  });
 });
