@@ -5,7 +5,7 @@
 # agent-launcher (sandbox/launcher.c, vendored from qaml-ai/run): the entrypoint, which starts the node and the confined
 # v8-exec processes it asks for. Static, so the final image needs no libseccomp. The SQLite guard extension
 # (native/sqlite-guard) is built here too, against Debian's SQLite headers.
-FROM node:22-bookworm-slim AS native
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim AS native
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libseccomp-dev libsqlite3-dev && rm -rf /var/lib/apt/lists/*
 COPY sandbox/launcher.c /src/launcher.c
 RUN gcc -O2 -Wall -Wextra -Werror -static -o /agent-launcher /src/launcher.c -lseccomp
@@ -15,7 +15,7 @@ RUN sh /src/sqlite-guard/build.sh && test -f /src/sqlite-guard/build/guard.so
 # v8-exec (sandbox/v8-exec): bot code on a bare V8 isolate, one process per event (src/runtime/v8-exec.ts). Built on the
 # build machine's own architecture and cross-compiled to the target's, as camelRun does: rusty_v8 ships prebuilt
 # static V8 libraries for both, so no V8 build and no emulated compile.
-FROM --platform=$BUILDPLATFORM rust:1.95.0-slim-bookworm AS v8exec
+FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/rust:1.95.0-slim-bookworm AS v8exec
 ARG TARGETARCH
 RUN set -eux; case "$TARGETARCH" in \
       arm64) triple=aarch64-unknown-linux-gnu; gnu=aarch64-linux-gnu; deb=arm64 ;; \
@@ -36,14 +36,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     cargo build --release --locked --target "$(cat /triple)" && cp "target/$(cat /triple)/release/v8-exec" /v8-exec
 
 # The web app (web/), built to dist/web; the node serves it at /. Plain files, so built on the build machine.
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS web
+FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/node:22-bookworm-slim AS web
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web ./
 RUN npm run build
 
-FROM node:22-bookworm-slim
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim
 
 WORKDIR /app
 # Runtime dependencies only, exactly as locked (esbuild and typescript are among them: the node bundles and checks bots).
