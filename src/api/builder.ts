@@ -14,14 +14,14 @@ import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
 
 /**
- * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits),
- * docs/bot-authoring.md (storage), and the bot SDK's types, which `check` typechecks against. A definition's system
- * prompt is at most 32,000 characters (tests/builder.test.ts keeps it under).
+ * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
+ * docs/bot-authoring.md (storage). A definition's system prompt is at most 32,000 characters (tests/builder.test.ts
+ * keeps it well under), so the bot SDK's types, which `check` typechecks against, are not in it: the agent reads them
+ * with read_sdk_reference, which answers with this process's own copy (never out of step with `check`'s).
  */
 export const BUILDER_INSTRUCTIONS = [
   readFileSync(new URL("../../docs/builder.md", import.meta.url), "utf8"),
   readFileSync(new URL("../../docs/bot-authoring.md", import.meta.url), "utf8"),
-  `# The types: "camel-bots"\n\n\`\`\`ts\n${BOT_SDK}\`\`\`\n`,
 ].join("\n");
 
 export interface BuilderConfig {
@@ -591,6 +591,16 @@ export class Builder {
           const { owner, agent } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
           return this.open(owner, agent, found, context.signal);
+        },
+      }),
+      read_sdk_reference: tool({
+        description: `The bot SDK's types in full: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx), which check typechecks the draft against. Read it before writing a bot's code.`,
+        input: schema.Object({}),
+        // The .d.ts as it is, not a JSON string of it.
+        resultFormat: "content",
+        execute: async (_args, context) => {
+          await this.caller(context.identity);
+          return { content: [{ type: "text", text: BOT_SDK }] };
         },
       }),
       check: tool({

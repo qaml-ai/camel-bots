@@ -1,6 +1,7 @@
 // The types a bot is written against: `import type { Bot, Manifest } from "camel-bots"`. `check` typechecks a bot's
-// draft with them (src/runtime/typecheck.ts) and the builder agent reads them. Their shapes are src/types.ts's as a bot
-// sees them (tests/bot-sdk.test.ts keeps the two in step); ctx is what src/runtime/prelude.js builds.
+// draft with them (src/runtime/typecheck.ts), and the builder agent reads them with its read_sdk_reference tool. Their
+// shapes are src/types.ts's as a bot sees them (tests/bot-sdk.test.ts keeps the two in step); ctx is what
+// src/runtime/prelude.js builds.
 
 declare module "camel-bots" {
   export type Snowflake = string;

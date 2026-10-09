@@ -36,6 +36,8 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   if (name === "rollback_bot") return part.state === "input_required" ? "Waiting for you to roll back" : done ? "Rolled back" : "Rolling back";
   if (name === "delete_bot") return part.state === "input_required" ? "Waiting for you to delete" : done ? "Deleted" : "Deleting";
   if (name === "versions" || name === "read_version_file") return done ? "Looked at its versions" : "Looking at its versions";
+  // The bot SDK's types, which it reads before writing code: not the bot's code.
+  if (name === "read_sdk_reference") return done ? "Looked up how bots work" : "Looking up how bots work";
   if (name === "save") {
     const problems = Array.isArray(data?.problems) ? data.problems.length : 0;
     if (!done) return "Saving";

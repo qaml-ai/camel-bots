@@ -112,8 +112,11 @@ test("each user's agent key is per environment too: a dev tunnel never shares pr
   assert.throws(() => userAgentKey("https://bots.camelai.com", "a/b"));
 });
 
-test("the system prompt fits a definition's 32,000 characters", () => {
-  assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 32_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
+test("the system prompt fits a definition's 32,000 characters, with room to grow: the SDK's types are a tool's answer", () => {
+  // Headroom for what is added later; past it, move more out of the prompt (as the types were).
+  assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 28_000, `${BUILDER_INSTRUCTIONS.trim().length} characters`);
+  assert.doesNotMatch(BUILDER_INSTRUCTIONS, /declare module "camel-bots"/);
+  assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` returns them in full/);
 });
 
 test("a definition whose tools are not at this app's public URL or an alias is never applied to live agents", async () => {
