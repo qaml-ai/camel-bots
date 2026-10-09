@@ -47,6 +47,19 @@ async function listAll(volume: VolumeHandle): Promise<Array<{ path: string; size
   return listed;
 }
 
+/** Make a volume's files exactly `files`: each written, every other file removed. */
+async function replaceFiles(volume: VolumeHandle, files: Record<string, string>) {
+  const listed = (await listAll(volume)).map(file => file.path.replace(/^\//, ""));
+  await Promise.all([
+    ...Object.entries(files).map(([path, content]) => volume.write(path, content, { contentType: "text/plain" })),
+    ...listed.filter(path => !Object.hasOwn(files, path)).map(path => volume.remove(path).catch((error: { status?: number }) => { if (error.status !== 404) throw error; })),
+  ]);
+}
+
+/** A draft as it was before a version's code was brought back into it (Drafts.bringBack), and how many are kept. */
+const BEFORE_RESTORE = "before-restore:";
+const RESTORE_KEEP = 5;
+
 export interface Draft {
   /** Every file that can be part of the bot (sources and notes), by path. */
   files: Record<string, string>;
@@ -131,12 +144,21 @@ export class Drafts {
     const known = (await this.db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0]?.draft_volume;
     if (!known) return;
     const volume = this.runtime.volume(known);
-    const listed = (await listAll(volume)).map(file => file.path.replace(/^\//, ""));
-    await Promise.all([
-      ...Object.entries(files).map(([path, content]) => volume.write(path, content, { contentType: "text/plain" })),
-      ...listed.filter(path => !Object.hasOwn(files, path)).map(path => volume.remove(path).catch((error: { status?: number }) => { if (error.status !== 404) throw error; })),
-    ]);
+    await replaceFiles(volume, files);
     await this.db.query("update app_bots set saved_seq = $2 where bot = $1", [bot, (await volume.info()).seq ?? 0]);
+  }
+
+  /**
+   * Bring a version's sources back into the draft (not the saved code), for the builder to fix one that no longer runs:
+   * the draft as it was is kept first, as a `before-restore:` snapshot (the last RESTORE_KEEP of them). The volume is
+   * made first when the bot has none yet.
+   */
+  async bringBack(bot: string, version: number, files: Record<string, string>) {
+    const volume = await this.volume(bot);
+    await volume.snapshot({ name: `${BEFORE_RESTORE}v${version}:${new Date().toISOString()}` });
+    await replaceFiles(volume, files);
+    const kept = (await volume.snapshots()).filter(snapshot => snapshot.name.startsWith(BEFORE_RESTORE)).sort((a, b) => a.createdAt - b.createdAt);
+    await Promise.all(kept.slice(0, Math.max(0, kept.length - RESTORE_KEEP)).map(snapshot => volume.deleteSnapshot(snapshot.id)));
   }
 
   /**

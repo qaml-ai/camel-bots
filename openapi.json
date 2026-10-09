@@ -1169,7 +1169,7 @@
     },
     "/api/bots/{id}/versions/{version}/rollback": {
       "post": {
-        "summary": "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime)",
+        "summary": "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix)",
         "operationId": "postApiBotsBy_idVersionsBy_versionRollback",
         "parameters": [
           {

@@ -32,13 +32,13 @@ volume can't take a key, and copying every draft into a keyed volume would move 
 Existing bots keep their `draft_volume` id, which is already a project's id; only bots without a draft get a keyed one.
 `saved_seq` keeps its meaning (a snapshot doesn't move a volume's seq), so "unsaved changes" is unaffected.
 
-## Rollback of an incompatible version (proposal, not built)
+## Rollback of an incompatible version
 
-Rollback refuses a version whose script no longer loads (409 `version_incompatible`). Proposed: an "Ask camel-builder to
-fix it" path that writes that version's sources (`bot_version_files`) into the draft, after a `before-restore:` snapshot
-of the draft so nothing is lost, and opens the chat; the builder fixes, saves and the person publishes. Project
-snapshots can't be the source of an old version: releases are built from `bot_files`, and save snapshots are pruned at
-20. camelRun has no in-place restore of a snapshot (only `fork`), so the write-the-files restore stays.
+Rollback refuses a version whose script no longer loads (409 `version_incompatible`). Its sources (`bot_version_files`)
+then go into the draft instead (`Drafts.bringBack`), after a `before-restore:v<version>:<time>` snapshot of the draft
+(the last 5 kept), and the 409 says camel-builder can fix it; the saved code stays as it was. Project snapshots can't
+be the source of an old version: releases are built from `bot_files`, and save snapshots are pruned at 20. camelRun has
+no in-place restore of a snapshot (only `fork`), so the files are written.
 
 ## Dead code
 

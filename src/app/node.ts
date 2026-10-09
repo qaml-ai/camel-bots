@@ -223,6 +223,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         if (failed) throw failed.reason;
       },
       onRestore: async (bot, files) => { await builder?.drafts.restore(bot, files); },
+      onBringBack: async (bot, version, files) => { await builder?.drafts.bringBack(bot, version, files); },
     });
     builder = new Builder({
       db, bots, auth, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),

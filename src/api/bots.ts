@@ -68,6 +68,8 @@ export interface BotsDeps {
   onDelete?(bot: string): Promise<void>;
   /** After a rollback reset the saved code to `files`: make the builder's draft the same (src/api/drafts.ts). */
   onRestore?(bot: string, files: Record<string, string>): Promise<void>;
+  /** A rollback to `version` was refused (it no longer runs): bring its `files` into the builder's draft to fix. */
+  onBringBack?(bot: string, version: number, files: Record<string, string>): Promise<void>;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -492,7 +494,15 @@ export class Bots {
       if (!isDeepStrictEqual(JSON.parse(JSON.stringify(manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
     } catch (error) {
       if (!(error instanceof BundleError)) throw error;
-      throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). Ask the builder to bring its code back instead, then publish.`, error.problems);
+      // Its code goes into the builder's draft instead (the saved code stays), so camel-builder can fix it.
+      const brought = this.deps.onBringBack ? await this.deps.onBringBack(bot, version, sources).then(() => true, failed => {
+        console.error(JSON.stringify({ type: "draft_bring_back_failed", bot, version, error: (failed as Error).message }));
+        return false;
+      }) : false;
+      const next = brought
+        ? "Its code is now in camel-builder's draft (the draft before it is kept): ask camel-builder to fix it, then save and publish."
+        : "Ask the builder to bring its code back instead, then publish.";
+      throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). ${next}`, error.problems);
     }
     const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: sourceHash(sources), sources, releasedBy: user, rolledBackFrom: version });
     await this.publish(bot, copy.version);

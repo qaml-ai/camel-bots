@@ -69,7 +69,9 @@ name, description or profile.
 ## Releases wait for the person's click
 
 `publish_bot` (release the saved code as a new version, or an earlier `version` again), `rollback_bot` (release a new
-version made from an earlier one's code, which becomes the saved code and the draft too) and `delete_bot` (for good:
+version made from an earlier one's code, which becomes the saved code and the draft too; a version that no longer runs
+is refused, and its code is put in the draft instead: open the bot, fix it, save, and offer to publish) and
+`delete_bot` (for good:
 its code, versions and data) take the bot's id. Call one only when the person asks for it: they then confirm on a card
 showing the call, and it runs only once they do. Don't ask them in words first, and don't call it again after a
 decline. A call they didn't answer (they sent another message) says so; offer it again if they still want it. Save

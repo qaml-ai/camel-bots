@@ -374,11 +374,19 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([refusedRollback.status, refusedRollback.body.error.code], [409, "source_not_recorded"]);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.releasedVersion, 3);
   await db.query("delete from bot_versions where bot = $1 and version = $2", [bot.id, legacy.version]);
-  // A version whose script no longer loads on the runtime as it is now: refused, nothing released.
+  // A version whose script no longer loads on the runtime as it is now: refused, nothing released. Its code goes into
+  // the builder's draft instead, for camel-builder to fix (the draft as it was kept as a snapshot); the saved code stays.
   const stale = await node.versions.create(bot.id, "throw new Error('needs an older host')", { commands: [{ name: "add", description: "Add one" }] }, { sources: v1 });
+  volume.files.set("/wip.ts", { content: Buffer.from("work in progress"), version: ++volume.seq });
+  const savedBefore = await filesOf(`/api/bots/${bot.id}/files`);
   const refusedStale = await call(ana, "POST", `/api/bots/${bot.id}/versions/${stale.version}/rollback`);
   assert.deepEqual([refusedStale.status, refusedStale.body.error.code], [409, "version_incompatible"]);
-  assert.match(refusedStale.body.error.message, /needs an older host/);
+  assert.match(refusedStale.body.error.message, /needs an older host.*Its code is now in camel-builder's draft .*ask camel-builder to fix it/);
+  assert.deepEqual(Object.fromEntries([...volume.files].map(([path, file]) => [path.slice(1), file.content.toString()])), v1);
+  const [kept] = [...volume.snapshots.values()];
+  assert.match(kept.name, new RegExp(`^before-restore:v${stale.version}:`));
+  assert.equal(kept.files.get("/wip.ts")?.content.toString(), "work in progress");
+  assert.deepEqual(await filesOf(`/api/bots/${bot.id}/files`), savedBefore);
   assert.deepEqual((await db.query("select max(version)::int as v from bot_versions where bot = $1", [bot.id])).rows[0].v, stale.version);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.releasedVersion, 3);
   await db.query("delete from bot_versions where bot = $1 and version = $2", [bot.id, stale.version]);
@@ -474,7 +482,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const refusedSave = await tool("save", {});
   assert.equal(refusedSave.error, true);
   assert.match(refusedSave.value, new RegExp(`^Error: Not published\\. Fix these and publish again:\nbot\\.ts:${unresolved.problems[0].line}: .*word`));
-  assert.equal(volume.snapshots.size, 0, "a save that fails keeps no version");
+  const published = () => [...volume.snapshots.values()].filter(snapshot => snapshot.name.startsWith("published:"));
+  assert.equal(published().length, 0, "a save that fails keeps no version");
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content, saved, "a draft with problems is not saved");
   edit("bot.ts", `import { word } from "./lib/words";\n${reply}`);
   edit("lib/words.ts", "export const word = 'hi';");
@@ -488,7 +497,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // Saved: a snapshot of the draft (a version of its project), read, checked and stored as the saved code.
   const savedNow = (await tool("save", {})).value;
   assert.deepEqual(savedNow, { bot: { id: bot.id, name: "counter-bot" }, saved: true, files: ["NOTES.md", "bot.ts", "lib/words.ts"], ignored: ["scratch.txt"] });
-  assert.deepEqual([...volume.snapshots.values()].map(snapshot => [snapshot.name.startsWith("published:"), snapshot.seq]), [[true, volume.seq]]);
+  assert.deepEqual(published().map(snapshot => snapshot.seq), [volume.seq]);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["NOTES.md", "bot.ts", "lib/words.ts"]);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, true);
   assert.equal((await db.query("select saved_seq from app_bots where bot = $1", [bot.id])).rows[0].saved_seq, String(volume.seq));
@@ -516,7 +525,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await tool("open_bot", { bot: bot.id })).error, false);
   assert.equal(agent.mounts[0].volumeId, oldDraft);
   assert.deepEqual((await tool("save", {})).value.saved, true);
-  assert.equal(volume.snapshots.size, 2);
+  assert.equal(published().length, 2);
   // Another user's agent, a per-bot agent, or another bot: refused.
   assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
   assert.match((await tool("save", {}, { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id })).value, /not a camel-builder chat/);
