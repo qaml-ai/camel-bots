@@ -1,26 +1,58 @@
-import { answerValue, type AssistantChatMessage, type AssistantPart, type ChatInput, type ChatMessage, type InputAnswer, type InputValue, type ToolPart, type UserChatMessage } from "@camelai/run/chat";
+import { answerValue, type AssistantChatMessage, type AssistantPart, type ChatError, type ChatInput, type ChatMessage, type InputAnswer, type InputValue, type ToolPart, type UserChatMessage } from "@camelai/run/chat";
+import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs";
 import { findMentions } from "@/lib/mentions";
 import type { BuilderChat, BuilderSnapshot } from "../contract";
+import type { BuilderState } from "../types";
 import { COMMANDS } from "./commands";
-import { fast, KIND_FEATURES, type MockBot, type MockState, type MockTurn, save, sourceFor } from "./db";
+import { fast, KIND_FEATURES, ME, type MockBot, type MockState, type MockTurn, save, sourceFor } from "./db";
 
 /**
- * A pretend camel-builder: the person's one chat about all their bots, as the real one streams it (docs/builder.md).
- * Its tools reach the chat as `bot__<tool>` with a `bot` argument, and each result starts with `bot: {id, name}`;
- * camelRun's file tools (read, edit) and `ask_user` are bare. Which bot a message is about: the one it @mentions, else
- * the one the person is viewing when that's the open one (or none is open), else it asks "Which bot?" (a question
- * input). "publish" asks for an approval (publish_bot), and "my own app" or "token" for a bot token (a url input).
+ * A pretend camel-builder: the person's one chat about all their bots, as camelRun's chat client shows the real one
+ * (docs/builder.md). Its tools reach the chat as `bot__<tool>` with a `bot` argument, and each result starts with
+ * `bot: {id, name}`; camelRun's file tools (read, edit) and `ask_user` are bare. Which bot a message is about: the last
+ * one it @mentions, else the one being viewed when that's the open one (or none is open), else it asks "Which bot?" (a
+ * question input). "publish" asks for an approval (publish_bot) and "my own app" or "token" for a bot token (a url
+ * input at /connect/<id>), as camelRun asks: answering marks the input `answering` until it's settled, a failed answer
+ * leaves it pending with its error, and closed calls get camelRun's own words (`lib/inputs.ts`).
  */
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const speed = () => (fast() ? 0.15 : 1);
 const ALL = "All bots";
+const WHICH = "Which bot?";
+const AGENT = "agent_camel_builder";
 
 type Part = MockTurn["parts"][number];
 type Release = (id: string) => Promise<{ version: number }>;
 
+/** Answers that fail before reaching the agent, to try a card's error (`?mockAnswer=fail`, or tests). */
+let failing = 0;
+export const failNextAnswers = (count: number) => {
+  failing = count;
+};
+
+/** Token requests a call waits on (`/connect/<id>`): answering one goes on with its call. */
+const tokenWaits = new Map<string, () => void>();
+export const tokenWaiting = (id: string) => tokenWaits.has(id);
+/**
+ * The server answers the url input itself once the token is in (`POST /api/builder/token-requests/{id}`): false when
+ * that fails (a failing answer, as `failNextAnswers` sets), and the page answers it instead.
+ */
+export function answerTokenRequest(id: string): boolean {
+  const resume = tokenWaits.get(id);
+  if (!resume) return false;
+  if (failing > 0) {
+    failing--;
+    return false;
+  }
+  tokenWaits.delete(id);
+  resume();
+  return true;
+}
+
 /** A result as camel-builder's tools give it: JSON that starts with the bot. */
 const about = (entry: MockBot, rest: Record<string, unknown> = {}) => JSON.stringify({ bot: { id: entry.bot.id, name: entry.bot.name }, ...rest });
+const note = (since: number) => ({ answeredBy: ME.name, waited: `${Math.max(1, Math.round((Date.now() - since) / 1000))}s` });
 
 /** The person's chat, made from the bots' own builder turns (as the classic UI recorded them), oldest first. */
 function seedChat(state: MockState): MockTurn[] {
@@ -31,19 +63,20 @@ function seedChat(state: MockState): MockTurn[] {
       at: turn.at,
       parts: [
         { name: "bot__open_bot", args: { bot: entry.bot.name }, result: about(entry, { files: ["bot.ts", "commands.json", "helpers.ts"] }) },
-        ...turn.steps.map((step): Part => (["read", "edit", "write"].includes(step.name) ? step : { name: `bot__${step.name}`, args: { bot: entry.bot.name, ...step.args }, result: about(entry, safe(step.result)) })),
+        ...turn.steps.map((step): Part => (["read", "edit", "write"].includes(step.name) ? step : { name: `bot__${step.name}`, args: { bot: entry.bot.name, ...step.args }, result: about(entry, safe(step.result) ?? {}) })),
       ],
       reply: turn.reply.replace(new RegExp(`^${entry.bot.name}\\b`), `@${entry.bot.name}`),
     })),
   );
   return turns.sort((a, b) => a.at - b.at);
 }
-function safe(text: string): Record<string, unknown> {
+/** JSON text as the chat client parses it into `result.data`: an object, or undefined. */
+function safe(text: string | undefined): Record<string, unknown> | undefined {
   try {
-    const value = JSON.parse(text) as unknown;
-    return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+    const value = JSON.parse(text ?? "") as unknown;
+    return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
@@ -51,10 +84,15 @@ function safe(text: string): Record<string, unknown> {
 function lastBot(turns: MockTurn[]): string | null {
   for (const turn of [...turns].reverse())
     for (const part of [...turn.parts].reverse()) {
-      const id = (safe(part.result).bot as { id?: unknown } | undefined)?.id;
+      const id = (safe(part.result)?.bot as { id?: unknown } | undefined)?.id;
       if (part.name.startsWith("bot__") && typeof id === "string") return id;
     }
   return null;
+}
+
+/** The chat's agent and its open bot, as `GET /api/builder` says them. */
+export function mockBuilderState(state: MockState): BuilderState {
+  return { endpoint: "/api/builder/chat", agentId: state.chat ? AGENT : null, openBot: state.openBot && state.bots.some((entry) => entry.bot.id === state.openBot) ? state.openBot : null };
 }
 
 function userMessage(id: string, text: string, at: number, viewing?: string, status: UserChatMessage["status"] = "sent"): UserChatMessage {
@@ -62,9 +100,10 @@ function userMessage(id: string, text: string, at: number, viewing?: string, sta
 }
 function tool(id: string, part: Pick<Part, "name" | "args"> & Partial<Part>, state: ToolPart["state"], input?: ChatInput): ToolPart {
   const result = part.result;
+  const data = safe(result);
   return {
     type: "tool", id, name: part.name, args: part.args, state,
-    ...(result !== undefined ? { result: { text: result, content: [{ type: "text", text: result }], data: safe(result) } } : {}),
+    ...(result !== undefined ? { result: { text: result, content: [{ type: "text", text: result }], ...(data ? { data } : {}) } } : {}),
     ...(input ? { input } : {}),
   };
 }
@@ -77,33 +116,48 @@ function history(turns: MockTurn[]): ChatMessage[] {
   return turns.flatMap((turn) => [userMessage(turn.id, turn.user, turn.at, turn.viewing), assistant(turn)]);
 }
 
+/** What a call that waited gets back: the person's answer, or why it closed. */
+type Settled = { answer: InputAnswer; closed?: undefined } | { closed: string; answer?: undefined };
+
 export function mockUserBuilder(state: MockState, release: Release): BuilderChat {
   state.chat ??= seedChat(state);
   state.openBot ??= lastBot(state.chat);
+  state.tokenRequests ??= [];
   save(state);
   const turns = state.chat;
   const listeners = new Set<() => void>();
-  let snapshot: BuilderSnapshot = { loaded: true, status: "ready", messages: history(turns), inputs: [], error: null, hasOlder: false, connected: true, agentId: "agent_camel_builder" };
+  let snapshot: BuilderSnapshot = { loaded: true, status: "ready", messages: history(turns), inputs: [], error: null, hasOlder: false, connected: true, agentId: AGENT };
   let stopped = false;
-  // Messages wait for the turn before them, as camelRun queues them.
+  // Messages wait for the turn before them, as camelRun queues them; they show at once, as "sending".
   let queue: Promise<void> = Promise.resolve();
-  // The input the turn waits on, and how it goes on once answered.
-  let waiting: { input: ChatInput; resume: (answer: InputAnswer) => void } | null = null;
+  // The input the running turn waits on, its tool part, and how the turn goes on once it's settled.
+  let waiting: { input: ChatInput; settle: (settled: Settled) => void } | null = null;
 
+  // Messages still on their way stay last, after the turn that's running, as the chat client shows them.
+  const sending = (message: ChatMessage) => message.role === "user" && message.status === "sending";
   const set = (patch: Partial<BuilderSnapshot>) => {
+    if (patch.messages) patch = { ...patch, messages: [...patch.messages.filter((message) => !sending(message)), ...patch.messages.filter(sending)] };
     snapshot = { ...snapshot, ...patch };
     for (const listener of [...listeners]) listener();
+  };
+  /** The waiting input changed (answering, an error): on the snapshot and on its tool part. */
+  const setInput = (input: ChatInput, patch: Partial<BuilderSnapshot> = {}) => {
+    if (waiting) waiting = { ...waiting, input };
+    set({
+      ...patch,
+      inputs: [input],
+      messages: snapshot.messages.map((message) =>
+        message.role !== "assistant" ? message : { ...message, parts: message.parts.map((part) => (part.type === "tool" && part.input?.id === input.id ? { ...part, input } : part)) },
+      ),
+    });
   };
   const bots = () => state.bots;
   const byName = (name: string) => bots().find((entry) => entry.bot.name.toLowerCase() === name.replace(/^@/, "").toLowerCase());
   const byId = (id?: string | null) => (id ? bots().find((entry) => entry.bot.id === id) : undefined);
 
-  async function turn(id: string, text: string, viewing: string | undefined) {
+  async function turn(id: string, text: string, viewing: string | undefined, at: number) {
     stopped = false;
-    const at = Date.now();
-    set({ status: "submitted", messages: [...snapshot.messages, userMessage(id, text, at, viewing, "sending")] });
-    await wait(250 * speed());
-    set({ messages: snapshot.messages.map((message) => (message.id === id ? userMessage(id, text, at, viewing) : message)) });
+    set({ status: "submitted", messages: snapshot.messages.map((message) => (message.id === id ? userMessage(id, text, at, viewing) : message)) });
     await wait(400 * speed());
 
     const record: MockTurn = { id, user: text, at, viewing, parts: [], reply: "" };
@@ -119,40 +173,44 @@ export function mockUserBuilder(state: MockState, release: Release): BuilderChat
       record.parts.push(part);
       show();
     };
-    // A call that waits on the person: the turn stops at it until it's answered (or a new message cancels it).
-    const ask = (part: Pick<Part, "name" | "args">, input: Omit<ChatInput, "id" | "agent" | "requestId" | "toolCallId" | "responders" | "state" | "createdAt" | "expiresAt" | "answering">) =>
-      new Promise<InputAnswer>((resume) => {
+    // A call that waits on the person: the turn stops at it until it's answered, or closed (a new message, stop).
+    const ask = (part: Pick<Part, "name" | "args">, input: Pick<ChatInput, "kind" | "message" | "detail">) =>
+      new Promise<Settled>((settle) => {
         const callId = `${id}-p${record.parts.length}`;
         const full: ChatInput = {
-          ...input, id: `in_${callId}`, agent: "agent_camel_builder", requestId: id, toolCallId: callId, responders: {}, state: "pending",
+          ...input, id: `in_${callId}`, agent: AGENT, requestId: id, toolCallId: callId, responders: { audience: [ME.id] }, state: "pending",
           createdAt: Date.now(), expiresAt: Date.now() + 86_400_000, answering: false,
         };
-        waiting = { input: full, resume };
+        waiting = { input: full, settle };
         show([tool(callId, part, "input_required", full)]);
         set({ status: "input_required", inputs: [full] });
       });
 
-    // Which bot.
-    const mention = findMentions(text, bots().map((entry) => entry.bot.name))[0];
+    // Which bot: the last one it mentions, else the one being viewed when it's the one open (or none is), else ask.
+    const mention = findMentions(text, bots().map((entry) => entry.bot.name)).at(-1);
     let targets: MockBot[] = [];
     if (mention) targets = [byName(mention.name)!];
     else if (bots().length === 1) targets = [bots()[0]];
-    else if (viewing && (!state.openBot || viewing === state.openBot || !byId(state.openBot))) targets = [byId(viewing)!].filter(Boolean);
+    else if (viewing && byId(viewing) && (!state.openBot || viewing === state.openBot || !byId(state.openBot))) targets = [byId(viewing)!];
     else if (!viewing && byId(state.openBot)) targets = [byId(state.openBot)!];
     if (!targets.length && bots().length) {
       const likely = [byId(state.openBot), byId(viewing), ...bots()].filter((entry, index, list): entry is MockBot => !!entry && list.indexOf(entry) === index).slice(0, 3);
-      const part = { name: "ask_user", args: { questions: [{ question: "Which bot?" }] } };
-      const answer = await ask(part, {
-        kind: "question", message: "Which bot?",
-        detail: { questions: [{ question: "Which bot?", header: "Bot", options: [...likely.map((entry) => ({ label: entry.bot.name, description: entry.bot.description })), { label: ALL, description: "One change per bot" }], multiSelect: false, allowOther: true }] },
-      });
-      if (answer.action !== "accept") {
-        record.parts.push({ ...part, result: answer.action === "cancel" ? "Not answered: the user sent a new message instead" : "The user declined to answer", error: true });
-        return finish(record, answer.action === "cancel" ? "" : "OK. Tell me which bot when you're ready.");
+      const questions = [{ question: WHICH, header: "Bot", options: [...likely.map((entry) => ({ label: entry.bot.name, description: entry.bot.description })), { label: ALL, description: "One change per bot" }], multiSelect: false, allowOther: true }];
+      const part = { name: "ask_user", args: { questions } };
+      const since = Date.now();
+      const settled = await ask(part, { kind: "question", message: WHICH, detail: { questions } });
+      if (settled.closed !== undefined) {
+        record.parts.push({ ...part, result: settled.closed, error: true });
+        return finish(record, "");
       }
-      const picked = (answer.content as { answers?: Record<string, unknown> } | undefined)?.answers?.["Which bot?"];
+      if (settled.answer.action !== "accept") {
+        record.parts.push({ ...part, result: declinedAnswer(note(since)), error: true });
+        return finish(record, "OK. Tell me which bot when you're ready.");
+      }
+      const answers = (settled.answer.content as { answers?: Record<string, unknown> } | undefined)?.answers ?? {};
+      record.parts.push({ ...part, result: JSON.stringify({ answers, ...note(since) }) });
+      const picked = answers[WHICH];
       const label = Array.isArray(picked) ? String(picked[0]) : String(picked ?? "");
-      record.parts.push({ ...part, result: JSON.stringify({ answers: { "Which bot?": label } }) });
       targets = label === ALL ? [...bots()] : [byName(label)].filter((entry): entry is MockBot => !!entry);
       if (!targets.length) return finish(record, `I don't know a bot called ${label}. Which one did you mean?`);
     }
@@ -166,9 +224,10 @@ export function mockUserBuilder(state: MockState, release: Release): BuilderChat
         state.openBot = target.bot.id;
         save(state);
       }
-      if (/\bpublish\b/i.test(text)) replies.push(await publish(target));
-      else if (/\btoken\b|\bown (discord )?app\b/i.test(text)) replies.push(await token(target));
-      else replies.push(await build(target, text));
+      const outcome = /\bpublish\b/i.test(text) ? await publish(target) : /\btoken\b|\bown (discord )?app\b/i.test(text) ? await token(target) : await build(target, text);
+      // Closed by a new message or stop: nothing more for this turn.
+      if (outcome === null) break;
+      replies.push(outcome);
     }
     return finish(record, stopped ? "" : replies.join("\n\n"));
 
@@ -180,9 +239,10 @@ export function mockUserBuilder(state: MockState, release: Release): BuilderChat
       const tryCommand = next ?? target.commands[0] ?? "help";
       const name = target.bot.name;
       await step({ name: "read", args: { path: "/bot/bot.ts" }, result: "ok" }, 400);
-      if (stopped) return "";
-      await step({ name: "edit", args: { path: "/bot/bot.ts" }, result: "ok" }, 900);
-      if (stopped) return "";
+      if (stopped) return null;
+      // A bot with no code yet gets it written; one with code, changed.
+      await step({ name: first ? "write" : "edit", args: { path: "/bot/bot.ts" }, result: "ok" }, 900);
+      if (stopped) return null;
       await step({ name: "bot__check", args: { bot: name }, result: about(target, { ok: true, checks: 3, problems: [] }) }, 700);
       await step({ name: "bot__preview", args: { bot: name, kind: "command", command: tryCommand }, result: about(target, { outcome: { ok: true }, actions: [] }) }, 600);
       // The code changes when the save lands, as the real builder's would.
@@ -194,39 +254,70 @@ export function mockUserBuilder(state: MockState, release: Release): BuilderChat
       await step({ name: "bot__save", args: { bot: name }, result: about(target, { ok: true, saved: true }) }, 450);
       if (first && next) return `@${name} is ready to try. It has **/${next}**: ${COMMANDS[next]?.spec.description.toLowerCase()}. Try it on the right.`;
       if (next) return `Done: @${name} has **/${next}** now (${COMMANDS[next]?.spec.description.toLowerCase()}). Everything else works as before.`;
-      return `Updated @${name} as you asked ("${asked.slice(0, 60)}${asked.length > 60 ? "…" : ""}"). All checks still pass.`;
+      const words = asked.replace(/(^|\s)@\S+/g, " ").trim();
+      return `Updated @${name} as you asked ("${words.slice(0, 60)}${words.length > 60 ? "…" : ""}"). All checks still pass.`;
     }
 
     async function publish(target: MockBot) {
-      const part = { name: "bot__publish_bot", args: { bot: target.bot.id } };
-      const answer = await ask(part, {
-        kind: "approval", message: `Publish ${target.bot.name}?`,
-        detail: { tool: "bot__publish_bot", source: "bot", reason: "Publishing puts the changes live in Discord", arguments: { bot: target.bot.id } },
+      const args = { bot: target.bot.id };
+      const part = { name: "bot__publish_bot", args };
+      const since = Date.now();
+      // As camelRun asks before a gated call: the call as it is, never the model's words.
+      const settled = await ask(part, {
+        kind: "approval", message: "Allow bot__publish_bot to run?",
+        detail: { tool: "bot__publish_bot", source: "bot", arguments: args, argumentsHash: `h${target.bot.id.length}${Date.now().toString(36)}` },
       });
-      if (answer.action !== "accept") {
-        record.parts.push({ ...part, result: answer.action === "cancel" ? "Not answered: the user sent a new message instead" : "The user declined to run this tool", error: true });
-        return answer.action === "cancel" ? "" : `OK, @${target.bot.name} isn't published.`;
+      if (settled.closed !== undefined) {
+        record.parts.push({ ...part, result: settled.closed, error: true });
+        return null;
       }
+      if (settled.answer.action !== "accept") {
+        record.parts.push({ ...part, result: declinedCall(note(since)), error: true });
+        return `OK, @${target.bot.name} isn't published.`;
+      }
+      show([tool(`${id}-p${record.parts.length}`, part, "running")]);
       try {
         const version = await release(target.bot.id);
         record.parts.push({ ...part, result: about(target, { version: version.version, unsavedDraft: false }) });
+        show();
         return `Published @${target.bot.name} v${version.version}.`;
       } catch (error) {
         record.parts.push({ ...part, result: (error as Error).message, error: true });
+        show();
         return `I couldn't publish @${target.bot.name}: ${(error as Error).message}`;
       }
     }
 
     async function token(target: MockBot) {
-      const request = `req_${Math.random().toString(36).slice(2, 10)}`;
+      const request = `req${Math.random().toString(36).slice(2, 12)}`;
+      state.tokenRequests!.push({ id: request, purpose: "connect", bot: { id: target.bot.id, name: target.bot.name }, app: null, state: "pending", expiresAt: Date.now() + 86_400_000 });
+      save(state);
       const part = { name: "bot__request_bot_token", args: { bot: target.bot.name } };
-      const answer = await ask(part, {
-        kind: "url", message: "Connect your Discord app",
-        detail: { url: `${window.location.origin}/connect/${request}`, origin: window.location.origin },
+      const since = Date.now();
+      // The token card answers it from the server once the token is in (`answerTokenRequest`).
+      tokenWaits.set(request, () => waiting && respond(waiting.input, { action: "accept" }));
+      const settled = await ask(part, { kind: "url", message: `Connect a Discord app for ${target.bot.name}`, detail: { url: `${window.location.origin}/connect/${request}`, origin: window.location.origin } });
+      tokenWaits.delete(request);
+      if (settled.closed !== undefined) {
+        record.parts.push({ ...part, result: settled.closed, error: true });
+        return null;
+      }
+      if (settled.answer.action !== "accept") {
+        record.parts.push({ ...part, result: declinedCall(note(since)), error: true });
+        return `OK, @${target.bot.name} stays on Camel's app.`;
+      }
+      // The call runs again, and reads what came of the request.
+      const row = state.tokenRequests!.find((entry) => entry.id === request);
+      const app = row?.state === "done" ? state.apps.find((entry) => entry.app.id === row.app?.id)?.app : undefined;
+      if (!app) {
+        record.parts.push({ ...part, result: about(target, { done: false, reason: "No token was added" }) });
+        return "No token came through. Want to try again?";
+      }
+      record.parts.push({
+        ...part,
+        result: about(target, { done: true, purpose: "connect", app: { id: app.id, name: app.name, status: app.status, messageContent: app.messageContent, requiresCodeGrant: false, installUrl: app.installUrl } }),
       });
-      const done = answer.action === "accept";
-      record.parts.push({ ...part, result: about(target, done ? { done: false, reason: "No token was added" } : { done: false, reason: answer.action === "cancel" ? "Not answered" : "declined" }), error: !done });
-      return done ? "No token came through. Want to try again?" : `OK, @${target.bot.name} stays on Camel's app.`;
+      return `Connected **${app.name}**. Say the word and I'll move @${target.bot.name} onto it.`;
     }
   }
 
@@ -246,14 +337,18 @@ export function mockUserBuilder(state: MockState, release: Release): BuilderChat
     save(state);
   }
 
-  const respond = (target: ChatInput | string, answer: InputAnswer) => {
-    const id = typeof target === "string" ? target : target.id;
-    if (!waiting || waiting.input.id !== id) return;
-    const { resume } = waiting;
+  /** The waiting call goes on: answered, or closed. */
+  const settle = (settled: Settled) => {
+    if (!waiting) return;
+    const { settle: go } = waiting;
     waiting = null;
-    set({ status: "streaming", inputs: [] });
-    resume(answer);
+    set({ status: "submitted", inputs: [] });
+    go(settled);
   };
+  function respond(target: ChatInput | string, answer: InputAnswer) {
+    if (!waiting || waiting.input.id !== (typeof target === "string" ? target : target.id)) throw new Error("No such input is pending");
+    settle({ answer });
+  }
 
   return {
     getSnapshot: () => snapshot,
@@ -262,25 +357,38 @@ export function mockUserBuilder(state: MockState, release: Release): BuilderChat
       return () => listeners.delete(listener);
     },
     async send(text, options) {
+      if (!text.trim()) throw new Error("Send some text");
       const id = `u${Date.now()}${Math.random().toString(36).slice(2, 5)}`;
-      // A new message cancels what the agent waits on.
-      if (waiting) respond(waiting.input, { action: "cancel" });
-      queue = queue.then(() => turn(id, text, options?.data?.viewing));
+      const at = Date.now();
+      const viewing = options?.data?.viewing;
+      // A new message closes what the agent waits on.
+      if (waiting) settle({ closed: SUPERSEDED });
+      set({ messages: [...snapshot.messages, userMessage(id, text, at, viewing, "sending")] });
+      queue = queue.then(() => turn(id, text, viewing, at));
       return { id };
     },
-    async answer(input, value: InputValue | InputAnswer) {
-      const asked = typeof input === "string" ? waiting?.input : input;
-      if (!asked) return;
-      // As the chat client does: a plain value becomes the answer its kind takes.
-      respond(input, typeof value === "object" && value !== null && "action" in value ? (value as InputAnswer) : answerValue(asked, value as InputValue));
+    async answer(target, value: InputValue | InputAnswer) {
+      const input = waiting && waiting.input.id === (typeof target === "string" ? target : target.id) ? waiting.input : null;
+      if (!input) throw new Error("No such input is pending");
+      const answer = typeof value === "object" && value !== null && "action" in value ? (value as InputAnswer) : answerValue(input, value as InputValue);
+      // On its way: it stays in the inputs, marked answering, until it's settled.
+      setInput({ ...input, answering: true, error: undefined }, { status: "submitted", error: null });
+      await wait(150 * speed());
+      if (failing > 0) {
+        failing--;
+        const error: ChatError = { code: "answer_failed", message: "Your answer didn't go through. Try again." };
+        setInput({ ...input, answering: false, error }, { status: "input_required", error });
+        return;
+      }
+      if (waiting?.input.id === input.id) settle({ answer });
     },
-    async decline(input) {
-      respond(input, { action: "decline" });
+    async decline(target) {
+      return this.answer(target, { action: "decline" });
     },
     loadOlder: async () => false,
     async stop() {
       stopped = true;
-      if (waiting) respond(waiting.input, { action: "cancel" });
+      if (waiting) settle({ closed: ABORTED });
     },
     destroy() {
       listeners.clear();

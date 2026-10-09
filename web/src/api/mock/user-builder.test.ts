@@ -1,14 +1,19 @@
 import type { AssistantChatMessage, ToolPart } from "@camelai/run/chat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatBot } from "@/lib/current-bot";
-import { seedState } from "./db";
-import { mockUserBuilder } from "./user-builder";
+import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs";
+import { exampleToken, mockApps } from "./apps";
+import { ME, seedState } from "./db";
+import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder } from "./user-builder";
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.stubGlobal("window", { location: { origin: "http://localhost:5178", search: "" } });
 });
 afterEach(() => {
+  failNextAnswers(0);
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 /** Seeded mode: mochi (live), quizzy (paused) and penny (a draft), with their builder turns. */
@@ -19,9 +24,17 @@ function setup() {
   const refs = state.bots.map((entry) => ({ id: entry.bot.id, name: entry.bot.name }));
   const last = () => chat.getSnapshot().messages.at(-1) as AssistantChatMessage;
   const tools = () => last().parts.filter((part): part is ToolPart => part.type === "tool");
+  const allTools = () => chat.getSnapshot().messages.flatMap((message) => (message.role === "assistant" ? message.parts : [])).filter((part): part is ToolPart => part.type === "tool");
   const settle = () => vi.runAllTimersAsync();
-  return { state, release, chat, refs, last, tools, settle };
+  return { state, release, chat, refs, last, tools, allTools, settle };
 }
+/** An answer waits on its (fake) trip to the server. */
+async function act<T>(promise: Promise<T>) {
+  await vi.runAllTimersAsync();
+  return promise;
+}
+/** Who answered and how long it waited, as the mock writes it: answered at once, so "1s". */
+const note = { answeredBy: ME.name, waited: "1s" };
 
 describe("the mock camel-builder: one chat about all the person's bots", () => {
   it("starts with the bots' own builder turns, its tools named bot__<tool> and naming their bot", () => {
@@ -35,10 +48,20 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     expect(state.openBot).toBe(chatBot(messages, refs, null));
   });
 
-  it("works on the bot a message @mentions, opening it first, and changes its draft when it saves", async () => {
+  it("says its agent and open bot as GET /api/builder does", () => {
+    const state = seedState("seeded");
+    expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: null, openBot: null });
+    mockUserBuilder(state, vi.fn());
+    expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: "agent_camel_builder", openBot: state.openBot });
+    // A bot that's gone isn't open.
+    state.openBot = "bot_gone";
+    expect(mockBuilderState(state).openBot).toBeNull();
+  });
+
+  it("works on the bot a message @mentions (the last, with two), opening it first, and changes its draft when it saves", async () => {
     const { chat, state, tools, settle, refs } = setup();
     state.openBot = "bot_mochi";
-    await chat.send("@quizzy keep score across rounds");
+    await chat.send("@mochi says @quizzy should keep score across rounds");
     await settle();
     expect(tools().map((part) => part.name)).toEqual(["bot__open_bot", "read", "edit", "bot__check", "bot__preview", "bot__save"]);
     expect(tools().every((part) => part.state === "done")).toBe(true);
@@ -48,6 +71,21 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     expect(chat.getSnapshot().status).toBe("ready");
   });
 
+  it("needs some text, and shows a message sent while it works at once, after the turn that's running", async () => {
+    const { chat, settle } = setup();
+    await expect(chat.send("  ")).rejects.toThrow("Send some text");
+    const first = await chat.send("@mochi add stats");
+    const second = await chat.send("@mochi and a help command");
+    const users = chat.getSnapshot().messages.filter((message) => message.role === "user");
+    expect(users.slice(-2).map((message) => message.id)).toEqual([first!.id, second!.id]);
+    await vi.advanceTimersByTimeAsync(1500);
+    const messages = chat.getSnapshot().messages;
+    expect(messages.at(-1)).toMatchObject({ id: second!.id, status: "sending" });
+    expect(messages.at(-2)).toMatchObject({ role: "assistant", streaming: true });
+    await settle();
+    expect(chat.getSnapshot().messages.find((message) => message.id === second!.id)).toMatchObject({ status: "sent" });
+  });
+
   it("asks which bot when a message names none and the one being viewed isn't the one open", async () => {
     const { chat, state, tools, settle, last } = setup();
     state.openBot = "bot_mochi";
@@ -55,19 +93,56 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     await settle();
     expect(chat.getSnapshot().status).toBe("input_required");
     const [input] = chat.getSnapshot().inputs;
-    expect(input.kind).toBe("question");
+    expect(input).toMatchObject({ kind: "question", message: "Which bot?", answering: false, state: "pending" });
     expect(input.detail.questions?.[0].options.map((option) => option.label)).toEqual(["mochi", "penny", "quizzy", "All bots"]);
-    expect(tools().at(-1)).toMatchObject({ name: "ask_user", state: "input_required", input: { id: input.id } });
-    await chat.answer(input, "penny");
+    // The call's own arguments carry the whole question, as ask_user's do.
+    expect(tools().at(-1)).toMatchObject({ name: "ask_user", state: "input_required", input: { id: input.id }, args: { questions: input.detail.questions } });
+
+    // On its way: still pending, marked answering, on the snapshot and on its part.
+    const answering = chat.answer(input, "penny");
+    await Promise.resolve();
+    expect(chat.getSnapshot()).toMatchObject({ status: "submitted", inputs: [{ id: input.id, answering: true }] });
+    expect(tools().at(-1)).toMatchObject({ state: "input_required", input: { answering: true } });
+    await act(answering);
     await settle();
     expect(chat.getSnapshot().inputs).toEqual([]);
     expect(tools().map((part) => part.name)).toEqual(["ask_user", "bot__open_bot", "read", "edit", "bot__check", "bot__preview", "bot__save"]);
+    expect(tools()[0].result?.text).toBe(JSON.stringify({ answers: { "Which bot?": "penny" }, ...note }));
     expect(last().parts.at(-1)).toMatchObject({ type: "text" });
     expect(state.openBot).toBe("bot_penny");
   });
 
-  it("works on the bot being viewed when it's the one open; a new message cancels what it waits on", async () => {
+  it("keeps an input pending, with its error, when an answer doesn't go through", async () => {
     const { chat, state, tools, settle } = setup();
+    state.openBot = "bot_mochi";
+    await chat.send("make it friendlier", { data: { viewing: "bot_penny" } });
+    await settle();
+    const [input] = chat.getSnapshot().inputs;
+    failNextAnswers(1);
+    await act(chat.answer(input, "penny"));
+    await settle();
+    expect(chat.getSnapshot()).toMatchObject({ status: "input_required", inputs: [{ id: input.id, answering: false, error: { code: "answer_failed" } }] });
+    expect(tools().at(-1)).toMatchObject({ state: "input_required", input: { error: { code: "answer_failed" } } });
+    // Again: it goes through.
+    await act(chat.answer(input, "penny"));
+    await settle();
+    expect(chat.getSnapshot()).toMatchObject({ status: "ready", inputs: [], error: null });
+  });
+
+  it("answers only an input that's pending", async () => {
+    const { chat, state, allTools, settle } = setup();
+    await expect(chat.answer("in_nothing", true)).rejects.toThrow("No such input is pending");
+    state.openBot = "bot_mochi";
+    await chat.send("make it friendlier", { data: { viewing: "bot_penny" } });
+    await settle();
+    await expect(chat.answer("in_other", "penny")).rejects.toThrow("No such input is pending");
+    await act(chat.decline(chat.getSnapshot().inputs[0]));
+    await settle();
+    expect(allTools().filter((part) => part.name === "ask_user").at(-1)).toMatchObject({ state: "error", result: { text: declinedAnswer(note) } });
+  });
+
+  it("works on the bot being viewed when it's the one open; a new message closes what it waits on", async () => {
+    const { chat, state, tools, allTools, settle } = setup();
     state.openBot = "bot_mochi";
     await chat.send("add stats", { data: { viewing: "bot_mochi" } });
     await settle();
@@ -77,44 +152,87 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     expect(chat.getSnapshot().status).toBe("input_required");
     await chat.send("@mochi never mind");
     await settle();
-    const cancelled = chat.getSnapshot().messages.flatMap((message) => (message.role === "assistant" ? message.parts : [])).filter((part): part is ToolPart => part.type === "tool" && part.name === "ask_user").at(-1)!;
-    expect(cancelled.state).toBe("error");
-    expect(cancelled.result?.text).toMatch(/^Not answered/);
+    const closed = allTools().filter((part) => part.name === "ask_user").at(-1)!;
+    expect(closed).toMatchObject({ state: "error", result: { text: SUPERSEDED } });
     expect(chat.getSnapshot().status).toBe("ready");
   });
 
-  it("asks for an approval before publishing, and publishes only once it's given", async () => {
+  it("asks for an approval as camelRun does before publishing, and publishes only once it's given", async () => {
     const { chat, release, tools, settle } = setup();
     await chat.send("@mochi publish it");
     await settle();
     const [input] = chat.getSnapshot().inputs;
-    expect(input).toMatchObject({ kind: "approval", detail: { tool: "bot__publish_bot", arguments: { bot: "bot_mochi" } } });
+    expect(input).toMatchObject({
+      kind: "approval", message: "Allow bot__publish_bot to run?",
+      detail: { tool: "bot__publish_bot", source: "bot", arguments: { bot: "bot_mochi" }, argumentsHash: expect.any(String) },
+    });
+    expect(input.detail).not.toHaveProperty("reason");
     expect(release).not.toHaveBeenCalled();
-    await chat.answer(input, true);
+    await act(chat.answer(input, true));
     await settle();
     expect(release).toHaveBeenCalledWith("bot_mochi");
     expect(tools().at(-1)).toMatchObject({ name: "bot__publish_bot", state: "done", result: { data: { bot: { id: "bot_mochi" }, version: 7 } } });
 
     await chat.send("@mochi publish again");
     await settle();
-    await chat.decline(chat.getSnapshot().inputs[0]);
+    await act(chat.decline(chat.getSnapshot().inputs[0]));
     await settle();
     expect(release).toHaveBeenCalledTimes(1);
-    expect(tools().at(-1)).toMatchObject({ name: "bot__publish_bot", state: "error" });
-    expect(tools().at(-1)!.result?.text).toMatch(/^The user declined/);
+    expect(tools().at(-1)).toMatchObject({ name: "bot__publish_bot", state: "error", result: { text: declinedCall(note) } });
   });
 
-  it("asks for a bot token through a url input at /connect/<id>", async () => {
-    vi.stubGlobal("window", { location: { origin: "http://localhost:5178" } });
-    const { chat, settle } = setup();
+  it("stops for all bots once a call is closed, and stopping cancels what it waits on", async () => {
+    const { chat, state, allTools, settle } = setup();
+    state.openBot = "bot_mochi";
+    await chat.send("publish", { data: { viewing: "bot_penny" } });
+    await settle();
+    await act(chat.answer(chat.getSnapshot().inputs[0], "All bots"));
+    await settle();
+    expect(chat.getSnapshot().inputs[0]).toMatchObject({ kind: "approval", detail: { arguments: { bot: "bot_mochi" } } });
+    await chat.send("@quizzy hi");
+    await settle();
+    // The new message closed mochi's; nothing was asked for the others.
+    const publishes = allTools().filter((part) => part.name === "bot__publish_bot");
+    expect(publishes).toHaveLength(1);
+    expect(publishes[0]).toMatchObject({ state: "error", result: { text: SUPERSEDED } });
+
+    await chat.send("@mochi publish");
+    await settle();
+    await chat.stop();
+    await settle();
+    expect(allTools().filter((part) => part.name === "bot__publish_bot").at(-1)).toMatchObject({ state: "error", result: { text: ABORTED } });
+    expect(chat.getSnapshot()).toMatchObject({ status: "ready", inputs: [] });
+  });
+
+  it("asks for a bot token through a url input at /connect/<id>, and goes on once the token is in", async () => {
+    const { chat, state, tools, settle } = setup();
     await chat.send("@penny use my own app");
     await settle();
     const [input] = chat.getSnapshot().inputs;
     expect(input.kind).toBe("url");
-    expect(new URL(input.detail.url!).pathname).toMatch(/^\/connect\/[A-Za-z0-9_-]+$/);
-    await chat.decline(input);
+    const id = new URL(input.detail.url!).pathname.match(/^\/connect\/([A-Za-z0-9_-]+)$/)![1];
+    expect(state.tokenRequests).toContainEqual(expect.objectContaining({ id, purpose: "connect", bot: { id: "bot_penny", name: "penny" }, state: "pending" }));
+    // As the token route does: connect, fill in the request, then answer the call.
+    const app = await mockApps(state, async () => {}, () => state.bots[0]).connectApp(exampleToken());
+    Object.assign(state.tokenRequests!.find((row) => row.id === id)!, { state: "done", app: { id: app.id, name: app.name, status: app.status } });
+    expect(answerTokenRequest(id)).toBe(true);
     await settle();
+    expect(tools().at(-1)).toMatchObject({ name: "bot__request_bot_token", state: "done", result: { data: { done: true, app: { id: app.id } } } });
+    expect(answerTokenRequest(id)).toBe(false);
+  });
+
+  it("closes a token request with camelRun's words when a new message comes, or when it's declined", async () => {
+    const { chat, allTools, settle } = setup();
+    await chat.send("@penny use my own app");
+    await settle();
+    await chat.send("@penny never mind");
+    await settle();
+    expect(allTools().filter((part) => part.name === "bot__request_bot_token").at(-1)).toMatchObject({ state: "error", result: { text: SUPERSEDED } });
+    await chat.send("@penny use my own token");
+    await settle();
+    await act(chat.decline(chat.getSnapshot().inputs[0]));
+    await settle();
+    expect(allTools().filter((part) => part.name === "bot__request_bot_token").at(-1)).toMatchObject({ state: "error", result: { text: declinedCall(note) } });
     expect(chat.getSnapshot().status).toBe("ready");
-    vi.unstubAllGlobals();
   });
 });

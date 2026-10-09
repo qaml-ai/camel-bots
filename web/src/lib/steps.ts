@@ -13,6 +13,7 @@ export const toolName = (name: string) => name.replace(/^bot__/, "").toLowerCase
 /** A builder tool call in plain words: "Wrote bot.ts", "Ran 3 checks", "Tried /roll". */
 export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   const done = part.state === "done";
+  const failed = part.state === "error";
   const args = part.args ?? {};
   const raw = typeof args.path === "string" ? args.path : typeof args.file === "string" ? args.file : null;
   // camelRun's file tools see the draft at /bot.
@@ -23,18 +24,20 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   const code = words.plain ? "its code" : (path ?? "your bot");
   // camel-builder's tools (docs/builder.md): one bot at a time, open at /bot.
   if (name === "open_bot") return `${done ? "Opened" : "Opening"} ${bot ?? "the bot"}`;
-  if (name === "list_bots") return done ? "Looked at your bots" : "Looking at your bots";
-  if (name === "ask_user") return part.state === "input_required" ? "Asking you" : "Asked you";
+  if (name === "list_bots") return done || failed ? "Looked at your bots" : "Looking at your bots";
+  if (name === "list_apps") return done || failed ? "Looked at your Discord apps" : "Looking at your Discord apps";
+  if (name === "ask_user") return part.state === "input_required" ? "Asking you" : failed ? "Didn't get an answer" : "Asked you";
   if (name === "create_bot") return `${done ? "Made" : "Making"} ${typeof args.name === "string" ? args.name : "a bot"}`;
   if (name === "update_bot") return done ? "Changed its settings" : "Changing its settings";
   if (name === "switch_app") return done ? "Switched its Discord app" : "Switching its Discord app";
   if (name === "enable_message_content") return done ? "Turned on Message Content" : "Turning on Message Content";
   if (name === "update_app_profile") return done ? "Changed its profile" : "Changing its profile";
   if (name === "reset_test_data") return done ? "Reset its test data" : "Resetting its test data";
-  if (name === "request_bot_token") return part.state === "input_required" ? "Asking for a bot token" : "Asked for a bot token";
-  if (name === "publish_bot") return part.state === "input_required" ? "Waiting for you to publish" : done ? "Published" : "Publishing";
-  if (name === "rollback_bot") return part.state === "input_required" ? "Waiting for you to roll back" : done ? "Rolled back" : "Rolling back";
-  if (name === "delete_bot") return part.state === "input_required" ? "Waiting for you to delete" : done ? "Deleted" : "Deleting";
+  if (name === "request_bot_token") return part.state === "input_required" ? "Asking for a bot token" : failed ? "Didn't get a bot token" : "Asked for a bot token";
+  // Closed without running (not now, a new message) or failed: it didn't happen.
+  if (name === "publish_bot") return part.state === "input_required" ? "Waiting for you to publish" : failed ? "Didn't publish" : done ? "Published" : "Publishing";
+  if (name === "rollback_bot") return part.state === "input_required" ? "Waiting for you to roll back" : failed ? "Didn't roll back" : done ? "Rolled back" : "Rolling back";
+  if (name === "delete_bot") return part.state === "input_required" ? "Waiting for you to delete" : failed ? "Didn't delete" : done ? "Deleted" : "Deleting";
   if (name === "versions" || name === "read_version_file") return done ? "Looked at its versions" : "Looking at its versions";
   // The bot SDK's types, which it reads before writing code: not the bot's code.
   if (name === "read_sdk_reference") return done ? "Looked up how bots work" : "Looking up how bots work";
@@ -82,11 +85,33 @@ function safeJson(text?: string): unknown {
 }
 
 /** Steps that only look (read, list, search, open): left out of a summary when there's anything else. */
-const LOOKS = /(^|_)(read|list|view|open|cat|ls|glob|grep)(_|$)|^open_bot$|^list_bots$/i;
+const LOOKS = /(^|_)(read|list|view|open|cat|ls|glob|grep)(_|$)|^open_bot$|^list_bots$|^list_apps$/i;
 
 /** The steps that changed or tried something, in a line: "Wrote bot.ts · Ran 3 checks · Tried /roll". */
 export function stepsSummary(parts: ToolPart[], words: StepWords = {}): string {
   const labels = [...new Set(parts.filter((part) => !LOOKS.test(toolName(part.name))).map((part) => stepLabel(part, words)))];
   const shown = labels.length ? labels : [...new Set(parts.map((part) => stepLabel(part, words)))];
   return shown.length > 3 ? `${shown.slice(0, 3).join(" · ")} +${shown.length - 3}` : shown.join(" · ");
+}
+
+/** Steps that change the bot's code. */
+const CHANGES = /^(write|edit|patch|create|save)$|(^|_)(write|edit|patch)(_|$)/;
+
+/**
+ * A run of steps folded into one line (docs/discord-ui.md): "Built mochi · checks passed" when it made the bot (or
+ * wrote its code anew), "Updated mochi · 2 problems" when it changed it, else the steps that changed or tried something.
+ * `bot`: the name of the bot they're about.
+ */
+export function workLine(parts: ToolPart[], words: StepWords & { bot?: string | null } = {}): string {
+  const finished = parts.filter((part) => part.state === "done");
+  const changed = finished.some((part) => CHANGES.test(toolName(part.name)) || toolName(part.name) === "create_bot");
+  if (!changed || !words.bot) return stepsSummary(parts, words);
+  const built = finished.some((part) => toolName(part.name) === "create_bot" || (toolName(part.name) === "write" && /(^|\/)bot\.ts$/.test(String(part.args?.path ?? ""))));
+  // The newest check (or save) says how it stands.
+  const checked = [...finished].reverse().find((part) => /check|test|lint|typecheck|^save$/.test(toolName(part.name)) && (part.result?.data ?? safeJson(part.result?.text)));
+  const data = (checked?.result?.data ?? safeJson(checked?.result?.text)) as Record<string, unknown> | undefined;
+  const problems = Array.isArray(data?.problems) ? data.problems.length : 0;
+  const ran = finished.some((part) => /check|test|lint|typecheck/.test(toolName(part.name)));
+  const tail = problems ? `${problems} ${problems === 1 ? "problem" : "problems"}` : ran ? "checks passed" : null;
+  return `${built ? "Built" : "Updated"} ${words.bot}${tail ? ` · ${tail}` : ""}`;
 }

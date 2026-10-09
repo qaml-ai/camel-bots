@@ -1,4 +1,4 @@
-import type { Activity, Bot, Channel, DiscordApp, Guild, LogLine, Me } from "../types";
+import type { Activity, Bot, Channel, DiscordApp, Guild, LogLine, Me, TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
@@ -40,6 +40,8 @@ export interface MockState {
   chat?: MockTurn[];
   /** The bot whose draft camel-builder has open at /bot. */
   openBot?: string | null;
+  /** Bot tokens camel-builder asked for. */
+  tokenRequests?: TokenRequest[];
 }
 
 export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";

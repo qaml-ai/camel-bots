@@ -3,7 +3,7 @@ import type { Api } from "../contract";
 import { ApiError, type Activity, type Bot, type CheckResult, type LiveMessage, type LogLine, type PreviewAction, type PreviewResult, type Version } from "../types";
 import { appInServer, mockApps } from "./apps";
 import { mockBuilder } from "./builder";
-import { mockUserBuilder } from "./user-builder";
+import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
 import { CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
 
@@ -23,6 +23,8 @@ const botsBack = () => {
     return false;
   }
 };
+/** `?mockAnswer=fail` (this page load): the next answer to camel-builder doesn't go through, as a dropped one wouldn't. */
+if (new URLSearchParams(window.location.search).get("mockAnswer") === "fail") failNextAnswers(1);
 const latency = () => new Promise((resolve) => setTimeout(resolve, fast() ? 30 : 180 + Math.random() * 220));
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -334,7 +336,31 @@ export const mockApi: Api = {
   },
   async builderState() {
     await latency();
-    return { endpoint: "/api/builder/chat", agentId: state.chat ? "agent_camel_builder" : null, openBot: state.openBot && state.bots.some((entry) => entry.bot.id === state.openBot) ? state.openBot : null };
+    return mockBuilderState(state);
+  },
+  async tokenRequest(id) {
+    await latency();
+    const row = state.tokenRequests?.find((entry) => entry.id === id);
+    if (!row) throw new ApiError(404, "not_found", "That request isn't there anymore.");
+    return clone(row);
+  },
+  async submitTokenRequest(id, token) {
+    const row = state.tokenRequests?.find((entry) => entry.id === id);
+    if (!row) {
+      await latency();
+      throw new ApiError(404, "not_found", "That request isn't there anymore.");
+    }
+    // Closed: answered, expired, or camel-builder stopped waiting (a new message, stop).
+    if (row.state !== "pending" || !tokenWaiting(id)) {
+      await latency();
+      throw new ApiError(409, "request_closed", "camel-builder isn't waiting for this token anymore.");
+    }
+    // A token that doesn't work fails here, and the request stays open.
+    const app = row.purpose === "replace" && row.app ? await apps.replaceAppToken(row.app.id, token) : await apps.connectApp(token);
+    row.state = "done";
+    row.app = { id: app.id, name: app.name, status: app.status };
+    save(state);
+    return { app, answered: answerTokenRequest(id) };
   },
   exportUrl: (id) => `data:application/json,${encodeURIComponent(JSON.stringify({ bot: id, testData: find(id).testData }))}`,
 

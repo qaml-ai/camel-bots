@@ -1,6 +1,6 @@
 import type { ToolPart } from "@camelai/run/chat";
 import { expect, it } from "vitest";
-import { stepLabel, stepsSummary } from "./steps";
+import { stepLabel, stepsSummary, workLine } from "./steps";
 
 const tool = (name: string, args: Record<string, unknown>, state: ToolPart["state"] = "done", result?: string): ToolPart => ({
   type: "tool", id: name, name, args, state, ...(result ? { result: { text: result, content: [] } } : {}),
@@ -68,4 +68,30 @@ it("says it in plain words, with no file names, and the bot's own command, for t
   expect(stepLabel(tool("bot__preview", { bot: "mochi", command: "roll" }), words)).toBe("Tried /mochi roll");
   const turn = [tool("read", { path: "/bot/bot.ts" }), tool("edit", { path: "/bot/bot.ts" }), tool("bot__check", { bot: "mochi" }, "done", '{"checks":3}'), tool("bot__preview", { bot: "mochi", command: "roll" })];
   expect(stepsSummary(turn, words)).toBe("Changed its code · Ran 3 checks · Tried /mochi roll");
+});
+
+it("says a call that was closed or failed didn't happen, and names the Discord apps lookup", () => {
+  expect(stepLabel(tool("bot__publish_bot", { bot: "mochi" }, "error", "The user declined this call. It did not run."))).toBe("Didn't publish");
+  expect(stepLabel(tool("bot__rollback_bot", { bot: "mochi", version: 2 }, "error"))).toBe("Didn't roll back");
+  expect(stepLabel(tool("bot__delete_bot", { bot: "mochi" }, "error"))).toBe("Didn't delete");
+  expect(stepLabel(tool("bot__request_bot_token", { bot: "mochi" }, "error"))).toBe("Didn't get a bot token");
+  expect(stepLabel(tool("ask_user", { questions: [] }, "error"))).toBe("Didn't get an answer");
+  expect(stepLabel(tool("bot__list_apps", {}))).toBe("Looked at your Discord apps");
+  expect(stepLabel(tool("bot__list_apps", {}, "running"))).toBe("Looking at your Discord apps");
+});
+
+it("folds a run of steps into one line: built or updated, and how its checks went", () => {
+  const words = { plain: true, command: (name: string) => `/mochi ${name}`, bot: "mochi" };
+  const check = (problems: number) => tool("bot__check", { bot: "mochi" }, "done", JSON.stringify({ bot: { id: "b1", name: "mochi" }, checks: 3, problems: Array(problems).fill({ message: "x" }) }));
+  const changed = [tool("read", { path: "/bot/bot.ts" }), tool("edit", { path: "/bot/bot.ts" }), check(0), tool("bot__save", { bot: "mochi" }, "done", '{"ok":true}')];
+  expect(workLine(changed, words)).toBe("Updated mochi · checks passed");
+  expect(workLine([tool("write", { path: "/bot/bot.ts" }), check(0)], words)).toBe("Built mochi · checks passed");
+  expect(workLine([tool("edit", { path: "/bot/bot.ts" }), check(2)], words)).toBe("Updated mochi · 2 problems");
+  expect(workLine([tool("edit", { path: "/bot/bot.ts" }), check(1)], words)).toBe("Updated mochi · 1 problem");
+  expect(workLine([tool("edit", { path: "/bot/bot.ts" })], words)).toBe("Updated mochi");
+  // Nothing changed, or no bot to name: the steps that did something.
+  expect(workLine([tool("read", { path: "/bot/bot.ts" }), tool("bot__preview", { bot: "mochi", command: "roll" })], words)).toBe("Tried /mochi roll");
+  expect(workLine(changed, { plain: true })).toBe("Changed its code · Ran 3 checks · Saved");
+  // Still running: not changed yet.
+  expect(workLine([tool("edit", { path: "/bot/bot.ts" }, "running")], words)).toBe("Changing its code");
 });
