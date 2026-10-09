@@ -1,16 +1,17 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { BOT_PERMISSIONS, completeInstall, installUrl, readInstallRedirect } from "../src/discord/install.ts";
+import { BOT_PERMISSIONS, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect } from "../src/discord/install.ts";
 import { FakeRest } from "./discord/fakes.ts";
 
 const CLIENT = "500000000000000001";
 const GUILD = "100000000000000001";
 const STATE = "s".repeat(32);
 
-test("the install URL asks for bot + applications.commands + identify and the minimal permissions", () => {
+test("the install URL asks for bot + applications.commands + identify + webhook.incoming and the minimal permissions", () => {
   const url = new URL(installUrl({ clientId: CLIENT, redirectUri: "https://bots.test/discord/installed", state: STATE }));
   assert.equal(url.origin + url.pathname, "https://discord.com/oauth2/authorize");
-  assert.equal(url.searchParams.get("scope"), "bot applications.commands identify");
+  // webhook.incoming: Discord's screen picks the channel too.
+  assert.equal(url.searchParams.get("scope"), "bot applications.commands identify webhook.incoming");
   assert.equal(url.searchParams.get("response_type"), "code");
   assert.equal(url.searchParams.get("integration_type"), "0");
   assert.equal(url.searchParams.get("state"), STATE);
@@ -19,6 +20,11 @@ test("the install URL asks for bot + applications.commands + identify and the mi
   assert.equal(BOT_PERMISSIONS, 274877992000n);
   const preselected = new URL(installUrl({ clientId: CLIENT, redirectUri: "https://bots.test/r", state: STATE, guildId: GUILD }));
   assert.equal(preselected.searchParams.get("guild_id"), GUILD);
+  assert.equal(preselected.searchParams.get("disable_guild_select"), "true");
+  // Only a suggestion: the user can pick another server.
+  const suggested = new URL(installUrl({ clientId: CLIENT, redirectUri: "https://bots.test/r", state: STATE, guildId: GUILD, lockGuild: false }));
+  assert.equal(suggested.searchParams.get("guild_id"), GUILD);
+  assert.equal(suggested.searchParams.get("disable_guild_select"), null);
   assert.throws(() => installUrl({ clientId: CLIENT, redirectUri: "https://bots.test/r", state: "short" }), /unguessable/);
 });
 
@@ -45,9 +51,33 @@ test("completing the install trusts the token response's guild, not the URL's", 
     return undefined;
   };
   const base = { clientId: CLIENT, clientSecret: "secret", redirectUri: "https://bots.test/r", code: "abc", apiBase: fake.url };
-  assert.deepEqual(await completeInstall({ ...base, guildId: GUILD }), { guildId: GUILD, guildName: "Cafe", installer: { id: "300000000000000001", name: "Ana" } });
+  assert.deepEqual(await completeInstall({ ...base, guildId: GUILD }), { guildId: GUILD, guildName: "Cafe", installer: { id: "300000000000000001", name: "Ana" }, channel: null });
   await assert.rejects(completeInstall({ ...base, guildId: "100000000000000002" }), /doesn't match/);
+
+  // webhook.incoming: the webhook Discord made names the channel picked, in that guild.
+  let webhook: Record<string, string> = { id: "700000000000000001", token: "wt", channel_id: "200000000000000001", guild_id: GUILD };
+  fake.handler = (r) => {
+    if (r.path === "/oauth2/token") return { body: { access_token: "at", guild: { id: GUILD, name: "Cafe" }, webhook } };
+    if (r.path === "/users/@me") return { body: { id: "300000000000000001", username: "ana" } };
+    return undefined;
+  };
+  assert.deepEqual((await completeInstall({ ...base, guildId: GUILD })).channel, { channelId: "200000000000000001", webhook: { id: "700000000000000001", token: "wt" } });
+  webhook = { ...webhook, guild_id: "100000000000000002" };
+  await assert.rejects(completeInstall({ ...base, guildId: GUILD }), /isn't in the server/);
+  webhook = { id: "700000000000000001", token: "wt" };
+  await assert.rejects(completeInstall({ ...base, guildId: GUILD }), /without a channel/);
 
   fake.handler = () => ({ status: 400, body: { error: "invalid_grant" } });
   await assert.rejects(completeInstall({ ...base, guildId: GUILD }), /refused the install code \(400\)/);
+});
+
+test("the install webhook is deleted with its own token (no bot token); one already gone is fine", async () => {
+  fake.handler = (r) => (r.method === "DELETE" && r.path === "/webhooks/700000000000000001/w%2Ft" ? { status: 204 } : r.method === "DELETE" ? { status: 404, body: { code: 10015 } } : undefined);
+  await deleteInstallWebhook({ id: "700000000000000001", token: "w/t" }, { apiBase: fake.url });
+  const deleted = fake.find("DELETE", "/webhooks/700000000000000001/w%2Ft");
+  assert.equal(deleted.length, 1);
+  assert.equal(deleted[0]!.headers.authorization, undefined);
+  await deleteInstallWebhook({ id: "700000000000000002", token: "x" }, { apiBase: fake.url });
+  fake.handler = () => ({ status: 500, body: {} });
+  await assert.rejects(deleteInstallWebhook({ id: "700000000000000003", token: "x" }, { apiBase: fake.url }), /didn't delete/);
 });

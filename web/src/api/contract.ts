@@ -67,7 +67,8 @@ export interface Api {
   /** Releases a new version made from `version`'s code, which becomes the builder's code too. */
   rollback(id: string, version: number): Promise<Version>;
 
-  installUrl(id: string, guildId: string): Promise<string>;
+  /** Discord's screen that adds the bot to a server and channel picked there; `guildId`: only that server. */
+  installUrl(id: string, guildId?: string): Promise<string>;
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;
   unbind(id: string, guildId: string, channelId: string): Promise<void>;
 

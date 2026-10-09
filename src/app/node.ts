@@ -6,8 +6,10 @@ import { createPool, migrate, transaction } from "../db.ts";
 import type { BotEvent } from "../types.ts";
 import {
   AppGateways, CommandRegistrar, DiscordApps, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ThreadMap, bindBot, botCommand, createAppInteractionHandler,
-  createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type TokenVault,
+  createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type TokenVault, appInstallUrl,
 } from "../discord/index.ts";
+import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
+import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { CamelRunAi } from "./ai.ts";
@@ -187,7 +189,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     await agents.apply(bot, prepared);
   };
 
-  const interactions = createInteractionHandler({ publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch });
+  // `/camel`, the shared app's own command, once the web API's Bots exist (it needs them); before, or without the web
+  // API, its interactions get "not available".
+  let camel: ReturnType<typeof createCamelHandler> | undefined;
+  const interactions = createInteractionHandler({ publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch, camel: interaction => camel ? camel(interaction) : Promise.resolve(null) });
   const appInteractions = apps && createAppInteractionHandler({
     directory, rest, dispatch,
     app: async id => {
@@ -256,6 +261,19 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       tenant: () => agents.tenant(),
       ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
     });
+    const channelBots: ChannelBots = {
+      owned: user => bots.list(user),
+      add: async (user, bot, guild, channel) => { await bots.add(user, bot, guild, channel); },
+      inChannel: (guild, channel) => bots.inChannel(guild, channel),
+      remove: (bot, guild, channel) => bots.unbind(bot, guild, channel),
+      appInstallUrl, publicUrl: config.web.publicUrl,
+    };
+    const subcommands: CamelSubcommand[] = [addCommand(channelBots), removeCommand(channelBots)];
+    camel = createCamelHandler({ subcommands, rest });
+    // Every node makes sure as it starts: a no-op when it matches already.
+    void syncCamelCommand(rest, config.discord.applicationId, subcommands)
+      .then(result => console.log(JSON.stringify({ type: "camel_command_synced", result })))
+      .catch(error => console.error(JSON.stringify({ type: "camel_command_sync_failed", error: (error as Error).message })));
     api = createApi({ auth, bots, builder, directory, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
   }
 

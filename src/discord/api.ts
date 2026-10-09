@@ -22,6 +22,9 @@ export const EDGE_INTENTS = Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DI
 
 /** Bot permissions (https://discord.com/developers/docs/topics/permissions). Bigint: some bits are above 2^31. */
 export const Permissions = {
+  ADMINISTRATOR: 1n << 3n,
+  MANAGE_CHANNELS: 1n << 4n,
+  MANAGE_GUILD: 1n << 5n,
   ADD_REACTIONS: 1n << 6n,
   VIEW_CHANNEL: 1n << 10n,
   SEND_MESSAGES: 1n << 11n,
@@ -37,6 +40,7 @@ export const ResponseType = {
   CHANNEL_MESSAGE_WITH_SOURCE: 4,
   DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE: 5,
   DEFERRED_UPDATE_MESSAGE: 6,
+  AUTOCOMPLETE_RESULT: 8,
   MODAL: 9,
 } as const;
 
@@ -114,6 +118,8 @@ export interface RawUser {
 export interface RawMember {
   user?: RawUser;
   nick?: string | null;
+  /** In an interaction: the member's permissions in its channel, overwrites included. */
+  permissions?: string;
 }
 
 export interface RawMessage {
@@ -146,6 +152,8 @@ export interface RawCommandOption {
   type: number;
   value?: string | number | boolean;
   options?: RawCommandOption[];
+  /** In an autocomplete interaction: the option being typed. */
+  focused?: boolean;
 }
 
 export interface RawComponent {
@@ -164,7 +172,7 @@ export interface RawInteraction {
   token: string;
   guild_id?: Snowflake;
   channel_id?: Snowflake;
-  channel?: { id: Snowflake };
+  channel?: { id: Snowflake; type?: number; parent_id?: Snowflake | null; name?: string };
   member?: RawMember;
   user?: RawUser;
   message?: { id: Snowflake; author?: RawUser };
@@ -197,6 +205,10 @@ export interface RawCommandOptionDef {
   required?: boolean;
   choices?: Array<{ name: string; value: string | number }>;
   options?: RawCommandOptionDef[];
+  autocomplete?: boolean;
+  /** String options: their length limits. */
+  min_length?: number;
+  max_length?: number;
 }
 
 export function displayName(user: RawUser, member?: RawMember): string {

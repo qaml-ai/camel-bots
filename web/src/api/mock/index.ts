@@ -305,7 +305,7 @@ export const mockApi: Api = {
 
   async installUrl(id, guildId) {
     await latency();
-    return `/mock-discord/install?bot=${encodeURIComponent(id)}&guildId=${encodeURIComponent(guildId)}`;
+    return `/mock-discord/install?bot=${encodeURIComponent(id)}${guildId ? `&guildId=${encodeURIComponent(guildId)}` : ""}`;
   },
   async bind(id, guildId, channelId) {
     await latency();
@@ -412,4 +412,14 @@ export const mockApi: Api = {
 export function mockInstall(guildId: string) {
   if (!state.installed.includes(guildId)) state.installed.push(guildId);
   save(state);
+}
+
+/** What the install callback does with the channel picked on Discord's screen: release when needed, then bind. */
+export async function mockAdd(botId: string, guildId: string, channelId: string) {
+  const entry = find(botId);
+  const live = entry.bot.releasedVersion !== null;
+  if (!entry.bot.bindings.some((binding) => binding.channelId === channelId) && (!live || (!entry.bot.bindings.length && entry.bot.draftChanged))) {
+    await mockApi.release(botId);
+  }
+  await mockApi.bind(botId, guildId, channelId);
 }

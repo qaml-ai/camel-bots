@@ -32,6 +32,8 @@ export interface InteractionsOptions {
   dispatch: (event: CommandEvent | InteractionEvent) => void | Promise<void>;
   /** How long routing may take before the ack goes out without it. */
   routeBudgetMs?: number;
+  /** The app's own `/camel` command (camel/index.ts): its response, or null for an interaction that isn't one. */
+  camel?: (interaction: RawInteraction) => Promise<Response | null>;
   maxBodyBytes?: number;
   onError?: (error: unknown) => void;
 }
@@ -60,10 +62,10 @@ function deferral(interaction: RawInteraction, ephemeral = false): Response {
 export function createInteractionHandler(options: InteractionsOptions): (request: Request) => Promise<Response> {
   const key: KeyObject = interactionPublicKey(options.publicKey);
   const respond = responder(options);
-  return (request) => respond(request, { key, applicationId: options.applicationId, route: (interaction) => route(options.directory, interaction) });
+  return (request) => respond(request, { key, applicationId: options.applicationId, route: (interaction) => route(options.directory, interaction), ...(options.camel ? { intercept: options.camel } : {}) });
 }
 
-export interface AppInteractionsOptions extends Omit<InteractionsOptions, "publicKey" | "applicationId"> {
+export interface AppInteractionsOptions extends Omit<InteractionsOptions, "publicKey" | "applicationId" | "camel"> {
   /** A bring-your-own app's public key, status and bot by its application id (null: none such). */
   app: (applicationId: Snowflake) => Promise<{ publicKey: string; ready: boolean; bot: BotProfile | null } | null>;
 }
@@ -125,7 +127,13 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
     send.catch(onError);
   };
 
-  return async (request: Request, target: { key: KeyObject; applicationId: Snowflake; route: (interaction: RawInteraction) => Promise<Routed> }): Promise<Response> => {
+  return async (request: Request, target: {
+    key: KeyObject;
+    applicationId: Snowflake;
+    route: (interaction: RawInteraction) => Promise<Routed>;
+    /** Interactions answered before routing to bots (`/camel`): a response, or null to route as usual. */
+    intercept?: (interaction: RawInteraction) => Promise<Response | null>;
+  }): Promise<Response> => {
     if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
     const length = Number(request.headers.get("content-length") ?? 0);
     if (length > maxBody) return new Response("too large", { status: 413 });
@@ -141,7 +149,14 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
       return new Response("bad json", { status: 400 });
     }
     if (interaction.type === InteractionType.PING) return json({ type: ResponseType.PONG });
-    if (interaction.type === InteractionType.AUTOCOMPLETE) return json({ type: 8, data: { choices: [] } });
+    if (target.intercept) {
+      const answered = await target.intercept(interaction).catch((error) => {
+        onError(error);
+        return ephemeral("Something went wrong. Try again in a moment.");
+      });
+      if (answered) return answered;
+    }
+    if (interaction.type === InteractionType.AUTOCOMPLETE) return json({ type: ResponseType.AUTOCOMPLETE_RESULT, data: { choices: [] } });
     if (interaction.type !== InteractionType.APPLICATION_COMMAND && interaction.type !== InteractionType.MESSAGE_COMPONENT && interaction.type !== InteractionType.MODAL_SUBMIT) {
       return new Response("unsupported interaction type", { status: 400 });
     }

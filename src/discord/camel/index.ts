@@ -1,0 +1,164 @@
+/**
+ * `/camel`: the shared camel app's own command, beside its bots' per-guild commands (commands.ts). One global command
+ * whose subcommands are modules (`/camel add`, `/camel remove`, …): each brings its definition, what it does, and its
+ * autocomplete. Bot names can't be "camel" (RESERVED_NAMES), and CommandRegistrar only diffs guild commands, so the two
+ * never meet.
+ *
+ * Contexts and permissions are per top-level command, not per subcommand: `/camel` is usable in servers and in the
+ * bot's DMs, with no default_member_permissions (that would hide every subcommand from everyone without them), so a
+ * subcommand that needs a server or a permission checks for itself (`invocation.permissions`).
+ *
+ * Every answer is private (ephemeral). A subcommand that answers within the time budget answers directly; a slower one
+ * gets a private "thinking…" and its answer edits it.
+ */
+
+import type { Snowflake } from "../../types.ts";
+import { InteractionType, MessageFlags, OptionType, ResponseType, THREAD_TYPES, type RawApplicationCommand, type RawCommandOption, type RawCommandOptionDef, type RawInteraction } from "../api.ts";
+import { canonical } from "../commands.ts";
+import type { DiscordRest } from "../rest.ts";
+
+export const CAMEL = "camel";
+
+/** Who ran a subcommand, where, and with what. */
+export interface CamelInvocation {
+  interaction: RawInteraction;
+  user: { id: Snowflake; name: string };
+  /** Null in DMs. */
+  guild: Snowflake | null;
+  /** The channel it ran in; in a thread, the thread's channel (bots are bound to channels, not threads). */
+  channel: Snowflake | null;
+  /** The member's permissions in that channel (null in DMs). */
+  permissions: bigint | null;
+  options: Record<string, string | number | boolean>;
+}
+
+/** A private answer: text, and optionally components (a link button, say). */
+export type CamelReply = string | { content: string; components?: unknown[] };
+
+export interface CamelSubcommand {
+  /** Its definition, as a SUB_COMMAND option of `/camel`. */
+  def: RawCommandOptionDef;
+  run(invocation: CamelInvocation): Promise<CamelReply>;
+  /** Choices for the option being typed (at most 25 are sent). */
+  autocomplete?(invocation: CamelInvocation, focused: { name: string; value: string }): Promise<Array<{ name: string; value: string }>>;
+}
+
+export interface CamelCommandDef {
+  type: 1;
+  name: typeof CAMEL;
+  description: string;
+  options: RawCommandOptionDef[];
+  /** 0: servers, 1: the bot's DMs. */
+  contexts: number[];
+  /** 0: installed to a server. */
+  integration_types: number[];
+}
+
+export function camelCommand(subcommands: readonly CamelSubcommand[]): CamelCommandDef {
+  return {
+    type: 1,
+    name: CAMEL,
+    description: "camel bots: add your bots to channels",
+    options: subcommands.map(sub => sub.def),
+    contexts: [0, 1],
+    integration_types: [0],
+  };
+}
+
+/**
+ * Make the app's global `/camel` match `subcommands`: created when missing, edited when it differs, left alone when it
+ * matches (so every node can run this as it starts). The app's other global commands, if any, are not touched.
+ */
+export async function syncCamelCommand(rest: DiscordRest, applicationId: Snowflake, subcommands: readonly CamelSubcommand[]): Promise<"created" | "updated" | "unchanged"> {
+  const desired = camelCommand(subcommands);
+  const path = `/applications/${applicationId}/commands`;
+  const current = ((await rest.get<Array<RawApplicationCommand & { integration_types?: number[] | null }>>(path)) ?? []).find(command => command.name === CAMEL && (command.type ?? 1) === 1);
+  if (!current) {
+    await rest.post(path, { body: desired });
+    return "created";
+  }
+  const key = (def: { name: string; description: string; options?: RawCommandOptionDef[]; contexts?: number[] | null; integration_types?: number[] | null; default_member_permissions?: string | null }) =>
+    JSON.stringify([canonical(def), [...(def.contexts ?? [])].sort(), [...(def.integration_types ?? [])].sort(), def.default_member_permissions ?? null]);
+  if (key(current) === key(desired)) return "unchanged";
+  await rest.patch(`${path}/${current.id}`, { body: { ...desired, default_member_permissions: null } });
+  return "updated";
+}
+
+const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+const message = (reply: CamelReply) => {
+  const { content, components } = typeof reply === "string" ? { content: reply, components: undefined } : reply;
+  return { content, ...(components ? { components } : {}), flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } };
+};
+
+export const CAMEL_FAILED = "Something went wrong. Try again in a moment.";
+
+/** The member's permissions bits, as an interaction carries them. */
+function permissionsOf(interaction: RawInteraction): bigint | null {
+  const raw = interaction.member?.permissions;
+  return interaction.guild_id && raw && /^\d+$/.test(raw) ? BigInt(raw) : null;
+}
+
+function invocationOf(interaction: RawInteraction, options: RawCommandOption[]): CamelInvocation | null {
+  const raw = interaction.member?.user ?? interaction.user;
+  if (!raw) return null;
+  const channel = interaction.channel;
+  const values: Record<string, string | number | boolean> = {};
+  for (const option of options) if (option.value !== undefined) values[option.name] = option.value;
+  return {
+    interaction,
+    user: { id: raw.id, name: interaction.member?.nick || raw.global_name || raw.username },
+    guild: interaction.guild_id ?? null,
+    channel: channel?.type !== undefined && THREAD_TYPES.has(channel.type) && channel.parent_id ? channel.parent_id : (interaction.channel_id ?? channel?.id ?? null),
+    permissions: permissionsOf(interaction),
+    options: values,
+  };
+}
+
+/**
+ * The `/camel` part of the shared app's interactions endpoint: null for anything that isn't `/camel` (or its
+ * autocomplete), which the endpoint routes to bots as before. Called after the request's signature is verified.
+ */
+export function createCamelHandler(options: {
+  subcommands: readonly CamelSubcommand[];
+  rest: DiscordRest;
+  /** How long a subcommand may take before it answers through a deferral instead. */
+  budgetMs?: number;
+  onError?: (error: unknown) => void;
+}): (interaction: RawInteraction) => Promise<Response | null> {
+  const budget = options.budgetMs ?? 2000;
+  const onError = options.onError ?? (error => console.error(JSON.stringify({ type: "camel_command_failed", error: error instanceof Error ? error.message : String(error) })));
+  const byName = new Map(options.subcommands.map(sub => [sub.def.name, sub]));
+
+  return async interaction => {
+    if (interaction.data?.name !== CAMEL || (interaction.type !== InteractionType.APPLICATION_COMMAND && interaction.type !== InteractionType.AUTOCOMPLETE)) return null;
+    const top = interaction.data.options?.[0];
+    const sub = top?.type === OptionType.SUB_COMMAND ? byName.get(top.name) : undefined;
+    const invocation = sub && invocationOf(interaction, top!.options ?? []);
+
+    if (interaction.type === InteractionType.AUTOCOMPLETE) {
+      const focused = top?.options?.find(option => option.focused);
+      let choices: Array<{ name: string; value: string }> = [];
+      if (sub?.autocomplete && invocation && focused) {
+        try { choices = (await sub.autocomplete(invocation, { name: focused.name, value: String(focused.value ?? "") })).slice(0, 25); }
+        catch (error) { onError(error); }
+      }
+      return json({ type: ResponseType.AUTOCOMPLETE_RESULT, data: { choices: choices.map(choice => ({ name: choice.name.slice(0, 100), value: choice.value.slice(0, 100) })) } });
+    }
+
+    if (!sub || !invocation) return json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: message("That command isn't available any more. Discord may still be catching up; try again in a minute.") });
+    const running = sub.run(invocation).catch((error): CamelReply => {
+      onError(error);
+      return CAMEL_FAILED;
+    });
+    let timer: NodeJS.Timeout | undefined;
+    const reply = await Promise.race([running, new Promise<null>(resolve => (timer = setTimeout(resolve, budget, null)))]);
+    clearTimeout(timer);
+    if (reply !== null) return json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: message(reply) });
+    // Too slow to answer now: a private "thinking…", edited with the answer.
+    void running.then(late => {
+      const { flags: _flags, ...body } = message(late);
+      return options.rest.patch(`/webhooks/${interaction.application_id}/${interaction.token}/messages/@original`, { auth: false, body });
+    }).catch(onError);
+    return json({ type: ResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: MessageFlags.EPHEMERAL } });
+  };
+}

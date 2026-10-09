@@ -76,7 +76,7 @@ export const realApi: Api = {
   versionDownloadUrl: (id, version) => `/api/bots/${enc(id)}/versions/${version}/download`,
 
   async installUrl(id, guildId) {
-    const response = await request("GET", `/api/bots/${enc(id)}/install?guildId=${enc(guildId)}`);
+    const response = await request("GET", `/api/bots/${enc(id)}/install${guildId ? `?guildId=${enc(guildId)}` : ""}`);
     return ((await response.json()) as { url: string }).url;
   },
   bind: (id, guildId, channelId) => json(botSchema, "POST", `/api/bots/${enc(id)}/bindings`, { guildId, channelId }),

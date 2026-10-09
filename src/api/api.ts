@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { AppError, completeInstall, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
+import { AppError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import type { Auth, Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
@@ -101,12 +101,27 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const back = (query: string) => new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(claim!.b)}?${query}` } });
     const redirect = readInstallRedirect(url, state);
     if (!redirect.ok) return back(`installError=${encodeURIComponent(redirect.error)}`);
+    const discord = config.discord.apiBase ? { apiBase: config.discord.apiBase } : {};
+    let installed: Awaited<ReturnType<typeof completeInstall>>;
     try {
-      const installed = await completeInstall({ clientId: config.discord.clientId, clientSecret: config.discord.clientSecret, redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
+      installed = await completeInstall({ clientId: config.discord.clientId, clientSecret: config.discord.clientSecret, redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, ...discord });
       await directory.guildInstalled(installed.guildId, installed.guildName ?? "");
-      return back(`installed=1&guildId=${installed.guildId}`);
     } catch (error) {
       return back(`installError=${encodeURIComponent((error as Error).message)}`);
+    }
+    const { guildId, channel } = installed;
+    // No channel picked (a link without webhook.incoming): the bot's page opens its channel picker on that server.
+    if (!channel) return back(`installed=1&guildId=${guildId}`);
+    void deleteInstallWebhook(channel.webhook, discord).catch(error =>
+      console.error(JSON.stringify({ type: "install_webhook_delete_failed", guild: guildId, channel: channel.channelId, error: (error as Error).message })));
+    try {
+      await bots.add(claim.u, claim.b, guildId, channel.channelId);
+      return back(`added=1&guildId=${guildId}&channelId=${channel.channelId}`);
+    } catch (error) {
+      // In the server, but not in that channel: its page opens the picker there, saying why.
+      const message = error instanceof ApiError ? error.message : "Something went wrong adding it to that channel";
+      if (!(error instanceof ApiError)) console.error(JSON.stringify({ type: "install_bind_failed", bot: claim.b, guild: guildId, error: (error as Error).message }));
+      return back(`installed=1&guildId=${guildId}&installError=${encodeURIComponent(message)}`);
     }
   });
 
@@ -202,10 +217,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   route("GET", "/api/bots/:id/install", async (request, params, context) => {
     const { session, bot } = await owned(context, params);
-    const guildId = new URL(request.url).searchParams.get("guildId") ?? undefined;
-    if (guildId !== undefined && !/^\d{15,21}$/.test(guildId)) throw new ApiError(400, "invalid_request", "guildId: a Discord id");
+    const picked = new URL(request.url).searchParams.get("guildId") ?? undefined;
+    if (picked !== undefined && !/^\d{15,21}$/.test(picked)) throw new ApiError(400, "invalid_request", "guildId: a Discord id");
+    // A server picked here is the one; else Discord's picker starts on the server the user last added a bot to.
+    const guildId = picked ?? (await bots.lastGuild(session.user.id)) ?? undefined;
     const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: session.user.id, e: Date.now() + INSTALL_MS })).toString("base64url"));
-    return ok(S.InstallLink, { url: installUrl({ clientId: config.discord.clientId, redirectUri: installRedirect, state, ...(guildId ? { guildId } : {}) }) });
+    return ok(S.InstallLink, { url: installUrl({ clientId: config.discord.clientId, redirectUri: installRedirect, state, ...(guildId ? { guildId, lockGuild: !!picked } : {}) }) });
   });
   route("POST", "/api/bots/:id/bindings", async (request, params, context) => {
     const { session, bot } = await owned(context, params);
@@ -336,7 +353,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files/{path}", summary: "One file of a version (path may contain /)", response: S.FileContent },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },
   { method: "POST", path: "/api/bots/{id}/versions/{version}/rollback", summary: "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix)", response: S.Version },
-  { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the camel app to a server and comes back to /bots/:id?installed=1", query: { guildId: "Preselect this server" }, response: S.InstallLink },
+  { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1", query: { guildId: "Only this server (else Discord's picker starts on the last one used)" }, response: S.InstallLink },
   { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel", body: S.CreateBinding, response: S.Bot, status: 201 },
   { method: "DELETE", path: "/api/bots/{id}/bindings/{guildId}/{channelId}", summary: "Take the bot out of a channel", status: 204 },
   { method: "GET", path: "/api/bots/{id}/events", summary: "Recent events, newest first", query: { cursor: "From a page's nextCursor" }, response: S.EventPage },

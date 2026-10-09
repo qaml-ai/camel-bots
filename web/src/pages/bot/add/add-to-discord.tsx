@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type Channel, type Guild } from "@/api";
 import { errorText, keys, storeBot, useApp, useAppGuilds, useChannels, useGuilds } from "@/api/queries";
@@ -8,12 +8,16 @@ import { BotAvatar } from "@/components/bot-avatar";
 import { DiscordIcon } from "@/components/discord-icon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { lastPlace, rememberPlace, suggestChannel } from "@/lib/last-place";
 import { usePending } from "../use-publish";
 import { ChannelPicker, GuildPicker } from "./pickers";
 import { Success } from "./success";
 
-/** What Discord's install page sent back: the server it was added to, or why it wasn't. */
-export type Returned = { guildId: string } | { error: string } | null;
+/**
+ * What Discord's install screen sent back: the channel the bot was added to; or the server the app was added to (and
+ * why the bot isn't in a channel there yet, when that failed); or why nothing happened.
+ */
+export type Returned = { added: { guildId: string; channelId: string } } | { guildId: string; error?: string } | { error: string } | null;
 
 /** Pick a server, pick a channel, confirm: releases the newest version and binds it in one go. */
 export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }: {
@@ -46,17 +50,38 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
     if (gone) void client.invalidateQueries({ queryKey: bot.app ? keys.appGuilds(bot.app.id) : keys.guilds });
   }, [gone, client, bot.app]);
 
-  // Back from installing the app: that server is picked already.
+  // Back from installing the app: that server is picked already. Else the server last used, when it's in the list.
   const installedIn = returned && "guildId" in returned ? returned.guildId : null;
+  // Read as it opens: a bot added since the page loaded counts.
+  const last = useMemo(() => (open ? lastPlace() : null), [open]);
+  const startOn = installedIn ?? last?.guildId ?? null;
   useEffect(() => {
-    if (open && installedIn && !guild && guilds.data) setGuild(guilds.data.find((candidate) => candidate.id === installedIn) ?? null);
-  }, [open, installedIn, guild, guilds.data]);
+    if (open && startOn && !picked && guilds.data) setGuild(guilds.data.find((candidate) => candidate.id === startOn) ?? null);
+  }, [open, startOn, picked, guilds.data]);
   useEffect(() => {
     if (!open) {
       setDone(null);
       setChannel(null);
     }
   }, [open]);
+  // Back from Discord's screen with the bot in a channel: say so, as a confirm here would.
+  const added = returned && "added" in returned ? returned.added : null;
+  useEffect(() => {
+    if (!open || !added || done) return;
+    const binding = bot.bindings.find((entry) => entry.channelId === added.channelId);
+    if (!binding) return;
+    rememberPlace(added);
+    setDone({
+      guild: { id: binding.guildId, name: binding.guildName ?? "your server", iconUrl: null, canManage: true, botInstalled: true },
+      channel: { id: binding.channelId, name: binding.channelName ?? "your channel", category: null },
+    });
+  }, [open, added, done, bot.bindings]);
+  // A channel to start with, once the server's channels are in: one named after the bot, the last one used, or #general.
+  const taken = new Set(bot.bindings.map((binding) => binding.channelId));
+  const suggested = channels.data && !channel ? suggestChannel(channels.data, bot.name, taken, last) : null;
+  useEffect(() => {
+    if (suggested) setChannel(suggested);
+  }, [suggested]);
 
   const install = useMutation({
     mutationFn: async (target: Guild) => (own.data ? api.appInstallUrl(own.data, target.id) : api.installUrl(bot.id, target.id)),
@@ -74,6 +99,7 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
     onSuccess: (next, picked) => {
       storeBot(client, next);
       void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
+      rememberPlace({ guildId: picked.guild.id, channelId: picked.channel.id });
       setDone(picked);
     },
     onError: (error) => {
@@ -83,8 +109,8 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
     },
   });
 
-  const taken = new Set(bot.bindings.map((binding) => binding.channelId));
   const ready = guild?.botInstalled && channel;
+  const problem = returned && "error" in returned ? returned.error : undefined;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -101,12 +127,14 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
               <DialogTitle>{bot.bindings.length ? `Add ${bot.name} to another channel` : `Add ${bot.name} to Discord`}</DialogTitle>
               <DialogDescription>Pick where it should live. You can add more channels later.</DialogDescription>
             </DialogHeader>
-            {returned && "error" in returned ? (
+            {problem ? (
               <p role="alert" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">
-                Adding camel bots to that server didn't finish: {returned.error}. Pick the server and try again.
+                {installedIn
+                  ? `${appName} is in the server, but ${bot.name} couldn't join that channel: ${problem.replace(/\.$/, "")}. Pick a channel here.`
+                  : `Adding ${bot.name} didn't finish: ${problem.replace(/\.$/, "")}. Try again.`}
               </p>
             ) : null}
-            {installedIn && guild?.id === installedIn && guild.botInstalled ? (
+            {installedIn && !problem && guild?.id === installedIn && guild.botInstalled ? (
               <p role="status" className="rounded-xl border border-success/30 bg-success/10 px-3 py-2.5 text-sm">
                 {appName} is in <strong>{guild.name}</strong> now. Pick a channel for {bot.name}.
               </p>

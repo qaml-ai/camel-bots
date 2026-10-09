@@ -254,7 +254,7 @@ export function readTopLevel(name: string | undefined, options: Array<{ name: st
 }
 
 /** The fields that matter for a diff, in a stable shape, so Discord's defaults and extra fields don't look like changes. */
-function canonical(def: { name: string; description: string; options?: RawCommandOptionDef[] }): string {
+export function canonical(def: { name: string; description: string; options?: RawCommandOptionDef[] }): string {
   const options = (os: RawCommandOptionDef[] | undefined): unknown =>
     os?.length
       ? os.map((o) => ({
@@ -263,6 +263,7 @@ function canonical(def: { name: string; description: string; options?: RawComman
           description: o.description,
           required: o.type === OptionType.SUB_COMMAND || o.type === OptionType.SUB_COMMAND_GROUP ? undefined : !!o.required,
           choices: o.choices?.length ? o.choices.map((c) => ({ name: c.name, value: c.value })) : undefined,
+          autocomplete: o.autocomplete || undefined,
           options: options(o.options),
         }))
       : undefined;

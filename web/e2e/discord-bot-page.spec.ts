@@ -49,17 +49,44 @@ test("the header: who it is, how it's doing, Build, and Publish changes once the
   await expect(page.getByRole("button", { name: "Publish changes" })).toHaveCount(0);
 });
 
-test("a draft that isn't in Discord yet offers Add to Discord", async ({ page }) => {
+test("Add to Discord, always in the header, picks the server and the channel on Discord's own screen", async ({ page }) => {
+  // A live bot has it too: for another channel, or another server.
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await expect(page.getByRole("banner").getByRole("button", { name: "Add to Discord" })).toBeVisible();
+
   await page.goto("/bots/bot_penny?mock=seeded&fast");
   await expect(hero(page, "penny")).toBeVisible();
   await expect(page.locator("main > div").first()).toContainText("Draft");
-  await page.getByRole("button", { name: "Add to Discord" }).click();
-  await expect(page.getByRole("dialog", { name: "Add penny to Discord" })).toBeVisible();
-  await page.keyboard.press("Escape");
   // Never used yet: no uses, and nothing to filter.
   await expect(page.getByText("Last 24 hours")).toHaveCount(0);
   await expect(page.getByText("Nothing yet")).toBeVisible();
   await expect(page.getByRole("button", { name: /problem/ })).toHaveCount(0);
+
+  // Straight to Discord's screen (pretend, in mock mode): its own server and channel pickers.
+  await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
+  await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_penny$/);
+  await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
+  await page.getByRole("combobox", { name: "Channel" }).selectOption({ label: "#tavern" });
+  await page.getByRole("button", { name: "Authorize" }).click();
+
+  // Back on its page, released and in that channel, with nothing left to pick.
+  const done = page.getByRole("dialog");
+  await expect(done.getByRole("heading", { name: /penny is live in #tavern/ })).toBeVisible();
+  await expect(done).toContainText("On Dice Goblins.");
+  await expect(done.getByRole("link", { name: "Open in Discord" })).toHaveAttribute("href", "https://discord.com/channels/900000000000000002/920000000000000001");
+  await done.getByRole("button", { name: "Back to builder" }).click();
+  await expect(page).not.toHaveURL(/added|channelId/);
+  await expect(page.locator("main > div").first()).toContainText("#tavern");
+
+  // The in-app picker (Channels > Add a channel) starts on the server it was last added to, and suggests #general.
+  await page.getByRole("tab", { name: "Channels" }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: "Add a channel" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add penny to another channel" });
+  await expect(dialog.getByRole("combobox", { name: "Server" })).toContainText("Dice Goblins");
+  await dialog.getByRole("combobox", { name: "Server" }).click();
+  await page.getByRole("option", { name: /Cozy Corner/ }).click();
+  await expect(dialog.getByRole("combobox", { name: "Channel" })).toContainText("general");
+  await expect(dialog.getByRole("button", { name: "Add penny to #general" })).toBeEnabled();
 });
 
 test("a token Discord stopped accepting: paste a new one right in the notice", async ({ page, context }) => {
@@ -344,10 +371,11 @@ test("Versions (from the second), Channels and Settings", async ({ page }) => {
   await expect(page.getByRole("tab")).toHaveText(["Activity", "Channels", "Settings"]);
 });
 
-test("Add to Discord: when a server's channels don't load, it says why and what to do", async ({ page }) => {
+test("Add a channel: when a server's channels don't load, it says why and what to do", async ({ page }) => {
   const pick = async (mode: string) => {
     await page.goto(`/bots/bot_penny?mock=seeded&fast&mockChannels=${mode}`);
-    await page.getByRole("button", { name: "Add to Discord" }).click();
+    await page.getByRole("tab", { name: "Channels" }).click();
+    await page.getByRole("tabpanel").getByRole("button", { name: "Add a channel" }).click();
     const dialog = page.getByRole("dialog", { name: "Add penny to Discord" });
     await dialog.getByRole("combobox", { name: "Server" }).click();
     await page.getByRole("option", { name: /Cozy Corner/ }).click();

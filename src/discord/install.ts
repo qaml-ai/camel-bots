@@ -1,6 +1,9 @@
 /**
- * Adding the shared camel app to a server: one OAuth redirect with the `bot` and `applications.commands` scopes (plus
- * `identify` so we know who installed it), and the redirect handler that reads the guild that comes back.
+ * Adding a bot to a channel in one Discord screen: one OAuth redirect with the `bot` and `applications.commands` scopes
+ * (plus `identify` so we know who installed it, and `webhook.incoming`, whose consent screen has Discord's own channel
+ * picker), and the redirect handler that reads the guild and channel that come back. The same link works when the app
+ * is in the server already: the user only picks a channel then. `webhook.incoming` makes it a full code grant, so it
+ * needs the app's client secret and our redirect URI registered with the app.
  *
  * The bot's permissions are the minimum the host's actions need:
  * - VIEW_CHANNEL: see the bound channels (receive their messages; reply in them).
@@ -20,7 +23,7 @@ import { Permissions, isSnowflake } from "./api.ts";
 export const BOT_PERMISSIONS =
   Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_IN_THREADS | Permissions.EMBED_LINKS | Permissions.READ_MESSAGE_HISTORY | Permissions.ADD_REACTIONS;
 
-export const INSTALL_SCOPES = ["bot", "applications.commands", "identify"] as const;
+export const INSTALL_SCOPES = ["bot", "applications.commands", "identify", "webhook.incoming"] as const;
 
 export function installUrl(options: {
   clientId: Snowflake;
@@ -29,6 +32,8 @@ export function installUrl(options: {
   state: string;
   /** Preselect a server in Discord's picker. */
   guildId?: Snowflake;
+  /** Keep the user from picking another server than `guildId` (else it is only a suggestion). */
+  lockGuild?: boolean;
   scopes?: readonly string[];
   permissions?: bigint;
 }): string {
@@ -44,7 +49,7 @@ export function installUrl(options: {
   url.searchParams.set("integration_type", "0");
   if (options.guildId) {
     url.searchParams.set("guild_id", options.guildId);
-    url.searchParams.set("disable_guild_select", "true");
+    if (options.lockGuild !== false) url.searchParams.set("disable_guild_select", "true");
   }
   return url.toString();
 }
@@ -76,9 +81,16 @@ export function readInstallRedirect(url: URL | string, expectedState: string): I
   return { ok: true, code, guildId, permissions: permissions && /^\d+$/.test(permissions) ? BigInt(permissions) : null };
 }
 
+/** The channel the user picked on Discord's screen (`webhook.incoming`); the webhook Discord made there to say so. */
+export interface InstallChannel {
+  channelId: Snowflake;
+  webhook: { id: Snowflake; token: string };
+}
+
 /**
  * Exchange the code. With the `bot` scope, Discord's token response names the guild the bot joined, which is the one to
- * trust; with `identify`, the access token tells who installed it.
+ * trust; with `identify`, the access token tells who installed it; with `webhook.incoming`, the webhook it made names
+ * the channel picked (null when the link didn't ask for one).
  */
 export async function completeInstall(options: {
   clientId: Snowflake;
@@ -89,7 +101,7 @@ export async function completeInstall(options: {
   guildId: Snowflake;
   apiBase?: string;
   timeoutMs?: number;
-}): Promise<{ guildId: Snowflake; guildName: string | null; installer: { id: Snowflake; name: string } | null }> {
+}): Promise<{ guildId: Snowflake; guildName: string | null; installer: { id: Snowflake; name: string } | null; channel: InstallChannel | null }> {
   const base = (options.apiBase ?? "https://discord.com/api/v10").replace(/\/$/, "");
   const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000);
   const response = await fetch(`${base}/oauth2/token`, {
@@ -99,10 +111,17 @@ export async function completeInstall(options: {
     signal,
   });
   if (!response.ok) throw new Error(`Discord refused the install code (${response.status})`);
-  const token = (await response.json()) as { access_token?: string; guild?: { id?: string; name?: string } };
+  const token = (await response.json()) as { access_token?: string; guild?: { id?: string; name?: string }; webhook?: { id?: string; token?: string; channel_id?: string; guild_id?: string } };
   const guildId = token.guild?.id;
   if (!isSnowflake(guildId)) throw new Error("Discord's token response has no guild (was the bot scope requested?)");
   if (guildId !== options.guildId) throw new Error("the server in the redirect doesn't match the server the bot was added to");
+  const hook = token.webhook;
+  let channel: InstallChannel | null = null;
+  if (hook) {
+    if (!isSnowflake(hook.id) || typeof hook.token !== "string" || !isSnowflake(hook.channel_id)) throw new Error("Discord's token response has a webhook without a channel");
+    if (hook.guild_id !== undefined && hook.guild_id !== guildId) throw new Error("the channel picked isn't in the server the bot was added to");
+    channel = { channelId: hook.channel_id, webhook: { id: hook.id, token: hook.token } };
+  }
   let installer: { id: Snowflake; name: string } | null = null;
   if (token.access_token) {
     const me = await fetch(`${base}/users/@me`, { headers: { authorization: `Bearer ${token.access_token}` }, signal });
@@ -111,5 +130,17 @@ export async function completeInstall(options: {
       installer = { id: user.id, name: user.global_name || user.username };
     }
   }
-  return { guildId, guildName: token.guild?.name ?? null, installer };
+  return { guildId, guildName: token.guild?.name ?? null, installer, channel };
+}
+
+/**
+ * Delete the webhook that picking a channel made. Nothing posts through it (bots answer as their bot user), so keeping
+ * it would only leave a credential to guard and an extra entry in the channel's Integrations. Its token authorizes the
+ * delete; a failure is the caller's to log.
+ */
+export async function deleteInstallWebhook(webhook: { id: Snowflake; token: string }, options: { apiBase?: string; timeoutMs?: number } = {}): Promise<void> {
+  const base = (options.apiBase ?? "https://discord.com/api/v10").replace(/\/$/, "");
+  const response = await fetch(`${base}/webhooks/${webhook.id}/${encodeURIComponent(webhook.token)}`, { method: "DELETE", signal: AbortSignal.timeout(options.timeoutMs ?? 10_000) });
+  // Gone already (the user deleted it, say) is as good.
+  if (!response.ok && response.status !== 404) throw new Error(`Discord didn't delete the install webhook (${response.status})`);
 }

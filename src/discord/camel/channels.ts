@@ -1,0 +1,103 @@
+/**
+ * `/camel add bot:<one of yours>` and `/camel remove bot:<one here>`: a server admin puts one of their camel bots in the
+ * channel they are in, or takes one out, without leaving Discord. Anyone with Manage Server or Manage Channels there
+ * may; `add` only offers the invoker's own bots (signing in to camel bots with Discord makes their Discord id theirs),
+ * while `remove` offers every camel bot in the channel, since it is the admin's channel.
+ */
+
+import type { Snowflake } from "../../types.ts";
+import { ComponentType, OptionType, Permissions } from "../api.ts";
+import type { CamelInvocation, CamelReply, CamelSubcommand } from "./index.ts";
+
+/** What `/camel add` and `/camel remove` need from camel bots. Errors carry a `code` and a message for people. */
+export interface ChannelBots {
+  /** The user's bots (by Discord user id), newest first. */
+  owned(user: Snowflake): Promise<Array<{ id: string; name: string; app: { id: Snowflake; name: string } | null }>>;
+  /** Add the user's bot to the channel as "Add to Discord" does (releasing it first when it needs it). */
+  add(user: Snowflake, bot: string, guild: Snowflake, channel: Snowflake): Promise<void>;
+  /** The camel bots in a channel. */
+  inChannel(guild: Snowflake, channel: Snowflake): Promise<Array<{ id: string; name: string }>>;
+  remove(bot: string, guild: Snowflake, channel: Snowflake): Promise<void>;
+  /** The link that adds a bot's own Discord app to the server. */
+  appInstallUrl(app: Snowflake, guild: Snowflake): string;
+  /** Where people make bots. */
+  publicUrl: string;
+}
+
+export const MANAGES = Permissions.ADMINISTRATOR | Permissions.MANAGE_GUILD | Permissions.MANAGE_CHANNELS;
+export const NOT_IN_SERVER = "Use this in a server's channel.";
+export const NOT_A_MANAGER = "You need Manage Server or Manage Channels here to add or remove bots.";
+
+/** The server, channel and permission check both subcommands start with; a reply when one is missing. */
+function where(invocation: CamelInvocation): { guild: Snowflake; channel: Snowflake } | string {
+  if (!invocation.guild || !invocation.channel) return NOT_IN_SERVER;
+  if (invocation.permissions === null || (invocation.permissions & MANAGES) === 0n) return NOT_A_MANAGER;
+  return { guild: invocation.guild, channel: invocation.channel };
+}
+
+const errorOf = (error: unknown) => ({
+  code: typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : null,
+  message: error instanceof Error ? error.message : String(error),
+  status: typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : null,
+});
+
+const match = (query: string, name: string) => !query || name.toLowerCase().includes(query.toLowerCase());
+const botOption = (description: string) => ({ type: OptionType.STRING, name: "bot", description, required: true, autocomplete: true, max_length: 100 });
+
+export function addCommand(bots: ChannelBots): CamelSubcommand {
+  return {
+    def: { type: OptionType.SUB_COMMAND, name: "add", description: "Add one of your camel bots to this channel", options: [botOption("Which of your bots")] },
+    async autocomplete(invocation, focused) {
+      if (focused.name !== "bot") return [];
+      const owned = await bots.owned(invocation.user.id);
+      return owned.filter(bot => match(focused.value, bot.name)).map(bot => ({ name: bot.app ? `${bot.name} (as ${bot.app.name})` : bot.name, value: bot.id }));
+    },
+    async run(invocation): Promise<CamelReply> {
+      const place = where(invocation);
+      if (typeof place === "string") return place;
+      const owned = await bots.owned(invocation.user.id);
+      if (!owned.length) return `You have no camel bots yet. Make one at ${bots.publicUrl}, then run this again.`;
+      const wanted = String(invocation.options.bot ?? "");
+      // The value autocomplete chose, or a name typed without choosing.
+      const bot = owned.find(entry => entry.id === wanted) ?? owned.find(entry => entry.name === wanted.toLowerCase());
+      if (!bot) return `You have no bot called ${wanted}. Pick one from the list.`;
+      try {
+        await bots.add(invocation.user.id, bot.id, place.guild, place.channel);
+      } catch (error) {
+        const { code, message, status } = errorOf(error);
+        if (code === "app_not_installed" && bot.app) {
+          return {
+            content: `${bot.name} runs as its own Discord app, ${bot.app.name}, which isn't in this server yet. Add it, then run \`/camel add\` again.`,
+            components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: `Add ${bot.app.name}`.slice(0, 80), url: bots.appInstallUrl(bot.app.id, place.guild) }] }],
+          };
+        }
+        if (code === "invalid_request") return `${bot.name} can't live here: bots go in text and announcement channels it can see.`;
+        if (code === "draft_invalid") return `${bot.name} isn't ready to go live yet. ${message}`;
+        // Our own refusals are for people; anything else is logged by the caller.
+        if (status !== null && status < 500) return message;
+        throw error;
+      }
+      return `${bot.name} is in <#${place.channel}> now. Type / here to use its commands.`;
+    },
+  };
+}
+
+export function removeCommand(bots: ChannelBots): CamelSubcommand {
+  return {
+    def: { type: OptionType.SUB_COMMAND, name: "remove", description: "Remove a camel bot from this channel", options: [botOption("Which bot")] },
+    async autocomplete(invocation, focused) {
+      if (focused.name !== "bot" || !invocation.guild || !invocation.channel) return [];
+      return (await bots.inChannel(invocation.guild, invocation.channel)).filter(bot => match(focused.value, bot.name)).map(bot => ({ name: bot.name, value: bot.id }));
+    },
+    async run(invocation): Promise<CamelReply> {
+      const place = where(invocation);
+      if (typeof place === "string") return place;
+      const here = await bots.inChannel(place.guild, place.channel);
+      const wanted = String(invocation.options.bot ?? "");
+      const bot = here.find(entry => entry.id === wanted) ?? here.find(entry => entry.name === wanted.toLowerCase());
+      if (!bot) return here.length ? `There's no camel bot called ${wanted} in this channel.` : "There are no camel bots in this channel.";
+      await bots.remove(bot.id, place.guild, place.channel);
+      return `${bot.name} left <#${place.channel}>.`;
+    },
+  };
+}

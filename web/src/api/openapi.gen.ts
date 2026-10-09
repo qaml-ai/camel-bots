@@ -409,7 +409,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The link that adds the camel app to a server and comes back to /bots/:id?installed=1 */
+        /** The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 */
         get: operations["getApiBotsBy_idInstall"];
         put?: never;
         post?: never;
@@ -1881,7 +1881,7 @@ export interface operations {
     getApiBotsBy_idInstall: {
         parameters: {
             query?: {
-                /** @description Preselect this server */
+                /** @description Only this server (else Discord's picker starts on the last one used) */
                 guildId?: string;
             };
             header?: never;

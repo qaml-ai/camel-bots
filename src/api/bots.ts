@@ -568,6 +568,35 @@ export class Bots {
     return this.get((await this.deps.db.query("select owner from app_bots where bot = $1", [bot])).rows[0].owner, bot);
   }
 
+  /**
+   * Add the bot to a channel the way "Add to Discord" does: release the draft first when nothing is released yet, or
+   * when it isn't in Discord and there are changes to publish (adding a channel to a live bot changes nothing else).
+   */
+  async add(user: string, bot: string, guild: string, channel: string) {
+    const current = await this.get(user, bot);
+    if (!current.bindings.some(binding => binding.channelId === channel)) {
+      const newer = current.releasedVersion !== null && (await this.deps.db.query("select 1 from bot_versions where bot = $1 and version > $2 limit 1", [bot, current.releasedVersion])).rows.length > 0;
+      if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) await this.release(bot, undefined, user);
+    }
+    return this.bind(bot, guild, channel);
+  }
+
+  /** The bots in a channel, whoever owns them and whichever app they run under. */
+  async inChannel(guild: string, channel: string): Promise<Array<{ id: string; name: string }>> {
+    const { rows } = await this.deps.db.query(`
+      select g.bot, d.name from discord_bindings g join discord_bots d using (bot) where g.guild = $1 and $2 = any(g.channels) order by d.name`, [guild, channel]);
+    return rows.map(row => ({ id: row.bot, name: row.name }));
+  }
+
+  /** The server the user last added one of their bots to, to start Discord's picker on. */
+  async lastGuild(user: string): Promise<string | null> {
+    const { rows } = await this.deps.db.query(`
+      select c.guild from bot_channels c
+      where exists (select 1 from discord_bindings g join app_bots b using (bot) where b.owner = $1 and g.guild = c.guild and c.channel = any(g.channels))
+      order by c.updated_at desc limit 1`, [user]);
+    return rows[0]?.guild ?? null;
+  }
+
   async unbind(bot: string, guild: string, channel: string) {
     const current = await this.deps.admin.directory.channels(bot, guild);
     if (!current?.includes(channel)) throw notFound("The bot is not in that channel");

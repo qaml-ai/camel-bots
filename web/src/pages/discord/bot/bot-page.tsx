@@ -1,8 +1,10 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { MessageSquare, Plug, Rocket } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
+import { Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
-import { ApiError, type Bot } from "@/api";
-import { useBot, useCheck, useEvents, useVersions } from "@/api/queries";
+import { toast } from "sonner";
+import { api, ApiError, type Bot } from "@/api";
+import { errorText, useBot, useEvents, useVersions } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -68,8 +70,13 @@ function Page({ bot }: { bot: Bot }) {
   const navigate = useNavigate({ from: "/bots/$botId" });
   const events = useEvents(bot.id).data?.items ?? [];
   const versions = useVersions(bot.id).data ?? [];
-  // Back from Discord's install page: "Add to Discord" opens again, on that server or with what went wrong.
-  const returned: Returned = search.installError ? { error: search.installError } : search.installed && search.guildId ? { guildId: search.guildId } : null;
+  // Back from Discord's install screen: "Add to Discord" opens on what happened (in a channel; in a server, or with
+  // what went wrong).
+  const returned: Returned =
+    search.added && search.guildId && search.channelId ? { added: { guildId: search.guildId, channelId: search.channelId } }
+    : search.installed && search.guildId ? { guildId: search.guildId, ...(search.installError ? { error: search.installError } : {}) }
+    : search.installError ? { error: search.installError }
+    : null;
   const [adding, setAdding] = useState(!!returned);
   const [switching, setSwitching] = useState(false);
   const [section, setSection] = useState<Section>("activity");
@@ -88,6 +95,8 @@ function Page({ bot }: { bot: Bot }) {
       <header className="sticky top-0 z-30 flex h-[52px] flex-none items-center gap-2.5 border-b bg-background pr-3 pl-4">
         <BotPicture picture={bot.app?.avatarUrl} emoji={bot.avatarEmoji} className="size-6 text-[24px]" />
         <h1 className="truncate text-base font-semibold text-dc-strong">{bot.name}</h1>
+        <div className="flex-1" />
+        <AddButton bot={bot} onPick={() => setAdding(true)} />
       </header>
       <main className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-6 pt-6 pb-16">
         <div className="flex flex-wrap items-center gap-4">
@@ -121,7 +130,7 @@ function Page({ bot }: { bot: Bot }) {
               <MessageSquare />
               Build
             </Button>
-            <PrimaryAction bot={bot} onAdd={() => setAdding(true)} />
+            <PrimaryAction bot={bot} />
           </div>
         </div>
         <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} />
@@ -163,7 +172,9 @@ function Page({ bot }: { bot: Bot }) {
         returned={returned}
         onOpenChange={(open) => {
           setAdding(open);
-          if (!open && (search.installed || search.installError)) void navigate({ search: (prev) => ({ ...prev, installed: undefined, guildId: undefined, installError: undefined }), replace: true });
+          if (!open && (search.installed || search.added || search.installError)) {
+            void navigate({ search: (prev) => ({ ...prev, installed: undefined, added: undefined, guildId: undefined, channelId: undefined, installError: undefined }), replace: true });
+          }
         }}
         onDashboard={() => {
           setAdding(false);
@@ -175,20 +186,31 @@ function Page({ bot }: { bot: Bot }) {
   );
 }
 
-/** Add to Discord until it's there (once it has a command); then Publish changes, when there are some. */
-function PrimaryAction({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
+/**
+ * Add to Discord, always there: Discord's own screen picks the server and the channel, and the bot is in it when Discord
+ * sends the user back. A bot under its own Discord app adds that app to the server first, so it picks here instead.
+ */
+function AddButton({ bot, onPick }: { bot: Bot; onPick: () => void }) {
+  const go = useMutation({
+    mutationFn: () => api.installUrl(bot.id),
+    onSuccess: (url) => window.location.assign(url),
+    onError: (error) => toast.error(errorText(error)),
+  });
+  return (
+    <Button variant="blurple" size="sm" className="px-3.5" disabled={go.isPending} onClick={() => (bot.app ? onPick() : go.mutate())}>
+      {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}
+      <span className="max-sm:hidden">Add to Discord</span>
+      <span className="sm:hidden">Add</span>
+    </Button>
+  );
+}
+
+/** Publish changes, once it's in Discord and there are some (Add to Discord is in the header). */
+function PrimaryAction({ bot }: { bot: Bot }) {
   const pending = usePending(bot);
   const release = useRelease(bot);
-  const commands = useCheck(bot.id).data?.manifest?.commands?.length ?? 0;
   const inDiscord = bot.bindings.length > 0 && bot.releasedVersion !== null;
-  if (!inDiscord)
-    return commands > 0 || bot.releasedVersion !== null ? (
-      <Button variant="blurple" size="sm" className="px-3.5" onClick={onAdd}>
-        <Plug />
-        Add to Discord
-      </Button>
-    ) : null;
-  if (!pending) return null;
+  if (!inDiscord || !pending) return null;
   return (
     <Button variant="green" size="sm" className="px-3.5" disabled={release.isPending} onClick={() => release.mutate({})}>
       <Rocket />

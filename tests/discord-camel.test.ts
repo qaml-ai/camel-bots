@@ -1,0 +1,203 @@
+// `/camel` (src/discord/camel): the command's sync, its handler (answers, deferral, autocomplete), and `/camel add` and
+// `/camel remove`'s checks, against a fake camel bots and Discord faked at its HTTP boundary.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { InteractionType, MessageFlags, OptionType, ResponseType, type RawInteraction } from "../src/discord/api.ts";
+import { CAMEL, createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../src/discord/camel/index.ts";
+import { addCommand, NOT_A_MANAGER, NOT_IN_SERVER, removeCommand, type ChannelBots } from "../src/discord/camel/channels.ts";
+import { MemoryBotDirectory } from "../src/discord/directory.ts";
+import { nodeListener } from "../src/discord/http.ts";
+import { createInteractionHandler } from "../src/discord/interactions.ts";
+import { DiscordRest } from "../src/discord/rest.ts";
+import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+
+const APP = "500000000000000001";
+const GUILD = "100000000000000001";
+const CHANNEL = "200000000000000001";
+const THREAD = "200000000000000099";
+const ANA = { id: "300000000000000001", username: "ana", global_name: "Ana" };
+const BO: { id: string; username: string; global_name: string | null } = { id: "300000000000000002", username: "bo", global_name: null };
+const MANAGE_CHANNELS = String(1n << 4n);
+const MANAGE_GUILD = String(1n << 5n);
+const SEND_MESSAGES = String(1n << 11n);
+
+const fake = await new FakeRest().start();
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url });
+after(() => fake.stop());
+
+/** A fake camel bots: ana owns mochi (shared app) and rex (its own app); mochi is in CHANNEL. */
+function fakeBots() {
+  const bindings = new Map<string, Set<string>>([[CHANNEL, new Set(["mochi1"])]]);
+  const calls: string[] = [];
+  const owned = new Map([[ANA.id, [{ id: "mochi1", name: "mochi", app: null }, { id: "rex1", name: "rex", app: { id: "600000000000000001", name: "Rex" } }]]]);
+  const names = new Map([["mochi1", "mochi"], ["rex1", "rex"]]);
+  let rexInstalled = false;
+  const bots: ChannelBots = {
+    owned: async user => owned.get(user) ?? [],
+    async add(user, bot, guild, channel) {
+      calls.push(`add ${user} ${bot} ${guild} ${channel}`);
+      if (!owned.get(user)?.some(entry => entry.id === bot)) throw Object.assign(new Error("No such bot"), { status: 404, code: "not_found" });
+      if (bot === "rex1" && !rexInstalled) throw Object.assign(new Error("The bot's Discord app is not in that server: add it first"), { status: 409, code: "app_not_installed" });
+      if (channel === "200000000000000077") throw Object.assign(new Error("That channel is not a text channel of that server"), { status: 400, code: "invalid_request" });
+      bindings.set(channel, new Set([...(bindings.get(channel) ?? []), bot]));
+    },
+    inChannel: async (_guild, channel) => [...(bindings.get(channel) ?? [])].map(id => ({ id, name: names.get(id)! })),
+    async remove(bot, guild, channel) {
+      calls.push(`remove ${bot} ${guild} ${channel}`);
+      bindings.get(channel)?.delete(bot);
+    },
+    appInstallUrl: (app, guild) => `https://discord.com/oauth2/authorize?client_id=${app}&guild_id=${guild}`,
+    publicUrl: "https://bots.test",
+  };
+  return { bots, calls, bindings, installRex: () => (rexInstalled = true) };
+}
+
+function interaction(type: number, sub: string, options: Array<{ name: string; value: string; focused?: boolean }>, at: { user?: typeof ANA | typeof BO; permissions?: string; guild?: boolean; thread?: boolean } = {}): RawInteraction {
+  const user = at.user ?? ANA;
+  const inGuild = at.guild !== false;
+  return {
+    id: snowflake(), application_id: APP, type, token: `tok-${snowflake()}`,
+    ...(inGuild ? { guild_id: GUILD, member: { user, permissions: at.permissions ?? MANAGE_GUILD } } : { user }),
+    channel_id: at.thread ? THREAD : CHANNEL,
+    ...(at.thread ? { channel: { id: THREAD, type: 11, parent_id: CHANNEL } } : {}),
+    data: { name: CAMEL, type: 1, options: [{ name: sub, type: OptionType.SUB_COMMAND, options: options.map(o => ({ type: OptionType.STRING, ...o })) }] },
+  };
+}
+
+async function answer(handler: (i: RawInteraction) => Promise<Response | null>, i: RawInteraction) {
+  const response = await handler(i);
+  assert.ok(response, "a /camel interaction is answered");
+  return response.json() as Promise<{ type: number; data: { content?: string; flags?: number; choices?: Array<{ name: string; value: string }>; components?: any[] } }>;
+}
+
+test("/camel is created once, edited when it changes, left alone when it matches, and never touches other commands", async () => {
+  const subs = [addCommand(fakeBots().bots), removeCommand(fakeBots().bots)];
+  let registered: any[] = [{ id: "1", name: "other", description: "x", type: 1 }];
+  fake.handler = req => {
+    if (req.path !== `/applications/${APP}/commands` && !req.path.startsWith(`/applications/${APP}/commands/`)) return undefined;
+    if (req.method === "GET") return { body: registered };
+    if (req.method === "POST") { registered = [...registered, { ...req.body, id: "2" }]; return { body: registered.at(-1) }; }
+    if (req.method === "PATCH") { registered = registered.map(c => (c.id === "2" ? { ...c, ...req.body } : c)); return { body: registered.find(c => c.id === "2") }; }
+    return { status: 405, body: {} };
+  };
+  assert.equal(await syncCamelCommand(rest, APP, subs), "created");
+  const created = fake.find("POST", `/applications/${APP}/commands`).at(-1)!.body;
+  assert.deepEqual([created.name, created.contexts, created.integration_types, created.default_member_permissions], ["camel", [0, 1], [0], undefined]);
+  assert.deepEqual(created.options.map((o: { name: string }) => o.name), ["add", "remove"]);
+  assert.equal(created.options[0].options[0].autocomplete, true);
+  // As Discord answers it, with its defaults and ids.
+  registered = registered.map(c => (c.id === "2" ? { ...c, version: "9", application_id: APP, default_member_permissions: null } : c));
+  assert.equal(await syncCamelCommand(rest, APP, subs), "unchanged");
+  assert.equal(await syncCamelCommand(rest, APP, subs.slice(0, 1)), "updated");
+  assert.deepEqual(registered.find(c => c.id === "2").options.map((o: { name: string }) => o.name), ["add"]);
+  assert.equal(registered.find(c => c.id === "1").name, "other");
+  assert.equal(fake.find("PUT", /commands/).length + fake.find("DELETE", /commands/).length, 0);
+  fake.handler = () => undefined;
+});
+
+test("/camel add: the invoker's own bots only, in a server, with Manage Server or Manage Channels", async () => {
+  const { bots, calls, bindings, installRex } = fakeBots();
+  const handle = createCamelHandler({ subcommands: [addCommand(bots), removeCommand(bots)], rest });
+
+  // Autocomplete: the invoker's bots, filtered by what's typed; nobody else's.
+  const choices = async (value: string, user: typeof ANA | typeof BO = ANA) => (await answer(handle, interaction(InteractionType.AUTOCOMPLETE, "add", [{ name: "bot", value, focused: true }], { user }))).data.choices;
+  assert.deepEqual(await choices(""), [{ name: "mochi", value: "mochi1" }, { name: "rex (as Rex)", value: "rex1" }]);
+  assert.deepEqual(await choices("RE"), [{ name: "rex (as Rex)", value: "rex1" }]);
+  assert.deepEqual(await choices("", BO), []);
+  assert.equal((await answer(handle, interaction(InteractionType.AUTOCOMPLETE, "add", [{ name: "bot", value: "", focused: true }]))).type, ResponseType.AUTOCOMPLETE_RESULT);
+
+  const run = async (value: string, at: Parameters<typeof interaction>[3] = {}) => {
+    const reply = await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "add", [{ name: "bot", value }], at));
+    assert.equal(reply.type, ResponseType.CHANNEL_MESSAGE_WITH_SOURCE);
+    assert.equal(reply.data.flags, MessageFlags.EPHEMERAL);
+    return reply.data;
+  };
+  // Not a manager here, or not in a server: nothing happens.
+  assert.equal((await run("mochi1", { permissions: SEND_MESSAGES })).content, NOT_A_MANAGER);
+  assert.equal((await run("mochi1", { guild: false })).content, NOT_IN_SERVER);
+  // Someone else's bot, even by its id: not theirs to add.
+  assert.match((await run("mochi1", { user: BO })).content!, /no camel bots yet.*https:\/\/bots\.test/);
+  assert.deepEqual(calls, []);
+
+  // Manage Channels is enough; in a thread, the bot goes in its channel.
+  assert.equal((await run("mochi1", { permissions: MANAGE_CHANNELS, thread: true })).content, `mochi is in <#${CHANNEL}> now. Type / here to use its commands.`);
+  assert.deepEqual(calls, [`add ${ANA.id} mochi1 ${GUILD} ${CHANNEL}`]);
+  // A name typed without choosing works too; an unknown one says so.
+  assert.match((await run("Mochi")).content!, /mochi is in/);
+  assert.match((await run("nope")).content!, /no bot called nope/);
+
+  // A bot under its own app that isn't in the server: a link that adds it.
+  const needsApp = await run("rex1");
+  assert.match(needsApp.content!, /own Discord app, Rex, which isn't in this server/);
+  assert.equal(needsApp.components![0].components[0].url, `https://discord.com/oauth2/authorize?client_id=600000000000000001&guild_id=${GUILD}`);
+  installRex();
+  assert.match((await run("rex1")).content!, /rex is in/);
+  assert.ok(bindings.get(CHANNEL)!.has("rex1"));
+});
+
+test("/camel remove: any camel bot in the channel, for a manager", async () => {
+  const { bots, calls } = fakeBots();
+  const handle = createCamelHandler({ subcommands: [addCommand(bots), removeCommand(bots)], rest });
+  // Bo owns no bots but manages the channel: the channel's bots are offered, and removable.
+  const listed = await answer(handle, interaction(InteractionType.AUTOCOMPLETE, "remove", [{ name: "bot", value: "", focused: true }], { user: BO }));
+  assert.deepEqual(listed.data.choices, [{ name: "mochi", value: "mochi1" }]);
+  assert.equal((await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "remove", [{ name: "bot", value: "mochi1" }], { user: BO, permissions: SEND_MESSAGES }))).data.content, NOT_A_MANAGER);
+  assert.equal((await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "remove", [{ name: "bot", value: "mochi1" }], { user: BO }))).data.content, `mochi left <#${CHANNEL}>.`);
+  assert.deepEqual(calls, [`remove mochi1 ${GUILD} ${CHANNEL}`]);
+  assert.equal((await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "remove", [{ name: "bot", value: "mochi1" }]))).data.content, "There are no camel bots in this channel.");
+});
+
+test("/camel: a slow subcommand answers through a private deferral; a failing one says so; other interactions pass", async () => {
+  let release!: () => void;
+  const slow: CamelSubcommand = {
+    def: { type: OptionType.SUB_COMMAND, name: "slow", description: "Slow" },
+    run: () => new Promise(resolve => (release = () => resolve("done at last"))),
+  };
+  const broken: CamelSubcommand = { def: { type: OptionType.SUB_COMMAND, name: "broken", description: "Broken" }, run: async () => { throw new Error("boom"); } };
+  const errors: unknown[] = [];
+  const handle = createCamelHandler({ subcommands: [slow, broken], rest, budgetMs: 50, onError: error => errors.push(error) });
+  const i = interaction(InteractionType.APPLICATION_COMMAND, "slow", []);
+  const deferred = await answer(handle, i);
+  assert.deepEqual(deferred, { type: ResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: MessageFlags.EPHEMERAL } });
+  release();
+  await until(() => fake.find("PATCH", `/webhooks/${APP}/${i.token}/messages/@original`).length === 1);
+  const edit = fake.find("PATCH", `/webhooks/${APP}/${i.token}/messages/@original`)[0]!;
+  assert.equal(edit.body.content, "done at last");
+  assert.equal(edit.headers.authorization, undefined);
+
+  assert.match((await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "broken", []))).data.content!, /Something went wrong/);
+  assert.equal((errors[0] as Error).message, "boom");
+  assert.match((await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "gone", []))).data.content!, /isn't available/);
+  // Not /camel: the endpoint routes it to bots as before.
+  assert.equal(await handle({ ...i, data: { name: "mochi", options: [] } }), null);
+  assert.equal(await handle({ ...i, type: InteractionType.MESSAGE_COMPONENT, data: { name: CAMEL, custom_id: "x" } }), null);
+});
+
+test("the shared app's endpoint answers /camel after verifying the signature, and still routes bot commands", async () => {
+  const keys = ed25519();
+  const { bots } = fakeBots();
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "mochi1", name: "mochi" });
+  await directory.bind("mochi1", GUILD, [CHANNEL]);
+  const camel = createCamelHandler({ subcommands: [addCommand(bots)], rest });
+  const dispatched: unknown[] = [];
+  const handler = createInteractionHandler({ publicKey: keys.publicKeyHex, applicationId: APP, directory, rest, dispatch: e => void dispatched.push(e), camel, onError: () => {} });
+  const server = createServer(nodeListener(handler));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/interactions`;
+  const post = async (body: unknown, sign = true) => {
+    const text = JSON.stringify(body);
+    return fetch(url, { method: "POST", headers: { "content-type": "application/json", ...(sign ? signRequest(keys.privateKey, text) : {}) }, body: text });
+  };
+  const autocomplete = interaction(InteractionType.AUTOCOMPLETE, "add", [{ name: "bot", value: "", focused: true }]);
+  assert.equal((await post(autocomplete, false)).status, 401);
+  assert.deepEqual((await (await post(autocomplete)).json()).data.choices.map((c: { value: string }) => c.value), ["mochi1", "rex1"]);
+  // Another command's autocomplete still gets no choices.
+  assert.deepEqual(await (await post({ ...autocomplete, data: { name: "mochi", options: [] } })).json(), { type: ResponseType.AUTOCOMPLETE_RESULT, data: { choices: [] } });
+  const bot = await post({ id: snowflake(), application_id: APP, type: InteractionType.APPLICATION_COMMAND, token: "t", guild_id: GUILD, channel_id: CHANNEL, member: { user: ANA }, data: { name: "mochi", options: [{ name: "roll", type: OptionType.SUB_COMMAND }] } });
+  assert.equal((await bot.json()).type, ResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE);
+  await until(() => dispatched.length === 1);
+});
