@@ -172,7 +172,7 @@ test("connect: asked in the chat, added on the card's page for the owner only, n
   assert.equal(done.error, false, done.value);
   assert.deepEqual(done.value, {
     done: true, purpose: "connect", bot: { id: dice, name: "dice" },
-    app: { id: sparky.id, name: "Sparky", status: "ready", messageContent: true, requiresCodeGrant: true, installUrl: added.body.app.installUrl },
+    app: { id: sparky.id, name: "Sparky", status: "ready", messageContent: true, messages: "connecting", requiresCodeGrant: true, installUrl: added.body.app.installUrl },
   });
   for (const token of tokens) assert.equal(camelRun.saw(token), false, "camelRun saw a token");
 });

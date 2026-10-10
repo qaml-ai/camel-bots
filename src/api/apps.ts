@@ -25,6 +25,31 @@ export function appView(app: AppRecord, interactionsUrl: string) {
   };
 }
 
+/** How long a connection may be reconnecting before it counts as a problem (its own retries usually take seconds). */
+const RECONNECT_GRACE_MS = 2 * 60_000;
+
+/**
+ * Whether an app's bot hears messages now, for its owner and camel-builder: `messages` (arriving, connecting or not
+ * arriving) and, when they aren't arriving, `problem`, what is wrong and what to do, in words. Nothing once it recovers.
+ */
+export function appHealth(app: Pick<AppRecord, "applicationId" | "name" | "status" | "statusDetail" | "gateway">, now = Date.now()) {
+  if (app.status === "needs_token") {
+    return {
+      messages: "not arriving" as const,
+      problem: `Discord stopped accepting ${app.name}'s bot token (reset in the developer portal, or posted somewhere public), so the bot hears no messages and can't post; its slash commands still reach it. The person pastes a new token: request_bot_token with app ${app.applicationId}.`,
+    };
+  }
+  if (app.status === "disabled") return { messages: "not arriving" as const, problem: `${app.name} is disabled${app.statusDetail ? `: ${app.statusDetail}` : ""}.` };
+  const gateway = app.gateway;
+  if (!gateway) return { messages: "connecting" as const };
+  if (gateway.state === "connected") return { messages: "arriving" as const };
+  if (gateway.state === "reconnecting" && now - gateway.since.getTime() < RECONNECT_GRACE_MS) return { messages: "connecting" as const };
+  return {
+    messages: "not arriving" as const,
+    problem: `${app.name} has been disconnected from Discord since ${gateway.since.toISOString()}${gateway.detail ? ` (${gateway.detail})` : ""}, so its bot hears no messages; camel bots keeps reconnecting it by itself.`,
+  };
+}
+
 export function checkView(found: AppInspection, interactionsUrl: string, connected: boolean) {
   return {
     id: found.applicationId, botUserId: found.botUserId, name: found.name, appName: found.appName,

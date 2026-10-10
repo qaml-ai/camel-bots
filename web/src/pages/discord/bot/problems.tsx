@@ -89,6 +89,12 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         </Button>
       </Notice>
     );
+  else if (problem.kind === "disconnected")
+    shown = (
+      <Notice ref={notice} text={`${bot.name} isn't hearing messages right now: ${problem.app} lost its connection to Discord, and camel bots is reconnecting it by itself. Its slash commands still work.`}>
+        {null}
+      </Notice>
+    );
   else if (problem.kind === "paused")
     shown = (
       <Notice ref={notice} icon="info" text={`${bot.name} is paused. It ignores messages and commands until you resume it.`}>

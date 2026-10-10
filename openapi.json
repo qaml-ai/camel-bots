@@ -2379,6 +2379,19 @@
           "oneScreenInstall": {
             "type": "boolean",
             "description": "The app has a client secret: Add to Discord picks the server and channel on Discord's screen"
+          },
+          "messages": {
+            "type": "string",
+            "enum": [
+              "arriving",
+              "connecting",
+              "not arriving"
+            ],
+            "description": "Whether the bot hears messages now (its app's gateway connection)"
+          },
+          "problem": {
+            "description": "When messages aren't arriving: what is wrong and what to do",
+            "type": "string"
           }
         },
         "required": [
@@ -2386,7 +2399,8 @@
           "name",
           "avatarUrl",
           "status",
-          "oneScreenInstall"
+          "oneScreenInstall",
+          "messages"
         ]
       },
       "Bot": {

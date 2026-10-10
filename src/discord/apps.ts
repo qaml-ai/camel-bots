@@ -62,6 +62,14 @@ export function appInstallUrl(applicationId: Snowflake, guildId?: Snowflake): st
 
 export type AppStatus = "ready" | "needs_token" | "disabled";
 
+/** How an app's gateway connection is doing: messages reach its bot only while `connected`. */
+export interface AppGateway {
+  state: "connected" | "reconnecting" | "offline";
+  /** Why, in words (a close code), or null. */
+  detail: string | null;
+  since: Date;
+}
+
 /** What a client secret is sealed under: not the token's, so neither opens as the other. */
 const secretContext = (applicationId: Snowflake) => `${applicationId}:client-secret`;
 
@@ -98,6 +106,8 @@ export interface AppRecord {
   activity: string | null;
   /** The bot it serves, or null while it serves none. */
   bot: string | null;
+  /** Its gateway connection as the node holding it last said (app-gateways.ts); null before it first connected with this token. */
+  gateway: AppGateway | null;
   /** Whether its OAuth2 client secret is set (Add to Discord is then one Discord screen for it too). */
   hasClientSecret: boolean;
   createdAt: Date;
@@ -272,13 +282,14 @@ export function checkImage(dataUri: string, field: string): string {
 
 const COLUMNS = `a.application_id, a.owner, a.bot_user_id, a.name, a.avatar, a.banner, a.description, a.public_key, a.flags, a.token_generation,
   a.status, a.status_detail, a.activity, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot,
-  a.client_secret is not null as has_client_secret`;
+  a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since`;
 
 function record(row: Record<string, any>): AppRecord {
   return {
     applicationId: row.application_id, owner: row.owner, botUserId: row.bot_user_id, name: row.name, avatar: row.avatar, banner: row.banner,
     description: row.description, publicKey: row.public_key, flags: Number(row.flags), generation: row.token_generation, status: row.status,
     statusDetail: row.status_detail, activity: row.activity, bot: row.bot ?? null, hasClientSecret: row.has_client_secret === true,
+    gateway: row.gateway_state ? { state: row.gateway_state, detail: row.gateway_detail ?? null, since: row.gateway_since } : null,
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
@@ -353,7 +364,8 @@ export class DiscordApps {
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ready')
          on conflict (application_id) do update set bot_user_id = excluded.bot_user_id, name = excluded.name, avatar = excluded.avatar,
            banner = excluded.banner, description = excluded.description, public_key = excluded.public_key, flags = excluded.flags,
-           token = excluded.token, token_generation = discord_apps.token_generation + 1, status = 'ready', status_detail = null, updated_at = now()`,
+           token = excluded.token, token_generation = discord_apps.token_generation + 1, status = 'ready', status_detail = null,
+           gateway_state = null, gateway_detail = null, gateway_since = now(), updated_at = now()`,
         [found.applicationId, owner, found.botUserId, found.name, found.avatar, found.banner, found.description, found.publicKey, found.flags, sealed],
       );
       return !existing;
@@ -594,6 +606,19 @@ export class DiscordApps {
     } catch (error) {
       throw new AppError("discord", 502, discordFailure("Discord couldn't list the bot's servers", error, applicationId));
     }
+  }
+
+  /**
+   * Record how the connection of token `generation` is doing, when it changed (a newer token's connection is left alone).
+   * `since` moves only when the state does.
+   */
+  async setGateway(applicationId: Snowflake, generation: number, state: AppGateway["state"], detail: string | null = null): Promise<void> {
+    await this.#options.db.query(
+      `update discord_apps set gateway_detail = $4,
+         gateway_since = case when gateway_state is distinct from $3 then now() else gateway_since end, gateway_state = $3
+       where application_id = $1 and token_generation = $2 and (gateway_state is distinct from $3 or gateway_detail is distinct from $4)`,
+      [applicationId, generation, state, detail],
+    );
   }
 
   /** Record what Discord said of the app's flags (the gateway learns them again after a 4014). */

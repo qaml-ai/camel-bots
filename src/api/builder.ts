@@ -6,7 +6,7 @@ import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { appInstallUrl, MAX_APPS_PER_OWNER, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
-import { appView } from "./apps.ts";
+import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
 import { DraftProject, Drafts, draftOf, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
@@ -825,7 +825,7 @@ export class Builder {
       await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, bot.id]);
     });
     const [glance, [listed]] = await Promise.all([this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id)]);
-    return { bot, ...glance, status: listed.status, app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status } };
+    return { bot, ...glance, status: listed.status, app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) } };
   }
 
   /**
@@ -909,7 +909,8 @@ export class Builder {
   /** An app as the tools show it. */
   private appBrief(app: AppRecord) {
     const view = appView(app, this.appsOn().interactionsUrl(app.applicationId));
-    return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent };
+    const { messages, problem } = appHealth(app);
+    return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent, messages, ...(problem ? { problem } : {}) };
   }
 
   /**
@@ -1108,7 +1109,7 @@ export class Builder {
           return {
             bots: listed.slice(0, MAX_BOTS).map(entry => ({
               id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
-              app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status },
+              app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status, messages: entry.app.messages, ...(entry.app.problem ? { problem: entry.app.problem } : {}) },
               channels: entry.bindings.slice(0, MAX_CHANNELS), ...(entry.bindings.length > MAX_CHANNELS ? { moreChannels: entry.bindings.length - MAX_CHANNELS } : {}),
               open: typeof open === "object" && entry.id === open.id,
             })),

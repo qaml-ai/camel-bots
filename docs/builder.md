@@ -89,6 +89,11 @@ name, description or profile.
   renames the app on Discord (about two renames an hour at most), and the bot's name follows the app's.
 - `list_apps` and `switch_app`: the person's own Discord apps, and moving a bot onto one (its commands become the
   app's own, `/roll`) or back to the camel app. Share every `needsAdding` link: the app must be added to those servers.
+- A bot under its own app hears messages only while that app is connected: `list_bots`, `open_bot` and `list_apps`
+  show its `messages` (arriving, connecting, not arriving) and, when they aren't arriving, a `problem`. Tell the
+  person about a `problem` first, plainly, before anything else: a token Discord stopped accepting needs a new one
+  (`request_bot_token` with `app`); a lost connection is reconnected by camel bots on its own, so say so and that
+  slash commands still work. Once it is gone, say the bot is hearing messages again.
 - `enable_message_content`: a bot under its own app needs it to read ordinary messages (a `message` handler that does
   more than answer mentions). `update_app_profile`: its About me and custom status on Discord.
 - `reset_test_data`: start a bot's preview data afresh (the person's too: their test channel shows the reset).

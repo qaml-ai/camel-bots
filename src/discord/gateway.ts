@@ -99,6 +99,8 @@ export class Shard extends EventEmitter {
   #attempts = 0;
   #presence: Presence | undefined;
   #handshake: NodeJS.Timeout | null = null;
+  /** Between READY or RESUMED and the connection's end: events are flowing. */
+  #live = false;
 
   constructor(options: ShardOptions) {
     super();
@@ -122,12 +124,17 @@ export class Shard extends EventEmitter {
   get sessionId() {
     return this.#sessionId;
   }
+  /** Whether the session is up (READY or RESUMED on the current connection). */
+  get live() {
+    return this.#live;
+  }
   get seq() {
     return this.#seq;
   }
 
   connect(): void {
     this.#stopped = false;
+    this.#live = false;
     const resuming = this.#canResume();
     const base = (resuming && this.#resumeUrl) || this.#options.url;
     const url = new URL(base);
@@ -162,6 +169,7 @@ export class Shard extends EventEmitter {
   handoff(): GatewaySession | null {
     const session = this.#canResume() && this.#resumeUrl ? { sessionId: this.#sessionId!, seq: this.#seq!, resumeUrl: this.#resumeUrl } : null;
     this.#stopped = true;
+    this.#live = false;
     this.#stopHeartbeat();
     this.#clearHandshake();
     const ws = this.#ws;
@@ -175,6 +183,7 @@ export class Shard extends EventEmitter {
   /** Close for good (ends the session). */
   stop(): void {
     this.#stopped = true;
+    this.#live = false;
     this.#stopHeartbeat();
     this.#clearHandshake();
     const ws = this.#ws;
@@ -221,7 +230,10 @@ export class Shard extends EventEmitter {
         return;
       case GatewayOp.DISPATCH: {
         this.#attempts = 0;
-        if (payload.t === "READY" || payload.t === "RESUMED") this.#clearHandshake();
+        if (payload.t === "READY" || payload.t === "RESUMED") {
+          this.#clearHandshake();
+          this.#live = true;
+        }
         if (payload.t === "READY") {
           const d = payload.d as { session_id: string; resume_gateway_url: string };
           this.#sessionId = d.session_id;
@@ -306,6 +318,7 @@ export class Shard extends EventEmitter {
 
   /** Drop the current socket without waiting for its close handshake (a zombie may never finish it) and reconnect. */
   #reconnect(resume: boolean, delayMs?: number): void {
+    this.#live = false;
     const ws = this.#ws;
     this.#ws = null;
     this.#stopHeartbeat();
@@ -321,6 +334,7 @@ export class Shard extends EventEmitter {
   }
 
   #onClose(code: number): void {
+    this.#live = false;
     this.#ws = null;
     this.#stopHeartbeat();
     this.#clearHandshake();
@@ -418,6 +432,11 @@ export class Gateway extends EventEmitter {
 
   setPresence(presence: Presence): void {
     for (const shard of this.shards) shard.setPresence(presence);
+  }
+
+  /** Whether every shard's session is up (false before `start` made them). */
+  get live(): boolean {
+    return this.shards.length > 0 && this.shards.every((shard) => shard.live);
   }
 }
 

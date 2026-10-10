@@ -29,6 +29,8 @@ export const AppStatus = z.enum(["ready", "needs_token", "disabled"]);
 export const BotApp = z.object({
   id: snowflake, name: z.string(), avatarUrl: z.string().nullable(), status: AppStatus,
   oneScreenInstall: z.boolean().describe("The app has a client secret: Add to Discord picks the server and channel on Discord's screen"),
+  messages: z.enum(["arriving", "connecting", "not arriving"]).describe("Whether the bot hears messages now (its app's gateway connection)"),
+  problem: z.string().optional().describe("When messages aren't arriving: what is wrong and what to do"),
 }).meta({ id: "BotApp" });
 
 export const Bot = z.object({

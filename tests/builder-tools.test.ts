@@ -178,7 +178,7 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   assert.equal(own.error, false, own.value);
   assert.deepEqual(owns[1].value.bot, own.value.bot);
   pebble = own.value.bot.id;
-  assert.deepEqual([own.value.bot.name, own.value.app], ["pebble", { id: pebbleApp.id, name: "Pebble", status: "ready" }]);
+  assert.deepEqual([own.value.bot.name, own.value.app], ["pebble", { id: pebbleApp.id, name: "Pebble", status: "ready", messages: "connecting" }]);
   assert.equal(await mountedAt(asAna.agent), await draftVolume(pebble));
   // An app that runs a bot already, or someone else's: refused.
   assert.match((await tool("create_bot", { description: "x", app: pebbleApp.id })).value, /already runs another bot/);

@@ -780,6 +780,13 @@ export interface components {
             status: "ready" | "needs_token" | "disabled";
             /** @description The app has a client secret: Add to Discord picks the server and channel on Discord's screen */
             oneScreenInstall: boolean;
+            /**
+             * @description Whether the bot hears messages now (its app's gateway connection)
+             * @enum {string}
+             */
+            messages: "arriving" | "connecting" | "not arriving";
+            /** @description When messages aren't arriving: what is wrong and what to do */
+            problem?: string;
         };
         Bot: {
             id: string;

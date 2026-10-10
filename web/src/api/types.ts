@@ -43,6 +43,10 @@ export const botAppSchema = z.object({
   status: appStatusSchema,
   /** The app has a client secret: Add to Discord picks the server and channel on Discord's screen (absent: no). */
   oneScreenInstall: z.boolean().optional(),
+  /** Whether the bot hears messages now (its app's gateway connection); absent from older servers. */
+  messages: z.enum(["arriving", "connecting", "not arriving"]).optional(),
+  /** When messages aren't arriving: what is wrong, in words. */
+  problem: z.string().optional(),
 });
 export type BotApp = z.infer<typeof botAppSchema>;
 

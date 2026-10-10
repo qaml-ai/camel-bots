@@ -13,7 +13,13 @@
  *
  * On drain, `handoff()` closes every connection resumably and saves its session under `app:<id>:<generation>`
  * (gateway-state.ts); the next node to connect that app with that token resumes it, so what Discord sent in between
- * still reaches the bot. Each connection change is logged (`app_gateway_ready`, `_resumed`, `_closed`, `_stalled`).
+ * still reaches the bot. Each connection change is logged (`app_gateway_ready`, `_resumed`, `_closed`, `_stalled`) and
+ * recorded on the app (`DiscordApps.setGateway`: connected, reconnecting, offline), so its owner and camel-builder can
+ * tell on any node whether its bot hears messages.
+ *
+ * A watchdog backs up each connection's own reconnects (gateway.ts: missed heartbeat acks, handshake timeouts, closes,
+ * with backoff, resuming when it can): a connection that hasn't been up for `staleMs` is dropped and connected afresh.
+ * A new token (the owner pasted one on any node: Postgres says so) reconnects at the next reconcile, every `intervalMs`.
  *
  * Later these can be leased across gateway nodes like bots (an `app:<id>` actor in the ownership table): `reconcile`
  * would only take the apps this node holds.
@@ -21,7 +27,7 @@
 
 import type { MessageEvent, Snowflake } from "../types.ts";
 import type { RawMessage } from "./api.ts";
-import { AppFlags, appIntents, type AppClient, type AppRecord, type DiscordApps } from "./apps.ts";
+import { AppFlags, appIntents, type AppClient, type AppGateway, type AppRecord, type DiscordApps } from "./apps.ts";
 import type { BotDirectory } from "./directory.ts";
 import { Gateway } from "./gateway.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
@@ -43,6 +49,8 @@ export interface AppGatewaysOptions {
   intervalMs?: number;
   /** How often each connected app's token is checked with Discord (default 5 minutes). */
   checkMs?: number;
+  /** How long a connection may stay down (not READY or RESUMED) before the watchdog connects it afresh (default 2 minutes). */
+  staleMs?: number;
   /** After a connection fails for good (a fatal close), how long before it is tried again. */
   retryMs?: number;
   /** Passed to each app's connection (tests use short ones). */
@@ -63,6 +71,10 @@ interface Connection {
   rest: AppClient["rest"] | null;
   /** When its token was last checked with Discord. */
   checkedAt: number;
+  /** When the watchdog first saw it down (null: up). */
+  downSince: number | null;
+  /** Its state writes, in order. */
+  recorded: Promise<void>;
   /** Set when it closed for good: when it may be tried again. */
   retryAt: number | null;
 }
@@ -151,6 +163,16 @@ export class AppGateways {
         connection.activity = app.activity;
         connection.gateway.setPresence({ activity: app.activity });
       }
+      if (connection?.gateway) {
+        if (connection.gateway.live) connection.downSince = null;
+        else if ((connection.downSince ??= Date.now()) <= Date.now() - (this.#options.staleMs ?? 120_000)) {
+          log("app_gateway_restarted", { app: app.applicationId, generation: connection.generation, downMs: Date.now() - connection.downSince });
+          connection.gateway.stop();
+          this.#connections.delete(app.applicationId);
+          await this.#connect(app);
+          continue;
+        }
+      }
       if (connection?.gateway && connection.rest && Date.now() - connection.checkedAt >= (this.#options.checkMs ?? 300_000)) {
         // A 401 marks the token generation needs_token (the client's onUnauthorized); the next reconcile drops it.
         connection.checkedAt = Date.now();
@@ -160,7 +182,12 @@ export class AppGateways {
   }
 
   async #connect(app: AppRecord): Promise<void> {
-    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), activity: app.activity, name: app.name, gateway: null, rest: null, checkedAt: Date.now(), retryAt: null };
+    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), activity: app.activity, name: app.name, gateway: null, rest: null, checkedAt: Date.now(), downSince: null, recorded: Promise.resolve(), retryAt: null };
+    const record = (state: AppGateway["state"], detail: string | null = null) => {
+      connection.recorded = connection.recorded
+        .then(() => this.#options.apps.setGateway(app.applicationId, app.generation, state, detail))
+        .catch((error) => this.#error(error));
+    };
     this.#connections.set(app.applicationId, connection);
     const failed = () => {
       connection.gateway?.stop();
@@ -203,12 +230,13 @@ export class AppGateways {
       // One line per connection change (rare), so whether an app is connected is visible in the logs.
       const fields = { app: app.applicationId, generation: app.generation };
       gateway.on("resuming", () => log("app_gateway_resuming", fields));
-      gateway.on("ready", () => log("app_gateway_ready", fields));
-      gateway.on("resumed", () => log("app_gateway_resumed", fields));
-      gateway.on("closed", (code: number) => log("app_gateway_closed", { ...fields, code }));
-      gateway.on("stalled", () => log("app_gateway_stalled", fields));
+      gateway.on("ready", () => { log("app_gateway_ready", fields); record("connected"); });
+      gateway.on("resumed", () => { log("app_gateway_resumed", fields); record("connected"); });
+      gateway.on("closed", (code: number) => { log("app_gateway_closed", { ...fields, code }); record("reconnecting", `Discord closed the connection (${code})`); });
+      gateway.on("stalled", () => { log("app_gateway_stalled", fields); record("reconnecting", "Discord didn't finish connecting in time"); });
       gateway.on("fatal", (code: number) => {
         console.error(JSON.stringify({ type: "app_gateway_fatal", app: app.applicationId, code }));
+        record("offline", code === 4004 ? "Discord refused the bot token (4004)" : code === 4014 ? "Discord refused the Message Content intent (4014)" : `Discord refused the connection (${code})`);
         failed();
         if (code === 4004) {
           void this.#options.apps.markNeedsToken(app.applicationId, app.generation, "Discord rejected the bot token when connecting (it was reset).").catch((error) => this.#error(error));
@@ -223,6 +251,7 @@ export class AppGateways {
       await gateway.start();
     } catch (error) {
       this.#error(error);
+      record("reconnecting", "Couldn't start the connection to Discord; trying again");
       failed();
     }
   }
