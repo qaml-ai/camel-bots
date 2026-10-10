@@ -450,5 +450,20 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   await db.query("update builder_preview_spend set usd = 2 where owner = $1", [USERS.ana.id]);
   assert.equal((await send(ana, CHAT_PATH, "a new day")).status, 200);
   assert.deepEqual(agent.spendLimit, { usd: 8, spent: 0 });
+  // The limit set under a smaller budget ($5; a row from before the budget was kept has none) and used up, so camelRun
+  // refuses the agent's runs: once a deploy raised the budget, the next message sets it again, to what the day left.
+  await db.query("update builder_agents set spend_usd = null where owner = $1", [USERS.ana.id]);
+  agent.spendLimit = { usd: 3, spent: 3.24 };
+  assert.equal((await send(ana, CHAT_PATH, "raised")).status, 200);
+  assert.deepEqual(agent.spendLimit, { usd: 4.76, spent: 0 });
+  agent.spendLimit = { usd: 4.76, spent: 0.5 };
+  assert.equal((await send(ana, CHAT_PATH, "same budget")).status, 200);
+  assert.deepEqual(agent.spendLimit, { usd: 4.76, spent: 0.5 }, "set once per change");
+  assert.equal((await call(ana, "GET", "/api/builder/budget")).body.spentUsd, 5.74);
+  // Lowered, the same: the day's spend so far is kept.
+  await db.query("update builder_agents set spend_usd = 20 where owner = $1", [USERS.ana.id]);
+  agent.spendLimit = { usd: 4.76, spent: 0.1 };
+  assert.equal((await send(ana, CHAT_PATH, "lowered")).status, 200);
+  assert.deepEqual(agent.spendLimit, { usd: 4.66, spent: 0 });
   await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
 });

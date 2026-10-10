@@ -479,8 +479,9 @@ export class Builder {
    * in a sentence for them. At most `limits.messages` in `limits.windowMs`, and `limits.dailyUsd` of spend per UTC day:
    * their builder's turns and their previews' AI together. The turns' spend is camelRun's to count and stop: the agent's
    * own spend limit, set afresh (and so counted from zero) on the first message of each day to what previews left of
-   * the day's, counts every turn's model calls and transcriptions, wherever the turn came from. A message that is let
-   * through counts towards the rate.
+   * the day's, counts every turn's model calls and transcriptions, wherever the turn came from. When the budget changed
+   * since (a deploy raised or lowered it), the next message sets it again to what is left, keeping what was spent. A
+   * message that is let through counts towards the rate.
    */
   async admit(owner: string, agent: string): Promise<string | null> {
     const { db } = this.config;
@@ -492,16 +493,26 @@ export class Builder {
     }
     const previews = await previewSpent(db, owner);
     const { rows: [limit] } = await db.query(
-      "select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current from builder_agents where owner = $1", [owner, agent]);
+      "select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, spend_usd, spend_before from builder_agents where owner = $1", [owner, agent]);
+    // Today's spend under earlier limits: kept when the budget changed mid-day, gone on a new day (or a new agent).
+    let before = 0;
     if (limit?.current) {
+      before = Number(limit.spend_before);
       const spent = await this.agentSpent(agent);
-      if (spent + previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
-    } else {
-      if (previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
-      // A new day (or a new agent): the limit set again, counting from zero, to what previews left of the day's.
-      await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.round((dailyUsd - previews) * 1e6) / 1e6 } }, INPUTS_CALL_MS, "set the agent's spend limit");
-      await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2 where owner = $1", [owner, agent]);
-    }
+      if (before + spent + previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
+      if (Number(limit.spend_usd) === dailyUsd) return this.counted(owner);
+      // The budget changed since the limit was set (a deploy raised or lowered it): set again, counting on from here.
+      before += spent;
+    } else if (previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
+    // The limit set again, counting from zero, to what previews and today's earlier limits left of the day's.
+    await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.round((dailyUsd - previews - before) * 1e6) / 1e6 } }, INPUTS_CALL_MS, "set the agent's spend limit");
+    await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2, spend_usd = $3, spend_before = $4 where owner = $1", [owner, agent, dailyUsd, before]);
+    return this.counted(owner);
+  }
+
+  /** A message let through: it counts towards the rate. */
+  private async counted(owner: string): Promise<null> {
+    const { db } = this.config;
     await db.query("insert into builder_sends (owner) values ($1)", [owner]);
     // A builder turn, for operations (src/ops): kept 14 days, unlike builder_sends.
     void opsEvent(db, "builder_send", owner);
@@ -523,8 +534,8 @@ export class Builder {
   /** What the owner's camel-builder turns spent today: none until its limit is set for the day (admit). */
   private async builderSpent(owner: string): Promise<number> {
     const { rows: [row] } = await this.config.db.query(
-      "select agent from builder_agents where owner = $1 and spend_agent = agent and spend_day = (now() at time zone 'utc')::date", [owner]);
-    return row ? this.agentSpent(row.agent) : 0;
+      "select agent, spend_before from builder_agents where owner = $1 and spend_agent = agent and spend_day = (now() at time zone 'utc')::date", [owner]);
+    return row ? Number(row.spend_before) + await this.agentSpent(row.agent) : 0;
   }
 
   /** The owner's camel-builder budget left today before their previews' own spend: what previews' AI comes out of. */
