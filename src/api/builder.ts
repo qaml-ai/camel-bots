@@ -84,6 +84,9 @@ const LOCK_WAIT = "5s";
 const LOCKED_CALL_MS = 5_000;
 /** How long a call to camelRun's inputs (a token request's) waits for its answer, and report_issue for the history. */
 const INPUTS_CALL_MS = 10_000;
+/** A read camelRun answers 503 (another node serves the agent as it moves) is tried this many times in all, this far apart (growing). */
+const READ_TRIES = 3;
+const READ_RETRY_MS = 200;
 /**
  * How long a token being added holds its request (submitToken) at each step, at most: well past the steps' own
  * deadlines (camelRun's inputs 10 s, two token checks at 15 s each, Discord taking the endpoint 30 s, the vault, the
@@ -430,8 +433,12 @@ export class Builder {
     return this.operatorCall(method, path, body, LOCKED_CALL_MS, `${method === "GET" ? "read" : "change"} the agent's files`);
   }
 
-  /** One call to camelRun's API with the operator's key, made once, with a deadline; `what` it was for, in its error. */
-  private async operatorCall(method: string, path: string, body: unknown, deadlineMs: number, what: string): Promise<unknown> {
+  /**
+   * One call to camelRun's API with the operator's key, with a deadline; `what` it was for, in its error. Made once, but
+   * for a read that camelRun answers 503 (another of its nodes serves the agent right now, as it moves): that is asked
+   * again, up to READ_TRIES times in all.
+   */
+  private async operatorCall(method: string, path: string, body: unknown, deadlineMs: number, what: string, tries = method === "GET" ? READ_TRIES : 1): Promise<unknown> {
     let response: Response;
     try {
       response = await (this.config.camelRun.fetch ?? fetch)(new URL(path, this.config.camelRun.url), {
@@ -443,6 +450,10 @@ export class Builder {
       throw new Error(`camelRun didn't answer (${(error as Error).name === "TimeoutError" ? `in ${deadlineMs / 1000} s` : (error as Error).message}); try again`);
     }
     const value = await response.json().catch(() => null) as { error?: unknown } | null;
+    if (response.status === 503 && tries > 1) {
+      await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS * (READ_TRIES - tries + 1)));
+      return this.operatorCall(method, path, body, deadlineMs, what, tries - 1);
+    }
     // A redirect is never followed (the API key goes nowhere else), and is no answer.
     if (!response.ok) throw Object.assign(new Error(`camelRun refused to ${what} (${response.status}${typeof value?.error === "string" ? `: ${value.error}` : ""})`), { status: response.status });
     return value;
@@ -550,9 +561,18 @@ export class Builder {
     return this.limits.dailyUsd - await this.builderSpent(owner);
   }
 
-  /** GET /api/builder/budget: the owner's camel-builder budget today, and what their builder and previews spent of it. */
+  /**
+   * GET /api/builder/budget: the owner's camel-builder budget today, and what their builder and previews spent of it.
+   * camelRun still busy after its retries is a 503 to try again, not a server error.
+   */
   async budget(owner: string): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number }> {
-    const [builder, previews] = await Promise.all([this.builderSpent(owner), previewSpent(this.config.db, owner)]);
+    const [builder, previews] = await Promise.all([
+      this.builderSpent(owner).catch(error => {
+        if ((error as { status?: number }).status === 503) throw new ApiError(503, "busy", "Couldn't read today's spend just now. Try again in a moment.");
+        throw error;
+      }),
+      previewSpent(this.config.db, owner),
+    ]);
     return { dailyUsd: this.limits.dailyUsd, spentUsd: Math.round((builder + previews) * 1e6) / 1e6, previewsUsd: Math.round(previews * 1e6) / 1e6 };
   }
 
