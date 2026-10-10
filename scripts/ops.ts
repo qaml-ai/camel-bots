@@ -58,6 +58,8 @@ function token(): string {
 async function get(path: string): Promise<any> {
   const response = await fetch(new URL(`/ops/${path}`, base), { headers: { authorization: `Bearer ${token()}` }, signal: AbortSignal.timeout(60_000) });
   const body = await response.json().catch(() => null) as any;
+  // A node without OPS_TOKEN (say, one still on an older revision mid-deploy) answers the web app's page instead.
+  if (response.ok && body === null) die(`${base} answered a page, not the ops API: that node has no OPS_TOKEN (mid-deploy? try again in a minute)`);
   if (!response.ok) die(`${response.status}: ${body?.error ?? response.statusText}${body?.matches ? ` (${JSON.stringify(body.matches)})` : ""}`);
   return body;
 }
