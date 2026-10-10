@@ -1,10 +1,14 @@
 /**
- * Threads, channels and history for bots (ctx.discord.createThread and the rest): their arguments checked, as both the
- * live host (host.ts) and a preview's (src/app/preview.ts) take them, the manifest capabilities they need, and the
- * shapes Discord takes and gives back. Which channels a bot may touch is the live host's to decide.
+ * Threads, channels, history, moderation and roles for bots (ctx.discord.createThread, ban, addRole and the rest): their
+ * arguments checked, as both the live host (host.ts) and a preview's (src/app/preview.ts) take them, the manifest
+ * capabilities they need, and the shapes Discord takes and gives back. Which channels a bot may touch is the live
+ * host's to decide.
  */
 
-import type { ChannelOptions, FetchOptions, FetchedMessage, Snowflake, ThreadEdit, ThreadOptions } from "../types.ts";
+import type {
+  BanOptions, ChannelOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
+  PermissionTarget, RoleEdit, RoleOptions, RolePermission, Snowflake, ThreadEdit, ThreadOptions,
+} from "../types.ts";
 import { Permissions, displayName, isSnowflake, type RawMessage } from "./api.ts";
 import { attachmentsOf } from "./messages.ts";
 
@@ -45,6 +49,16 @@ export const MANAGE_LIMITS = Object.freeze({
   /** Threads and channels a bot makes per minute, on top of its Discord actions' rate. */
   createsPerMinute: 10,
   fetch: { default: 50, max: 100 },
+  /** Moderation and role actions a bot takes per minute (bans, kicks, timeouts, roles given, roles made, overwrites). */
+  moderationPerMinute: 30,
+  /** Roles a bot has made and not deleted, per server. */
+  liveRoles: 50,
+  /** A reason's characters: the audit log takes 512, with the bot's name before it. */
+  reason: 400,
+  /** How far back a ban deletes messages: 7 days. */
+  banDeleteSeconds: 604_800,
+  /** The longest timeout: 28 days. */
+  timeoutSeconds: 2_419_200,
 });
 
 const ARCHIVE_MINUTES = [60, 1440, 4320, 10080] as const;
@@ -54,13 +68,48 @@ export const MEMBER_ALLOW = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES
 /** What the app lets itself do in a private channel it makes: its basic permissions, which it has in the server. */
 export const SELF_ALLOW = MEMBER_ALLOW | Permissions.SEND_MESSAGES_IN_THREADS | Permissions.EMBED_LINKS | Permissions.ADD_REACTIONS;
 
-export type Capability = "channels" | "history";
+export type Capability = "channels" | "history" | "moderation" | "roles";
 
-/** Refuse a call the manifest doesn't declare: the owner approves `channels` and `history` when publishing. */
-export function requireCapability(capabilities: Partial<Record<Capability, boolean>>, capability: Capability, call: string): void {
-  if (capabilities[capability]) return;
-  throw new HostError(`ctx.discord.${call} needs \`${capability}: true\` in the bot's manifest (publish it again after adding it)`);
+/**
+ * Refuse a call the manifest doesn't declare: the owner approves `channels`, `history`, `moderation` and `roles` when
+ * publishing. With several, any one of them will do.
+ */
+export function requireCapability(capabilities: Partial<Record<Capability, boolean>>, capability: Capability | Capability[], call: string): void {
+  const any = Array.isArray(capability) ? capability : [capability];
+  if (any.some(name => capabilities[name])) return;
+  throw new HostError(`ctx.discord.${call} needs ${any.map(name => `\`${name}: true\``).join(" or ")} in the bot's manifest (publish it again after adding it)`);
 }
+
+/** What each named permission is in Discord's bits: never Administrator, Manage Server or Manage Webhooks. */
+export const ROLE_PERMISSION_BITS: Readonly<Record<RolePermission, bigint>> = Object.freeze({
+  view: Permissions.VIEW_CHANNEL,
+  send: Permissions.SEND_MESSAGES,
+  history: Permissions.READ_MESSAGE_HISTORY,
+  react: Permissions.ADD_REACTIONS,
+  attach: Permissions.ATTACH_FILES,
+  embed: Permissions.EMBED_LINKS,
+  threads: Permissions.SEND_MESSAGES_IN_THREADS,
+  createThreads: Permissions.CREATE_PUBLIC_THREADS,
+  externalEmojis: Permissions.USE_EXTERNAL_EMOJIS,
+  useCommands: Permissions.USE_APPLICATION_COMMANDS,
+  connect: Permissions.CONNECT,
+  speak: Permissions.SPEAK,
+  mentionEveryone: Permissions.MENTION_EVERYONE,
+  manageMessages: Permissions.MANAGE_MESSAGES,
+  manageThreads: Permissions.MANAGE_THREADS,
+  manageChannels: Permissions.MANAGE_CHANNELS,
+  manageRoles: Permissions.MANAGE_ROLES,
+  manageNicknames: Permissions.MANAGE_NICKNAMES,
+  changeNickname: Permissions.CHANGE_NICKNAME,
+  kick: Permissions.KICK_MEMBERS,
+  ban: Permissions.BAN_MEMBERS,
+  timeout: Permissions.MODERATE_MEMBERS,
+});
+/** The ones a channel's overwrite takes (the rest are the server's). */
+export const CHANNEL_PERMISSION_NAMES: readonly ChannelPermission[] = Object.freeze([
+  "view", "send", "history", "react", "attach", "embed", "threads", "createThreads", "externalEmojis", "useCommands", "connect", "speak",
+  "mentionEveryone", "manageMessages", "manageThreads",
+] as const);
 
 const record = (value: unknown, name: string): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new HostError(`${name} must be an object`);
@@ -130,6 +179,114 @@ export function checkFetch(value: unknown): Required<Pick<FetchOptions, "limit">
   const before = optionalSnowflake(given.before, "before"), after = optionalSnowflake(given.after, "after");
   if (before && after) throw new HostError("fetchMessages takes before or after, not both");
   return { limit, ...(before ? { before } : {}), ...(after ? { after } : {}) };
+}
+
+export function checkTarget(value: unknown): PermissionTarget {
+  const given = record(value, "target");
+  if ("user" in given && "role" in given) throw new HostError("target is { user } or { role }, not both");
+  if (given.user !== undefined) return { user: snowflake(given.user, "target.user") };
+  if (given.role !== undefined) return { role: snowflake(given.role, "target.role") };
+  throw new HostError("target must be { user: id } or { role: id }");
+}
+
+function permissionList<T extends string>(value: unknown, name: string, names: readonly T[]): T[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || !value.every(entry => typeof entry === "string" && (names as readonly string[]).includes(entry))) {
+    throw new HostError(`${name} must be a list of ${names.join(", ")}`);
+  }
+  return [...new Set(value as T[])];
+}
+const bitsOf = (list: RolePermission[]) => list.reduce((sum, entry) => sum | ROLE_PERMISSION_BITS[entry], 0n);
+
+/** An overwrite's permissions (null removes it), and its bits as Discord takes them. */
+export function checkPermissions(value: unknown): { permissions: ChannelPermissions; allow: bigint; deny: bigint } | null {
+  if (value === null || value === undefined) return null;
+  const given = record(value, "permissions");
+  const allow = permissionList(given.allow, "allow", CHANNEL_PERMISSION_NAMES), deny = permissionList(given.deny, "deny", CHANNEL_PERMISSION_NAMES);
+  if (allow.some(entry => deny.includes(entry))) throw new HostError("a permission can't be both allowed and denied");
+  return { permissions: { allow, deny }, allow: bitsOf(allow), deny: bitsOf(deny) };
+}
+
+/** A moderation call's options: its reason, trimmed. */
+export function checkModeration(value: unknown): ModerationOptions {
+  const given = value === undefined || value === null ? {} : record(value, "options");
+  const reason = given.reason === undefined || given.reason === null ? undefined : text(given.reason, "reason", MANAGE_LIMITS.reason);
+  return reason ? { reason } : {};
+}
+
+export function checkBan(value: unknown): BanOptions & { deleteMessageSeconds: number } {
+  const options = checkModeration(value);
+  const seconds = (value as BanOptions | null | undefined)?.deleteMessageSeconds ?? 0;
+  if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 0 || seconds > MANAGE_LIMITS.banDeleteSeconds) {
+    throw new HostError(`deleteMessageSeconds must be 0-${MANAGE_LIMITS.banDeleteSeconds} (7 days)`);
+  }
+  return { ...options, deleteMessageSeconds: seconds };
+}
+
+/** When a timeout ends, as Discord takes it (an ISO time), or null to lift it: from seconds, an ISO time, or null. */
+export function checkTimeout(until: unknown, now = Date.now()): string | null {
+  if (until === null || until === undefined || until === 0) return null;
+  let end: number;
+  if (typeof until === "number") {
+    if (!Number.isFinite(until) || until < 0) throw new HostError("a timeout is seconds from now (a positive number), an ISO time, or null to lift it");
+    end = now + until * 1000;
+  } else if (typeof until === "string") {
+    end = Date.parse(until);
+    if (!Number.isFinite(end)) throw new HostError("a timeout's time must be an ISO time, like 2026-10-11T12:00:00Z");
+    if (end <= now) return null;
+  } else throw new HostError("a timeout is seconds from now, an ISO time, or null to lift it");
+  if (end - now > MANAGE_LIMITS.timeoutSeconds * 1000) throw new HostError(`a timeout lasts ${MANAGE_LIMITS.timeoutSeconds / 86_400} days at most`);
+  return new Date(end).toISOString();
+}
+
+const ROLE_NAMES = Object.keys(ROLE_PERMISSION_BITS) as RolePermission[];
+
+/** A role's fields as Discord takes them (permissions as bits), from a create's options or an edit. */
+function roleFields(given: Record<string, unknown>, creating: boolean): RoleBody {
+  const fields: RoleBody = {};
+  if (creating || (given.name !== undefined && given.name !== null)) fields.name = text(given.name, "name", MANAGE_LIMITS.name);
+  if (given.color !== undefined && given.color !== null) {
+    if (typeof given.color !== "number" || !Number.isInteger(given.color) || given.color < 0 || given.color > 0xffffff) throw new HostError("color must be 0xRRGGBB (0-16777215)");
+    fields.color = given.color;
+  }
+  const hoist = flag(given.hoist, "hoist"), mentionable = flag(given.mentionable, "mentionable");
+  if (hoist !== undefined) fields.hoist = hoist;
+  if (mentionable !== undefined) fields.mentionable = mentionable;
+  if (creating || (given.permissions !== undefined && given.permissions !== null)) fields.permissions = String(bitsOf(permissionList(given.permissions, "permissions", ROLE_NAMES)));
+  return fields;
+}
+
+/** A role's fields as Discord takes them. */
+export type RoleBody = { name?: string; color?: number; hoist?: boolean; mentionable?: boolean; permissions?: string };
+
+export function checkRoleOptions(value: RoleOptions | unknown): { guild?: Snowflake; name: string; body: RoleBody } {
+  const given = record(value, "options");
+  const guild = optionalSnowflake(given.guild, "guild");
+  const body = roleFields(given, true);
+  return { ...(guild ? { guild } : {}), name: body.name!, body };
+}
+
+export function checkRoleEdit(value: RoleEdit | unknown): RoleBody {
+  const body = roleFields(record(value, "edit"), false);
+  if (!Object.keys(body).length) throw new HostError("editRole takes name, color, hoist, mentionable or permissions");
+  return body;
+}
+
+/** A role from Discord's REST API as `listRoles` gives it. */
+export const guildRole = (raw: { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean }): GuildRole => ({
+  id: raw.id, name: raw.name, color: raw.color ?? 0, position: raw.position ?? 0, hoist: raw.hoist === true, mentionable: raw.mentionable === true, managed: raw.managed === true,
+});
+
+/** A member from Discord's REST API as `fetchMember` gives it. */
+export function guildMember(raw: {
+  user: { id: Snowflake; username: string; global_name?: string | null; bot?: boolean }; nick?: string | null; roles?: Snowflake[]; joined_at?: string; communication_disabled_until?: string | null;
+}): GuildMember {
+  const joined = raw.joined_at ? Date.parse(raw.joined_at) : NaN;
+  const until = raw.communication_disabled_until ? Date.parse(raw.communication_disabled_until) : NaN;
+  return {
+    id: raw.user.id, name: raw.nick || raw.user.global_name || raw.user.username, bot: raw.user.bot === true, roles: raw.roles ?? [],
+    joinedAt: Number.isFinite(joined) ? joined : 0, ...(Number.isFinite(until) && until > Date.now() ? { timedOutUntil: until } : {}),
+  };
 }
 
 /** A message from Discord's REST API as `fetchMessages` gives it. */

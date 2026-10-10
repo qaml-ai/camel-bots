@@ -50,6 +50,18 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       editThread: async (thread, edit) => record("editThread", thread, edit),
       deleteChannel: async channel => record("deleteChannel", channel),
       fetchMessages: async (channel, options) => (record("fetchMessages", channel, options), [{ id: "m1", content: "hi", author: { id: "u1", name: "ada", bot: false }, at: 1 }]),
+      setPermissions: async (channel, target, permissions) => record("setPermissions", channel, target, permissions),
+      kick: async (guild, user, options) => record("kick", guild, user, options),
+      ban: async (guild, user, options) => record("ban", guild, user, options),
+      unban: async (guild, user, options) => record("unban", guild, user, options),
+      timeout: async (guild, user, until, options) => record("timeout", guild, user, until, options),
+      addRole: async (guild, user, role, options) => record("addRole", guild, user, role, options),
+      removeRole: async (guild, user, role, options) => record("removeRole", guild, user, role, options),
+      createRole: async options => (record("createRole", options), { id: "r9" }),
+      editRole: async (role, edit) => record("editRole", role, edit),
+      deleteRole: async role => record("deleteRole", role),
+      listRoles: async guild => (record("listRoles", guild), [{ id: "r9", name: "Verified", color: 0, position: 1, hoist: false, mentionable: false, managed: false }]),
+      fetchMember: async (guild, user) => (record("fetchMember", guild, user), user === "u404" ? null : { id: user, name: "ada", bot: false, roles: ["r9"], joinedAt: 5 }),
       ...overrides.discord,
     },
     sql: {
@@ -239,6 +251,60 @@ test("threads, channels and history cross the bridge to the host; its refusals a
     ["reply", "message", "hi"],
   ]);
   assert.deepEqual(logs, ["info: caught a bot keeps at most 50 channels"]);
+});
+
+test("moderation and roles cross the bridge to the host (a Date timeout as an ISO time); its refusals are the bot's to catch", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { moderation: true, roles: true, channels: true };
+    export default {
+      async message(event, ctx) {
+        const g = event.guild;
+        await ctx.discord.kick(g, "u2", { reason: "spam" });
+        await ctx.discord.ban(g, "u3", { reason: "raid", deleteMessageSeconds: 3600 });
+        await ctx.discord.unban(g, "u3");
+        await ctx.discord.timeout(g, "u2", 600, { reason: "cool off" });
+        await ctx.discord.timeout(g, "u2", new Date(Date.UTC(2030, 0, 1)));
+        await ctx.discord.timeout(g, "u2", null);
+        const role = await ctx.discord.createRole({ name: "Verified", color: 0x2ecc71, permissions: ["view", "send"] });
+        await ctx.discord.addRole(g, event.user.id, role.id, { reason: "verified" });
+        await ctx.discord.removeRole(g, event.user.id, role.id);
+        await ctx.discord.editRole(role.id, { name: "Member" });
+        const roles = await ctx.discord.listRoles(g);
+        const member = await ctx.discord.fetchMember(g, event.user.id);
+        const gone = await ctx.discord.fetchMember(g, "u404");
+        await ctx.discord.setPermissions("c9", { role: role.id }, { allow: ["view"] });
+        await ctx.discord.setPermissions("c9", { user: "u2" });
+        await ctx.discord.deleteRole(role.id);
+        try { await ctx.discord.ban(g, "u4"); } catch (error) { ctx.log("caught", error.message); }
+        await ctx.reply(roles[0].name + " " + member.roles.join() + " " + gone);
+      },
+    };
+  `);
+  assert.deepEqual([bot.manifest.moderation, bot.manifest.roles], [true, true]);
+  const { host, calls, logs } = fakeHost({ discord: { ban: async (guild, user, options) => { if (user === "u4") throw new Error("slow down"); calls.push(["ban", guild, user, options]); } } });
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const g = events.message.guild;
+  assert.deepEqual(calls, [
+    ["kick", g, "u2", { reason: "spam" }],
+    ["ban", g, "u3", { reason: "raid", deleteMessageSeconds: 3600 }],
+    ["unban", g, "u3", {}],
+    ["timeout", g, "u2", 600, { reason: "cool off" }],
+    ["timeout", g, "u2", "2030-01-01T00:00:00.000Z", {}],
+    ["timeout", g, "u2", null, {}],
+    ["createRole", { name: "Verified", color: 0x2ecc71, permissions: ["view", "send"] }],
+    ["addRole", g, "u1", "r9", { reason: "verified" }],
+    ["removeRole", g, "u1", "r9", {}],
+    ["editRole", "r9", { name: "Member" }],
+    ["listRoles", g],
+    ["fetchMember", g, "u1"],
+    ["fetchMember", g, "u404"],
+    ["setPermissions", "c9", { role: "r9" }, { allow: ["view"] }],
+    ["setPermissions", "c9", { user: "u2" }, null],
+    ["deleteRole", "r9"],
+    ["reply", "message", "Verified r9 null"],
+  ]);
+  assert.deepEqual(logs, ["info: caught slow down"]);
 });
 
 test("a transaction commits, and rolls back when its function throws", { skip, timeout: 30_000 }, async () => {

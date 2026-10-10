@@ -186,6 +186,23 @@ export interface BotHost {
     editThread(thread: Snowflake, edit: ThreadEdit): Promise<void>;
     deleteChannel(channel: Snowflake): Promise<void>;
     fetchMessages(channel: Snowflake, options: FetchOptions): Promise<FetchedMessage[]>;
+    /** A made channel's overwrites (the manifest's `channels` and `roles`). */
+    setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null): Promise<void>;
+    /** Moderation (the manifest's `moderation`): in the bot's servers, as Discord's role hierarchy allows. */
+    kick(guild: Snowflake, user: Snowflake, options: ModerationOptions): Promise<void>;
+    ban(guild: Snowflake, user: Snowflake, options: BanOptions): Promise<void>;
+    unban(guild: Snowflake, user: Snowflake, options: ModerationOptions): Promise<void>;
+    /** Seconds from now, an ISO time, or null (or 0) to lift it. */
+    timeout(guild: Snowflake, user: Snowflake, until: number | string | null, options: ModerationOptions): Promise<void>;
+    /** Roles (the manifest's `roles`): anyone's roles, and the roles the bot made. */
+    addRole(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions): Promise<void>;
+    removeRole(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions): Promise<void>;
+    createRole(options: RoleOptions): Promise<{ id: Snowflake }>;
+    editRole(role: Snowflake, edit: RoleEdit): Promise<void>;
+    deleteRole(role: Snowflake): Promise<void>;
+    /** With `moderation` or `roles`. */
+    listRoles(guild: Snowflake): Promise<GuildRole[]>;
+    fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
   };
   /**
    * Statements arrive serialized per event: the runtime sends the next only once the last has settled, in the order the
@@ -243,6 +260,64 @@ export interface ChannelOptions {
 }
 
 export interface ThreadEdit { name?: string; archived?: boolean; locked?: boolean }
+
+/** What a role or a channel overwrite may allow (Administrator, Manage Server and Manage Webhooks are never a bot's to give). */
+export type RolePermission =
+  | "view" | "send" | "history" | "react" | "attach" | "embed" | "threads" | "createThreads" | "externalEmojis" | "useCommands"
+  | "connect" | "speak" | "mentionEveryone" | "manageMessages" | "manageThreads" | "manageChannels" | "manageRoles"
+  | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout";
+/** What a channel overwrite may allow or deny: the channel's own permissions among RolePermission. */
+export type ChannelPermission = Exclude<RolePermission, "manageChannels" | "manageRoles" | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout">;
+export interface ChannelPermissions { allow?: ChannelPermission[]; deny?: ChannelPermission[] }
+/** A member or a role, as an overwrite's target. */
+export type PermissionTarget = { user: Snowflake } | { role: Snowflake };
+
+/** Why, for the server's audit log (400 characters at most). */
+export interface ModerationOptions { reason?: string }
+export interface BanOptions extends ModerationOptions {
+  /** Delete their messages from this far back: 0-604800 seconds (7 days). */
+  deleteMessageSeconds?: number;
+}
+
+/** A role a bot makes, in the event's server by default (or its only one). */
+export interface RoleOptions {
+  name: string;
+  guild?: Snowflake;
+  /** 0xRRGGBB. */
+  color?: number;
+  /** Listed apart in the member list. */
+  hoist?: boolean;
+  mentionable?: boolean;
+  /** None by default. */
+  permissions?: RolePermission[];
+}
+export type RoleEdit = Partial<Omit<RoleOptions, "guild">>;
+
+/** A server's role, as listRoles gives it. */
+export interface GuildRole {
+  id: Snowflake;
+  name: string;
+  color: number;
+  /** Higher is above: a bot only manages roles below its app's highest. */
+  position: number;
+  hoist: boolean;
+  mentionable: boolean;
+  /** A bot's or an integration's: nobody assigns it. */
+  managed: boolean;
+}
+
+/** A server member, as fetchMember gives it. */
+export interface GuildMember {
+  id: Snowflake;
+  name: string;
+  bot: boolean;
+  /** Their roles' ids (@everyone not among them). */
+  roles: Snowflake[];
+  /** Epoch ms. */
+  joinedAt: number;
+  /** Epoch ms, while they are timed out. */
+  timedOutUntil?: number;
+}
 
 /** A page of a channel's messages: `limit` 1-100 (50), before or after a message. */
 export interface FetchOptions { limit?: number; before?: Snowflake; after?: Snowflake }
@@ -327,6 +402,16 @@ export interface BotManifest {
   channels?: boolean;
   /** It reads its channels' messages (ctx.discord.fetchMessages), older ones included. */
   history?: boolean;
+  /**
+   * It kicks, bans and times out members (ctx.discord.kick and the rest): its servers are asked for Kick Members, Ban
+   * Members and Moderate Members, and the owner sees that when publishing and adding it.
+   */
+  moderation?: boolean;
+  /**
+   * It gives and takes roles, makes roles, and changes who may use the channels it made (ctx.discord.addRole and the
+   * rest): its servers are asked for Manage Roles, and the owner sees that when publishing and adding it.
+   */
+  roles?: boolean;
 }
 
 export interface BotAgentConfig {

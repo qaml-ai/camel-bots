@@ -138,7 +138,7 @@ test("threads only in the bot's channels; thread changes only on threads there; 
   await assert.rejects(h.editThread(BOUND, { archived: true }), refused(/a thread in the bot's channels/));
   await assert.rejects(h.addMember("200000000000000051", ANA), refused(/a thread in the bot's channels/));
   // Members are a thread's: a channel's are set when it is made.
-  await assert.rejects(h.addMember(BOUND, ANA), refused(/takes a thread: a channel's members are set when it is made. Use a private thread \(createThread\), or recreate the channel with its members/));
+  await assert.rejects(h.addMember(BOUND, ANA), refused(/takes a thread, or a channel the bot made when the manifest has `roles: true` too. Without it, a channel's members are set when it is made: use a private thread \(createThread\), or recreate the channel with its members/));
   // Deletes: never of a bound channel or a thread it didn't make.
   await assert.rejects(h.deleteChannel(BOUND), refused(/a channel the bot made/));
   await assert.rejects(h.deleteChannel("200000000000000050"), refused(/a channel the bot made/));
@@ -228,7 +228,7 @@ test("a private channel: hidden from @everyone, open to the app, its members and
 test("a made channel's members are fixed as it is made (no overwrite is ever changed after, so no Manage Roles); then deleted", async () => {
   const h = host();
   const { id } = await h.createChannel({ name: "ticket-6", members: [ANA] });
-  await assert.rejects(h.addMember(id, BO), refused(/takes a thread: a channel's members are set when it is made. Use a private thread \(createThread\), or recreate the channel with its members/));
+  await assert.rejects(h.addMember(id, BO), refused(/takes a thread, or a channel the bot made when the manifest has `roles: true` too. Without it, a channel's members are set when it is made: use a private thread \(createThread\), or recreate the channel with its members/));
   await assert.rejects(h.removeMember(id, ANA), refused(/recreate the channel with its members/));
   assert.equal(fake.requests.filter((r) => /\/permissions\//.test(r.path)).length, 0);
   // Another bot (even in the same server) can't touch it, nor read it.

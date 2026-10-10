@@ -129,7 +129,8 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
-  "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_fetch_messages", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate"] as const;
+  "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
+  "discord_timeout", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -305,6 +306,19 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
     discord_edit_thread: args => host.discord.editThread(string(args.thread, "thread"), record(args.edit ?? {}, "edit") as never),
     discord_delete_channel: args => host.discord.deleteChannel(string(args.channel, "channel")),
     discord_fetch_messages: args => host.discord.fetchMessages(string(args.channel, "channel"), record(args.options ?? {}, "options") as never),
+    discord_set_permissions: args => host.discord.setPermissions(string(args.channel, "channel"), record(args.target, "target") as never,
+      args.permissions === null || args.permissions === undefined ? null : record(args.permissions, "permissions") as never),
+    discord_kick: args => host.discord.kick(string(args.guild, "guild"), string(args.user, "user"), record(args.options ?? {}, "options")),
+    discord_ban: args => host.discord.ban(string(args.guild, "guild"), string(args.user, "user"), record(args.options ?? {}, "options") as never),
+    discord_unban: args => host.discord.unban(string(args.guild, "guild"), string(args.user, "user"), record(args.options ?? {}, "options")),
+    discord_timeout: args => host.discord.timeout(string(args.guild, "guild"), string(args.user, "user"), args.until as never, record(args.options ?? {}, "options")),
+    discord_add_role: args => host.discord.addRole(string(args.guild, "guild"), string(args.user, "user"), string(args.role, "role"), record(args.options ?? {}, "options")),
+    discord_remove_role: args => host.discord.removeRole(string(args.guild, "guild"), string(args.user, "user"), string(args.role, "role"), record(args.options ?? {}, "options")),
+    discord_create_role: args => host.discord.createRole(record(args.options ?? {}, "options") as never),
+    discord_edit_role: args => host.discord.editRole(string(args.role, "role"), record(args.edit ?? {}, "edit") as never),
+    discord_delete_role: args => host.discord.deleteRole(string(args.role, "role")),
+    discord_list_roles: args => host.discord.listRoles(string(args.guild, "guild")),
+    discord_fetch_member: args => host.discord.fetchMember(string(args.guild, "guild"), string(args.user, "user")),
     sql_exec: args => {
       const sql = string(args.sql, "sql"), params = sqlParams(args.params);
       return serial(() => host.sql.exec(sql, params));

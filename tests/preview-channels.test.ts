@@ -1,10 +1,10 @@
-// A preview's threads, channels and history (src/app/preview.ts): checked as the live host checks them, described in
-// the test channel, never made; fetchMessages reads the test channel's own messages.
+// A preview's threads, channels, history, moderation and roles (src/app/preview.ts): checked as the live host checks
+// them, described in the test channel, never done; fetchMessages reads the test channel's own messages.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { MessageEvent } from "../src/types.ts";
 import { HostError } from "../src/discord/manage.ts";
-import { RecordingDiscordHost, previewMessages, type PreviewAction } from "../src/app/preview.ts";
+import { PREVIEW_ROLES, RecordingDiscordHost, previewMessages, type PreviewAction } from "../src/app/preview.ts";
 
 const TRY = "100000000000000001";
 const GENERAL = "100000000000000002";
@@ -21,7 +21,7 @@ test("a preview makes no threads or channels: it says what the bot did, with ids
   const channel = await host.createChannel({ name: "ticket-1", roles: ["400000000000000001"] });
   await host.addMember(thread.id, "200000000000000101");
   await assert.rejects(host.addMember(channel.id, "200000000000000101"), refused(/a channel's members are set when it is made/));
-  await assert.rejects(host.removeMember(TRY, "200000000000000101"), refused(/Use a private thread/));
+  await assert.rejects(host.removeMember(TRY, "200000000000000101"), refused(/use a private thread/));
   await host.editThread(thread.id, { archived: true, locked: true });
   await host.deleteChannel(channel.id);
   assert.deepEqual(host.actions.map(action => (action as Extract<PreviewAction, { type: "discord" }>).note.replace(" (a preview changes nothing in Discord)", "")), [
@@ -38,6 +38,39 @@ test("a preview makes no threads or channels: it says what the bot did, with ids
   await assert.rejects(host.addMember(thread.id, "1"), refused(/user must be a Discord id/));
   await assert.rejects(new RecordingDiscordHost(event).createThread(TRY, { name: "t" }), refused(/createThread needs `channels: true`/));
   await assert.rejects(new RecordingDiscordHost(event, { manifest: { channels: true } }).fetchMessages(TRY, {}), refused(/fetchMessages needs `history: true`/));
+});
+
+test("a preview bans, times out and gives roles in no server: it says what the bot did, as the live host checks it", async () => {
+  const host = new RecordingDiscordHost(event, { manifest: { moderation: true, roles: true, channels: true }, labels });
+  const guild = event.guild!;
+  await host.kick(guild, "200000000000000101", { reason: "spam" });
+  await host.ban(guild, "200000000000000101", { deleteMessageSeconds: 600 });
+  await host.timeout(guild, "200000000000000101", null, {});
+  const role = await host.createRole({ name: "Verified", permissions: ["view", "send"] });
+  await host.addRole(guild, event.user!.id, role.id, { reason: "verified" });
+  await host.removeRole(guild, event.user!.id, PREVIEW_ROLES[0]!.id, {});
+  // A channel it made takes members once it has roles.
+  const channel = await host.createChannel({ name: "staff" });
+  await host.addMember(channel.id, "200000000000000101");
+  await host.setPermissions(channel.id, { role: role.id }, { allow: ["view"] });
+  assert.deepEqual(host.actions.map(action => (action as Extract<PreviewAction, { type: "discord" }>).note.replace(" (a preview changes nothing in Discord)", "")), [
+    "Kicked Alex from the server (reason: spam)",
+    "Banned Alex from the server, deleting their messages from the last 600 s",
+    "Lifted Alex's timeout",
+    "Made role Verified (view, send)",
+    "Gave role Verified to Ana (reason: verified)",
+    "Took role Moderator from Ana",
+    "Made a private channel #staff",
+    "Added Alex to #staff",
+    "Set role Verified's permissions in #staff: allowed view",
+  ]);
+  assert.deepEqual((await host.listRoles(guild)).map(r => r.name), ["Verified", "Moderator", "Member", "@everyone"]);
+  assert.deepEqual((await host.fetchMember(guild, "200000000000000101")).name, "Alex");
+  // Its arguments and manifest are checked as live.
+  await assert.rejects(host.ban(guild, "200000000000000101", { deleteMessageSeconds: -1 }), refused(/deleteMessageSeconds/));
+  await assert.rejects(host.addRole(guild, event.user!.id, guild, {}), refused(/@everyone/));
+  await assert.rejects(new RecordingDiscordHost(event, { manifest: { roles: true } }).kick(guild, "200000000000000101", {}), refused(/kick needs `moderation: true`/));
+  await assert.rejects(new RecordingDiscordHost(event, { manifest: { channels: true } }).listRoles(guild), refused(/`roles: true` or `moderation: true`/));
 });
 
 test("a preview's fetchMessages reads the test channel: people's messages and the bot's, in their channel, paged as Discord pages", async () => {

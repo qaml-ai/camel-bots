@@ -35,8 +35,8 @@ export interface DispatcherOptions {
   /** The bots' camelRun agents (ctx.agent); without them, `ctx.agent` says agents are not set up here. */
   agents?: BotAgents;
   /** `apps`: bring-your-own apps, whose bots act with their own app's token and webhooks. */
-  /** `createLimiter`: the node's cap on the threads and channels each bot makes. */
-  discord: { rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; threads?: ThreadMap; apps?: DiscordApps };
+  /** `createLimiter`: the node's cap on the threads and channels each bot makes; `moderationLimiter`, on its moderation and role actions. */
+  discord: { rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; threads?: ThreadMap; apps?: DiscordApps };
   internalSecret: string;
   pool?: CodeExecutor;
   /**
@@ -217,14 +217,16 @@ export class Dispatcher {
    * The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't
    * be used), and what the running version's manifest lets it do.
    */
-  private async discordHost(event: BotEvent, manifest: BotManifest) {
+  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"]) {
     const { directory, apps } = this.options.discord;
     const app = (await directory.bot(event.bot))?.app;
-    const capabilities = { channels: manifest.channels === true, history: manifest.history === true };
-    if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities });
+    const capabilities = { channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true };
+    // Its moderation and role actions go in its logs, with the handler's own.
+    const log = (message: string) => { logs.push({ level: "info", message: `camel: ${message}`, at: Date.now() }); };
+    if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities, log });
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
-    return new DiscordBotHost({ ...this.options.discord, rest: client.rest, applicationId: app, event, capabilities });
+    return new DiscordBotHost({ ...this.options.discord, rest: client.rest, applicationId: app, event, capabilities, log });
   }
 
   private async runHere(event: BotEvent): Promise<Dispatched> {
@@ -233,7 +235,8 @@ export class Dispatcher {
     // Read again here: a release may have landed since routing, and the owner runs what is current.
     const version = await versions.released(event.bot);
     if (!version) return { ran: false, reason: "the bot has no released version" };
-    const discord = await this.discordHost(event, version.manifest);
+    const hostLogs: EventOutcome["logs"] = [];
+    const discord = await this.discordHost(event, version.manifest, hostLogs);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
     // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again.
     if (event.kind === "schedule" && !(await schedules.take(event))) return { ran: false, reason: "the alarm was cancelled, replaced or claimed again" };
@@ -304,6 +307,7 @@ export class Dispatcher {
         catch (error) { database.abortEvent(); console.error(JSON.stringify({ type: "delivery_record_failed", bot: event.bot, error: (error as Error).message })); }
       }
     }
+    if (hostLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...hostLogs].sort((a, b) => a.at - b.at) };
     await done();
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
     await this.record(version, event, outcome).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));

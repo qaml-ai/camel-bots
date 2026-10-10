@@ -44,9 +44,23 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Host.ThreadEdit, Parameters<Sdk.Ctx["discord"]["editThread"]>[1]>,
       Same<Parameters<Host.BotHost["discord"]["addMember"]>, Parameters<Sdk.Ctx["discord"]["addMember"]>>,
       Same<Host.FetchOptions, NonNullable<Parameters<Sdk.Ctx["discord"]["fetchMessages"]>[1]>>,
+      Same<Host.ChannelPermissions, Sdk.ChannelPermissions>,
+      Same<Host.PermissionTarget, Parameters<Sdk.Ctx["discord"]["setPermissions"]>[1]>,
+      Same<Host.RolePermission, Sdk.RolePermission>,
+      Same<Host.RoleOptions, Sdk.RoleOptions>,
+      Same<Host.RoleEdit, Parameters<Sdk.Ctx["discord"]["editRole"]>[1]>,
+      Same<Host.GuildRole, Sdk.GuildRole>,
+      Same<Host.GuildMember | null, Awaited<ReturnType<Sdk.Ctx["discord"]["fetchMember"]>>>,
+      Same<Host.ModerationOptions, Sdk.ModerationOptions>,
+      Same<Host.BanOptions, NonNullable<Parameters<Sdk.Ctx["discord"]["ban"]>[2]>>,
+      // A Date crosses as its ISO string.
+      Same<Parameters<Host.BotHost["discord"]["timeout"]>[2], Exclude<Parameters<Sdk.Ctx["discord"]["timeout"]>[2], Date>>,
+      Same<Parameters<Host.BotHost["discord"]["addRole"]>, [Snowflake, Snowflake, Snowflake, Sdk.ModerationOptions]>,
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
-    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];`;
+    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+      true, true, true, true, true, true, true, true, true, true, true, false];
+    type Snowflake = string;`;
   const host = ts.createCompilerHost({});
   const read = host.readFile.bind(host);
   host.readFile = name => name === probe ? source : read(name);

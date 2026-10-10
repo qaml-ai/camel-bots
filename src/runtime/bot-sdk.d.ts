@@ -233,15 +233,44 @@ declare module "camel-bots" {
        * channel. Messages there reach the bot when they address it (or are commands and buttons).
        */
       createChannel(options: ChannelOptions): Promise<{ id: Snowflake }>;
-      /** Into a thread in the bot's channels (one it made, or one under its channels). A channel's members are set when it is made. */
-      addMember(thread: Snowflake, user: Snowflake): Promise<void>;
-      removeMember(thread: Snowflake, user: Snowflake): Promise<void>;
+      /**
+       * Into a thread in the bot's channels (one it made, or one under its channels). With `roles: true` too, also into
+       * (or out of) a channel it made: they can see, post and read back there. Otherwise a channel's members are set when it is made.
+       */
+      addMember(threadOrChannel: Snowflake, user: Snowflake): Promise<void>;
+      removeMember(threadOrChannel: Snowflake, user: Snowflake): Promise<void>;
+      /** A member's or a role's permissions in a channel the bot made (not @everyone's, a bot role's or its own); null removes them. Needs `channels` and `roles`. */
+      setPermissions(channel: Snowflake, target: { user: Snowflake } | { role: Snowflake }, permissions?: ChannelPermissions | null): Promise<void>;
       /** Rename, archive (or reopen) or lock a thread in the bot's channels. */
       editThread(thread: Snowflake, edit: { name?: string; archived?: boolean; locked?: boolean }): Promise<void>;
       /** Delete a channel or thread the bot made. */
       deleteChannel(channel: Snowflake): Promise<void>;
       /** One of the bot's channels' messages, oldest first: the newest `limit` (50; 100 at most), or before or after a message. */
       fetchMessages(channel: Snowflake, options?: { limit?: number; before?: Snowflake; after?: Snowflake }): Promise<FetchedMessage[]>;
+      // Moderation needs `moderation: true`, roles `roles: true` (listRoles and fetchMember either). Only in the bot's
+      // servers (`event.guild`), and as Discord's role hierarchy allows: its app's highest role must be above the
+      // member's (and above any role it gives, takes or edits), and nobody can act on the server's owner. 30 a minute
+      // per bot; each is in the server's audit log as "camel bot <name> (<id>): <reason>" and in the bot's logs, and a
+      // retried event doesn't do it twice.
+      /** Remove a member (they can join again with an invite). */
+      kick(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
+      /** Ban a user (a member or not), deleting their recent messages when asked. */
+      ban(guild: Snowflake, user: Snowflake, options?: ModerationOptions & { deleteMessageSeconds?: number }): Promise<void>;
+      unban(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
+      /** Time a member out: for `until` seconds, or until a Date or ISO time (28 days at most); null or 0 lifts it. */
+      timeout(guild: Snowflake, user: Snowflake, until: number | Date | string | null, options?: ModerationOptions): Promise<void>;
+      /** Give or take any role below the app's highest (not @everyone, nor a bot's or an integration's). */
+      addRole(guild: Snowflake, user: Snowflake, role: Snowflake, options?: ModerationOptions): Promise<void>;
+      removeRole(guild: Snowflake, user: Snowflake, role: Snowflake, options?: ModerationOptions): Promise<void>;
+      /** A role in the event's server (or `guild`): 50 the bot made per server at most; the same create in a retried event returns the first one's. */
+      createRole(options: RoleOptions): Promise<{ id: Snowflake }>;
+      /** Only a role the bot made. */
+      editRole(role: Snowflake, edit: Partial<Omit<RoleOptions, "guild">>): Promise<void>;
+      deleteRole(role: Snowflake): Promise<void>;
+      /** The server's roles, highest first (@everyone, whose id is the server's, last). */
+      listRoles(guild: Snowflake): Promise<GuildRole[]>;
+      /** A member's roles and when they joined; null when they aren't in the server. */
+      fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
     };
     /** The bot's own SQLite database. */
     sql: Sql;
@@ -279,6 +308,57 @@ declare module "camel-bots" {
     agent(key: string, name?: string): Agent;
     /** Into the bot's logs. */
     log(...values: unknown[]): void;
+  }
+
+  /** Why, for the server's audit log: 400 characters at most. */
+  export interface ModerationOptions { reason?: string }
+
+  /** What a role (or a channel's overwrite) may allow. Administrator, Manage Server and Manage Webhooks are never a bot's to give. */
+  export type RolePermission =
+    | "view" | "send" | "history" | "react" | "attach" | "embed" | "threads" | "createThreads" | "externalEmojis" | "useCommands"
+    | "connect" | "speak" | "mentionEveryone" | "manageMessages" | "manageThreads" | "manageChannels" | "manageRoles"
+    | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout";
+  /** What a channel overwrite allows or denies (a channel's own permissions). */
+  export type ChannelPermission = Exclude<RolePermission, "manageChannels" | "manageRoles" | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout">;
+  export interface ChannelPermissions { allow?: ChannelPermission[]; deny?: ChannelPermission[] }
+
+  export interface RoleOptions {
+    /** 1-100 characters. */
+    name: string;
+    /** The event's server by default (or the bot's only one). */
+    guild?: Snowflake;
+    /** 0xRRGGBB. */
+    color?: number;
+    /** Shown apart in the member list. */
+    hoist?: boolean;
+    mentionable?: boolean;
+    /** None by default. */
+    permissions?: RolePermission[];
+  }
+
+  export interface GuildRole {
+    id: Snowflake;
+    name: string;
+    color: number;
+    /** Higher is above. */
+    position: number;
+    hoist: boolean;
+    mentionable: boolean;
+    /** A bot's or an integration's: nobody gives or takes it. */
+    managed: boolean;
+  }
+
+  export interface GuildMember {
+    id: Snowflake;
+    /** Their name in the server. */
+    name: string;
+    bot: boolean;
+    /** Their roles' ids (@everyone not among them). */
+    roles: Snowflake[];
+    /** Epoch ms. */
+    joinedAt: number;
+    /** Epoch ms, while they are timed out. */
+    timedOutUntil?: number;
   }
 
   export interface ThreadOptions {
@@ -408,6 +488,16 @@ declare module "camel-bots" {
     channels?: boolean;
     /** It reads its channels' messages, older ones included (ctx.discord.fetchMessages). */
     history?: boolean;
+    /**
+     * It kicks, bans and times out members (ctx.discord.kick and the rest): its servers are asked for Kick Members, Ban
+     * Members and Moderate Members, and its owner sees that when publishing it.
+     */
+    moderation?: boolean;
+    /**
+     * It gives, takes and makes roles, and (with `channels`) changes who may use the channels it made: its servers are
+     * asked for Manage Roles, and its owner sees that when publishing it.
+     */
+    roles?: boolean;
   }
 }
 

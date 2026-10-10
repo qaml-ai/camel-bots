@@ -6,13 +6,17 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import type { BotEvent, BotHost, ChannelOptions, EventOutcome, FetchedMessage, OutgoingMessage, Snowflake, ThreadEdit, ThreadOptions } from "../types.ts";
+import type {
+  BanOptions, BotEvent, BotHost, ChannelOptions, ChannelPermissions, EventOutcome, FetchedMessage, GuildMember, GuildRole, ModerationOptions, OutgoingMessage,
+  PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
+} from "../types.ts";
 import { MessageFlags, Permissions, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
-import type { BotDirectory, CreatedChannel } from "./directory.ts";
-import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS, grantUrl } from "./install.ts";
+import type { BotDirectory, CreatedChannel, ModerationAction } from "./directory.ts";
+import { botPermissions, grantUrl } from "./install.ts";
 import {
-  HostError, MANAGE_LIMITS, MEMBER_ALLOW, SELF_ALLOW, channelName, checkChannelOptions, checkFetch, checkThreadEdit,
-  checkThreadOptions, fetchedMessage, notAddedMessage, requireCapability, snowflake, type Capability,
+  HostError, MANAGE_LIMITS, MEMBER_ALLOW, SELF_ALLOW, channelName, checkBan, checkChannelOptions, checkFetch, checkModeration, checkPermissions,
+  checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit, checkThreadOptions, checkTimeout, fetchedMessage, guildMember, guildRole,
+  notAddedMessage, requireCapability, snowflake, type Capability,
 } from "./manage.ts";
 import { DiscordApiError, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -62,10 +66,25 @@ export interface DiscordHostOptions {
   capabilities?: Partial<Record<Capability, boolean>>;
   /** The node's cap on the threads and channels a bot makes (MANAGE_LIMITS.createsPerMinute by default). */
   createLimiter?: SendLimiter;
+  /** The node's cap on a bot's moderation and role actions (MANAGE_LIMITS.moderationPerMinute by default). */
+  moderationLimiter?: SendLimiter;
+  /** Where the bot's moderation and role actions are said, for its logs (the event's outcome carries them). */
+  log?: (message: string) => void;
 }
 
 /** A new SendLimiter for creates, at MANAGE_LIMITS' rate. */
-export const createLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.createsPerMinute, windowMs: 60_000, what: "threads and channels" });
+export const createLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.createsPerMinute, windowMs: 60_000, what: "threads, channels and roles" });
+/** A new SendLimiter for moderation and role actions, at MANAGE_LIMITS' rate. */
+export const moderationLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.moderationPerMinute, windowMs: 60_000, what: "moderation and role actions" });
+
+/** A role in Discord's REST API, as far as this reads it. */
+interface RawRole { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean }
+
+/** What a moderation call does, said for the audit log's refusals and the bot's logs. */
+const DOES = {
+  kick: "kick that member", ban: "ban that user", timeout: "time out that member", addRole: "give that role to that member",
+  removeRole: "take that role from that member", editRole: "edit that role", deleteRole: "delete that role", setPermissions: "change that channel's permissions",
+} as const;
 
 /** A channel in Discord's REST API, as far as this reads it. */
 interface RawChannel { id: Snowflake; type: number; guild_id?: Snowflake; parent_id?: Snowflake | null; name?: string }
@@ -95,7 +114,11 @@ export class DiscordBotHost implements DiscordHost {
   readonly #threads: ThreadMap | null;
   readonly #capabilities: Partial<Record<Capability, boolean>>;
   readonly #createLimiter: SendLimiter;
+  readonly #moderationLimiter: SendLimiter;
+  readonly #log: (message: string) => void;
   #actions = 0;
+  /** Moderation and role actions so far in this handler: an action's place among them is in its idempotency key. */
+  #moderations = 0;
   /** Creates so far in this handler: a create's place among them is in its idempotency key. */
   #creates = 0;
   /** Whether the deferred "thinking…" response has been replaced (or removed). */
@@ -112,6 +135,8 @@ export class DiscordBotHost implements DiscordHost {
     this.#threads = options.threads ?? null;
     this.#capabilities = options.capabilities ?? {};
     this.#createLimiter = options.createLimiter ?? createLimiter();
+    this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
+    this.#log = options.log ?? (() => {});
   }
 
   /** Whether the ack was a deferred message ("thinking…") that a reply should replace, rather than a silent ack. */
@@ -158,10 +183,11 @@ export class DiscordBotHost implements DiscordHost {
     return (await this.#directory.botGuilds(this.#bot)).includes(raw.guild_id) ? raw.name : null;
   }
 
-  /** A channel or thread the bot made, while it is still in that server. */
-  async #made(channel: Snowflake): Promise<CreatedChannel | null> {
-    const made = await this.#directory.createdChannel(this.#bot, channel);
-    return made && (await this.#directory.botGuilds(this.#bot)).includes(made.guild) ? made : null;
+  /** A channel or thread (or with `role`, a role) the bot made, while it is still in that server. */
+  async #made(id: Snowflake, role = false): Promise<CreatedChannel | null> {
+    const made = await this.#directory.createdChannel(this.#bot, id);
+    if (!made || (made.kind === "role") !== role) return null;
+    return (await this.#directory.botGuilds(this.#bot)).includes(made.guild) ? made : null;
   }
 
   /** A thread's parent channel, or null for a channel that isn't one (or that the app can't see, or without the map). */
@@ -280,10 +306,10 @@ export class DiscordBotHost implements DiscordHost {
   // for a managed role, and @everyone only hidden), and nothing in a server it isn't in. Each request names the bot in
   // the server's audit log.
 
-  /** What the server's audit log says made a change: all bots on the shared app share its user. */
-  async #reason(): Promise<string> {
+  /** What the server's audit log says made a change (and why, when the bot said): all bots on the shared app share its user. */
+  async #reason(why?: string): Promise<string> {
     const profile = await this.#directory.bot(this.#bot).catch(() => null);
-    return `camel bot ${profile?.name ?? this.#bot} (${this.#bot})`;
+    return `camel bot ${profile?.name ?? this.#bot} (${this.#bot})${why ? `: ${why}` : ""}`;
   }
 
   /** The app's own Discord user: a private channel it makes lets it in, and no overwrite may change it. */
@@ -296,16 +322,24 @@ export class DiscordBotHost implements DiscordHost {
    * A Discord call, its refusals said for the bot: a missing permission names it, with the link that grants it, and a
    * channel found gone is forgotten (`made`).
    */
-  async #call<T>(needs: string, guild: Snowflake | null, call: () => Promise<T>, made?: Snowflake): Promise<T> {
+  async #call<T>(needs: string, guild: Snowflake | null, call: () => Promise<T>, made?: Snowflake, does?: string): Promise<T> {
     try {
       return await call();
     } catch (error) {
       if (!(error instanceof DiscordApiError)) throw error;
       if (error.code === 50013) {
-        const permissions = BOT_PERMISSIONS | (this.#capabilities.channels ? CHANNEL_PERMISSIONS : 0n);
+        const grant = grantUrl(this.#app, guild ?? undefined, botPermissions(this.#capabilities));
+        // On a member or a role, Discord's hierarchy refuses the same way as a missing permission: say both.
+        if (does) {
+          throw new HostError(`Discord won't let the bot ${does}: its app needs the ${needs} permission in this server, and its app's highest role must be ` +
+            `above the member's (and above any role it gives, takes or edits; Server Settings > Roles, drag the app's role up). Nobody can do this to the server's owner. ` +
+            `Someone who manages the server can grant the permission: ${grant}`);
+        }
         throw new HostError(`the bot's Discord app lacks the ${needs} permission here (in this server, or this channel's permissions deny it). ` +
-          `Someone who manages the server can grant it: ${grantUrl(this.#app, guild ?? undefined, permissions)}`);
+          `Someone who manages the server can grant it: ${grant}`);
       }
+      if (error.code === 10026) throw new HostError("that user isn't banned in this server");
+      if (error.code === 30005) throw new HostError("this server has as many roles as Discord allows (250): delete some first");
       if (error.code === 50001) throw new HostError("the bot's Discord app can't see that channel (it needs View Channel there)");
       if (error.code === 10003) {
         if (made) await this.#directory.forgetCreated(this.#bot, made).catch(() => {});
@@ -314,7 +348,7 @@ export class DiscordBotHost implements DiscordHost {
       if (error.code === 10007 || error.code === 10013) throw new HostError("that user isn't a member of this server");
       if (error.code === 10011) throw new HostError("that role isn't in this server");
       if (error.code === 10008) throw new HostError("that message isn't in that channel");
-      if (error.status === 400 || error.status === 403 || error.status === 404) throw new HostError(error.message.replace(/^Discord \S+ \S+ failed: /, "Discord refused it: "));
+      if (error.status === 400 || error.status === 403 || error.status === 404) throw new HostError(error.message.replace(/^Discord .*? failed: /, "Discord refused it: "));
       throw error;
     }
   }
@@ -331,15 +365,15 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /**
-   * Make a thread or channel once per key: recorded before Discord is asked, so a retry gets what the first run made,
+   * Make a thread, channel or role once per key: recorded before Discord is asked, so a retry gets what the first run made,
    * or (that run never heard back) finds it by name, made since; else `make` makes it.
    */
-  async #create(entry: Omit<CreatedChannel, "channel" | "at">, find: (since: number) => Promise<RawChannel[]>, make: () => Promise<Snowflake>): Promise<Snowflake> {
+  async #create(entry: Omit<CreatedChannel, "channel" | "at">, find: (since: number) => Promise<Array<{ id: Snowflake }>>, make: () => Promise<Snowflake>): Promise<Snowflake> {
     const key = this.#createKey();
     const prior = await this.#directory.startCreate(this.#bot, key, entry);
     if (prior?.channel) return prior.channel;
     if (prior) {
-      const candidates = await find(prior.at).catch(() => [] as RawChannel[]);
+      const candidates = await find(prior.at).catch(() => [] as Array<{ id: Snowflake }>);
       for (const candidate of candidates) {
         if (snowflakeTime(candidate.id) < prior.at - CREATE_SKEW_MS || (await this.#directory.createdChannel(this.#bot, candidate.id))) continue;
         await this.#directory.finishCreate(this.#bot, key, candidate.id);
@@ -358,7 +392,7 @@ export class DiscordBotHost implements DiscordHost {
     return id;
   }
 
-  /** A role a bot may let into (or keep out of) a channel it made: not @everyone, and no bot's or integration's. */
+  /** A role a bot may let into (or keep out of) a channel it made, or give and take: not @everyone, and no bot's or integration's. */
   async #checkRole(guild: Snowflake, role: Snowflake): Promise<void> {
     if (role === guild) throw new HostError("@everyone's permissions are the server's to set, not a bot's");
     const found = await this.#call("View Channel", guild, () => this.#rest.get<{ managed?: boolean }>(`/guilds/${guild}/roles/${role}`));
@@ -471,8 +505,13 @@ export class DiscordBotHost implements DiscordHost {
     const target = snowflake(channel, "channel");
     const member = snowflake(user, "user");
     const place = await this.#place(target);
+    // A channel it made: the member's overwrite, which needs Manage Roles (`roles`).
+    if (place?.kind === "made" && this.#capabilities.roles) {
+      return this.#overwrite(call, place.made, target, { user: member }, add ? { allow: MEMBER_ALLOW, deny: 0n } : null);
+    }
     if (place?.kind === "made" || place?.kind === "bound") {
-      throw new HostError(`ctx.discord.${call} takes a thread: a channel's members are set when it is made. Use a private thread (createThread), or recreate the channel with its members`);
+      throw new HostError(`ctx.discord.${call} takes a thread, or a channel the bot made when the manifest has \`roles: true\` too. Without it, a channel's members are set when it is made: ` +
+        "use a private thread (createThread), or recreate the channel with its members");
     }
     if (place?.kind !== "thread") throw new HostError(`ctx.discord.${call} takes a thread in the bot's channels, or a channel it made`);
     if (!add && member === (await this.#me())) throw new HostError("a bot can't remove its app from a thread");
@@ -489,6 +528,228 @@ export class DiscordBotHost implements DiscordHost {
 
   removeMember(channel: Snowflake, user: Snowflake): Promise<void> {
     return this.#member(channel, user, false);
+  }
+
+  /** A user's or a role's overwrite in a channel the bot made: never @everyone's, a bot role's or the app's own. */
+  async #overwrite(call: "addMember" | "removeMember" | "setPermissions", made: CreatedChannel, channel: Snowflake, target: PermissionTarget, bits: { allow: bigint; deny: bigint } | null): Promise<void> {
+    const id = "user" in target ? target.user : target.role;
+    if ("role" in target) await this.#checkRole(made.guild, target.role);
+    else if (target.user === (await this.#me())) throw new HostError("a bot can't change its app's own permissions");
+    await this.#act({ guild: made.guild, action: call, target: id, reason: null }, `${call} ${"user" in target ? "user" : "role"} ${id} in channel ${channel}`, () => this.#call(
+      "Manage Roles", made.guild, async () => bits
+        ? this.#rest.put(`/channels/${channel}/permissions/${id}`, { body: { type: "user" in target ? 1 : 0, allow: String(bits.allow), deny: String(bits.deny) }, reason: await this.#reason() })
+        : this.#rest.delete(`/channels/${channel}/permissions/${id}`, { reason: await this.#reason() }),
+      channel, DOES.setPermissions,
+    ));
+  }
+
+  async setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null): Promise<void> {
+    requireCapability(this.#capabilities, "channels", "setPermissions");
+    requireCapability(this.#capabilities, "roles", "setPermissions");
+    const made = await this.#ownChannel(channel, "setPermissions");
+    if (made.kind !== "channel") throw new HostError("ctx.discord.setPermissions takes a channel the bot made, not a thread (use addMember)");
+    const checked = checkTarget(target);
+    const bits = checkPermissions(permissions);
+    await this.#overwrite("setPermissions", made, channel, checked, bits && { allow: bits.allow, deny: bits.deny });
+  }
+
+  // Moderation and roles (the manifest's `moderation` and `roles`; manage.ts checks their arguments): only in a server
+  // the bot is in, never on its app's own user, and otherwise as Discord's role hierarchy allows, whose refusals #call
+  // says plainly. Each is rate-limited per bot (MANAGE_LIMITS.moderationPerMinute), named with its reason in the
+  // server's audit log, kept in the ledger (discord_actions: once per key, and the watcher's record) and said in the
+  // bot's logs.
+
+  /** A server the bot is in (bound to some channel of). */
+  async #guild(guild: unknown): Promise<Snowflake> {
+    const id = snowflake(guild, "guild");
+    if (!(await this.#directory.botGuilds(this.#bot)).includes(id)) throw new HostError("a bot moderates and manages roles only in servers it is added to");
+    return id;
+  }
+
+  /** A member to act on: never the app itself. */
+  async #user(user: unknown, does: string): Promise<Snowflake> {
+    const id = snowflake(user, "user");
+    if (id === (await this.#me())) throw new HostError(`a bot can't ${does} its own app`);
+    return id;
+  }
+
+  /** An action's idempotency key: as a create's (#createKey), from its place among the handler's actions. */
+  #actionKey(): string {
+    const e = this.#event;
+    const id = e.kind === "tool" ? `tool:${e.call.id}` : e.delivery;
+    const place = ++this.#moderations;
+    return id ? createHash("sha256").update(`${this.#bot}\n${id}\naction ${place}`).digest("base64url") : randomUUID();
+  }
+
+  /**
+   * Take a moderation or role action once per key: counted and rate-limited, recorded before Discord is asked, skipped
+   * when a run of the same event did it already, and said in the bot's logs. `gone`: the refusal a run that never heard
+   * back leaves for its retry (a kick's member is gone), taken as done then.
+   */
+  async #act(entry: ModerationAction, said: string, call: () => Promise<unknown>, gone?: RegExp): Promise<void> {
+    this.#take();
+    this.#moderationLimiter.take(this.#bot);
+    const key = this.#actionKey();
+    const prior = await this.#directory.startAction(this.#bot, key, entry);
+    if (prior?.done) return;
+    try {
+      await call();
+    } catch (error) {
+      if (!(prior && error instanceof HostError && gone?.test(error.message))) {
+        // Refused: nothing was done. A failure or a request that timed out may have done it, which a retry finds.
+        if (error instanceof HostError || (error instanceof DiscordApiError && error.status < 500)) await this.#directory.abortAction(this.#bot, key).catch(() => {});
+        throw error;
+      }
+    }
+    await this.#directory.finishAction(this.#bot, key);
+    this.#log(`${said}${entry.reason ? ` (reason: ${entry.reason})` : ""}`);
+  }
+
+  async kick(guild: Snowflake, user: Snowflake, options: ModerationOptions): Promise<void> {
+    requireCapability(this.#capabilities, "moderation", "kick");
+    const where = await this.#guild(guild);
+    const { reason } = checkModeration(options);
+    const member = await this.#user(user, "kick");
+    await this.#act({ guild: where, action: "kick", target: member, reason: reason ?? null }, `kicked user ${member} from server ${where}`,
+      async () => this.#call("Kick Members", where, async () => this.#rest.delete(`/guilds/${where}/members/${member}`, { reason: await this.#reason(reason) }), undefined, DOES.kick), /isn't a member/);
+  }
+
+  async ban(guild: Snowflake, user: Snowflake, options: BanOptions): Promise<void> {
+    requireCapability(this.#capabilities, "moderation", "ban");
+    const where = await this.#guild(guild);
+    const { reason, deleteMessageSeconds } = checkBan(options);
+    const member = await this.#user(user, "ban");
+    await this.#act({ guild: where, action: "ban", target: member, reason: reason ?? null }, `banned user ${member} from server ${where}${deleteMessageSeconds ? `, deleting ${deleteMessageSeconds} s of their messages` : ""}`,
+      async () => this.#call("Ban Members", where, async () => this.#rest.put(`/guilds/${where}/bans/${member}`, { body: { delete_message_seconds: deleteMessageSeconds }, reason: await this.#reason(reason) }), undefined, DOES.ban));
+  }
+
+  async unban(guild: Snowflake, user: Snowflake, options: ModerationOptions): Promise<void> {
+    requireCapability(this.#capabilities, "moderation", "unban");
+    const where = await this.#guild(guild);
+    const { reason } = checkModeration(options);
+    const member = snowflake(user, "user");
+    await this.#act({ guild: where, action: "unban", target: member, reason: reason ?? null }, `unbanned user ${member} in server ${where}`,
+      async () => this.#call("Ban Members", where, async () => this.#rest.delete(`/guilds/${where}/bans/${member}`, { reason: await this.#reason(reason) })), /isn't banned/);
+  }
+
+  async timeout(guild: Snowflake, user: Snowflake, until: number | string | null, options: ModerationOptions): Promise<void> {
+    requireCapability(this.#capabilities, "moderation", "timeout");
+    const where = await this.#guild(guild);
+    const { reason } = checkModeration(options);
+    const end = checkTimeout(until);
+    const member = await this.#user(user, "time out");
+    await this.#act({ guild: where, action: end ? "timeout" : "untimeout", target: member, reason: reason ?? null },
+      end ? `timed out user ${member} in server ${where} until ${end}` : `lifted user ${member}'s timeout in server ${where}`,
+      async () => this.#call("Timeout Members (Moderate Members)", where, async () => this.#rest.patch(`/guilds/${where}/members/${member}`, { body: { communication_disabled_until: end }, reason: await this.#reason(reason) }), undefined, DOES.timeout));
+  }
+
+  async #role(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions, add: boolean): Promise<void> {
+    const call = add ? "addRole" : "removeRole";
+    requireCapability(this.#capabilities, "roles", call);
+    const where = await this.#guild(guild);
+    const { reason } = checkModeration(options);
+    const member = snowflake(user, "user");
+    const id = snowflake(role, "role");
+    if (id === where) throw new HostError("everyone has @everyone: it can't be given or taken");
+    await this.#act({ guild: where, action: call, target: member, reason: reason ?? null }, `${add ? "gave" : "took"} role ${id} ${add ? "to" : "from"} user ${member} in server ${where}`,
+      async () => this.#call("Manage Roles", where, async () => add
+        ? this.#rest.put(`/guilds/${where}/members/${member}/roles/${id}`, { reason: await this.#reason(reason) })
+        : this.#rest.delete(`/guilds/${where}/members/${member}/roles/${id}`, { reason: await this.#reason(reason) }), undefined, DOES[call]));
+  }
+
+  addRole(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions): Promise<void> {
+    return this.#role(guild, user, role, options, true);
+  }
+
+  removeRole(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions): Promise<void> {
+    return this.#role(guild, user, role, options, false);
+  }
+
+  /** Room for one more role in `guild`: the bot's live ones, less those deleted in Discord since. */
+  async #roomForRole(guild: Snowflake): Promise<void> {
+    let live = await this.#directory.createdIn(this.#bot, guild, "role");
+    if (live.length < MANAGE_LIMITS.liveRoles) return;
+    const present = new Set((await this.#call("Manage Roles", guild, () => this.#rest.get<RawRole[]>(`/guilds/${guild}/roles`))).map((r) => r.id));
+    for (const role of live) if (!present.has(role)) await this.#directory.forgetCreated(this.#bot, role);
+    live = live.filter((role) => present.has(role));
+    if (live.length >= MANAGE_LIMITS.liveRoles) throw new HostError(`a bot keeps at most ${MANAGE_LIMITS.liveRoles} roles it made in a server: delete some first (ctx.discord.deleteRole)`);
+  }
+
+  async createRole(options: RoleOptions): Promise<{ id: Snowflake }> {
+    requireCapability(this.#capabilities, "roles", "createRole");
+    const { guild: given, name, body } = checkRoleOptions(options);
+    const guilds = await this.#directory.botGuilds(this.#bot);
+    const guild = given ?? this.#event.guild ?? (guilds.length === 1 ? guilds[0]! : null);
+    if (!guild) throw new HostError("pass options.guild: this event has no server, and the bot is in several");
+    if (!guilds.includes(guild)) throw new HostError("a bot makes roles only in servers it is added to");
+    this.#take();
+    this.#moderationLimiter.take(this.#bot);
+    const reason = await this.#reason();
+    let made = false;
+    const id = await this.#create(
+      { guild, parent: null, kind: "role", name },
+      async () => (await this.#rest.get<RawRole[]>(`/guilds/${guild}/roles`)).filter((r) => r.name === name),
+      async () => {
+        await this.#roomForRole(guild);
+        this.#createLimiter.take(this.#bot);
+        const role = await this.#call("Manage Roles", guild, () => this.#rest.post<{ id: Snowflake }>(`/guilds/${guild}/roles`, { body, reason }));
+        if (!isSnowflake(role?.id)) throw new Error("Discord didn't return the role");
+        made = true;
+        return role.id;
+      },
+    );
+    if (made) this.#log(`made role ${id} “${name}” in server ${guild}`);
+    return { id };
+  }
+
+  /** A role the bot made, while it is in its server: what editRole and deleteRole take. */
+  async #ownRole(role: unknown, call: string): Promise<CreatedChannel & { channel: Snowflake }> {
+    requireCapability(this.#capabilities, "roles", call);
+    const id = snowflake(role, "role");
+    const made = await this.#made(id, true);
+    if (!made) throw new HostError(`ctx.discord.${call} takes a role the bot made (createRole); give and take others with addRole and removeRole`);
+    return { ...made, channel: id };
+  }
+
+  async editRole(role: Snowflake, edit: RoleEdit): Promise<void> {
+    const made = await this.#ownRole(role, "editRole");
+    const body = checkRoleEdit(edit);
+    await this.#act({ guild: made.guild, action: "editRole", target: made.channel, reason: null }, `edited role ${made.channel} in server ${made.guild}`,
+      async () => this.#call("Manage Roles", made.guild, async () => this.#rest.patch(`/guilds/${made.guild}/roles/${made.channel}`, { body, reason: await this.#reason() }), undefined, DOES.editRole));
+  }
+
+  async deleteRole(role: Snowflake): Promise<void> {
+    const made = await this.#ownRole(role, "deleteRole");
+    try {
+      await this.#act({ guild: made.guild, action: "deleteRole", target: made.channel, reason: null }, `deleted role ${made.channel} in server ${made.guild}`,
+        async () => this.#call("Manage Roles", made.guild, async () => this.#rest.delete(`/guilds/${made.guild}/roles/${made.channel}`, { reason: await this.#reason() }), undefined, DOES.deleteRole), /role isn't in this server/);
+    } catch (error) {
+      // Gone already is as good.
+      if (!(error instanceof HostError && /role isn't in this server/.test(error.message))) throw error;
+    }
+    await this.#directory.forgetCreated(this.#bot, made.channel);
+  }
+
+  async listRoles(guild: Snowflake): Promise<GuildRole[]> {
+    requireCapability(this.#capabilities, ["roles", "moderation"], "listRoles");
+    const where = await this.#guild(guild);
+    this.#take();
+    const roles = await this.#call("View Channel", where, () => this.#rest.get<RawRole[]>(`/guilds/${where}/roles`));
+    // Highest first, as Discord's settings list them; @everyone (the guild's id) last.
+    return roles.map(guildRole).sort((a, b) => b.position - a.position);
+  }
+
+  async fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null> {
+    requireCapability(this.#capabilities, ["roles", "moderation"], "fetchMember");
+    const where = await this.#guild(guild);
+    const member = snowflake(user, "user");
+    this.#take();
+    try {
+      return guildMember(await this.#call("View Channel", where, () => this.#rest.get(`/guilds/${where}/members/${member}`)));
+    } catch (error) {
+      if (error instanceof HostError && /isn't a member/.test(error.message)) return null;
+      throw error;
+    }
   }
 
   async editThread(thread: Snowflake, edit: ThreadEdit): Promise<void> {

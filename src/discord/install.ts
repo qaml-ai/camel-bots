@@ -15,8 +15,8 @@
  * Interaction responses (slash commands, buttons) need none of these. Nothing to manage, mention @everyone or roles,
  * or attach files.
  *
- * A bot whose manifest has `channels` asks for CHANNEL_PERMISSIONS too, and only it (`botPermissions`): its servers
- * see them on Discord's screen.
+ * A bot whose manifest has `channels` asks for CHANNEL_PERMISSIONS too, one with `moderation` MODERATION_PERMISSIONS,
+ * and one with `roles` ROLE_PERMISSIONS, and only they (`botPermissions`): its servers see them on Discord's screen.
  */
 
 import { timingSafeEqual } from "node:crypto";
@@ -31,15 +31,33 @@ export const BOT_PERMISSIONS =
  * - CREATE_PRIVATE_THREADS, CREATE_PUBLIC_THREADS: make threads in its channels.
  * - MANAGE_THREADS: archive, lock and rename them, and remove their members.
  * - MANAGE_CHANNELS: make and delete channels, with their overwrites set as they are made.
- * Not Manage Roles: a channel's overwrites are never changed afterwards (a ticket's people go in a private thread), so
- * the shared app never holds what would let it hand out roles.
+ * Not Manage Roles: changing a channel's overwrites after it is made needs `roles` too.
  */
 export const CHANNEL_PERMISSIONS =
   Permissions.CREATE_PRIVATE_THREADS | Permissions.CREATE_PUBLIC_THREADS | Permissions.MANAGE_THREADS | Permissions.MANAGE_CHANNELS;
 
+/** What `moderation` adds (ctx.discord.kick, ban, unban, timeout): Kick Members, Ban Members, Moderate Members. */
+export const MODERATION_PERMISSIONS = Permissions.KICK_MEMBERS | Permissions.BAN_MEMBERS | Permissions.MODERATE_MEMBERS;
+
+/**
+ * What `roles` adds (ctx.discord.addRole and the rest): Manage Roles, to give and take roles below the app's own, make
+ * roles, and (with `channels`) change the overwrites of the channels it made.
+ */
+export const ROLE_PERMISSIONS = Permissions.MANAGE_ROLES;
+
 /** The permissions to ask a server for, for a bot with this manifest (its newest version's). */
-export function botPermissions(manifest: { channels?: boolean } | null | undefined): bigint {
-  return manifest?.channels ? BOT_PERMISSIONS | CHANNEL_PERMISSIONS : BOT_PERMISSIONS;
+export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean } | null | undefined): bigint {
+  return BOT_PERMISSIONS | (manifest?.channels ? CHANNEL_PERMISSIONS : 0n) | (manifest?.moderation ? MODERATION_PERMISSIONS : 0n) | (manifest?.roles ? ROLE_PERMISSIONS : 0n);
+}
+
+/** What a bot's servers are asked for beyond the basics, by name: for messages that say what is missing. */
+export function permissionNames(permissions: bigint): string[] {
+  const names: Array<[bigint, string]> = [
+    [Permissions.MANAGE_CHANNELS, "Manage Channels"], [Permissions.MANAGE_THREADS, "Manage Threads"], [Permissions.CREATE_PUBLIC_THREADS, "Create Public Threads"],
+    [Permissions.CREATE_PRIVATE_THREADS, "Create Private Threads"], [Permissions.KICK_MEMBERS, "Kick Members"], [Permissions.BAN_MEMBERS, "Ban Members"],
+    [Permissions.MODERATE_MEMBERS, "Timeout Members"], [Permissions.MANAGE_ROLES, "Manage Roles"],
+  ];
+  return names.filter(([bit]) => (permissions & bit) !== 0n).map(([, name]) => name);
 }
 
 /**
