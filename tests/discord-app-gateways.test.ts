@@ -4,7 +4,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import type { MessageEvent } from "../src/types.ts";
-import { AppGateways, DiscordApps, Intents, LocalTokenVault, MemoryBotDirectory, MemoryGatewayState, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
+import { AppGateways, DiscordApps, appIntents, Intents, LocalTokenVault, MemoryBotDirectory, MemoryGatewayState, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
 import { FakeApps, FakeGateway, FakeRest, snowflake, until } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
 
@@ -94,7 +94,7 @@ test("one connection per ready app serving a bot, following its token, intents, 
   const vault = new LocalTokenVault(randomBytes(32));
   const apps = new DiscordApps({ db: pg!.db, vault, publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
   const one = fakes.add({ owner: ANA, flags: 0 });
-  const two = fakes.add({ owner: ANA, flags: 1 << 19 });
+  const two = fakes.add({ owner: ANA, flags: (1 << 19) | (1 << 15) });
   const idle = fakes.add({ owner: ANA });
   for (const app of [one, two, idle]) await apps.connect(ANA, app.token);
   await directory.upsertBot({ id: "mochi", name: "mochi" });
@@ -105,7 +105,7 @@ test("one connection per ready app serving a bot, following its token, intents, 
   await pg!.db.query("update discord_apps set activity = 'Counting sheep' where application_id = $1", [two.id]);
 
   const events: MessageEvent[] = [];
-  const gateways = new AppGateways({ apps, directory, dispatch: event => { events.push(event); }, intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {} });
+  const gateways = new AppGateways({ apps, directory, dispatch: event => { events.push(event as MessageEvent); }, intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {} });
   after(() => gateways.stop());
   const identifies = () => gateway.connections.flatMap(c => c.received.filter(p => p.op === 2).map(p => ({ conn: c, d: p.d })));
   const identified = (token: string) => identifies().filter(i => i.d.token === token);
@@ -120,6 +120,10 @@ test("one connection per ready app serving a bot, following its token, intents, 
   assert.deepEqual(first.presence?.activities ?? [], []);
   const second = identified(two.token)[0]!.d;
   assert.equal(second.intents & Intents.MESSAGE_CONTENT, Intents.MESSAGE_CONTENT);
+  // Server Members when its flags have it; reactions always.
+  assert.equal(second.intents & Intents.GUILD_MEMBERS, Intents.GUILD_MEMBERS);
+  assert.equal(first.intents & Intents.GUILD_MEMBERS, 0);
+  assert.equal(first.intents & Intents.GUILD_MESSAGE_REACTIONS, Intents.GUILD_MESSAGE_REACTIONS);
   assert.deepEqual(second.presence.activities, [{ name: "Custom Status", type: 4, state: "Counting sheep" }]);
   assert.equal(gateway.connections.length - before, 2);
 
@@ -157,13 +161,22 @@ test("one connection per ready app serving a bot, following its token, intents, 
   await gateways.reconcile();
   assert.deepEqual(gateways.connected, [two.id]);
 
-  // Discord refuses Message Content (4014): the app is recorded without it and reconnects without it.
-  two.flags = 0;
+  // Discord refuses a privileged intent (4014) while it asked for Server Members: the app is recorded without that
+  // one (whatever its flags say) and reconnects without it, Message Content kept.
   identified(two.token)[0]!.conn.ws.close(4014);
-  for (let i = 0; i < 100 && (await apps.find(two.id))!.flags !== 0; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  for (let i = 0; i < 100 && (await apps.find(two.id))!.flags !== 1 << 19; i++) await new Promise(resolve => setTimeout(resolve, 20));
   await gateways.reconcile();
   await gateway.until(() => identified(two.token).length === 2);
-  assert.equal(identified(two.token)[1]!.d.intents & Intents.MESSAGE_CONTENT, 0);
+  assert.equal(identified(two.token)[1]!.d.intents & Intents.GUILD_MEMBERS, 0);
+  assert.equal(identified(two.token)[1]!.d.intents & Intents.MESSAGE_CONTENT, Intents.MESSAGE_CONTENT);
+
+  // Then Message Content (4014): the app is recorded without it and reconnects without it.
+  two.flags = 0;
+  identified(two.token)[1]!.conn.ws.close(4014);
+  for (let i = 0; i < 100 && (await apps.find(two.id))!.flags !== 0; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  await gateways.reconcile();
+  await gateway.until(() => identified(two.token).length === 3);
+  assert.equal(identified(two.token)[2]!.d.intents & Intents.MESSAGE_CONTENT, 0);
 
   // Its bot moves back to the shared app: the app goes offline.
   await directory.setApp("rex", null);
@@ -182,7 +195,7 @@ test("a drain hands each app's session off and the next holder resumes it; a tok
   const state = new MemoryGatewayState();
   const events: MessageEvent[] = [];
   const holder = (checkMs: number) => new AppGateways({
-    apps, directory, dispatch: event => { events.push(event); }, claim: key => state.claim(key), sessions: state,
+    apps, directory, dispatch: event => { events.push(event as MessageEvent); }, claim: key => state.claim(key), sessions: state,
     intervalMs: 60_000, retryMs: 0, checkMs, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {},
   });
   const sent = (conn: (typeof gateway.connections)[number], op: number) => conn.received.filter(p => p.op === op && p.d?.token === app.token);
@@ -197,7 +210,7 @@ test("a drain hands each app's session off and the next holder resumes it; a tok
   await a.handoff();
   await gateway.until(() => first!.closeCode !== undefined);
   assert.equal(first!.closeCode, 4000, "closed resumably");
-  assert.equal(state.sessions.get(`app:${app.id}:${generation}/0/1`)?.sessionId, session, "saved under its app and token");
+  assert.equal(state.sessions.get(`app:${app.id}:${generation}:${appIntents((await apps.find(app.id))!.flags)}/0/1`)?.sessionId, session, "saved under its app, token and intents");
 
   // Sent while no node holds it: the next holder resumes the session, so it still reaches the bot, once.
   const away = { id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: USER, content: "while away" };

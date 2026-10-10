@@ -67,7 +67,7 @@ test("a gateway message in a thread under a bound channel reaches the bot, which
   await directory.bind("mochi1", GUILD, [BOUND]);
   const threads = new ThreadMap({ rest });
   const events: MessageEvent[] = [];
-  const handle = gatewayHandler({ directory, threads, dispatch: (e) => void events.push(e) });
+  const handle = gatewayHandler({ directory, threads, dispatch: (e) => void events.push(e as MessageEvent) });
   await handle("READY", { user: { id: "999000000000000001" } });
   await handle("THREAD_CREATE", { id: T1, type: 11, parent_id: BOUND, guild_id: GUILD });
   await handle("MESSAGE_CREATE", { id: snowflake(), channel_id: T1, guild_id: GUILD, author: { id: "300000000000000001", username: "ana" }, content: "in a thread" });

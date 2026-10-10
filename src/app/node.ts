@@ -5,7 +5,7 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ThreadMap, bindBot, createLimiter, moderationLimiter, botCommand, createAppInteractionHandler,
+  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ThreadMap, bindBot, createLimiter, moderationLimiter, botCommand, createAppInteractionHandler, sharedIntents,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type RawMessage, type TokenVault, appInstallUrl,
   HostError, InteractionType, MessageFlags, ResponseType,
 } from "../discord/index.ts";
@@ -445,7 +445,14 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let gateway: Gateway | undefined;
   if (config.discord.gateway !== false) {
     const shards = config.discord.gateway ?? {};
-    gateway = new Gateway({ token: config.discord.token, intents: EDGE_INTENTS, rest, sessions: gatewayState, sessionKey: "shared", ...shards });
+    // Server Members only while Discord lets the camel app have it (its flags): asking without it would close the
+    // gateway (4014). A session resumes only with the intents it was made with, so they are in its key.
+    const flags = await rest.get<{ flags?: number }>("/applications/@me").then(app => app.flags ?? 0, error => {
+      console.error(JSON.stringify({ type: "app_flags_unread", error: (error as Error).message }));
+      return 0;
+    });
+    const intents = sharedIntents(flags);
+    gateway = new Gateway({ token: config.discord.token, intents, rest, sessions: gatewayState, sessionKey: `shared:${intents}`, ...shards });
     const handle = gatewayHandler({
       directory, dispatch, threads,
       self: () => rest.get<{ id: string }>("/users/@me").then(user => user.id),

@@ -29,6 +29,8 @@ const events = {
     bot: "b1", at: 0, kind: "tool", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, name: "lookup", args: { order: "A-1" },
     call: { id: "call-1", agent: { name: "support", key: "c1" }, turn: "t1" },
   },
+  reaction: { ...base, kind: "reaction", action: "add", emoji: "✅", message: { id: "m9", author: "app" } },
+  member: { bot: "b1", at: 0, kind: "member", action: "join", guild: "g1", channel: null, user: { id: "u2", name: "bo" }, member: { bot: false, joinedAt: 5 } },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -305,6 +307,35 @@ test("moderation and roles cross the bridge to the host (a Date timeout as an IS
     ["reply", "message", "Verified r9 null"],
   ]);
   assert.deepEqual(logs, ["info: caught slow down"]);
+});
+
+test("reactions and members run their handlers; the manifest asks for each exactly when the bot has its handler", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { reactions: true, members: true, roles: true };
+    export default {
+      async reaction(event, ctx) {
+        if (event.action === "add" && event.emoji === "✅") await ctx.discord.addRole(event.guild, event.user.id, "r9", { reason: "verified" });
+        await ctx.reply(event.action + " " + event.emoji + " on " + event.message.id);
+      },
+      async member(event, ctx) {
+        try { await ctx.reply("hi"); } catch (error) { ctx.log("caught", error.message); }
+        await ctx.discord.send("c1", event.action + " " + event.user.name + " " + event.member.bot);
+      },
+    };
+  `);
+  assert.deepEqual([bot.manifest.reactions, bot.manifest.members], [true, true]);
+  const { host, calls, logs } = fakeHost({ discord: { reply: async (event, message) => { if (event.kind === "member") throw new Error("a member event has nothing to reply to"); calls.push(["reply", event.kind, message]); return { id: "r1" }; } } });
+  assert.equal((await run(bot, events.reaction, host)).ok, true);
+  assert.equal((await run(bot, events.member, host)).ok, true);
+  assert.deepEqual(calls, [
+    ["addRole", "g1", "u1", "r9", { reason: "verified" }],
+    ["reply", "reaction", "add ✅ on m9"],
+    ["send", "c1", "join bo false"],
+  ]);
+  assert.deepEqual(logs, ["info: caught a member event has nothing to reply to"]);
+  // Both or neither.
+  await assert.rejects(bundleBot({ "bot.ts": "export default { reaction() {} };" }, "bot.ts", { pool }), /the reaction handler needs `reactions: true` in the manifest/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { members: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.members: true needs a member handler/);
 });
 
 test("a transaction commits, and rolls back when its function throws", { skip, timeout: 30_000 }, async () => {

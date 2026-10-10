@@ -4,14 +4,15 @@
  * disconnects ones that went away (no bot, not ready, deleted), reconnects one whose token or intents changed, and
  * updates presence and the app's name (which its bot answers to besides its own) in place. Each connection reconnects
  * and resumes on its own (gateway.ts); a 4004 close (the token was reset) marks that token generation `needs_token`; a
- * 4014 (the Message Content intent is off in the portal) re-reads the app's flags and connects without it.
+ * 4014 (a privileged intent is off in the portal: Server Members, else Message Content) re-reads the app's flags and
+ * connects without it.
  *
  * A reset token isn't always refused at once: the gateway may only refuse it (4004) at the connection's next reconnect,
  * many minutes later, while the app still shows ready and its bot hears nothing. So every `checkMs` each connected app
  * asks Discord who it is; a 401 marks it `needs_token` (the app's REST client does), and the next reconcile takes it
  * offline, so its owner sees it needs a new token within minutes.
  *
- * On drain, `handoff()` closes every connection resumably and saves its session under `app:<id>:<generation>`
+ * On drain, `handoff()` closes every connection resumably and saves its session under `app:<id>:<generation>:<intents>`
  * (gateway-state.ts); the next node to connect that app with that token resumes it, so what Discord sent in between
  * still reaches the bot. Each connection change is logged (`app_gateway_ready`, `_resumed`, `_closed`, `_stalled`) and
  * recorded on the app (`DiscordApps.setGateway`: connected, reconnecting, offline), so its owner and camel-builder can
@@ -29,11 +30,12 @@
  * would only take the apps this node holds.
  */
 
-import type { MessageEvent, Snowflake } from "../types.ts";
-import type { RawMessage } from "./api.ts";
+import type { BotEvent, Snowflake } from "../types.ts";
+import { Intents, type RawMessage } from "./api.ts";
 import { AppFlags, TOKEN_RESET_DETAIL, appIntents, type AppClient, type AppGateway, type AppRecord, type DiscordApps } from "./apps.ts";
 import type { BotDirectory } from "./directory.ts";
-import { Gateway, SessionLimitError, type SessionLimit } from "./gateway.ts";
+import { Gateway, SessionLimitError, dispatchKey, type DispatchMeta, type SessionLimit } from "./gateway.ts";
+import { MEMBER_TYPES, REACTION_TYPES, routeAppMember, routeAppReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
 import { routeAppMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -41,7 +43,7 @@ import type { ThreadMap } from "./threads.ts";
 export interface AppGatewaysOptions {
   apps: DiscordApps;
   directory: BotDirectory;
-  dispatch: (event: MessageEvent) => void | Promise<void>;
+  dispatch(event: BotEvent): void | Promise<void>;
   /** Thread parents; the apps' channel and thread events feed it too. */
   threads?: ThreadMap;
   /** Claims `app:<id>:MESSAGE_CREATE:<message id>` before its bot runs; one already claimed is skipped (gateway-state.ts). */
@@ -49,7 +51,7 @@ export interface AppGatewaysOptions {
   /** Where connections hand their sessions off on drain (`handoff`), and resume them from on connect. */
   sessions?: GatewaySessionStore;
   /** Takes a message's events under `app:<id>:MESSAGE_CREATE:<message id>` instead of `dispatch` and `claim` (src/app/inbox.ts). */
-  inbox?: (key: string, events: MessageEvent[]) => Promise<unknown>;
+  inbox?(key: string, events: BotEvent[]): Promise<unknown>;
   intervalMs?: number;
   /** How often each connected app's token is checked with Discord (default 5 minutes). */
   checkMs?: number;
@@ -92,11 +94,13 @@ interface Connection {
 }
 
 /** The session key of an app's connection: a session belongs to the token it was identified with. */
-const sessionKey = (app: Snowflake, generation: number) => `app:${app}:${generation}`;
+/** A session is resumed only with the token and intents it was made with (a resume keeps the old intents). */
+const sessionKey = (app: Snowflake, generation: number, intents: number) => `app:${app}:${generation}:${intents}`;
 const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
 
 const DAY_MS = 86_400_000;
 const CONTENT = AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED;
+const MEMBERS = AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED;
 
 export class AppGateways {
   readonly #options: AppGatewaysOptions;
@@ -217,7 +221,7 @@ export class AppGateways {
       connection.rest = client.rest;
       const gateway = new Gateway({
         token: client.token,
-        ...(this.#options.sessions ? { sessions: this.#options.sessions, sessionKey: sessionKey(app.applicationId, app.generation) } : {}),
+        ...(this.#options.sessions ? { sessions: this.#options.sessions, sessionKey: sessionKey(app.applicationId, app.generation, connection.intents) } : {}),
         intents: connection.intents,
         rest: client.rest,
         totalShards: 1,
@@ -233,15 +237,20 @@ export class AppGateways {
         ...(this.#options.reconnectBaseMs !== undefined ? { reconnectBaseMs: this.#options.reconnectBaseMs } : {}),
       });
       connection.gateway = gateway;
-      gateway.on("dispatch", (type: string, data: unknown) => {
+      gateway.on("dispatch", (type: string, data: unknown, _shard: number, meta?: DispatchMeta) => {
         this.#options.threads?.observe(type, data);
-        if (type !== "MESSAGE_CREATE") return;
+        if (type !== "MESSAGE_CREATE" && !(type in REACTION_TYPES) && !(type in MEMBER_TYPES)) return;
         const done = (async () => {
           const bot = await this.#options.directory.appBot(app.applicationId);
           if (!bot) return;
-          const events = await routeAppMessage(this.#options.directory, bot, client.botUserId, data as RawMessage, this.#options.threads, client.rest, connection.name);
+          const { directory, threads } = this.#options;
+          const events: BotEvent[] = type === "MESSAGE_CREATE"
+            ? await routeAppMessage(directory, bot, client.botUserId, data as RawMessage, threads, client.rest, connection.name)
+            : type in REACTION_TYPES
+              ? await routeAppReaction(directory, bot, client.botUserId, REACTION_TYPES[type as keyof typeof REACTION_TYPES], data as RawReaction, threads, client.rest)
+              : await routeAppMember(directory, bot, client.botUserId, MEMBER_TYPES[type as keyof typeof MEMBER_TYPES], data as RawMemberEvent);
           if (!events.length) return;
-          const key = `app:${app.applicationId}:MESSAGE_CREATE:${(data as RawMessage).id}`;
+          const key = `app:${app.applicationId}:${type === "MESSAGE_CREATE" ? `MESSAGE_CREATE:${(data as RawMessage).id}` : dispatchKey(type, meta)}`;
           if (this.#options.inbox) return void (await this.#options.inbox(key, events));
           if (this.#options.claim && !(await this.#options.claim(key))) return;
           for (const event of events) {
@@ -268,15 +277,19 @@ export class AppGateways {
       gateway.on("stalled", () => { log("app_gateway_stalled", fields); record("reconnecting", "Discord didn't finish connecting in time"); });
       gateway.on("fatal", (code: number) => {
         console.error(JSON.stringify({ type: "app_gateway_fatal", app: app.applicationId, code }));
-        record("offline", code === 4004 ? "Discord refused the bot token (4004)" : code === 4014 ? "Discord refused the Message Content intent (4014)" : `Discord refused the connection (${code})`);
+        // 4014 doesn't say which intent: Server Members when it asked for it (the newer switch), else Message Content.
+        const members = (connection.intents & Intents.GUILD_MEMBERS) !== 0;
+        record("offline", code === 4004 ? "Discord refused the bot token (4004)"
+          : code === 4014 ? `Discord refused the ${members ? "Server Members" : "Message Content"} intent (4014)` : `Discord refused the connection (${code})`);
         failed();
         if (code === 4004) {
           void this.#options.apps.markNeedsToken(app.applicationId, app.generation, TOKEN_RESET_DETAIL).catch((error) => this.#error(error));
         } else if (code === 4014) {
-          // Discord won't give it Message Content (the portal's switch is off): record the app as without it, which the
-          // next reconcile connects without. Checking the app again in the web app reads its flags afresh.
+          // Discord won't give it that intent (the portal's switch is off): record the app as without it, which the next
+          // reconcile connects without. Checking the app again in the web app reads its flags afresh.
+          const without = members ? MEMBERS : CONTENT;
           void client.rest.get<{ flags?: number }>("/applications/@me")
-            .then((fresh) => this.#options.apps.setFlags(app.applicationId, (fresh.flags ?? 0) & ~CONTENT))
+            .then((fresh) => this.#options.apps.setFlags(app.applicationId, (fresh.flags ?? 0) & ~without))
             .catch((error) => this.#error(error));
         }
       });

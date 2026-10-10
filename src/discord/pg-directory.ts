@@ -133,11 +133,11 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
-    const { rows } = await this.#db.query<BotRow & { channels: string[] }>(
-      `select ${BOT_COLUMNS}, g.channels from discord_bindings g join discord_bots b using (bot) where g.guild = $1 and b.app is null order by b.bot`,
+    const { rows } = await this.#db.query<BotRow & { channels: string[]; manifest: BotManifest | null }>(
+      `select ${BOT_COLUMNS}, g.channels, b.manifest from discord_bindings g join discord_bots b using (bot) where g.guild = $1 and b.app is null order by b.bot`,
       [guild],
     );
-    return rows.map((row) => ({ bot: profile(row), channels: row.channels }));
+    return rows.map((row) => ({ bot: profile(row), channels: row.channels, manifest: row.manifest ?? null }));
   }
 
   async botGuilds(bot: string): Promise<Snowflake[]> {

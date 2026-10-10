@@ -84,6 +84,29 @@ export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "gui
   claim?: string;
 }
 
+/**
+ * Someone added or removed a reaction (the manifest's `reactions`): on a message in the bot's channels (or one it
+ * sent). `user.name` is "" for a removal (Discord doesn't say it).
+ */
+export interface ReactionEvent extends EventBase {
+  kind: "reaction";
+  action: "add" | "remove";
+  /** A Unicode emoji ("👍"), or a custom one as `<:name:id>` (`<a:name:id>` animated): what ctx.discord.react takes. */
+  emoji: string;
+  /** The message reacted to; `author` when Discord says it (on an add). */
+  message: { id: Snowflake; author?: Snowflake };
+}
+
+/** Someone joined or left one of the bot's servers (the manifest's `members`; a privileged intent). */
+export interface MemberEvent extends Omit<EventBase, "channel" | "guild"> {
+  kind: "member";
+  action: "join" | "leave";
+  guild: Snowflake;
+  channel: null;
+  /** `bot`: an app's bot user; `joinedAt` (epoch ms) on a join. */
+  member: { bot: boolean; joinedAt?: number };
+}
+
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
 /** Where an agent's turn was sent from, and who sent it (null when a schedule or a tool sent it). */
@@ -124,7 +147,7 @@ export interface ToolEvent extends TurnOrigin {
   call: { id: string; agent: { name: string; key: string }; turn: string | null };
 }
 
-export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent;
+export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -134,10 +157,12 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery"> : Omit<E, "delivery">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
-export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = { message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool" };
+export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
+  message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
+};
 
 /** A Discord message a bot sends (validated by the host: sizes, embed and component shapes, namespaced custom ids). */
 export interface OutgoingMessage {
@@ -412,6 +437,13 @@ export interface BotManifest {
    * rest): its servers are asked for Manage Roles, and the owner sees that when publishing and adding it.
    */
   roles?: boolean;
+  /** It hears reactions added and removed in its channels and on its messages (the `reaction` handler). */
+  reactions?: boolean;
+  /**
+   * It hears members join and leave its servers (the `member` handler): Discord's Server Members intent, which the
+   * shared app has only while Discord allows it (approval past 100 servers); an own app switches it on in its portal.
+   */
+  members?: boolean;
 }
 
 export interface BotAgentConfig {

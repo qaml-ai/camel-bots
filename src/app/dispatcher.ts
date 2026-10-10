@@ -438,7 +438,8 @@ export class Dispatcher {
       insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel)
       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
-        event.kind === "command" || event.kind === "tool" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name : null, event.user?.id ?? null, event.user?.name ?? null, event.channel]);
+        event.kind === "command" || event.kind === "tool" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
+          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" ? event.action : null, event.user?.id ?? null, event.user?.name ?? null, event.channel]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;
     await db.query(`

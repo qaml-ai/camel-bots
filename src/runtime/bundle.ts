@@ -65,6 +65,8 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   history: z.boolean().optional(),
   moderation: z.boolean().optional(),
   roles: z.boolean().optional(),
+  reactions: z.boolean().optional(),
+  members: z.boolean().optional(),
 });
 
 const ToolSpecSchema = z.strictObject({
@@ -138,5 +140,10 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   const known = new Set(tools.tools.map(tool => tool.name));
   const unknown = Object.entries(manifest.data.agents ?? {}).flatMap(([agent, config]) => (config.tools ?? []).filter(tool => !known.has(tool)).map(tool => `manifest.agents.${agent}.tools: the bot has no tool ${tool}`));
   if (unknown.length) throw new BundleError("Invalid manifest", unknown.map(message => ({ message })));
+  // Reactions and members reach a bot only when its manifest asks, and run its handler for them: both or neither.
+  const paired = ([["reaction", "reactions"], ["member", "members"]] as const).flatMap(([handler, flag]) =>
+    handlers.includes(handler) === (manifest.data[flag] === true) ? []
+      : [handlers.includes(handler) ? `the ${handler} handler needs \`${flag}: true\` in the manifest` : `manifest.${flag}: true needs a ${handler} handler`]);
+  if (paired.length) throw new BundleError("Invalid manifest", paired.map(message => ({ message })));
   return { manifest: { ...manifest.data, ...(tools.tools.length ? { tools: tools.tools } : {}) }, handlers };
 }

@@ -8,11 +8,13 @@
  * nothing but heartbeats, identify and resume, so the 120-events-a-minute send limit never applies.
  */
 
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { MessageEvent, Snowflake } from "../types.ts";
+import type { BotEvent, Snowflake } from "../types.ts";
 import { API_VERSION, type RawMessage } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
+import { MEMBER_TYPES, REACTION_TYPES, routeMember, routeReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
 import { BUILDER, dmTarget, routeMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
 import type { DiscordRest } from "./rest.ts";
@@ -246,7 +248,8 @@ export class Shard extends EventEmitter {
           this.#resumeUrl = d.resume_gateway_url;
           this.emit("ready", payload.d);
         } else if (payload.t === "RESUMED") this.emit("resumed");
-        if (payload.t) this.emit("dispatch", payload.t, payload.d);
+        // Its session and sequence number name it: the same on a resume's replay, never again after.
+        if (payload.t) this.emit("dispatch", payload.t, payload.d, { session: this.#sessionId, seq: payload.s ?? null } satisfies DispatchMeta);
         return;
       }
     }
@@ -447,7 +450,9 @@ export class Gateway extends EventEmitter {
       const resume = sessions && sessionKey ? await sessions.take(sessionKey, id, total, this.#options.sessionMaxAgeMs ?? 120_000) : null;
       if (resume) this.emit("resuming", id);
       const shard = new Shard({ resume, id, total, token: this.#options.token, intents: this.#options.intents, url: info.url, identify, reconnectBaseMs: this.#options.reconnectBaseMs, handshakeTimeoutMs: this.#options.handshakeTimeoutMs, ...(this.#options.presence ? { presence: this.#options.presence } : {}), ...(this.#options.mayIdentify ? { mayIdentify: () => this.#options.mayIdentify!(id) } : {}) });
-      for (const event of ["dispatch", "ready", "resumed", "reconnecting", "fatal", "closed", "stalled", "identifying", "exhausted"]) {
+      // A dispatch is (type, data, shard, meta); the others end with the shard.
+      shard.on("dispatch", (type: string, data: unknown, meta: DispatchMeta) => this.emit("dispatch", type, data, id, meta));
+      for (const event of ["ready", "resumed", "reconnecting", "fatal", "closed", "stalled", "identifying", "exhausted"]) {
         shard.on(event, (...args: unknown[]) => this.emit(event, ...args, id));
       }
       this.shards.push(shard);
@@ -478,18 +483,29 @@ export class Gateway extends EventEmitter {
   }
 }
 
+/** What names a dispatch: its shard session's id and its sequence number (gateway events have no id of their own). */
+export interface DispatchMeta { session: string | null; seq: number | null }
+
 /** Which shard receives a guild's events. */
 export function shardOf(guild: Snowflake, total: number): number {
   return Number((BigInt(guild) >> 22n) % BigInt(total));
 }
 
 /**
- * The edge's dispatch handler: messages become `MessageEvent`s for their bots; GUILD_CREATE and GUILD_DELETE track
- * installs (a GUILD_DELETE with `unavailable` is an outage, not a removal); channel and thread events feed `threads`.
+ * An inbox key for a gateway event without an id of its own (a reaction, a member joining): its type, session and
+ * sequence number, the same when a resumed session replays it. Without them (never, from Discord), a key of its own.
+ */
+export const dispatchKey = (type: string, meta?: DispatchMeta) =>
+  meta?.session && meta.seq !== null ? `${type}:${meta.session}:${meta.seq}` : `${type}:${randomUUID()}`;
+
+/**
+ * The edge's dispatch handler: messages become `MessageEvent`s for their bots, reactions and members joining and
+ * leaving `ReactionEvent`s and `MemberEvent`s (guild-events.ts); GUILD_CREATE and GUILD_DELETE track installs (a
+ * GUILD_DELETE with `unavailable` is an outage, not a removal); channel and thread events feed `threads`.
  */
 export function gatewayHandler(options: {
   directory: BotDirectory;
-  dispatch: (event: MessageEvent) => void | Promise<void>;
+  dispatch(event: BotEvent): void | Promise<void>;
   /** Thread parents, fed from these dispatches; share it with the hosts so they see threads as bound too. */
   threads?: ThreadMap;
   /**
@@ -503,7 +519,7 @@ export function gatewayHandler(options: {
    * Takes a message's bot events under `MESSAGE_CREATE:<message id>` instead of `dispatch` and `claim`: written durably,
    * run at least once and once into each bot, a key seen before skipped (src/app/inbox.ts).
    */
-  inbox?: (key: string, events: MessageEvent[]) => Promise<unknown>;
+  inbox?(key: string, events: BotEvent[]): Promise<unknown>;
   /** A DM for camel-builder (`dmTarget`), claimed as a bot's message is; without it such DMs go nowhere. */
   builder?: (message: RawMessage) => void | Promise<void>;
   onError?: (error: unknown) => void;
@@ -511,34 +527,49 @@ export function gatewayHandler(options: {
   let appUserId: Snowflake | null = null;
   let looking: Promise<Snowflake> | null = null;
   const onError = options.onError ?? ((error) => console.error("discord gateway:", error));
-  return (type: string, data: unknown): Promise<void> => {
+  /** Bot events from a dispatch: into the inbox under `key`, or claimed and dispatched. */
+  const deliver = async (key: string, events: BotEvent[]) => {
+    // Only what some bot takes is written or claimed, so other traffic costs no write.
+    if (!events.length) return;
+    if (options.inbox) return void (await options.inbox(key, events));
+    if (options.claim && !(await options.claim(key))) return;
+    for (const event of events) await Promise.resolve(options.dispatch(event)).catch(onError);
+  };
+  const me = async (): Promise<Snowflake | null> => {
+    if (!appUserId && options.self) {
+      looking ??= options.self().finally(() => (looking = null));
+      appUserId = await looking;
+    }
+    return appUserId;
+  };
+  return (type: string, data: unknown, _shard?: number, meta?: DispatchMeta): Promise<void> => {
     options.threads?.observe(type, data);
     const run = async () => {
       switch (type) {
+        case "MESSAGE_REACTION_ADD":
+        case "MESSAGE_REACTION_REMOVE": {
+          const self = await me();
+          if (!self) return;
+          return deliver(dispatchKey(type, meta), await routeReaction(options.directory, self, REACTION_TYPES[type], data as RawReaction, options.threads));
+        }
+        case "GUILD_MEMBER_ADD":
+        case "GUILD_MEMBER_REMOVE": {
+          const self = await me();
+          if (!self) return;
+          return deliver(dispatchKey(type, meta), await routeMember(options.directory, self, MEMBER_TYPES[type], data as RawMemberEvent));
+        }
         case "READY":
           appUserId = (data as { user: { id: Snowflake } }).user.id;
           return;
         case "MESSAGE_CREATE": {
-          if (!appUserId && options.self) {
-            looking ??= options.self().finally(() => (looking = null));
-            appUserId = await looking;
-          }
-          if (!appUserId) return;
+          if (!(await me())) return;
           const message = data as RawMessage;
           if (options.builder && !message.guild_id && !message.author.bot && !message.webhook_id && (await dmTarget(options.directory, message)) === BUILDER) {
             if (options.claim && !(await options.claim(`MESSAGE_CREATE:${message.id}`))) return;
             await Promise.resolve(options.builder(message)).catch(onError);
             return;
           }
-          const events = await routeMessage(options.directory, appUserId, data as RawMessage, options.threads);
-          // Only messages some bot takes are written or claimed, so other traffic costs no write.
-          if (!events.length) return;
-          if (options.inbox) return void (await options.inbox(`MESSAGE_CREATE:${message.id}`, events));
-          if (options.claim && !(await options.claim(`MESSAGE_CREATE:${message.id}`))) return;
-          for (const event of events) {
-            await Promise.resolve(options.dispatch(event)).catch(onError);
-          }
-          return;
+          return deliver(`MESSAGE_CREATE:${message.id}`, await routeMessage(options.directory, appUserId!, data as RawMessage, options.threads));
         }
         case "GUILD_CREATE": {
           const guild = data as { id: Snowflake; name?: string; unavailable?: boolean };

@@ -48,7 +48,7 @@ async function setup(options: Partial<ConstructorParameters<typeof AppGateways>[
   const events: MessageEvent[] = [];
   const holder = (more: Partial<ConstructorParameters<typeof AppGateways>[0]> = {}) => {
     const gateways = new AppGateways({
-      apps, directory, dispatch: event => { events.push(event); }, claim: key => state.claim(key), sessions: state,
+      apps, directory, dispatch: event => { events.push(event as MessageEvent); }, claim: key => state.claim(key), sessions: state,
       intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {}, ...options, ...more,
     });
     after(() => gateways.stop());

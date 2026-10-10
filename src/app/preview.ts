@@ -124,6 +124,7 @@ export class RecordingDiscordHost implements DiscordHost {
 
   async reply(_event: BotEvent, message: OutgoingMessage | string) {
     if (this.event.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
+    if (this.event.kind === "member") throw new HostError("a member event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     const id = fakeId();
     this.responded = true;
     const written = this.message(message, this.event.kind !== "message");

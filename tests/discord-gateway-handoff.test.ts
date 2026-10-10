@@ -41,7 +41,7 @@ function node(state: MemoryGatewayState, directory: MemoryBotDirectory, events: 
   gateway.on("dispatch", (t: string) => types.push(t));
   gateway.on("dispatch", gatewayHandler({
     directory,
-    dispatch: (e) => void events.push(e),
+    dispatch: (e) => void events.push(e as MessageEvent),
     self: () => new DiscordRest({ token: "gw-token", baseUrl: fakeRest.url }).get<{ id: string }>("/users/@me").then((u) => u.id),
     claim: (key) => state.claim(`shared:${key}`),
   }));
@@ -111,7 +111,7 @@ test("a saved session Discord no longer knows (invalid session) falls back to id
 test("a claimed message is not dispatched again (replays, overlapping sessions)", async () => {
   const state = new MemoryGatewayState();
   const events: MessageEvent[] = [];
-  const handle = gatewayHandler({ directory: await boundDirectory(), dispatch: (e) => void events.push(e), claim: (key) => state.claim(`shared:${key}`) });
+  const handle = gatewayHandler({ directory: await boundDirectory(), dispatch: (e) => void events.push(e as MessageEvent), claim: (key) => state.claim(`shared:${key}`) });
   await handle("READY", { user: { id: "999000000000000001" } });
   const m = message("once");
   await handle("MESSAGE_CREATE", m);

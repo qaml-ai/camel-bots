@@ -15,7 +15,7 @@
 import type { Db } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
-import { Intents, isSnowflake } from "./api.ts";
+import { EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
 import type { TokenVault } from "./vault.ts";
@@ -23,6 +23,9 @@ import { opsEvent } from "../ops/events.ts";
 
 /** Application flags (https://discord.com/developers/docs/resources/application#application-object-application-flags). */
 export const AppFlags = {
+  /** The Server Members intent, for apps in 100 servers or more (Discord approves it), and below (switched on in the portal). */
+  GATEWAY_GUILD_MEMBERS: 1 << 14,
+  GATEWAY_GUILD_MEMBERS_LIMITED: 1 << 15,
   GATEWAY_MESSAGE_CONTENT: 1 << 18,
   /** The same intent for apps in fewer than 100 servers; the only kind an app may switch on through the API. */
   GATEWAY_MESSAGE_CONTENT_LIMITED: 1 << 19,
@@ -155,11 +158,16 @@ export class AppUnavailable extends Error {
   }
 }
 
-/** Gateway intents for an app with these flags: the edge's, without message content unless the app has it. */
+/** Gateway intents for an app with these flags: the edge's, without message content or members unless the app has them. */
 export function appIntents(flags: number): number {
   const content = (flags & (AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED)) !== 0;
-  return Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | (content ? Intents.MESSAGE_CONTENT : 0);
+  return Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.GUILD_MESSAGE_REACTIONS | (content ? Intents.MESSAGE_CONTENT : 0) | memberIntent(flags);
 }
+
+/** GUILD_MEMBERS when an app's flags say Discord lets it have it (asking without it closes the gateway with 4014). */
+export const memberIntent = (flags: number) => (flags & (AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED)) !== 0 ? Intents.GUILD_MEMBERS : 0;
+/** The shared gateway's intents: the edge's, and GUILD_MEMBERS when the camel app's flags allow it. */
+export const sharedIntents = (flags: number) => EDGE_INTENTS | memberIntent(flags);
 
 /** A pasted bot token, trimmed and without a `Bot ` prefix; null when it can't be one. */
 export function normalizeToken(token: string): string | null {

@@ -82,6 +82,32 @@ declare module "camel-bots" {
     data?: Json;
   }
 
+  /**
+   * Someone added or removed a reaction (needs `reactions: true`): on a message in the bot's channels, or on one it
+   * sent. Reactions by bots never arrive. `user.name` is "" on a removal (Discord doesn't say it).
+   */
+  export interface ReactionEvent extends EventBase {
+    kind: "reaction";
+    action: "add" | "remove";
+    /** "👍", or a custom emoji as `<:name:id>` (`<a:name:id>` animated): what ctx.discord.react takes. */
+    emoji: string;
+    /** The message reacted to; `author` (its author's id) on an add. */
+    message: { id: Snowflake; author?: Snowflake };
+  }
+
+  /** Someone joined or left one of the bot's servers (needs `members: true`). It has no channel. */
+  export interface MemberEvent {
+    kind: "member";
+    bot: string;
+    at: number;
+    action: "join" | "leave";
+    guild: Snowflake;
+    channel: null;
+    user: { id: Snowflake; name: string };
+    /** `bot`: an app joining or leaving; `joinedAt` (epoch ms) on a join. */
+    member: { bot: boolean; joinedAt?: number };
+  }
+
   /** How an agent turn ended (docs: Agents), once, to the `agent` handler. */
   export interface AgentEvent {
     kind: "agent";
@@ -425,6 +451,10 @@ declare module "camel-bots" {
     interaction?: Handler<InteractionEvent>;
     schedule?: Handler<ScheduleEvent>;
     agent?: Handler<AgentEvent>;
+    /** Reactions added and removed (with `reactions: true`). */
+    reaction?: Handler<ReactionEvent>;
+    /** Members joining and leaving (with `members: true`). */
+    member?: Handler<MemberEvent>;
   }
 
   /** A tool for the bot's agents: `export const tools = { name: {...} } satisfies Tools`. */
@@ -498,6 +528,14 @@ declare module "camel-bots" {
      * asked for Manage Roles, and its owner sees that when publishing it.
      */
     roles?: boolean;
+    /** It hears reactions in its channels and on its messages: the `reaction` handler (both or neither). */
+    reactions?: boolean;
+    /**
+     * It hears members join and leave its servers: the `member` handler (both or neither). This is Discord's Server
+     * Members intent: the shared camel app has it only while Discord allows (approval past 100 servers); a bot under
+     * its own app needs it switched on in the app's Developer Portal (Bot > Server Members Intent).
+     */
+    members?: boolean;
   }
 }
 

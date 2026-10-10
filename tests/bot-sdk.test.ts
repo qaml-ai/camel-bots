@@ -30,6 +30,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Visible<"command">, Sdk.CommandEvent>,
       Same<Visible<"interaction">, Sdk.InteractionEvent>,
       Same<Visible<"schedule">, Sdk.ScheduleEvent>,
+      Same<Visible<"reaction">, Sdk.ReactionEvent>,
+      Same<Visible<"member">, Sdk.MemberEvent>,
       Same<Host.SqlValue, Sdk.SqlValue>,
       Same<Host.Transcript, Sdk.Transcript>,
       Same<Awaited<ReturnType<Host.BotHost["ai"]>>, Awaited<ReturnType<Sdk.Ctx["ai"]>>>,
@@ -59,7 +61,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-      true, true, true, true, true, true, true, true, true, true, true, false];
+      true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;
   const host = ts.createCompilerHost({});
   const read = host.readFile.bind(host);

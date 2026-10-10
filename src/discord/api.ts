@@ -11,14 +11,21 @@ export const DEFAULT_API_BASE = `https://discord.com/api/v${API_VERSION}`;
 /** Gateway intents (https://discord.com/developers/docs/events/gateway#gateway-intents). */
 export const Intents = {
   GUILDS: 1 << 0,
+  /** Privileged: members joining and leaving (GUILD_MEMBER_ADD, _REMOVE), for bots with `members`. */
+  GUILD_MEMBERS: 1 << 1,
   GUILD_MESSAGES: 1 << 9,
+  /** Reactions added and removed on guild messages, for bots with `reactions`. */
+  GUILD_MESSAGE_REACTIONS: 1 << 10,
   DIRECT_MESSAGES: 1 << 12,
   /** Privileged: without it, guild message content is empty unless the message mentions the app's user. */
   MESSAGE_CONTENT: 1 << 15,
 } as const;
 
-/** GUILDS for install tracking, guild and DM messages, and their content (see PLAN.md, section 3). */
-export const EDGE_INTENTS = Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.MESSAGE_CONTENT;
+/**
+ * GUILDS for install tracking, guild and DM messages, and their content (see PLAN.md, section 3), and reactions. The
+ * shared gateway adds GUILD_MEMBERS when the app's flags say Discord allows it (sharedIntents).
+ */
+export const EDGE_INTENTS = Intents.GUILDS | Intents.GUILD_MESSAGES | Intents.DIRECT_MESSAGES | Intents.MESSAGE_CONTENT | Intents.GUILD_MESSAGE_REACTIONS;
 
 /** Bot permissions (https://discord.com/developers/docs/topics/permissions). Bigint: some bits are above 2^31. */
 export const Permissions = {

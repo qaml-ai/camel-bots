@@ -30,6 +30,8 @@ export interface GuildBot {
   bot: BotProfile;
   /** Channels whose every message this bot sees. */
   channels: Snowflake[];
+  /** Its released manifest (null: none): whether it hears reactions and members. */
+  manifest: BotManifest | null;
 }
 
 export interface BotDirectory extends CreatedChannels, ModerationActions {
@@ -254,7 +256,7 @@ export class MemoryBotDirectory implements BotDirectory {
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
-    return [...(this.#bindings.get(guild) ?? [])].filter(([id]) => !this.#bots.get(id)!.app).map(([id, channels]) => ({ bot: this.#bots.get(id)!, channels: [...channels] }));
+    return [...(this.#bindings.get(guild) ?? [])].filter(([id]) => !this.#bots.get(id)!.app).map(([id, channels]) => ({ bot: this.#bots.get(id)!, channels: [...channels], manifest: this.#manifests.get(id) ?? null }));
   }
 
   async botGuilds(bot: string): Promise<Snowflake[]> {

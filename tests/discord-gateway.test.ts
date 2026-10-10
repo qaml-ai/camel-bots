@@ -208,7 +208,7 @@ test("the dispatch handler routes messages to bots and tracks installs", async (
   await directory.upsertBot({ id: "mochi1", name: "mochi" });
   await directory.bind("mochi1", "100000000000000001", ["200000000000000001"]);
   const events: MessageEvent[] = [];
-  const handle = gatewayHandler({ directory, dispatch: (e) => void events.push(e) });
+  const handle = gatewayHandler({ directory, dispatch: (e) => void events.push(e as MessageEvent) });
   const message = { id: snowflake(), channel_id: "200000000000000001", guild_id: "100000000000000001", author: { id: "300000000000000001", username: "ana" }, content: "hello" };
   await handle("MESSAGE_CREATE", message);
   assert.equal(events.length, 0, "nothing routes before READY names the app's user");
@@ -230,7 +230,7 @@ test("end to end: a gateway MESSAGE_CREATE becomes a bot's MessageEvent", async 
   await directory.bind("mochi1", "100000000000000001", []);
   const events: MessageEvent[] = [];
   const { gateway, dispatches, ready } = start({ shardIds: [0], totalShards: 1 });
-  gateway.on("dispatch", gatewayHandler({ directory, dispatch: (e) => void events.push(e) }));
+  gateway.on("dispatch", gatewayHandler({ directory, dispatch: (e) => void events.push(e as MessageEvent) }));
   await ready;
   await gw.until(() => dispatches.some((d) => d.t === "READY"));
   const session = [...gw.sessions.keys()][0]!;

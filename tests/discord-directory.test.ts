@@ -51,7 +51,11 @@ for (const [label, make, skipped] of implementations) {
     await assert.rejects(d.setManifest("nobody", manifest), BindingConflict);
 
     await d.bind(a, guild, [C1, C1, C2]);
-    assert.deepEqual(await d.guildBots(guild), [{ bot: { id: a, name: name("mochi"), prefix: "m!", description: "The cat" }, channels: [C1, C2] }]);
+    assert.deepEqual(await d.guildBots(guild), [{ bot: { id: a, name: name("mochi"), prefix: "m!", description: "The cat" }, channels: [C1, C2], manifest: null }]);
+    // With its released manifest: what reactions and members routing reads.
+    await d.setManifest(a, { reactions: true });
+    assert.deepEqual((await d.guildBots(guild))[0]!.manifest, { reactions: true });
+    await d.setManifest(a, null);
     assert.deepEqual(await d.botGuilds(a), [guild]);
     assert.equal(await d.isBoundChannel(a, C2), true);
     await d.bind(a, guild, [C2]);

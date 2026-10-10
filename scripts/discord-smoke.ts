@@ -117,7 +117,7 @@ try {
         directory,
         threads,
         dispatch: (event) => {
-          if (event.bot === "smoke") resolve(event);
+          if (event.bot === "smoke") resolve(event as MessageEvent);
         },
       }),
     );

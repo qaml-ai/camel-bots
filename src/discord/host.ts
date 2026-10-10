@@ -228,11 +228,13 @@ export class DiscordBotHost implements DiscordHost {
     if (e.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
     if (e.kind === "agent") throw new HostError("an agent event has nothing to reply to; use ctx.discord.send(event.channel, message)");
     if (e.kind === "tool") throw new HostError("a tool call answers its agent with what run returns, not with ctx.reply");
+    if (e.kind === "member") throw new HostError("a member event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     const interactive = e.kind === "command" || e.kind === "interaction";
     const { files, ...payload } = this.#message(message, interactive);
     this.#take();
 
-    if (e.kind === "message") {
+    // A message's reply, and a reaction's (to the message reacted to).
+    if (e.kind === "message" || e.kind === "reaction") {
       const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
         body: { ...payload, ...this.#nonce(), message_reference: { message_id: e.message.id, fail_if_not_exists: false } }, ...uploading(files),
       });
