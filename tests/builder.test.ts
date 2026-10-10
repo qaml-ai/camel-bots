@@ -122,3 +122,9 @@ test("the system prompt fits a definition's 32,000 characters, with room to grow
   assert.doesNotMatch(BUILDER_INSTRUCTIONS, /declare module "camel-bots"/);
   assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` returns them in full/);
 });
+
+test("the builder is told to check a bot's channels when messages don't arrive, and to offer adding the channel", () => {
+  // glitchdark: its owner moved to a channel the bot wasn't in, and heard nothing; nothing pointed at the binding.
+  assert.match(BUILDER_INSTRUCTIONS, /doesn't get my messages" in a channel: `list_installs` first\. A channel it isn't in: say so, and offer to add it\s+\(`add_channel`; on the camel app, `request_install`\)/);
+  assert.match(BUILDER_INSTRUCTIONS, /View Channel/);
+});

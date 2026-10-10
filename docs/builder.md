@@ -94,6 +94,8 @@ name, description or profile.
   person about a `problem` first, plainly, before anything else: a token Discord stopped accepting needs a new one
   (`request_bot_token` with `app`); a lost connection is reconnected by camel bots on its own, so say so and that
   slash commands still work. Once it is gone, say the bot is hearing messages again.
+- "It doesn't get my messages" in a channel: `list_installs` first. A channel it isn't in: say so, and offer to add it
+  (`add_channel`; on the camel app, `request_install`). There already: its role may lack View Channel.
 - `enable_message_content`: a bot under its own app needs it to read ordinary messages (a `message` handler that does
   more than answer mentions). `update_app_profile`: its About me and custom status on Discord.
 - `reset_test_data`: start a bot's preview data afresh (the person's too: their test channel shows the reset).
