@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { clip, opsEvent } from "./events.ts";
+import type { OwnerNotices } from "./owner-notices.ts";
 import * as Q from "./queries.ts";
 
 /**
@@ -16,6 +17,8 @@ export interface OpsApiConfig {
   /** For `builder`: camel-builder's history in camelRun. */
   camelRun?: CamelRun;
   node?: string;
+  /** For `notices`: who would be told their app's bot is offline (a dry run: nothing is sent). */
+  ownerNotices?: OwnerNotices;
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -55,7 +58,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "health": return json(await Q.health(db));
         case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30)) });
         case "builder": return await builder(arg, query);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "inbox", "health", "findings"] }, 404);
+        case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "inbox", "health", "findings", "notices"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

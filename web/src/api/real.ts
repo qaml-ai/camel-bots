@@ -38,6 +38,9 @@ export const realApi: Api = {
       throw error;
     }
   },
+  updateMe(patch) {
+    return json(meSchema, "PATCH", "/api/me", patch);
+  },
   signIn() {
     window.location.assign("/auth/discord");
   },

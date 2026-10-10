@@ -315,7 +315,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   // The user.
-  route("GET", "/api/me", async (_request, _params, context) => ok(S.Me, signedIn(context).user));
+  route("GET", "/api/me", async (_request, _params, context) => {
+    const { user } = signedIn(context);
+    return ok(S.Me, { ...user, ...await auth.account(user.id) });
+  });
+  route("PATCH", "/api/me", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)) });
+  });
   route("GET", "/api/guilds", async (_request, _params, context) => {
     const guilds = await managed(signedIn(context));
     const result = [];
@@ -558,6 +565,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
+  { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },
   { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
   { method: "GET", path: "/api/apps", summary: "The user's own Discord apps", response: S.DiscordApp.array() },

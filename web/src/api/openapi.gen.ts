@@ -18,7 +18,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Change the signed-in user's settings: notifyOffline */
+        patch: operations["patchApiMe"];
         trace?: never;
     };
     "/api/guilds": {
@@ -768,6 +769,13 @@ export interface components {
             id: string;
             name: string;
             avatarUrl: string | null;
+            /** @description The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline */
+            email: string | null;
+            /** @description Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline */
+            notifyOffline: boolean;
+        };
+        UpdateMe: {
+            notifyOffline?: boolean;
         };
         Guild: {
             id: string;
@@ -1358,6 +1366,39 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    patchApiMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMe"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

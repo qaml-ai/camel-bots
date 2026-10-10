@@ -188,6 +188,11 @@ export const mockApi: Api = {
     await latency();
     return state.signedIn ? clone(ME) : null;
   },
+  async updateMe(patch) {
+    await latency();
+    if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
+    return clone(ME);
+  },
   signIn() {
     state.signedIn = true;
     save(state);

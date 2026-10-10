@@ -32,15 +32,17 @@ function Notice({ icon = "warn", text, children, ref }: { icon?: "warn" | "info"
  * shows it, one at a time (`botProblem`). `servers` are its own app's servers, once known, and `waiting` those whose
  * Discord page was opened (`useAppServers`). Once a fix makes the notice go, focus moves to the next notice, or to
  * `onFixed`'s choice when there's none. The same goes when what had the focus in it goes by itself (its "Waiting for
- * Discord…" once the app joins, say), so the focus never falls to the page.
+ * Discord…" once the app joins, say), so the focus never falls to the page. `openToken` (a link's `fix=token`: the
+ * offline notices') opens the token card's field at once.
  */
-export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixed }: {
+export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixed, openToken = false }: {
   bot: Bot;
   servers: string[] | undefined;
   waiting: string[];
   onWait: (serverId: string) => void;
   onSwitchApp: () => void;
   onFixed: () => void;
+  openToken?: boolean;
 }) {
   const resume = useUpdateBot(bot.id);
   const problem = botProblem(bot, servers);
@@ -76,6 +78,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         bot={bot}
         appId={bot.app!.id}
         app={problem.app}
+        open={openToken}
         onSaved={() => {
           fixed.current = true;
         }}
@@ -134,8 +137,8 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
 }
 
 /** Discord stopped accepting its app's token: a new one, pasted into the private token field right here. */
-function TokenNotice({ bot, appId, app, onSaved, ref }: { bot: Bot; appId: string; app: string; onSaved: () => void; ref: RefObject<HTMLDivElement | null> }) {
-  const [pasting, setPasting] = useState(false);
+function TokenNotice({ bot, appId, app, open, onSaved, ref }: { bot: Bot; appId: string; app: string; open: boolean; onSaved: () => void; ref: RefObject<HTMLDivElement | null> }) {
+  const [pasting, setPasting] = useState(open);
   const newToken = useNewToken(appId, app);
   const save = async (token: string) => {
     await newToken(token);

@@ -51,6 +51,7 @@ npm start
 | `PUBLIC_ALIASES` | Other URLs the app answers at, comma-separated (`https://bots-next.camelai.com`): the builder's tools also accept identity tokens for them. |
 | `ISSUE_REPORT_TO`, `ISSUE_REPORT_FROM` | Where camel-builder's bug reports and feedback (`report_issue`) are emailed (comma-separated), and the sender, through Amazon SES (the AWS credentials, `AWS_REGION`). Without both, reports are only stored (`issue_reports`). `GIT_SHA` names the commit in them (default on ECS the image's tag). |
 | `OPS_TOKEN`, `OPS_ALERT_TO` | The operator API (`/ops/`, `scripts/ops.ts`): served only with `OPS_TOKEN`, its bearer token. The watcher's alerts go to `OPS_ALERT_TO` (comma-separated; default support@camelai.com) through the issue reports' SES settings. See docs/operations/observability.md. |
+| `OWNER_NOTICES` | `send`: tell owners when their own app's bot goes offline (a DM from camel, and an email through the issue reports' SES settings). Off by default: `scripts/ops.ts notices` shows who would be told. See docs/operations/owner-notices.md. |
 | `CAMELRUN_MONTHLY_CAP_USD` | The camelRun tenant's monthly cap (its `maxMonthlyCost`; default 1000), which the watcher compares this month's spend with. |
 
 The web API also serves an MCP endpoint, `/mcp`, with an OAuth 2.1 server of its own (`/oauth/*` and the

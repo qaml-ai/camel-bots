@@ -32,6 +32,42 @@
             }
           }
         }
+      },
+      "patch": {
+        "summary": "Change the signed-in user's settings: notifyOffline",
+        "operationId": "patchApiMe",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMe"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/guilds": {
@@ -2298,13 +2334,32 @@
           "avatarUrl": {
             "nullable": true,
             "type": "string"
+          },
+          "email": {
+            "nullable": true,
+            "description": "The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline",
+            "type": "string"
+          },
+          "notifyOffline": {
+            "type": "boolean",
+            "description": "Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"
           }
         },
         "required": [
           "id",
           "name",
-          "avatarUrl"
+          "avatarUrl",
+          "email",
+          "notifyOffline"
         ]
+      },
+      "UpdateMe": {
+        "type": "object",
+        "properties": {
+          "notifyOffline": {
+            "type": "boolean"
+          }
+        }
       },
       "Guild": {
         "type": "object",

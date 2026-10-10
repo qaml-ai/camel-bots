@@ -161,6 +161,15 @@ test("a token Discord stopped accepting: paste a new one right in the notice", a
   expect(leftovers.storage).not.toContain(secret);
 });
 
+test("the offline notices' link (fix=token) opens the token field at once", async ({ page }) => {
+  await page.goto("/bots/bot_pebble?fix=token&mock=problems&fast");
+  await expect(page.getByLabel("Bot token")).toBeFocused();
+  // On a bot whose app is fine, it does nothing.
+  await page.goto("/bots/bot_mochi?fix=token&mock=problems&fast");
+  await expect(page.getByRole("heading", { name: "mochi", level: 1 })).toBeVisible();
+  await expect(page.getByLabel("Bot token")).toHaveCount(0);
+});
+
 test("on an error the token field stays red, even while it has focus", async ({ page }) => {
   await page.goto("/bots/bot_pebble?mock=problems&fast");
   await page.getByRole("button", { name: "Paste a new token" }).click();

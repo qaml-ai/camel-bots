@@ -5,7 +5,15 @@ import { z } from "zod";
 /** The server sends times as ISO 8601; the app uses epoch ms. */
 const time = z.union([z.string(), z.number()]).transform((value) => (typeof value === "number" ? value : Date.parse(value)));
 
-export const meSchema = z.object({ id: z.string(), name: z.string(), avatarUrl: z.string().nullable().optional() });
+export const meSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  avatarUrl: z.string().nullable().optional(),
+  /** The verified email Discord gave at sign-in: where offline notices go, besides a DM. */
+  email: z.string().nullable().optional(),
+  /** Whether they're told when a bot of theirs on its own Discord app goes offline. */
+  notifyOffline: z.boolean().optional(),
+});
 export type Me = z.infer<typeof meSchema>;
 
 export const guildSchema = z.object({

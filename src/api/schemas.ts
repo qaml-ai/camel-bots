@@ -12,7 +12,12 @@ export const ApiErrorBody = z.object({
   error: z.object({ code: z.string(), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found") }),
 }).meta({ id: "Error" });
 
-export const Me = z.object({ id: z.string(), name: z.string(), avatarUrl: z.string().nullable() }).meta({ id: "Me" });
+export const Me = z.object({
+  id: z.string(), name: z.string(), avatarUrl: z.string().nullable(),
+  email: z.string().nullable().describe("The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline"),
+  notifyOffline: z.boolean().describe("Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"),
+}).meta({ id: "Me" });
+export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
 
 export const Guild = z.object({
   id: snowflake, name: z.string(), iconUrl: z.string().nullable(),

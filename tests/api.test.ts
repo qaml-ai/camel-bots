@@ -140,7 +140,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     assert.equal(start.status, 302);
     const authorize = new URL(start.headers.get("location")!);
     assert.equal(authorize.origin + authorize.pathname, "https://discord.test/oauth2/authorize");
-    assert.equal(authorize.searchParams.get("scope"), "identify guilds");
+    assert.equal(authorize.searchParams.get("scope"), "identify guilds email");
     assert.equal(authorize.searchParams.get("redirect_uri"), `${publicUrl}/auth/discord/callback`);
     const state = authorize.searchParams.get("state")!;
     challenges.set(state, authorize.searchParams.get("code_challenge")!);
@@ -167,7 +167,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     return { status: response.status, body: type.includes("json") ? await response.json() : type.includes("sqlite") ? new Uint8Array(await response.arrayBuffer()) : await response.text() };
   };
 
-  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png` });
+  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, notifyOffline: true });
   assert.deepEqual((await call(null, "GET", "/api/me")).body, { error: { code: "unauthenticated", message: "Sign in first" } });
   assert.equal((await call(`${ana}x`, "GET", "/api/me")).status, 401);
 

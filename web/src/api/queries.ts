@@ -68,6 +68,15 @@ export function invalidateDraft(client: QueryClient, id: string) {
 
 export { errorText };
 
+/** Change the account's settings (PATCH /api/me), shown at once. */
+export function useUpdateMe() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: { notifyOffline?: boolean }) => api.updateMe(patch),
+    onSuccess: (me) => client.setQueryData(keys.me, me),
+  });
+}
+
 export function useUpdateBot(id: string) {
   const client = useQueryClient();
   return useMutation({

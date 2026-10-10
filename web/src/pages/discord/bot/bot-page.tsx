@@ -134,7 +134,7 @@ function Page({ bot }: { bot: Bot }) {
             </Button>
           </div>
         </div>
-        <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} />
+        <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} />
         {events.length ? (
           <div className="grid gap-3 md:grid-cols-3">
             <div className="grid gap-0.5 rounded-xl border bg-card px-4 py-3">

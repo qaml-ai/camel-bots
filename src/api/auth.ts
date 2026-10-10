@@ -4,9 +4,9 @@ import { ApiError, cookies } from "./http.ts";
 import { checkPassword } from "./passwords.ts";
 
 /**
- * Signing in with Discord (OAuth2 with PKCE, scopes identify and guilds) and the sessions it starts. The cookie holds a
- * session id with an HMAC (SESSION_SECRET); the session row holds the user's Discord tokens, encrypted with a key derived
- * from the same secret, so a database read alone does not hand them out. Sessions last 30 days.
+ * Signing in with Discord (OAuth2 with PKCE, scopes identify, guilds and email) and the sessions it starts. The cookie
+ * holds a session id with an HMAC (SESSION_SECRET); the session row holds the user's Discord tokens, encrypted with a key
+ * derived from the same secret, so a database read alone does not hand them out. Sessions last 30 days.
  */
 export interface AuthConfig {
   db: Db;
@@ -82,7 +82,7 @@ export class Auth {
       [state, verifier, localPath(next), from?.prompt ?? null, from?.ref ?? null]);
     const url = new URL("/oauth2/authorize", this.config.oauthBase ?? "https://discord.com");
     url.search = new URLSearchParams({
-      client_id: this.config.clientId, response_type: "code", redirect_uri: this.redirectUri, scope: "identify guilds", state,
+      client_id: this.config.clientId, response_type: "code", redirect_uri: this.redirectUri, scope: "identify guilds email", state,
       code_challenge: base64url(createHash("sha256").update(verifier).digest()), code_challenge_method: "S256",
     }).toString();
     return url.toString();
@@ -109,15 +109,19 @@ export class Auth {
       "delete from oauth_states where state = $1 and created_at > now() - make_interval(secs => $2) returning verifier, next, idea_prompt, idea_ref", [state, STATE_MS / 1000]);
     if (!rows[0]) throw new ApiError(400, "signin_expired", "This sign-in expired. Start again.");
     const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: rows[0].verifier });
-    const me = await this.discord<{ id: string; username: string; global_name?: string | null; avatar?: string | null }>(tokens.access, "/users/@me");
+    const me = await this.discord<{ id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean }>(tokens.access, "/users/@me");
     const user: User = {
       id: me.id, name: me.global_name || me.username,
       avatarUrl: me.avatar ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png` : null,
     };
-    // signup_ref only on the account's first sign-in: an existing account keeps its own.
+    // signup_ref only on the account's first sign-in: an existing account keeps its own. The email only when Discord
+    // says it's verified, and only to tell them their bot went offline (src/ops/owner-notices.ts); a sign-in without the
+    // email scope keeps the one there.
+    const email = "email" in me ? (me.verified && me.email ? me.email : null) : undefined;
     await this.config.db.query(`
-      insert into users (id, name, avatar_url, signup_ref) values ($1, $2, $3, $4)
-      on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now()`, [user.id, user.name, user.avatarUrl, rows[0].idea_ref ?? null]);
+      insert into users (id, name, avatar_url, signup_ref, email) values ($1, $2, $3, $4, $5)
+      on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now(),
+        email = case when $6 then excluded.email else users.email end`, [user.id, user.name, user.avatarUrl, rows[0].idea_ref ?? null, email ?? null, email !== undefined]);
     const id = base64url(randomBytes(32));
     await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
       [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);
@@ -154,6 +158,17 @@ export class Auth {
       seen as (update users set last_seen_at = now() where id = (select id from signed) and (last_seen_at is null or last_seen_at < now() - interval '5 minutes'))
       select * from signed`, [id]);
     return rows[0] ? { id, user: { id: rows[0].id, name: rows[0].name, avatarUrl: rows[0].avatar_url } } : null;
+  }
+
+  /**
+   * What /api/me adds to the user: the verified email Discord gave (or null), and whether they're told when a bot of
+   * theirs goes offline (src/ops/owner-notices.ts). `notifyOffline` changes it first.
+   */
+  async account(user: string, change: { notifyOffline?: boolean } = {}): Promise<{ email: string | null; notifyOffline: boolean }> {
+    const { rows } = change.notifyOffline === undefined
+      ? await this.config.db.query("select email, notify_offline from users where id = $1", [user])
+      : await this.config.db.query("update users set notify_offline = $2, updated_at = now() where id = $1 returning email, notify_offline", [user, change.notifyOffline]);
+    return { email: rows[0]?.email ?? null, notifyOffline: rows[0]?.notify_offline ?? true };
   }
 
   async logout(request: Request) {

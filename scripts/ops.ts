@@ -13,6 +13,7 @@
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts findings                    the watcher's open and recent findings
+//   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, by which channel (sends nothing)
 // Add --json for the API's JSON. OPS_URL changes the server (default https://bots.camelai.com).
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -191,6 +192,23 @@ const commands: Record<string, () => Promise<void> | void> = {
       state: finding.resolvedAt ? "resolved" : "OPEN", severity: finding.severity, check: finding.check, summary: finding.summary,
       opened: ago(finding.openedAt), seen: ago(finding.lastSeenAt), resolved: ago(finding.resolvedAt), emailed: finding.emailed,
     })), 90);
+  },
+  async notices() {
+    const { sending, notices } = await get("notices");
+    if (asJson) return void console.log(JSON.stringify({ sending, notices }, null, 2));
+    console.log(`Owner notices: sending is ${sending ? "ON" : "off (OWNER_NOTICES is not \"send\")"}. Nothing is sent by this command.`);
+    table(`${notices.length} own apps down now`, notices.map((notice: any) => ({
+      user: `${notice.user.name ?? "?"} (${notice.user.id})${notice.user.optedOut ? " opted out" : ""}`, bot: `@${notice.bot.name}`, app: `${notice.app.name} (${notice.app.id})`,
+      why: notice.reason, since: ago(notice.since), due: notice.due ? "yes" : "not yet",
+      dm: notice.dm.state === "would_send" ? `would send; ${notice.dm.reach.likely ? "likely reachable" : "likely NOT reachable"}: ${notice.dm.reach.why}` : `${notice.dm.state}${notice.dm.result ? `: ${notice.dm.result}` : ""}`,
+      email: notice.email.state === "no_email" ? "no email" : `${notice.email.state} ${notice.email.address}${notice.email.result ? `: ${notice.email.result}` : ""}`,
+    })), 90);
+    const shown = new Set<string>();
+    for (const notice of notices) {
+      if (shown.has(notice.reason)) continue;
+      shown.add(notice.reason);
+      console.log(`\n--- message (${notice.reason}, for @${notice.bot.name}) ---\nSubject (email): ${notice.message.subject}\n\n${notice.message.text}`);
+    }
   },
 };
 

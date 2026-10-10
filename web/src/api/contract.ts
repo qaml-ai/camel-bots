@@ -37,6 +37,8 @@ export interface Api {
   mode: "mock" | "real";
   /** null when signed out. */
   me(): Promise<Me | null>;
+  /** Change the account's settings: whether they're told when a bot goes offline. */
+  updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
   signIn(): void;
   signOut(): Promise<void>;
   guilds(): Promise<Guild[]>;

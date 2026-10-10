@@ -40,6 +40,7 @@ import { publishAssets, serveWeb } from "./static.ts";
 import { opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
 import { OpsWatcher } from "../ops/watcher.ts";
+import { OwnerNotices } from "../ops/owner-notices.ts";
 
 /** The route that takes a test channel's file uploads (src/api/api.ts). */
 const PREVIEW_UPLOAD = /^\/api\/bots\/[^/?]+\/preview\/files(\?|$)/;
@@ -113,6 +114,12 @@ export interface NodeConfig {
    * `watch: false` turns the watcher off (tests run it by hand).
    */
   ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number };
+  /**
+   * Telling owners their own app's bot went offline (src/ops/owner-notices.ts), with own apps: DMs from the shared app,
+   * and email through issueReports' mailer and sender. Nothing is sent unless `send` (OWNER_NOTICES=send); `watch:
+   * false` turns its rounds off (tests run them by hand).
+   */
+  ownerNotices?: { send?: boolean; watch?: boolean; intervalMs?: number };
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
@@ -139,6 +146,8 @@ export interface BotsNode {
   readonly turns: Turns;
   /** The ops watcher (src/ops/watcher.ts): started unless `ops.watch` is false. */
   readonly watcher: OpsWatcher;
+  /** Owners told their own app's bot went offline, with own apps. */
+  readonly ownerNotices?: OwnerNotices;
   /** camel-builder's bug reports and feedback, with the web API. */
   readonly reports?: IssueReports;
   /** camel-builder in Discord DMs, with the web API. */
@@ -376,7 +385,13 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
   const opsCamelRun = new CamelRun(camelRunConfig);
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node });
+  const { mailer, from } = config.issueReports ?? {};
+  const ownerNotices = apps && config.web ? new OwnerNotices({
+    db, ownership, rest, publicUrl: config.web.publicUrl, send: config.ownerNotices?.send ?? false,
+    ...(mailer && from ? { mail: { mailer, from } } : {}),
+    ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
+  }) : undefined;
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(ownerNotices ? { ownerNotices } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
     const operator = await ops(request);
@@ -471,7 +486,6 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const gatewayShards = config.discord.gateway === false ? "none" : config.discord.gateway?.shardIds ? `${config.discord.gateway.shardIds.join(",")}/${config.discord.gateway.totalShards ?? "?"}` : "all";
   await opsEvent(db, "node_started", null, { sha: config.issueReports?.release?.sha ?? null, version: config.issueReports?.release?.version ?? null, gateway: gatewayShards, appGateways: Boolean(appGateways) }, config.node);
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
-  const { mailer, from } = config.issueReports ?? {};
   const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({
     db, ownership, camelRun: opsCamelRun, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
@@ -488,6 +502,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     },
   });
   if (config.ops?.watch !== false) watcher.start();
+  if (config.ownerNotices?.watch !== false) ownerNotices?.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
@@ -513,6 +528,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const stopTaking = () => {
     snapshotGc.stop();
     watcher.stop();
+    ownerNotices?.stop();
     accepting = false;
     clearInterval(prune);
     clearInterval(previewAlarms);
@@ -520,7 +536,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     inbox.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns, watcher, ...(reports ? { reports } : {}), ...(builderDm ? { builderDm } : {}),
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(builderDm ? { builderDm } : {}),
     async drain() {
       const started = Date.now();
       stopTaking();

@@ -18,6 +18,7 @@ import * as S from "./schemas.ts";
 import { previewSpent } from "../app/ai.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
+import { tokenPageUrl } from "../ops/owner-notices.ts";
 
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
@@ -1019,7 +1020,10 @@ export class Builder {
   private appBrief(app: AppRecord) {
     const view = appView(app, this.appsOn().interactionsUrl(app.applicationId));
     const { messages, problem } = appHealth(app);
-    return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent, messages, ...(problem ? { problem } : {}) };
+    // Where its owner pastes a new token outside the chat: the bot's page with its token card open (what the offline
+    // notices link to, src/ops/owner-notices.ts).
+    const tokenPage = view.status === "needs_token" && app.bot ? tokenPageUrl(this.config.publicUrl, app.bot) : null;
+    return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent, messages, ...(problem ? { problem } : {}), ...(tokenPage ? { tokenPage } : {}) };
   }
 
   /**
@@ -1454,7 +1458,7 @@ export class Builder {
         },
       }),
       list_apps: tool({
-        description: "The person's own Discord apps (5 at most): id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one), whether Message Content is on, and the bot it runs",
+        description: "The person's own Discord apps (5 at most): id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link), whether Message Content is on, and the bot it runs",
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner } = await this.caller(context.identity);
