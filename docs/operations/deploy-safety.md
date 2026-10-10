@@ -1,0 +1,88 @@
+# Deploy safety: where a deploy can drop or repeat work
+
+For operators and contributors. This lists every path where a deploy, a node replacement or a gateway restart can lose
+a Discord event or a bot's work, or apply it twice, and what guards each one. The audit was written on 2026-10-09 from
+the code at 86eaeba, `infra/terraform` and CloudWatch (`/ecs/camel-bots`) for that day's 20 deploys.
+
+## How a deploy runs
+
+Two ECS services, `camel-bots` (1 task, `DISCORD_SHARDS=none`) and `camel-bots-gateway` (1 task, every shard of the
+shared app, plus every bring-your-own app's gateway), are both rolled start-before-stop (`minimum_healthy_percent`
+100, `maximum_percent` 200). The new task starts and passes two health checks. Then ECS deregisters the old one from the
+target group, waits `deregistration_delay` (15 s) while the ALB stops sending it requests, and sends SIGTERM. The node
+drains (`BotsNode.drain`, src/app/node.ts) and exits. SIGKILL follows `stopTimeout` (120 s, Fargate's maximum) after
+SIGTERM. In the logs, an old and a new gateway task overlap for about 90 s on every deploy (for example `listening` at
+21:25:57Z, then old `draining` at 21:27:36Z).
+
+The drain, in order: stop taking work (`/healthz` and `/internal/events` answer 503, schedulers stop, and the apps'
+gateways close), hand the shared gateway session off, wait for gateway dispatches, release agent-turn and builder-DM
+leases, wait for running events, close the server, snapshot and release every bot, and leave the cluster.
+
+## Findings
+
+Severity is about what a person on Discord sees: **high** means it can happen on an ordinary deploy, **medium** means a
+crash, a SIGKILL or an unlucky moment, and **low** means a narrow window or nothing they would notice.
+
+| # | Path | Before (86eaeba) | Severity |
+|---|---|---|---|
+| 1 | Event forwarded to a draining owner | The owner answers `/internal/events` with 503 until it releases its bots at the end of its drain. The sending node logs `event_not_run`, tells an interaction "Something went wrong running this command." and **drops** the event. On every deploy, events that the new tasks receive for bots the old tasks still hold are lost for the length of the drain: seconds, or up to 120 s behind a long handler. | high |
+| 2 | Gateway messages are claimed, then run | `discord_gateway_events` takes the claim *before* the bot runs, so delivery is at most once. If the run doesn't finish (a crash, SIGKILL after 120 s, OOM, a forwarding failure, or an owner that died but whose 30 s heartbeat hasn't expired), nothing retries it, and Discord's replay of it after a RESUME is skipped as already claimed. | high (crash), medium (deploy: a drain over 120 s) |
+| 3 | Repeating schedules | `claimDue` moves `next_at` forward in its transaction, then dispatches. At most once per time: a forwarding failure (finding 1) or a crash loses that run. | medium |
+| 4 | One-time alarms | Retried on a 30 s lease, up to 10 claims, when the event never reaches its owner. Safe across finding 1. But `take` deletes the row *before* the handler runs, so an owner that dies mid-handler loses the alarm. | low |
+| 5 | Interactions | The deferral ("thinking…") is the 3 s ack and goes out before the bot runs. Nothing records the event durably: a node that dies after the ack leaves "thinking…" until Discord gives up after 15 min. A forwarding failure (finding 1) answers "Something went wrong" right away, not on a retry, although the interaction token stays valid for 15 min. | medium |
+| 6 | Bring-your-own apps' gateways | The drain `stop()`s them, a 1000 close that ends the session, and saves no session. In a rolling deploy, the new gateway task connects them before the old one stops, so nothing is missed. But a replacement without an overlap (a crash, a stop-first restart, a scale to 0 and back) IDENTIFIES fresh, and **everything sent in the gap is lost**. Their dispatches aren't in the drain's `handling` set either. | medium |
+| 7 | Shared app's gateway | Sound. While old and new tasks overlap, both sessions receive every event, and the claim runs it once. The drain closes with 4000 and saves `session_id`/`seq`/`resume_url`, and a gateway task that starts with no live predecessor RESUMEs a session saved in the last 2 min (seen in the logs: `gateway_resuming`, then `gateway_resumed`, on quick redeploys). The one gap is finding 2: a replayed event that was claimed but never run is skipped. | ok (with 2) |
+| 8 | Duplicate side effects | No events are retried today, so nothing is applied twice, except agent turns, whose deliveries are deduplicated by an id in the bot's own database (`_camel_deliveries`). **Adding retries (fixes for 1-5) needs the same dedup for every event**, and Discord sends need idempotency, or a retried handler posts twice. | (constraint) |
+| 9 | SQLite-per-bot commits | Sound. A commit appends one record to `bot_log` under the owner's epoch (`FOR SHARE` on the ownership row) before committing locally. A fenced or released owner can't append (`LostClaim`), and a new owner rebuilds from snapshot plus log. A cut-off handler's writes roll back, and committed ones are never lost or applied twice. The drain releases bots only after their events finish, with a snapshot first. | ok |
+| 10 | Agent turns and builder-DM turns | Sound. Rows are leased and renewed. The drain releases the leases (`lease_until = now()`), so another node takes the turn over at once, and a lapsed lease is taken over within 30 s. Ended turns are delivered at least once and recorded once in the bot. | ok |
+| 11 | Bot ownership (`bot_owners`) | Sound. The drain snapshots and releases each bot (owner set to null), then deletes its `nodes` row. A crashed node's bots are free 30 s later. | ok |
+| 12 | `stopTimeout` | 120 s is Fargate's maximum, and a handler may run for 120 s (`EVENT_LIMITS.max.wallMs`). A drain that starts behind one can be killed mid-handler. A drain can't be made long enough, so a killed handler has to be retried somewhere else (fixes 1-2). | (constraint) |
+| 13 | Observability | A drain doesn't log when it ends or how long it took, and ECS doesn't keep stopped tasks' exit codes for long. Whether recent drains were SIGKILLed can't be told. | low |
+
+No `event_not_run`, `event_dropped`, `schedule_dispatch_failed` or `alarm_dropped` lines appeared in the week before
+2026-10-09. Traffic is light, so findings 1-6 haven't been seen happening yet, not ruled out.
+
+## The design
+
+**At least once from a durable inbox, once into the bot.** Every event that comes from outside goes through an inbox:
+gateway messages (the shared app and bring-your-own apps), interactions and repeating schedules. Its row is written
+before the bot runs:
+
+- `event_inbox` (Postgres) holds the event's key (`MESSAGE_CREATE:<message id>`, `interaction:<id>`,
+  `schedule:<bot>:<name>:<due>`), its events, and the node and session that are running it. Inserting the key is also
+  the dedup claim that `discord_gateway_events` used to be (overlapping sessions, RESUME replays).
+- The node that receives the event inserts the row and dispatches it at once. When the run ends, the row is marked
+  done. When the owner couldn't be reached (draining, gone, a forwarding error), the row is let go with a backoff.
+- Every node sweeps the inbox every second. It takes rows that were let go and are due, and rows whose node's heartbeat
+  (`nodes`) has expired, the node having crashed or been killed mid-run. It runs them again, and gives up after 10
+  attempts or 14 min, inside the interaction token's 15 min. Giving up on an interaction tells the person it failed.
+- Each event carries `delivery` (its inbox key). The owner records it in the bot's own SQLite (`_camel_deliveries`), in
+  the commit with the handler's writes, as agent deliveries already were, and skips an event it has seen. Events of
+  one bot run one at a time, so the check and the commit can't interleave with a retry. A retried event that had
+  committed is a no-op, and one that hadn't runs once, from the start.
+- Discord sends from a retried handler: `ctx.reply` to a message and `ctx.discord.send` carry a `nonce` derived from
+  the delivery and the action's index, with `enforce_nonce`, so Discord returns the first message rather than posting
+  it again. Edits and reactions are idempotent already. An interaction's reply edits `@original` (idempotent);
+  follow-ups past the first are not deduplicated. `ctx.fetch`, `ctx.ai` and agent sends made before a crash can
+  happen again: the price of at-least-once for side effects outside our control.
+
+**The drain stays as it is**, since its order was already right, with three changes:
+
+- `/internal/events` keeps answering 503 while draining. The sender now lets the row go, and the retry lands once the
+  draining node has released the bot, which the new owner then takes.
+- The bring-your-own apps' gateways are handed off like the shared app's: closed with 4000, their sessions saved under
+  `app:<id>`, and resumed by the next node that connects the app within 2 min.
+- The drain logs `drained` with its duration.
+
+## Status
+
+| Fix | For | Commit |
+|---|---|---|
+| Durable inbox, delivery dedup in the bot, retry to the next owner, interactions finalized only on giving up | 1, 2, 3, 5, 8 | pending |
+| Discord `nonce` for message sends | 8 | pending |
+| Bring-your-own gateway handoff on drain | 6 | pending |
+| `drained` log line | 13 | pending |
+
+Left as they are: alarms (finding 4) keep their lease, because deleting the row only once the handler has committed
+would let a cancel race the run. An alarm is lost only if its owner dies mid-handler. `stopTimeout` stays at 120 s
+(the maximum).
