@@ -19,6 +19,7 @@ import { Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
 import type { TokenVault } from "./vault.ts";
+import { opsEvent } from "../ops/events.ts";
 
 /** Application flags (https://discord.com/developers/docs/resources/application#application-object-application-flags). */
 export const AppFlags = {
@@ -636,12 +637,14 @@ export class DiscordApps {
    * `since` moves only when the state does.
    */
   async setGateway(applicationId: Snowflake, generation: number, state: AppGateway["state"], detail: string | null = null): Promise<void> {
-    await this.#options.db.query(
+    const { rowCount } = await this.#options.db.query(
       `update discord_apps set gateway_detail = $4,
          gateway_since = case when gateway_state is distinct from $3 then now() else gateway_since end, gateway_state = $3
        where application_id = $1 and token_generation = $2 and (gateway_state is distinct from $3 or gateway_detail is distinct from $4)`,
       [applicationId, generation, state, detail],
     );
+    // Each change, for operations (src/ops: reconnect loops, the app's last gateway event).
+    if (rowCount) await opsEvent(this.#options.db, "app_gateway", applicationId, { state, detail });
   }
 
   /** Record what Discord said of the app's flags (the gateway learns them again after a 4014). */

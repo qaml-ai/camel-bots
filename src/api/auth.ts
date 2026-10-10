@@ -148,8 +148,11 @@ export class Auth {
   async session(request: Request): Promise<Session | null> {
     const id = this.unseal(cookies(request)[SESSION_COOKIE]);
     if (!id) return null;
+    // And when the user was last seen (users.last_seen_at, for operations), at most every 5 minutes.
     const { rows } = await this.config.db.query(`
-      select u.id, u.name, u.avatar_url from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now()`, [id]);
+      with signed as (select u.id, u.name, u.avatar_url from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now()),
+      seen as (update users set last_seen_at = now() where id = (select id from signed) and (last_seen_at is null or last_seen_at < now() - interval '5 minutes'))
+      select * from signed`, [id]);
     return rows[0] ? { id, user: { id: rows[0].id, name: rows[0].name, avatarUrl: rows[0].avatar_url } } : null;
   }
 

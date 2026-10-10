@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Agents, publishTool, schema, tool, type AgentInput, type DefinitionInput, type Mount, type ToolContext } from "@camelai/run";
+import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type DefinitionInput, type Mount, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -17,6 +17,7 @@ import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
 import { previewSpent } from "../app/ai.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
+import { clip as clipError, opsEvent } from "../ops/events.ts";
 
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
@@ -455,16 +456,23 @@ export class Builder {
       "select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current from builder_agents where owner = $1", [owner, agent]);
     if (limit?.current) {
       const spent = await this.agentSpent(agent);
-      if (spent + previews >= dailyUsd) return dailyBuilderLimit(dailyUsd);
+      if (spent + previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
     } else {
-      if (previews >= dailyUsd) return dailyBuilderLimit(dailyUsd);
+      if (previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
       // A new day (or a new agent): the limit set again, counting from zero, to what previews left of the day's.
       await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.round((dailyUsd - previews) * 1e6) / 1e6 } }, INPUTS_CALL_MS, "set the agent's spend limit");
       await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2 where owner = $1", [owner, agent]);
     }
     await db.query("insert into builder_sends (owner) values ($1)", [owner]);
+    // A builder turn, for operations (src/ops): kept 14 days, unlike builder_sends.
+    void opsEvent(db, "builder_send", owner);
     this.pruneSends();
     return null;
+  }
+
+  private async overBudget(owner: string, dailyUsd: number) {
+    await opsEvent(this.config.db, "builder_budget", owner, { dailyUsd });
+    return dailyBuilderLimit(dailyUsd);
   }
 
   /** What the agent's turns spent against its spend limit (set afresh each day). */
@@ -763,7 +771,7 @@ export class Builder {
   toolServer(): Promise<(request: Request) => Promise<Response>> {
     return this.tools ??= (async () => {
       const tenant = await this.tenantId();
-      const tools = this.toolset();
+      const tools = recordToolErrors(this.toolset(), this.config.db);
       // A worker gets the tools about its draft only (WORKER_TOOLS).
       const workerTools = Object.fromEntries(WORKER_TOOLS.map(name => [name, tools[name]]));
       return serveTools(identity => identity.context?.builder === "worker" ? workerTools : tools, {
@@ -1696,4 +1704,19 @@ function parsed<T extends z.ZodType>(shape: T, value: unknown): z.infer<T> {
   const issue = result.error.issues[0];
   const path = issue.path.map(part => ARGUMENT_NAMES[String(part)] ?? String(part)).join(".");
   throw new Error(`${path ? `${path}: ` : ""}${issue.message.replace(/\b(avatarEmoji|appId)\b/g, name => ARGUMENT_NAMES[name])}`);
+}
+
+/** The tools, each one's errors recorded for operations (ops_events builder_tool_error: the tool, the person, the error). */
+function recordToolErrors<T extends Record<string, { execute: (args: any, context: ToolContext) => unknown }>>(tools: T, db: Db): T {
+  return Object.fromEntries(Object.entries(tools).map(([name, definition]) => [name, {
+    ...definition,
+    execute: async (args: unknown, context: ToolContext) => {
+      try { return await definition.execute(args, context); }
+      catch (error) {
+        // Asking the person (InputRequired) is how a call waits, not a failure.
+        if (!(error instanceof InputRequired)) void opsEvent(db, "builder_tool_error", name, { owner: context.identity?.subject ?? null, error: clipError(error) });
+        throw error;
+      }
+    },
+  }])) as T;
 }

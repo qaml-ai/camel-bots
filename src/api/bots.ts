@@ -21,6 +21,7 @@ import { ApiError, badRequest, notFound } from "./http.ts";
 import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
+import { opsEvent } from "../ops/events.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -883,7 +884,10 @@ export class Bots {
     await this.deps.db.query(`
       insert into bot_channels (channel, guild, name) values ($1, $2, $3) on conflict (channel) do update set name = excluded.name, updated_at = now()`,
       [channel, guild, info.name]);
-    return this.get((await this.deps.db.query("select owner from app_bots where bot = $1", [bot])).rows[0].owner, bot);
+    const owner = (await this.deps.db.query("select owner from app_bots where bot = $1", [bot])).rows[0].owner as string;
+    // The funnel's install step (src/ops).
+    void opsEvent(this.deps.db, "bot_bound", bot, { owner, guild });
+    return this.get(owner, bot);
   }
 
   /**

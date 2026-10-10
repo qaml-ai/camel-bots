@@ -1,0 +1,245 @@
+// Operations (src/ops; docs/operations/observability.md): the operator API at /ops/ answers only the operator's bearer
+// token (and is not there without one), and never answers tokens, client secrets, sessions or people's messages unless
+// asked for the builder's messages (which is recorded); the watcher opens one finding per issue, emails it once, and
+// once more when it resolves. A real node on Postgres, with Discord and camelRun faked (tests/camelrun.ts).
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import type { OutgoingMail } from "../src/api/issue-reports.ts";
+import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
+import { routeOf } from "../src/ops/events.ts";
+import { builderTurns } from "../src/ops/queries.ts";
+import { detect, notify, reconcile, sendDigest, type Finding } from "../src/ops/watcher.ts";
+import { V8Exec } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const APP = "500000000000000001";
+const GUILD = "100000000000000002";
+const ANA = { id: "300000000000000011", username: "ana", global_name: "Ana", avatar: null };
+const publicUrl = "https://bots.example";
+const TOKEN = "ops-token-of-the-operator-0123456789abcdef";
+// Things that must never come out of /ops/ by default.
+const SECRETS = {
+  botToken: "MTIzNDU2Nzg5MDEyMzQ1Njc4.GhIjKl.abcdefghijklmnopqrstuvwxyz0123456789AB",
+  sealed: "SEALED-TOKEN-CIPHERTEXT",
+  clientSecret: "CLIENT-SECRET-VALUE",
+  prompt: "PRIVATE-PROMPT-TEXT",
+  reply: "PRIVATE-REPLY-TEXT",
+};
+
+const discord = await new FakeRest().start();
+const camelRun = await fakeCamelRun();
+const v8 = new V8Exec({ prespawn: 0 });
+discord.handler = async req => {
+  if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: "token-ana", refresh_token: "refresh-ana", expires_in: 3600 } };
+  if (req.path === "/users/@me" && req.headers.authorization === "Bearer token-ana") return { body: ANA };
+  if (req.path === "/users/@me/guilds") return { body: [{ id: GUILD, name: "Test server", icon: null, owner: true, permissions: "8" }] };
+  if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+  return undefined;
+};
+
+const sent: OutgoingMail[] = [];
+const mail = { mailer: { async send(message: OutgoingMail) { sent.push(message); } }, from: "camel-bots@mail.example.com", to: ["support@example.com"] };
+const { pool } = await testDatabase();
+const db = pool();
+const node: BotsNode = await createNode({
+  node: "ops-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s",
+  pool: v8,
+  discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
+  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+  web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+  ops: { token: TOKEN, watch: false },
+});
+after(async () => {
+  await node.crash().catch(() => {});
+  v8.close();
+  await Promise.all([discord.stop(), camelRun.close()]);
+});
+
+const ops = (path: string, token: string | null = TOKEN, init: RequestInit = {}) =>
+  fetch(`${node.url}/ops/${path}`, { ...init, headers: { ...(token !== null ? { authorization: `Bearer ${token}` } : {}), ...init.headers } });
+
+// Ana signs in, and her camel-builder chat opens (its agent made in camelRun).
+const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
+const cookie = (await fetch(`${node.url}/auth/discord/callback?code=ana:${state}&state=${state}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
+const session = await (await fetch(`${node.url}/api/builder/session`, { method: "POST", headers: { cookie, "x-requested-with": "fetch", origin: publicUrl } })).json() as { agentId: string };
+
+// A bot of hers under her own app, with a failing event whose error holds a bot token.
+await db.query("insert into discord_bots (bot, name, manifest, app) values ('b0123456789abcdef', 'mochi', $1, null)",
+  [JSON.stringify({ commands: [{ name: "roll", description: "Roll" }], agents: { helper: { instructions: "SECRET INSTRUCTIONS", model: "fast" } } })]);
+await db.query("insert into app_bots (bot, owner) values ('b0123456789abcdef', $1)", [ANA.id]);
+await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, client_secret)
+  values ('600000000000000001', $1, '600000000000000002', 'Mochi App', 'ab', $2, 'needs_token', $3)`, [ANA.id, SECRETS.sealed, SECRETS.clientSecret]);
+await db.query("update discord_bots set app = '600000000000000001' where bot = 'b0123456789abcdef'");
+await db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node) values ('b0123456789abcdef', 1, 'message', false, $1, 5, 'ops-node')`,
+  [`TypeError: x is undefined (with ${SECRETS.botToken})`]);
+await db.query("insert into ops_events (kind, subject) values ('builder_send', $1)", [ANA.id]);
+camelRun.agent(session.agentId)!.history = [
+  { role: "user", content: [{ type: "text", text: SECRETS.prompt }], timestamp: Date.now() - 10_000 },
+  { role: "assistant", content: [{ type: "toolCall", name: "list_bots", arguments: {} }], stopReason: "toolUse", usage: { cost: { total: 0.01 } }, timestamp: Date.now() - 8_000 },
+  { role: "toolResult", toolName: "list_bots", isError: true, content: [{ type: "text", text: "camelRun didn't answer" }], timestamp: Date.now() - 7_000 },
+  { role: "assistant", content: [{ type: "text", text: SECRETS.reply }], stopReason: "stop", usage: { cost: { total: 0.02 } }, timestamp: Date.now() - 5_000 },
+];
+
+test("the operator API answers only the operator's token, compared in constant time, and is not there without one", async () => {
+  assert.equal((await ops("users", null)).status, 401);
+  assert.equal((await ops("users", "wrong")).status, 401);
+  assert.equal((await ops("users", `${TOKEN}x`)).status, 401);
+  assert.equal((await ops("users", "")).status, 401);
+  assert.equal((await ops("users", TOKEN.slice(0, -1) + "X")).status, 401);
+  assert.equal((await ops("users")).status, 200);
+  // Read-only.
+  assert.equal((await ops("users", TOKEN, { method: "POST" })).status, 405);
+  // A signed-in user's cookie is not the operator.
+  assert.equal((await fetch(`${node.url}/ops/users`, { headers: { cookie } })).status, 401);
+  assert.equal(opsAuthorized(`Bearer ${TOKEN}`, TOKEN), true);
+  assert.equal(opsAuthorized(`bearer ${TOKEN}`, TOKEN), false);
+  assert.equal(opsAuthorized(null, TOKEN), false);
+  // Without OPS_TOKEN, /ops/ is not served at all.
+  const off = opsHandler({ db });
+  assert.equal(await off(new Request("http://x/ops/users", { headers: { authorization: `Bearer ${TOKEN}` } })), null);
+});
+
+test("every command answers metadata, never tokens, secrets, sessions or messages", async () => {
+  const bodies: Record<string, any> = {};
+  for (const path of ["users", "bots/mochi", "bots/b0123456789abcdef", "errors?since=1h", "apps", "signups?since=24h", "builder/Ana", `builder/${ANA.id}`, "inbox", "health", "findings"]) {
+    const response = await ops(path);
+    assert.equal(response.status, 200, path);
+    const text = await response.text();
+    for (const [what, secret] of Object.entries(SECRETS)) assert.ok(!text.includes(secret), `${path} leaked ${what}`);
+    assert.ok(!text.includes("SECRET INSTRUCTIONS"), `${path} leaked agent instructions`);
+    assert.ok(!text.includes("token-ana") && !text.includes("refresh-ana"), `${path} leaked Discord tokens`);
+    bodies[path] = JSON.parse(text);
+  }
+  const [user] = bodies.users.users;
+  assert.equal(user.id, ANA.id);
+  assert.equal(user.bots, 1);
+  assert.equal(user.builderTurns, 1);
+  assert.equal(user.failed24h, 1);
+  assert.ok(user.lastSeenAt, "signing in counts as being seen");
+  assert.deepEqual(user.apps.map((app: any) => app.status), ["needs_token"]);
+  const { bot } = bodies["bots/mochi"];
+  assert.deepEqual(bot.manifest, { commands: ["roll"], schedules: [], agents: ["helper (fast)"], tools: [] });
+  assert.equal(bot.app.status, "needs_token");
+  assert.match(bot.events[0].error, /TypeError: x is undefined \(with \[token removed\]\)/);
+  assert.equal(bodies["errors?since=1h"].handlers[0].count, 1);
+  const builder = bodies["builder/Ana"];
+  assert.equal(builder.content, false);
+  assert.equal(builder.turns.length, 1);
+  assert.deepEqual(builder.turns[0].tools, [{ name: "list_bots", error: "camelRun didn't answer" }]);
+  assert.equal(builder.turns[0].costUsd, 0.03);
+  assert.equal(builder.turns[0].prompt, undefined);
+  assert.equal(bodies["signups?since=24h"].funnel.signups, 1);
+  assert.equal(bodies.health.nodes[0].node, "ops-node");
+  assert.equal((await ops("bots/nobody")).status, 404);
+  assert.equal((await ops("errors?since=forever")).status, 400);
+});
+
+test("the builder's messages come only with content=1, and each such read is recorded", async () => {
+  const before = (await db.query("select count(*)::int as n from ops_events where kind = 'ops_content_read'")).rows[0].n;
+  const body = await (await ops(`builder/${ANA.id}?content=1&reason=${encodeURIComponent("her bug report")}`)).json() as any;
+  assert.equal(body.turns[0].prompt, SECRETS.prompt);
+  assert.equal(body.turns[0].reply, SECRETS.reply);
+  const { rows } = await db.query("select subject, detail from ops_events where kind = 'ops_content_read' order by id");
+  assert.equal(rows.length, before + 1);
+  assert.deepEqual(rows.at(-1), { subject: ANA.id, detail: { reason: "her bug report" } });
+});
+
+test("a turn's summary: tools, errors, time and cost, and text only when asked", () => {
+  const turns = builderTurns([
+    { role: "user", content: "hi", timestamp: 1_000 },
+    { role: "assistant", content: [{ type: "text", text: "on it" }], stopReason: "error", errorMessage: "overloaded", usage: { cost: { total: 0.5 } }, timestamp: 4_500 },
+    { role: "user", content: "again", timestamp: 10_000 },
+  ], false);
+  assert.deepEqual(turns[0], { at: new Date(1_000).toISOString(), seconds: 3.5, tools: [], stop: "error", error: "overloaded", costUsd: 0.5 });
+  assert.equal(turns.length, 2);
+  assert.equal(routeOf("/api/bots/b0123456789abcdef/versions/12/files"), "/api/bots/:id/versions/:id/files");
+});
+
+test("the watcher opens one finding per issue, emails it once, and once more when it resolves", async () => {
+  sent.length = 0;
+  // Ana's own app needs a token: found, and found again next round (one finding, one email).
+  const appStatus = async () => (await detect(db)).filter(finding => finding.key.startsWith("app_status:"));
+  const first = await appStatus();
+  assert.ok(first.some(finding => finding.key === "app_status:600000000000000001"));
+  assert.equal((await reconcile(db, first)).opened.length, first.length);
+  assert.equal((await notify(db, mail)).opened, first.length);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /\[camel-bots ops\]/);
+  assert.ok(!JSON.stringify(sent).includes(SECRETS.botToken));
+  const again = await appStatus();
+  assert.equal((await reconcile(db, again)).opened.length, 0);
+  assert.equal((await notify(db, mail)).opened, 0);
+  assert.equal(sent.length, 1);
+  const { rows: open } = await db.query("select count(*)::int as n from ops_findings where key = 'app_status:600000000000000001'");
+  assert.equal(open[0].n, 1);
+
+  // Fixed: still open while within RESOLVE_MS of last being seen, then resolved, with one note.
+  await db.query("update discord_apps set status = 'ready', gateway_state = 'connected' where application_id = '600000000000000001'");
+  const fixed = await appStatus();
+  assert.deepEqual(fixed, []);
+  assert.equal((await reconcile(db, fixed)).resolved.length, 0);
+  assert.equal((await reconcile(db, fixed, 0)).resolved.some(finding => finding.key === "app_status:600000000000000001"), true);
+  assert.equal((await notify(db, mail)).resolved, 1);
+  assert.match(sent[1].subject, /resolved/);
+  assert.equal((await notify(db, mail)).resolved, 0);
+  assert.equal(sent.length, 2);
+
+  // Broken again: a new finding, a new email.
+  await db.query("update discord_apps set status = 'needs_token' where application_id = '600000000000000001'");
+  assert.equal((await reconcile(db, await appStatus())).opened.some(finding => finding.key === "app_status:600000000000000001"), true);
+  await notify(db, mail);
+  assert.equal(sent.length, 3);
+});
+
+test("a one-off finding opens once ever and closes quietly; a finding to confirm waits before its email", async () => {
+  sent.length = 0;
+  const once: Finding = { key: "budget:test:2026-10-10", check: "builder_budget", severity: "warn", summary: "hit the budget", once: true };
+  assert.equal((await reconcile(db, [once])).opened.length, 1);
+  assert.equal((await notify(db, mail)).opened, 1);
+  await reconcile(db, [], 0);
+  assert.equal((await reconcile(db, [once])).opened.length, 0, "never opened twice");
+  await notify(db, mail);
+  assert.ok(!sent.some(message => /resolved/.test(message.subject) && message.text.includes("hit the budget")), "closed quietly");
+
+  const slow: Finding = { key: "inbox:test", check: "inbox_backlog", severity: "critical", summary: "backlog", confirmMs: 60_000 };
+  sent.length = 0;
+  await reconcile(db, [slow]);
+  assert.equal((await notify(db, mail)).opened, 0, "not yet");
+  // Gone before it lasted: resolved, and never emailed either way.
+  await reconcile(db, [], 0);
+  assert.deepEqual(await notify(db, mail), { opened: 0, resolved: 0 });
+  await db.query("update ops_findings set notify_after = now() where key = 'inbox:test'");
+  assert.deepEqual(await notify(db, mail), { opened: 0, resolved: 0 });
+
+  const findings = await (await ops("findings")).json() as any;
+  assert.ok(findings.findings.some((finding: any) => finding.key === "budget:test:2026-10-10" && finding.resolvedAt));
+});
+
+test("failure spikes, 5xx and the funnel are found; the daily digest is sent once a day", async () => {
+  for (let i = 0; i < 6; i++) {
+    await db.query("insert into bot_events (bot, version, kind, ok, error, wall_ms, node) values ('b0123456789abcdef', 1, 'command', false, 'boom', 5, 'ops-node')");
+  }
+  for (let i = 0; i < 5; i++) {
+    await db.query(`insert into ops_events (kind, detail) values ('http_5xx', '{"method":"GET","route":"/api/bots/:id","status":500}')`);
+  }
+  await db.query("insert into users (id, name, created_at) values ('300000000000000099', 'Quiet', now() - interval '45 minutes')");
+  const found = await detect(db);
+  const keys = found.map(finding => finding.key);
+  assert.ok(keys.includes("bot_failures:b0123456789abcdef"), keys.join());
+  assert.ok(keys.includes("http_5xx"), keys.join());
+  assert.ok(keys.includes("funnel:300000000000000099"), keys.join());
+  assert.ok(!keys.includes(`funnel:${ANA.id}`), "Ana built");
+
+  sent.length = 0;
+  assert.equal(await sendDigest(db, mail, new Date("2026-10-10T16:00:00Z")), true);
+  assert.equal(await sendDigest(db, mail, new Date("2026-10-10T17:00:00Z")), false, "once a day");
+  assert.equal(await sendDigest(db, mail, new Date("2026-10-11T09:00:00Z")), false, "not before 15:00 UTC");
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /daily/);
+  assert.match(sent[0].text, /Funnel/);
+  assert.ok(!sent[0].text.includes(SECRETS.botToken));
+});

@@ -1,0 +1,97 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import type { Db } from "../db.ts";
+import type { CamelRun } from "../app/camelrun.ts";
+import { clip, opsEvent } from "./events.ts";
+import * as Q from "./queries.ts";
+
+/**
+ * The operator API (docs/operations/observability.md): read-only JSON under /ops/, for scripts/ops.ts. Every request
+ * carries `Authorization: Bearer <OPS_TOKEN>`; without OPS_TOKEN configured, /ops/ is not served at all (404). What it
+ * answers is metadata: never tokens, client secrets, sessions or people's messages, except the builder's messages with
+ * `content=1`, and every such read is recorded (ops_events `ops_content_read`).
+ */
+export interface OpsApiConfig {
+  db: Db;
+  token?: string;
+  /** For `builder`: camel-builder's history in camelRun. */
+  camelRun?: CamelRun;
+  node?: string;
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+/** Whether `header` is `Bearer <token>`: compared as hashes, in constant time whatever either's length. */
+export function opsAuthorized(header: string | null, token: string): boolean {
+  const given = /^Bearer (.+)$/.exec(header ?? "")?.[1] ?? "";
+  return timingSafeEqual(digest(given), digest(token)) && given.length > 0;
+}
+
+export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<Response | null> {
+  const { db } = config;
+  return async request => {
+    const url = new URL(request.url);
+    if (url.pathname !== "/ops" && !url.pathname.startsWith("/ops/")) return null;
+    if (!config.token) return null;
+    if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
+    if (request.method !== "GET") return json({ error: "read-only: GET only" }, 405);
+    const [, , command, ...rest] = url.pathname.split("/");
+    const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
+    const query = url.searchParams;
+    try {
+      switch (command) {
+        case "users": return json({ users: await Q.users(db, Math.min(Number(query.get("limit")) || 100, 500)) });
+        case "bots": {
+          if (!arg) return json({ error: "which bot: /ops/bots/<id or name>" }, 400);
+          const ids = await Q.findBots(db, arg);
+          if (!ids.length) return json({ error: `no bot ${arg}` }, 404);
+          if (ids.length > 1) return json({ error: `${ids.length} bots are named ${arg}: ask by id`, matches: ids }, 409);
+          return json({ bot: await Q.bot(db, ids[0]) });
+        }
+        case "errors": return json(await Q.errors(db, Q.sinceSeconds(query.get("since"), "1h")));
+        case "apps": return json({ apps: await Q.apps(db) });
+        case "signups": return json(await Q.signups(db, Q.sinceSeconds(query.get("since"), "24h")));
+        case "inbox": return json(await Q.inbox(db));
+        case "health": return json(await Q.health(db));
+        case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30)) });
+        case "builder": return await builder(arg, query);
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "inbox", "health", "findings"] }, 404);
+      }
+    } catch (error) {
+      if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
+      console.error(JSON.stringify({ type: "ops_api_failed", command, error: (error as Error).message }));
+      return json({ error: clip(error) }, 500);
+    }
+  };
+
+  async function builder(user: string, query: URLSearchParams): Promise<Response> {
+    if (!user) return json({ error: "whose builder: /ops/builder/<user id or name>" }, 400);
+    const found = await Q.findUsers(db, user);
+    if (!found.length) return json({ error: `no user ${user}` }, 404);
+    if (found.length > 1) return json({ error: `${found.length} users are named ${user}: ask by id`, matches: found }, 409);
+    const [person] = found;
+    const content = query.get("content") === "1";
+    const { rows: [agent] } = await db.query("select agent, open_bot, spend_day from builder_agents where owner = $1", [person.id]);
+    const { rows: [sends] } = await db.query(`
+      select count(*) filter (where at > now() - interval '24 hours')::int as day, count(*)::int as total, max(at) as last_at
+      from ops_events where kind = 'builder_send' and subject = $1`, [person.id]);
+    const { rows: budget } = await db.query(
+      "select at from ops_events where kind = 'builder_budget' and subject = $1 and at > now() - interval '7 days' order by id desc limit 5", [person.id]);
+    const base = {
+      user: person, agent: agent?.agent ?? null, openBot: agent?.open_bot ?? null,
+      sends: { last24h: sends.day as number, total: sends.total as number, lastAt: sends.last_at ? (sends.last_at as Date).toISOString() : null },
+      budgetHits: budget.map(row => (row.at as Date).toISOString()),
+    };
+    if (!agent) return json({ ...base, turns: [] });
+    if (!config.camelRun) return json({ ...base, turns: null, turnsError: "camelRun is not configured on this node" });
+    if (content) await opsEvent(db, "ops_content_read", person.id, { reason: (query.get("reason") ?? "").slice(0, 200) || null }, config.node ?? null);
+    const limit = Math.min(Math.max(Number(query.get("messages")) || 60, 10), 300);
+    try {
+      const page = await config.camelRun.history(agent.agent, limit, AbortSignal.timeout(20_000));
+      const turns = Q.builderTurns((page?.entries ?? []).map(entry => entry.message), content);
+      return json({ ...base, content, turns: turns.reverse().slice(0, Number(query.get("turns")) || 15) });
+    } catch (error) {
+      return json({ ...base, turns: null, turnsError: clip(error) });
+    }
+  }
+}

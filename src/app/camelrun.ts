@@ -116,6 +116,13 @@ export class CamelRun {
     return data;
   }
 
+  /** The latest page of the agent's history: at least `limit` messages, in whole turns (null when there is no agent). */
+  history(agentId: string, limit: number, signal?: AbortSignal) {
+    return this.call<{ entries?: Array<{ index: number; message: any }>; total?: number }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/history?limit=${limit}`, {
+      ok404: true, ...(signal ? { signal } : {}),
+    });
+  }
+
   /** Stop the agent's running turn and the ones queued behind it. */
   async abort(agentId: string) {
     await this.call("POST", `/v1/agents/${encodeURIComponent(agentId)}/abort`, { body: {}, ok404: true });

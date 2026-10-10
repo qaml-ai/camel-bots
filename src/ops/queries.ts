@@ -1,0 +1,319 @@
+import type { Db } from "../db.ts";
+import type { BotManifest } from "../types.ts";
+import { clip } from "./events.ts";
+
+/**
+ * What the operator API answers (src/ops/api.ts), read from Postgres. Every query names its columns: tokens, client
+ * secrets, sessions, bots' files and people's messages are never read here. Errors are clipped, tokens redacted.
+ */
+
+/** "1h", "30m", "2d" as an interval in seconds (1 minute to 30 days). */
+export function sinceSeconds(value: string | null, fallback: string): number {
+  const match = /^(\d+)\s*([mhd])$/.exec((value ?? fallback).trim());
+  if (!match) throw new Error(`since is a number and m, h or d (like 1h), not "${value}"`);
+  const seconds = Number(match[1]) * { m: 60, h: 3600, d: 86400 }[match[2] as "m" | "h" | "d"];
+  return Math.min(Math.max(seconds, 60), 30 * 86400);
+}
+
+/** An error's kind: its first line, numbers and ids folded, so the same failure groups together. */
+export const ERROR_KIND_SQL = (column: string) =>
+  `left(regexp_replace(regexp_replace(split_part(coalesce(${column}, ''), E'\\n', 1), '[0-9a-f]{8,}', 'X', 'gi'), '[0-9]+', 'N', 'g'), 100)`;
+
+const iso = (value: Date | null | undefined) => value ? value.toISOString() : null;
+
+export async function users(db: Db, limit = 100) {
+  const { rows } = await db.query(`
+    with events as (
+      select bot, count(*)::int as n, count(*) filter (where not ok)::int as failed
+      from bot_events where at > now() - interval '24 hours' group by bot
+    ),
+    sends as (
+      select subject as owner, count(*)::int as n from ops_events where kind = 'builder_send' group by subject
+    )
+    select u.id, u.name, u.created_at, u.signup_ref, u.last_seen_at,
+      coalesce(s.n, 0) as builder_turns,
+      (select count(*)::int from app_bots b where b.owner = u.id) as bots,
+      (select count(*)::int from app_bots b join bot_releases r using (bot) where b.owner = u.id) as live,
+      (select coalesce(sum(e.n), 0)::int from app_bots b join events e using (bot) where b.owner = u.id) as events_24h,
+      (select coalesce(sum(e.failed), 0)::int from app_bots b join events e using (bot) where b.owner = u.id) as failed_24h,
+      (select coalesce(json_agg(json_build_object('id', a.application_id, 'name', a.name, 'status', a.status, 'gateway', a.gateway_state) order by a.created_at), '[]')
+        from discord_apps a where a.owner = u.id) as apps
+    from users u left join sends s on s.owner = u.id
+    order by coalesce(u.last_seen_at, u.created_at) desc
+    limit $1`, [limit]);
+  return rows.map(row => ({
+    id: row.id as string, name: row.name as string, signedUpAt: iso(row.created_at), ref: row.signup_ref as string | null, lastSeenAt: iso(row.last_seen_at),
+    builderTurns: row.builder_turns as number, bots: row.bots as number, live: row.live as number, drafts: (row.bots - row.live) as number,
+    events24h: row.events_24h as number, failed24h: row.failed_24h as number,
+    apps: row.apps as Array<{ id: string; name: string; status: string; gateway: string | null }>,
+  }));
+}
+
+/** A manifest as names and settings only: no agent instructions, no schemas. */
+export function manifestSummary(manifest: BotManifest | null) {
+  if (!manifest) return null;
+  return {
+    commands: (manifest.commands ?? []).map(command => command.name),
+    schedules: (manifest.schedules ?? []).map(schedule => `${schedule.name} (${schedule.every})`),
+    agents: Object.entries(manifest.agents ?? {}).map(([name, agent]) => `${name}${agent.model ? ` (${agent.model})` : ""}`),
+    tools: (manifest.tools ?? []).map(tool => tool.name),
+  };
+}
+
+/** Bots whose id is `query`, or whose name is (case-insensitive, with or without @). */
+export async function findBots(db: Db, query: string): Promise<string[]> {
+  const name = query.replace(/^@/, "");
+  const { rows } = await db.query("select bot from discord_bots where bot = $1 or lower(name) = lower($2) order by updated_at desc limit 10", [query, name]);
+  return rows.map(row => row.bot as string);
+}
+
+export async function bot(db: Db, id: string) {
+  const { rows: [row] } = await db.query(`
+    select d.bot, d.name, d.app, d.manifest, b.owner, u.name as owner_name, b.paused, b.created_at, r.version as released, r.released_at,
+      o.node as served_by, a.name as app_name, a.status as app_status, a.status_detail as app_status_detail, a.gateway_state, a.gateway_detail, a.gateway_since
+    from discord_bots d left join app_bots b using (bot) left join users u on u.id = b.owner left join bot_releases r using (bot)
+      left join bot_owners o using (bot) left join discord_apps a on a.application_id = d.app
+    where d.bot = $1`, [id]);
+  if (!row) return null;
+  const [bindings, events, counts, versions, appEvents] = await Promise.all([
+    db.query(`select g.guild, coalesce(dg.name, g.guild) as guild_name, g.channels,
+        (select coalesce(json_agg(coalesce(c.name, ch)), '[]') from unnest(g.channels) ch left join bot_channels c on c.channel = ch) as channel_names
+      from discord_bindings g left join discord_guilds dg using (guild) where g.bot = $1`, [id]),
+    db.query("select id, version, kind, name, ok, reason, error, wall_ms, cpu_ms, node, at from bot_events where bot = $1 order by id desc limit 25", [id]),
+    db.query(`select count(*)::int as n, count(*) filter (where not ok)::int as failed, max(at) as last_at
+      from bot_events where bot = $1 and at > now() - interval '24 hours'`, [id]),
+    db.query("select version, created_at, source_hash is not null as from_draft from bot_versions where bot = $1 order by version desc limit 5", [id]),
+    row.app ? db.query("select detail, at from ops_events where kind = 'app_gateway' and subject = $1 order by id desc limit 5", [row.app]) : Promise.resolve({ rows: [] }),
+  ]);
+  const { rows: [lastEvent] } = await db.query("select max(at) as at from bot_events where bot = $1", [id]);
+  return {
+    id: row.bot as string, name: row.name as string, owner: row.owner ? { id: row.owner as string, name: row.owner_name as string } : null,
+    paused: Boolean(row.paused), createdAt: iso(row.created_at), released: row.released as number | null, releasedAt: iso(row.released_at),
+    servedBy: row.served_by as string | null, manifest: manifestSummary(row.manifest),
+    app: row.app ? {
+      id: row.app as string, name: row.app_name as string, status: row.app_status as string, statusDetail: row.app_status_detail as string | null,
+      gateway: row.gateway_state as string | null, gatewayDetail: row.gateway_detail as string | null, gatewaySince: iso(row.gateway_since),
+      recentGateway: appEvents.rows.map(event => ({ ...(event.detail as object), at: iso(event.at) })),
+    } : null,
+    bindings: bindings.rows.map(binding => ({ guild: binding.guild as string, guildName: binding.guild_name as string, channels: binding.channel_names as string[] })),
+    last24h: { events: counts.rows[0].n as number, failed: counts.rows[0].failed as number },
+    lastEventAt: iso(lastEvent?.at),
+    events: events.rows.map(event => ({
+      id: Number(event.id), version: event.version as number, kind: event.kind as string, name: event.name as string | null, ok: event.ok as boolean,
+      reason: event.reason as string | null, error: event.error ? clip(event.error, 200) : null, wallMs: event.wall_ms as number, node: event.node as string, at: iso(event.at),
+    })),
+    versions: versions.rows.map(version => ({ version: version.version as number, createdAt: iso(version.created_at), fromDraft: version.from_draft as boolean })),
+  };
+}
+
+export async function errors(db: Db, seconds: number) {
+  const since = [seconds];
+  const [handlers, tools, turns, http, gateway, apps, dropped] = await Promise.all([
+    db.query(`
+      select e.bot, d.name, e.kind, coalesce(e.reason, 'error') as reason, ${ERROR_KIND_SQL("e.error")} as error_kind,
+        count(*)::int as n, max(e.at) as last_at, (array_agg(e.error order by e.id desc))[1] as example
+      from bot_events e left join discord_bots d using (bot)
+      where not e.ok and e.at > now() - make_interval(secs => $1)
+      group by 1, 2, 3, 4, 5 order by n desc limit 30`, since),
+    db.query(`
+      select subject as tool, ${ERROR_KIND_SQL("detail->>'error'")} as error_kind, count(*)::int as n, count(distinct detail->>'owner')::int as users,
+        max(at) as last_at, (array_agg(detail->>'error' order by id desc))[1] as example
+      from ops_events where kind = 'builder_tool_error' and at > now() - make_interval(secs => $1)
+      group by 1, 2 order by n desc limit 20`, since),
+    db.query(`
+      select subject as owner, detail->>'error' as error, at from ops_events
+      where kind = 'builder_turn_error' and at > now() - make_interval(secs => $1) order by id desc limit 20`, since),
+    db.query(`
+      select detail->>'method' as method, detail->>'route' as route, (detail->>'status')::int as status, count(*)::int as n, max(at) as last_at
+      from ops_events where kind = 'http_5xx' and at > now() - make_interval(secs => $1)
+      group by 1, 2, 3 order by n desc limit 20`, since),
+    db.query(`
+      select kind, node, detail->>'shard' as shard, detail->>'code' as code, count(*)::int as n, max(at) as last_at
+      from ops_events where kind in ('gateway_closed', 'gateway_stalled', 'gateway_fatal') and at > now() - make_interval(secs => $1)
+      group by 1, 2, 3, 4 order by n desc limit 20`, since),
+    db.query(`
+      select e.subject as app, a.name, e.detail->>'state' as state, count(*)::int as n, max(e.at) as last_at, (array_agg(e.detail->>'detail' order by e.id desc))[1] as detail
+      from ops_events e left join discord_apps a on a.application_id = e.subject
+      where e.kind = 'app_gateway' and e.detail->>'state' <> 'connected' and e.at > now() - make_interval(secs => $1)
+      group by 1, 2, 3 order by n desc limit 20`, since),
+    db.query(`
+      select dropped, count(*)::int as n, max(done_at) as last_at from event_inbox
+      where dropped is not null and done_at > now() - make_interval(secs => $1) group by 1 order by n desc`, since),
+  ]);
+  return {
+    handlers: handlers.rows.map(row => ({ bot: row.bot as string, name: row.name as string | null, kind: row.kind as string, reason: row.reason as string, errorKind: row.error_kind as string, count: row.n as number, lastAt: iso(row.last_at), example: row.example ? clip(row.example, 200) : null })),
+    builderTools: tools.rows.map(row => ({ tool: row.tool as string, errorKind: row.error_kind as string, count: row.n as number, users: row.users as number, lastAt: iso(row.last_at), example: row.example ? clip(row.example, 200) : null })),
+    builderTurns: turns.rows.map(row => ({ owner: row.owner as string, error: row.error ? clip(row.error, 200) : null, at: iso(row.at) })),
+    http5xx: http.rows.map(row => ({ method: row.method as string, route: row.route as string, status: row.status as number, count: row.n as number, lastAt: iso(row.last_at) })),
+    gateway: gateway.rows.map(row => ({ kind: row.kind as string, node: row.node as string, shard: row.shard as string | null, code: row.code as string | null, count: row.n as number, lastAt: iso(row.last_at) })),
+    appGateways: apps.rows.map(row => ({ app: row.app as string, name: row.name as string | null, state: row.state as string, count: row.n as number, lastAt: iso(row.last_at), detail: row.detail as string | null })),
+    inboxDropped: dropped.rows.map(row => ({ reason: row.dropped as string, count: row.n as number, lastAt: iso(row.last_at) })),
+  };
+}
+
+export async function apps(db: Db) {
+  const { rows } = await db.query(`
+    select a.application_id, a.name, a.owner, u.name as owner_name, d.bot, d.name as bot_name, a.status, a.status_detail,
+      a.gateway_state, a.gateway_detail, a.gateway_since, a.created_at,
+      (select json_build_object('state', e.detail->>'state', 'detail', e.detail->>'detail', 'at', e.at) from ops_events e
+        where e.kind = 'app_gateway' and e.subject = a.application_id order by e.id desc limit 1) as last_event
+    from discord_apps a left join users u on u.id = a.owner left join discord_bots d on d.app = a.application_id
+    order by a.status <> 'ready' desc, a.gateway_state is distinct from 'connected' desc, a.created_at desc`);
+  return rows.map(row => ({
+    id: row.application_id as string, name: row.name as string, owner: { id: row.owner as string, name: row.owner_name as string | null },
+    bot: row.bot ? { id: row.bot as string, name: row.bot_name as string } : null,
+    status: row.status as string, statusDetail: row.status_detail as string | null,
+    gateway: row.gateway_state as string | null, gatewayDetail: row.gateway_detail as string | null, gatewaySince: iso(row.gateway_since),
+    lastEvent: row.last_event as { state: string; detail: string | null; at: string } | null,
+  }));
+}
+
+export async function signups(db: Db, seconds: number) {
+  const [ideas, people] = await Promise.all([
+    db.query(`
+      select coalesce(ref, '(none)') as ref, count(*)::int as ideas, count(made_at)::int as made
+      from bot_ideas where created_at > now() - make_interval(secs => $1) group by 1 order by ideas desc`, [seconds]),
+    db.query(`
+      select u.id, u.name, u.created_at, u.signup_ref,
+        (select min(at) from ops_events e where e.kind = 'builder_send' and e.subject = u.id) as first_builder,
+        exists (select 1 from builder_agents a where a.owner = u.id) as has_builder,
+        (select min(v.created_at) from bot_versions v join app_bots b using (bot) where b.owner = u.id) as first_publish,
+        (select min(e.at) from ops_events e where e.kind = 'bot_bound' and e.detail->>'owner' = u.id) as first_install,
+        exists (select 1 from discord_bindings g join app_bots b using (bot) where b.owner = u.id) as installed
+      from users u where u.created_at > now() - make_interval(secs => $1) order by u.created_at desc`, [seconds]),
+  ]);
+  const list = people.rows.map(row => ({
+    id: row.id as string, name: row.name as string, signedUpAt: iso(row.created_at), ref: row.signup_ref as string | null,
+    firstBuilderAt: iso(row.first_builder), builder: Boolean(row.first_builder || row.has_builder),
+    firstPublishAt: iso(row.first_publish), firstInstallAt: iso(row.first_install), installed: Boolean(row.installed || row.first_install),
+  }));
+  return {
+    ideas: ideas.rows.map(row => ({ ref: row.ref as string, ideas: row.ideas as number, made: row.made as number })),
+    funnel: {
+      signups: list.length,
+      builder: list.filter(user => user.builder).length,
+      published: list.filter(user => user.firstPublishAt).length,
+      installed: list.filter(user => user.installed).length,
+    },
+    users: list,
+  };
+}
+
+export async function inbox(db: Db) {
+  const { rows: [row] } = await db.query(`
+    select count(*) filter (where done_at is null)::int as pending,
+      count(*) filter (where done_at is null and created_at < now() - interval '2 minutes')::int as stale,
+      count(*) filter (where done_at is null and attempts > 1)::int as retrying,
+      coalesce(max(attempts) filter (where done_at is null), 0)::int as max_attempts,
+      min(created_at) filter (where done_at is null) as oldest,
+      count(*) filter (where done_at > now() - interval '1 hour' and dropped is null)::int as done_1h,
+      count(*) filter (where dropped is not null and done_at > now() - interval '24 hours')::int as dropped_24h
+    from event_inbox`);
+  const { rows: oldest } = await db.query(`
+    select key, attempts, node, due_at, created_at, jsonb_array_length(events) as events from event_inbox
+    where done_at is null order by created_at limit 10`);
+  return {
+    pending: row.pending as number, stale: row.stale as number, retrying: row.retrying as number, maxAttempts: row.max_attempts as number,
+    oldestAt: iso(row.oldest), done1h: row.done_1h as number, dropped24h: row.dropped_24h as number,
+    oldest: oldest.map(entry => ({ key: entry.key as string, attempts: entry.attempts as number, node: entry.node as string | null, events: entry.events as number, dueAt: iso(entry.due_at), createdAt: iso(entry.created_at) })),
+  };
+}
+
+export async function health(db: Db) {
+  const [nodes, drains, deploys, gateway, sessions, findings] = await Promise.all([
+    db.query(`
+      select a.node, a.updated_at as registered_at, n.expires_at, n.expires_at > now() as live,
+        (select count(*)::int from bot_owners o where o.node = a.node and o.session = n.session) as bots,
+        (select json_build_object('sha', e.detail->>'sha', 'version', e.detail->>'version', 'gateway', e.detail->>'gateway', 'at', e.at)
+          from ops_events e where e.kind = 'node_started' and e.node = a.node order by e.id desc limit 1) as started
+      from app_nodes a left join nodes n using (node)
+      where n.expires_at > now() - interval '1 hour' or a.updated_at > now() - interval '1 hour'
+      order by live desc, a.updated_at desc`),
+    db.query("select node, detail, at from ops_events where kind = 'drain' order by id desc limit 10"),
+    db.query(`
+      select detail->>'sha' as sha, min(at) as first_at, count(distinct node)::int as nodes from ops_events
+      where kind = 'node_started' and at > now() - interval '14 days' group by 1 order by first_at desc limit 5`),
+    db.query(`
+      select kind, count(*)::int as n, max(at) as last_at from ops_events
+      where kind in ('gateway_closed', 'gateway_stalled', 'gateway_fatal') and at > now() - interval '24 hours' group by 1`),
+    db.query("select key, shard, total, saved_at from discord_gateway_sessions order by saved_at desc limit 10"),
+    db.query("select count(*)::int as open from ops_findings where resolved_at is null"),
+  ]);
+  return {
+    nodes: nodes.rows.map(row => ({ node: row.node as string, live: Boolean(row.live), heartbeatUntil: iso(row.expires_at), bots: row.bots as number, started: row.started as { sha: string | null; version: string | null; gateway: string | null; at: string } | null })),
+    gateway24h: gateway.rows.map(row => ({ kind: row.kind as string, count: row.n as number, lastAt: iso(row.last_at) })),
+    savedSessions: sessions.rows.map(row => ({ key: row.key as string, shard: row.shard as number, total: row.total as number, savedAt: iso(row.saved_at) })),
+    drains: drains.rows.map(row => ({ node: row.node as string, ...(row.detail as object), at: iso(row.at) })),
+    deploys: deploys.rows.map(row => ({ sha: row.sha as string | null, firstAt: iso(row.first_at), nodes: row.nodes as number })),
+    openFindings: findings.rows[0].open as number,
+  };
+}
+
+export async function findings(db: Db, days = 7) {
+  const { rows } = await db.query(`
+    select id, key, "check", severity, summary, detail, opened_at, last_seen_at, resolved_at, emailed_at, resolved_emailed_at
+    from ops_findings where resolved_at is null or resolved_at > now() - make_interval(days => $1)
+    order by resolved_at is null desc, opened_at desc limit 100`, [days]);
+  return rows.map(row => ({
+    id: Number(row.id), key: row.key as string, check: row.check as string, severity: row.severity as string, summary: row.summary as string,
+    detail: row.detail as Record<string, unknown> | null, openedAt: iso(row.opened_at), lastSeenAt: iso(row.last_seen_at), resolvedAt: iso(row.resolved_at),
+    emailed: Boolean(row.emailed_at),
+  }));
+}
+
+/** A user by id or name (case-insensitive); several when the name is shared. */
+export async function findUsers(db: Db, query: string) {
+  const { rows } = await db.query("select id, name from users where id = $1 or lower(name) = lower($1) order by created_at desc limit 10", [query]);
+  return rows as Array<{ id: string; name: string }>;
+}
+
+/** A turn of camel-builder, from its history: when, how long, its tools and errors, and what it cost. */
+export interface BuilderTurn {
+  at: string | null;
+  seconds: number | null;
+  tools: Array<{ name: string; error?: string }>;
+  stop: string | null;
+  error: string | null;
+  costUsd: number;
+  /** With content only: what the person sent, and what camel-builder answered. */
+  prompt?: string;
+  reply?: string;
+}
+
+const textOf = (content: unknown): string =>
+  typeof content === "string" ? content : Array.isArray(content) ? content.filter((part: any) => part?.type === "text").map((part: any) => String(part.text)).join("\n") : "";
+
+/** Split a page of history (pi messages, oldest first) into turns, each starting at a person's message. */
+export function builderTurns(messages: any[], content: boolean): BuilderTurn[] {
+  const turns: BuilderTurn[] = [];
+  let turn: (BuilderTurn & { start: number | null; end: number | null }) | undefined;
+  const close = () => {
+    if (!turn) return;
+    const { start, end, ...rest } = turn;
+    turns.push({ ...rest, seconds: start !== null && end !== null ? Math.round((end - start) / 100) / 10 : null });
+  };
+  for (const message of messages) {
+    if (!message || typeof message !== "object") continue;
+    const at = typeof message.timestamp === "number" ? message.timestamp : null;
+    if (message.role === "user") {
+      close();
+      turn = { at: at !== null ? new Date(at).toISOString() : null, start: at, end: at, seconds: null, tools: [], stop: null, error: null, costUsd: 0, ...(content ? { prompt: textOf(message.content).slice(0, 2_000) } : {}) };
+      continue;
+    }
+    if (!turn) continue;
+    if (at !== null) turn.end = at;
+    if (message.role === "assistant") {
+      turn.costUsd += Number(message.usage?.cost?.total ?? 0);
+      turn.stop = message.stopReason ?? turn.stop;
+      if (message.stopReason === "error" || message.stopReason === "aborted") turn.error = clip(message.errorMessage ?? message.stopReason, 200);
+      if (content) {
+        const text = textOf(message.content);
+        if (text) turn.reply = `${turn.reply ? `${turn.reply}\n` : ""}${text}`.slice(0, 4_000);
+      }
+    } else if (message.role === "toolResult") {
+      turn.tools.push({ name: String(message.toolName ?? "?"), ...(message.isError ? { error: clip(textOf(message.content) || "(no message)", 160) } : {}) });
+    }
+  }
+  close();
+  return turns.map(entry => ({ ...entry, costUsd: Math.round(entry.costUsd * 1e4) / 1e4 }));
+}

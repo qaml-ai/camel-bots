@@ -72,6 +72,8 @@ const node = await createNode({
     release,
     ...(env.ISSUE_REPORT_TO && env.ISSUE_REPORT_FROM ? { to: env.ISSUE_REPORT_TO, from: env.ISSUE_REPORT_FROM, mailer: sesMailer() } : {}),
   },
+  // Operations (docs/operations/observability.md): the operator API with OPS_TOKEN; the watcher's alerts to OPS_ALERT_TO.
+  ops: { ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}), ...(env.OPS_ALERT_TO ? { alertTo: env.OPS_ALERT_TO } : {}) },
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
 });

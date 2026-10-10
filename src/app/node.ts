@@ -37,6 +37,9 @@ import { BUILDER_LIMITS, Builder, draftKey, type BuilderLimits } from "../api/bu
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer } from "../api/issue-reports.ts";
 import { publishAssets, serveWeb } from "./static.ts";
+import { opsEvent, routeOf } from "../ops/events.ts";
+import { opsHandler } from "../ops/api.ts";
+import { OpsWatcher } from "../ops/watcher.ts";
 
 /** The route that takes a test channel's file uploads (src/api/api.ts). */
 const PREVIEW_UPLOAD = /^\/api\/bots\/[^/?]+\/preview\/files(\?|$)/;
@@ -104,6 +107,12 @@ export interface NodeConfig {
    * shard 0); the rest is how they reconcile and reconnect (tests use short intervals).
    */
   appGateways?: { run?: boolean; intervalMs?: number; retryMs?: number; checkMs?: number; identifyIntervalMs?: number; reconnectBaseMs?: number };
+  /**
+   * Operations (src/ops; docs/operations/observability.md): the operator API at /ops/ when `token` is set (OPS_TOKEN),
+   * and the watcher, which emails `alertTo` (support@camelai.com by default) through issueReports' mailer and sender.
+   * `watch: false` turns the watcher off (tests run it by hand).
+   */
+  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number };
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
@@ -128,6 +137,8 @@ export interface BotsNode {
   /** Bots' camelRun agents, and the turns this node watches. */
   readonly agents: BotAgents;
   readonly turns: Turns;
+  /** The ops watcher (src/ops/watcher.ts): started unless `ops.watch` is false. */
+  readonly watcher: OpsWatcher;
   /** camel-builder's bug reports and feedback, with the web API. */
   readonly reports?: IssueReports;
   /** camel-builder in Discord DMs, with the web API. */
@@ -363,8 +374,13 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
   }
 
-  const handler = async (request: Request): Promise<Response> => {
+  // The operator API and the watcher read camel-builder's histories in camelRun.
+  const opsCamelRun = new CamelRun(camelRunConfig);
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node });
+  const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
+    const operator = await ops(request);
+    if (operator) return operator;
     const answered = api && await api(request);
     if (answered) return answered;
     if (previewFiles && request.method === "GET" && path.startsWith("/preview-files/")) return previewFiles.serve(path.slice("/preview-files/".length));
@@ -380,6 +396,17 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const page = web && await web(request);
     if (page) return page;
     return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+  };
+  // Every 5xx is an ops event (by route), but a draining node's 503s, which the load balancer expects.
+  const handler = async (request: Request): Promise<Response> => {
+    let response: Response;
+    try { response = await route(request); }
+    catch (error) {
+      if (accepting) void opsEvent(db, "http_5xx", null, { method: request.method, route: routeOf(new URL(request.url).pathname), status: 500, error: (error as Error).message.slice(0, 200) }, config.node);
+      throw error;
+    }
+    if (response.status >= 500 && accepting) void opsEvent(db, "http_5xx", null, { method: request.method, route: routeOf(new URL(request.url).pathname), status: response.status }, config.node);
+    return response;
   };
   // A test channel's file uploads take up to a file's limit; everything else a megabyte.
   const server: Server = createServer(nodeListener(handler, { maxBodyBytes: url => PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : 1 << 20 }));
@@ -411,12 +438,21 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       void done.finally(() => handling.delete(done));
     });
     gateway.on("resuming", (shard: number) => console.log(JSON.stringify({ type: "gateway_resuming", shard })));
-    gateway.on("fatal", (code: number) => console.error(JSON.stringify({ type: "gateway_fatal", code })));
+    gateway.on("fatal", (code: number) => {
+      console.error(JSON.stringify({ type: "gateway_fatal", code }));
+      void opsEvent(db, "gateway_fatal", "shared", { code }, config.node);
+    });
     // One line per connection change (rare), so whether the shared app's gateway is connected is visible in the logs.
     gateway.on("ready", (_data: unknown, shard: number) => console.log(JSON.stringify({ type: "gateway_ready", shard })));
     gateway.on("resumed", (shard: number) => console.log(JSON.stringify({ type: "gateway_resumed", shard })));
-    gateway.on("closed", (code: number, shard: number) => console.log(JSON.stringify({ type: "gateway_closed", shard, code })));
-    gateway.on("stalled", (shard: number) => console.error(JSON.stringify({ type: "gateway_stalled", shard })));
+    gateway.on("closed", (code: number, shard: number) => {
+      console.log(JSON.stringify({ type: "gateway_closed", shard, code }));
+      if (accepting) void opsEvent(db, "gateway_closed", "shared", { shard, code }, config.node);
+    });
+    gateway.on("stalled", (shard: number) => {
+      console.error(JSON.stringify({ type: "gateway_stalled", shard }));
+      void opsEvent(db, "gateway_stalled", "shared", { shard }, config.node);
+    });
     await gateway.start();
   }
   // Bring-your-own apps' connections live with the shared app's shard 0, so exactly one node holds them.
@@ -432,6 +468,17 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   inbox.start();
   turns.start();
   builderDm?.start();
+  const gatewayShards = config.discord.gateway === false ? "none" : config.discord.gateway?.shardIds ? `${config.discord.gateway.shardIds.join(",")}/${config.discord.gateway.totalShards ?? "?"}` : "all";
+  await opsEvent(db, "node_started", null, { sha: config.issueReports?.release?.sha ?? null, version: config.issueReports?.release?.version ?? null, gateway: gatewayShards, appGateways: Boolean(appGateways) }, config.node);
+  // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
+  const { mailer, from } = config.issueReports ?? {};
+  const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
+  const watcher = new OpsWatcher({
+    db, ownership, camelRun: opsCamelRun, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
+    ...(mailer && from && alertTo.length ? { mail: { mailer, from, to: alertTo } } : {}),
+    ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
+  });
+  if (config.ops?.watch !== false) watcher.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
@@ -456,6 +503,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const closeServer = () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); });
   const stopTaking = () => {
     snapshotGc.stop();
+    watcher.stop();
     accepting = false;
     clearInterval(prune);
     clearInterval(previewAlarms);
@@ -463,8 +511,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     inbox.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns, ...(reports ? { reports } : {}), ...(builderDm ? { builderDm } : {}),
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns, watcher, ...(reports ? { reports } : {}), ...(builderDm ? { builderDm } : {}),
     async drain() {
+      const started = Date.now();
       stopTaking();
       // Resumable, so the next node to start the shared app's shards resumes them and misses nothing.
       await Promise.all([
@@ -486,6 +535,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       await ownership.close();
       reports?.close();
       await reports?.settled();
+      await opsEvent(db, "drain", null, { ms: Date.now() - started }, config.node);
       if (!config.pool) (pool as V8Exec).close();
       if (ownsPool) await db.end();
     },

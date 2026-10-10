@@ -1,0 +1,449 @@
+import type { Db } from "../db.ts";
+import type { CamelRun } from "../app/camelrun.ts";
+import type { Mailer } from "../api/issue-reports.ts";
+import type { Claim, Ownership } from "../storage/index.ts";
+import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
+import * as Q from "./queries.ts";
+
+/**
+ * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
+ * `ops:watcher` lease, run the checks below, keep what they find in ops_findings, and email the team: one email for
+ * what opened, one when it resolved (no longer seen for RESOLVE_MS). An issue that goes on sends nothing more. Once a
+ * day (DIGEST_HOUR UTC), a digest.
+ */
+export const WATCHER_ACTOR = "ops:watcher";
+
+/** Every threshold, in one place; docs/operations/observability.md explains each. */
+export const THRESHOLDS = Object.freeze({
+  /** A bot's handler failures: at least `failures` in `windowMin`, and over `rate` of its events then. */
+  botFailures: { windowMin: 15, failures: 5, rate: 0.3 },
+  /** A busy live bot gone quiet: `perDay` events a day on average this week, none in `quietHours`. */
+  silentBot: { perDay: 20, quietHours: 6 },
+  /** An own app's gateway reconnecting this long. */
+  appReconnectingMin: 10,
+  /** An own app's gateway reconnect loop: `changes` to reconnecting in `windowMin`. */
+  appLoop: { windowMin: 30, changes: 5 },
+  /** The shared gateway: any stall or fatal close, or `closes` closes, in `windowMin`. */
+  gateway: { windowMin: 15, closes: 5 },
+  /** No live node holds the shared gateway, for `confirmMin`. */
+  gatewayMissingConfirmMin: 10,
+  /** The inbox: `stale` events pending over 2 minutes (for `confirmMin`), any pending at `attempts` tries, any dropped in the last hour. */
+  inbox: { stale: 20, confirmMin: 5, attempts: 5 },
+  /** camel-builder: one tool's errors (`errors` from `users` people) or `turnErrors` failed turns, in `windowMin`. */
+  builder: { windowMin: 30, errors: 5, users: 2, turnErrors: 2 },
+  /** API 5xx: `count` in `windowMin`. */
+  http5xx: { windowMin: 10, count: 5 },
+  /** A new user with no builder message and no bot `afterMin` after signing up (looked at until `untilMin`). */
+  funnel: { afterMin: 30, untilMin: 90 },
+  /** A drain that took longer than this. */
+  drainMs: 90_000,
+});
+
+/** A finding not seen for this long is resolved. */
+export const RESOLVE_MS = 15 * 60_000;
+export const DIGEST_HOUR = 15;
+
+export interface Finding {
+  key: string;
+  check: string;
+  severity: "warn" | "critical";
+  summary: string;
+  detail?: Record<string, unknown>;
+  /** A one-off: opened once ever per key, closed quietly. */
+  once?: boolean;
+  /** Emailed only when it has lasted this long. */
+  confirmMs?: number;
+}
+
+/** Every check, now. `camelRun` lets the builder check read failed turns from recent builders' histories. */
+export async function detect(db: Db, options: { camelRun?: CamelRun } = {}): Promise<Finding[]> {
+  if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
+    console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db)]);
+  return results.flat();
+}
+
+async function botFailures(db: Db): Promise<Finding[]> {
+  const { windowMin, failures, rate } = THRESHOLDS.botFailures;
+  const { rows } = await db.query(`
+    select e.bot, d.name, count(*)::int as n, count(*) filter (where not e.ok)::int as failed,
+      (array_agg(coalesce(e.error, e.reason) order by e.id desc) filter (where not e.ok))[1] as example
+    from bot_events e left join discord_bots d using (bot)
+    where e.at > now() - make_interval(mins => $1) group by 1, 2
+    having count(*) filter (where not e.ok) >= $2 and count(*) filter (where not e.ok)::float / count(*) > $3`, [windowMin, failures, rate]);
+  return rows.map(row => ({
+    key: `bot_failures:${row.bot}`, check: "bot_failures", severity: "warn",
+    summary: `@${row.name ?? row.bot}: ${row.failed} of ${row.n} events failed in ${windowMin} min`,
+    detail: { bot: row.bot, failed: row.failed, events: row.n, example: row.example ? clip(row.example, 200) : null },
+  }));
+}
+
+async function silentBots(db: Db): Promise<Finding[]> {
+  const { perDay, quietHours } = THRESHOLDS.silentBot;
+  const { rows } = await db.query(`
+    with week as (select bot, count(*)::int as n, max(at) as last_at from bot_events where at > now() - interval '7 days' group by bot)
+    select w.bot, d.name, w.n, w.last_at from week w join bot_releases r using (bot) join discord_bots d using (bot)
+      left join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
+    where w.n >= $1 * 7 and w.last_at < now() - make_interval(hours => $2) and not coalesce(b.paused, false)
+      and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))`, [perDay, quietHours]);
+  return rows.map(row => ({
+    key: `silent_bot:${row.bot}`, check: "silent_bot", severity: "warn",
+    summary: `@${row.name}: no events for ${quietHours}+ hours (${Math.round(row.n / 7)} a day this week)`,
+    detail: { bot: row.bot, eventsThisWeek: row.n, lastEventAt: (row.last_at as Date).toISOString() },
+  }));
+}
+
+async function ownApps(db: Db): Promise<Finding[]> {
+  const { appReconnectingMin, appLoop } = THRESHOLDS;
+  const { rows } = await db.query(`
+    select a.application_id, a.name, a.status, a.status_detail, a.gateway_state, a.gateway_detail, a.gateway_since, d.bot, d.name as bot_name
+    from discord_apps a join discord_bots d on d.app = a.application_id
+    where a.status <> 'ready' or a.gateway_state = 'offline'
+      or (a.gateway_state = 'reconnecting' and a.gateway_since < now() - make_interval(mins => $1))`, [appReconnectingMin]);
+  const findings: Finding[] = rows.map(row => row.status !== "ready"
+    ? {
+      key: `app_status:${row.application_id}`, check: "app_status", severity: "warn" as const,
+      summary: `Own app ${row.name} (@${row.bot_name}) is ${row.status}`,
+      detail: { app: row.application_id, bot: row.bot, status: row.status, why: row.status_detail },
+    }
+    : {
+      key: `app_gateway:${row.application_id}`, check: "app_gateway", severity: "warn" as const,
+      summary: `Own app ${row.name} (@${row.bot_name}): gateway ${row.gateway_state} since ${(row.gateway_since as Date).toISOString()}`,
+      detail: { app: row.application_id, bot: row.bot, state: row.gateway_state, why: row.gateway_detail },
+    });
+  const { rows: loops } = await db.query(`
+    select e.subject, a.name, count(*)::int as n from ops_events e left join discord_apps a on a.application_id = e.subject
+    where e.kind = 'app_gateway' and e.detail->>'state' = 'reconnecting' and e.at > now() - make_interval(mins => $1)
+    group by 1, 2 having count(*) >= $2`, [appLoop.windowMin, appLoop.changes]);
+  for (const row of loops) {
+    findings.push({
+      key: `app_loop:${row.subject}`, check: "app_loop", severity: "warn",
+      summary: `Own app ${row.name ?? row.subject}: gateway reconnected ${row.n} times in ${appLoop.windowMin} min`, detail: { app: row.subject, reconnects: row.n },
+    });
+  }
+  return findings;
+}
+
+async function gateway(db: Db): Promise<Finding[]> {
+  const { windowMin, closes } = THRESHOLDS.gateway;
+  const findings: Finding[] = [];
+  const { rows: [counts] } = await db.query(`
+    select count(*) filter (where kind = 'gateway_closed')::int as closed, count(*) filter (where kind = 'gateway_stalled')::int as stalled,
+      count(*) filter (where kind = 'gateway_fatal')::int as fatal
+    from ops_events where kind in ('gateway_closed', 'gateway_stalled', 'gateway_fatal') and at > now() - make_interval(mins => $1)`, [windowMin]);
+  if (counts.fatal || counts.stalled || counts.closed >= closes) {
+    findings.push({
+      key: "gateway:shared", check: "gateway", severity: counts.fatal ? "critical" : "warn",
+      summary: `Shared gateway: ${counts.closed} closes, ${counts.stalled} stalls, ${counts.fatal} fatal in ${windowMin} min`, detail: counts,
+    });
+  }
+  // Only once nodes report it (node_started): until then, no node says either way.
+  const { rows: [held] } = await db.query(`
+    with live as (select a.node from app_nodes a join nodes n using (node) where n.expires_at > now()),
+    started as (select distinct on (node) node, detail from ops_events where kind = 'node_started' and node in (select node from live) order by node, id desc)
+    select count(*)::int as reporting, count(*) filter (where detail->>'gateway' is not null and detail->>'gateway' <> 'none')::int as holding from started`);
+  if (held.reporting > 0 && held.holding === 0) {
+    findings.push({
+      key: "gateway:missing", check: "gateway_missing", severity: "critical", confirmMs: THRESHOLDS.gatewayMissingConfirmMin * 60_000,
+      summary: "No live node holds the shared Discord gateway: bots hear no messages", detail: { liveNodes: held.reporting },
+    });
+  }
+  return findings;
+}
+
+async function inbox(db: Db): Promise<Finding[]> {
+  const { stale, confirmMin, attempts } = THRESHOLDS.inbox;
+  const { rows: [row] } = await db.query(`
+    select count(*) filter (where done_at is null and created_at < now() - interval '2 minutes')::int as stale,
+      count(*) filter (where done_at is null and attempts >= $1)::int as retrying,
+      coalesce(max(attempts) filter (where done_at is null), 0)::int as max_attempts,
+      count(*) filter (where dropped is not null and done_at > now() - interval '1 hour')::int as dropped,
+      min(created_at) filter (where done_at is null) as oldest
+    from event_inbox where done_at is null or done_at > now() - interval '1 hour'`, [attempts]);
+  const findings: Finding[] = [];
+  const oldest = row.oldest ? (row.oldest as Date).toISOString() : null;
+  if (row.stale >= stale) findings.push({ key: "inbox:backlog", check: "inbox_backlog", severity: "critical", confirmMs: confirmMin * 60_000, summary: `Event inbox: ${row.stale} events pending over 2 minutes`, detail: { stale: row.stale, oldest } });
+  if (row.retrying > 0) findings.push({ key: "inbox:retries", check: "inbox_retries", severity: "warn", summary: `Event inbox: ${row.retrying} events retried ${attempts}+ times (max ${row.max_attempts})`, detail: { retrying: row.retrying, maxAttempts: row.max_attempts, oldest } });
+  if (row.dropped > 0) findings.push({ key: "inbox:dropped", check: "inbox_dropped", severity: "critical", summary: `Event inbox: ${row.dropped} events given up on in the last hour`, detail: { dropped: row.dropped } });
+  return findings;
+}
+
+async function builder(db: Db): Promise<Finding[]> {
+  const { windowMin, errors, users, turnErrors } = THRESHOLDS.builder;
+  const { rows } = await db.query(`
+    select subject as tool, count(*)::int as n, count(distinct detail->>'owner')::int as users, (array_agg(detail->>'error' order by id desc))[1] as example
+    from ops_events where kind = 'builder_tool_error' and at > now() - make_interval(mins => $1)
+    group by 1 having count(*) >= $2 and count(distinct detail->>'owner') >= $3`, [windowMin, errors, users]);
+  const findings: Finding[] = rows.map(row => ({
+    key: `builder_tool:${row.tool}`, check: "builder_tool", severity: "warn",
+    summary: `camel-builder tool ${row.tool}: ${row.n} errors for ${row.users} people in ${windowMin} min`, detail: { tool: row.tool, errors: row.n, users: row.users, example: row.example },
+  }));
+  const { rows: [turns] } = await db.query(`
+    select count(*)::int as n, count(distinct subject)::int as users, (array_agg(detail->>'error' order by id desc))[1] as example
+    from ops_events where kind = 'builder_turn_error' and at > now() - make_interval(mins => $1)`, [windowMin]);
+  if (turns.n >= turnErrors) {
+    findings.push({ key: "builder_turns", check: "builder_turns", severity: "warn", summary: `camel-builder: ${turns.n} turns failed for ${turns.users} people in ${windowMin} min`, detail: { failed: turns.n, users: turns.users, example: turns.example } });
+  }
+  return findings;
+}
+
+/**
+ * Failed camel-builder turns (stopReason error) of people who sent a message lately, from their histories in camelRun,
+ * as `builder_turn_error` events (once each). Bounded: the 20 latest such people, 20 messages each.
+ */
+async function recordBuilderTurnErrors(db: Db, camelRun: CamelRun) {
+  const { rows } = await db.query(`
+    select distinct on (s.subject) s.subject as owner, a.agent from ops_events s join builder_agents a on a.owner = s.subject
+    where s.kind = 'builder_send' and s.at > now() - interval '15 minutes' order by s.subject, s.id desc limit 20`);
+  const since = Date.now() - 20 * 60_000;
+  for (const row of rows) {
+    const page = await camelRun.history(row.agent, 20, AbortSignal.timeout(10_000)).catch(() => null);
+    const messages = (page?.entries ?? []).map(entry => entry.message);
+    for (const message of messages) {
+      if (message?.role !== "assistant" || message.stopReason !== "error" || typeof message.timestamp !== "number" || message.timestamp < since) continue;
+      const { rowCount } = await db.query("select 1 from ops_events where kind = 'builder_turn_error' and subject = $1 and detail->>'ts' = $2", [row.owner, String(message.timestamp)]);
+      if (!rowCount) await opsEvent(db, "builder_turn_error", row.owner, { ts: String(message.timestamp), error: clip(message.errorMessage ?? "error", 300) });
+    }
+  }
+}
+
+async function http5xx(db: Db): Promise<Finding[]> {
+  const { windowMin, count } = THRESHOLDS.http5xx;
+  const { rows } = await db.query(`
+    select detail->>'route' as route, count(*)::int as n from ops_events
+    where kind = 'http_5xx' and at > now() - make_interval(mins => $1) group by 1 order by n desc`, [windowMin]);
+  const total = rows.reduce((sum, row) => sum + row.n, 0);
+  if (total < count) return [];
+  return [{ key: "http_5xx", check: "http_5xx", severity: "warn", summary: `API: ${total} 5xx responses in ${windowMin} min (top: ${rows[0].route})`, detail: { total, routes: rows.slice(0, 5) } }];
+}
+
+async function funnel(db: Db): Promise<Finding[]> {
+  const { afterMin, untilMin } = THRESHOLDS.funnel;
+  const { rows } = await db.query(`
+    select u.id, u.name, u.created_at, u.signup_ref from users u
+    where u.created_at < now() - make_interval(mins => $1) and u.created_at > now() - make_interval(mins => $2)
+      and not exists (select 1 from ops_events e where e.kind = 'builder_send' and e.subject = u.id)
+      and not exists (select 1 from app_bots b where b.owner = u.id)`, [afterMin, untilMin]);
+  return rows.map(row => ({
+    key: `funnel:${row.id}`, check: "funnel_drop", severity: "warn", once: true,
+    summary: `New user ${row.name} has not built anything ${afterMin} min after signing up${row.signup_ref ? ` (ref ${row.signup_ref})` : ""}`,
+    detail: { user: row.id, signedUpAt: (row.created_at as Date).toISOString(), ref: row.signup_ref },
+  }));
+}
+
+async function budget(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select e.subject, u.name, max(e.at) as at from ops_events e left join users u on u.id = e.subject
+    where e.kind = 'builder_budget' and e.at > now() - interval '15 minutes' group by 1, 2`);
+  return rows.map(row => ({
+    key: `budget:${row.subject}:${(row.at as Date).toISOString().slice(0, 10)}`, check: "builder_budget", severity: "warn", once: true,
+    summary: `${row.name ?? row.subject} hit today's camel-builder budget`, detail: { user: row.subject },
+  }));
+}
+
+async function drains(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select id, node, (detail->>'ms')::int as ms, at from ops_events
+    where kind = 'drain' and (detail->>'ms')::int > $1 and at > now() - interval '15 minutes'`, [THRESHOLDS.drainMs]);
+  return rows.map(row => ({
+    key: `drain:${row.id}`, check: "slow_drain", severity: "warn", once: true,
+    summary: `Node ${row.node} took ${Math.round(row.ms / 1000)} s to drain`, detail: { node: row.node, ms: row.ms },
+  }));
+}
+
+export interface Reconciled {
+  opened: Array<{ key: string; summary: string }>;
+  resolved: Array<{ key: string; summary: string }>;
+}
+
+/**
+ * Keep the findings: open each new key (a one-off key only if it was never opened), mark open ones seen, and resolve
+ * those not seen for `resolveMs`.
+ */
+export async function reconcile(db: Db, found: Finding[], resolveMs = RESOLVE_MS): Promise<Reconciled> {
+  const opened: Reconciled["opened"] = [];
+  for (const finding of found) {
+    const detail = finding.detail ? JSON.stringify(finding.detail) : null;
+    const notifyAfter = finding.confirmMs ?? 0;
+    const { rows } = finding.once
+      ? await db.query(`
+          insert into ops_findings (key, "check", severity, summary, detail, notify_resolved, notify_after)
+          select $1, $2, $3, $4, $5, false, now() where not exists (select 1 from ops_findings where key = $1)
+          returning (xmax = 0) as inserted`, [finding.key, finding.check, finding.severity, finding.summary, detail])
+      : await db.query(`
+          insert into ops_findings (key, "check", severity, summary, detail, notify_after) values ($1, $2, $3, $4, $5, now() + $6 * interval '1 millisecond')
+          on conflict (key) where resolved_at is null do update set last_seen_at = now(), summary = excluded.summary, detail = excluded.detail,
+            severity = case when excluded.severity = 'critical' then 'critical' else ops_findings.severity end
+          returning (xmax = 0) as inserted`, [finding.key, finding.check, finding.severity, finding.summary, detail, notifyAfter]);
+    if (rows[0]?.inserted) opened.push({ key: finding.key, summary: finding.summary });
+  }
+  const { rows: resolved } = await db.query(`
+    update ops_findings set resolved_at = now()
+    where resolved_at is null and not (key = any($1)) and last_seen_at < now() - $2 * interval '1 millisecond'
+    returning key, summary`, [found.map(finding => finding.key), resolveMs]);
+  return { opened, resolved: resolved.map(row => ({ key: row.key as string, summary: row.summary as string })) };
+}
+
+export interface WatcherMail { mailer: Mailer; from: string; to: string[] }
+
+/**
+ * Email what is due: findings opened and lasted long enough that were not emailed yet (in the last day), in one email;
+ * then those resolved whose opening was emailed, in another. Marked only once sent: a failed send is tried next tick.
+ */
+export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: string): Promise<{ opened: number; resolved: number }> {
+  if (!mail) return { opened: 0, resolved: 0 };
+  const { rows: due } = await db.query(`
+    select id, "check", severity, summary, detail, opened_at from ops_findings
+    where emailed_at is null and resolved_at is null and notify_after <= now() and opened_at > now() - interval '1 day' order by severity = 'critical' desc, opened_at`);
+  if (due.length) {
+    const critical = due.filter(row => row.severity === "critical").length;
+    const lines = due.map(row => `- [${row.severity}] ${row.summary}\n    ${row.check}, since ${(row.opened_at as Date).toISOString()}${row.detail ? `\n    ${JSON.stringify(row.detail)}` : ""}`);
+    await mail.mailer.send({
+      to: mail.to, from: mail.from,
+      subject: `[camel-bots ops] ${critical ? "CRITICAL: " : ""}${due.length === 1 ? due[0].summary : `${due.length} new findings`}`,
+      text: `${lines.join("\n")}\n\nWhat each means and what to do first: docs/operations/observability.md (camel-bots).\nList: scripts/ops.ts findings${publicUrl ? ` (${publicUrl})` : ""}\n`,
+    }, AbortSignal.timeout(15_000));
+    await db.query("update ops_findings set emailed_at = now() where id = any($1)", [due.map(row => row.id)]);
+  }
+  const { rows: closed } = await db.query(`
+    select id, summary, opened_at, resolved_at from ops_findings
+    where resolved_at is not null and resolved_emailed_at is null and emailed_at is not null and notify_resolved and resolved_at > now() - interval '1 day'
+    order by resolved_at`);
+  if (closed.length) {
+    const lines = closed.map(row => `- ${row.summary}\n    open ${(row.opened_at as Date).toISOString()} to ${(row.resolved_at as Date).toISOString()}`);
+    await mail.mailer.send({
+      to: mail.to, from: mail.from,
+      subject: `[camel-bots ops] resolved: ${closed.length === 1 ? closed[0].summary : `${closed.length} findings`}`,
+      text: `No longer seen for ${RESOLVE_MS / 60_000} minutes:\n${lines.join("\n")}\n`,
+    }, AbortSignal.timeout(15_000));
+    await db.query("update ops_findings set resolved_emailed_at = now() where id = any($1)", [closed.map(row => row.id)]);
+  }
+  return { opened: due.length, resolved: closed.length };
+}
+
+/** The daily digest's text: users, signups and the funnel, events and top errors, what needs attention. */
+export async function digest(db: Db): Promise<{ subject: string; text: string }> {
+  const day = 86400;
+  const [signups, errors, findings, totals, attention] = await Promise.all([
+    Q.signups(db, day), Q.errors(db, day), Q.findings(db, 1),
+    db.query(`
+      select (select count(*)::int from users) as users,
+        (select count(*)::int from users where last_seen_at > now() - interval '24 hours') as active,
+        (select count(*)::int from bot_releases) as live_bots,
+        (select count(*)::int from bot_events where at > now() - interval '24 hours') as events,
+        (select count(*)::int from bot_events where at > now() - interval '24 hours' and not ok) as failed,
+        (select count(*)::int from ops_events where kind = 'builder_send' and at > now() - interval '24 hours') as builder_sends`),
+    db.query(`
+      select d.bot, d.name, count(*) filter (where not e.ok)::int as failed, count(*)::int as n from bot_events e join discord_bots d using (bot)
+      where e.at > now() - interval '24 hours' group by 1, 2 having count(*) filter (where not e.ok) > 0 order by failed desc limit 10`),
+  ]);
+  const t = totals.rows[0];
+  const open = findings.filter(finding => !finding.resolvedAt);
+  const { funnel } = signups;
+  const text = [
+    `camel-bots, the last 24 hours (${new Date().toISOString().slice(0, 16)}Z)`,
+    "",
+    `Users: ${t.users} in all, ${t.active} seen, ${signups.funnel.signups} new. Live bots: ${t.live_bots}. Builder messages: ${t.builder_sends}.`,
+    `Events: ${t.events}, ${t.failed} failed${t.events ? ` (${Math.round((100 * t.failed) / t.events)}%)` : ""}.`,
+    "",
+    `Funnel (new users): ${funnel.signups} signed up, ${funnel.builder} used the builder, ${funnel.published} published, ${funnel.installed} installed.`,
+    ...signups.ideas.map(idea => `  ideas from ${idea.ref}: ${idea.ideas} (${idea.made} made)`),
+    ...signups.users.slice(0, 20).map(user => `  ${user.name}${user.ref ? ` (ref ${user.ref})` : ""}: ${[user.builder && "builder", user.firstPublishAt && "published", user.installed && "installed"].filter(Boolean).join(", ") || "nothing yet"}`),
+    "",
+    "Top handler errors:",
+    ...(errors.handlers.slice(0, 5).map(row => `  ${row.count}x @${row.name ?? row.bot} ${row.kind}: ${row.errorKind || row.reason}`) || []),
+    ...(errors.handlers.length ? [] : ["  none"]),
+    `camel-builder tool errors: ${errors.builderTools.reduce((sum, row) => sum + row.count, 0)}; failed turns: ${errors.builderTurns.length}; API 5xx: ${errors.http5xx.reduce((sum, row) => sum + row.count, 0)}; inbox drops: ${errors.inboxDropped.reduce((sum, row) => sum + row.count, 0)}.`,
+    "",
+    "Bots that need attention (failures today):",
+    ...(attention.rows.length ? attention.rows.map(row => `  @${row.name}: ${row.failed} of ${row.n} events failed`) : ["  none"]),
+    "",
+    `Open findings: ${open.length}`,
+    ...open.map(finding => `  [${finding.severity}] ${finding.summary} (since ${finding.openedAt})`),
+    "",
+    "More: scripts/ops.ts users | errors --since 24h | signups | findings",
+  ].join("\n");
+  return { subject: `[camel-bots ops] daily: ${funnel.signups} signups, ${t.events} events, ${open.length} open findings`, text: `${text}\n` };
+}
+
+export interface WatcherOptions {
+  db: Db;
+  ownership: Ownership;
+  mail?: WatcherMail;
+  camelRun?: CamelRun;
+  publicUrl?: string;
+  /** How often it checks (5 minutes). */
+  intervalMs?: number;
+}
+
+/** Runs the checks every `intervalMs` on whichever node holds the `ops:watcher` lease; the others skip their turn. */
+export class OpsWatcher {
+  private readonly options: WatcherOptions;
+  private claim?: Claim;
+  private timer?: ReturnType<typeof setInterval>;
+  private running?: Promise<unknown>;
+  private prunedAt = 0;
+
+  constructor(options: WatcherOptions) { this.options = options; }
+
+  start() {
+    this.timer ??= setInterval(() => void this.run(), this.options.intervalMs ?? 5 * 60_000);
+    this.timer.unref();
+  }
+
+  stop() { clearInterval(this.timer); this.timer = undefined; }
+
+  /** One round, if this node holds (or can take) the lease; undefined when another node does. */
+  run(): Promise<{ found: number; opened: number; resolved: number; emailed: { opened: number; resolved: number }; digest: boolean } | undefined> {
+    return (this.running ??= this.round().catch(error => {
+      console.error(JSON.stringify({ type: "ops_watcher_failed", error: (error as Error).message }));
+      return undefined;
+    }).finally(() => { this.running = undefined; })) as Promise<any>;
+  }
+
+  private async round() {
+    const { db, ownership } = this.options;
+    if (!this.claim || !ownership.holds(this.claim)) {
+      const taken = await ownership.acquire(WATCHER_ACTOR);
+      if (!("claim" in taken)) return undefined;
+      this.claim = taken.claim;
+    }
+    const found = await detect(db, this.options.camelRun ? { camelRun: this.options.camelRun } : {});
+    const { opened, resolved } = await reconcile(db, found);
+    let emailed = { opened: 0, resolved: 0 };
+    try { emailed = await notify(db, this.options.mail, this.options.publicUrl); }
+    catch (error) { console.error(JSON.stringify({ type: "ops_alert_email_failed", error: (error as Error).message })); }
+    const sentDigest = await sendDigest(db, this.options.mail).catch(error => {
+      console.error(JSON.stringify({ type: "ops_digest_failed", error: (error as Error).message }));
+      return false;
+    });
+    if (Date.now() - this.prunedAt > 3600_000) {
+      this.prunedAt = Date.now();
+      await pruneOpsEvents(db).catch(error => console.error(JSON.stringify({ type: "ops_events_prune_failed", error: (error as Error).message })));
+    }
+    console.log(JSON.stringify({ type: "metric", name: "ops_watcher", found: found.length, opened: opened.length, resolved: resolved.length, emailed }));
+    return { found: found.length, opened: opened.length, resolved: resolved.length, emailed, digest: sentDigest };
+  }
+
+
+}
+
+/** The daily digest, once a day from DIGEST_HOUR UTC: claimed in ops_state first, so one node sends it. Whether it did. */
+export async function sendDigest(db: Db, mail: WatcherMail | undefined, now = new Date()): Promise<boolean> {
+  if (!mail || now.getUTCHours() < DIGEST_HOUR) return false;
+  const today = now.toISOString().slice(0, 10);
+  const { rows } = await db.query(`
+    insert into ops_state (key, value) values ('digest_day', $1)
+    on conflict (key) do update set value = excluded.value, updated_at = now() where ops_state.value < excluded.value
+    returning key`, [today]);
+  if (!rows.length) return false;
+  const { subject, text } = await digest(db);
+  try {
+    await mail.mailer.send({ to: mail.to, from: mail.from, subject, text }, AbortSignal.timeout(15_000));
+    return true;
+  } catch (error) {
+    // Not sent: the next round tries again.
+    await db.query("update ops_state set value = '' where key = 'digest_day' and value = $1", [today]);
+    throw error;
+  }
+}
