@@ -33,6 +33,12 @@ describe("eventLine", () => {
     expect(eventLine(mochi, event({ kind: "message", name: null }))).toMatchObject({ who: "kit", action: "sent a message", code: null });
     expect(eventLine(mochi, event({ kind: "message", name: null, user: null }))).toMatchObject({ who: null, action: "A message" });
   });
+  it("reads reactions and members joining and leaving", () => {
+    expect(eventLine(mochi, event({ kind: "reaction", name: "add ✅" }))).toEqual({ who: "kit", action: "reacted", code: "✅", forWhom: null, where: "#dice-tower" });
+    expect(eventLine(mochi, event({ kind: "reaction", name: "remove ✅" }))).toMatchObject({ action: "removed a reaction", code: "✅" });
+    expect(eventLine(mochi, event({ kind: "member", name: "join", channelName: null }))).toEqual({ who: "kit", action: "joined the server", code: null, forWhom: null, where: null });
+    expect(eventLine(mochi, event({ kind: "member", name: "leave", ok: false }))).toMatchObject({ action: "Failed on", code: "someone leaving" });
+  });
 });
 
 describe("eventSubject", () => {

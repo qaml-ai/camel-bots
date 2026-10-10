@@ -25,7 +25,11 @@ export type PreviewCode = "saved" | "draft";
 /** The event as asked, with what the preview gave it: its message's id, and whether it got the bot's attention. */
 export interface PreviewRunRequest {
   /** agent: an agent turn's answer, streamed while it runs, then what the bot's `agent` handler did. */
-  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule";
+  kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member";
+  /** reaction: its emoji (`messageId` the message reacted to). */
+  emoji?: string;
+  /** reaction: add or remove; member: join or leave. */
+  action?: "add" | "remove" | "join" | "leave";
   content?: string;
   command?: string;
   options?: Record<string, string | number | boolean>;
@@ -260,6 +264,8 @@ function triggerText(request: PreviewRunRequest): string {
     case "tool": return `called tool ${request.tool}(${clip(JSON.stringify(request.args ?? {}), 120)})`;
     case "agent": return `agent ${request.agent} (key ${request.key}) answered`;
     case "schedule": return request.auto ? `alarm ${request.schedule} went off` : `fired ${request.once ? "alarm" : "schedule"} ${request.schedule}`;
+    case "reaction": return `${request.action === "remove" ? "removed the reaction" : "reacted"} ${request.emoji} ${request.action === "remove" ? "from" : "to"} message ${request.messageId}${placeOf(request)}`;
+    case "member": return request.action === "leave" ? "left the server" : "joined the server";
   }
 }
 

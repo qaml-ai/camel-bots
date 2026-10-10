@@ -2810,7 +2810,9 @@
                 "command",
                 "interaction",
                 "schedule",
-                "agent"
+                "agent",
+                "reaction",
+                "member"
               ]
             }
           },
@@ -2835,7 +2837,24 @@
               "message",
               "command",
               "interaction",
-              "schedule"
+              "schedule",
+              "reaction",
+              "member"
+            ]
+          },
+          "emoji": {
+            "description": "reaction: the emoji (\"✅\", or <:name:id>)",
+            "type": "string",
+            "maxLength": 100
+          },
+          "action": {
+            "description": "reaction: add (the default) or remove; member: join (the default) or leave",
+            "type": "string",
+            "enum": [
+              "add",
+              "remove",
+              "join",
+              "leave"
             ]
           },
           "schedule": {
@@ -2883,7 +2902,7 @@
             }
           },
           "messageId": {
-            "description": "interaction: the id of the message the component is on",
+            "description": "interaction: the id of the message the component is on; reaction: the message reacted to",
             "type": "string",
             "maxLength": 20
           },
@@ -3098,9 +3117,25 @@
                   "interaction",
                   "tool",
                   "agent",
-                  "schedule"
+                  "schedule",
+                  "reaction",
+                  "member"
                 ],
                 "description": "agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"
+              },
+              "emoji": {
+                "description": "reaction: its emoji",
+                "type": "string"
+              },
+              "action": {
+                "description": "reaction: add or remove; member: join or leave",
+                "type": "string",
+                "enum": [
+                  "add",
+                  "remove",
+                  "join",
+                  "leave"
+                ]
               },
               "content": {
                 "type": "string"
@@ -4118,7 +4153,9 @@
                     "channels",
                     "history",
                     "moderation",
-                    "roles"
+                    "roles",
+                    "reactions",
+                    "members"
                   ]
                 },
                 "added": {
@@ -4131,7 +4168,7 @@
                 "added"
               ]
             },
-            "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles)"
+            "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent)"
           }
         },
         "required": [

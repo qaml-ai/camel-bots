@@ -5,7 +5,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, BotEvent, BotManifest, EventOutcome, HandlerName, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage,
+  DiscordTimeoutError, RateLimitedError, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
   type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
@@ -26,7 +26,7 @@ import { opsEvent } from "../ops/events.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "reactions", "members"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -37,7 +37,11 @@ export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", 
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member";
+  /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
+  emoji?: string;
+  /** reaction: add (the default) or remove; member: join (the default) or leave. */
+  action?: "add" | "remove" | "join" | "leave";
   /** Who says it, when not the owner (someone else in the server), and in which channel (the test channel's own by default). */
   as?: keyof typeof PREVIEW_PEOPLE;
   channel?: keyof typeof PREVIEW_CHANNELS;
@@ -460,7 +464,7 @@ export class Bots {
       else if (before[path] !== saved[path]) files.push({ path, change: "changed" });
     }
     const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
-    // What it asks of Discord (the manifest's `channels`, `history`, `moderation` and `roles`): the person approves these by publishing.
+    // What it asks of Discord (the manifest's capabilities, CAPABILITIES): the person approves these by publishing.
     const [bundled, released] = await Promise.all([
       this.bundle(bot, saved).catch(() => null),
       version === null ? null : this.deps.db.query("select manifest from bot_versions where bot = $1 and version = $2", [bot, version]).then(result => result.rows[0]?.manifest as BotManifest | undefined),
@@ -591,6 +595,27 @@ export class Bots {
           scheduledAt: set?.kind === "at" ? set.nextAt : now, firedAt: now,
           ...(set?.kind === "at" ? { once: true as const } : {}), ...(set?.data !== undefined && set?.data !== null ? { data: set.data } : {}),
         };
+      };
+    } else if (input.kind === "reaction") {
+      const emoji = input.emoji?.trim() ?? "";
+      try { parseEmoji(emoji); } catch { throw badRequest("emoji: a Unicode emoji, or a custom one as <:name:id>"); }
+      const action = input.action === "remove" ? "remove" : "add";
+      if (input.action && input.action !== "add" && input.action !== "remove") throw badRequest("action: add or remove");
+      // The message reacted to: one the preview showed (a bot's message), else one that reads like one.
+      const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
+      request = { kind: "reaction", emoji, action, messageId, ...where };
+      event = bundled => {
+        if (!bundled.manifest.reactions) throw badRequest("The bot hears no reactions: its manifest needs `reactions: true` (and a reaction handler)");
+        return { ...base, kind: "reaction", action, emoji, message: { id: messageId } };
+      };
+    } else if (input.kind === "member") {
+      const action = input.action === "leave" ? "leave" : "join";
+      if (input.action && input.action !== "join" && input.action !== "leave") throw badRequest("action: join or leave");
+      request = { kind: "member", action, ...(person ? { as: person.name } : {}) };
+      event = bundled => {
+        if (!bundled.manifest.members) throw badRequest("The bot hears no members: its manifest needs `members: true` (and a member handler)");
+        const now = Date.now();
+        return { kind: "member", bot, action, guild: PREVIEW_GUILD, channel: null, user: base.user, at: now, member: { bot: false, ...(action === "join" ? { joinedAt: now } : {}) } };
       };
     } else if (input.kind === "tool") {
       if (!input.tool) throw badRequest("tool: which of the bot's tools to call");

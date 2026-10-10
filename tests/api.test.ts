@@ -384,6 +384,23 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     "Gave role Moderator to Ana (reason: verified) (a preview changes nothing in Discord)",
     "Timed out Ana until … (reason: spam) (a preview changes nothing in Discord)",
   ]);
+  // A verification bot on reactions, with a welcome on join: publishing shows both; previews run them.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { reactions: true, members: true, roles: true } satisfies Manifest;
+    export default {
+      async reaction(event, ctx) {
+        if (event.action === "add" && event.emoji === "✅") await ctx.discord.addRole(event.guild!, event.user.id, "100000000000000012", { reason: "verified" });
+      },
+      async member(event, ctx) { await ctx.discord.send("100000000000000001", \`\${event.action} \${event.user.name}\`); },
+    } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities.map((c: { name: string }) => c.name), ["roles", "reactions", "members"]);
+  const reacted = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "reaction", emoji: "✅", messageId: "900000000000000123", as: "alex" })).body;
+  assert.equal(reacted.outcome.ok, true, reacted.outcome.error);
+  assert.deepEqual([reacted.request.kind, reacted.request.emoji, reacted.request.action, reacted.actions[0].note], ["reaction", "✅", "add", "Gave role Member to Alex (reason: verified) (a preview changes nothing in Discord)"]);
+  const joined = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "member", action: "leave", as: "sam" })).body;
+  assert.equal(joined.outcome.ok, true, joined.outcome.error);
+  assert.equal(joined.actions[0].message.content, "leave Sam");
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "reaction", emoji: "not an emoji" })).status, 400);
   await write("bot.ts", source);
   // camelRun down: the source can't be read (a 503 that says so), and the live bot runs as ever, from its bundle.
   camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);

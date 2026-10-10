@@ -45,6 +45,8 @@ const CAPABILITY = {
   history: "read its channels' messages, older ones too",
   moderation: "kick, ban and time out members (its servers are asked for Kick Members, Ban Members and Timeout Members)",
   roles: "give, take and make roles, and change who may use the channels it made (its servers are asked for Manage Roles)",
+  reactions: "see reactions in its channels and on its messages",
+  members: "see members join and leave its servers (Discord's Server Members intent)",
 } as const;
 
 /** Publish vN: what the saved code changes since live, and one click to release it (the click is the approval). */

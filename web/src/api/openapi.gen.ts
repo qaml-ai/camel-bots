@@ -903,12 +903,19 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent")[];
+            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member")[];
             problems: components["schemas"]["Problem"][];
         };
         PreviewRequest: {
             /** @enum {string} */
-            kind: "message" | "command" | "interaction" | "schedule";
+            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member";
+            /** @description reaction: the emoji ("✅", or <:name:id>) */
+            emoji?: string;
+            /**
+             * @description reaction: add (the default) or remove; member: join (the default) or leave
+             * @enum {string}
+             */
+            action?: "add" | "remove" | "join" | "leave";
             /** @description schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's) */
             schedule?: string;
             /** @description message: the message's text */
@@ -923,7 +930,7 @@ export interface components {
             customId?: string;
             /** @description interaction: a select's values */
             values?: string[];
-            /** @description interaction: the id of the message the component is on */
+            /** @description interaction: the id of the message the component is on; reaction: the message reacted to */
             messageId?: string;
             /** @description The page's own id for the run, echoed in it (so the page knows its own runs) */
             clientId?: string;
@@ -1006,7 +1013,14 @@ export interface components {
                  * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
                  * @enum {string}
                  */
-                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule";
+                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member";
+                /** @description reaction: its emoji */
+                emoji?: string;
+                /**
+                 * @description reaction: add or remove; member: join or leave
+                 * @enum {string}
+                 */
+                action?: "add" | "remove" | "join" | "leave";
                 content?: string;
                 command?: string;
                 options?: {
@@ -1295,10 +1309,10 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent) */
             capabilities: {
                 /** @enum {string} */
-                name: "channels" | "history" | "moderation" | "roles";
+                name: "channels" | "history" | "moderation" | "roles" | "reactions" | "members";
                 /** @description Not in the live version */
                 added: boolean;
             }[];

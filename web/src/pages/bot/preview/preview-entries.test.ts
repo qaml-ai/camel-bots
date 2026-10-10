@@ -111,3 +111,15 @@ it("a thread or channel the bot made shows as a note in the channel (a preview m
     ["system", "thread “ticket-1”: archived it (a preview changes nothing in Discord)"],
   ]);
 });
+
+it("a reaction and a member joining say what happened, and what the bot did about it", () => {
+  const reacted = run({ request: { kind: "reaction", emoji: "✅", action: "add", messageId: "70" }, actions: [{ type: "discord", note: "Gave role Verified to Ana (a preview changes nothing in Discord)" }] });
+  const joined = run({ request: { kind: "member", action: "join", as: "Alex" }, actions: [{ type: "send", id: "71", channel: "1", message: { content: "welcome Alex" } }] });
+  const left = run({ request: { kind: "member", action: "leave" }, outcome: { ok: false, wallMs: 1, logs: [], error: "boom" } });
+  const entries = previewEntries([reacted, joined, left], [], words);
+  expect(entries.map((entry) => [entry.author, entry.message.content, entry.trigger, entry.failedOn])).toEqual([
+    ["system", "Gave role Verified to Ana (a preview changes nothing in Discord)", undefined, undefined],
+    ["bot", "welcome Alex", "joined the server as Alex", undefined],
+    ["bot", undefined, "left the server", "someone leaving"],
+  ]);
+});

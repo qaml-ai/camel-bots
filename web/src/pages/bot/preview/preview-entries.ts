@@ -73,7 +73,7 @@ function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?:
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent"; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string };
+type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member"; emoji?: string; action?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {
@@ -90,6 +90,10 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
     return { trigger: `clicked ${shown ? `“${shown}”` : "a button"}`, failedOn: shown ? `“${shown}”` : "a button" };
   }
   if (request.kind === "agent") return { trigger: `The ${request.agent} agent's answer`, failedOn: `the ${request.agent} agent's answer` };
+  if (request.kind === "reaction") {
+    return { trigger: request.action === "remove" ? `removed the ${request.emoji} reaction` : `reacted ${request.emoji}`, failedOn: `the ${request.emoji} reaction` };
+  }
+  if (request.kind === "member") return { trigger: request.action === "leave" ? "left the server" : "joined the server", failedOn: request.action === "leave" ? "someone leaving" : "someone joining" };
   if (request.kind === "schedule") {
     const what = `${request.once ? "alarm" : "schedule"} “${request.schedule}”`;
     return { trigger: request.auto ? `⏰ The ${what} went off` : `ran the ⏰ ${what}`, failedOn: `the ${what}` };
