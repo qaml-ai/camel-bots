@@ -76,8 +76,13 @@ test("a ticket bot makes a private thread and reads its channel once its manifes
   // Without the capability, the handler's createThread is refused (and Discord never asked).
   await release("");
   assert.equal(await open(), "Something went wrong running this command.");
-  const { rows: failed } = await node.db.query("select error from bot_events where bot = 'tickets' order by id desc limit 1");
-  assert.match(failed[0].error, /createThread needs `channels: true` in the bot's manifest/);
+  // The event is recorded just after its reply goes out.
+  let failed: Array<{ error: string }> = [];
+  for (let i = 0; i < 400 && !failed.length; i++) {
+    failed = (await node.db.query("select error from bot_events where bot = 'tickets'")).rows;
+    if (!failed.length) await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.match(failed[0]!.error, /createThread needs `channels: true` in the bot's manifest/);
   assert.equal(rest.find("POST", `/channels/${CHANNEL}/threads`).length, 0);
 
   // With it: the thread, its member, the message there with what it read, and the reply.
