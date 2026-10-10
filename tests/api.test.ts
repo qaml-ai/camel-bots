@@ -348,6 +348,24 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await db.query("select count(*)::int as n from bot_log where bot = $1", [`${bot.id}--preview-1`])).rows[0].n, 0);
   assert.equal((await preview()).actions[0].message.content, "count 1");
   assert.equal(await live(), "count 3");
+  // A bot that makes threads and reads history: a preview makes nothing in Discord (it says what it did), and reads
+  // the test channel's messages.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { channels: true, history: true } satisfies Manifest;
+    export default {
+      async message(event, ctx) {
+        const thread = await ctx.discord.createThread(event.channel, { name: "ticket", members: [event.user.id] });
+        const said = await ctx.discord.fetchMessages(event.channel, { limit: 5 });
+        await ctx.discord.send(thread.id, said.map(m => m.author.name + ": " + m.content).join(" | "));
+      },
+    } satisfies Bot;`);
+  const ticket = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "I need help" })).body;
+  assert.equal(ticket.outcome.ok, true, ticket.outcome.error);
+  assert.deepEqual([ticket.actions[0].type, ticket.actions[0].note], ["discord", "Made a private thread “ticket” in #try for Ana (a preview changes nothing in Discord)"]);
+  assert.deepEqual([ticket.actions[1].type, ticket.actions[1].channel], ["send", ticket.actions[0].id]);
+  // The bot's replies and the person's messages, oldest first, the message being handled last.
+  assert.equal(ticket.actions[1].message.content, "counter-bot: count 1 | counter-bot: count 2 | counter-bot: count 3 | counter-bot: count 1 | Ana: I need help");
+  await write("bot.ts", source);
   // camelRun down: the source can't be read (a 503 that says so), and the live bot runs as ever, from its bundle.
   camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);
   const unavailable = await call(ana, "GET", `/api/bots/${bot.id}/versions/1/files`);

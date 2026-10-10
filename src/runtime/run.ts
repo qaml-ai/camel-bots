@@ -128,7 +128,8 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 }
 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
-export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate"] as const;
+export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
+  "discord_remove_member", "discord_set_permissions", "discord_edit_thread", "discord_delete_channel", "discord_fetch_messages", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate"] as const;
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -296,6 +297,15 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
       const id = optional(args.messageId, "messageId", string) ?? own ?? (() => { throw new TypeError("This event has no message: pass a message id"); })();
       return host.discord.react(channel(args.channel), id, string(args.emoji, "emoji"));
     },
+    // The host checks these arguments itself (src/discord/manage.ts): a preview's host takes them as the live one does.
+    discord_create_thread: args => host.discord.createThread(string(args.channel, "channel"), record(args.options ?? {}, "options") as never),
+    discord_create_channel: args => host.discord.createChannel(record(args.options ?? {}, "options") as never),
+    discord_add_member: args => host.discord.addMember(string(args.channel, "channel"), string(args.user, "user")),
+    discord_remove_member: args => host.discord.removeMember(string(args.channel, "channel"), string(args.user, "user")),
+    discord_set_permissions: args => host.discord.setPermissions(string(args.channel, "channel"), record(args.target, "target") as never, args.permissions === null || args.permissions === undefined ? null : record(args.permissions, "permissions") as never),
+    discord_edit_thread: args => host.discord.editThread(string(args.thread, "thread"), record(args.edit ?? {}, "edit") as never),
+    discord_delete_channel: args => host.discord.deleteChannel(string(args.channel, "channel")),
+    discord_fetch_messages: args => host.discord.fetchMessages(string(args.channel, "channel"), record(args.options ?? {}, "options") as never),
     sql_exec: args => {
       const sql = string(args.sql, "sql"), params = sqlParams(args.params);
       return serial(() => host.sql.exec(sql, params));

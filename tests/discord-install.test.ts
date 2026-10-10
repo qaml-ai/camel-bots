@@ -1,6 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { BOT_PERMISSIONS, InstallExchangeError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect } from "../src/discord/install.ts";
+import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS, InstallExchangeError, botPermissions, completeInstall, deleteInstallWebhook, grantUrl, installUrl, readInstallRedirect } from "../src/discord/install.ts";
 import { FakeRest } from "./discord/fakes.ts";
 
 const CLIENT = "500000000000000001";
@@ -83,4 +83,18 @@ test("the install webhook is deleted with its own token (no bot token); one alre
   await deleteInstallWebhook({ id: "700000000000000002", token: "x" }, { apiBase: fake.url });
   fake.handler = () => ({ status: 500, body: {} });
   await assert.rejects(deleteInstallWebhook({ id: "700000000000000003", token: "x" }, { apiBase: fake.url }), /didn't delete/);
+});
+
+test("a bot asks for what it uses: the basic permissions, and with `channels` what makes and manages channels and threads", () => {
+  assert.equal(botPermissions(null), BOT_PERMISSIONS);
+  assert.equal(botPermissions({ history: true } as { channels?: boolean }), BOT_PERMISSIONS);
+  const channels = botPermissions({ channels: true });
+  assert.equal(channels, BOT_PERMISSIONS | CHANNEL_PERMISSIONS);
+  // Manage Channels, Manage Roles, Manage Threads, Create Public and Private Threads; never Administrator or Manage Server.
+  for (const bit of [4n, 28n, 34n, 35n, 36n]) assert.ok(channels & (1n << bit), `bit ${bit}`);
+  for (const bit of [3n, 5n]) assert.equal(channels & (1n << bit), 0n);
+  const url = new URL(grantUrl("500000000000000001", "100000000000000001", channels));
+  assert.deepEqual([url.searchParams.get("permissions"), url.searchParams.get("guild_id"), url.searchParams.get("disable_guild_select"), url.searchParams.get("scope")],
+    [String(channels), "100000000000000001", "true", "bot applications.commands"]);
+  assert.equal(new URL(installUrl({ clientId: "500000000000000001", redirectUri: "https://x.test/cb", state: "s".repeat(16), permissions: channels })).searchParams.get("permissions"), String(channels));
 });

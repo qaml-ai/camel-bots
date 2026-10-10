@@ -2903,9 +2903,10 @@
               "send",
               "edit",
               "react",
-              "agent"
+              "agent",
+              "discord"
             ],
-            "description": "agent: a turn agent.send started, whose answer is a run of its own"
+            "description": "agent: a turn agent.send started, whose answer is a run of its own; discord: a thread, channel or permission change, described (`note`), never made"
           },
           "message": {
             "description": "The message as the bot wrote it, once checked as Discord's would be (files by name, type and size)",
@@ -2931,6 +2932,9 @@
             "type": "string"
           },
           "turn": {
+            "type": "string"
+          },
+          "note": {
             "type": "string"
           }
         },

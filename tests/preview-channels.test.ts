@@ -1,0 +1,65 @@
+// A preview's threads, channels and history (src/app/preview.ts): checked as the live host checks them, described in
+// the test channel, never made; fetchMessages reads the test channel's own messages.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { MessageEvent } from "../src/types.ts";
+import { HostError } from "../src/discord/manage.ts";
+import { RecordingDiscordHost, previewMessages, type PreviewAction } from "../src/app/preview.ts";
+
+const TRY = "100000000000000001";
+const GENERAL = "100000000000000002";
+const event: MessageEvent = {
+  kind: "message", bot: "b1", guild: "100000000000000000", channel: TRY, user: { id: "300000000000000001", name: "Ana" }, at: 0,
+  message: { id: "900000000000000001", content: "ticket", mentionsBot: true },
+};
+const labels = { [TRY]: "#try", [GENERAL]: "#general", "200000000000000101": "Alex" };
+const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && pattern.test(e.message);
+
+test("a preview makes no threads or channels: it says what the bot did, with ids it can use, as the live host checks it", async () => {
+  const host = new RecordingDiscordHost(event, { manifest: { channels: true }, labels });
+  const thread = await host.createThread(TRY, { name: "ticket-1", members: ["300000000000000001", "200000000000000101"] });
+  const channel = await host.createChannel({ name: "ticket-1", roles: ["400000000000000001"] });
+  await host.addMember(thread.id, "200000000000000101");
+  await host.setPermissions(channel.id, { role: "400000000000000001" }, { allow: ["view", "send"], deny: ["attach"] });
+  await host.editThread(thread.id, { archived: true, locked: true });
+  await host.deleteChannel(channel.id);
+  assert.deepEqual(host.actions.map(action => (action as Extract<PreviewAction, { type: "discord" }>).note.replace(" (a preview changes nothing in Discord)", "")), [
+    "Made a private thread “ticket-1” in #try for Ana, Alex",
+    "Made a private channel #ticket-1 for role 400000000000000001",
+    "Added Alex to thread “ticket-1”",
+    "Set role 400000000000000001's permissions in #ticket-1: allowed view, send, denied attach",
+    "thread “ticket-1”: archived it, locked it",
+    "Deleted #ticket-1",
+  ]);
+  assert.ok(host.actions.every(action => action.type === "discord" && action.note.endsWith("(a preview changes nothing in Discord)")));
+  assert.match(thread.id, /^\d{17,20}$/);
+  // Its arguments and manifest are checked as live.
+  await assert.rejects(host.createChannel({ name: "x", members: Array.from({ length: 26 }, (_, i) => String(300000000000000100n + BigInt(i))) }), refused(/at most 25/));
+  await assert.rejects(host.setPermissions(TRY, { role: "1" }, null), refused(/Discord id/));
+  await assert.rejects(new RecordingDiscordHost(event).createThread(TRY, { name: "t" }), refused(/createThread needs `channels: true`/));
+  await assert.rejects(new RecordingDiscordHost(event, { manifest: { channels: true } }).fetchMessages(TRY, {}), refused(/fetchMessages needs `history: true`/));
+});
+
+test("a preview's fetchMessages reads the test channel: people's messages and the bot's, in their channel, paged as Discord pages", async () => {
+  const owner = { id: "300000000000000001", name: "Ana" };
+  const runs = [
+    { request: { kind: "message", content: "hi", messageId: "900000000000000010" }, actions: [{ type: "reply", id: "900000000000000011", message: { content: "hello" } }] as PreviewAction[], at: 1, owner },
+    { request: { kind: "message", content: "over here", messageId: "900000000000000020", as: "Alex", channel: "general" }, actions: [] as PreviewAction[], at: 2, owner },
+    { request: { kind: "command", command: "close" }, actions: [
+      { type: "send", id: "900000000000000031", channel: TRY, message: { content: "closing" } },
+      { type: "reply", id: "900000000000000032", message: { content: "only you", ephemeral: true } },
+      { type: "discord", note: "Made a thread" },
+    ] as PreviewAction[], at: 3, owner },
+  ];
+  const read = (channel: string, options: { limit: number; before?: string; after?: string }) =>
+    previewMessages(runs, channel, { try: TRY, general: GENERAL }, { id: "100000000000000009", name: "mochi" }, { alex: { id: "200000000000000101", name: "Alex" } }, options);
+  const all = read(TRY, { limit: 50 });
+  assert.deepEqual(all.map(m => [m.id, m.author.name, m.author.bot, m.content]), [
+    ["900000000000000010", "Ana", false, "hi"], ["900000000000000011", "mochi", true, "hello"], ["900000000000000031", "mochi", true, "closing"],
+  ]);
+  assert.deepEqual(read(GENERAL, { limit: 50 }).map(m => [m.author.id, m.content]), [["200000000000000101", "over here"]]);
+  assert.deepEqual(read(TRY, { limit: 2 }).map(m => m.content), ["hello", "closing"]);
+  assert.deepEqual(read(TRY, { limit: 1, after: "900000000000000010" }).map(m => m.content), ["hello"]);
+  assert.deepEqual(read(TRY, { limit: 50, before: "900000000000000031" }).map(m => m.content), ["hi", "hello"]);
+  assert.deepEqual(read("900000000000000099", { limit: 50 }), []);
+});

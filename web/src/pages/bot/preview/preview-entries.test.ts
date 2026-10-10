@@ -97,3 +97,17 @@ it("someone else, elsewhere, a reply to the bot, a form, and a message the bot g
   expect(entries.find((entry) => entry.messageId === "72")).toMatchObject({ blank: true });
   expect(entries.at(-1)).toMatchObject({ trigger: "filled in /mochi feedback's form as Sam" });
 });
+
+it("a thread or channel the bot made shows as a note in the channel (a preview makes none), and isn't a missing reply", () => {
+  const opened = run({
+    request: { kind: "command", command: "ticket" },
+    actions: [{ type: "discord", id: "30", channel: "1", note: "Made a private thread “ticket-1” in #try for Ana (a preview changes nothing in Discord)" }, { type: "reply", id: "31", message: { content: "Opened your ticket" } }],
+  });
+  const closed = run({ request: { kind: "command", command: "close" }, actions: [{ type: "discord", channel: "30", note: "thread “ticket-1”: archived it (a preview changes nothing in Discord)" }] });
+  const entries = previewEntries([opened, closed], [], words);
+  expect(entries.map((entry) => [entry.author, entry.message.content])).toEqual([
+    ["system", "Made a private thread “ticket-1” in #try for Ana (a preview changes nothing in Discord)"],
+    ["bot", "Opened your ticket"],
+    ["system", "thread “ticket-1”: archived it (a preview changes nothing in Discord)"],
+  ]);
+});

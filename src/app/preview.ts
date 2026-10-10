@@ -1,9 +1,12 @@
 import { randomInt } from "node:crypto";
-import type { BotEvent, BotHost, OutgoingMessage, Snowflake } from "../types.ts";
+import type { BotEvent, BotHost, BotManifest, ChannelOptions, ChannelPermissions, FetchOptions, FetchedMessage, OutgoingMessage, PermissionTarget, Snowflake, ThreadEdit, ThreadOptions } from "../types.ts";
 import {
   ButtonStyle, ComponentType, HostError, MessageFlags, ValidationError, addresses, addressesOwnBot, isSnowflake, parseCustomId, parseEmoji, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
+import {
+  checkChannelOptions, checkFetch, checkPermissions, checkTarget, checkThreadEdit, checkThreadOptions, requireCapability, snowflake,
+} from "../discord/manage.ts";
 
 /** A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not their bytes). */
 export type PreviewMessage = Omit<OutgoingMessage, "files"> & { files?: PreviewFileMeta[] };
@@ -20,7 +23,12 @@ export type PreviewAction =
   | { type: "edit"; channel: Snowflake; messageId: Snowflake; message: PreviewMessage }
   | { type: "react"; channel: Snowflake; messageId: Snowflake; emoji: string }
   /** A turn its agent.send started, whose answer is a run of its own. */
-  | { type: "agent"; agent: string; key: string; turn: string };
+  | { type: "agent"; agent: string; key: string; turn: string }
+  /** A thread, channel or permission change it asked for, which a preview only describes (`note`). */
+  | { type: "discord"; id?: Snowflake; channel?: Snowflake; note: string };
+
+/** The test channel's messages, read back for `fetchMessages` (src/app/dispatcher.ts reads them from its runs). */
+export type PreviewHistory = (channel: Snowflake, options: FetchOptions & { limit: number }) => Promise<FetchedMessage[]>;
 
 /** A message id for a message that was never sent: a snowflake for now, so it reads like one. */
 const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(randomInt(4_194_304)));
@@ -30,13 +38,25 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
  * components, namespaced custom ids) and recorded, never sent. Any channel and message are accepted: the preview has
  * no guild, and the builder sees what the bot tried.
  */
-export class RecordingDiscordHost implements Pick<BotHost["discord"], "reply" | "send" | "edit" | "react"> {
+type DiscordHost = BotHost["discord"];
+
+export class RecordingDiscordHost implements DiscordHost {
   readonly actions: PreviewAction[] = [];
   /** The files the bot attached, with their bytes, by the message they are on: kept after the event (keep). */
   private readonly attached: Array<{ message: PreviewMessage; files: Array<{ name: string; contentType: string; data: Uint8Array }> }> = [];
   private readonly event: BotEvent;
   private responded = false;
-  constructor(event: BotEvent) { this.event = event; }
+  private readonly manifest: Pick<BotManifest, "channels" | "history">;
+  private readonly history: PreviewHistory | null;
+  /** What notes call the test channel's channels and people (`#try`, `Alex`), and the channels made in this event. */
+  private readonly labels: Map<Snowflake, string>;
+  constructor(event: BotEvent, options: { manifest?: Pick<BotManifest, "channels" | "history">; history?: PreviewHistory; labels?: Record<Snowflake, string> } = {}) {
+    this.event = event;
+    this.manifest = options.manifest ?? {};
+    this.history = options.history ?? null;
+    this.labels = new Map(Object.entries(options.labels ?? {}));
+    if (event.user) this.labels.set(event.user.id, event.user.name);
+  }
 
   /**
    * A command's or component's response, for an agent turn's answer to stream into (as the live host gives it): once,
@@ -99,6 +119,113 @@ export class RecordingDiscordHost implements Pick<BotHost["discord"], "reply" | 
     try { parseEmoji(emoji); } catch (error) { throw new HostError((error as Error).message); }
     this.actions.push({ type: "react", channel: this.channel(channel), messageId, emoji });
   }
+
+  // Threads and channels: checked as the live host checks them (manage.ts), then described, never made. A preview
+  // has no server, so any channel is the bot's.
+
+  private note(note: string, fields: { id?: Snowflake; channel?: Snowflake } = {}) {
+    this.actions.push({ type: "discord", ...fields, note: `${note} (a preview changes nothing in Discord)` });
+  }
+
+  private place(id: Snowflake) { return this.labels.get(id) ?? `channel ${id}`; }
+  private person(id: Snowflake) { return this.labels.get(id) ?? `user ${id}`; }
+
+  private people(members: Snowflake[], roles: Snowflake[] = []) {
+    const who = [...members.map(id => this.person(id)), ...roles.map(id => `role ${id}`)];
+    return who.length ? ` for ${who.join(", ")}` : "";
+  }
+
+  async createThread(channel: Snowflake, options: ThreadOptions) {
+    requireCapability(this.manifest, "channels", "createThread");
+    const parent = snowflake(channel, "channel");
+    const opts = checkThreadOptions(options);
+    const id = fakeId();
+    this.note(`Made a ${opts.private ? "private" : "public"} thread “${opts.name}” in ${this.place(parent)}${this.people(opts.members)}`, { id, channel: parent });
+    this.labels.set(id, `thread “${opts.name}”`);
+    return { id };
+  }
+
+  async createChannel(options: ChannelOptions) {
+    requireCapability(this.manifest, "channels", "createChannel");
+    const opts = checkChannelOptions(options);
+    const id = fakeId();
+    this.note(`Made a ${opts.private ? "private" : "public"} channel #${opts.name}${this.people(opts.members, opts.roles)}`, { id });
+    this.labels.set(id, `#${opts.name}`);
+    return { id };
+  }
+
+  async addMember(channel: Snowflake, user: Snowflake) {
+    requireCapability(this.manifest, "channels", "addMember");
+    this.note(`Added ${this.person(snowflake(user, "user"))} to ${this.place(snowflake(channel, "channel"))}`, { channel });
+  }
+
+  async removeMember(channel: Snowflake, user: Snowflake) {
+    requireCapability(this.manifest, "channels", "removeMember");
+    this.note(`Removed ${this.person(snowflake(user, "user"))} from ${this.place(snowflake(channel, "channel"))}`, { channel });
+  }
+
+  async setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null) {
+    requireCapability(this.manifest, "channels", "setPermissions");
+    const where = snowflake(channel, "channel");
+    const who = checkTarget(target);
+    const bits = checkPermissions(permissions);
+    const name = "user" in who ? this.person(who.user) : `role ${who.role}`;
+    const said = bits ? [bits.permissions.allow?.length ? `allowed ${bits.permissions.allow.join(", ")}` : "", bits.permissions.deny?.length ? `denied ${bits.permissions.deny.join(", ")}` : ""].filter(Boolean).join(", ") : "";
+    this.note(bits ? `Set ${name}'s permissions in ${this.place(where)}: ${said || "none"}` : `Removed ${name}'s permissions in ${this.place(where)}`, { channel: where });
+  }
+
+  async editThread(thread: Snowflake, edit: ThreadEdit) {
+    requireCapability(this.manifest, "channels", "editThread");
+    const where = snowflake(thread, "thread");
+    const changes = checkThreadEdit(edit);
+    const said = [changes.name !== undefined ? `renamed it “${changes.name}”` : "", changes.archived !== undefined ? (changes.archived ? "archived it" : "reopened it") : "", changes.locked !== undefined ? (changes.locked ? "locked it" : "unlocked it") : ""].filter(Boolean);
+    this.note(`${this.place(where)}: ${said.join(", ")}`, { channel: where });
+  }
+
+  async deleteChannel(channel: Snowflake) {
+    requireCapability(this.manifest, "channels", "deleteChannel");
+    this.note(`Deleted ${this.place(snowflake(channel, "channel"))}`, { channel });
+  }
+
+  /** The test channel's messages (its runs'), as Discord would page them; none in a channel the preview made. */
+  async fetchMessages(channel: Snowflake, options: FetchOptions) {
+    requireCapability(this.manifest, "history", "fetchMessages");
+    const where = snowflake(channel, "channel");
+    const query = checkFetch(options);
+    return this.history ? this.history(where, query) : [];
+  }
+}
+
+/**
+ * The test channel's messages as `fetchMessages` gives them, from its runs (newest last): what people said, and what
+ * the bot replied or sent, in `channel`, paged as Discord pages (`limit` of the newest, before or after a message).
+ */
+export function previewMessages(runs: Array<{ request: Record<string, any> | null; actions: PreviewAction[] | null; at: number; owner: { id: Snowflake; name: string } }>,
+  channel: Snowflake, channels: { try: Snowflake; general: Snowflake }, bot: { id: Snowflake; name: string }, people: Record<string, { id: Snowflake; name: string }>,
+  options: FetchOptions & { limit: number }): FetchedMessage[] {
+  const messages: FetchedMessage[] = [];
+  for (const run of runs) {
+    const request = run.request;
+    const home = request?.channel === "general" ? channels.general : channels.try;
+    if (request?.kind === "message" && home === channel && isSnowflake(request.messageId)) {
+      const person = request.as ? Object.values(people).find(entry => entry.name === request.as) : undefined;
+      const files = (request.attachments ?? []) as FetchedMessage["attachments"];
+      messages.push({
+        id: request.messageId, content: request.content ?? "", author: { ...(person ?? run.owner), bot: false }, at: run.at,
+        ...(request.replyTo ? { replyTo: request.replyTo } : {}), ...(files?.length ? { attachments: files } : {}),
+      });
+    }
+    for (const action of run.actions ?? []) {
+      if ((action.type !== "reply" && action.type !== "send") || action.message.ephemeral || !isSnowflake(action.id)) continue;
+      if ((action.type === "send" ? action.channel : home) !== channel) continue;
+      messages.push({ id: action.id, content: action.message.content ?? "", author: { ...bot, bot: true }, at: run.at });
+    }
+  }
+  const after = options.after ? BigInt(options.after) : null, before = options.before ? BigInt(options.before) : null;
+  const sorted = messages.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1))
+    .filter(message => (after === null || BigInt(message.id) > after) && (before === null || BigInt(message.id) < before));
+  // Discord's page: the oldest after `after`, else the newest.
+  return after !== null ? sorted.slice(0, options.limit) : sorted.slice(-options.limit);
 }
 
 const STYLE_NAMES = Object.fromEntries(Object.entries(ButtonStyle).map(([name, style]) => [style, name])) as Record<number, NonNullable<PreviewButton["style"]>>;

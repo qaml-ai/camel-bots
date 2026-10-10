@@ -61,6 +61,8 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       maxUsd: z.number().positive().max(100).optional(),
     }).optional(),
   })).refine(agents => Object.keys(agents).length <= AGENT_LIMITS.agents, `at most ${AGENT_LIMITS.agents} agents`).optional(),
+  channels: z.boolean().optional(),
+  history: z.boolean().optional(),
 });
 
 const ToolSpecSchema = z.strictObject({

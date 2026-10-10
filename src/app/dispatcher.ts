@@ -3,14 +3,15 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
-import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, SqlValue } from "../types.ts";
+import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlValue } from "../types.ts";
 import { DiscordBotHost, HostError, isSnowflake, type BotDirectory, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { AGENT_LIMITS, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { previewSpent, type Ai } from "./ai.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
-import { RecordingDiscordHost, type PreviewAction } from "./preview.ts";
+import { RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
+import { PREVIEW_CHANNELS, PREVIEW_PEOPLE } from "../api/bots.ts";
 import { PreviewSchedules } from "./preview-schedules.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import type { Schedules } from "./schedules.ts";
@@ -34,7 +35,8 @@ export interface DispatcherOptions {
   /** The bots' camelRun agents (ctx.agent); without them, `ctx.agent` says agents are not set up here. */
   agents?: BotAgents;
   /** `apps`: bring-your-own apps, whose bots act with their own app's token and webhooks. */
-  discord: { rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; threads?: ThreadMap; apps?: DiscordApps };
+  /** `createLimiter`: the node's cap on the threads and channels each bot makes. */
+  discord: { rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; threads?: ThreadMap; apps?: DiscordApps };
   internalSecret: string;
   pool?: CodeExecutor;
   /**
@@ -211,14 +213,18 @@ export class Dispatcher {
     await new DiscordBotHost({ ...this.options.discord, ...(app ? { applicationId: app } : {}), event }).finalize({ ok: false }).catch(() => {});
   }
 
-  /** The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't be used). */
-  private async discordHost(event: BotEvent) {
+  /**
+   * The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't
+   * be used), and what the running version's manifest lets it do.
+   */
+  private async discordHost(event: BotEvent, manifest: BotManifest) {
     const { directory, apps } = this.options.discord;
     const app = (await directory.bot(event.bot))?.app;
-    if (!app) return new DiscordBotHost({ ...this.options.discord, event });
+    const capabilities = { channels: manifest.channels === true, history: manifest.history === true };
+    if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities });
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
-    return new DiscordBotHost({ ...this.options.discord, rest: client.rest, applicationId: app, event });
+    return new DiscordBotHost({ ...this.options.discord, rest: client.rest, applicationId: app, event, capabilities });
   }
 
   private async runHere(event: BotEvent): Promise<Dispatched> {
@@ -227,7 +233,7 @@ export class Dispatcher {
     // Read again here: a release may have landed since routing, and the owner runs what is current.
     const version = await versions.released(event.bot);
     if (!version) return { ran: false, reason: "the bot has no released version" };
-    const discord = await this.discordHost(event);
+    const discord = await this.discordHost(event, version.manifest);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
     // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again.
     if (event.kind === "schedule" && !(await schedules.take(event))) return { ran: false, reason: "the alarm was cancelled, replaced or claimed again" };
@@ -348,7 +354,8 @@ export class Dispatcher {
     const { store, outbound, ai } = this.options;
     const { bot, event } = request;
     const database = await store.open(request.store);
-    const discord = new RecordingDiscordHost(event);
+    const labels = { [PREVIEW_CHANNELS.try]: "#try", [PREVIEW_CHANNELS.general]: "#general", ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
+    const discord = new RecordingDiscordHost(event, { manifest: request.manifest, labels, history: (channel, options) => this.previewHistory(bot, channel, options) });
     const previewLogs: EventOutcome["logs"] = [];
     // Real calls, paid from the owner's camel-builder budget, never the bot's: testing leaves the live bot's budget be.
     let costUsd = 0;
@@ -403,6 +410,18 @@ export class Dispatcher {
       await discord.keep(async file => (await previewFiles.put(bot, generation, file)).url);
     }
     return { outcome, actions: discord.actions, costUsd };
+  }
+
+  /** A preview's `fetchMessages`: the test channel's messages, from its kept runs. */
+  private async previewHistory(bot: string, channel: string, options: FetchOptions & { limit: number }): Promise<FetchedMessage[]> {
+    const { rows } = await this.options.db.query(`
+      select r.request, r.actions, r.at, u.id as owner, u.name as owner_name, d.name as bot_name
+      from preview_runs r join users u on u.id = r.owner left join discord_bots d on d.bot = r.bot
+      where r.bot = $1 and r.kind = 'run' order by r.seq`, [bot]);
+    return previewMessages(
+      rows.map(row => ({ request: row.request, actions: row.actions, at: new Date(row.at).getTime(), owner: { id: row.owner, name: row.owner_name } })),
+      channel, PREVIEW_CHANNELS, { id: "100000000000000009", name: rows[0]?.bot_name ?? bot }, PREVIEW_PEOPLE, options,
+    );
   }
 
   private async record(version: BotVersion, event: BotEvent, outcome: EventOutcome) {

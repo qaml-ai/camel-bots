@@ -43,6 +43,14 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       send: async (channel, message) => (record("send", channel, message), { id: "s1" }),
       edit: async (channel, id, message) => record("edit", channel, id, message),
       react: async (channel, id, emoji) => record("react", channel, id, emoji),
+      createThread: async (channel, options) => (record("createThread", channel, options), { id: "t1" }),
+      createChannel: async options => (record("createChannel", options), { id: "c9" }),
+      addMember: async (channel, user) => record("addMember", channel, user),
+      removeMember: async (channel, user) => record("removeMember", channel, user),
+      setPermissions: async (channel, target, permissions) => record("setPermissions", channel, target, permissions),
+      editThread: async (thread, edit) => record("editThread", thread, edit),
+      deleteChannel: async channel => record("deleteChannel", channel),
+      fetchMessages: async (channel, options) => (record("fetchMessages", channel, options), [{ id: "m1", content: "hi", author: { id: "u1", name: "ada", bot: false }, at: 1 }]),
       ...overrides.discord,
     },
     sql: {
@@ -197,6 +205,45 @@ test("ctx calls round-trip through the host", { skip, timeout: 30_000 }, async (
   assert.deepEqual(outcome.logs.map(({ level, message }) => [level, message]), [["info", "row x [1,2,255] 1099511627776"], ["warn", "careful"]]);
   assert.deepEqual(logs, ["info: row x [1,2,255] 1099511627776", "warn: careful"]);
   assert.ok(typeof outcome.cpuMs === "number" && outcome.wallMs >= 0);
+});
+
+test("threads, channels and history cross the bridge to the host; its refusals are the bot's to catch", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { channels: true, history: true };
+    export default {
+      async message(event, ctx) {
+        const thread = await ctx.discord.createThread(event.channel, { name: "ticket-1", members: [event.user.id] });
+        const channel = await ctx.discord.createChannel({ name: "ticket-1", roles: ["r1"], private: true });
+        await ctx.discord.addMember(thread.id, "u2");
+        await ctx.discord.removeMember(thread.id, "u2");
+        await ctx.discord.setPermissions(channel.id, { role: "r1" }, { allow: ["view"] });
+        await ctx.discord.setPermissions(channel.id, { user: "u2" });
+        await ctx.discord.editThread(thread.id, { archived: true });
+        const page = await ctx.discord.fetchMessages(thread.id, { limit: 10 });
+        await ctx.discord.deleteChannel(channel.id);
+        try { await ctx.discord.createChannel({ name: "no" }); } catch (error) { ctx.log("caught", error.message); }
+        await ctx.reply(page[0].content);
+      },
+    };
+  `);
+  assert.deepEqual([bot.manifest.channels, bot.manifest.history], [true, true]);
+  let made = 0;
+  const { host, calls, logs } = fakeHost({ discord: { createChannel: async options => { if (++made > 1) throw new Error("a bot keeps at most 50 channels"); calls.push(["createChannel", options]); return { id: "c9" }; } } });
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [
+    ["createThread", "c1", { name: "ticket-1", members: ["u1"] }],
+    ["createChannel", { name: "ticket-1", roles: ["r1"], private: true }],
+    ["addMember", "t1", "u2"],
+    ["removeMember", "t1", "u2"],
+    ["setPermissions", "c9", { role: "r1" }, { allow: ["view"] }],
+    ["setPermissions", "c9", { user: "u2" }, null],
+    ["editThread", "t1", { archived: true }],
+    ["fetchMessages", "t1", { limit: 10 }],
+    ["deleteChannel", "c9"],
+    ["reply", "message", "hi"],
+  ]);
+  assert.deepEqual(logs, ["info: caught a bot keeps at most 50 channels"]);
 });
 
 test("a transaction commits, and rolls back when its function throws", { skip, timeout: 30_000 }, async () => {

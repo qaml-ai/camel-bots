@@ -14,6 +14,9 @@
  * - ADD_REACTIONS: `ctx.discord.react` (adding a new emoji to a message).
  * Interaction responses (slash commands, buttons) need none of these. Nothing to manage, mention @everyone or roles,
  * or attach files.
+ *
+ * A bot whose manifest has `channels` asks for CHANNEL_PERMISSIONS too, and only it (`botPermissions`): its servers
+ * see them on Discord's screen.
  */
 
 import { timingSafeEqual } from "node:crypto";
@@ -22,6 +25,39 @@ import { Permissions, isSnowflake } from "./api.ts";
 
 export const BOT_PERMISSIONS =
   Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_IN_THREADS | Permissions.EMBED_LINKS | Permissions.READ_MESSAGE_HISTORY | Permissions.ADD_REACTIONS;
+
+/**
+ * What `channels` adds (ctx.discord.createThread and the rest, src/discord/host.ts):
+ * - CREATE_PRIVATE_THREADS, CREATE_PUBLIC_THREADS: make threads in its channels.
+ * - MANAGE_THREADS: archive, lock and rename them, and remove their members.
+ * - MANAGE_CHANNELS: make and delete channels (and set their overwrites as they are made).
+ * - MANAGE_ROLES: Discord's "Manage Permissions" on a channel: change a made channel's overwrites afterwards (adding
+ *   and removing its members). The host never makes, edits or hands out roles, nor touches @everyone's or the app's.
+ */
+export const CHANNEL_PERMISSIONS =
+  Permissions.CREATE_PRIVATE_THREADS | Permissions.CREATE_PUBLIC_THREADS | Permissions.MANAGE_THREADS | Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES;
+
+/** The permissions to ask a server for, for a bot with this manifest (its newest version's). */
+export function botPermissions(manifest: { channels?: boolean } | null | undefined): bigint {
+  return manifest?.channels ? BOT_PERMISSIONS | CHANNEL_PERMISSIONS : BOT_PERMISSIONS;
+}
+
+/**
+ * The link that adds an app's bot to a server, or (in a server it is in) grants it `permissions` there: Discord's
+ * screen without a redirect, for someone who manages the server.
+ */
+export function grantUrl(applicationId: Snowflake, guildId?: Snowflake, permissions: bigint = BOT_PERMISSIONS): string {
+  const url = new URL("https://discord.com/oauth2/authorize");
+  url.searchParams.set("client_id", applicationId);
+  url.searchParams.set("scope", "bot applications.commands");
+  url.searchParams.set("permissions", String(permissions));
+  url.searchParams.set("integration_type", "0");
+  if (guildId) {
+    url.searchParams.set("guild_id", guildId);
+    url.searchParams.set("disable_guild_select", "true");
+  }
+  return url.toString();
+}
 
 export const INSTALL_SCOPES = ["bot", "applications.commands", "identify", "webhook.incoming"] as const;
 

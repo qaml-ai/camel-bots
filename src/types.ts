@@ -178,6 +178,15 @@ export interface BotHost {
     send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }>;
     edit(channel: Snowflake, messageId: Snowflake, message: OutgoingMessage | string): Promise<void>;
     react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void>;
+    /** Threads and channels (the manifest's `channels`), and history (its `history`): src/discord/host.ts scopes them. */
+    createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;
+    createChannel(options: ChannelOptions): Promise<{ id: Snowflake }>;
+    addMember(channel: Snowflake, user: Snowflake): Promise<void>;
+    removeMember(channel: Snowflake, user: Snowflake): Promise<void>;
+    setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null): Promise<void>;
+    editThread(thread: Snowflake, edit: ThreadEdit): Promise<void>;
+    deleteChannel(channel: Snowflake): Promise<void>;
+    fetchMessages(channel: Snowflake, options: FetchOptions): Promise<FetchedMessage[]>;
   };
   /**
    * Statements arrive serialized per event: the runtime sends the next only once the last has settled, in the order the
@@ -207,6 +216,54 @@ export interface BotHost {
     reset(name: string | null, key: string): Promise<void>;
   };
   log(level: "info" | "warn" | "error", message: string): void;
+}
+
+/** What a channel overwrite may allow or deny: View Channel, Send Messages, Read Message History, Add Reactions, Attach Files, Embed Links. */
+export type ChannelPermission = "view" | "send" | "history" | "react" | "attach" | "embed";
+export interface ChannelPermissions { allow?: ChannelPermission[]; deny?: ChannelPermission[] }
+/** A member or a role, as an overwrite's target. */
+export type PermissionTarget = { user: Snowflake } | { role: Snowflake };
+
+/** A thread in one of the bot's channels: private (the default) or public; `message` starts a public one from a message. */
+export interface ThreadOptions {
+  name: string;
+  private?: boolean;
+  /** Added to it (10 at most). */
+  members?: Snowflake[];
+  message?: Snowflake;
+  /** Minutes without messages before it archives itself: 60, 1440 (the default), 4320 or 10080. */
+  autoArchive?: 60 | 1440 | 4320 | 10080;
+}
+
+/** A text channel in one of the bot's servers: private (the default) to the bot, `members` and `roles`. */
+export interface ChannelOptions {
+  name: string;
+  /** The event's server by default (or the bot's only one). */
+  guild?: Snowflake;
+  /** A category of that server. */
+  category?: Snowflake;
+  topic?: string;
+  private?: boolean;
+  /** 25 at most, with `roles`. */
+  members?: Snowflake[];
+  roles?: Snowflake[];
+}
+
+export interface ThreadEdit { name?: string; archived?: boolean; locked?: boolean }
+
+/** A page of a channel's messages: `limit` 1-100 (50), before or after a message. */
+export interface FetchOptions { limit?: number; before?: Snowflake; after?: Snowflake }
+
+/** A message read back from a channel (oldest first). */
+export interface FetchedMessage {
+  id: Snowflake;
+  content: string;
+  author: { id: Snowflake; name: string; bot: boolean };
+  /** Epoch ms; `editedAt` when it was edited. */
+  at: number;
+  editedAt?: number;
+  replyTo?: Snowflake;
+  attachments?: Attachment[];
 }
 
 /** `agent.send`'s options, as the bridge checked them. */
@@ -270,6 +327,13 @@ export interface BotManifest {
    * agents may call, served over MCP (src/api/agent-tools.ts).
    */
   tools?: BotToolSpec[];
+  /**
+   * It creates and manages threads and channels (ctx.discord.createThread and the rest): its servers are asked for
+   * Manage Channels, Manage Threads and Manage Roles, and the owner sees that when publishing and adding it.
+   */
+  channels?: boolean;
+  /** It reads its channels' messages (ctx.discord.fetchMessages), older ones included. */
+  history?: boolean;
 }
 
 export interface BotAgentConfig {

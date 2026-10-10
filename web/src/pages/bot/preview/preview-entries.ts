@@ -162,6 +162,12 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
         asked = true;
         continue;
       }
+      // A thread or channel it made or changed: a preview only says so.
+      if (action.type === "discord") {
+        if (action.note) push({ id: `${run.seq}-${index}`, at: run.at, author: "system", message: { content: action.note } });
+        asked = true;
+        continue;
+      }
       if (action.type === "react" && action.emoji) {
         const target = (action.messageId && byMessage.get(action.messageId)) || own;
         if (target) target.reactions = [...(target.reactions ?? []), action.emoji];

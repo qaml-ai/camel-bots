@@ -38,9 +38,16 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       // A Date crosses as its ISO string.
       Same<Parameters<Host.BotHost["schedule"]["at"]>, [string, Exclude<Parameters<Sdk.Ctx["schedule"]["at"]>[1], Date>, Sdk.Json?]>,
       Same<Host.Json, Sdk.Json>,
+      Same<Host.ThreadOptions, Sdk.ThreadOptions>,
+      Same<Host.ChannelOptions, Sdk.ChannelOptions>,
+      Same<Host.ChannelPermissions, Sdk.ChannelPermissions>,
+      Same<Host.FetchedMessage, Sdk.FetchedMessage>,
+      Same<Host.ThreadEdit, Parameters<Sdk.Ctx["discord"]["editThread"]>[1]>,
+      Same<Host.PermissionTarget, Parameters<Sdk.Ctx["discord"]["setPermissions"]>[1]>,
+      Same<Host.FetchOptions, NonNullable<Parameters<Sdk.Ctx["discord"]["fetchMessages"]>[1]>>,
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
-    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];`;
+    ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];`;
   const host = ts.createCompilerHost({});
   const read = host.readFile.bind(host);
   host.readFile = name => name === probe ? source : read(name);

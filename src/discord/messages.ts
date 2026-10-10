@@ -50,13 +50,18 @@ export function addressesOwnBot(bot: BotProfile, content: string, appName?: stri
 
 const IS_VOICE_MESSAGE = 1 << 13;
 
-/** The event's `message`: its attachments as bots see them, a voice message's with its length. */
-function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake | undefined): MessageEvent["message"] {
+/** A message's attachments as bots see them, a voice message's with its length. */
+export function attachmentsOf(message: Pick<RawMessage, "flags" | "attachments">): Attachment[] {
   const voice = ((message.flags ?? 0) & IS_VOICE_MESSAGE) !== 0;
-  const attachments = (message.attachments ?? []).map((file): Attachment => ({
+  return (message.attachments ?? []).map((file): Attachment => ({
     id: file.id, name: file.filename, url: file.url, contentType: file.content_type ?? null, size: file.size,
     ...(voice && typeof file.duration_secs === "number" ? { voice: { seconds: file.duration_secs } } : {}),
   }));
+}
+
+/** The event's `message`. */
+function messageOf(message: RawMessage, mentionsBot: boolean, replyTo: Snowflake | undefined): MessageEvent["message"] {
+  const attachments = attachmentsOf(message);
   return { id: message.id, content: message.content, mentionsBot, ...(replyTo ? { replyTo } : {}), ...(attachments.length ? { attachments } : {}) };
 }
 

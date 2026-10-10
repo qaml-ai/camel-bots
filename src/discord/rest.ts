@@ -34,6 +34,8 @@ export interface RequestOptions {
   retries?: number;
   /** Upload these with `body` as multipart: `files[n]`, the body as `payload_json` (with its `attachments`). */
   files?: Array<{ name: string; data: Uint8Array; contentType: string }>;
+  /** What the server's audit log says the action was for (X-Audit-Log-Reason). */
+  reason?: string;
 }
 
 /** An upload's attempt gets this many times the client's per-attempt time (still within the request's deadline). */
@@ -224,6 +226,7 @@ export class DiscordRest {
     for (const [k, v] of Object.entries(options.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
     const headers: Record<string, string> = { "user-agent": this.#userAgent };
     if (options.auth !== false) headers.authorization = `Bot ${this.#token}`;
+    if (options.reason) headers["x-audit-log-reason"] = encodeURIComponent(options.reason.slice(0, 512));
     // Multipart sets its own content type, with the boundary.
     if (options.body !== undefined && !options.files?.length) headers["content-type"] = "application/json";
     const maxRetries = options.retries ?? this.#maxRetries;

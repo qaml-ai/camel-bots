@@ -212,8 +212,8 @@ export const outcomeSchema = z.object({
 export type EventOutcome = z.infer<typeof outcomeSchema>;
 
 export const previewActionSchema = z.object({
-  /** agent: a turn the handler's agent.send started, whose answer is a run of its own. */
-  type: z.enum(["reply", "send", "edit", "react", "agent"]),
+  /** agent: a turn the handler's agent.send started, whose answer is a run of its own; discord: a thread or channel change, only described (`note`). */
+  type: z.enum(["reply", "send", "edit", "react", "agent", "discord"]),
   /** As Discord would get it; anything the preview can't draw becomes a note instead. */
   message: z.unknown().optional().transform((message): OutgoingMessage | undefined => {
     if (message === undefined) return undefined;
@@ -225,6 +225,7 @@ export const previewActionSchema = z.object({
   emoji: z.string().optional(),
   channel: z.string().optional(),
   agent: z.string().optional(),
+  note: z.string().optional(),
 });
 export type PreviewAction = Omit<z.output<typeof previewActionSchema>, "message"> & { message?: OutgoingMessage };
 

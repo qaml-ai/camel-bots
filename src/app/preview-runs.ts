@@ -289,6 +289,7 @@ function resultText(run: PreviewRun): string {
     if (action.type === "react") done.push(`reacted ${action.emoji}`);
     else if (action.type === "agent") done.push(`asked agent ${action.agent} (key ${action.key}; its answer is a run of its own)`);
     else if (action.type === "edit") done.push(`edited message ${action.messageId}: ${messageText(action.message)}`);
+    else if (action.type === "discord") done.push(`${action.note}${action.id ? ` (id ${action.id})` : ""}`);
     else done.push(`${action.type === "reply" ? "replied" : `sent to channel ${action.channel}`} (message ${action.id}): ${messageText(action.message)}`);
   }
   if (!done.length && request?.kind !== "tool") done.push(request?.kind === "message" && request.mentionsBot === false ? "no reply (the message didn't address the bot: mentionsBot was false)" : "no reply");
