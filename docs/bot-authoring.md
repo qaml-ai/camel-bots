@@ -99,22 +99,22 @@ statement: catch it to carry on.
 ## Threads, channels and history
 
 For tickets and the like. The manifest declares them, and the person sees that when publishing: `channels: true`
-(threads and channels; its servers are then asked for Manage Channels, Manage Threads and Manage Roles) and
-`history: true` (reading messages). The bot's channels are the ones it is in, the ones it made, and their threads.
+(threads and channels; its servers are then asked for Manage Channels and Manage Threads) and `history: true`
+(reading messages). The bot's channels are the ones it is in, the ones it made, and their threads.
+
+A ticket is a private thread in the bot's channel: every message there reaches the bot, and people come and go.
 
 ```ts
 const t = await ctx.discord.createThread(event.channel, { name: `ticket-${n}`, members: [event.user.id] }); // private
-const c = await ctx.discord.createChannel({ name: `ticket-${n}`, members: [event.user.id], roles: [staff] }); // private
-await ctx.discord.addMember(t.id, user); await ctx.discord.removeMember(t.id, user);
-await ctx.discord.setPermissions(c.id, { role: staff }, { allow: ["view", "send", "history"] }); // null removes
+await ctx.discord.addMember(t.id, staff); await ctx.discord.removeMember(t.id, user); // threads only
 await ctx.discord.editThread(t.id, { archived: true, locked: true });
-await ctx.discord.deleteChannel(c.id); // channels and threads it made
 const page = await ctx.discord.fetchMessages(t.id, { limit: 100 }); // oldest first; `before: page[0].id` for more
+const c = await ctx.discord.createChannel({ name: "reports", members: [user], roles: [staffRole] }); // private
+await ctx.discord.deleteChannel(c.id); // channels and threads it made
 ```
 
-- A ticket is best a private thread in the bot's channel: every message there reaches it. In a channel it made, only
-  messages that address it do (commands and buttons work anywhere).
-- Overwrites and deletes only on what it made. 50 live channels per server, 10 creates a minute. A retried event's
-  create returns the same channel: store its id right away.
+- A channel's members and roles are set when it is made and never change: for people coming and going, use a thread.
+  In a channel it made, only messages that address the bot reach it (commands and buttons work anywhere).
+- 50 live channels per server, 10 creates a minute. A retried event's create returns the same one: store its id.
 - A missing Discord permission throws, with a link for the server's managers to grant it.
 - Previews make nothing (the test channel shows what it did); `fetchMessages` reads the test channel.

@@ -234,7 +234,8 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   },
   ```
 - `ctx.log(...values)` (and `console.log/warn/error`): into the bot's logs, which its owner sees.
-- Threads, channels and message history (`ctx.discord.createThread`, `createChannel`, `fetchMessages`, ...): below.
+- Threads, channels and message history (`ctx.discord.createThread`, `fetchMessages`, ...): below. Tickets are private
+  threads in the bot's channel.
 
 ## Agents: conversations with tools
 
