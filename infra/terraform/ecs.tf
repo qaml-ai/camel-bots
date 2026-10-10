@@ -6,7 +6,7 @@
 #   handle every gateway event's bots twice but for the claims below; once shards are leased (PLAN.md), this collapses
 #   into the one service. Its deploys start the new task before stopping the old one, as the nodes' do: while both run,
 #   both sessions receive every event, and a message is claimed in Postgres before its bots run
-#   (discord_gateway_events), so it runs once. The old task then drains, handing its session off resumably
+#   (event_inbox), so it runs once. The old task then drains, handing its session off resumably
 #   (discord_gateway_sessions); a gateway task that starts with no live predecessor (a stop-first restart, a crash
 #   replacement) resumes a session saved in the last 2 minutes, so nothing sent in between is lost.
 #

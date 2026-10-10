@@ -84,7 +84,7 @@ export function commitReason(error: unknown): "code" | "host" {
   return typeof code === "string" && code.startsWith("ERR_SQLITE") ? "code" : "host";
 }
 
-/** The table in each bot's database of the agent turns delivered to it. */
+/** The table in each bot's database of the events (inbox keys, agent turns) delivered to it. */
 const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
 
 /** A tool event's limits: its tool's `timeoutMs` (30 s by default) and `cpuMs`, within an event's maximums. */
@@ -126,7 +126,9 @@ export class Dispatcher {
     try {
       return await this.onOwner(event.bot, hops, () => this.runHere(event), "/internal/events", { event }, response => response.json() as Promise<Dispatched>);
     } catch (error) {
-      return { ...(await this.failed(event, (error as Error).message)), retry: true };
+      // Its sender retries it (src/app/inbox.ts): an interaction keeps its "thinking…" until then, or until `giveUp`.
+      console.error(JSON.stringify({ type: "event_not_run", bot: event.bot, kind: event.kind, reason: (error as Error).message }));
+      return { ran: false, reason: (error as Error).message, retry: true };
     }
   }
 
@@ -202,13 +204,11 @@ export class Dispatcher {
     return read(response);
   }
 
-  /** An event that never ran: say so in the log, and to the user when it is an interaction waiting on "thinking…". */
-  private async failed(event: BotEvent, reason: string): Promise<{ ran: false; reason: string }> {
-    console.error(JSON.stringify({ type: "event_not_run", bot: event.bot, kind: event.kind, reason }));
+  /** An event given up on without running: tell the user when it is an interaction waiting on "thinking…". */
+  async giveUp(event: BotEvent): Promise<void> {
     // Interaction webhooks need no token, only the app the interaction came to.
     const app = await this.options.discord.directory.bot(event.bot).then(profile => profile?.app, () => undefined);
     await new DiscordBotHost({ ...this.options.discord, ...(app ? { applicationId: app } : {}), event }).finalize({ ok: false }).catch(() => {});
-    return { ran: false, reason };
   }
 
   /** The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't be used). */
@@ -247,8 +247,9 @@ export class Dispatcher {
       log: () => {},
     };
     await database.beginEvent();
-    // An agent event's delivery runs its handler once: its id goes into the bot's database with the handler's writes.
-    const delivery = event.kind === "agent" ? event.delivery : undefined;
+    // A delivery (an inbox key, an agent turn's) runs its handler once: its id goes into the bot's database with the
+    // handler's writes, and events of a bot run one at a time, so a retry finds it there once the first has committed.
+    const delivery = event.kind === "tool" ? undefined : event.delivery;
     if (delivery) {
       let seen: boolean;
       try {
@@ -260,7 +261,7 @@ export class Dispatcher {
       }
       if (seen) {
         database.abortEvent();
-        return { ran: false, reason: "the turn was delivered already" };
+        return { ran: false, reason: "the event was delivered already" };
       }
     }
     const delivered = async () => {

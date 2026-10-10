@@ -48,7 +48,7 @@ test("drain hands the gateway session off; the next gateway node resumes it and 
   // Bound in Postgres, so both nodes route to it.
   await a.directory.upsertBot({ id: "counter", name: "counter" });
   await a.directory.bind("counter", GUILD, [CHANNEL]);
-  const claimed = async (id: string) => (await a.db.query("select 1 from discord_gateway_events where key = $1", [`shared:MESSAGE_CREATE:${id}`])).rows.length;
+  const claimed = async (id: string) => (await a.db.query("select 1 from event_inbox where key = $1", [`shared:MESSAGE_CREATE:${id}`])).rows.length;
   const message = (content: string) => ({ id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: { id: "300000000000000001", username: "ana" }, content });
 
   await a.drain();

@@ -33,12 +33,12 @@ function eventLimits(limits: Partial<EventLimits> = {}): EventLimits {
   return resolved;
 }
 
-/** The bot's view of an event: without the interaction's token, which would let it answer Discord around the host, an alarm's claim, or an agent event's delivery id. */
+/** The bot's view of an event: without the interaction's token, which would let it answer Discord around the host, an alarm's claim, or the event's delivery id. */
 function visible(event: BotEvent): BotVisibleEvent {
-  if ("interaction" in event) return { ...event, interaction: { id: event.interaction.id } };
-  if (event.kind === "schedule") { const { claim: _, ...rest } = event; return rest; }
-  if (event.kind === "agent") { const { delivery: _, ...rest } = event; return rest; }
-  return event;
+  const { delivery: _, ...rest } = event as BotEvent & { delivery?: string };
+  if ("interaction" in rest) return { ...rest, interaction: { id: rest.interaction.id } } as BotVisibleEvent;
+  if (rest.kind === "schedule") { const { claim: _claim, ...shown } = rest; return shown; }
+  return rest as BotVisibleEvent;
 }
 
 /**

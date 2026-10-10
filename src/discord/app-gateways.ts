@@ -38,6 +38,8 @@ export interface AppGatewaysOptions {
   claim?: (key: string) => Promise<boolean>;
   /** Where connections hand their sessions off on drain (`handoff`), and resume them from on connect. */
   sessions?: GatewaySessionStore;
+  /** Takes a message's events under `app:<id>:MESSAGE_CREATE:<message id>` instead of `dispatch` and `claim` (src/app/inbox.ts). */
+  inbox?: (key: string, events: MessageEvent[]) => Promise<unknown>;
   intervalMs?: number;
   /** How often each connected app's token is checked with Discord (default 5 minutes). */
   checkMs?: number;
@@ -188,7 +190,9 @@ export class AppGateways {
           if (!bot) return;
           const events = await routeAppMessage(this.#options.directory, bot, client.botUserId, data as RawMessage, this.#options.threads, client.rest, connection.name);
           if (!events.length) return;
-          if (this.#options.claim && !(await this.#options.claim(`app:${app.applicationId}:MESSAGE_CREATE:${(data as RawMessage).id}`))) return;
+          const key = `app:${app.applicationId}:MESSAGE_CREATE:${(data as RawMessage).id}`;
+          if (this.#options.inbox) return void (await this.#options.inbox(key, events));
+          if (this.#options.claim && !(await this.#options.claim(key))) return;
           for (const event of events) {
             await Promise.resolve(this.#options.dispatch(event)).catch((error) => this.#error(error));
           }

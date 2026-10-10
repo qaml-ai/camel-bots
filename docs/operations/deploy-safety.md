@@ -78,10 +78,13 @@ before the bot runs:
 
 | Fix | For | Commit |
 |---|---|---|
-| Durable inbox, delivery dedup in the bot, retry to the next owner, interactions finalized only on giving up | 1, 2, 3, 5, 8 | pending |
+| Durable inbox (`src/app/inbox.ts`), delivery dedup in the bot, retry to the next owner, interactions finalized only on giving up; tests in `tests/app-deploy-safety.test.ts` | 1, 2, 3, 5, 8 | this commit |
 | Discord `nonce` for message sends | 8 | pending |
 | Bring-your-own gateway handoff on drain | 6 | dd21573 |
-| `drained` log line | 13 | pending |
+| `drained` log line (with `ms`) | 13 | this commit |
+
+For one deploy, while nodes from before the inbox may overlap new ones, gateway messages are also claimed in
+`discord_gateway_events` first (whichever node claims a message runs it); that claim goes once no such node runs.
 
 Left as they are: alarms (finding 4) keep their lease, because deleting the row only once the handler has committed
 would let a cancel race the run. An alarm is lost only if its owner dies mid-handler. `stopTimeout` stays at 120 s

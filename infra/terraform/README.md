@@ -81,10 +81,10 @@ the generated secrets have `prevent_destroy`. The ALB and the instance also have
   service holds no shards, and a second service, with at most one task, holds them all. Both register in the same
   target group and are full nodes: any of them owns bots, answers interactions and serves the web app. The gateway
   service deploys start-before-stop like the nodes: while old and new run, both sessions receive every event, and
-  each message is claimed in Postgres (`discord_gateway_events`) before its bots run, so it runs once. The old task
-  drains by handing its session off resumably (`discord_gateway_sessions`), and a gateway task starting with no live
-  predecessor (a restart or a crash replacement) resumes a session saved in the last 2 minutes, so Discord replays
-  what it sent in between. Once shards are leased (PLAN.md), merge the two services into one.
+  each message is written to the inbox in Postgres (`event_inbox`; docs/operations/deploy-safety.md) before its bots
+  run, so it runs once. The old task drains by handing its session off resumably (`discord_gateway_sessions`), and a
+  gateway task starting with no live predecessor (a restart or a crash replacement) resumes a session saved in the
+  last 2 minutes, so Discord replays what it sent in between. Once shards are leased (PLAN.md), merge the two services into one.
 - **Task definition** (`ecs.tf`). This copies camelRun's: ARM64, `initProcessEnabled` (an init as PID 1 forwards
   signals and reaps v8-exec processes), no `user`, and Fargate's default capabilities. The entrypoint, agent-launcher,
   starts as root, runs the node as uid 1000 and each v8-exec as a uid of its own under its seccomp filter, and those

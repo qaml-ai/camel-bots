@@ -14,6 +14,11 @@ export interface EventBase {
   user: { id: Snowflake; name: string };
   /** Epoch ms. */
   at: number;
+  /**
+   * Its inbox key (src/app/inbox.ts), which the owner records in the bot's database with the handler's writes, so a
+   * retry runs it once; bots never see it.
+   */
+  delivery?: string;
 }
 
 export interface MessageEvent extends EventBase {
@@ -122,13 +127,12 @@ export interface ToolEvent extends TurnOrigin {
 export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent;
 
 /**
- * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or an agent event's delivery
- * id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
+ * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
  * interaction through the host.
  */
 export type BotVisibleEvent = WithoutToken<BotEvent>;
-type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction"> & { interaction: { id: Snowflake } }
-  : E extends ScheduleEvent ? Omit<E, "claim"> : E extends AgentEvent ? Omit<E, "delivery"> : E;
+type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery"> & { interaction: { id: Snowflake } }
+  : E extends ScheduleEvent ? Omit<E, "claim" | "delivery"> : Omit<E, "delivery">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
 export const HANDLERS = ["message", "command", "interaction", "schedule", "agent"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */

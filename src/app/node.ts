@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
-import type { AgentEvent, BotEvent } from "../types.ts";
+import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
   AppGateways, CommandRegistrar, DiscordApps, DiscordRest, EDGE_INTENTS, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ThreadMap, bindBot, botCommand, createAppInteractionHandler,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type RawMessage, type TokenVault, appInstallUrl,
@@ -25,6 +25,7 @@ import { PreviewRuns } from "./preview-runs.ts";
 import { PREVIEW_FILE_LIMITS, PreviewFiles } from "./preview-files.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Scheduler, Schedules } from "./schedules.ts";
+import { Inbox } from "./inbox.ts";
 import { Versions } from "./versions.ts";
 import { createApi } from "../api/api.ts";
 import { Ideas } from "../api/ideas.ts";
@@ -110,6 +111,8 @@ export interface NodeConfig {
   /** How often previews' due alarms are looked for (5 s). */
   previewAlarmsTickMs?: number;
   schedulerTickMs?: number;
+  /** How often the inbox looks for events to retry (1 s). */
+  inboxTickMs?: number;
   /** v8-exec processes; by default a runner with two started ahead. */
   pool?: CodeExecutor;
 }
@@ -211,6 +214,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     runs, previewDailyUsd, ...(previewFiles ? { previewFiles } : {}),
     previewDeliver: (event, preview, costUsd) => previewDeliver ? previewDeliver(event, preview, costUsd) : Promise.resolve({ ran: false, reason: "Previews are not served on this node", retry: true }),
   });
+  // Events from outside (gateway messages, interactions, repeating schedules): written before their bots run, retried
+  // until an owner runs them, once into each bot (docs/operations/deploy-safety.md).
+  const inbox = new Inbox({ db, node: config.node, session: () => ownership.sessionId, dispatch: event => dispatcher.dispatch(event), onGiveUp: event => dispatcher.giveUp(event), ...(config.inboxTickMs ? { tickMs: config.inboxTickMs } : {}) });
+  const interactionInbox = (event: CommandEvent | InteractionEvent) => inbox.submit(`interaction:${event.interaction.id}`, [event]).then(() => {});
   const dispatch = (event: BotEvent) => dispatcher.dispatch(event).then(result => {
     if (!result.ran) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
   });
@@ -238,7 +245,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let camel: ReturnType<typeof createCamelHandler> | undefined;
   let builderDm: BuilderDm | undefined;
   const interactions = createInteractionHandler({
-    publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch,
+    publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch: interactionInbox,
     camel: async interaction => {
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("cb:")) {
         return builderDm ? builderDm.component(interaction) : json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content: "camel-builder isn't available here.", flags: MessageFlags.EPHEMERAL } });
@@ -247,7 +254,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     },
   });
   const appInteractions = apps && createAppInteractionHandler({
-    directory, rest, dispatch,
+    directory, rest, dispatch: interactionInbox,
     app: async id => {
       const app = await apps.find(id);
       return app && { publicKey: app.publicKey, ready: app.status === "ready", bot: await directory.appBot(id) };
@@ -385,6 +392,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 
   // Sessions handed off between nodes on drain, and claims that run each gateway message once (gateway-state.ts).
   const gatewayState = new PgGatewayState(db);
+  // Gateway messages are also claimed as before the inbox, while nodes from before it (which only claim) may overlap
+  // these in a deploy: whichever claims a message first runs it.
+  const gatewayInbox = (key: string, events: BotEvent[]) => gatewayState.claim(key).then(first => first && inbox.submit(key, events));
   // Gateway dispatches still being handled: a drain waits for them, so the session it hands off is past all of them.
   const handling = new Set<Promise<void>>();
   let gateway: Gateway | undefined;
@@ -395,6 +405,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       directory, dispatch, threads,
       self: () => rest.get<{ id: string }>("/users/@me").then(user => user.id),
       claim: key => gatewayState.claim(`shared:${key}`),
+      inbox: (key, events) => gatewayInbox(`shared:${key}`, events),
       ...(builderDm ? { builder: (message: RawMessage) => builderDm!.message(message) } : {}),
     });
     gateway.on("dispatch", (type: string, data: unknown) => {
@@ -415,17 +426,21 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let appGateways: AppGateways | undefined;
   const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
   if (apps && (runAppGateways ?? (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0)))) {
-    appGateways = new AppGateways({ apps, directory, dispatch, threads, claim: key => gatewayState.claim(key), sessions: gatewayState, ...appGatewayOptions });
+    appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: gatewayInbox, sessions: gatewayState, ...appGatewayOptions });
     appGateways.start();
   }
-  const scheduler = new Scheduler(schedules, event => dispatch(event), config.schedulerTickMs);
+  // An alarm is retried by its own lease (schedules.ts); a repeating schedule's run, once claimed, by the inbox.
+  const scheduler = new Scheduler(schedules, event => event.once ? dispatch(event) : inbox.submit(`schedule:${event.bot}:${event.name}:${event.scheduledAt}`, [event]), config.schedulerTickMs);
   scheduler.start();
+  inbox.start();
   turns.start();
   builderDm?.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
       .catch(error => console.error(JSON.stringify({ type: "prune_sent_failed", error: (error as Error).message })));
+    void inbox.prune(24 * 3600_000)
+      .catch(error => console.error(JSON.stringify({ type: "prune_inbox_failed", error: (error as Error).message })));
     void gatewayState.prune(24 * 3600_000)
       .catch(error => console.error(JSON.stringify({ type: "prune_gateway_events_failed", error: (error as Error).message })));
   }, 3600_000);
@@ -448,6 +463,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     clearInterval(prune);
     clearInterval(previewAlarms);
     scheduler.stop();
+    inbox.stop();
   };
   return {
     node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns, ...(reports ? { reports } : {}), ...(builderDm ? { builderDm } : {}),
@@ -463,8 +479,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       // Its turns go to the other nodes at once; their streams go on from their rows.
       await turns!.stop();
       await builderDm?.stop();
+      await Promise.allSettled([...inbox.running]);
       await Promise.allSettled([...dispatcher.running]);
       await closeServer();
+      // And whatever an interaction answered just before the server closed submitted.
+      await Promise.allSettled([...inbox.running, ...dispatcher.running]);
       // Snapshots first, so the next owner of each bot replays little.
       await store.close();
       await ownership.close();

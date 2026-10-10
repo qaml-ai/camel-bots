@@ -4,8 +4,9 @@
  * - Sessions handed off on drain. A draining node closes each shard with a resumable code and saves its session
  *   (session id, last sequence, resume URL); the next node to start that shard takes the row and RESUMEs, so Discord
  *   replays what was sent in between instead of it being lost. A row is taken once, and only used while fresh.
- * - Dispatched events, claimed by key before a bot's handler runs, so a replayed event or one received by two
- *   overlapping sessions (a deploy that starts the new gateway before stopping the old) runs once.
+ * - Dispatched events, claimed by key before camel-builder's DM handler runs, so a replayed event or one received by
+ *   two overlapping sessions (a deploy that starts the new gateway before stopping the old) runs once. Bots' events go
+ *   through the inbox instead (src/app/inbox.ts), which retries them too.
  */
 
 import type { Db } from "../db.ts";

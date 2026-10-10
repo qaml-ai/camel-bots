@@ -83,8 +83,12 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     if (draining) return;
     draining = true;
     console.log(JSON.stringify({ type: "draining", signal }));
-    node.drain().then(() => process.exit(0), error => {
-      console.error(JSON.stringify({ type: "drain_failed", error: (error as Error).message }));
+    const started = Date.now();
+    node.drain().then(() => {
+      console.log(JSON.stringify({ type: "drained", ms: Date.now() - started }));
+      process.exit(0);
+    }, error => {
+      console.error(JSON.stringify({ type: "drain_failed", ms: Date.now() - started, error: (error as Error).message }));
       process.exit(1);
     });
   });

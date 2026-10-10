@@ -440,8 +440,13 @@ export function gatewayHandler(options: {
    * (GET /users/@me).
    */
   self?: () => Promise<Snowflake>;
-  /** Claims `MESSAGE_CREATE:<message id>` before its bots run; a message already claimed is skipped (gateway-state.ts). */
+  /** Claims `MESSAGE_CREATE:<message id>` before camel-builder runs; a message already claimed is skipped (gateway-state.ts). */
   claim?: (key: string) => Promise<boolean>;
+  /**
+   * Takes a message's bot events under `MESSAGE_CREATE:<message id>` instead of `dispatch` and `claim`: written durably,
+   * run at least once and once into each bot, a key seen before skipped (src/app/inbox.ts).
+   */
+  inbox?: (key: string, events: MessageEvent[]) => Promise<unknown>;
   /** A DM for camel-builder (`dmTarget`), claimed as a bot's message is; without it such DMs go nowhere. */
   builder?: (message: RawMessage) => void | Promise<void>;
   onError?: (error: unknown) => void;
@@ -469,8 +474,10 @@ export function gatewayHandler(options: {
             return;
           }
           const events = await routeMessage(options.directory, appUserId, data as RawMessage, options.threads);
-          // Only messages some bot takes are claimed, so other traffic costs no write.
-          if (!events.length || (options.claim && !(await options.claim(`MESSAGE_CREATE:${(data as RawMessage).id}`)))) return;
+          // Only messages some bot takes are written or claimed, so other traffic costs no write.
+          if (!events.length) return;
+          if (options.inbox) return void (await options.inbox(`MESSAGE_CREATE:${message.id}`, events));
+          if (options.claim && !(await options.claim(`MESSAGE_CREATE:${message.id}`))) return;
           for (const event of events) {
             await Promise.resolve(options.dispatch(event)).catch(onError);
           }
