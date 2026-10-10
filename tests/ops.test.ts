@@ -9,7 +9,7 @@ import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns } from "../src/ops/queries.ts";
-import { detect, notify, reconcile, sendDigest, type Finding } from "../src/ops/watcher.ts";
+import { camelRunSpend, detect, guilds, notify, reconcile, refreshExternal, sendDigest, type Finding } from "../src/ops/watcher.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -242,4 +242,60 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.match(sent[0].subject, /daily/);
   assert.match(sent[0].text, /Funnel/);
   assert.ok(!sent[0].text.includes(SECRETS.botToken));
+});
+
+test("camelRun's monthly spend opens a finding at 50% and at 80% of the cap, with its pace and the day it would hit the cap", async () => {
+  const now = new Date("2026-10-10T12:00:00Z");
+  let spent = 400;
+  const reads = { monthSpend: async () => spent, capUsd: 1_000 };
+  await refreshExternal(db, reads, now);
+  assert.deepEqual(await camelRunSpend(db, now), [], "40%: nothing");
+  spent = 500;
+  await refreshExternal(db, reads, now);
+  const [half] = await camelRunSpend(db, now);
+  assert.equal(half.key, "camelrun_spend:2026-10:50");
+  assert.equal(half.severity, "warn");
+  // 500 over 9.5 days: $52.63 a day, so the other $500 takes 9.5 days more.
+  assert.equal(half.detail!.dailyUsd, 52.63);
+  assert.equal(half.detail!.capAt, "2026-10-20T00:00:00.000Z");
+  assert.match(half.summary, /\$500\.00 of the \$1000\.00 cap \(50%\), \$52\.63 a day; reaches the cap about 2026-10-20/);
+  sent.length = 0;
+  assert.equal((await reconcile(db, [half])).opened.length, 1);
+  assert.equal((await reconcile(db, [half])).opened.length, 0, "once a month per level");
+  spent = 850;
+  await refreshExternal(db, reads, now);
+  const [high] = await camelRunSpend(db, now);
+  assert.equal(high.key, "camelrun_spend:2026-10:80");
+  assert.equal(high.severity, "critical");
+  assert.equal((await reconcile(db, [high])).opened.length, 1);
+  await notify(db, mail);
+  assert.match(sent.map(message => message.subject).join("\n"), /CRITICAL/);
+  // A new month starts from nothing: last month's reading says nothing about it.
+  assert.deepEqual(await camelRunSpend(db, new Date("2026-11-01T01:00:00Z")), []);
+  // A failed read keeps the last one.
+  await refreshExternal(db, { monthSpend: async () => { throw new Error("camelRun down"); } }, now);
+  assert.equal((await camelRunSpend(db, now))[0].key, "camelrun_spend:2026-10:80");
+});
+
+test("the camel app's server count is read once a day, and found at 75 (critical at 95)", async () => {
+  let reads = 0, count = 74;
+  const external = { guildCount: async () => { reads++; return count; } };
+  const day = new Date("2026-10-10T12:00:00Z");
+  await refreshExternal(db, external, day);
+  assert.deepEqual(await guilds(db), []);
+  count = 80;
+  await refreshExternal(db, external, new Date("2026-10-10T18:00:00Z"));
+  assert.equal(reads, 1, "not again the same day");
+  assert.deepEqual(await guilds(db), []);
+  await refreshExternal(db, external, new Date("2026-10-11T12:00:00Z"));
+  assert.equal(reads, 2);
+  const [found] = await guilds(db);
+  assert.equal(found.key, "guilds:shared");
+  assert.equal(found.severity, "warn");
+  assert.match(found.summary, /80 servers: request Discord verification/);
+  count = 96;
+  await refreshExternal(db, external, new Date("2026-10-12T12:00:00Z"));
+  assert.equal((await guilds(db))[0].severity, "critical");
+  const health = await (await ops("health")).json() as any;
+  assert.equal(health.guilds.count, 96);
 });

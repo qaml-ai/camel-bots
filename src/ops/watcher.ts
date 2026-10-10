@@ -37,7 +37,46 @@ export const THRESHOLDS = Object.freeze({
   funnel: { afterMin: 30, untilMin: 90 },
   /** A drain that took longer than this. */
   drainMs: 90_000,
+  /** camelRun's spend this UTC month against the tenant's cap (maxMonthlyCost): warn at `warn`, critical at `critical`. */
+  camelRunSpend: { capUsd: 1_000, warn: 0.5, critical: 0.8 },
+  /** The shared app's servers (read daily): Discord verification can be requested at `warn`; unverified apps stop at `cap`. */
+  guilds: { warn: 75, critical: 95, cap: 100 },
 });
+
+/**
+ * What the watcher reads outside Postgres, kept in ops_state for the checks, `health` and the digest: camelRun's spend
+ * this month (every round), and the shared app's server count (once a day).
+ */
+export interface ExternalReads {
+  monthSpend?: () => Promise<number>;
+  guildCount?: () => Promise<number>;
+  /** The tenant's monthly cap in USD (THRESHOLDS.camelRunSpend.capUsd by default). */
+  capUsd?: number;
+}
+
+/** Read what is due and keep it in ops_state ('camelrun_spend', 'guild_count'); a failed read is logged and skipped. */
+export async function refreshExternal(db: Db, reads: ExternalReads, now = new Date()): Promise<void> {
+  const save = (key: string, value: unknown) => db.query(`
+    insert into ops_state (key, value, updated_at) values ($1, $2, $3) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+    [key, JSON.stringify(value), now]);
+  if (reads.monthSpend) {
+    try { await save("camelrun_spend", { month: now.toISOString().slice(0, 7), spentUsd: await reads.monthSpend(), capUsd: reads.capUsd ?? THRESHOLDS.camelRunSpend.capUsd, at: now.toISOString() }); }
+    catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_spend_failed", error: (error as Error).message })); }
+  }
+  if (reads.guildCount) {
+    const { rows: [last] } = await db.query("select updated_at from ops_state where key = 'guild_count'");
+    if (!last || now.getTime() - (last.updated_at as Date).getTime() >= 24 * 3600_000 - 60_000) {
+      try { await save("guild_count", { count: await reads.guildCount(), at: now.toISOString() }); }
+      catch (error) { console.error(JSON.stringify({ type: "ops_guild_count_failed", error: (error as Error).message })); }
+    }
+  }
+}
+
+/** A value refreshExternal keeps. */
+async function external<T>(db: Db, key: string): Promise<T | null> {
+  const { rows: [row] } = await db.query("select value from ops_state where key = $1", [key]);
+  try { return row ? JSON.parse(row.value) as T : null; } catch { return null; }
+}
 
 /** A finding not seen for this long is resolved. */
 export const RESOLVE_MS = 15 * 60_000;
@@ -56,10 +95,10 @@ export interface Finding {
 }
 
 /** Every check, now. `camelRun` lets the builder check read failed turns from recent builders' histories. */
-export async function detect(db: Db, options: { camelRun?: CamelRun } = {}): Promise<Finding[]> {
+export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date } = {}): Promise<Finding[]> {
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db)]);
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db), camelRunSpend(db, options.now ?? new Date()), guilds(db)]);
   return results.flat();
 }
 
@@ -251,6 +290,44 @@ async function drains(db: Db): Promise<Finding[]> {
   }));
 }
 
+/**
+ * camelRun's spend this month at `warn` or `critical` of the cap: one finding per month and level, with the daily pace and
+ * the day it would reach the cap at that pace. One-off: it opens (and emails) once, and closes quietly when the month turns.
+ */
+export async function camelRunSpend(db: Db, now = new Date()): Promise<Finding[]> {
+  const spend = await external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend");
+  const month = now.toISOString().slice(0, 7);
+  if (!spend || spend.month !== month || !(spend.capUsd > 0)) return [];
+  const { warn, critical } = THRESHOLDS.camelRunSpend;
+  const share = spend.spentUsd / spend.capUsd;
+  if (share < warn) return [];
+  const level = share >= critical ? critical : warn;
+  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  const days = Math.max((now.getTime() - start) / 86_400_000, 1 / 24);
+  const pace = spend.spentUsd / days;
+  const left = Math.max(spend.capUsd - spend.spentUsd, 0);
+  const capAt = pace > 0 ? new Date(now.getTime() + (left / pace) * 86_400_000) : null;
+  const monthEnd = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  const usd = (value: number) => `$${value.toFixed(2)}`;
+  return [{
+    key: `camelrun_spend:${month}:${Math.round(level * 100)}`, check: "camelrun_spend", severity: level === critical ? "critical" : "warn", once: true,
+    summary: `camelRun spend this month: ${usd(spend.spentUsd)} of the ${usd(spend.capUsd)} cap (${Math.round(share * 100)}%), ${usd(pace)} a day; ${left === 0 ? "at the cap: model calls are refused" : capAt && capAt.getTime() < monthEnd ? `reaches the cap about ${capAt.toISOString().slice(0, 10)}` : "on pace to stay under it this month"}`,
+    detail: { month, spentUsd: Math.round(spend.spentUsd * 100) / 100, capUsd: spend.capUsd, share: Math.round(share * 1000) / 1000, dailyUsd: Math.round(pace * 100) / 100, capAt: capAt?.toISOString() ?? null },
+  }];
+}
+
+/** The shared app's server count at THRESHOLDS.guilds.warn or more: time to request verification (unverified apps stop at the cap). */
+export async function guilds(db: Db): Promise<Finding[]> {
+  const read = await external<{ count: number; at: string }>(db, "guild_count");
+  const { warn, critical, cap } = THRESHOLDS.guilds;
+  if (!read || read.count < warn) return [];
+  return [{
+    key: "guilds:shared", check: "guild_count", severity: read.count >= critical ? "critical" : "warn",
+    summary: `The camel app is in ${read.count} servers: request Discord verification (unverified apps can't join more than ${cap})`,
+    detail: { count: read.count, cap, readAt: read.at },
+  }];
+}
+
 export interface Reconciled {
   opened: Array<{ key: string; summary: string }>;
   resolved: Array<{ key: string; summary: string }>;
@@ -338,6 +415,7 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
       where e.at > now() - interval '24 hours' group by 1, 2 having count(*) filter (where not e.ok) > 0 order by failed desc limit 10`),
   ]);
   const t = totals.rows[0];
+  const [spend, servers] = await Promise.all([external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend"), external<{ count: number }>(db, "guild_count")]);
   const open = findings.filter(finding => !finding.resolvedAt);
   const { funnel } = signups;
   const text = [
@@ -345,6 +423,7 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
     "",
     `Users: ${t.users} in all, ${t.active} seen, ${signups.funnel.signups} new. Live bots: ${t.live_bots}. Builder messages: ${t.builder_sends}.`,
     `Events: ${t.events}, ${t.failed} failed${t.events ? ` (${Math.round((100 * t.failed) / t.events)}%)` : ""}.`,
+    `camelRun spend ${spend ? `${spend.month}: $${spend.spentUsd.toFixed(2)} of the $${spend.capUsd} cap` : "not read"}. camel app servers: ${servers ? `${servers.count} of ${THRESHOLDS.guilds.cap} (unverified)` : "not read"}.`,
     "",
     `Funnel (new users): ${funnel.signups} signed up, ${funnel.builder} used the builder, ${funnel.published} published, ${funnel.installed} installed.`,
     ...signups.ideas.map(idea => `  ideas from ${idea.ref}: ${idea.ideas} (${idea.made} made)`),
@@ -374,6 +453,8 @@ export interface WatcherOptions {
   publicUrl?: string;
   /** How often it checks (5 minutes). */
   intervalMs?: number;
+  /** camelRun's spend and the shared app's server count. */
+  external?: ExternalReads;
 }
 
 /** Runs the checks every `intervalMs` on whichever node holds the `ops:watcher` lease; the others skip their turn. */
@@ -408,6 +489,7 @@ export class OpsWatcher {
       if (!("claim" in taken)) return undefined;
       this.claim = taken.claim;
     }
+    if (this.options.external) await refreshExternal(db, this.options.external);
     const found = await detect(db, this.options.camelRun ? { camelRun: this.options.camelRun } : {});
     const { opened, resolved } = await reconcile(db, found);
     let emailed = { opened: 0, resolved: 0 };

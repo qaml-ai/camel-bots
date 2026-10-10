@@ -112,7 +112,7 @@ export interface NodeConfig {
    * and the watcher, which emails `alertTo` (support@camelai.com by default) through issueReports' mailer and sender.
    * `watch: false` turns the watcher off (tests run it by hand).
    */
-  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number };
+  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number };
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
@@ -477,6 +477,15 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     db, ownership, camelRun: opsCamelRun, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     ...(mailer && from && alertTo.length ? { mail: { mailer, from, to: alertTo } } : {}),
     ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
+    external: {
+      monthSpend: () => opsCamelRun.monthSpend(),
+      guildCount: async () => {
+        const app = await rest.get<{ approximate_guild_count?: number }>("/applications/@me");
+        if (typeof app.approximate_guild_count !== "number") throw new Error("Discord's application has no approximate_guild_count");
+        return app.approximate_guild_count;
+      },
+      ...(config.ops?.camelRunCapUsd ? { capUsd: config.ops.camelRunCapUsd } : {}),
+    },
   });
   if (config.ops?.watch !== false) watcher.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.

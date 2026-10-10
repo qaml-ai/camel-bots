@@ -179,7 +179,10 @@ const commands: Record<string, () => Promise<void> | void> = {
     table("shared gateway, 24h", body.gateway24h.map((row: any) => ({ kind: row.kind, n: row.count, last: ago(row.lastAt) })));
     table("saved gateway sessions", body.savedSessions.map((row: any) => ({ key: row.key, shard: `${row.shard}/${row.total}`, saved: ago(row.savedAt) })));
     table("drains", body.drains.map((row: any) => ({ node: row.node, seconds: row.ms !== undefined ? Math.round(row.ms / 100) / 10 : null, at: ago(row.at) })));
-    console.log(`\nopen findings: ${body.openFindings}`);
+    const spend = body.camelRunSpend;
+    console.log(`\ncamelRun spend ${spend ? `${spend.month}: $${spend.spentUsd.toFixed(2)} of $${spend.capUsd} (${Math.round((100 * spend.spentUsd) / spend.capUsd)}%), read ${ago(spend.at)}` : "not read yet"}`);
+    console.log(`camel app servers: ${body.guilds ? `${body.guilds.count}, read ${ago(body.guilds.at)}` : "not read yet"}`);
+    console.log(`open findings: ${body.openFindings}`);
   },
   async findings() {
     const { findings } = await get("findings");

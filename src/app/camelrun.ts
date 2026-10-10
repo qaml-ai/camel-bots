@@ -123,6 +123,13 @@ export class CamelRun {
     });
   }
 
+  /** The tenant's model spend this UTC month in USD (GET /v1/usage, summed from the month's first day): what its monthly cap counts. */
+  async monthSpend(now = new Date()): Promise<number> {
+    const month = now.toISOString().slice(0, 7);
+    const usage = await this.call<{ days?: Array<{ day: string; cost: number }> }>("GET", `/v1/usage?days=${now.getUTCDate()}`);
+    return (usage?.days ?? []).filter(entry => entry.day.startsWith(month)).reduce((sum, entry) => sum + Number(entry.cost || 0), 0);
+  }
+
   /** Stop the agent's running turn and the ones queued behind it. */
   async abort(agentId: string) {
     await this.call("POST", `/v1/agents/${encodeURIComponent(agentId)}/abort`, { body: {}, ok404: true });

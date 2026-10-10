@@ -239,6 +239,8 @@ export async function health(db: Db) {
     db.query("select key, shard, total, saved_at from discord_gateway_sessions order by saved_at desc limit 10"),
     db.query("select count(*)::int as open from ops_findings where resolved_at is null"),
   ]);
+  const { rows: state } = await db.query("select key, value from ops_state where key in ('camelrun_spend', 'guild_count')");
+  const kept = (key: string) => { try { const row = state.find(entry => entry.key === key); return row ? JSON.parse(row.value) : null; } catch { return null; } };
   return {
     nodes: nodes.rows.map(row => ({ node: row.node as string, live: Boolean(row.live), heartbeatUntil: iso(row.expires_at), bots: row.bots as number, started: row.started as { sha: string | null; version: string | null; gateway: string | null; at: string } | null })),
     gateway24h: gateway.rows.map(row => ({ kind: row.kind as string, count: row.n as number, lastAt: iso(row.last_at) })),
@@ -246,6 +248,8 @@ export async function health(db: Db) {
     drains: drains.rows.map(row => ({ node: row.node as string, ...(row.detail as object), at: iso(row.at) })),
     deploys: deploys.rows.map(row => ({ sha: row.sha as string | null, firstAt: iso(row.first_at), nodes: row.nodes as number })),
     openFindings: findings.rows[0].open as number,
+    camelRunSpend: kept("camelrun_spend") as { month: string; spentUsd: number; capUsd: number; at: string } | null,
+    guilds: kept("guild_count") as { count: number; at: string } | null,
   };
 }
 
