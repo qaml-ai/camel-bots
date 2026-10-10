@@ -8,14 +8,15 @@ export const avatarUrl = (user: string, hash: string | null) => hash ? `${cdn}/a
 const bannerUrl = (user: string, hash: string | null) => hash ? `${cdn}/banners/${user}/${hash}.png?size=600` : null;
 const hasContent = (flags: number) => (flags & (AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED)) !== 0;
 
-export function appView(app: AppRecord, interactionsUrl: string) {
+/** `permissions`: what its bot asks a server for (Bots.permissions), the basic ones by default. */
+export function appView(app: AppRecord, interactionsUrl: string, permissions?: bigint) {
   return {
     id: app.applicationId, botUserId: app.botUserId, name: app.name,
     avatarUrl: avatarUrl(app.botUserId, app.avatar), bannerUrl: bannerUrl(app.botUserId, app.banner),
     description: app.description, activity: app.activity,
     status: app.status, statusDetail: app.statusDetail,
     botId: app.bot, messageContent: hasContent(app.flags), interactionsUrl,
-    installUrl: appInstallUrl(app.applicationId),
+    installUrl: appInstallUrl(app.applicationId, undefined, permissions),
     portalUrl: `https://discord.com/developers/applications/${app.applicationId}/bot`,
     clientSecret: app.hasClientSecret,
     oauthPortalUrl: `https://discord.com/developers/applications/${app.applicationId}/oauth2`,

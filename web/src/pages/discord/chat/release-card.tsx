@@ -39,6 +39,12 @@ const CHANGE = {
   removed: "removed",
 } as const;
 
+/** What a manifest's capabilities let a bot do, as the publish card says it. */
+const CAPABILITY = {
+  channels: "make and manage threads and channels (its servers are asked for Manage Channels, Manage Threads and Manage Roles)",
+  history: "read its channels' messages, older ones too",
+} as const;
+
 /** Publish vN: what the saved code changes since live, and one click to release it (the click is the approval). */
 function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const client = useQueryClient();
@@ -55,6 +61,7 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   });
   const next = changes.data?.nextVersion;
   const files = changes.data?.files ?? [];
+  const capabilities = changes.data?.capabilities ?? [];
   const shown = files.slice(0, 5);
   return (
     <section aria-label={`Publish @${bot.name}`} className="ml-[72px] pr-4 max-md:ml-4">
@@ -78,6 +85,19 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             </>
           ) : null}
         </p>
+        {capabilities.length ? (
+          <p className="text-[13px] text-muted-foreground">
+            It asks Discord to let it{" "}
+            {capabilities.map((capability, index) => (
+              <span key={capability.name}>
+                {index ? " and " : ""}
+                {CAPABILITY[capability.name]}
+                {capability.added ? <strong className="font-semibold text-dc-strong"> (new)</strong> : null}
+              </span>
+            ))}
+            . Publishing approves it.
+          </p>
+        ) : null}
         {publish.isError ? (
           <p role="alert" className="text-sm text-dc-red-text">
             {errorText(publish.error)}

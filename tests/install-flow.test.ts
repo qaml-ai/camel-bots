@@ -9,7 +9,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { InteractionType, OptionType } from "../src/discord/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
-import { LocalTokenVault } from "../src/discord/index.ts";
+import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS, LocalTokenVault } from "../src/discord/index.ts";
 import { randomBytes } from "node:crypto";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
@@ -128,6 +128,13 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   assert.equal(discord.find("DELETE", "/webhooks/700000000000000001/hook-token")[0]!.headers.authorization, undefined);
   assert.equal((await pool().query("select installed from discord_guilds where guild = $1", [GUILD])).rows[0].installed, true);
   assert.ok(discord.find("POST", `/applications/${APP}/guilds/${GUILD}/commands`).some(request => request.body.name === "counter-bot"));
+
+  // It asks for the basic permissions; a bot whose newest version declares `channels` asks for what makes channels too.
+  assert.equal(first.searchParams.get("permissions"), String(BOT_PERMISSIONS));
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities, []);
+  await pool().query(`update bot_versions set manifest = manifest || '{"channels": true}' where bot = $1`, [bot.id]);
+  assert.equal((await link()).searchParams.get("permissions"), String(BOT_PERMISSIONS | CHANNEL_PERMISSIONS));
+  await pool().query(`update bot_versions set manifest = manifest - 'channels' where bot = $1`, [bot.id]);
 
   // Next time, Discord's picker starts on that server, which the user can still change; a server picked here is locked.
   const again = await link();

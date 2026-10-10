@@ -348,8 +348,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await db.query("select count(*)::int as n from bot_log where bot = $1", [`${bot.id}--preview-1`])).rows[0].n, 0);
   assert.equal((await preview()).actions[0].message.content, "count 1");
   assert.equal(await live(), "count 3");
-  // A bot that makes threads and reads history: a preview makes nothing in Discord (it says what it did), and reads
-  // the test channel's messages.
+  // A bot that makes threads and reads history: publishing shows what it asks of Discord; a preview makes nothing in
+  // Discord (it says what it did), and reads the test channel's messages.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { channels: true, history: true } satisfies Manifest;
     export default {
@@ -359,6 +359,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
         await ctx.discord.send(thread.id, said.map(m => m.author.name + ": " + m.content).join(" | "));
       },
     } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities, [{ name: "channels", added: true }, { name: "history", added: true }]);
   const ticket = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "I need help" })).body;
   assert.equal(ticket.outcome.ok, true, ticket.outcome.error);
   assert.deepEqual([ticket.actions[0].type, ticket.actions[0].note], ["discord", "Made a private thread “ticket” in #try for Ana (a preview changes nothing in Discord)"]);

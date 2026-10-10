@@ -85,7 +85,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!config.apps) throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord apps are not configured on this server");
     return config.apps;
   };
-  const app = (record: Parameters<typeof appView>[0]) => ok(S.DiscordApp, appView(record, appsOn().interactionsUrl(record.applicationId)));
+  /** An app's view: its install link asks for what its bot needs. */
+  const viewOf = async (record: Parameters<typeof appView>[0], interactionsUrl: string) => appView(record, interactionsUrl, record.bot ? await bots.permissions(record.bot) : undefined);
+  const app = async (record: Parameters<typeof appView>[0]) => ok(S.DiscordApp, await viewOf(record, appsOn().interactionsUrl(record.applicationId)));
 
   /**
    * The link to Discord's one screen for the user's bot: `guild` locks the server (else Discord's picker starts on the
@@ -101,7 +103,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
     const start = guild ?? (await bots.lastGuild(user)) ?? undefined;
     const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: user, e: Date.now() + INSTALL_MS, ...(app ? { a: app.id } : {}), ...(request ? { r: request } : {}) })).toString("base64url"));
-    return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, ...(start ? { guildId: start, lockGuild: !!guild } : {}) });
+    return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, permissions: await bots.permissions(bot), ...(start ? { guildId: start, lockGuild: !!guild } : {}) });
   };
 
   const mcp = config.mcp && config.builder
@@ -332,7 +334,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // Bring-your-own Discord apps: the signed-in user's own applications (tokens go in, never out).
   route("GET", "/api/apps", async (_request, _params, context) => {
     const apps = appsOn();
-    return json((await apps.list(signedIn(context).user.id)).map(record => appView(record, apps.interactionsUrl(record.applicationId))));
+    return json(await Promise.all((await apps.list(signedIn(context).user.id)).map(record => viewOf(record, apps.interactionsUrl(record.applicationId)))));
   });
   route("POST", "/api/apps/check", async (request, _params, context) => {
     const apps = appsOn(), user = signedIn(context).user.id;
@@ -465,7 +467,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/builder/secret-requests/:request", async (request, params, context) => {
     const { secret } = await body(request, S.AppClientSecret);
     const { app: record, answered } = await builder().submitSecret(signedIn(context).user.id, params.request, secret);
-    return ok(S.SecretAdded, { app: appView(record, appsOn().interactionsUrl(record.applicationId)), answered });
+    return ok(S.SecretAdded, { app: await viewOf(record, appsOn().interactionsUrl(record.applicationId)), answered });
   });
   // A bot token camel-builder asked for (request_bot_token): the card in its chat sends it here, never to camelRun.
   route("GET", "/api/builder/token-requests/:request", async (_request, params, context) => ok(S.TokenRequest, await builder().tokenRequest(signedIn(context).user.id, params.request)));
@@ -473,7 +475,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const owner = signedIn(context).user.id;
     const { token } = await body(request, S.AppToken);
     const { app: record, answered } = await builder().submitToken(owner, params.request, token);
-    return ok(S.TokenAdded, { app: appView(record, appsOn().interactionsUrl(record.applicationId)), answered });
+    return ok(S.TokenAdded, { app: await viewOf(record, appsOn().interactionsUrl(record.applicationId)), answered });
   });
 
   /** SSE: each new event (`event: event`) and log (`event: log`) as it is recorded, by polling the tables. */

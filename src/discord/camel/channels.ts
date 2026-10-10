@@ -18,8 +18,10 @@ export interface ChannelBots {
   /** The camel bots in a channel. */
   inChannel(guild: Snowflake, channel: Snowflake): Promise<Array<{ id: string; name: string }>>;
   remove(bot: string, guild: Snowflake, channel: Snowflake): Promise<void>;
-  /** The link that adds a Discord app (a bot's own, or the shared one) to the server. */
-  appInstallUrl(app: Snowflake, guild: Snowflake): string;
+  /** The link that adds a Discord app (a bot's own, or the shared one) to the server, or grants it `permissions` there. */
+  appInstallUrl(app: Snowflake, guild: Snowflake, permissions?: bigint): string;
+  /** The permissions a bot asks its servers for (its manifest's: botPermissions). */
+  permissions(bot: string): Promise<bigint>;
   /** The shared camel app: `/camel` installed to a user runs in servers it isn't in. */
   sharedAppId: Snowflake;
   /** Where people make bots. */
@@ -70,13 +72,13 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
         if (code === "app_not_installed" && bot.app) {
           return {
             content: `${bot.name} runs as its own Discord app, ${bot.app.name}, which isn't in this server yet. Add it, then run \`/camel add\` again.`,
-            components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: `Add ${bot.app.name}`.slice(0, 80), url: bots.appInstallUrl(bot.app.id, place.guild) }] }],
+            components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: `Add ${bot.app.name}`.slice(0, 80), url: bots.appInstallUrl(bot.app.id, place.guild, await bots.permissions(bot.id)) }] }],
           };
         }
         if (code === "app_not_installed") {
           return {
             content: `camel bots isn't in this server yet. Add it, then run \`/camel add\` again.`,
-            components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Add camel bots", url: bots.appInstallUrl(bots.sharedAppId, place.guild) }] }],
+            components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Add camel bots", url: bots.appInstallUrl(bots.sharedAppId, place.guild, await bots.permissions(bot.id)) }] }],
           };
         }
         if (code === "invalid_request") return `${bot.name} can't live here: bots go in text and announcement channels it can see.`;
@@ -85,7 +87,16 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
         if (status !== null && status < 500) return message;
         throw error;
       }
-      return `${bot.name} is in <#${place.channel}> now. Type / here to use its commands.`;
+      const added = `${bot.name} is in <#${place.channel}> now. Type / here to use its commands.`;
+      // A bot that makes channels and threads (its manifest's `channels`) needs more of the shared app than it may have
+      // here: someone who manages the server grants it on Discord's screen (the app's role gets them).
+      if (bot.app || invocation.appPermissions === null) return added;
+      const needed = await bots.permissions(bot.id);
+      if ((invocation.appPermissions & needed) === needed || (invocation.appPermissions & Permissions.ADMINISTRATOR) !== 0n) return added;
+      return {
+        content: `${added} It also makes channels and threads, which needs permissions camel bots doesn't have here yet (Manage Channels, Manage Threads, Manage Roles): someone who manages the server can grant them.`,
+        components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Grant permissions", url: bots.appInstallUrl(bots.sharedAppId, place.guild, needed) }] }],
+      };
     },
   };
 }

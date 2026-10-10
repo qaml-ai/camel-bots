@@ -17,7 +17,7 @@ import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
-import { BOT_PERMISSIONS } from "./install.ts";
+import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
 import type { TokenVault } from "./vault.ts";
 
 /** Application flags (https://discord.com/developers/docs/resources/application#application-object-application-flags). */
@@ -46,18 +46,12 @@ export interface AppProfileInput {
   activity?: string | null;
 }
 
-/** The link that adds an app's bot to a server: no redirect, since we hold no client secret for it. */
-export function appInstallUrl(applicationId: Snowflake, guildId?: Snowflake): string {
-  const url = new URL("https://discord.com/oauth2/authorize");
-  url.searchParams.set("client_id", applicationId);
-  url.searchParams.set("scope", "bot applications.commands");
-  url.searchParams.set("permissions", String(BOT_PERMISSIONS));
-  url.searchParams.set("integration_type", "0");
-  if (guildId) {
-    url.searchParams.set("guild_id", guildId);
-    url.searchParams.set("disable_guild_select", "true");
-  }
-  return url.toString();
+/**
+ * The link that adds an app's bot to a server: no redirect, since we hold no client secret for it. `permissions`: its
+ * bot's (botPermissions), the basic ones by default.
+ */
+export function appInstallUrl(applicationId: Snowflake, guildId?: Snowflake, permissions: bigint = BOT_PERMISSIONS): string {
+  return grantUrl(applicationId, guildId, permissions);
 }
 
 export type AppStatus = "ready" | "needs_token" | "disabled";

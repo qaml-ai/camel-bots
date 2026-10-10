@@ -3961,12 +3961,37 @@
               ]
             },
             "description": "Code files changed since the live version (notes left out)"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "enum": [
+                    "channels",
+                    "history"
+                  ]
+                },
+                "added": {
+                  "type": "boolean",
+                  "description": "Not in the live version"
+                }
+              },
+              "required": [
+                "name",
+                "added"
+              ]
+            },
+            "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels, Manage Threads and Manage Roles), history (reads its channels' messages)"
           }
         },
         "required": [
           "live",
           "nextVersion",
-          "files"
+          "files",
+          "capabilities"
         ]
       },
       "AppClientSecret": {

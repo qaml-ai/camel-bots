@@ -180,6 +180,8 @@ export interface RawInteraction {
   channel_id?: Snowflake;
   channel?: { id: Snowflake; type?: number; parent_id?: Snowflake | null; name?: string };
   member?: RawMember;
+  /** The app's own permissions in the channel, overwrites included (absent in DMs). */
+  app_permissions?: string;
   user?: RawUser;
   message?: { id: Snowflake; author?: RawUser; content?: string };
   data?: {

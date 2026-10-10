@@ -11,6 +11,7 @@ import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { nodeListener } from "../src/discord/http.ts";
 import { createInteractionHandler } from "../src/discord/interactions.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
+import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS } from "../src/discord/install.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 
 const APP = "500000000000000001";
@@ -19,6 +20,7 @@ const CHANNEL = "200000000000000001";
 const THREAD = "200000000000000099";
 const ANA = { id: "300000000000000001", username: "ana", global_name: "Ana" };
 const BO: { id: string; username: string; global_name: string | null } = { id: "300000000000000002", username: "bo", global_name: null };
+const CY = { id: "300000000000000003", username: "cy", global_name: "Cy" };
 const MANAGE_CHANNELS = String(1n << 4n);
 const MANAGE_GUILD = String(1n << 5n);
 const SEND_MESSAGES = String(1n << 11n);
@@ -31,8 +33,12 @@ after(() => fake.stop());
 function fakeBots() {
   const bindings = new Map<string, Set<string>>([[CHANNEL, new Set(["mochi1"])]]);
   const calls: string[] = [];
-  const owned = new Map([[ANA.id, [{ id: "mochi1", name: "mochi", app: null }, { id: "rex1", name: "rex", app: { id: "600000000000000001", name: "Rex" } }]]]);
-  const names = new Map([["mochi1", "mochi"], ["rex1", "rex"]]);
+  const owned = new Map<string, Array<{ id: string; name: string; app: { id: string; name: string } | null }>>([
+    [ANA.id, [{ id: "mochi1", name: "mochi", app: null }, { id: "rex1", name: "rex", app: { id: "600000000000000001", name: "Rex" } }]],
+    // A bot whose manifest has `channels`: it needs more of the shared app.
+    [CY.id, [{ id: "ticket1", name: "ticket", app: null }]],
+  ]);
+  const names = new Map([["mochi1", "mochi"], ["rex1", "rex"], ["ticket1", "ticket"]]);
   let rexInstalled = false;
   const bots: ChannelBots = {
     owned: async user => owned.get(user) ?? [],
@@ -44,25 +50,27 @@ function fakeBots() {
       if (channel === "200000000000000077") throw Object.assign(new Error("That channel is not a text channel of that server"), { status: 400, code: "invalid_request" });
       bindings.set(channel, new Set([...(bindings.get(channel) ?? []), bot]));
     },
+    permissions: async bot => bot === "ticket1" ? BOT_PERMISSIONS | CHANNEL_PERMISSIONS : BOT_PERMISSIONS,
     inChannel: async (_guild, channel) => [...(bindings.get(channel) ?? [])].map(id => ({ id, name: names.get(id)! })),
     async remove(bot, guild, channel) {
       calls.push(`remove ${bot} ${guild} ${channel}`);
       bindings.get(channel)?.delete(bot);
     },
-    appInstallUrl: (app, guild) => `https://discord.com/oauth2/authorize?client_id=${app}&guild_id=${guild}`,
+    appInstallUrl: (app, guild, permissions) => `https://discord.com/oauth2/authorize?client_id=${app}&guild_id=${guild}${permissions !== undefined && permissions !== BOT_PERMISSIONS ? `&permissions=${permissions}` : ""}`,
     sharedAppId: APP,
     publicUrl: "https://bots.test",
   };
   return { bots, calls, bindings, installRex: () => (rexInstalled = true) };
 }
 
-function interaction(type: number, sub: string, options: Array<{ name: string; value: string; focused?: boolean }>, at: { user?: typeof ANA | typeof BO; permissions?: string; guild?: boolean; thread?: boolean } = {}): RawInteraction {
+function interaction(type: number, sub: string, options: Array<{ name: string; value: string; focused?: boolean }>, at: { user?: typeof ANA | typeof BO; permissions?: string; guild?: boolean; thread?: boolean; app?: bigint } = {}): RawInteraction {
   const user = at.user ?? ANA;
   const inGuild = at.guild !== false;
   return {
     id: snowflake(), application_id: APP, type, token: `tok-${snowflake()}`,
     ...(inGuild ? { guild_id: GUILD, member: { user, permissions: at.permissions ?? MANAGE_GUILD } } : { user }),
     channel_id: at.thread ? THREAD : CHANNEL,
+    ...(inGuild && at.app !== undefined ? { app_permissions: String(at.app) } : {}),
     ...(at.thread ? { channel: { id: THREAD, type: 11, parent_id: CHANNEL } } : {}),
     data: { name: CAMEL, type: 1, options: [{ name: sub, type: OptionType.SUB_COMMAND, options: options.map(o => ({ type: OptionType.STRING, ...o })) }] },
   };
@@ -141,6 +149,24 @@ test("/camel add: the invoker's own bots only, in a server, with Manage Server o
   assert.match(away.data.content!, /camel bots isn't in this server yet/);
   assert.equal(away.data.components![0].components[0].url, `https://discord.com/oauth2/authorize?client_id=${APP}&guild_id=100000000000000055`);
   assert.ok(bindings.get(CHANNEL)!.has("rex1"));
+});
+
+test("/camel add: a bot that makes channels, where the camel app lacks their permissions, is added with a link that grants them", async () => {
+  const { bots, calls } = fakeBots();
+  const handle = createCamelHandler({ subcommands: [addCommand(bots), removeCommand(bots)], rest });
+  const run = async (value: string, app?: bigint, user: typeof ANA | typeof CY = CY) =>
+    (await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "add", [{ name: "bot", value }], { user, ...(app !== undefined ? { app } : {}) }))).data;
+  const lacking = await run("ticket1", BOT_PERMISSIONS);
+  assert.match(lacking.content!, /^ticket is in <#\d+> now\..*makes channels and threads, which needs permissions camel bots doesn't have here yet/);
+  assert.equal(lacking.components![0].components[0].label, "Grant permissions");
+  assert.equal(lacking.components![0].components[0].url, `https://discord.com/oauth2/authorize?client_id=${APP}&guild_id=${GUILD}&permissions=${BOT_PERMISSIONS | CHANNEL_PERMISSIONS}`);
+  assert.deepEqual(calls, [`add ${CY.id} ticket1 ${GUILD} ${CHANNEL}`]);
+  // With them (or as an administrator), or when Discord didn't say: added, nothing more.
+  assert.equal((await run("ticket1", BOT_PERMISSIONS | CHANNEL_PERMISSIONS)).components, undefined);
+  assert.equal((await run("ticket1", 1n << 3n)).components, undefined);
+  assert.equal((await run("ticket1")).components, undefined);
+  // A bot without `channels` never asks.
+  assert.equal((await run("mochi1", BOT_PERMISSIONS, ANA)).components, undefined);
 });
 
 test("/camel remove: any camel bot in the channel, for a manager", async () => {

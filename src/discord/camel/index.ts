@@ -31,6 +31,8 @@ export interface CamelInvocation {
   channel: Snowflake | null;
   /** The member's permissions in that channel (null in DMs). */
   permissions: bigint | null;
+  /** The shared app's own permissions there (null in DMs, or when Discord didn't say). */
+  appPermissions: bigint | null;
   options: Record<string, string | number | boolean>;
 }
 
@@ -112,6 +114,7 @@ function invocationOf(interaction: RawInteraction, options: RawCommandOption[]):
     guild: interaction.guild_id ?? null,
     channel: channel?.type !== undefined && THREAD_TYPES.has(channel.type) && channel.parent_id ? channel.parent_id : (interaction.channel_id ?? channel?.id ?? null),
     permissions: permissionsOf(interaction),
+    appPermissions: interaction.guild_id && interaction.app_permissions && /^\d+$/.test(interaction.app_permissions) ? BigInt(interaction.app_permissions) : null,
     options: values,
   };
 }

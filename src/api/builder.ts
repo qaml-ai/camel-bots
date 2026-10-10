@@ -1078,7 +1078,7 @@ export class Builder {
       if (!app) throw new Error("The token was added, but its app has been removed since (list_apps)");
       return {
         done: true, purpose: row.purpose, ...(row.bot ? { bot: { id: row.bot, name: row.bot_name } } : {}),
-        app: { ...this.appBrief(app), requiresCodeGrant: row.requires_code_grant === true, installUrl: appInstallUrl(app.applicationId) },
+        app: { ...this.appBrief(app), requiresCodeGrant: row.requires_code_grant === true, installUrl: appInstallUrl(app.applicationId, undefined, row.bot ? await this.config.bots.permissions(row.bot) : undefined) },
       };
     }
     if (!accepted) return { done: false, reason: "The person chose not to add a token now" };
@@ -1478,14 +1478,15 @@ export class Builder {
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           const found = await this.ownAppBot(owner, args.bot);
-          const invite = appInstallUrl(found.app.id);
+          const permissions = await this.config.bots.permissions(found.id);
+          const invite = appInstallUrl(found.app.id, undefined, permissions);
           if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: await this.appsOn().botGuilds(owner, found.app.id) };
           if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels without it lists them)");
           const bound = new Set(found.bindings.filter(binding => binding.guildId === args.guild).map(binding => binding.channelId));
           let channels: Awaited<ReturnType<Bots["channels"]>>;
           try { channels = await this.config.bots.channels(args.guild, found.id); }
           catch (error) {
-            if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild)} with the person to add it, then call this again`);
+            if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, permissions)} with the person to add it, then call this again`);
             throw error;
           }
           return { bot: { id: found.id, name: found.name }, guild: args.guild, channels: channels.map(channel => ({ ...channel, botIsIn: bound.has(channel.id) })) };
@@ -1502,7 +1503,7 @@ export class Builder {
           let after: Awaited<ReturnType<Bots["bind"]>>;
           try { after = await this.config.bots.bind(found.id, args.guild, args.channel); }
           catch (error) {
-            if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild)} with the person to add it, then call this again`);
+            if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id))} with the person to add it, then call this again`);
             throw error;
           }
           console.log(JSON.stringify({ type: "builder_add_channel", bot: found.id, app: found.app.id, guild: args.guild, channel: args.channel }));
@@ -1548,8 +1549,9 @@ export class Builder {
           if (!servers.length) needsAdding = [];
           else if (appId) {
             const app = appId;
+            const permissions = await bots.permissions(found.id);
             const joined = await this.appsOn().botGuilds(owner, app).then(guilds => new Set(guilds.map(guild => guild.id)), (error: Error) => { unchecked = error.message; return null; });
-            if (joined) needsAdding = servers.filter(([id]) => !joined.has(id)).map(([id, name]) => ({ guildId: id, guildName: name, installUrl: appInstallUrl(app, id) }));
+            if (joined) needsAdding = servers.filter(([id]) => !joined.has(id)).map(([id, name]) => ({ guildId: id, guildName: name, installUrl: appInstallUrl(app, id, permissions) }));
           } else {
             const { rows } = await db.query("select guild from discord_guilds where guild = any($1) and installed", [servers.map(([id]) => id)]);
             const installed = new Set(rows.map(row => row.guild as string));

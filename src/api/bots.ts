@@ -5,7 +5,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, BotEvent, BotManifest, EventOutcome, HandlerName, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, TOKEN_IN_PUBLIC_TEXT, containsToken, discordMessage,
+  DiscordTimeoutError, RateLimitedError, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage,
   type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
@@ -23,6 +23,8 @@ import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 
 export const ENTRY = "bot.ts";
+/** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
+export const CAPABILITIES = ["channels", "history"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -425,7 +427,15 @@ export class Bots {
       else if (before[path] !== saved[path]) files.push({ path, change: "changed" });
     }
     const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
-    return { live: version, nextVersion: next, files };
+    // What it asks of Discord (the manifest's `channels` and `history`): the person approves these by publishing.
+    const [bundled, released] = await Promise.all([
+      this.bundle(bot, saved).catch(() => null),
+      version === null ? null : this.deps.db.query("select manifest from bot_versions where bot = $1 and version = $2", [bot, version]).then(result => result.rows[0]?.manifest as BotManifest | undefined),
+    ]);
+    const capabilities = bundled?.ok
+      ? CAPABILITIES.filter(name => bundled.manifest[name] === true).map(name => ({ name, added: released?.[name] !== true }))
+      : [];
+    return { live: version, nextVersion: next, files, capabilities };
   }
 
   /** The saved code's sources (its notes left out). */
@@ -887,6 +897,15 @@ export class Bots {
       if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) await this.release(bot, undefined, user);
     }
     return this.bind(bot, guild, channel);
+  }
+
+  /**
+   * What the bot asks its servers for on Discord's screen (botPermissions): its newest version's manifest's, the one
+   * an install releases (or has released).
+   */
+  async permissions(bot: string): Promise<bigint> {
+    const { rows } = await this.deps.db.query("select manifest from bot_versions where bot = $1 order by version desc limit 1", [bot]);
+    return botPermissions(rows[0]?.manifest);
   }
 
   /** The bots in a channel, whoever owns them and whichever app they run under. */

@@ -340,6 +340,11 @@ export const botChangesSchema = z.object({
   live: z.number().nullable(),
   nextVersion: z.number(),
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })),
+  /** What its manifest asks of Discord, which publishing approves; `added`: not in the live version. */
+  capabilities: z
+    .array(z.object({ name: z.enum(["channels", "history"]), added: z.boolean() }))
+    .optional()
+    .transform((list) => list ?? []),
 });
 export type BotChanges = z.output<typeof botChangesSchema>;
 
