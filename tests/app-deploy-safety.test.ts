@@ -121,8 +121,14 @@ async function cluster() {
     assert.deepEqual(await response.json(), { type: 5 }, "deferred at once");
   };
   const replies = (token: string) => rest.find("PATCH", `/webhooks/${APP}/${token}/messages/@original`).map(request => request.body.content);
-  /** The bot's events as recorded (one row per run). */
-  const runs = async (node: BotsNode) => (await node.db.query("select ok, node from bot_events where bot = 'tally' order by id")).rows;
+  /** The bot's events as recorded (one row per run), once there are `count` (they are recorded just after the reply). */
+  const runs = async (node: BotsNode, count = 0) => {
+    for (let i = 0; ; i++) {
+      const { rows } = await node.db.query("select ok, node from bot_events where bot = 'tally' order by id");
+      if (rows.length >= count || i >= 400) return rows;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  };
   const owner = async (node: BotsNode) => (await node.db.query("select node from bot_owners where bot = 'tally'")).rows[0]?.node ?? null;
   return { rest, gateway, hold, start, release, command, post, replies, runs, owner };
 }
@@ -154,7 +160,7 @@ test("SIGTERM mid-handler: the drain finishes it; an event for the draining owne
   await until(() => c.replies(second.token).length === 1, 15_000);
   assert.deepEqual(c.replies(first.token), ["count 1"]);
   assert.deepEqual(c.replies(second.token), ["count 2"]);
-  assert.deepEqual((await c.runs(b)).map(run => [run.ok, run.node]), [[true, "node-a"], [true, "node-b"]], "each ran once");
+  assert.deepEqual((await c.runs(b, 2)).map(run => [run.ok, run.node]), [[true, "node-a"], [true, "node-b"]], "each ran once");
   assert.equal(c.rest.find("PATCH", `/webhooks/${APP}/${second.token}/messages/@original`).filter(r => /went wrong/.test(r.body.content)).length, 0);
 });
 
@@ -174,7 +180,7 @@ test("killed mid-handler: another node runs the event again once the dead node's
   c.hold.releaseLatest(command.id);
   await until(() => c.replies(command.token).length >= 1, 15_000);
   assert.equal(await c.owner(b), "node-b");
-  assert.deepEqual((await c.runs(b)).map(run => [run.ok, run.node]), [[true, "node-b"]]);
+  assert.deepEqual((await c.runs(b, 1)).map(run => [run.ok, run.node]), [[true, "node-b"]]);
   // A's half-run handler wrote nothing that lasted: the count is 1, not 2.
   assert.ok(c.replies(command.token).includes("count 1"), `replies: ${c.replies(command.token)}`);
   const row = (await b.db.query("select attempts, done_at from event_inbox where key = $1", [`interaction:${command.id}`])).rows[0];
@@ -197,7 +203,7 @@ test("an event retried after it committed (its node died before marking it done)
   await a.db.query("update event_inbox set done_at = null, node = null, session = null, due_at = now() where key = $1", [key]);
   await done(a, key);
   assert.deepEqual(c.replies(command.token), ["count 1"], "no second reply");
-  assert.equal((await c.runs(a)).length, 1, "the handler ran once");
+  assert.equal((await c.runs(a, 1)).length, 1, "the handler ran once");
   assert.equal(c.hold.seen.filter(id => id === command.id).length, 1);
 });
 
@@ -222,7 +228,7 @@ test("a gateway restart: two overlapping sessions get the same message, and the 
   await new Promise(resolve => setTimeout(resolve, 300));
   const sent = c.rest.find("POST", `/channels/${CHANNEL}/messages`).map(request => request.body.content);
   assert.deepEqual(sent, ["count 1", "count 2"]);
-  assert.equal((await c.runs(b)).length, 2);
+  assert.equal((await c.runs(b, 2)).length, 2);
 });
 
 
