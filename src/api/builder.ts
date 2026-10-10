@@ -73,6 +73,12 @@ const TOOLS_PATH = "/builder/mcp";
 export const PRODUCTION_URL = "https://bots.camelai.com";
 /** How long a question camel-builder asks waits for an answer (a new message closes it sooner). */
 const INPUT_EXPIRES_SECONDS = 86_400;
+/**
+ * The most context one of camel-builder's model requests carries (camelRun's runLimits.contextTokens): older turns are
+ * summarized below it. Each request reads the whole context from the cache, so a builder chat that ran for days would
+ * otherwise pay for all of it on every step, up to the model's million-token window.
+ */
+export const BUILDER_CONTEXT_TOKENS = 250_000;
 /** How long a turn at an owner's lock waits for another node's (forOwner), and each camelRun call made under it. */
 const LOCK_WAIT = "5s";
 const LOCKED_CALL_MS = 5_000;
@@ -160,7 +166,7 @@ export function builderAudience(tenant: string, publicUrl: string): string {
 
 /** The definition, with what camelRun takes that the SDK's DefinitionInput does not name yet. */
 type ToolSource = NonNullable<DefinitionInput["mcpServers"]>[number] & { approval?: { tools: Record<string, "always" | "never"> } };
-type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: number }; mcpServers: ToolSource[] };
+type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: number }; mcpServers: ToolSource[]; runLimits: { contextTokens: number } };
 
 /**
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
@@ -330,6 +336,7 @@ export class Builder {
       // Limits alone (no delegate tool): the workers work_on_bot starts, MAX_WORKERS at once, which start none.
       delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 },
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
+      runLimits: { contextTokens: BUILDER_CONTEXT_TOKENS },
       ...(this.config.model ? { model: this.config.model } : {}),
       mcpServers: [{
         name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct",
