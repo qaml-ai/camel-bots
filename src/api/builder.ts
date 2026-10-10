@@ -166,7 +166,7 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
  * their approval in the identity token): what can't be undone.
  */
-const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall"] as const;
+const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members"] as const;
 /** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
 const BOT_ID = BOT_ID_SHAPE;
 
@@ -1059,7 +1059,7 @@ export class Builder {
     // Where its owner pastes a new token outside the chat: the bot's page with its token card open (what the offline
     // notices link to, src/ops/owner-notices.ts).
     const tokenPage = view.status === "needs_token" && app.bot ? tokenPageUrl(this.config.publicUrl, app.bot) : null;
-    return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent, messages, ...(problem ? { problem } : {}), ...(tokenPage ? { tokenPage } : {}) };
+    return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent, serverMembers: view.serverMembers, messages, ...(problem ? { problem } : {}), ...(tokenPage ? { tokenPage } : {}) };
   }
 
   /**
@@ -1628,6 +1628,20 @@ export class Builder {
           const target = await this.appFor(owner, args, name => `${name} runs on the camel app, which has Message Content already: nothing to switch on`);
           const app = await this.appsOn().enableMessageContent(owner, target.app.applicationId);
           return { ...(target.bot ? { bot: target.bot } : {}), app: this.appBrief(app) };
+        },
+      }),
+      enable_server_members: tool({
+        description: "Switch on the Server Members intent of a bot's own Discord app, so it hears members join and leave (a bot with `members: true` and a member handler: welcomes, auto-roles). It lets the app see who is in its servers, so the person approves it in a card that shows this call; call it rather than asking in words, and don't call it again after a decline. Discord lets an app do it itself while it is in fewer than 100 servers; past that, the person asks Discord (the app's Bot page). Bots on the camel app can't: it has the intent only while Discord allows it. Takes the bot's id (list_bots).",
+        input: schema.Object({ bot: botId }),
+        needsApproval: true,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          return this.once(context, caller, "enable_server_members", async () => {
+            const found = await this.botById(caller.owner, args.bot);
+            const target = await this.appFor(caller.owner, { bot: found.id }, name => `${name} runs on the camel app, whose Server Members intent is camel's to ask Discord for: move it to its own app (switch_app) to switch it on`);
+            const app = await this.appsOn().enableServerMembers(caller.owner, target.app.applicationId);
+            return { bot: found, app: this.appBrief(app) };
+          }, async kept => kept);
         },
       }),
       update_app_profile: tool({

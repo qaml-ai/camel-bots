@@ -1264,6 +1264,8 @@ export interface components {
             botId: string | null;
             /** @description Whether the Message Content intent is on */
             messageContent: boolean;
+            /** @description Whether the Server Members intent is on (members joining and leaving, for bots with `members`) */
+            serverMembers: boolean;
             /** @description Its Interactions Endpoint URL, which camel set */
             interactionsUrl: string;
             /** @description Adds its bot to a server */

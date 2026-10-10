@@ -31,6 +31,7 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   if (name === "update_bot") return done ? "Changed its settings" : "Changing its settings";
   if (name === "switch_app") return done ? "Switched its Discord app" : "Switching its Discord app";
   if (name === "enable_message_content") return done ? "Turned on Message Content" : "Turning on Message Content";
+  if (name === "enable_server_members") return part.state === "input_required" ? "Waiting for you to turn on Server Members" : failed ? "Didn't turn on Server Members" : done ? "Turned on Server Members" : "Turning on Server Members";
   if (name === "update_app_profile") return done ? "Changed its profile" : "Changing its profile";
   if (name === "reset_test_data") return done ? "Reset its test data" : "Resetting its test data";
   if (name === "preview_transcript") return done ? "Read the test channel" : "Reading the test channel";

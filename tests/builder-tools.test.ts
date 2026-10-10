@@ -260,6 +260,19 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   assert.match((await tool("enable_message_content", { bot: "dicey-bot", app: diceyApp.id })).value, /not both/);
   assert.match((await tool("enable_message_content", { app: diceyApp.id }, { as: asBo })).value, /No Discord app .* among this person's apps/);
 
+  // Server Members: only with the person's approval (it lets the app see who is in its servers), on a bot's own app.
+  const asked = await tool("enable_server_members", { bot: pebble }, { key: "members-1" });
+  assert.ok(asked.inputRequired, JSON.stringify(asked));
+  assert.equal(pebbleApp.flags & (1 << 15), 0, "nothing switched on before the click");
+  const approved = { via: "api", from: USERS.ana.id };
+  const members = await tool("enable_server_members", { bot: pebble }, { key: "members-1", approvedBy: approved });
+  assert.equal(members.error, false, members.value);
+  assert.deepEqual([members.value.bot, members.value.app.id, members.value.app.serverMembers], [{ id: pebble, name: "pebble-rock" }, pebbleApp.id, true]);
+  assert.equal(pebbleApp.flags & (1 << 15), 1 << 15);
+  assert.match((await tool("enable_server_members", { bot: dice }, { key: "members-2", approvedBy: approved })).value, /runs on the camel app, whose Server Members intent is camel's to ask Discord for/);
+  assert.match((await tool("enable_server_members", { bot: pebble }, { as: asBo, key: "members-3", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No bot/);
+  assert.match((await tool("enable_server_members", { bot: pebble }, { key: "members-4", approvedBy: { via: "api", from: USERS.bo.id } })).value, /needs the person's own approval/);
+
   // What Discord shows of it: About me and custom status (empty clears it).
   const profile = (await tool("update_app_profile", { bot: "pebble-rock", description: "A pebble that talks", activity: "Rolling along" })).value;
   assert.deepEqual([profile.bot, profile.app.description, profile.app.activity], [{ id: pebble, name: "pebble-rock" }, "A pebble that talks", "Rolling along"]);

@@ -13,7 +13,7 @@ import { isWorkerCall, workerAgent } from "./workers";
 export type CardKind = "question" | "approval" | "token" | "install" | "secret";
 
 /** The tools that ask before they run (camel-builder's approvals, docs/builder.md). */
-const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot", "uninstall"]);
+const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members"]);
 /** A url input for a bot token: `/connect/<request id>`, recognized by its path, not its origin. */
 export const CONNECT_PATH = /^\/connect\/([A-Za-z0-9_-]+)$/;
 

@@ -118,6 +118,6 @@ const roles = await ctx.discord.listRoles(g); const m = await ctx.discord.fetchM
   or `<:name:id>`), `event.message.id`; in its channels and on its messages, never bots'. Reaction roles: keep
   message and emoji → role in `ctx.kv`.
 - `members: true` and a `member` handler: `event.action` "join" or "leave"; no channel. Discord's Server Members
-  intent: an own app switches it on in its Developer Portal (Bot); the camel app has it while Discord allows (approval
-  past 100 servers).
+  intent: for an own app, `enable_server_members` (the person approves it; under 100 servers) or its portal (Bot);
+  the camel app has it while Discord allows (approval past 100 servers).
 - Previews do nothing (the test channel says what they would do); `listRoles` gives sample roles.

@@ -66,6 +66,7 @@ const APPROVALS: Record<string, { verb: string; yes: string; no: string; danger?
   rollback_bot: { verb: "Roll back", yes: "Roll back", no: "Not now" },
   delete_bot: { verb: "Delete", yes: "Delete it", no: "Keep it", danger: true },
   uninstall: { verb: "Remove", yes: "Remove it", no: "Keep it", danger: true },
+  enable_server_members: { verb: "Turn on Server Members for", yes: "Turn it on", no: "Not now" },
 };
 
 const toolName = (name: string) => name.replace(/^bot__/, "");
@@ -90,7 +91,7 @@ export function builderToolStatus(name: string, args: unknown): string {
     case "preview_data": return "🗃 looking at its test data";
     case "logs": return `📜 reading${bot}'s logs`.replace("reading's", "reading its");
     case "versions": case "read_version_file": return "🗂 looking at versions";
-    case "update_bot": case "switch_app": case "enable_message_content": case "update_app_profile": return "⚙️ changing settings";
+    case "update_bot": case "switch_app": case "enable_message_content": case "enable_server_members": case "update_app_profile": return "⚙️ changing settings";
     case "publish_bot": return "🚀 publishing";
     case "rollback_bot": return "⏪ rolling back";
     case "delete_bot": return "🗑 deleting";

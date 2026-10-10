@@ -7,6 +7,7 @@ const cdn = "https://cdn.discordapp.com";
 export const avatarUrl = (user: string, hash: string | null) => hash ? `${cdn}/avatars/${user}/${hash}.png?size=256` : null;
 const bannerUrl = (user: string, hash: string | null) => hash ? `${cdn}/banners/${user}/${hash}.png?size=600` : null;
 const hasContent = (flags: number) => (flags & (AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED)) !== 0;
+const hasMembers = (flags: number) => (flags & (AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED)) !== 0;
 
 /** `permissions`: what its bot asks a server for (Bots.permissions), the basic ones by default. */
 export function appView(app: AppRecord, interactionsUrl: string, permissions?: bigint) {
@@ -15,7 +16,7 @@ export function appView(app: AppRecord, interactionsUrl: string, permissions?: b
     avatarUrl: avatarUrl(app.botUserId, app.avatar), bannerUrl: bannerUrl(app.botUserId, app.banner),
     description: app.description, activity: app.activity,
     status: app.status, statusDetail: app.statusDetail,
-    botId: app.bot, messageContent: hasContent(app.flags), interactionsUrl,
+    botId: app.bot, messageContent: hasContent(app.flags), serverMembers: hasMembers(app.flags), interactionsUrl,
     installUrl: appInstallUrl(app.applicationId, undefined, permissions),
     portalUrl: `https://discord.com/developers/applications/${app.applicationId}/bot`,
     clientSecret: app.hasClientSecret,

@@ -119,6 +119,21 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         failed: "Didn't remove it",
       };
     }
+    case "enable_server_members": {
+      // The app by its name: the result's, once it ran.
+      const app = (result?.app as { name?: unknown } | undefined)?.name;
+      const which = typeof app === "string" ? app : `${name}'s Discord app`;
+      return {
+        title: `Let ${which} see members join and leave?`,
+        detail: `Turns on Discord's Server Members intent for ${which}, so ${name} hears when people join and leave its servers (welcomes, auto-roles). It can then see who is in those servers.`,
+        confirm: "Turn it on",
+        tone: "blurple",
+        busy: "Turning it on…",
+        done: `You turned on Server Members for ${which}`,
+        declined: "Left it off",
+        failed: "Didn't turn it on",
+      };
+    }
     case "delete_bot":
       return {
         title: `Delete ${name}?`,

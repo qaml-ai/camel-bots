@@ -37,6 +37,7 @@ describe("cards in the chat", () => {
     expect(secretRequestId("http://localhost:5178/client-secret/xyz")).toBe("xyz");
     expect(secretRequestId("https://camel.example/client-secret/xyz/more")).toBeNull();
     expect(cardKind(tool("3", "bot__uninstall", { bot: "b1", guild: "g", channel: "c" }))).toBe("approval");
+    expect(cardKind(tool("4", "bot__enable_server_members", { bot: "b1" }))).toBe("approval");
   });
 
   it("show request_install's Discord screen as its own card, by its path with a request", () => {

@@ -3975,6 +3975,10 @@
             "type": "boolean",
             "description": "Whether the Message Content intent is on"
           },
+          "serverMembers": {
+            "type": "boolean",
+            "description": "Whether the Server Members intent is on (members joining and leaving, for bots with `members`)"
+          },
           "interactionsUrl": {
             "type": "string",
             "description": "Its Interactions Endpoint URL, which camel set"
@@ -4018,6 +4022,7 @@
           "statusDetail",
           "botId",
           "messageContent",
+          "serverMembers",
           "interactionsUrl",
           "installUrl",
           "portalUrl",

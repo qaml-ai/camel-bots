@@ -70,3 +70,13 @@ it("words taking a bot out of a channel by the channel's name, from the bot, or 
   );
   expect(approvalWords("bot__uninstall", { bot: "b1", guild: "g", channel: "x" }, gone).title).toBe("Remove mochi from that channel?");
 });
+
+it("words turning on Server Members for a bot's own app, by the app's name once it ran", () => {
+  expect(approvalWords("bot__enable_server_members", { bot: "b1" }, mochi)).toMatchObject({
+    title: "Let mochi's Discord app see members join and leave?",
+    detail: "Turns on Discord's Server Members intent for mochi's Discord app, so mochi hears when people join and leave its servers (welcomes, auto-roles). It can then see who is in those servers.",
+    confirm: "Turn it on",
+    tone: "blurple",
+  });
+  expect(approvalWords("bot__enable_server_members", { bot: "b1" }, mochi, { bot: { id: "b1", name: "mochi" }, app: { name: "Mochi App" } }).done).toBe("You turned on Server Members for Mochi App");
+});

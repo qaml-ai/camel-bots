@@ -246,6 +246,7 @@ export const DiscordApp = z.object({
   statusDetail: z.string().nullable(),
   botId: z.string().nullable().describe("The bot it serves"),
   messageContent: z.boolean().describe("Whether the Message Content intent is on"),
+  serverMembers: z.boolean().describe("Whether the Server Members intent is on (members joining and leaving, for bots with `members`)"),
   interactionsUrl: z.string().describe("Its Interactions Endpoint URL, which camel set"),
   installUrl: z.string().describe("Adds its bot to a server"),
   portalUrl: z.string().describe("Its Bot page in Discord's developer portal"),

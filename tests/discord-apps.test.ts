@@ -257,6 +257,15 @@ test("refresh reads the portal's changes; a refused intent switch says what to d
     await assert.rejects(d.enableMessageContent(ANA, app.id), (error: AppError) => /Cannot update flags.*Bot page/.test(error.message));
   } finally { rest.handler = handler; }
   assert.equal((await d.enableMessageContent(ANA, app.id)).flags, 1 << 19);
+  // Server Members the same way: its limited flag, kept beside Message Content's; refused, the portal's switch named.
+  assert.equal((await d.enableServerMembers(ANA, app.id)).flags, (1 << 19) | (1 << 15));
+  app.flags = 0;
+  rest.handler = req => req.method === "PATCH" && req.path === "/applications/@me"
+    ? { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { flags: { _errors: [{ code: "X", message: "Cannot update flags" }] } } } }
+    : handler(req);
+  try {
+    await assert.rejects(d.enableServerMembers(ANA, app.id), (error: AppError) => /Cannot update flags.*Server Members Intent on the application's Bot page/.test(error.message));
+  } finally { rest.handler = handler; }
   // Not refused (Discord is limiting it, or didn't answer): try again, not the Bot page.
   app.flags = 0;
   rest.handler = req => req.method === "PATCH" && req.path === "/applications/@me"

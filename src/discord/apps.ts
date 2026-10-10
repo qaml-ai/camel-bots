@@ -610,19 +610,32 @@ export class DiscordApps {
    * Switch the Message Content intent on, as the developer portal's switch does. Discord lets an app do this itself
    * only while it is in fewer than 100 servers (the "limited" flag); past that it needs verification.
    */
-  async enableMessageContent(owner: string, applicationId: Snowflake): Promise<AppRecord> {
+  enableMessageContent(owner: string, applicationId: Snowflake): Promise<AppRecord> {
+    return this.#enableIntent(owner, applicationId, AppFlags.GATEWAY_MESSAGE_CONTENT, AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED, "Message Content Intent");
+  }
+
+  /**
+   * Switch the Server Members intent on (members joining and leaving, for a bot with `members`), the same way: by the
+   * app itself under 100 servers. Its gateway reconnects with it at the next reconcile (its intents changed).
+   */
+  enableServerMembers(owner: string, applicationId: Snowflake): Promise<AppRecord> {
+    return this.#enableIntent(owner, applicationId, AppFlags.GATEWAY_GUILD_MEMBERS, AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED, "Server Members Intent");
+  }
+
+  /** Set a privileged intent's limited flag when the app has neither flag of it; the portal's switch is `portal`. */
+  async #enableIntent(owner: string, applicationId: Snowflake, full: number, limited: number, portal: string): Promise<AppRecord> {
     const { rest } = await this.#ownedClient(owner, applicationId);
     try {
       const app = await rest.get<RawApplication>("/applications/@me");
       const flags = app.flags ?? 0;
-      if (!(flags & (AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED))) {
-        const updated = await rest.patch<RawApplication>("/applications/@me", { body: { flags: flags | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED }, retries: 0 });
-        await this.setFlags(applicationId, updated.flags ?? flags | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED);
+      if (!(flags & (full | limited))) {
+        const updated = await rest.patch<RawApplication>("/applications/@me", { body: { flags: flags | limited }, retries: 0 });
+        await this.setFlags(applicationId, updated.flags ?? flags | limited);
       } else await this.setFlags(applicationId, flags);
     } catch (error) {
       // Refused: switch it on in the portal instead. Anything else (no answer, a rate limit): try again.
       if (error instanceof DiscordApiError) {
-        throw new AppError("discord", 400, `Discord didn't switch it on: ${discordMessage(error).replace(/\.$/, "")}. Switch on Message Content Intent on the application's Bot page instead.`);
+        throw new AppError("discord", 400, `Discord didn't switch it on: ${discordMessage(error).replace(/\.$/, "")}. Switch on ${portal} on the application's Bot page instead.`);
       }
       throw new AppError("discord", 502, `${discordMessage(error, { what: "Discord didn't switch it on", app: applicationId })}.`);
     }

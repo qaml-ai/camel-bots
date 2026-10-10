@@ -97,6 +97,8 @@ export const discordAppSchema = z.object({
   statusDetail: z.string().nullable(),
   botId: z.string().nullable(),
   messageContent: z.boolean(),
+  /** Whether the Server Members intent is on (members joining and leaving, for bots with `members`). */
+  serverMembers: z.boolean().optional(),
   interactionsUrl: z.string(),
   installUrl: z.string(),
   portalUrl: z.string(),
