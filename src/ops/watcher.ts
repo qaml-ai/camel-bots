@@ -293,11 +293,11 @@ async function funnel(db: Db): Promise<Finding[]> {
 
 async function budget(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
-    select e.subject, u.name, max(e.at) as at from ops_events e left join users u on u.id = e.subject
+    select e.subject, u.name, max(e.at) as at, max((e.detail->>'dailyUsd')::numeric) as usd from ops_events e left join users u on u.id = e.subject
     where e.kind = 'builder_budget' and e.at > now() - interval '15 minutes' group by 1, 2`);
   return rows.map(row => ({
     key: `budget:${row.subject}:${(row.at as Date).toISOString().slice(0, 10)}`, check: "builder_budget", severity: "warn", once: true,
-    summary: `${row.name ?? row.subject} hit today's camel-builder budget`, detail: { user: row.subject },
+    summary: `${row.name ?? row.subject} hit today's camel-builder budget${row.usd ? ` ($${Number(row.usd)})` : ""}`, detail: { user: row.subject },
   }));
 }
 

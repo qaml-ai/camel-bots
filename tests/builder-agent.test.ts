@@ -434,13 +434,13 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
 
   // The day's budget: what the builder's turns and the previews spent of it.
   const agent = camelRun.agent(agentId)!;
-  agent.spendLimit = { usd: 5, spent: 1.5 };
-  assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 5, spentUsd: 1.52, previewsUsd: 0.02 });
+  agent.spendLimit = { usd: 10, spent: 1.5 };
+  assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 1.52, previewsUsd: 0.02 });
   // Used up between them: a preview's AI is refused before camelRun runs anything, and so is the person's next message.
-  agent.spendLimit = { usd: 5, spent: 4.98 };
+  agent.spendLimit = { usd: 10, spent: 9.98 };
   const asked = camelRun.runs.length;
   const refused = (await tool("preview", { bot: "counter-bot", kind: "command", command: "ask" })).value;
-  assert.match(refused.outcome.error, /You've used today's camel-builder budget \(\$5\), which pays for AI in previews/);
+  assert.match(refused.outcome.error, /You've used today's camel-builder budget \(\$10\), which pays for AI in previews/);
   assert.equal(camelRun.runs.length, asked);
   const blocked = await send(ana, CHAT_PATH, "why did it stop?");
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);
@@ -448,6 +448,6 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   await db.query("update builder_agents set spend_day = spend_day - 1 where owner = $1", [USERS.ana.id]);
   await db.query("update builder_preview_spend set usd = 2 where owner = $1", [USERS.ana.id]);
   assert.equal((await send(ana, CHAT_PATH, "a new day")).status, 200);
-  assert.deepEqual(agent.spendLimit, { usd: 3, spent: 0 });
+  assert.deepEqual(agent.spendLimit, { usd: 8, spent: 0 });
   await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
 });

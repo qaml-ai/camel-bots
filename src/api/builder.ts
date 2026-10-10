@@ -57,7 +57,7 @@ export interface BuilderConfig {
 
 /** What a person may use of their camel-builder: its spend per UTC day, and how many messages in a window. */
 export interface BuilderLimits { dailyUsd: number; messages: number; windowMs: number }
-export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd: 5, messages: 20, windowMs: 10 * 60_000 });
+export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd: 10, messages: 20, windowMs: 10 * 60_000 });
 /** Why a message is refused when the day's spend is used: also what a turn stopped by the limit says. */
 export const dailyBuilderLimit = (usd: number) => `You've used today's camel-builder budget ($${usd}). It resets at midnight UTC.`;
 

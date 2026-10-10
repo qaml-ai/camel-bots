@@ -336,7 +336,7 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
 
     // A preview's come out of its owner's camel-builder budget (what their builder's turns left of it), never the bot's.
     await db.query("insert into users (id, name) values ('ana', 'Ana')");
-    const previews = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, previewDailyUsd: 5 });
+    const previews = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, previewDailyUsd: 10 });
     const heard: number[] = [];
     let builderLeft = 0.5;
     const preview = { bot: "c", preview: { owner: "ana", budget: async () => builderLeft }, spent: (usd: number) => heard.push(usd) };
@@ -351,7 +351,7 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     await previews.run(preview, { prompt: "again" });
     assert.equal(runs.at(-1)!.body.spendLimit.usd, 0.15);
     builderLeft = 0.6;
-    await assert.rejects(previews.run(preview, { prompt: "more" }), /You've used today's camel-builder budget \(\$5\), which pays for AI in previews/);
+    await assert.rejects(previews.run(preview, { prompt: "more" }), /You've used today's camel-builder budget \(\$10\), which pays for AI in previews/);
   } finally { server.close(); }
 });
 
