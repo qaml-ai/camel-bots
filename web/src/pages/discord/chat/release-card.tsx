@@ -41,7 +41,7 @@ const CHANGE = {
 
 /** What a manifest's capabilities let a bot do, as the publish card says it. */
 const CAPABILITY = {
-  channels: "make and manage threads and channels (its servers are asked for Manage Channels, Manage Threads and Manage Roles)",
+  channels: "make and manage threads and channels (its servers are asked for Manage Channels and Manage Threads)",
   history: "read its channels' messages, older ones too",
 } as const;
 

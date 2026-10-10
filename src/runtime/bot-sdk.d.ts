@@ -228,15 +228,14 @@ declare module "camel-bots" {
       createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;
       /**
        * A text channel in one of the bot's servers (the event's, by default): private by default, so only the bot,
-       * `members` and `roles` see it. 50 the bot made per server at most; the same create in a retried event returns
-       * the first one's channel. Messages there reach the bot when they address it (or are commands and buttons).
+       * `members` and `roles` see it; who is in it is fixed once it is made (for people coming and going, a private
+       * thread). 50 the bot made per server at most; the same create in a retried event returns the first one's
+       * channel. Messages there reach the bot when they address it (or are commands and buttons).
        */
       createChannel(options: ChannelOptions): Promise<{ id: Snowflake }>;
-      /** Into a thread of the bot's channels, or a channel it made (it can see, post and read back there). */
-      addMember(channel: Snowflake, user: Snowflake): Promise<void>;
-      removeMember(channel: Snowflake, user: Snowflake): Promise<void>;
-      /** A member's or a role's permissions in a channel the bot made (not @everyone's, a bot role's or its own); null removes them. */
-      setPermissions(channel: Snowflake, target: { user: Snowflake } | { role: Snowflake }, permissions: ChannelPermissions | null): Promise<void>;
+      /** Into a thread in the bot's channels (one it made, or one under its channels). A channel's members are set when it is made. */
+      addMember(thread: Snowflake, user: Snowflake): Promise<void>;
+      removeMember(thread: Snowflake, user: Snowflake): Promise<void>;
       /** Rename, archive (or reopen) or lock a thread in the bot's channels. */
       editThread(thread: Snowflake, edit: { name?: string; archived?: boolean; locked?: boolean }): Promise<void>;
       /** Delete a channel or thread the bot made. */
@@ -282,10 +281,6 @@ declare module "camel-bots" {
     log(...values: unknown[]): void;
   }
 
-  /** What an overwrite allows or denies: View Channel, Send Messages, Read Message History, Add Reactions, Attach Files, Embed Links. */
-  export type ChannelPermission = "view" | "send" | "history" | "react" | "attach" | "embed";
-  export interface ChannelPermissions { allow?: ChannelPermission[]; deny?: ChannelPermission[] }
-
   export interface ThreadOptions {
     /** 1-100 characters. */
     name: string;
@@ -308,7 +303,7 @@ declare module "camel-bots" {
     topic?: string;
     /** true by default: hidden from everyone but the bot, `members` and `roles`. */
     private?: boolean;
-    /** Who can see, post and read back there: 25 members and roles at most. */
+    /** Who can see, post and read back there (fixed once it is made): 25 members and roles at most. */
     members?: Snowflake[];
     roles?: Snowflake[];
   }
@@ -408,7 +403,7 @@ declare module "camel-bots" {
     agents?: Record<string, AgentConfig>;
     /**
      * It makes and manages threads and channels (ctx.discord.createThread and the rest): its servers are asked for
-     * Manage Channels, Manage Threads and Manage Roles, and its owner sees that when publishing it.
+     * Manage Channels and Manage Threads, and its owner sees that when publishing it.
      */
     channels?: boolean;
     /** It reads its channels' messages, older ones included (ctx.discord.fetchMessages). */

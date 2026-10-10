@@ -1260,7 +1260,7 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels, Manage Threads and Manage Roles), history (reads its channels' messages) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages) */
             capabilities: {
                 /** @enum {string} */
                 name: "channels" | "history";

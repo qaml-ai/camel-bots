@@ -1,11 +1,11 @@
 import { randomInt } from "node:crypto";
-import type { BotEvent, BotHost, BotManifest, ChannelOptions, ChannelPermissions, FetchOptions, FetchedMessage, OutgoingMessage, PermissionTarget, Snowflake, ThreadEdit, ThreadOptions } from "../types.ts";
+import type { BotEvent, BotHost, BotManifest, ChannelOptions, FetchOptions, FetchedMessage, OutgoingMessage, Snowflake, ThreadEdit, ThreadOptions } from "../types.ts";
 import {
   ButtonStyle, ComponentType, HostError, MessageFlags, ValidationError, addresses, addressesOwnBot, isSnowflake, parseCustomId, parseEmoji, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
 import {
-  checkChannelOptions, checkFetch, checkPermissions, checkTarget, checkThreadEdit, checkThreadOptions, requireCapability, snowflake,
+  checkChannelOptions, checkFetch, checkThreadEdit, checkThreadOptions, requireCapability, snowflake,
 } from "../discord/manage.ts";
 
 /** A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not their bytes). */
@@ -154,24 +154,25 @@ export class RecordingDiscordHost implements DiscordHost {
     return { id };
   }
 
+  /** A thread's members only, as live: a channel the preview knows (the test channel's, or one made) is refused. */
+  private thread(channel: Snowflake, call: string) {
+    const where = snowflake(channel, "channel");
+    if (this.labels.get(where)?.startsWith("#")) {
+      throw new HostError(`ctx.discord.${call} takes a thread: a channel's members are set when it is made. Use a private thread (createThread), or recreate the channel with its members`);
+    }
+    return where;
+  }
+
   async addMember(channel: Snowflake, user: Snowflake) {
     requireCapability(this.manifest, "channels", "addMember");
+    this.thread(channel, "addMember");
     this.note(`Added ${this.person(snowflake(user, "user"))} to ${this.place(snowflake(channel, "channel"))}`, { channel });
   }
 
   async removeMember(channel: Snowflake, user: Snowflake) {
     requireCapability(this.manifest, "channels", "removeMember");
+    this.thread(channel, "removeMember");
     this.note(`Removed ${this.person(snowflake(user, "user"))} from ${this.place(snowflake(channel, "channel"))}`, { channel });
-  }
-
-  async setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null) {
-    requireCapability(this.manifest, "channels", "setPermissions");
-    const where = snowflake(channel, "channel");
-    const who = checkTarget(target);
-    const bits = checkPermissions(permissions);
-    const name = "user" in who ? this.person(who.user) : `role ${who.role}`;
-    const said = bits ? [bits.permissions.allow?.length ? `allowed ${bits.permissions.allow.join(", ")}` : "", bits.permissions.deny?.length ? `denied ${bits.permissions.deny.join(", ")}` : ""].filter(Boolean).join(", ") : "";
-    this.note(bits ? `Set ${name}'s permissions in ${this.place(where)}: ${said || "none"}` : `Removed ${name}'s permissions in ${this.place(where)}`, { channel: where });
   }
 
   async editThread(thread: Snowflake, edit: ThreadEdit) {

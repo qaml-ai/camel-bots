@@ -183,7 +183,6 @@ export interface BotHost {
     createChannel(options: ChannelOptions): Promise<{ id: Snowflake }>;
     addMember(channel: Snowflake, user: Snowflake): Promise<void>;
     removeMember(channel: Snowflake, user: Snowflake): Promise<void>;
-    setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null): Promise<void>;
     editThread(thread: Snowflake, edit: ThreadEdit): Promise<void>;
     deleteChannel(channel: Snowflake): Promise<void>;
     fetchMessages(channel: Snowflake, options: FetchOptions): Promise<FetchedMessage[]>;
@@ -218,12 +217,6 @@ export interface BotHost {
   log(level: "info" | "warn" | "error", message: string): void;
 }
 
-/** What a channel overwrite may allow or deny: View Channel, Send Messages, Read Message History, Add Reactions, Attach Files, Embed Links. */
-export type ChannelPermission = "view" | "send" | "history" | "react" | "attach" | "embed";
-export interface ChannelPermissions { allow?: ChannelPermission[]; deny?: ChannelPermission[] }
-/** A member or a role, as an overwrite's target. */
-export type PermissionTarget = { user: Snowflake } | { role: Snowflake };
-
 /** A thread in one of the bot's channels: private (the default) or public; `message` starts a public one from a message. */
 export interface ThreadOptions {
   name: string;
@@ -244,7 +237,7 @@ export interface ChannelOptions {
   category?: Snowflake;
   topic?: string;
   private?: boolean;
-  /** 25 at most, with `roles`. */
+  /** 25 at most, with `roles`: set as it is made, and not changed after. */
   members?: Snowflake[];
   roles?: Snowflake[];
 }
@@ -329,7 +322,7 @@ export interface BotManifest {
   tools?: BotToolSpec[];
   /**
    * It creates and manages threads and channels (ctx.discord.createThread and the rest): its servers are asked for
-   * Manage Channels, Manage Threads and Manage Roles, and the owner sees that when publishing and adding it.
+   * Manage Channels and Manage Threads, and the owner sees that when publishing and adding it.
    */
   channels?: boolean;
   /** It reads its channels' messages (ctx.discord.fetchMessages), older ones included. */

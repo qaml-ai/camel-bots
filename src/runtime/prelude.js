@@ -155,7 +155,6 @@
       createChannel: options => call("discord_create_channel", { options }),
       addMember: (channel, user) => call("discord_add_member", { channel, user }),
       removeMember: (channel, user) => call("discord_remove_member", { channel, user }),
-      setPermissions: (channel, target, permissions) => call("discord_set_permissions", { channel, target, permissions: permissions ?? null }),
       editThread: (thread, edit) => call("discord_edit_thread", { thread, edit }),
       deleteChannel: channel => call("discord_delete_channel", { channel }),
       fetchMessages: (channel, options) => call("discord_fetch_messages", { channel, options }),

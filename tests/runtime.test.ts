@@ -47,7 +47,6 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       createChannel: async options => (record("createChannel", options), { id: "c9" }),
       addMember: async (channel, user) => record("addMember", channel, user),
       removeMember: async (channel, user) => record("removeMember", channel, user),
-      setPermissions: async (channel, target, permissions) => record("setPermissions", channel, target, permissions),
       editThread: async (thread, edit) => record("editThread", thread, edit),
       deleteChannel: async channel => record("deleteChannel", channel),
       fetchMessages: async (channel, options) => (record("fetchMessages", channel, options), [{ id: "m1", content: "hi", author: { id: "u1", name: "ada", bot: false }, at: 1 }]),
@@ -216,8 +215,6 @@ test("threads, channels and history cross the bridge to the host; its refusals a
         const channel = await ctx.discord.createChannel({ name: "ticket-1", roles: ["r1"], private: true });
         await ctx.discord.addMember(thread.id, "u2");
         await ctx.discord.removeMember(thread.id, "u2");
-        await ctx.discord.setPermissions(channel.id, { role: "r1" }, { allow: ["view"] });
-        await ctx.discord.setPermissions(channel.id, { user: "u2" });
         await ctx.discord.editThread(thread.id, { archived: true });
         const page = await ctx.discord.fetchMessages(thread.id, { limit: 10 });
         await ctx.discord.deleteChannel(channel.id);
@@ -236,8 +233,6 @@ test("threads, channels and history cross the bridge to the host; its refusals a
     ["createChannel", { name: "ticket-1", roles: ["r1"], private: true }],
     ["addMember", "t1", "u2"],
     ["removeMember", "t1", "u2"],
-    ["setPermissions", "c9", { role: "r1" }, { allow: ["view"] }],
-    ["setPermissions", "c9", { user: "u2" }, null],
     ["editThread", "t1", { archived: true }],
     ["fetchMessages", "t1", { limit: 10 }],
     ["deleteChannel", "c9"],

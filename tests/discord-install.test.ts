@@ -90,9 +90,9 @@ test("a bot asks for what it uses: the basic permissions, and with `channels` wh
   assert.equal(botPermissions({ history: true } as { channels?: boolean }), BOT_PERMISSIONS);
   const channels = botPermissions({ channels: true });
   assert.equal(channels, BOT_PERMISSIONS | CHANNEL_PERMISSIONS);
-  // Manage Channels, Manage Roles, Manage Threads, Create Public and Private Threads; never Administrator or Manage Server.
-  for (const bit of [4n, 28n, 34n, 35n, 36n]) assert.ok(channels & (1n << bit), `bit ${bit}`);
-  for (const bit of [3n, 5n]) assert.equal(channels & (1n << bit), 0n);
+  // Manage Channels, Manage Threads, Create Public and Private Threads; never Administrator, Manage Server or Manage Roles.
+  for (const bit of [4n, 34n, 35n, 36n]) assert.ok(channels & (1n << bit), `bit ${bit}`);
+  for (const bit of [3n, 5n, 28n]) assert.equal(channels & (1n << bit), 0n);
   const url = new URL(grantUrl("500000000000000001", "100000000000000001", channels));
   assert.deepEqual([url.searchParams.get("permissions"), url.searchParams.get("guild_id"), url.searchParams.get("disable_guild_select"), url.searchParams.get("scope")],
     [String(channels), "100000000000000001", "true", "bot applications.commands"]);

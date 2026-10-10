@@ -4,7 +4,7 @@
  * shapes Discord takes and gives back. Which channels a bot may touch is the live host's to decide.
  */
 
-import type { ChannelOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, PermissionTarget, Snowflake, ThreadEdit, ThreadOptions } from "../types.ts";
+import type { ChannelOptions, FetchOptions, FetchedMessage, Snowflake, ThreadEdit, ThreadOptions } from "../types.ts";
 import { Permissions, displayName, isSnowflake, type RawMessage } from "./api.ts";
 import { attachmentsOf } from "./messages.ts";
 
@@ -33,16 +33,7 @@ export const MANAGE_LIMITS = Object.freeze({
 
 const ARCHIVE_MINUTES = [60, 1440, 4320, 10080] as const;
 
-export const PERMISSION_BITS: Readonly<Record<ChannelPermission, bigint>> = Object.freeze({
-  view: Permissions.VIEW_CHANNEL,
-  send: Permissions.SEND_MESSAGES,
-  history: Permissions.READ_MESSAGE_HISTORY,
-  react: Permissions.ADD_REACTIONS,
-  attach: Permissions.ATTACH_FILES,
-  embed: Permissions.EMBED_LINKS,
-});
-
-/** What a member of a channel a bot made may do there (addMember, `members`): see it, post, and read back. */
+/** What a new channel's `members` and `roles` may do there: see it, post, and read back. */
 export const MEMBER_ALLOW = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.READ_MESSAGE_HISTORY;
 /** What the app lets itself do in a private channel it makes: its basic permissions, which it has in the server. */
 export const SELF_ALLOW = MEMBER_ALLOW | Permissions.SEND_MESSAGES_IN_THREADS | Permissions.EMBED_LINKS | Permissions.ADD_REACTIONS;
@@ -114,32 +105,6 @@ export function checkThreadEdit(value: unknown): ThreadEdit {
   const name = given.name === undefined || given.name === null ? undefined : text(given.name, "name", MANAGE_LIMITS.name);
   if (archived === undefined && locked === undefined && name === undefined) throw new HostError("editThread takes name, archived or locked");
   return { ...(name !== undefined ? { name } : {}), ...(archived !== undefined ? { archived } : {}), ...(locked !== undefined ? { locked } : {}) };
-}
-
-export function checkTarget(value: unknown): PermissionTarget {
-  const given = record(value, "target");
-  if ("user" in given && "role" in given) throw new HostError("target is { user } or { role }, not both");
-  if (given.user !== undefined) return { user: snowflake(given.user, "target.user") };
-  if (given.role !== undefined) return { role: snowflake(given.role, "target.role") };
-  throw new HostError("target must be { user: id } or { role: id }");
-}
-
-const permissionList = (value: unknown, name: string): ChannelPermission[] => {
-  if (value === undefined || value === null) return [];
-  if (!Array.isArray(value) || !value.every(entry => typeof entry === "string" && entry in PERMISSION_BITS)) {
-    throw new HostError(`${name} must be a list of ${Object.keys(PERMISSION_BITS).join(", ")}`);
-  }
-  return [...new Set(value as ChannelPermission[])];
-};
-
-/** An overwrite's permissions (null removes it), and its bits as Discord takes them. */
-export function checkPermissions(value: unknown): { permissions: ChannelPermissions; allow: bigint; deny: bigint } | null {
-  if (value === null || value === undefined) return null;
-  const given = record(value, "permissions");
-  const allow = permissionList(given.allow, "allow"), deny = permissionList(given.deny, "deny");
-  if (allow.some(entry => deny.includes(entry))) throw new HostError("a permission can't be both allowed and denied");
-  const bits = (list: ChannelPermission[]) => list.reduce((sum, entry) => sum | PERMISSION_BITS[entry], 0n);
-  return { permissions: { allow, deny }, allow: bits(allow), deny: bits(deny) };
 }
 
 export function checkFetch(value: unknown): Required<Pick<FetchOptions, "limit">> & FetchOptions {

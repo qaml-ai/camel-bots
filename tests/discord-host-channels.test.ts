@@ -136,9 +136,10 @@ test("threads only in the bot's channels; thread changes only on threads there; 
   await h.editThread("200000000000000050", { archived: true });
   await assert.rejects(h.editThread("200000000000000051", { archived: true }), refused(/a thread in the bot's channels/));
   await assert.rejects(h.editThread(BOUND, { archived: true }), refused(/a thread in the bot's channels/));
-  await assert.rejects(h.addMember("200000000000000051", ANA), refused(/a thread in the bot's channels, or a channel it made/));
-  // Overwrites and deletes: never on a bound channel or a thread it didn't make.
-  await assert.rejects(h.setPermissions(BOUND, { user: ANA }, { allow: ["view"] }), refused(/a channel the bot made/));
+  await assert.rejects(h.addMember("200000000000000051", ANA), refused(/a thread in the bot's channels/));
+  // Members are a thread's: a channel's are set when it is made.
+  await assert.rejects(h.addMember(BOUND, ANA), refused(/takes a thread: a channel's members are set when it is made. Use a private thread \(createThread\), or recreate the channel with its members/));
+  // Deletes: never of a bound channel or a thread it didn't make.
   await assert.rejects(h.deleteChannel(BOUND), refused(/a channel the bot made/));
   await assert.rejects(h.deleteChannel("200000000000000050"), refused(/a channel the bot made/));
   assert.deepEqual(writes().map((r) => `${r.method} ${r.path}`), ["PATCH /channels/200000000000000050"]);
@@ -224,32 +225,21 @@ test("a private channel: hidden from @everyone, open to the app, its members and
   assert.equal(fake.find("POST", `/guilds/${GUILD}/channels`).length, 2);
 });
 
-test("a made channel's members and overwrites: the bot's to change, never @everyone's, a bot role's or the app's own; then deleted", async () => {
+test("a made channel's members are fixed as it is made (no overwrite is ever changed after, so no Manage Roles); then deleted", async () => {
   const h = host();
   const { id } = await h.createChannel({ name: "ticket-6", members: [ANA] });
-  await h.addMember(id, BO);
-  assert.deepEqual(fake.find("PUT", `/channels/${id}/permissions/${BO}`)[0]!.body, { type: 1, allow: String(MEMBER_ALLOW), deny: "0" });
-  await h.removeMember(id, BO);
-  assert.equal(fake.find("DELETE", `/channels/${id}/permissions/${BO}`).length, 1);
-  await h.setPermissions(id, { role: STAFF }, { allow: ["view", "send", "history"], deny: ["attach"] });
-  assert.deepEqual(fake.find("PUT", `/channels/${id}/permissions/${STAFF}`)[0]!.body, { type: 0, allow: String(MEMBER_ALLOW), deny: String(1n << 15n) });
-  await h.setPermissions(id, { user: ANA }, null);
-  assert.equal(fake.find("DELETE", `/channels/${id}/permissions/${ANA}`).length, 1);
-  await assert.rejects(h.setPermissions(id, { role: GUILD }, { deny: ["view"] }), refused(/@everyone/));
-  await assert.rejects(h.setPermissions(id, { role: BOT_ROLE }, { allow: ["view"] }), refused(/bot or an integration/));
-  await assert.rejects(h.setPermissions(id, { user: ME }, { deny: ["view"] }), refused(/its app's own/));
-  await assert.rejects(h.setPermissions(id, { user: ANA }, { allow: ["manage" as "view"] }), refused(/allow must be a list of view, send, history, react, attach, embed/));
-  await assert.rejects(h.setPermissions(id, { user: ANA }, { allow: ["view"], deny: ["view"] }), refused(/both allowed and denied/));
+  await assert.rejects(h.addMember(id, BO), refused(/takes a thread: a channel's members are set when it is made. Use a private thread \(createThread\), or recreate the channel with its members/));
+  await assert.rejects(h.removeMember(id, ANA), refused(/recreate the channel with its members/));
+  assert.equal(fake.requests.filter((r) => /\/permissions\//.test(r.path)).length, 0);
   // Another bot (even in the same server) can't touch it, nor read it.
   const rex = host(messageEvent({ bot: "rex1", channel: ELSEWHERE }));
-  await assert.rejects(rex.setPermissions(id, { user: BO }, { allow: ["view"] }), refused(/a channel the bot made/));
   await assert.rejects(rex.deleteChannel(id), refused(/a channel the bot made/));
   await assert.rejects(rex.fetchMessages(id, {}), refused(/reads the bot's own channels/));
   await assert.rejects(rex.send(id, "hi"), refused(/only use the channels it is added to/));
   await h.deleteChannel(id);
   assert.equal(fake.find("DELETE", `/channels/${id}`).length, 1);
   assert.equal(await directory.createdChannel("ticket1", id), null);
-  await assert.rejects(h.addMember(id, BO), refused(/a thread in the bot's channels, or a channel it made/));
+  await assert.rejects(h.addMember(id, BO), refused(/a thread in the bot's channels/));
 });
 
 test("a bot no longer in a server can't touch what it made there", async () => {

@@ -6,12 +6,12 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import type { BotEvent, BotHost, ChannelPermissions, EventOutcome, FetchedMessage, OutgoingMessage, PermissionTarget, Snowflake, ThreadEdit, ThreadOptions, ChannelOptions } from "../types.ts";
+import type { BotEvent, BotHost, ChannelOptions, EventOutcome, FetchedMessage, OutgoingMessage, Snowflake, ThreadEdit, ThreadOptions } from "../types.ts";
 import { MessageFlags, Permissions, isSnowflake, snowflakeTime, type RawMessage } from "./api.ts";
 import type { BotDirectory, CreatedChannel } from "./directory.ts";
 import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS, grantUrl } from "./install.ts";
 import {
-  HostError, MANAGE_LIMITS, MEMBER_ALLOW, SELF_ALLOW, channelName, checkChannelOptions, checkFetch, checkPermissions, checkTarget, checkThreadEdit,
+  HostError, MANAGE_LIMITS, MEMBER_ALLOW, SELF_ALLOW, channelName, checkChannelOptions, checkFetch, checkThreadEdit,
   checkThreadOptions, fetchedMessage, requireCapability, snowflake, type Capability,
 } from "./manage.ts";
 import { DiscordApiError, type DiscordRest } from "./rest.ts";
@@ -266,8 +266,9 @@ export class DiscordBotHost implements DiscordHost {
 
   // Threads, channels and history (the manifest's `channels` and `history`; manage.ts checks their arguments). Every
   // bot on the shared app acts as one Discord user, so what each may touch is decided here: threads in its channels,
-  // overwrites and deletes only on what it made (the ledger, CreatedChannels), never @everyone, a managed role or the
-  // app itself, and nothing in a server it isn't in. Each request names the bot in the server's audit log.
+  // deletes only of what it made (the ledger, CreatedChannels), a new channel's overwrites set once as it is made (never
+  // for a managed role, and @everyone only hidden), and nothing in a server it isn't in. Each request names the bot in
+  // the server's audit log.
 
   /** What the server's audit log says made a change: all bots on the shared app share its user. */
   async #reason(): Promise<string> {
@@ -442,7 +443,7 @@ export class DiscordBotHost implements DiscordHost {
     return { id };
   }
 
-  /** A channel the bot made, while it is in its server: what overwrites and deletes take. */
+  /** A channel the bot made, while it is in its server: what deletes take. */
   async #ownChannel(channel: unknown, call: string): Promise<CreatedChannel> {
     const id = snowflake(channel, "channel");
     const made = await this.#made(id);
@@ -450,25 +451,19 @@ export class DiscordBotHost implements DiscordHost {
     return made;
   }
 
-  async #overwrite(made: CreatedChannel, channel: Snowflake, target: PermissionTarget, bits: { allow: bigint; deny: bigint } | null): Promise<void> {
-    const id = "user" in target ? target.user : target.role;
-    if ("role" in target) await this.#checkRole(made.guild, target.role);
-    else if (target.user === (await this.#me())) throw new HostError("a bot can't change its app's own permissions");
-    this.#take();
-    const reason = await this.#reason();
-    await this.#call("Manage Roles (Manage Permissions)", made.guild, () => bits
-      ? this.#rest.put(`/channels/${channel}/permissions/${id}`, { body: { type: "user" in target ? 1 : 0, allow: String(bits.allow), deny: String(bits.deny) }, reason })
-      : this.#rest.delete(`/channels/${channel}/permissions/${id}`, { reason }), channel);
-  }
-
-  /** In a thread, its members; in a channel the bot made, the user's overwrite. */
+  /**
+   * A thread's members. A channel's are set as it is made: changing its overwrites afterwards would need Manage Roles,
+   * which the shared app doesn't ask for.
+   */
   async #member(channel: Snowflake, user: Snowflake, add: boolean): Promise<void> {
     const call = add ? "addMember" : "removeMember";
     requireCapability(this.#capabilities, "channels", call);
     const target = snowflake(channel, "channel");
     const member = snowflake(user, "user");
     const place = await this.#place(target);
-    if (place?.kind === "made") return this.#overwrite(place.made, target, { user: member }, add ? { allow: MEMBER_ALLOW, deny: 0n } : null);
+    if (place?.kind === "made" || place?.kind === "bound") {
+      throw new HostError(`ctx.discord.${call} takes a thread: a channel's members are set when it is made. Use a private thread (createThread), or recreate the channel with its members`);
+    }
     if (place?.kind !== "thread") throw new HostError(`ctx.discord.${call} takes a thread in the bot's channels, or a channel it made`);
     if (!add && member === (await this.#me())) throw new HostError("a bot can't remove its app from a thread");
     this.#take();
@@ -484,15 +479,6 @@ export class DiscordBotHost implements DiscordHost {
 
   removeMember(channel: Snowflake, user: Snowflake): Promise<void> {
     return this.#member(channel, user, false);
-  }
-
-  async setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null): Promise<void> {
-    requireCapability(this.#capabilities, "channels", "setPermissions");
-    const made = await this.#ownChannel(channel, "setPermissions");
-    if (made.kind !== "channel") throw new HostError("ctx.discord.setPermissions takes a channel the bot made, not a thread (use addMember)");
-    const checked = checkTarget(target);
-    const bits = checkPermissions(permissions);
-    await this.#overwrite(made, channel, checked, bits && { allow: bits.allow, deny: bits.deny });
   }
 
   async editThread(thread: Snowflake, edit: ThreadEdit): Promise<void> {

@@ -30,12 +30,12 @@ export const BOT_PERMISSIONS =
  * What `channels` adds (ctx.discord.createThread and the rest, src/discord/host.ts):
  * - CREATE_PRIVATE_THREADS, CREATE_PUBLIC_THREADS: make threads in its channels.
  * - MANAGE_THREADS: archive, lock and rename them, and remove their members.
- * - MANAGE_CHANNELS: make and delete channels (and set their overwrites as they are made).
- * - MANAGE_ROLES: Discord's "Manage Permissions" on a channel: change a made channel's overwrites afterwards (adding
- *   and removing its members). The host never makes, edits or hands out roles, nor touches @everyone's or the app's.
+ * - MANAGE_CHANNELS: make and delete channels, with their overwrites set as they are made.
+ * Not Manage Roles: a channel's overwrites are never changed afterwards (a ticket's people go in a private thread), so
+ * the shared app never holds what would let it hand out roles.
  */
 export const CHANNEL_PERMISSIONS =
-  Permissions.CREATE_PRIVATE_THREADS | Permissions.CREATE_PUBLIC_THREADS | Permissions.MANAGE_THREADS | Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES;
+  Permissions.CREATE_PRIVATE_THREADS | Permissions.CREATE_PUBLIC_THREADS | Permissions.MANAGE_THREADS | Permissions.MANAGE_CHANNELS;
 
 /** The permissions to ask a server for, for a bot with this manifest (its newest version's). */
 export function botPermissions(manifest: { channels?: boolean } | null | undefined): bigint {

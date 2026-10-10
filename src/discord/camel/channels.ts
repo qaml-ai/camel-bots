@@ -94,7 +94,7 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
       const needed = await bots.permissions(bot.id);
       if ((invocation.appPermissions & needed) === needed || (invocation.appPermissions & Permissions.ADMINISTRATOR) !== 0n) return added;
       return {
-        content: `${added} It also makes channels and threads, which needs permissions camel bots doesn't have here yet (Manage Channels, Manage Threads, Manage Roles): someone who manages the server can grant them.`,
+        content: `${added} It also makes channels and threads, which needs permissions camel bots doesn't have here yet (Manage Channels and Manage Threads): someone who manages the server can grant them.`,
         components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Grant permissions", url: bots.appInstallUrl(bots.sharedAppId, place.guild, needed) }] }],
       };
     },

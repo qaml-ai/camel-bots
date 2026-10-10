@@ -20,14 +20,14 @@ test("a preview makes no threads or channels: it says what the bot did, with ids
   const thread = await host.createThread(TRY, { name: "ticket-1", members: ["300000000000000001", "200000000000000101"] });
   const channel = await host.createChannel({ name: "ticket-1", roles: ["400000000000000001"] });
   await host.addMember(thread.id, "200000000000000101");
-  await host.setPermissions(channel.id, { role: "400000000000000001" }, { allow: ["view", "send"], deny: ["attach"] });
+  await assert.rejects(host.addMember(channel.id, "200000000000000101"), refused(/a channel's members are set when it is made/));
+  await assert.rejects(host.removeMember(TRY, "200000000000000101"), refused(/Use a private thread/));
   await host.editThread(thread.id, { archived: true, locked: true });
   await host.deleteChannel(channel.id);
   assert.deepEqual(host.actions.map(action => (action as Extract<PreviewAction, { type: "discord" }>).note.replace(" (a preview changes nothing in Discord)", "")), [
     "Made a private thread “ticket-1” in #try for Ana, Alex",
     "Made a private channel #ticket-1 for role 400000000000000001",
     "Added Alex to thread “ticket-1”",
-    "Set role 400000000000000001's permissions in #ticket-1: allowed view, send, denied attach",
     "thread “ticket-1”: archived it, locked it",
     "Deleted #ticket-1",
   ]);
@@ -35,7 +35,7 @@ test("a preview makes no threads or channels: it says what the bot did, with ids
   assert.match(thread.id, /^\d{17,20}$/);
   // Its arguments and manifest are checked as live.
   await assert.rejects(host.createChannel({ name: "x", members: Array.from({ length: 26 }, (_, i) => String(300000000000000100n + BigInt(i))) }), refused(/at most 25/));
-  await assert.rejects(host.setPermissions(TRY, { role: "1" }, null), refused(/Discord id/));
+  await assert.rejects(host.addMember(thread.id, "1"), refused(/user must be a Discord id/));
   await assert.rejects(new RecordingDiscordHost(event).createThread(TRY, { name: "t" }), refused(/createThread needs `channels: true`/));
   await assert.rejects(new RecordingDiscordHost(event, { manifest: { channels: true } }).fetchMessages(TRY, {}), refused(/fetchMessages needs `history: true`/));
 });
