@@ -177,6 +177,38 @@ for (const [label, make, skipped] of implementations) {
     if (d instanceof PgBotDirectory) assert.equal(await d.isInstalled(guild), false);
     if (d instanceof MemoryBotDirectory) assert.equal(d.installed.has(guild), false);
   });
+
+  test(`${label}: what bots made: a create's key once, its channel once Discord answers, and only the live ones`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, b, guild } = ids();
+    await d.upsertBot({ id: a, name: `n${a}` });
+    await d.upsertBot({ id: b, name: `n${b}` });
+    const entry = { guild, parent: C1, kind: "thread" as const, name: "ticket-1" };
+    assert.equal(await d.startCreate(a, "k1", entry), null, "new");
+    const pending = await d.startCreate(a, "k1", { ...entry, name: "other" });
+    assert.deepEqual({ ...pending, at: 0 }, { ...entry, channel: null, at: 0 }, "a retry gets the first run's row, still waiting");
+    assert.ok(Math.abs(pending!.at - Date.now()) < 60_000);
+    // Another bot's key of the same text is its own.
+    assert.equal(await d.startCreate(b, "k1", entry), null);
+    await d.finishCreate(a, "k1", "900000000000000001");
+    assert.equal((await d.startCreate(a, "k1", entry))!.channel, "900000000000000001");
+    assert.equal((await d.createdChannel(a, "900000000000000001"))!.kind, "thread");
+    assert.equal(await d.createdChannel(b, "900000000000000001"), null, "another bot's");
+    // A refused create is forgotten; a finished one is not.
+    await d.abortCreate(b, "k1");
+    assert.equal(await d.startCreate(b, "k1", entry), null);
+    await d.abortCreate(a, "k1");
+    assert.ok(await d.createdChannel(a, "900000000000000001"));
+    await d.startCreate(a, "k2", { guild, parent: null, kind: "channel", name: "ticket-2" });
+    await d.finishCreate(a, "k2", "900000000000000002");
+    assert.deepEqual(await d.createdIn(a, guild, "channel"), ["900000000000000002"]);
+    assert.deepEqual(await d.createdIn(a, guild, "thread"), ["900000000000000001"]);
+    await d.forgetCreated(a, "900000000000000002");
+    assert.equal(await d.createdChannel(a, "900000000000000002"), null);
+    assert.deepEqual(await d.createdIn(a, guild, "channel"), []);
+    // A retry of the event that deleted it still gets its id back, and makes nothing.
+    assert.equal((await d.startCreate(a, "k2", entry))!.channel, "900000000000000002");
+  });
 }
 
 test("postgres: a guild holds at most 100 bots", { skip }, async () => {

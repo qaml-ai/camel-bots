@@ -32,7 +32,7 @@ export interface GuildBot {
   channels: Snowflake[];
 }
 
-export interface BotDirectory {
+export interface BotDirectory extends CreatedChannels {
   /**
    * Add or change a bot's profile (not its app: a new one starts on the shared app); a shared bot's new name or prefix
    * is checked against every guild it is in. A save racing a delete may add the bot again, but never under an app.
@@ -75,6 +75,36 @@ export interface BotDirectory {
   /** Install tracking from the gateway (GUILD_CREATE / GUILD_DELETE). */
   guildInstalled(guild: Snowflake, name: string): Promise<void>;
   guildRemoved(guild: Snowflake): Promise<void>;
+}
+
+/** A channel or thread a bot made (or is making: `channel` null until Discord answers). */
+export interface CreatedChannel {
+  guild: Snowflake;
+  /** A thread's channel, or a channel's category. */
+  parent: Snowflake | null;
+  kind: "channel" | "thread";
+  name: string;
+  channel: Snowflake | null;
+  /** When the create was recorded, epoch ms. */
+  at: number;
+}
+
+/** What bots made in Discord (migrations/034_discord_created.sql): the channels and threads they may manage. */
+export interface CreatedChannels {
+  /**
+   * Record a create under its idempotency key before Discord is asked: null when it is new, else the row a run of the
+   * same event recorded (with its channel, or null when that run never heard back).
+   */
+  startCreate(bot: string, key: string, entry: Omit<CreatedChannel, "channel" | "at">): Promise<CreatedChannel | null>;
+  finishCreate(bot: string, key: string, channel: Snowflake): Promise<void>;
+  /** Discord refused it: forget the key (while no channel is recorded for it). */
+  abortCreate(bot: string, key: string): Promise<void>;
+  /** A live channel or thread the bot made. */
+  createdChannel(bot: string, channel: Snowflake): Promise<CreatedChannel | null>;
+  /** The live ones of a kind the bot made in a guild. */
+  createdIn(bot: string, guild: Snowflake, kind: CreatedChannel["kind"]): Promise<Snowflake[]>;
+  /** Deleted, or found gone. */
+  forgetCreated(bot: string, channel: Snowflake): Promise<void>;
 }
 
 export class BindingConflict extends Error {
@@ -136,6 +166,8 @@ export class MemoryBotDirectory implements BotDirectory {
   readonly #sent = new Map<string, string>();
   readonly #dm = new Map<Snowflake, string>();
   readonly installed = new Map<Snowflake, string>();
+  /** bot → key → what it made */
+  readonly #created = new Map<string, Map<string, CreatedChannel & { deleted?: true }>>();
   readonly #maxSent: number;
 
   constructor({ maxSent = 10_000 } = {}) {
@@ -254,6 +286,37 @@ export class MemoryBotDirectory implements BotDirectory {
 
   async guildInstalled(guild: Snowflake, name: string) {
     this.installed.set(guild, name);
+  }
+
+  async startCreate(bot: string, key: string, entry: Omit<CreatedChannel, "channel" | "at">) {
+    const rows = this.#created.get(bot) ?? new Map();
+    this.#created.set(bot, rows);
+    const prior = rows.get(key);
+    if (prior) return { ...prior };
+    rows.set(key, { ...entry, channel: null, at: Date.now() });
+    return null;
+  }
+
+  async finishCreate(bot: string, key: string, channel: Snowflake) {
+    const row = this.#created.get(bot)?.get(key);
+    if (row) row.channel = channel;
+  }
+
+  async abortCreate(bot: string, key: string) {
+    if (this.#created.get(bot)?.get(key)?.channel === null) this.#created.get(bot)!.delete(key);
+  }
+
+  async createdChannel(bot: string, channel: Snowflake) {
+    for (const row of this.#created.get(bot)?.values() ?? []) if (row.channel === channel && !row.deleted) { const { deleted: _, ...found } = row; return found; }
+    return null;
+  }
+
+  async createdIn(bot: string, guild: Snowflake, kind: CreatedChannel["kind"]) {
+    return [...(this.#created.get(bot)?.values() ?? [])].filter(row => row.guild === guild && row.kind === kind && row.channel && !row.deleted).map(row => row.channel!);
+  }
+
+  async forgetCreated(bot: string, channel: Snowflake) {
+    for (const row of this.#created.get(bot)?.values() ?? []) if (row.channel === channel) row.deleted = true;
   }
 
   async guildRemoved(guild: Snowflake) {

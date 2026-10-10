@@ -7,7 +7,7 @@
 import type { Db, Sql } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { BotManifest, Snowflake } from "../types.ts";
-import { BindingConflict, checkCollision, validateChannels, validateProfile, type BotDirectory, type BotProfile, type GuildBot } from "./directory.ts";
+import { BindingConflict, checkCollision, validateChannels, validateProfile, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot } from "./directory.ts";
 
 interface BotRow {
   bot: string;
@@ -36,6 +36,10 @@ async function lockGuilds(sql: Sql, guilds: Snowflake[]) {
 }
 
 const BOT_COLUMNS = "b.bot, b.name, b.description, b.prefix, b.app";
+
+interface CreatedRow { guild: string; parent: string | null; kind: "channel" | "thread"; name: string; channel: string | null; created_at: Date }
+const CREATED_COLUMNS = "guild, parent, kind, name, channel, created_at";
+const created = (row: CreatedRow): CreatedChannel => ({ guild: row.guild, parent: row.parent, kind: row.kind, name: row.name, channel: row.channel, at: row.created_at.getTime() });
 
 /** The shared app's bots in a guild: the ones a shared bot's name and prefix must not collide with. */
 async function guildProfiles(sql: Sql | Db, guild: Snowflake): Promise<BotProfile[]> {
@@ -214,6 +218,41 @@ export class PgBotDirectory implements BotDirectory {
 
   async guildRemoved(guild: Snowflake): Promise<void> {
     await this.#db.query("update discord_guilds set installed = false, updated_at = now() where guild = $1", [guild]);
+  }
+
+  async startCreate(bot: string, key: string, entry: Omit<CreatedChannel, "channel" | "at">): Promise<CreatedChannel | null> {
+    const { rowCount } = await this.#db.query(
+      "insert into discord_created (bot, key, guild, parent, kind, name) values ($1, $2, $3, $4, $5, $6) on conflict (bot, key) do nothing",
+      [bot, key, entry.guild, entry.parent, entry.kind, entry.name],
+    );
+    if (rowCount) return null;
+    const { rows } = await this.#db.query<CreatedRow>(`select ${CREATED_COLUMNS} from discord_created where bot = $1 and key = $2`, [bot, key]);
+    return rows[0] ? created(rows[0]) : null;
+  }
+
+  async finishCreate(bot: string, key: string, channel: Snowflake): Promise<void> {
+    await this.#db.query("update discord_created set channel = $3 where bot = $1 and key = $2", [bot, key, channel]);
+  }
+
+  async abortCreate(bot: string, key: string): Promise<void> {
+    await this.#db.query("delete from discord_created where bot = $1 and key = $2 and channel is null", [bot, key]);
+  }
+
+  async createdChannel(bot: string, channel: Snowflake): Promise<CreatedChannel | null> {
+    const { rows } = await this.#db.query<CreatedRow>(`select ${CREATED_COLUMNS} from discord_created where channel = $2 and bot = $1 and not deleted`, [bot, channel]);
+    return rows[0] ? created(rows[0]) : null;
+  }
+
+  async createdIn(bot: string, guild: Snowflake, kind: CreatedChannel["kind"]): Promise<Snowflake[]> {
+    const { rows } = await this.#db.query<{ channel: string }>(
+      "select channel from discord_created where bot = $1 and guild = $2 and kind = $3 and channel is not null and not deleted order by created_at",
+      [bot, guild, kind],
+    );
+    return rows.map((r) => r.channel);
+  }
+
+  async forgetCreated(bot: string, channel: Snowflake): Promise<void> {
+    await this.#db.query("update discord_created set deleted = true where bot = $1 and channel = $2", [bot, channel]);
   }
 
   /** Whether the app is in a guild, as the gateway last said. */
