@@ -33,7 +33,7 @@ the token card open (`/bots/<bot>?fix=token`). camel-builder's `list_apps` gives
 
 ## Sending is off by default
 
-`OWNER_NOTICES=send` turns sending on. Without it, incidents are still kept, and nothing is sent or recorded in
+`OWNER_NOTICES (on unless set to off)` turns sending on. Without it, incidents are still kept, and nothing is sent or recorded in
 `owner_notices`. To see who would be told now, and what:
 
 ```sh

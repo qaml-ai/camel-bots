@@ -80,8 +80,8 @@ const node = await createNode({
     ...(env.OPS_MCP_USERS ? { mcpUsers: env.OPS_MCP_USERS.split(",").map(id => id.trim()).filter(Boolean) } : {}),
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
   },
-  // OWNER_NOTICES=send: tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); off by default.
-  ownerNotices: { send: env.OWNER_NOTICES === "send" },
+  // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
+  ownerNotices: { send: env.OWNER_NOTICES !== "off" },
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
 });
