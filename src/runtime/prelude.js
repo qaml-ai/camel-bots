@@ -10,7 +10,15 @@
   // Every call the bot makes, so the handler's end can wait for those it did not await (v8-exec fails an execution
   // that returns with calls in flight, and a forgotten `await ctx.reply(...)` is an easy mistake).
   const calls = [];
+  // The bridge takes a call's arguments up to 128 KB of JSON; past that it throws a bare "Sandbox bridge string exceeds
+  // size limit". Say which call, and what to do, instead.
+  const ARGUMENT_CHARS = 128 * 1024;
+  const CTX_NAMES = { sql_exec: "ctx.sql.exec (or ctx.kv.set)", sql_query: "ctx.sql.query (or ctx.kv)", discord_send: "ctx.discord.send", reply: "ctx.reply", discord_edit: "ctx.discord.edit", ai: "ctx.ai", fetch: "ctx.fetch" };
   const call = (name, args) => {
+    const size = (JSON.stringify(args) ?? "").length;
+    if (size > ARGUMENT_CHARS) {
+      return Promise.reject(new RangeError(`${CTX_NAMES[name] ?? name} was given ${size} characters; one call takes at most ${ARGUMENT_CHARS} (128 KB). Pass less at once: split a big value or row into several, keep long text in a file, or trim what goes to the model.`));
+    }
     const promise = tools[name](args);
     calls.push(promise);
     return promise;

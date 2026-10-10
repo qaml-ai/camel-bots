@@ -362,6 +362,24 @@ test("bot code cannot reach the network, the filesystem or the process", { skip,
   assert.deepEqual(JSON.parse(calls[0][2] as string), { globals: [], import: "Module imports are disabled in codemode", fs: "Unknown tool", tool: "Unknown tool" });
 });
 
+test("a ctx call past the bridge's 128 KB says which call and what to do, and the bot can catch it", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        try { await ctx.kv.set("big", "x".repeat(200000)); } catch (error) { ctx.log("caught:", error.message); }
+        await ctx.kv.set("small", "ok");
+        await ctx.discord.send("c9", "y".repeat(140000));
+      },
+    };
+  `);
+  const { host } = fakeHost();
+  const result = await run(bot, events.message, host);
+  assert.equal(result.reason, "code");
+  assert.match(result.error!, /^RangeError: ctx\.discord\.send was given \d+ characters; one call takes at most 131072 \(128 KB\)/);
+  assert.match(result.logs[0]!.message, /^caught: ctx\.sql\.exec \(or ctx\.kv\.set\) was given \d+ characters/);
+  assert.doesNotMatch(result.error!, /Sandbox bridge/);
+});
+
 test("errors: bot errors come back with message and stack; host errors are the bot's to catch", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     function explode() { throw new TypeError("bad input"); }

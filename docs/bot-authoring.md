@@ -82,6 +82,7 @@ A good habit is to create tables on first use: `create table if not exists ...`.
 | Bytes from one query | 4 MB | the query fails |
 | Changes saved by one event | 16 MB | the event's writes are not saved |
 | Integers | ±2^53 | larger values read back as an error: store them as text |
+| One `ctx` call's arguments (a SQL row or kv value, a message, a prompt) | 128 KB of JSON | a `RangeError` naming the call: split a big value into several rows or keys, or send less at once |
 
 ## Errors
 
