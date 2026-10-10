@@ -1,5 +1,6 @@
-// camel-builder's uninstall (behind the person's approval, like delete_bot) and request_client_secret (a secure page
-// for an own app's client secret, like request_bot_token's): a real node on Postgres, Discord faked at its HTTP
+// camel-builder's uninstall (behind the person's approval, like delete_bot), request_client_secret (a secure page
+// for an own app's client secret, like request_bot_token's), and adding a bot under its own app to channels: request_install
+// only once the app's OAuth2 page has our redirect, else list_channels and add_channel. A real node on Postgres, Discord faked at its HTTP
 // boundary, camelRun at its API (tests/camelrun.ts).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -156,4 +157,42 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   // Declined: done false.
   assert.ok((await call("request_client_secret", { app: own.id }, { key: "sec-2" })).asked);
   assert.deepEqual((await call("request_client_secret", { app: own.id }, { key: "sec-2", answer: { action: "decline" } })).value, { done: false, reason: "The person chose not to add it now" });
+
+  // A bot under that app, published, whose app was invited to a server by hand: in no channel there yet.
+  const made = await api(ana, "POST", "/api/bots", { appId: own.id, description: "Tallies" });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const tally = made.body.id as string;
+  own.guilds = [{ id: GUILD, name: "Test server" }];
+  // Not published yet: add_channel says to publish first.
+  assert.match(String((await call("add_channel", { bot: tally, guild: GUILD, channel: GENERAL })).value), /publish_bot first/);
+  assert.equal((await api(ana, "POST", `/api/bots/${tally}/release`, {})).status, 200);
+  assert.deepEqual((await call("list_installs", { bot: tally })).value.bots[0].servers, [{ id: GUILD, name: "Test server", appInServer: true, channels: [] }]);
+
+  // Its OAuth2 page lacks our redirect, so Discord would refuse the screen: request_install says exactly what to do.
+  const refused = String((await call("request_install", { bot: tally }, { key: "inst-1" })).value);
+  for (const part of [`https://discord.com/developers/applications/${own.id}/oauth2`, `${publicUrl}/auth/install/callback`, "Add Redirect", "Save Changes", "add_channel"]) {
+    assert.ok(refused.includes(part), `${part} in: ${refused}`);
+  }
+
+  // list_channels and add_channel: the app's servers (and its invite link), a server's channels, then one of them.
+  const servers = (await call("list_channels", { bot: tally })).value;
+  assert.deepEqual(servers.servers, [{ id: GUILD, name: "Test server" }]);
+  assert.equal(new URL(servers.invite).searchParams.get("client_id"), own.id);
+  assert.deepEqual((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.map((c: { id: string; botIsIn: boolean }) => [c.id, c.botIsIn]), [[GENERAL, false], [PLAYGROUND, false]]);
+  const put = await call("add_channel", { bot: tally, guild: GUILD, channel: PLAYGROUND });
+  assert.equal(put.error, false, String(put.value));
+  assert.deepEqual(put.value.channels.map((binding: { channelId: string }) => binding.channelId), [PLAYGROUND]);
+  assert.deepEqual((await call("list_channels", { bot: tally, guild: GUILD })).value.channels.map((c: { id: string; botIsIn: boolean }) => [c.id, c.botIsIn]), [[GENERAL, false], [PLAYGROUND, true]]);
+  assert.deepEqual((await call("list_installs", { bot: tally })).value.bots[0].servers, [{ id: GUILD, name: "Test server", appInServer: true, channels: [{ id: PLAYGROUND, name: "playground" }] }]);
+  // Not a channel of that server; a server its app isn't in (with the link that adds it there); a bot on the camel app.
+  assert.match(String((await call("add_channel", { bot: tally, guild: GUILD, channel: "200000000000000099" })).value), /not a text channel of that server/);
+  own.guilds = [];
+  const handler = discord.handler;
+  discord.handler = req => req.path === "/guilds/100000000000000077/channels" ? { status: 403, body: { code: 50001, message: "Missing Access" } } : handler(req);
+  assert.match(String((await call("add_channel", { bot: tally, guild: "100000000000000077", channel: GENERAL })).value), new RegExp(`isn't in that server: share https://discord\\.com/oauth2/authorize\\?client_id=${own.id}`));
+  assert.match(String((await call("list_channels", { bot: "dice" })).value), /camel app: request_install .* \/camel add bot:dice/);
+
+  // Once its owner adds the redirect in the portal, request_install shows Discord's one screen.
+  own.redirects = [`${publicUrl}/auth/install/callback`];
+  assert.ok((await call("request_install", { bot: tally }, { key: "inst-2" })).asked);
 });

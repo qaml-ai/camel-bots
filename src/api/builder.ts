@@ -999,9 +999,7 @@ export class Builder {
       const bot = await this.botFor(caller.owner, args.bot);
       if (args.guild !== undefined && !/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_installs)");
       const listed = await this.config.bots.get(caller.owner, bot.id);
-      if (listed.app && !listed.app.oneScreenInstall) {
-        throw new Error(`@${bot.name} runs under its own Discord app, which has no client secret: the person adds it from the bot's page in the app (Add to Discord), or adds the client secret in its Settings first`);
-      }
+      if (listed.app) await this.checkOneScreen(bot.name, listed.app);
       await db.query(`
         insert into builder_install_requests (id, owner, agent, bot, guild, expires_at)
         values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6)) on conflict (id) do nothing`,
@@ -1024,29 +1022,65 @@ export class Builder {
     throw new Error("It wasn't added: the person closed the card first");
   }
 
-  /** Where the person's bots are: each one's servers (whether its app is in each) and channels there. */
+  /**
+   * Where the person's bots are: each one's servers (whether its app is in each) and channels there. A bot under its
+   * own app lists every server that app is in, also ones where it is in no channel yet (add_channel adds it there).
+   */
   private async installs(owner: string, only?: string) {
     const { bots, db } = this.config;
     const listed = (await bots.list(owner)).filter(entry => !only || entry.id === only).slice(0, MAX_BOTS);
     const guilds = [...new Set(listed.flatMap(entry => entry.bindings.map(binding => binding.guildId)))];
     const shared = new Set((await db.query("select guild from discord_guilds where guild = any($1) and installed", [guilds])).rows.map(row => row.guild as string));
     // An own app's servers, as Discord says now: once per app.
-    const own = new Map<string, Set<string> | null>();
+    const own = new Map<string, Array<{ id: string; name: string }> | null>();
     for (const entry of listed) {
       if (!entry.app || own.has(entry.app.id)) continue;
-      own.set(entry.app.id, await this.appsOn().botGuilds(owner, entry.app.id).then(list => new Set(list.map(guild => guild.id)), () => null));
+      own.set(entry.app.id, await this.appsOn().botGuilds(owner, entry.app.id).catch(() => null));
     }
     return listed.map(entry => {
       type Server = { id: string; name: string | null; appInServer: boolean | null; channels: Array<{ id: string; name: string | null }> };
       const servers = new Map<string, Server>();
+      const appGuilds = entry.app ? own.get(entry.app.id) : undefined;
+      const joined = entry.app ? appGuilds && new Set(appGuilds.map(guild => guild.id)) : shared;
       for (const binding of entry.bindings) {
-        const joined = entry.app ? own.get(entry.app.id) : shared;
         const server: Server = servers.get(binding.guildId) ?? { id: binding.guildId, name: binding.guildName, appInServer: joined ? joined.has(binding.guildId) : null, channels: [] };
         server.channels.push({ id: binding.channelId, name: binding.channelName });
         servers.set(binding.guildId, server);
       }
+      for (const guild of appGuilds ?? []) {
+        if (!servers.has(guild.id)) servers.set(guild.id, { id: guild.id, name: guild.name, appInServer: true, channels: [] });
+      }
       return { id: entry.id, name: entry.name, status: entry.status, app: entry.app ? entry.app.name : "camel", servers: [...servers.values()] };
     });
+  }
+
+  /**
+   * Whether Discord's one screen (request_install) can add a bot under its own app: the app needs its client secret,
+   * and camel bots' install redirect among its OAuth2 redirects, which only its owner can add (Discord refuses the
+   * screen otherwise: "Invalid OAuth2 redirect_uri"). If not, an error that says exactly what to do instead.
+   */
+  private async checkOneScreen(botName: string, app: { id: string; name: string; oneScreenInstall: boolean }) {
+    const redirect = new URL("/auth/install/callback", this.config.publicUrl).toString();
+    const instead = `Instead, add it yourself: list_channels (bot) says which servers ${app.name} is in and their channels, and add_channel puts it in the channel the person names; for a server ${app.name} isn't in, share list_channels' invite link first.`;
+    if (!app.oneScreenInstall) {
+      throw new Error(`@${botName} runs under its own Discord app, ${app.name}, which has no client secret, so Discord's screen can't add it. ${instead} (Or request_client_secret, then request_install.)`);
+    }
+    if (!(await this.appsOn().hasRedirect(app.id, redirect))) {
+      throw new Error(
+        `Discord would refuse the Add to Discord screen for ${app.name} ("Invalid OAuth2 redirect_uri"): its OAuth2 page doesn't list camel bots' redirect. ` +
+        `For that screen, tell the person exactly this: open https://discord.com/developers/applications/${app.id}/oauth2, under Redirects click Add Redirect, paste ${redirect}, and click Save Changes; then call request_install again. ${instead}`);
+    }
+  }
+
+  /** A bot of the owner's under its own app, for list_channels and add_channel; a bot on the camel app is an error. */
+  private async ownAppBot(owner: string, ref: string) {
+    const found = await this.botFor(owner, ref);
+    const listed = await this.config.bots.get(owner, found.id);
+    if (!listed.app) {
+      throw new Error(`@${found.name} runs on the camel app: request_install shows the person Discord's screen to pick a server and channel, or they run /camel add bot:${found.name} in the channel (with Manage Server or Manage Channels there)`);
+    }
+    if (listed.app.status !== "ready") throw new Error(`${listed.app.name} needs a new bot token first (request_bot_token with app ${listed.app.id})`);
+    return { ...found, app: listed.app, released: listed.releasedVersion !== null, bindings: listed.bindings };
   }
 
   /** A token request's page, which its url input opens: `<publicUrl>/connect/<id>`. */
@@ -1333,8 +1367,45 @@ export class Builder {
           return { bots: await this.installs(owner, args.bot === undefined ? undefined : (await this.botFor(owner, args.bot)).id) };
         },
       }),
+      list_channels: tool({
+        description: "For a bot under the person's own Discord app: the servers that app is in (with `invite`, the link that adds the app to another server), and with `guild`, that server's text channels, each with whether the bot is in it. Then add_channel.",
+        input: schema.Object({ bot, guild: schema.Optional(schema.String({ description: "A server's id (from this tool without it)" })) }),
+        execute: async (args, context) => {
+          const { owner } = await this.caller(context.identity);
+          const found = await this.ownAppBot(owner, args.bot);
+          const invite = appInstallUrl(found.app.id);
+          if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: await this.appsOn().botGuilds(owner, found.app.id) };
+          if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels without it lists them)");
+          const bound = new Set(found.bindings.filter(binding => binding.guildId === args.guild).map(binding => binding.channelId));
+          let channels: Awaited<ReturnType<Bots["channels"]>>;
+          try { channels = await this.config.bots.channels(args.guild, found.id); }
+          catch (error) {
+            if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild)} with the person to add it, then call this again`);
+            throw error;
+          }
+          return { bot: { id: found.id, name: found.name }, guild: args.guild, channels: channels.map(channel => ({ ...channel, botIsIn: bound.has(channel.id) })) };
+        },
+      }),
+      add_channel: tool({
+        description: "Put a bot under the person's own Discord app in a channel they named (list_channels gives the ids): it then reads every message there and its commands work there. Call it only for a channel the person asked for. A bot on the camel app is added with request_install instead.",
+        input: schema.Object({ bot, guild: schema.String({ description: "The server's id" }), channel: schema.String({ description: "The channel's id" }) }),
+        execute: async (args, context) => {
+          const { owner } = await this.caller(context.identity);
+          const found = await this.ownAppBot(owner, args.bot);
+          if (!found.released) throw new Error(`@${found.name} has no published version yet: publish_bot first (the person approves it), then add_channel`);
+          if (!/^\d{15,21}$/.test(args.guild) || !/^\d{15,21}$/.test(args.channel)) throw new Error("guild and channel: Discord ids (list_channels)");
+          let after: Awaited<ReturnType<Bots["bind"]>>;
+          try { after = await this.config.bots.bind(found.id, args.guild, args.channel); }
+          catch (error) {
+            if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild)} with the person to add it, then call this again`);
+            throw error;
+          }
+          console.log(JSON.stringify({ type: "builder_add_channel", bot: found.id, app: found.app.id, guild: args.guild, channel: args.channel }));
+          return { bot: { id: found.id, name: found.name }, added: { guild: args.guild, channel: args.channel }, channels: after.bindings };
+        },
+      }),
       request_install: tool({
-        description: "Show the person an Add to Discord card in the chat: it opens Discord's own screen, where they pick a server and a channel, and adds the bot there (released first when it needs it). `guild` (list_installs) starts it on that server only. Returns once they did: done, with the server and channel, or done false when they chose not to. A bot under its own Discord app needs that app's client secret first.",
+        description: "Show the person an Add to Discord card in the chat: it opens Discord's own screen, where they pick a server and a channel, and adds the bot there (released first when it needs it). `guild` (list_installs) starts it on that server only. Returns once they did: done, with the server and channel, or done false when they chose not to. A bot under its own Discord app needs that app's client secret and camel bots' redirect on its OAuth2 page; without them this says what to do, and list_channels with add_channel add it instead.",
         input: schema.Object({ bot, guild: schema.Optional(schema.String({ description: "A server's id, to add it there only" })) }),
         timeoutMs: 60_000,
         execute: async (args, context) => this.requestInstall(await this.caller(context.identity), args, context),

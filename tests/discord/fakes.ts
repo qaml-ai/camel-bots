@@ -260,6 +260,8 @@ export interface FakeApp {
   commands: any[];
   /** Guilds the bot is in. */
   guilds: Array<{ id: string; name: string }>;
+  /** Its OAuth2 redirects, which only its owner can change (in the portal): a PATCH ignores them, as Discord does. */
+  redirects: string[];
 }
 
 /**
@@ -278,7 +280,7 @@ export class FakeApps {
     const id = partial.id ?? `70000000000000${String(n).padStart(4, "0")}`;
     const app: FakeApp = {
       id, token: partial.token ?? `${Buffer.from(id).toString("base64url")}.GaBcDe.${"x".repeat(30)}${n}`, botUserId: id, owner: "300000000000000001",
-      username: `app${n}`, avatar: null, banner: null, description: "", flags: 1 << 19, keys: ed25519(), endpoint: null, codeGrant: false, commands: [], guilds: [],
+      username: `app${n}`, avatar: null, banner: null, description: "", flags: 1 << 19, keys: ed25519(), endpoint: null, codeGrant: false, commands: [], guilds: [], redirects: [],
       ...partial,
     };
     this.apps.set(app.token, app);
@@ -306,7 +308,7 @@ export class FakeApps {
     const view = () => ({
       id: app.id, name: `App ${app.username}`, description: app.description, verify_key: app.keys.publicKeyHex, flags: app.flags, bot: { id: app.botUserId },
       ...(app.team ? { team: app.team, owner: { id: "0" } } : { owner: { id: app.owner } }), bot_require_code_grant: app.codeGrant, interactions_endpoint_url: app.endpoint,
-      approximate_guild_count: app.guilds.length,
+      approximate_guild_count: app.guilds.length, redirect_uris: app.redirects,
     });
     if (path === "/applications/@me" && req.method === "GET") return { body: view() };
     if (path === "/applications/@me" && req.method === "PATCH") {

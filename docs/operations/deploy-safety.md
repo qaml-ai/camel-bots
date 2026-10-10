@@ -71,7 +71,7 @@ before the bot runs:
 - `/internal/events` keeps answering 503 while draining. The sender now lets the row go, and the retry lands once the
   draining node has released the bot, which the new owner then takes.
 - The bring-your-own apps' gateways are handed off like the shared app's: closed with 4000, their sessions saved under
-  `app:<id>`, and resumed by the next node that connects the app within 2 min.
+  `app:<id>:<token generation>`, and resumed by the next node that connects the app with that token within 2 min.
 - The drain logs `drained` with its duration.
 
 ## Status
@@ -80,7 +80,7 @@ before the bot runs:
 |---|---|---|
 | Durable inbox, delivery dedup in the bot, retry to the next owner, interactions finalized only on giving up | 1, 2, 3, 5, 8 | pending |
 | Discord `nonce` for message sends | 8 | pending |
-| Bring-your-own gateway handoff on drain | 6 | pending |
+| Bring-your-own gateway handoff on drain | 6 | dd21573 |
 | `drained` log line | 13 | pending |
 
 Left as they are: alarms (finding 4) keep their lease, because deleting the row only once the handler has committed

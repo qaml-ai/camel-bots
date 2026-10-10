@@ -2,8 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { LoaderCircle, Plug, Rocket } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, ApiError, type Bot } from "@/api";
+import { api, type Bot } from "@/api";
 import { errorText, keys } from "@/api/queries";
+import { picksHere } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
 import { type Anchor, dismiss, dismissed as readDismissed, releaseCard } from "@/lib/release-cards";
 import { BLURPLE, Embed, GREEN } from "./cards";
@@ -112,7 +113,7 @@ function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       setSince(Date.now());
     },
     onError: (error) => {
-      if (error instanceof ApiError && error.code === "needs_client_secret")
+      if (picksHere(error))
         void navigate({
           to: "/bots/$botId",
           params: { botId: bot.id },
@@ -135,7 +136,7 @@ function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       <Embed accent={BLURPLE}>
         <p className="text-sm font-semibold text-dc-strong">@{bot.name} is published. Add it to Discord?</p>
         <p className="text-[13px] text-muted-foreground">Discord's own screen picks the server and the channel, in a new tab.</p>
-        {open.isError && !(open.error instanceof ApiError && open.error.code === "needs_client_secret") ? (
+        {open.isError && !picksHere(open.error) ? (
           <p role="alert" className="text-sm text-dc-red-text">
             {errorText(open.error)}
           </p>

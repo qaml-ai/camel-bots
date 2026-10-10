@@ -221,6 +221,13 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   const stored = (await pool().query("select client_secret from discord_apps where application_id = $1", [own.id])).rows[0].client_secret as string;
   assert.ok(stored.startsWith("aes:") && !stored.includes(ownSecret!));
   assert.equal((await call(ana, "GET", `/api/bots/${tally.id}`)).body.app.oneScreenInstall, true);
+  // Discord refuses its screen until our redirect is on the app's OAuth2 page, which only its owner can add: until
+  // then, a 409 that says what to add where, and the add link picks the channel in camel bots instead.
+  const missing = (await call(ana, "GET", `/api/bots/${tally.id}/install`)).body.error;
+  assert.equal(missing.code, "needs_redirect");
+  assert.ok(missing.message.includes(`${publicUrl}/auth/install/callback`) && missing.message.includes(`https://discord.com/developers/applications/${own.id}/oauth2`), missing.message);
+  assert.equal((await fetch(`${base}/bots/${tally.id}/add`, { redirect: "manual", headers: { cookie: ana } })).headers.get("location"), `/bots/${tally.id}?pick=1`);
+  own.redirects = [`${publicUrl}/auth/install/callback`];
 
   const ownLink = await link().then(() => call(ana, "GET", `/api/bots/${tally.id}/install`)).then(answer => new URL(answer.body.url));
   assert.deepEqual([ownLink.searchParams.get("client_id"), ownLink.searchParams.get("scope")], [own.id, "bot applications.commands identify webhook.incoming"]);

@@ -89,11 +89,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   /**
    * The link to Discord's one screen for the user's bot: `guild` locks the server (else Discord's picker starts on the
-   * last one used); `request`, the chat's install request it answers. A bot under its own app needs its client secret.
+   * last one used); `request`, the chat's install request it answers. A bot under its own app needs its client secret,
+   * and our redirect among its app's OAuth2 redirects (else Discord refuses the screen): without either, 409, and its
+   * page picks the channel instead.
    */
   const installLink = async (user: string, bot: string, guild?: string, request?: string) => {
     const app = (await bots.get(user, bot)).app;
     if (app && !app.oneScreenInstall) throw new ApiError(409, "needs_client_secret", "Add the app's client secret first (Settings), or pick the channel here");
+    if (app && config.apps && !(await config.apps.hasRedirect(app.id, installRedirect))) {
+      throw new ApiError(409, "needs_redirect", `Add ${installRedirect} under Redirects on ${app.name}'s OAuth2 page in Discord's developer portal (https://discord.com/developers/applications/${app.id}/oauth2) and save, or pick the channel here`);
+    }
     const start = guild ?? (await bots.lastGuild(user)) ?? undefined;
     const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: user, e: Date.now() + INSTALL_MS, ...(app ? { a: app.id } : {}), ...(request ? { r: request } : {}) })).toString("base64url"));
     return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, ...(start ? { guildId: start, lockGuild: !!guild } : {}) });
@@ -252,8 +257,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       step("discord");
       return go(link);
     } catch (error) {
-      if (error instanceof ApiError && error.code === "needs_client_secret") {
-        step("pick");
+      if (error instanceof ApiError && (error.code === "needs_client_secret" || error.code === "needs_redirect")) {
+        step("pick", { reason: error.code });
         return go(`/bots/${encodeURIComponent(params.id)}?pick=1`);
       }
       console.error(JSON.stringify({ type: "install_failed", stage: "link", bot: params.id, error: (error as Error).message }));
@@ -583,7 +588,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files/{path}", summary: "One file of a version (path may contain /)", response: S.FileContent },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },
   { method: "POST", path: "/api/bots/{id}/versions/{version}/rollback", summary: "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix)", response: S.Version },
-  { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 (a bot under its own app: 409 needs_client_secret until the app has one)", query: { guildId: "Only this server (else Discord's picker starts on the last one used)" }, response: S.InstallLink },
+  { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)", query: { guildId: "Only this server (else Discord's picker starts on the last one used)" }, response: S.InstallLink },
   { method: "GET", path: "/api/bots/{id}/changes", summary: "What publishing now would release: the next version and the code files changed since the live one", response: S.BotChanges },
   { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel", body: S.CreateBinding, response: S.Bot, status: 201 },
   { method: "DELETE", path: "/api/bots/{id}/bindings/{guildId}/{channelId}", summary: "Take the bot out of a channel", status: 204 },

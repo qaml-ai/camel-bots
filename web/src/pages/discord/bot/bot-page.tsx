@@ -13,6 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { usesInLastDay } from "@/lib/activity";
 import { statusLine } from "@/lib/status";
 import { ago } from "@/lib/time";
+import { picksHere } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { AddToDiscord, type Returned } from "../../bot/add/add-to-discord";
 import { useLive } from "../../bot/dashboard/use-live";
@@ -202,7 +203,11 @@ function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
   const go = useMutation({
     mutationFn: () => api.installUrl(bot.id),
     onSuccess: (url) => window.location.assign(url),
-    onError: (error) => toast.error(errorText(error)),
+    onError: (error) => {
+      // Its own app isn't ready for Discord's screen (no redirect yet): pick the channel here, saying why.
+      if (picksHere(error)) onPick();
+      toast.error(errorText(error));
+    },
   });
   const oneScreen = !bot.app || bot.app.oneScreenInstall;
   const add = (

@@ -214,6 +214,8 @@ interface RawApplication {
   bot_require_code_grant?: boolean;
   interactions_endpoint_url?: string | null;
   approximate_guild_count?: number;
+  /** Its OAuth2 redirects: the bot token can read them, but not set them (Discord ignores them in a PATCH). */
+  redirect_uris?: string[];
 }
 
 interface RawBotUser {
@@ -463,6 +465,20 @@ export class DiscordApps {
     }
     await this.#options.db.query("update discord_apps set client_secret = $2, updated_at = now() where application_id = $1", [applicationId, sealed]);
     return (await this.get(owner, applicationId))!;
+  }
+
+  /**
+   * Whether `uri` is among the app's OAuth2 redirects, as Discord says now. Only its owner can add one (on the app's
+   * OAuth2 page); without it Discord refuses the install screen ("Invalid OAuth2 redirect_uri"). False when Discord
+   * couldn't be asked.
+   */
+  async hasRedirect(applicationId: Snowflake, uri: string): Promise<boolean> {
+    try {
+      const { rest } = await this.client(applicationId);
+      return ((await rest.get<RawApplication>("/applications/@me")).redirect_uris ?? []).includes(uri);
+    } catch {
+      return false;
+    }
   }
 
   /** The app's client secret, or null when none is set. Never log it. */

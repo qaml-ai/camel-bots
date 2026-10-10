@@ -39,6 +39,14 @@ export function errorText(error: unknown): string {
   return "Something went wrong. Try again.";
 }
 
+/**
+ * Whether Discord's one screen can't add this bot yet (its own app has no client secret, or not our redirect), so its
+ * page picks the channel instead.
+ */
+export function picksHere(error: unknown): boolean {
+  return error instanceof ApiError && (error.code === "needs_client_secret" || error.code === "needs_redirect");
+}
+
 /** What a failed Discord sign-in (`/?signinError=<code>`) means. */
 export function signinErrorText(code: string): string {
   if (code === "access_denied") return "You cancelled on Discord. Sign in whenever you're ready.";

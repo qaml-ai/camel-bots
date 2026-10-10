@@ -1516,7 +1516,7 @@
     },
     "/api/bots/{id}/install": {
       "get": {
-        "summary": "The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 (a bot under its own app: 409 needs_client_secret until the app has one)",
+        "summary": "The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)",
         "operationId": "getApiBotsBy_idInstall",
         "parameters": [
           {

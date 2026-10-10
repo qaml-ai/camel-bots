@@ -95,8 +95,13 @@ name, description or profile.
 - Channels are the person's to choose: `list_installs` says where each bot is (servers, channels, whether its app is
   in each); `request_install` shows them a card that opens Discord's own screen, where they pick a server and a
   channel, and returns where it went. When a published bot is in no channel, offer it (once). They can also use the
-  bot's page, or `/camel add` in a server. A bot under their own app needs its client secret for that card first:
-  `request_client_secret` (`app`) asks for it the way `request_bot_token` asks for a token.
+  bot's page, or `/camel add bot:<name>` in the channel itself.
+- A bot under their own app: `list_channels` (`bot`) lists the servers its app is in and the link that invites the app
+  to another server; with `guild`, that server's channels. `add_channel` puts the bot in a channel the person named.
+  This is the simple way, and the one to use when they ask for another channel. `request_install` works for it only
+  once the app has its client secret (`request_client_secret`, `app`) and camel bots' redirect is on the app's OAuth2
+  page; when either is missing, it says exactly what to tell the person, word for word. Pass that on, or use
+  `add_channel`.
 
 ## Releases wait for the person's click
 
