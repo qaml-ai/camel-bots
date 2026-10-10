@@ -60,7 +60,9 @@ test("a brand-new user lands in the flow, and Create opens the chat with the bot
   await expectStep(page, 2, 3);
   await expect(radio(page, /^Camel's app/)).toBeChecked();
   await expect(page.getByText("Commands like /mochi roll")).toBeVisible();
-  await expect(page.getByText("Commands like /roll")).toBeVisible();
+  // Your own app's card waits under Advanced.
+  await expect(page.getByText("Commands like /roll")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Advanced: use your own Discord app" })).toBeVisible();
   await button(page, "Continue").click();
 
   await expect(page).toHaveURL(/\/new\?step=name$/);
@@ -134,6 +136,8 @@ test("3 steps on Camel's app, 4 on your own app", async ({ page }) => {
   await button(page, "Continue").click();
   await expectStep(page, 2, 3);
 
+  await expect(radio(page, /^Your own app/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Advanced: use your own Discord app" }).click();
   await radio(page, /^Your own app/).check({ force: true });
   await expectStep(page, 2, 4);
   await button(page, "Back").click();

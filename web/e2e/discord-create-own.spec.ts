@@ -23,6 +23,7 @@ async function toConnect(page: Page, mock = "seeded") {
   await page.goto(`/new?mock=${mock}&fast`);
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked, and chat with people");
   await button(page, "Continue").click();
+  await page.getByRole("button", { name: "Advanced: use your own Discord app" }).click();
   await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).click();
   await expect(dots(page)).toContainText("Step 2 of 4");
   await button(page, "Continue").click();

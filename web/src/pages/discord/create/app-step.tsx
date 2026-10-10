@@ -11,9 +11,11 @@ import type { Look } from "./scenes";
 import { StepHead } from "./step-head";
 
 /**
- * Step 2, "Choose how your bot appears in Discord": Camel's app (recommended) or the bot's own app, three short facts
- * each, "See every difference", and one preview showing only the picked option. From 1100 px the cards (with Back and
- * Continue, `nav`) sit on the left and the preview on the right; narrower, the cards come first, then the preview.
+ * Step 2, "Choose how your bot appears in Discord": Camel's app (the default), or the bot's own app behind "Advanced",
+ * three short facts each, "See every difference", and one preview showing only the picked option. From 1100 px the
+ * cards (with Back and Continue, `nav`) sit on the left and the preview on the right; narrower, the cards come first,
+ * then the preview. Own apps cost new people the most (a token to make, keep and replace), so that card shows only once
+ * "Advanced" is opened, or when it's the one picked already.
  */
 export function AppStep({ app, onApp, name, appName, look, connected, kind, me, nav }: {
   app: AppChoice;
@@ -29,12 +31,25 @@ export function AppStep({ app, onApp, name, appName, look, connected, kind, me, 
   nav: ReactNode;
 }) {
   const [comparing, setComparing] = useState(false);
+  // Once shown (opened, or picked from "See every difference"), it stays, so picking Camel's app again keeps both.
+  const [showOwn, setShowOwn] = useState(app === "own" || connected);
+  if (!showOwn && (app === "own" || connected)) setShowOwn(true);
   return (
     <>
       <StepHead title="Choose how your bot appears in Discord" focus>This changes how your bot looks and how people talk to it in Discord. You can switch later.</StepHead>
       <div className="grid gap-3 min-[1100px]:mt-1 min-[1100px]:grid-cols-[360px_minmax(0,520px)] min-[1100px]:gap-10">
         <div className="grid content-start gap-2.5">
-          <AppCards app={app} onApp={onApp} name={name} command={kind.command.name} connected={connected ? appName : null} className="min-[1100px]:grid-cols-1" />
+          <AppCards app={app} onApp={onApp} name={name} command={kind.command.name} connected={connected ? appName : null} showOwn={showOwn} className="min-[1100px]:grid-cols-1" />
+          {showOwn ? null : (
+            <Button variant="grey" size="sm" aria-expanded={false} className="h-7 justify-self-start gap-1 px-2.5 text-[13px]" onClick={() => {
+                setShowOwn(true);
+                // The button goes, so focus moves to the card it showed.
+                requestAnimationFrame(() => document.querySelector<HTMLInputElement>('input[name="show-up"][value="own"]')?.focus());
+              }}>
+              Advanced: use your own Discord app
+              <ChevronRight className="size-3.5" />
+            </Button>
+          )}
           {/* Right under the cards, so the button bar never covers it. It opens the comparison, which gives focus back to it. */}
           <CompareDialog
             open={comparing}
@@ -70,7 +85,7 @@ const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; li
       <>
         Commands like <Pill>{`/${name} ${command}`}</Pill>
       </>,
-      "Ready now, nothing to set up",
+      "Works instantly, with no bot token to manage",
     ],
   },
   {
@@ -92,19 +107,21 @@ const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; li
   },
 ];
 
-/** The two choices, as radio cards. */
-export function AppCards({ app, onApp, name, command, connected, className }: {
+/** The two choices, as radio cards; your own app's only with `showOwn`. */
+export function AppCards({ app, onApp, name, command, connected, showOwn = true, className }: {
   app: AppChoice;
   onApp: (app: AppChoice) => void;
   name: string;
   command: string;
   /** The name of your own app when it's connected already. */
   connected: string | null;
+  showOwn?: boolean;
   className?: string;
 }) {
+  const options = showOwn ? OPTIONS : OPTIONS.filter((option) => option.kind !== "own");
   return (
-    <div role="radiogroup" aria-label="How your bot appears in Discord" className={cn("mt-1 grid grid-cols-2 gap-3 max-md:grid-cols-1 max-md:gap-2", className)}>
-      {OPTIONS.map((option) => {
+    <div role="radiogroup" aria-label="How your bot appears in Discord" className={cn("mt-1 grid gap-3 max-md:grid-cols-1 max-md:gap-2", options.length > 1 ? "grid-cols-2" : "grid-cols-1", className)}>
+      {options.map((option) => {
         const on = app === option.kind;
         return (
           <label
