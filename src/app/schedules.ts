@@ -69,16 +69,18 @@ export const next = (schedule: Spec, after = new Date()) => schedule.cron !== nu
  * its one-time alarms (`ctx.schedule.at`). They share one namespace of names per bot: setting a name replaces what had
  * it (but a manifest's, which only a release changes), and `cancel` removes either kind.
  *
- * Every node runs `Scheduler`, which claims due rows with `for update skip locked`. A repeating schedule moves to its
- * next time in the claim's transaction and its ScheduleEvent is dispatched: it fires at most once per time, even if
- * its node then dies, and a handler that fails is not run again for that time.
+ * Every node runs `Scheduler`, which claims due rows with `for update skip locked` and hands each event to the inbox
+ * (src/app/inbox.ts), which runs it until its owner has, once into the bot. A repeating schedule moves to its next time
+ * in the claim's transaction: it fires once per time, and a handler that fails is not run again for that time.
  *
  * An alarm runs once. Its claim marks it with a token and a lease and dispatches it; the owner, about to run the event,
- * deletes the row only if it still holds that token (`take`), so of any claims made only one runs, and an alarm cancelled
- * or replaced meanwhile does not. When the event never reached its owner (forwarding failed, a node draining), the lease
- * lapses and the alarm is claimed again, up to `alarmAttempts` times; it is then dropped. As with a repeating schedule,
- * a handler that ran and failed is not retried. Alarms due while no node ran fire when one is back, late: the event
- * carries both `scheduledAt` and `firedAt`.
+ * marks the row taken only if it still holds that token (`take`), so of any claims made only one runs, and an alarm
+ * cancelled or replaced before it starts does not; one cancelled once its handler has started still finishes that run.
+ * The row goes once the handler has run (`done`), so an owner that dies mid-handler leaves it for the inbox's retry of
+ * the same claim. When the event never reached its owner, the inbox retries it, and the lease lapses and the alarm is
+ * claimed again, up to `alarmAttempts` times; it is then dropped. As with a repeating schedule, a handler that ran and
+ * failed is not retried. Alarms due while no node ran fire when one is back, late: the event carries both
+ * `scheduledAt` and `firedAt`.
  */
 export class Schedules {
   private readonly db: pg.Pool;
@@ -101,7 +103,7 @@ export class Schedules {
       await client.query(`
         insert into bot_schedules (bot, name, source, cron, interval_ms, next_at) values ($1, $2, 'manifest', $3, $4, $5)
         on conflict (bot, name) do update set source = 'manifest', cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at,
-          data = null, fire_at = null, claim = null, attempts = 0`,
+          data = null, fire_at = null, claim = null, attempts = 0, taken_at = null`,
         [bot, name, schedule.cron, schedule.intervalMs, next(schedule)]);
     }
   }
@@ -130,7 +132,7 @@ export class Schedules {
       insert into bot_schedules (bot, name, source, cron, interval_ms, next_at, data, fire_at)
       select $1, $2, $3, $4, $5, $6, $7, $8 where (select count(*) from bot_schedules where bot = $1 and source = $3 and name <> $2) < $9
       on conflict (bot, name) do update set source = excluded.source, cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at,
-        data = excluded.data, fire_at = excluded.fire_at, claim = null, attempts = 0
+        data = excluded.data, fire_at = excluded.fire_at, claim = null, attempts = 0, taken_at = null
         where bot_schedules.source <> 'manifest'
       returning 1`, [bot, name, source, ...values, limit]);
     if (rows.length) return;
@@ -157,7 +159,7 @@ export class Schedules {
     try {
       await client.query("begin");
       const { rows } = await client.query(`
-        select bot, name, source, cron, interval_ms, next_at, data, fire_at, attempts from bot_schedules where next_at <= now() order by next_at limit $1 for update skip locked`, [limit]);
+        select bot, name, source, cron, interval_ms, next_at, data, fire_at, attempts, taken_at from bot_schedules where next_at <= now() order by next_at limit $1 for update skip locked`, [limit]);
       const now = new Date();
       const events: ScheduleEvent[] = [];
       for (const row of rows) {
@@ -166,6 +168,10 @@ export class Schedules {
           const schedule: Spec = row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
           await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2", [row.bot, row.name, next(schedule, now)]);
           events.push({ ...base, scheduledAt: (row.next_at as Date).getTime() });
+        } else if (row.taken_at) {
+          // Taken an hour ago and never done: its retries were given up on.
+          await client.query("delete from bot_schedules where bot = $1 and name = $2", [row.bot, row.name]);
+          console.error(JSON.stringify({ type: "alarm_dropped", bot: row.bot, name: row.name, taken: true, scheduledAt: (row.fire_at as Date).toISOString() }));
         } else if (row.attempts >= SCHEDULE_LIMITS.alarmAttempts) {
           await client.query("delete from bot_schedules where bot = $1 and name = $2", [row.bot, row.name]);
           console.error(JSON.stringify({ type: "alarm_dropped", bot: row.bot, name: row.name, attempts: row.attempts, scheduledAt: (row.fire_at as Date).toISOString() }));
@@ -185,13 +191,22 @@ export class Schedules {
   }
 
   /**
-   * On the owner, about to run a claimed alarm: delete it if `claim` is still its claim. False when it is not (cancelled,
-   * replaced, run already, or claimed again since): the event must not run.
+   * On the owner, about to run a claimed alarm: mark it taken if `claim` is still its claim (again, when a retry of the
+   * same claim comes after its node died mid-handler). False when it is not (cancelled, replaced, run already, or
+   * claimed again since): the event must not run. A taken alarm is claimed no more, and is gone in an hour if never done.
    */
   async take(event: ScheduleEvent): Promise<boolean> {
     if (!event.once) return true;
-    const { rowCount } = await this.db.query("delete from bot_schedules where bot = $1 and name = $2 and source = 'alarm' and claim = $3", [event.bot, event.name, event.claim ?? null]);
+    const { rowCount } = await this.db.query(`
+      update bot_schedules set taken_at = coalesce(taken_at, now()), next_at = now() + interval '1 hour'
+      where bot = $1 and name = $2 and source = 'alarm' and claim = $3`, [event.bot, event.name, event.claim ?? null]);
     return rowCount === 1;
+  }
+
+  /** After a taken alarm's handler ran (and its writes, if any, committed): delete it, unless replaced meanwhile. */
+  async done(event: ScheduleEvent): Promise<void> {
+    if (!event.once) return;
+    await this.db.query("delete from bot_schedules where bot = $1 and name = $2 and source = 'alarm' and claim = $3", [event.bot, event.name, event.claim ?? null]);
   }
 
   /** How long until the next schedule or alarm is due, in ms (0 when one is), by the database's clock; null when none is set. */

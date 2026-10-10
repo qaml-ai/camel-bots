@@ -228,8 +228,12 @@ export class Dispatcher {
     const version = await versions.released(event.bot);
     if (!version) return { ran: false, reason: "the bot has no released version" };
     const discord = await this.discordHost(event);
-    // An alarm runs only for the claim that still holds it, which this deletes: once, whichever node claimed it.
+    // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
+    // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again.
     if (event.kind === "schedule" && !(await schedules.take(event))) return { ran: false, reason: "the alarm was cancelled, replaced or claimed again" };
+    const done = async () => {
+      if (event.kind === "schedule") await schedules.done(event).catch(error => console.error(JSON.stringify({ type: "alarm_done_failed", bot: event.bot, error: (error as Error).message })));
+    };
     const host: BotHost = {
       discord,
       sql: database.sql,
@@ -261,6 +265,7 @@ export class Dispatcher {
       }
       if (seen) {
         database.abortEvent();
+        await done();
         return { ran: false, reason: "the event was delivered already" };
       }
     }
@@ -293,6 +298,7 @@ export class Dispatcher {
         catch (error) { database.abortEvent(); console.error(JSON.stringify({ type: "delivery_record_failed", bot: event.bot, error: (error as Error).message })); }
       }
     }
+    await done();
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
     await this.record(version, event, outcome).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     return { ran: true, node: this.options.node, outcome };

@@ -82,11 +82,17 @@ before the bot runs:
 | Discord `nonce` for message sends | 8 | 5473fcf |
 | Bring-your-own gateway handoff on drain | 6 | dd21573 |
 | `drained` log line (with `ms`) | 13 | b45e322 |
+| Alarms through the inbox, taken under their claim and deleted after the run | 4 | this commit |
 
 For the deploy that brought the inbox in, gateway messages were also claimed in `discord_gateway_events`, so nodes from
 before it, which only claim, couldn't run a message a second time. Since then only camel-builder's DMs are claimed
 there.
 
-Left as they are: alarms (finding 4) keep their lease, because deleting the row only once the handler has committed
-would let a cancel race the run. An alarm is lost only if its owner dies mid-handler. `stopTimeout` stays at 120 s
-(the maximum).
+**Alarms (finding 4).** They run through the inbox too, keyed `alarm:<claim>`. The owner marks the row taken under
+its claim (`take`) rather than deleting it, and deletes it only after the handler has run (`done`). A taken alarm is
+claimed no more, so an owner that dies mid-handler leaves it for the inbox to run again under the same claim, once into
+the bot. The caveat: cancelling or replacing an alarm after its handler has started doesn't stop that run (a
+replacement is kept, as its claim differs). An alarm taken and never done, because its retries were given up on, is
+dropped an hour after it was taken.
+
+`stopTimeout` stays at 120 s (the maximum).

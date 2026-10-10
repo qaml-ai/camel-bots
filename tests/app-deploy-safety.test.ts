@@ -22,7 +22,7 @@ const APP_USER = "999000000000000001";
 
 /**
  * `/tally add`: add one to the count, wait on the test's hold server (where a node can be stopped mid-handler), then
- * reply with the count. A mention does the same and replies to the message.
+ * reply with the count. A mention does the same and replies to the message; an alarm posts it in the channel.
  */
 const BOT = `
 export const manifest = { commands: [{ name: "add", description: "Add one" }] };
@@ -36,6 +36,7 @@ async function add(ctx: any, id: string) {
 export default {
   async command(event: any, ctx: any) { await ctx.reply("count " + await add(ctx, event.interaction.id)); },
   async message(event: any, ctx: any) { if (event.message.mentionsBot) await ctx.reply("count " + await add(ctx, event.message.id)); },
+  async schedule(event: any, ctx: any) { await ctx.discord.send(CHANNEL_ID, "alarm count " + await add(ctx, "alarm-" + event.name)); },
 };`;
 
 /** Answers GET /<id> when the test releases it (or at once once `open`). */
@@ -100,12 +101,13 @@ async function cluster() {
       outbound: { allowHttp: true, allow: ["127.0.0.1/32"], timeoutMs: 60_000 },
       ownershipTtlMs: options.ttlMs ?? 30_000,
       inboxTickMs: 50,
+      schedulerTickMs: 50,
     });
     nodes.push(node);
     return node;
   };
   const release = async (node: BotsNode) => {
-    const { script, manifest } = await bundleBot({ "bot.ts": BOT.replace("HOLD", JSON.stringify(hold.url)) }, "bot.ts", { pool: v8 });
+    const { script, manifest } = await bundleBot({ "bot.ts": BOT.replace("HOLD", JSON.stringify(hold.url)).replace("CHANNEL_ID", JSON.stringify(CHANNEL)) }, "bot.ts", { pool: v8 });
     await node.directory.upsertBot({ id: "tally", name: "tally" });
     await node.directory.bind("tally", GUILD, [CHANNEL]);
     await node.release("tally", (await node.versions.create("tally", script, manifest)).version);
@@ -245,4 +247,26 @@ test("an event past its time is given up on, and an interaction's \"thinking…\
   await until(() => c.replies(token).length === 1, 5_000);
   assert.match(c.replies(token)[0], /went wrong/);
   assert.equal((await c.runs(a)).length, 0, "not run");
+});
+
+test("an alarm whose owner is killed mid-handler runs again elsewhere, once, and is gone after", { skip, timeout: 120_000 }, async () => {
+  const c = await cluster();
+  const a = await c.start("node-a", { ttlMs: 1_500 });
+  await c.release(a);
+  await a.db.query("insert into bot_schedules (bot, name, source, next_at, fire_at) values ('tally', 'ring', 'alarm', now(), now())");
+  await until(() => c.hold.seen.includes("alarm-ring"), 15_000);
+  const claim = (await a.db.query("select claim, taken_at from bot_schedules where bot = 'tally' and name = 'ring'")).rows[0];
+  assert.ok(claim.taken_at, "taken, not deleted, while its handler runs");
+  await a.crash();
+  // Only now another node: its inbox sweep reruns the alarm under the same claim, and its scheduler claims it no more.
+  const b = await c.start("node-b", { ttlMs: 1_500 });
+  await until(() => c.hold.seen.filter(id => id === "alarm-ring").length === 2, 15_000);
+  c.hold.releaseLatest("alarm-ring");
+  await until(() => c.rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
+  assert.equal(c.rest.find("POST", `/channels/${CHANNEL}/messages`)[0]!.body.content, "alarm count 1");
+  assert.deepEqual((await c.runs(b, 1)).map(run => [run.ok, run.node]), [[true, "node-b"]]);
+  await done(b, `alarm:${claim.claim}`);
+  assert.equal((await b.db.query("select 1 from bot_schedules where bot = 'tally' and name = 'ring'")).rows.length, 0, "deleted once run");
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(c.hold.seen.filter(id => id === "alarm-ring").length, 2, "not claimed again");
 });

@@ -426,8 +426,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState, ...appGatewayOptions });
     appGateways.start();
   }
-  // An alarm is retried by its own lease (schedules.ts); a repeating schedule's run, once claimed, by the inbox.
-  const scheduler = new Scheduler(schedules, event => event.once ? dispatch(event) : inbox.submit(`schedule:${event.bot}:${event.name}:${event.scheduledAt}`, [event]), config.schedulerTickMs);
+  // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time, an alarm by its claim.
+  const scheduler = new Scheduler(schedules, event => inbox.submit(event.once ? `alarm:${event.claim}` : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`, [event]), config.schedulerTickMs);
   scheduler.start();
   inbox.start();
   turns.start();

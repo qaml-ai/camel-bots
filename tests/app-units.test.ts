@@ -152,7 +152,7 @@ test("alarms: set, replaced and cancelled by name beside schedules, 200 at most,
   const db = pool();
   await migrate(db);
   const schedules = new Schedules(db);
-  const row = async (name: string) => (await db.query("select source, cron, interval_ms, data, fire_at, next_at, claim, attempts from bot_schedules where bot = 'b' and name = $1", [name])).rows[0];
+  const row = async (name: string) => (await db.query("select source, cron, interval_ms, data, fire_at, next_at, claim, attempts, taken_at from bot_schedules where bot = 'b' and name = $1", [name])).rows[0];
   const set: Date[] = [];
   schedules.onSet = at => set.push(at);
 
@@ -207,11 +207,22 @@ test("alarms: set, replaced and cancelled by name beside schedules, 200 at most,
   assert.equal((await row("a0")).attempts, 1);
   assert.ok((await row("a0")).next_at.getTime() > Date.now() + SCHEDULE_LIMITS.alarmLeaseMs - 5_000);
 
-  // The owner runs a claim that still holds its alarm, deleting it; that claim again, or a forged one, runs nothing.
+  // The owner runs a claim that still holds its alarm, marking it taken (a forged claim runs nothing). A taken alarm is
+  // claimed no more; the same claim again (a retry after its node died mid-handler) runs; once done it is gone.
   assert.equal(await schedules.take({ ...a0, claim: "forged" }), false);
   assert.equal(await schedules.take(a0), true);
-  assert.equal(await schedules.take(a0), false);
+  assert.ok((await row("a0")).taken_at);
+  assert.deepEqual(await schedules.claimDue(500), []);
+  assert.equal(await schedules.take(a0), true);
+  await schedules.done(a0);
   assert.equal(await row("a0"), undefined);
+  assert.equal(await schedules.take(a0), false);
+  // Taken and never done (its retries given up on): dropped once due an hour later.
+  const a5 = alarms.find(event => event.bot === "b" && event.name === "a5")!;
+  assert.equal(await schedules.take(a5), true);
+  await db.query("update bot_schedules set next_at = now() where bot = 'b' and name = 'a5'");
+  assert.deepEqual(await schedules.claimDue(10), []);
+  assert.equal(await row("a5"), undefined);
   // Cancelled or replaced while in flight: the claim no longer holds it.
   const a2 = alarms.find(event => event.bot === "b" && event.name === "a2")!, a3 = alarms.find(event => event.bot === "b" && event.name === "a3")!;
   await schedules.cancel("b", "a2");
@@ -245,9 +256,13 @@ test("scheduler: an alarm set on this node wakes it, to fire within its second; 
   const db = pool();
   await migrate(db);
   const schedules = new Schedules(db);
-  // Each event as dispatched, with its take (deleting its alarm), which the scheduler does not wait for.
+  // Each event as dispatched, with its take and done (deleting its alarm), which the scheduler does not wait for.
   const fired: Array<ScheduleEvent & { seen: number; taken: Promise<boolean> }> = [];
-  const dispatch = async (event: ScheduleEvent) => { const seen = Date.now(), taken = schedules.take(event); fired.push({ ...event, seen, taken }); await taken; };
+  const dispatch = async (event: ScheduleEvent) => {
+    const seen = Date.now(), taken = schedules.take(event).then(async ok => { if (ok) await schedules.done(event); return ok; });
+    fired.push({ ...event, seen, taken });
+    await taken;
+  };
   // A long tick: only the wake makes it on time.
   const scheduler = new Scheduler(schedules, dispatch, 60_000);
   scheduler.start();
