@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Binding, BotApp } from "@/api/types";
-import { botProblem, stillWaiting, WAIT_MS } from "./bot-problem";
+import { botProblem, notAddedNames, stillWaiting, WAIT_MS } from "./bot-problem";
 
 const channel = (guildId: string, guildName: string, channelName = "general"): Binding => ({ guildId, guildName, channelId: `${guildId}-${channelName}`, channelName, camelInstalled: true });
 const app = (status: BotApp["status"]): BotApp => ({ id: "1300000000000000077", name: "Pebble", avatarUrl: null, status });
@@ -29,6 +29,24 @@ describe("botProblem", () => {
     expect(botProblem(bot({ app: app("ready"), bindings }))).toBeNull();
     // On Camel's app, adding it to a server happens with its channels.
     expect(botProblem(bot({ bindings }), [])).toBeNull();
+  });
+});
+
+describe("botProblem: channels it isn't added to", () => {
+  const tried = (channelId: string, channelName: string | null, failures: number) => ({ channelId, channelName, failures, lastAt: "2026-10-10T00:00:00Z" });
+
+  it("names the channels its code tried, after every other problem", () => {
+    const notAdded = [tried("201", "verify-logs", 5), tried("202", null, 1)];
+    expect(botProblem(bot({ notAddedChannels: notAdded }))).toEqual({ kind: "not_added", channels: [{ id: "201", name: "verify-logs" }, { id: "202", name: null }], failures: 6 });
+    expect(botProblem(bot({ status: "paused", notAddedChannels: notAdded }))?.kind).toBe("paused");
+    expect(botProblem(bot({ app: app("ready"), notAddedChannels: notAdded }), [])?.kind).toBe("not_in_server");
+    expect(botProblem(bot({ app: app("ready"), notAddedChannels: notAdded }), ["1"])?.kind).toBe("not_added");
+    expect(botProblem(bot({ notAddedChannels: [] }))).toBeNull();
+  });
+
+  it("says the channels by name, or as a channel when the app can't see it", () => {
+    expect(notAddedNames([{ name: "verify-logs" }])).toBe("#verify-logs");
+    expect(notAddedNames([{ name: "logs" }, { name: null }, { name: "mod" }])).toBe("#logs, a channel and #mod");
   });
 });
 

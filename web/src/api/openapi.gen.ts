@@ -832,6 +832,15 @@ export interface components {
             /** @description ISO 8601: its latest event */
             lastActivityAt: string | null;
             bindings: components["schemas"]["Binding"][];
+            /** @description Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code */
+            notAddedChannels: {
+                channelId: string;
+                /** @description When the app could see it */
+                channelName: string | null;
+                failures: number;
+                /** @description ISO 8601 */
+                lastAt: string;
+            }[];
             /** @description The bot's own Discord app, or null under the shared camel app */
             app: components["schemas"]["BotApp"] | null;
             /** @description ISO 8601 */
@@ -968,6 +977,8 @@ export interface components {
             key?: string;
             turn?: string;
             note?: string;
+            /** @description What would go wrong live: a channel the live bot isn't added to */
+            warning?: string;
         };
         PreviewRun: {
             seq: number;

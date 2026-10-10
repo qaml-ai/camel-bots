@@ -2541,6 +2541,39 @@
               "$ref": "#/components/schemas/Binding"
             }
           },
+          "notAddedChannels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channelId": {
+                  "type": "string",
+                  "pattern": "^\\d{15,21}$"
+                },
+                "channelName": {
+                  "nullable": true,
+                  "description": "When the app could see it",
+                  "type": "string"
+                },
+                "failures": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "lastAt": {
+                  "type": "string",
+                  "description": "ISO 8601"
+                }
+              },
+              "required": [
+                "channelId",
+                "channelName",
+                "failures",
+                "lastAt"
+              ]
+            },
+            "description": "Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code"
+          },
           "app": {
             "nullable": true,
             "description": "The bot's own Discord app, or null under the shared camel app",
@@ -2565,6 +2598,7 @@
           "draftChanged",
           "lastActivityAt",
           "bindings",
+          "notAddedChannels",
           "app",
           "updatedAt"
         ]
@@ -2995,6 +3029,10 @@
             "type": "string"
           },
           "note": {
+            "type": "string"
+          },
+          "warning": {
+            "description": "What would go wrong live: a channel the live bot isn't added to",
             "type": "string"
           }
         },

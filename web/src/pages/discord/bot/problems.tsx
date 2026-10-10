@@ -6,7 +6,7 @@ import { api, type Bot } from "@/api";
 import { keys, useApp, useUpdateBot } from "@/api/queries";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
-import { botProblem } from "@/lib/bot-problem";
+import { botProblem, notAddedNames } from "@/lib/bot-problem";
 import { useNewToken } from "./use-token";
 
 /** A notice's small button, like the prototype's. */
@@ -112,6 +112,15 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         >
           Resume
         </Button>
+      </Notice>
+    );
+  else if (problem.kind === "not_added")
+    shown = (
+      <Notice
+        ref={notice}
+        text={`${bot.name} tried to post in ${notAddedNames(problem.channels)} but isn't added there, so ${problem.failures === 1 ? "an event" : `${problem.failures} events`} failed in the last day. Add it to that channel, or ask camel-builder to post in one of its own channels.`}
+      >
+        {null}
       </Notice>
     );
   else

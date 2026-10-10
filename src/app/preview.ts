@@ -19,9 +19,9 @@ export type KeepFile = (file: { name: string; contentType: string; data: Uint8Ar
 /** What a previewed handler did on Discord, instead of doing it. */
 export type PreviewAction =
   | { type: "reply"; id: Snowflake; message: PreviewMessage }
-  | { type: "send"; id: Snowflake; channel: Snowflake; message: PreviewMessage }
-  | { type: "edit"; channel: Snowflake; messageId: Snowflake; message: PreviewMessage }
-  | { type: "react"; channel: Snowflake; messageId: Snowflake; emoji: string }
+  | { type: "send"; id: Snowflake; channel: Snowflake; message: PreviewMessage; warning?: string }
+  | { type: "edit"; channel: Snowflake; messageId: Snowflake; message: PreviewMessage; warning?: string }
+  | { type: "react"; channel: Snowflake; messageId: Snowflake; emoji: string; warning?: string }
   /** A turn its agent.send started, whose answer is a run of its own. */
   | { type: "agent"; agent: string; key: string; turn: string }
   /** A thread, channel or permission change it asked for, which a preview only describes (`note`). */
@@ -50,8 +50,13 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly history: PreviewHistory | null;
   /** What notes call the test channel's channels and people (`#try`, `Alex`), and the channels made in this event. */
   private readonly labels: Map<Snowflake, string>;
-  constructor(event: BotEvent, options: { manifest?: Pick<BotManifest, "channels" | "history">; history?: PreviewHistory; labels?: Record<Snowflake, string> } = {}) {
+  /** Whether the live bot may use a channel (one it is added to, or made): else its actions there carry a warning. */
+  private readonly live: ((channel: Snowflake) => Promise<boolean>) | null;
+  constructor(event: BotEvent, options: {
+    manifest?: Pick<BotManifest, "channels" | "history">; history?: PreviewHistory; labels?: Record<Snowflake, string>; live?: (channel: Snowflake) => Promise<boolean>;
+  } = {}) {
     this.event = event;
+    this.live = options.live ?? null;
     this.manifest = options.manifest ?? {};
     this.history = options.history ?? null;
     this.labels = new Map(Object.entries(options.labels ?? {}));
@@ -92,6 +97,16 @@ export class RecordingDiscordHost implements DiscordHost {
     return channel;
   }
 
+  /**
+   * A channel id the code holds (not the test channel's, nor the event's, nor one this preview made) that the live bot
+   * isn't added to: live, the host refuses it (notAddedMessage), so the preview says so rather than pass it quietly.
+   */
+  private async warning(channel: Snowflake): Promise<{ warning?: string }> {
+    if (!this.live || channel === this.event.channel || this.labels.has(channel)) return {};
+    if (await this.live(channel).catch(() => true)) return {};
+    return { warning: `the live bot isn't added to channel ${channel} (nor is it the test channel's): if that is a real channel, this fails live until the bot is added there` };
+  }
+
   async reply(_event: BotEvent, message: OutgoingMessage | string) {
     if (this.event.kind === "schedule") throw new HostError("a schedule has nothing to reply to; use ctx.discord.send(channel, message)");
     const id = fakeId();
@@ -105,19 +120,22 @@ export class RecordingDiscordHost implements DiscordHost {
 
   async send(channel: Snowflake, message: OutgoingMessage | string) {
     const id = fakeId();
-    this.actions.push({ type: "send", id, channel: this.channel(channel), message: this.message(message, false) });
+    const target = this.channel(channel);
+    this.actions.push({ type: "send", id, channel: target, message: this.message(message, false), ...await this.warning(target) });
     return { id };
   }
 
   async edit(channel: Snowflake, messageId: Snowflake, message: OutgoingMessage | string) {
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
-    this.actions.push({ type: "edit", channel: this.channel(channel), messageId, message: this.message(message, false) });
+    const target = this.channel(channel);
+    this.actions.push({ type: "edit", channel: target, messageId, message: this.message(message, false), ...await this.warning(target) });
   }
 
   async react(channel: Snowflake, messageId: Snowflake, emoji: string) {
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
     try { parseEmoji(emoji); } catch (error) { throw new HostError((error as Error).message); }
-    this.actions.push({ type: "react", channel: this.channel(channel), messageId, emoji });
+    const target = this.channel(channel);
+    this.actions.push({ type: "react", channel: target, messageId, emoji, ...await this.warning(target) });
   }
 
   // Threads and channels: checked as the live host checks them (manage.ts), then described, never made. A preview

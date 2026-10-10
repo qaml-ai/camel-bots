@@ -79,5 +79,6 @@ test("a gateway message in a thread under a bound channel reaches the bot, which
   await host.send(T1, "into the thread");
   threads.observe("THREAD_CREATE", { id: T2, type: 11, parent_id: OTHER });
   await assert.rejects(host.send(T2, "a thread of another channel"), HostError);
-  assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.path}`), [`POST /channels/${T1}/messages`]);
+  // The refusal looked the thread up only to name it.
+  assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.path}`), [`POST /channels/${T1}/messages`, `GET /channels/${T2}`]);
 });

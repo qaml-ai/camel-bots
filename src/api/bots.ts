@@ -21,6 +21,7 @@ import { ApiError, badRequest, notFound } from "./http.ts";
 import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
+import { notAddedChannel } from "../discord/manage.ts";
 import { opsEvent } from "../ops/events.ts";
 
 export const ENTRY = "bot.ts";
@@ -172,6 +173,7 @@ export class Bots {
       from discord_bindings g cross join unnest(g.channels) as bound (channel)
       left join discord_guilds gu on gu.guild = g.guild left join bot_channels c on c.channel = bound.channel
       where g.bot = any($1) order by g.guild, bound.channel`, [ids]);
+    const notAdded = await this.notAdded(ids);
     return rows.map(row => ({
       id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji,
       status: row.paused ? "paused" : row.version === null ? "draft" : row.last_ok === false ? "error" : "live",
@@ -181,6 +183,7 @@ export class Bots {
       lastActivityAt: row.last_activity ? iso(row.last_activity) : null,
       bindings: bindings.filter(binding => binding.bot === row.bot)
         .map(binding => ({ guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name, camelInstalled: binding.camel_installed })),
+      notAddedChannels: notAdded.get(row.bot) ?? [],
       app: row.app_id ? {
         id: row.app_id, name: row.app_name, avatarUrl: avatarUrl(row.app_user, row.app_avatar), status: row.app_status, oneScreenInstall: row.app_secret === true,
         ...appHealth({
@@ -190,6 +193,35 @@ export class Bots {
       } : null,
       updatedAt: iso(row.updated_at),
     }));
+  }
+
+  /**
+   * The channels each bot's live handlers tried to use in the last day though it isn't added there (the host's refusal,
+   * src/discord/manage.ts notAddedMessage), most recent first: what its owner adds it to, or changes its code for.
+   */
+  private async notAdded(bots: string[]) {
+    const found = new Map<string, Array<{ channelId: string; channelName: string | null; failures: number; lastAt: string }>>();
+    if (!bots.length) return found;
+    const { rows } = await this.deps.db.query(`
+      select b.bot, e.error, count(*)::int as failures, max(e.at) as last_at
+      from unnest($1::text[]) as b (bot)
+        cross join lateral (select ok, error, at from bot_events e where e.bot = b.bot order by e.id desc limit 200) e
+      where not e.ok and e.at > now() - interval '1 day' and e.error like '%isn''t added to channel %'
+      group by b.bot, e.error order by last_at desc`, [bots]);
+    for (const row of rows) {
+      const tried = notAddedChannel(row.error);
+      if (!tried) continue;
+      const list = found.get(row.bot) ?? [];
+      const known = list.find(entry => entry.channelId === tried.channel);
+      if (known) {
+        known.failures += row.failures;
+        known.channelName ??= tried.name;
+      } else if (list.length < 5) {
+        list.push({ channelId: tried.channel, channelName: tried.name, failures: row.failures, lastAt: iso(row.last_at) });
+      }
+      found.set(row.bot, list);
+    }
+    return found;
   }
 
   async get(user: string, bot: string) {

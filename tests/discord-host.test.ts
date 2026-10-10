@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { BotEvent, MessageEvent, ScheduleEvent } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter } from "../src/discord/host.ts";
+import { notAddedChannel } from "../src/discord/manage.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, snowflake } from "./discord/fakes.ts";
 
@@ -125,7 +126,49 @@ test("send: bound channels and the event's channel only", async () => {
   await assert.rejects(h.send("../../users/@me" as string, "nope"), refused(/channel id/));
   const schedule: ScheduleEvent = { kind: "schedule", bot: "mochi1", name: "tick", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() };
   await host(schedule).send(BOUND, "scheduled");
-  assert.deepEqual(fake.requests.map((r) => r.path), [`/channels/${BOUND}/messages`, `/channels/${EVENT_CHANNEL}/messages`, `/channels/${BOUND}/messages`]);
+  assert.deepEqual(fake.requests.filter((r) => r.method === "POST").map((r) => r.path), [`/channels/${BOUND}/messages`, `/channels/${EVENT_CHANNEL}/messages`, `/channels/${BOUND}/messages`]);
+});
+
+test("a channel the bot isn't added to is refused by id, and by name only in a server the bot is in", async () => {
+  const OTHER_GUILD = "100000000000000009";
+  let guild = GUILD;
+  fake.handler = (req) => (req.method === "GET" && req.path === `/channels/${ELSEWHERE}` ? { body: { id: ELSEWHERE, type: 0, guild_id: guild, name: "verify-logs" } } : undefined);
+  const said = async () => {
+    const error = await host(messageEvent()).send(ELSEWHERE, "log").then(() => null, (e: unknown) => e);
+    assert.ok(error instanceof HostError);
+    return error.message;
+  };
+  const named = await said();
+  assert.match(named, new RegExp(`isn't added to channel ${ELSEWHERE} \\(#verify-logs\\): it can only use the channels it is added to`));
+  assert.deepEqual(notAddedChannel(`Error: ${named}`), { channel: ELSEWHERE, name: "verify-logs" });
+  // Another owner's server, which the shared app also sees: its channel's name stays out of the error.
+  guild = OTHER_GUILD;
+  const unnamed = await said();
+  assert.doesNotMatch(unnamed, /verify-logs/);
+  assert.deepEqual(notAddedChannel(unnamed), { channel: ELSEWHERE, name: null });
+  // Out of sight of the app: the id alone.
+  fake.handler = (req) => (req.method === "GET" ? { status: 403, body: { code: 50001, message: "Missing Access" } } : undefined);
+  assert.deepEqual(notAddedChannel(await said()), { channel: ELSEWHERE, name: null });
+  assert.equal(notAddedChannel("Error: boom"), null);
+  assert.equal(notAddedChannel(null), null);
+});
+
+test("an interaction in a channel the bot isn't added to: its reply, follow-up, component edit and sends there all work", async () => {
+  const UNBOUND = "200000000000000099";
+  const message = snowflake();
+  const event: BotEvent = {
+    kind: "interaction", bot: "mochi1", guild: GUILD, channel: UNBOUND, user: { id: "300000000000000001", name: "Ana" }, at: Date.now(),
+    interaction: { id: snowflake(), token: "tok" }, customId: "verify", message: { id: message },
+  };
+  const h = host(event);
+  await h.edit(UNBOUND, message, "Verified");
+  await h.reply(event, { content: "You're verified", ephemeral: true });
+  await h.send(UNBOUND, "welcome");
+  await h.react(UNBOUND, message, "✅");
+  assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.path.split("?")[0]}`), [
+    `PATCH /webhooks/${APP}/tok/messages/@original`, `POST /webhooks/${APP}/tok`, `POST /channels/${UNBOUND}/messages`,
+    `PUT /channels/${UNBOUND}/messages/${message}/reactions/${encodeURIComponent("✅")}/@me`,
+  ]);
 });
 
 test("edit: a bot can only edit its own messages, even in a shared channel", async () => {
@@ -151,7 +194,7 @@ test("react: unicode and custom emoji are encoded into the path", async () => {
   await assert.rejects(h.react(EVENT_CHANNEL, target, ".."), HostError);
   await assert.rejects(h.react(ELSEWHERE, target, "👍"), refused(/channels it is added to/));
   assert.deepEqual(
-    fake.requests.map((r) => r.path),
+    fake.requests.filter((r) => r.method === "PUT").map((r) => r.path),
     [`/channels/${EVENT_CHANNEL}/messages/${target}/reactions/%F0%9F%91%8D/@me`, `/channels/${EVENT_CHANNEL}/messages/${target}/reactions/party%3A123456789012345678/@me`],
   );
 });

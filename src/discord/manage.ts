@@ -16,6 +16,22 @@ export class HostError extends Error {
   }
 }
 
+/**
+ * The refusal of a channel the bot isn't in. Its id (and name, when the app can see it) are in a fixed form that
+ * `notAddedChannel` reads back from a failed event's error, so the owner and camel-builder learn where it tried.
+ */
+export function notAddedMessage(channel: Snowflake, name: string | null): string {
+  const shown = name?.replace(/\s+/g, " ").slice(0, 100);
+  return `this bot isn't added to channel ${channel}${shown ? ` (#${shown})` : ""}: it can only use the channels it is added to ` +
+    "(and the ones it made, and the event's own). Add it to that channel, or post in one of its own";
+}
+
+/** The channel a `notAddedMessage` names (with its name, when it has one), or null for any other error. */
+export function notAddedChannel(error: string | null | undefined): { channel: Snowflake; name: string | null } | null {
+  const found = error?.match(/isn't added to channel (\d{17,20})(?: \(#(.*?)\))?: it can only use/);
+  return found ? { channel: found[1]!, name: found[2] ?? null } : null;
+}
+
 export const MANAGE_LIMITS = Object.freeze({
   /** A name: a thread's or a channel's. */
   name: 100,

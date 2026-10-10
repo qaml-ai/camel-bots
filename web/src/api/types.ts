@@ -75,6 +75,11 @@ export const botSchema = z.object({
   /** When it last handled an event. */
   lastActivityAt: time.nullable(),
   app: botAppSchema.nullable().optional().transform((app) => app ?? null),
+  /** Channels its live code tried to use in the last day though it isn't added there (those events failed); absent from older servers. */
+  notAddedChannels: z
+    .array(z.object({ channelId: z.string(), channelName: z.string().nullable(), failures: z.number(), lastAt: z.string() }))
+    .optional()
+    .transform((channels) => channels ?? []),
 });
 export type Bot = z.output<typeof botSchema>;
 

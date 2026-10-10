@@ -12,7 +12,7 @@ import type { BotDirectory, CreatedChannel } from "./directory.ts";
 import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS, grantUrl } from "./install.ts";
 import {
   HostError, MANAGE_LIMITS, MEMBER_ALLOW, SELF_ALLOW, channelName, checkChannelOptions, checkFetch, checkThreadEdit,
-  checkThreadOptions, fetchedMessage, requireCapability, snowflake, type Capability,
+  checkThreadOptions, fetchedMessage, notAddedMessage, requireCapability, snowflake, type Capability,
 } from "./manage.ts";
 import { DiscordApiError, type DiscordRest } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -145,7 +145,17 @@ export class DiscordBotHost implements DiscordHost {
     if (!isSnowflake(channel)) throw new HostError("channel must be a Discord channel id");
     if (channel === this.#event.channel) return channel;
     if (await this.#place(channel)) return channel;
-    throw new HostError("this bot can only use the channels it is added to (and the ones it made)");
+    throw new HostError(notAddedMessage(channel, await this.#channelName(channel)));
+  }
+
+  /**
+   * A channel's name, for a refusal that names it: only in a server the bot is in (the shared app sees other owners'
+   * servers too), else null.
+   */
+  async #channelName(channel: Snowflake): Promise<string | null> {
+    const raw = await this.#rest.get<RawChannel>(`/channels/${channel}`).catch(() => null);
+    if (typeof raw?.name !== "string" || !raw.name || !raw.guild_id) return null;
+    return (await this.#directory.botGuilds(this.#bot)).includes(raw.guild_id) ? raw.name : null;
   }
 
   /** A channel or thread the bot made, while it is still in that server. */

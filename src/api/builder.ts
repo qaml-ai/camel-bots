@@ -98,6 +98,17 @@ const MAX_CHANNELS = 10;
 const OPEN_LIMITS = { files: 200, notesBytes: 2_048 };
 /** A bot's channel as its tools show it: without whether camel's app is in its server, which `installs` says per app. */
 const channelOf = ({ camelInstalled: _, ...binding }: z.infer<typeof S.Binding>) => binding;
+/**
+ * The channels a bot's live code tried to use though it isn't added to them (Bots.list), with what to do: for list_bots,
+ * open_bot and logs. Nothing when there are none.
+ */
+const notAddedOf = (listed: { notAddedChannels: z.infer<typeof S.Bot>["notAddedChannels"]; app: unknown }) => listed.notAddedChannels.length ? {
+  notAdded: {
+    channels: listed.notAddedChannels.map(({ channelId, channelName, failures, lastAt }) => ({ channel: channelId, name: channelName, failures, lastAt })),
+    fix: "In the last day its live code used these channels, but the bot isn't added to them, so those events failed. Tell the person which channel, " +
+      `and ask whether to add the bot there (${listed.app ? "list_channels, then add_channel" : "request_install"}) or to change the code to post in its own channels.`,
+  },
+} : {};
 const MAX_PROBLEMS = 20;
 /** Runs preview_transcript returns at most. */
 const TRANSCRIPT_LIMIT = 50;
@@ -926,7 +937,7 @@ export class Builder {
       await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, bot.id]);
     });
     const [glance, [listed]] = await Promise.all([this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id)]);
-    return { bot, ...glance, status: listed.status, app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) } };
+    return { bot, ...glance, status: listed.status, ...notAddedOf(listed), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) } };
   }
 
   /**
@@ -1248,6 +1259,7 @@ export class Builder {
               id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
               app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status, messages: entry.app.messages, ...(entry.app.problem ? { problem: entry.app.problem } : {}) },
               channels: entry.bindings.slice(0, MAX_CHANNELS).map(channelOf), ...(entry.bindings.length > MAX_CHANNELS ? { moreChannels: entry.bindings.length - MAX_CHANNELS } : {}),
+              ...notAddedOf(entry),
               open: typeof open === "object" && entry.id === open.id,
             })),
             ...(listed.length > MAX_BOTS ? { moreBots: listed.length - MAX_BOTS } : {}),
@@ -1378,10 +1390,12 @@ export class Builder {
         description: "A bot's recent live events (outcomes, errors) and logs, newest first",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
-          const found = await this.ownedBot(context.identity, args.bot);
-          const [events, logs] = await Promise.all([bots.events(found.id), bots.logs(found.id, undefined, 50)]);
+          const actor = await this.actor(context.identity);
+          const found = await this.actorBot(actor, args.bot);
+          const [events, logs, listed] = await Promise.all([bots.events(found.id), bots.logs(found.id, undefined, 50), bots.get(actor.owner, found.id)]);
           return {
             bot: found,
+            ...notAddedOf(listed),
             events: events.items.slice(0, 20).map(event => ({ ...event, error: clip(event.error, LOG_LENGTH) })),
             logs: logs.items.map(line => ({ ...line, message: clip(line.message, LOG_LENGTH) })),
           };

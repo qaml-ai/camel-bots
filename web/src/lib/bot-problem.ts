@@ -3,26 +3,41 @@ import type { Bot } from "@/api/types";
 /**
  * What stops a bot answering, for the notice above its page's tabs (docs/discord-ui.md): one at a time, in the
  * prototype's order. Its own app's token stopped working, or that app is turned off, or not connected to Discord (camel
- * bots keeps reconnecting it: nothing to do but know); it's paused; or its own app isn't
- * in a server where it has channels yet.
+ * bots keeps reconnecting it: nothing to do but know); it's paused; its own app isn't
+ * in a server where it has channels yet; or its code posts in a channel it isn't added to.
  */
 export type BotProblem =
   | { kind: "token"; app: string }
   | { kind: "app_off"; app: string }
   | { kind: "disconnected"; app: string; detail: string }
   | { kind: "paused" }
-  | { kind: "not_in_server"; app: string; servers: Array<{ id: string; name: string }> };
+  | { kind: "not_in_server"; app: string; servers: Array<{ id: string; name: string }> }
+  | { kind: "not_added"; channels: Array<{ id: string; name: string | null }>; failures: number };
 
 /** `appServers`: the ids of the servers its own app is in, once known. */
-export function botProblem(bot: Pick<Bot, "status" | "app" | "bindings">, appServers?: readonly string[]): BotProblem | null {
+export function botProblem(bot: Pick<Bot, "status" | "app" | "bindings"> & Partial<Pick<Bot, "notAddedChannels">>, appServers?: readonly string[]): BotProblem | null {
   if (bot.app?.status === "needs_token") return { kind: "token", app: bot.app.name };
   if (bot.app?.status === "disabled") return { kind: "app_off", app: bot.app.name };
   if (bot.app?.messages === "not arriving") return { kind: "disconnected", app: bot.app.name, detail: bot.app.problem ?? "" };
   if (bot.status === "paused") return { kind: "paused" };
-  if (!bot.app || !appServers) return null;
-  const servers = new Map<string, string>();
-  for (const binding of bot.bindings) if (!appServers.includes(binding.guildId)) servers.set(binding.guildId, binding.guildName);
-  return servers.size ? { kind: "not_in_server", app: bot.app.name, servers: [...servers].map(([id, name]) => ({ id, name })) } : null;
+  if (bot.app && appServers) {
+    const servers = new Map<string, string>();
+    for (const binding of bot.bindings) if (!appServers.includes(binding.guildId)) servers.set(binding.guildId, binding.guildName);
+    if (servers.size) return { kind: "not_in_server", app: bot.app.name, servers: [...servers].map(([id, name]) => ({ id, name })) };
+  }
+  const notAdded = bot.notAddedChannels ?? [];
+  if (!notAdded.length) return null;
+  return {
+    kind: "not_added",
+    channels: notAdded.map((channel) => ({ id: channel.channelId, name: channel.channelName })),
+    failures: notAdded.reduce((sum, channel) => sum + channel.failures, 0),
+  };
+}
+
+/** The channels of a `not_added` problem, as a notice names them: `#name`, or "a channel" for one the app can't see. */
+export function notAddedNames(channels: Array<{ name: string | null }>): string {
+  const named = [...new Set(channels.map((channel) => (channel.name ? `#${channel.name}` : "a channel")))];
+  return named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0]!;
 }
 
 /** How long to keep asking Discord for a server after its add page was opened: it may have been closed or cancelled. */

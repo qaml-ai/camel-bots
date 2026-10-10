@@ -63,3 +63,24 @@ test("a preview's fetchMessages reads the test channel: people's messages and th
   assert.deepEqual(read(TRY, { limit: 50, before: "900000000000000031" }).map(m => m.content), ["hi", "hello"]);
   assert.deepEqual(read("900000000000000099", { limit: 50 }), []);
 });
+
+test("a preview's send, edit or react in a channel the live bot isn't added to carries a warning; its own channels don't", async () => {
+  const LIVE = "200000000000000201";
+  const LOGS = "200000000000000202";
+  const host = new RecordingDiscordHost(event, { manifest: { channels: true }, labels, live: async channel => channel === LIVE });
+  await host.send(TRY, "here");
+  await host.send(GENERAL, "test channel's other");
+  await host.send(LIVE, "bound live");
+  const made = await host.createChannel({ name: "made-here" });
+  await host.send(made.id, "made in this preview");
+  await host.send(LOGS, "log");
+  await host.edit(LOGS, "900000000000000002", "log, edited");
+  await host.react(LOGS, "900000000000000002", "👍");
+  const warned = host.actions.filter(action => "warning" in action && action.warning);
+  assert.deepEqual(warned.map(action => action.type), ["send", "edit", "react"]);
+  assert.ok(warned.every(action => "channel" in action && action.channel === LOGS && /live bot isn't added to channel 200000000000000202/.test((action as { warning: string }).warning)));
+  // Without the live check (no bot to ask), nothing is warned.
+  const plain = new RecordingDiscordHost(event, { labels });
+  await plain.send(LOGS, "log");
+  assert.equal("warning" in plain.actions[0]!, false);
+});

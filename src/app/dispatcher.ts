@@ -355,7 +355,11 @@ export class Dispatcher {
     const { bot, event } = request;
     const database = await store.open(request.store);
     const labels = { [PREVIEW_CHANNELS.try]: "#try", [PREVIEW_CHANNELS.general]: "#general", ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
-    const discord = new RecordingDiscordHost(event, { manifest: request.manifest, labels, history: (channel, options) => this.previewHistory(bot, channel, options) });
+    const { directory } = this.options.discord;
+    const discord = new RecordingDiscordHost(event, {
+      manifest: request.manifest, labels, history: (channel, options) => this.previewHistory(bot, channel, options),
+      live: async channel => (await directory.isBoundChannel(bot, channel)) || (await directory.createdChannel(bot, channel)) !== null,
+    });
     const previewLogs: EventOutcome["logs"] = [];
     // Real calls, paid from the owner's camel-builder budget, never the bot's: testing leaves the live bot's budget be.
     let costUsd = 0;

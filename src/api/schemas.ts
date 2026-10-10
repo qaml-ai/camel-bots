@@ -50,6 +50,9 @@ export const Bot = z.object({
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
   lastActivityAt: z.string().nullable().describe("ISO 8601: its latest event"),
   bindings: z.array(Binding),
+  notAddedChannels: z.array(z.object({
+    channelId: snowflake, channelName: z.string().nullable().describe("When the app could see it"), failures: z.number().int(), lastAt: z.string().describe("ISO 8601"),
+  })).describe("Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code"),
   app: BotApp.nullable().describe("The bot's own Discord app, or null under the shared camel app"),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
@@ -124,6 +127,7 @@ export const PreviewAction = z.object({
   message: z.record(z.string(), z.unknown()).optional().describe("The message as the bot wrote it, once checked as Discord's would be (files by name, type and size)"),
   id: z.string().optional(), channel: z.string().optional(), messageId: z.string().optional(), emoji: z.string().optional(),
   agent: z.string().optional(), key: z.string().optional(), turn: z.string().optional(), note: z.string().optional(),
+  warning: z.string().optional().describe("What would go wrong live: a channel the live bot isn't added to"),
 }).meta({ id: "PreviewAction" });
 export const PreviewRun = z.object({
   seq: z.number().int(), rev: z.number().int(), at: z.number().describe("ms since the epoch"),

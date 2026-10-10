@@ -13,6 +13,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { openapi } from "../scripts/openapi.ts";
 import { LocalTokenVault, Permissions } from "../src/discord/index.ts";
+import { notAddedMessage } from "../src/discord/manage.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -187,7 +188,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const created = await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" });
   assert.equal(created.status, 201);
   const bot = created.body;
-  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, bindings: [], app: null, updatedAt: undefined });
+  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, bindings: [], notAddedChannels: [], app: null, updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
   assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always" } } }]);
@@ -596,6 +597,21 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.match((await tool("read_version_file", { bot: bot.id, version: 1, path: "bot.ts" }, { subject: USERS.bo.id, context: { builder: "user" }, agent: agent.id })).value, /not its person's camel-builder/);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`)).body.version, 5);
   assert.equal((await tool("logs", { bot: "counter-bot" })).value.events.length, 5);
+  assert.equal((await tool("logs", { bot: "counter-bot" })).value.notAdded, undefined);
+  // Live events refused for a channel the bot isn't added to: the builder's list_bots, open_bot and logs name it (and
+  // the API's bot), merged per channel, most recent first; a day-old one and other errors don't count.
+  const NOT_ADDED = "200000000000000077";
+  await db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node, at) values
+    ($1, 1, 'interaction', false, $2, 7, 'n', now() - interval '2 minutes'), ($1, 1, 'interaction', false, $3, 7, 'n', now() - interval '1 minute'),
+    ($1, 1, 'command', false, $4, 7, 'n', now()), ($1, 1, 'command', false, $5, 7, 'n', now() - interval '2 days'), ($1, 1, 'command', false, 'Error: boom', 7, 'n', now())`,
+  [bot.id, `Error: ${notAddedMessage(NOT_ADDED, null)}`, `Error: ${notAddedMessage(NOT_ADDED, "verify-logs")}`, `Error: ${notAddedMessage(CHANNEL, null)}`, `Error: ${notAddedMessage("200000000000000078", null)}`]);
+  const notAdded = (await tool("logs", { bot: "counter-bot" })).value.notAdded;
+  assert.deepEqual(notAdded.channels.map((entry: { channel: string; name: string | null; failures: number }) => [entry.channel, entry.name, entry.failures]),
+    [[CHANNEL, null, 1], [NOT_ADDED, "verify-logs", 2]]);
+  assert.match(notAdded.fix, /isn't added to them/);
+  assert.deepEqual((await tool("list_bots", {})).value.bots.find((entry: { id: string }) => entry.id === bot.id).notAdded, notAdded);
+  assert.deepEqual((await tool("open_bot", { bot: "counter-bot" })).value.notAdded, notAdded);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}`)).body.notAddedChannels.map((entry: { channelId: string }) => entry.channelId), [CHANNEL, NOT_ADDED]);
   // A draft made before projects (its volume made without a key) is a project all the same: opened and saved in place.
   const oldDraft = `vol_${"ab".repeat(12)}`;
   camelRun.volumes.set(oldDraft, volume);
@@ -924,7 +940,7 @@ test("a bot created under its own app: named after it, there from the start, nev
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual({ ...created.body, id: undefined, updatedAt: undefined }, {
     id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", status: "draft", releasedVersion: null, draftChanged: true,
-    lastActivityAt: null, bindings: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, updatedAt: undefined,
+    lastActivityAt: null, bindings: [], notAddedChannels: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, updatedAt: undefined,
   });
   const logged = (await db.query("select app from profile_log where bot = $1", [created.body.id])).rows.map(row => row.app);
   assert.ok(logged.length > 0 && logged.every(app => app === pebble.id), JSON.stringify(logged));

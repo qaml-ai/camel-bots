@@ -6,7 +6,7 @@ import { COMMANDS } from "./commands";
 /** `files` is null for a version released before code was kept; `rolledBackFrom`, the version a rollback copied. */
 export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> | null; rolledBackFrom?: number }
 /** A bot as kept: its channels without whether camel is in their servers, which `botView` reads (as the server's join does). */
-export type StoredBot = Omit<Bot, "bindings"> & { bindings: Array<Omit<Binding, "camelInstalled">> };
+export type StoredBot = Omit<Bot, "bindings" | "notAddedChannels"> & { bindings: Array<Omit<Binding, "camelInstalled">>; notAddedChannels?: Bot["notAddedChannels"] };
 export interface MockBot {
   bot: StoredBot;
   kind: Kind;
@@ -91,7 +91,7 @@ export const BOOK_CLUB = { id: "900000000000000005", name: "Book Club", botInsta
 const camelIn = (state: MockState, guildId: string) => state.installed.includes(guildId) || [...GUILDS, BOOK_CLUB].some((guild) => guild.id === guildId && guild.botInstalled);
 /** A bot as the server sends it, with whether camel is in each of its channels' servers now. */
 export function botView(state: MockState, bot: StoredBot): Bot {
-  return structuredClone({ ...bot, bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })) });
+  return structuredClone({ ...bot, notAddedChannels: bot.notAddedChannels ?? [], bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })) });
 }
 export const CHANNELS: Record<string, Channel[]> = {
   "900000000000000001": [
