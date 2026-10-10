@@ -227,12 +227,18 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
     await db.query(`insert into ops_events (kind, detail) values ('http_5xx', '{"method":"GET","route":"/api/bots/:id","status":500}')`);
   }
   await db.query("insert into users (id, name, created_at) values ('300000000000000099', 'Quiet', now() - interval '45 minutes')");
+  // Builder use from Discord DMs or the ChatGPT app counts as much as from the web.
+  await db.query("insert into users (id, name, created_at) values ('300000000000000097', 'Dm', now() - interval '45 minutes'), ('300000000000000098', 'Mcp', now() - interval '45 minutes')");
+  await db.query("insert into builder_dm_turns (id, owner, agent, channel, request, state) values ('dm_x', '300000000000000097', 'agent-dm', '700000000000000001', 'dm_x', 'ended')");
+  await db.query("insert into builder_sends (owner) values ('300000000000000098')");
   const found = await detect(db);
   const keys = found.map(finding => finding.key);
   assert.ok(keys.includes("bot_failures:b0123456789abcdef"), keys.join());
   assert.ok(keys.includes("http_5xx"), keys.join());
   assert.ok(keys.includes("funnel:300000000000000099"), keys.join());
   assert.ok(!keys.includes(`funnel:${ANA.id}`), "Ana built");
+  assert.ok(!keys.includes("funnel:300000000000000097"), "built in DMs");
+  assert.ok(!keys.includes("funnel:300000000000000098"), "built from the ChatGPT app");
 
   sent.length = 0;
   assert.equal(await sendDigest(db, mail, new Date("2026-10-10T16:00:00Z")), true);

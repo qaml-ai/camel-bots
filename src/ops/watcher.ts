@@ -33,7 +33,7 @@ export const THRESHOLDS = Object.freeze({
   builder: { windowMin: 30, errors: 5, users: 2, turnErrors: 2 },
   /** API 5xx: `count` in `windowMin`. */
   http5xx: { windowMin: 10, count: 5 },
-  /** A new user with no builder message and no bot `afterMin` after signing up (looked at until `untilMin`). */
+  /** A new user with no builder message (web, DM or MCP) and no bot `afterMin` after signing up (looked at until `untilMin`). */
   funnel: { afterMin: 30, untilMin: 90 },
   /** A drain that took longer than this. */
   drainMs: 90_000,
@@ -261,7 +261,11 @@ async function funnel(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
     select u.id, u.name, u.created_at, u.signup_ref from users u
     where u.created_at < now() - make_interval(mins => $1) and u.created_at > now() - make_interval(mins => $2)
+      -- camel-builder from anywhere: the web, Discord DMs (builder_dm_turns) or the ChatGPT app (MCP); builder_sends
+      -- holds every message let through (Builder.admit) for a day, and predates ops_events' builder_send.
       and not exists (select 1 from ops_events e where e.kind = 'builder_send' and e.subject = u.id)
+      and not exists (select 1 from builder_sends s where s.owner = u.id)
+      and not exists (select 1 from builder_dm_turns t where t.owner = u.id)
       and not exists (select 1 from app_bots b where b.owner = u.id)`, [afterMin, untilMin]);
   return rows.map(row => ({
     key: `funnel:${row.id}`, check: "funnel_drop", severity: "warn", once: true,
