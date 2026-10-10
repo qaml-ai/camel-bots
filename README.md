@@ -50,6 +50,7 @@ npm start
 | `PUBLIC_URL` | Turns on the web API (`/api`, `/auth`, `/builder/mcp`; [openapi.json](openapi.json)): where browsers reach the app, and camelRun the builder's tools. Needs `DISCORD_CLIENT_SECRET` and `SESSION_SECRET` (32+ characters). `BUILDER_MODEL` picks the builder's model (default camelRun's), and `BUILDER_DAILY_USD` what each person's builder may spend a UTC day (default 5; with at most 20 messages in 10 minutes, from the web or Discord alike). |
 | `PUBLIC_ALIASES` | Other URLs the app answers at, comma-separated (`https://bots-next.camelai.com`): the builder's tools also accept identity tokens for them. |
 | `ISSUE_REPORT_TO`, `ISSUE_REPORT_FROM` | Where camel-builder's bug reports and feedback (`report_issue`) are emailed (comma-separated), and the sender, through Amazon SES (the AWS credentials, `AWS_REGION`). Without both, reports are only stored (`issue_reports`). `GIT_SHA` names the commit in them (default on ECS the image's tag). |
+| `OPS_TOKEN`, `OPS_ALERT_TO` | The operator API (`/ops/`, `scripts/ops.ts`): served only with `OPS_TOKEN`, its bearer token. The watcher's alerts go to `OPS_ALERT_TO` (comma-separated; default support@camelai.com) through the issue reports' SES settings. See docs/operations/observability.md. |
 
 The web API also serves an MCP endpoint, `/mcp`, with an OAuth 2.1 server of its own (`/oauth/*` and the
 `/.well-known/` metadata; keys derived from `SESSION_SECRET`): the ChatGPT app ([plugins/chatgpt](plugins/chatgpt/README.md))
