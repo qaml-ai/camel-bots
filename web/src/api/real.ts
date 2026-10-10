@@ -142,7 +142,7 @@ export const realApi: Api = {
   tokenRequest: (id) => json(tokenRequestSchema, "GET", `/api/builder/token-requests/${enc(id)}`),
   secretRequest: (id) => json(secretRequestSchema, "GET", `/api/builder/secret-requests/${enc(id)}`),
   submitSecretRequest: (id, secret) => json(tokenRequestAnswerSchema, "POST", `/api/builder/secret-requests/${enc(id)}`, { secret }),
-  workerToken: (agentId) => json(workerTokenSchema, "POST", `/api/builder/workers/${enc(agentId)}/token`),
+  workerToken: () => json(workerTokenSchema, "POST", "/api/builder/chat", { action: "token" }),
   async stopWorker(agentId) {
     await request("POST", `/api/builder/workers/${enc(agentId)}/stop`);
   },

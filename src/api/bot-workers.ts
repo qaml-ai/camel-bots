@@ -10,7 +10,8 @@ import { mountDraft } from "./drafts.ts";
  * draft is mounted at its /bot for good; it keeps its own history from task to task, and the bot's NOTES.md. camelRun
  * starts each task as a background sub-agent of the person's camel-builder (a tool's spawn directive), queues tasks
  * given to a busy worker, and tells camel-builder when each ends (a notification, which also rolls the worker's spend
- * into camel-builder's spend limit). Its tools are camel-builder's own server's (src/api/builder.ts), the ones about a
+ * into camel-builder's spend limit; camelRun gives each running one an even share of what camel-builder may still
+ * spend). Its tools are camel-builder's own server's (src/api/builder.ts), the ones about a
  * draft only, and they answer about its bot only. Releases, settings, installs and tokens stay camel-builder's, behind
  * the person's approval.
  */
@@ -154,35 +155,12 @@ export class BotWorkers {
     return !!row && (row.starting || await this.busy(row.agent));
   }
 
-  /**
-   * The worker's spend limit for a task: an even share (MAX_WORKERS) of what camel-builder (`builder`) may still spend
-   * today. camelRun gives a background sub-agent all its parent has left, so workers started together could each spend
-   * it; a share each keeps them within the day's budget together. Set afresh, it counts from zero.
-   */
-  async limitSpend(builder: string, worker: string) {
-    const found = await this.config.call("GET", `/v1/agents/${encodeURIComponent(builder)}`, undefined, CALL_MS, "read camel-builder") as { spendLimit?: { usd: number; spent: number } | null };
-    if (!found.spendLimit) return;
-    const share = Math.max(0, Number(found.spendLimit.usd) - Number(found.spendLimit.spent)) / MAX_WORKERS;
-    await this.config.call("PATCH", `/v1/agents/${encodeURIComponent(worker)}/configuration`, { spendLimit: { usd: Math.floor(share * 1e6) / 1e6 } }, CALL_MS, "set the worker's spend limit");
-  }
-
   /** Stop the owner's worker `agent` (its running task, and those queued): a 404 for anyone else's. */
   async stop(owner: string, agent: string): Promise<boolean> {
     const { rows: [row] } = await this.config.db.query("select bot from bot_workers where agent = $1 and owner = $2", [agent, owner]);
     if (!row) return false;
     await this.config.call("POST", `/v1/agents/${encodeURIComponent(agent)}/abort`, {}, CALL_MS, "stop the worker");
     return true;
-  }
-
-  /**
-   * A browser token to watch the owner's worker `agent` (its events and history, read only), so the chat shows its steps
-   * live wherever it runs; null for anyone else's.
-   */
-  async token(owner: string, agent: string, runtimeUrl: string): Promise<{ agentId: string; token: string; expiresAt: number; url: string } | null> {
-    const { rows: [row] } = await this.config.db.query("select 1 from bot_workers where agent = $1 and owner = $2", [agent, owner]);
-    if (!row) return null;
-    const minted = await this.config.agents.runtime.browserToken(agent, { ttlSeconds: 900, scopes: ["events", "history"], redact: ["usage.cost"] });
-    return { agentId: agent, token: minted.token, expiresAt: minted.expiresAt, url: minted.url ?? runtimeUrl };
   }
 
   /** A bot is being deleted: its worker goes, in camelRun and here. */

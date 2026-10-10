@@ -197,8 +197,6 @@ export class Builder {
   readonly limits: Readonly<BuilderLimits>;
   /** The per-bot workers camel-builder hands tasks to (work_on_bot). */
   readonly workers: BotWorkers;
-  /** Where camelRun is, for browser tokens that don't say. */
-  get runtimeUrl() { return this.config.camelRun.url; }
 
   /** /api/builder/chat: @camelai/run's agent handler. */
   readonly chat: AgentHandler;
@@ -228,7 +226,8 @@ export class Builder {
         return this.setup();
       },
       onSend: event => this.onSend(event),
-      browserToken: { ttlSeconds: 900, redact: ["usage.cost"] },
+      // children: the chat watches each worker's own stream with it (its line's steps, wherever the worker runs).
+      browserToken: { ttlSeconds: 900, redact: ["usage.cost"], scopes: ["events", "state", "history", "inputs", "children"] },
       // Behind a proxy the request's own URL is not the app's: name the app's origin.
       allowedOrigins: [new URL(config.publicUrl).origin],
     });
@@ -287,6 +286,8 @@ export class Builder {
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked.
       builtins: ["ask_user"],
+      // Limits alone (no delegate tool): the workers work_on_bot starts, MAX_WORKERS at once, which start none.
+      delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 },
       humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
       ...(this.config.model ? { model: this.config.model } : {}),
       mcpServers: [{
@@ -912,7 +913,6 @@ export class Builder {
         on conflict (bot) do update set owner = excluded.owner, agent = excluded.agent, call_key = excluded.call_key, started_at = excluded.started_at`,
         [found.id, caller.owner, worker, key]);
     });
-    await this.workers.limitSpend(caller.agent, worker);
     return spawnAgent({ agent: worker, task, name: workerName(found.name), output: WORKER_OUTPUT });
   }
 

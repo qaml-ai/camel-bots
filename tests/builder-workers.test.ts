@@ -1,5 +1,5 @@
 // camel-builder's per-bot workers (src/api/bot-workers.ts, work_on_bot in src/api/builder.ts): the spawn directive
-// work_on_bot answers with, the worker it prepares (its subject, context, draft at /bot, spend share), one worker per bot
+// work_on_bot answers with, the worker it prepares (its subject, context, draft at /bot), one worker per bot
 // and three per person at once, camel-builder kept off a bot its worker holds, the worker's tools (its draft's only,
 // for its own bot only, in its camel-builder's tasks only), the chat's per-bot Stop, and a deleted bot's worker going
 // too. A real node on Postgres, with Discord faked at its HTTP boundary and camelRun at its API and identity tokens.
@@ -114,7 +114,6 @@ test("work_on_bot prepares the bot's worker and answers with a spawn directive; 
   // mochi is open now (create_bot opens it); dice's draft is not at /bot.
   await tool("open_bot", { bot: "dice" });
   assert.equal(mountedAt(asAna.agent), await draftVolume(dice));
-  camelRun.agent(asAna.agent)!.spendLimit = { usd: 4.5, spent: 1.5 };
 
   const handed = await tool("work_on_bot", { bot: "dice", task: "Add a /roll d20 command" }, asAna, "call-1");
   assert.equal(handed.error, false, handed.value);
@@ -131,9 +130,13 @@ test("work_on_bot prepares the bot's worker and answers with a spawn directive; 
   const workerDefinition = definition.find((entry: { id: string }) => entry.id === worker.body.definition);
   assert.equal(workerDefinition.name, "camel-bot-worker");
   assert.equal(workerDefinition.systemPrompt, WORKER_INSTRUCTIONS);
+  assert.equal(workerDefinition.delegate, undefined, "workers start none");
+  // camel-builder's limits for them, with no delegate tool of its own.
+  const builderDefinition = definition.find((entry: { name: string }) => entry.name === "camel-builder");
+  assert.deepEqual([builderDefinition.delegate, builderDefinition.builtins], [{ maxParallel: MAX_WORKERS, maxDepth: 1 }, ["ask_user"]]);
   assert.deepEqual(workerDefinition.mcpServers.map((server: { url: string; audience: string }) => [server.url, server.audience]), [[tools, `urn:camelrun:test:${workerDefinitionKey(publicUrl)}`]]);
-  // Its share of what camel-builder may still spend today: ($4.50 - $1.50) / 3.
-  assert.deepEqual(worker.spendLimit, { usd: 1, spent: 0 });
+  // No spend limit of its own: camelRun gives it a share of what camel-builder may still spend.
+  assert.equal(worker.spendLimit, undefined);
   // dice left camel-builder's /bot, so only the worker edits it.
   assert.equal(mountedAt(asAna.agent), undefined);
   assert.equal((await api(ana, "GET", "/api/builder")).body.openBot, null);
@@ -208,13 +211,6 @@ test("a worker's tools: its draft's only, about its own bot only, in its camel-b
   assert.match((await tool("logs", { bot: "dice" }, asWorker(dice, diceWorker, asBo.agent))).value, /only in a task its person's camel-builder gave it/);
   assert.match((await tool("logs", { bot: "dice" }, asWorker(dice, asBo.agent))).value, /not the worker of one of its person's bots/);
   assert.match((await tool("logs", { bot: "dice" }, asWorker(dice, diceWorker, asBo.agent, USERS.bo.id))).value, /not the worker of one of its person's bots/);
-});
-
-test("the chat watches a worker's own stream with a token for it, its own person's only", async () => {
-  assert.equal((await api(bo, "POST", `/api/builder/workers/${diceWorker}/token`)).status, 404);
-  const minted = await api(ana, "POST", `/api/builder/workers/${diceWorker}/token`);
-  assert.equal(minted.status, 200);
-  assert.deepEqual({ agentId: minted.body.agentId, token: minted.body.token, url: minted.body.url }, { agentId: diceWorker, token: `browser-${diceWorker}`, url: "http://camelrun.test" });
 });
 
 test("the chat's per-bot Stop stops that worker only, for its own person", async () => {

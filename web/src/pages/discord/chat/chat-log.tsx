@@ -128,8 +128,9 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
 }
 
 /**
- * A live worker's own messages, from its own stream (a token for it, POST /api/builder/workers/:id/token): its steps
- * show wherever it runs, not only when camelRun relays them on camel-builder's stream. Null until there are any.
+ * A live worker's own messages, from its own stream (the chat's token, whose `children` scope reads camel-builder's
+ * workers): its steps show wherever it runs, not only when camelRun relays them on camel-builder's stream. Null until
+ * there are any.
  */
 function useWorkerMessages(agentId: string | null, live: boolean): readonly unknown[] | null {
   const [messages, setMessages] = useState<readonly unknown[] | null>(null);
@@ -137,12 +138,12 @@ function useWorkerMessages(agentId: string | null, live: boolean): readonly unkn
     if (!agentId || !live) return;
     let watcher: Watcher | null = null;
     let closed = false;
-    api.workerToken(agentId).then(
+    api.workerToken().then(
       (first) => {
         if (closed) return;
         watcher = watchAgent({
           url: first.url, agentId, token: first.token, expiresAt: first.expiresAt,
-          getToken: () => api.workerToken(agentId),
+          getToken: () => api.workerToken(),
           onChange: (state) => setMessages(state.partial ? [...state.messages, state.partial] : state.messages),
         });
       },

@@ -17,7 +17,7 @@ export function workerAgent(part: ToolPart): string | null {
   return typeof data?.agentId === "string" ? data.agentId : null;
 }
 
-/** What a worker answered with (docs/bot-worker.md), from its notification: the first paragraph is its output, as JSON. */
+/** What a worker answered with (docs/bot-worker.md): its notification's structured output. */
 export interface WorkerOutput {
   summary?: string;
   checks?: "passed" | "failed" | "not_run";
@@ -25,13 +25,8 @@ export interface WorkerOutput {
   questions?: string[];
 }
 export function workerOutput(notice: UserChatMessage | null): WorkerOutput | null {
-  if (!notice) return null;
-  try {
-    const value = JSON.parse(notice.text.split("\n\n")[0]) as unknown;
-    return value && typeof value === "object" && !Array.isArray(value) ? (value as WorkerOutput) : null;
-  } catch {
-    return null;
-  }
+  const value = notice?.agent?.output;
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as WorkerOutput) : null;
 }
 
 export type WorkerState = "live" | "done" | "failed" | "stopped";

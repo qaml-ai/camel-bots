@@ -2035,44 +2035,6 @@
         }
       }
     },
-    "/api/builder/workers/{agentId}/token": {
-      "post": {
-        "summary": "A browser token to watch one of camel-builder's workers (its own events and history, read only), and where camelRun is. The user's own only (404 otherwise)",
-        "operationId": "postApiBuilderWorkersBy_agentIdToken",
-        "parameters": [
-          {
-            "name": "agentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkerToken"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/builder/workers/{agentId}/stop": {
       "post": {
         "summary": "Stop one of camel-builder's workers (work_on_bot: the agent its call answered with): its task ends, and camel-builder hears so. The user's own only (404 otherwise)",
@@ -3726,32 +3688,6 @@
           "token",
           "expiresAt",
           "endpoint"
-        ]
-      },
-      "WorkerToken": {
-        "type": "object",
-        "properties": {
-          "agentId": {
-            "type": "string"
-          },
-          "token": {
-            "type": "string",
-            "description": "A browser token for the worker's own events and history (read only)"
-          },
-          "expiresAt": {
-            "type": "number",
-            "description": "Unix ms"
-          },
-          "url": {
-            "type": "string",
-            "description": "Where browsers reach camelRun with it"
-          }
-        },
-        "required": [
-          "agentId",
-          "token",
-          "expiresAt",
-          "url"
         ]
       },
       "BuilderBudget": {

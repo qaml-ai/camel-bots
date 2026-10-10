@@ -13,7 +13,7 @@ const handed = (id: string, bot: string, agentId: string, extra: Partial<ToolPar
   tool(id, "bot__work_on_bot", { bot, task: "Add /roll" }, { result: { text: JSON.stringify({ agentId, name: `bot-${bot}` }), content: [], data: { agentId, name: `bot-${bot}` } }, ...extra });
 const builder = (id: string, parts: AssistantChatMessage["parts"], when: number): AssistantChatMessage => ({ id, role: "assistant", parts, createdAt: when, streaming: false });
 const notice = (id: string, agentId: string, status: string, output: unknown, when: number): UserChatMessage => ({
-  id, role: "user", parts: [], text: JSON.stringify(output), createdAt: when, status: "sent", agent: { kind: "notification", agentId, name: "bot-mochi", status },
+  id, role: "user", parts: [], text: JSON.stringify(output), createdAt: when, status: "sent", agent: { kind: "notification", agentId, name: "bot-mochi", status, output },
 });
 
 describe("workers in the chat", () => {

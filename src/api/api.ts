@@ -460,12 +460,6 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!await builder().workers.stop(signedIn(context).user.id, params.agent)) throw notFound("No such worker");
     return new Response(null, { status: 204 });
   });
-  // A worker's own stream, for its line in the chat (live wherever it runs).
-  route("POST", "/api/builder/workers/:agent/token", async (_request, params, context) => {
-    const minted = await builder().workers.token(signedIn(context).user.id, params.agent, builder().runtimeUrl);
-    if (!minted) throw notFound("No such worker");
-    return ok(S.WorkerToken, minted);
-  });
   // A client secret camel-builder asked for (request_client_secret): its card or page sends it here, never to camelRun.
   route("GET", "/api/builder/secret-requests/:request", async (_request, params, context) => ok(S.SecretRequest, await builder().secretRequest(signedIn(context).user.id, params.request)));
   route("POST", "/api/builder/secret-requests/:request", async (request, params, context) => {
@@ -612,7 +606,6 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/builder", summary: "The user's camel-builder chat: its route, its agent (null until the chat first opens) and the bot open in it", response: S.BuilderState },
   { method: "GET", path: "/api/builder/budget", summary: "The user's camel-builder budget today (UTC), and what their builder's turns and their bots' previews (their AI) spent of it", response: S.BuilderBudget },
   { method: "POST", path: "/api/builder/session", summary: "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint", response: S.BuilderSession },
-  { method: "POST", path: "/api/builder/workers/{agentId}/token", summary: "A browser token to watch one of camel-builder's workers (its own events and history, read only), and where camelRun is. The user's own only (404 otherwise)", response: S.WorkerToken },
   { method: "POST", path: "/api/builder/workers/{agentId}/stop", summary: "Stop one of camel-builder's workers (work_on_bot: the agent its call answered with): its task ends, and camel-builder hears so. The user's own only (404 otherwise)", status: 204 },
   { method: "GET", path: "/api/builder/secret-requests/{requestId}", summary: "A Discord app's client secret camel-builder asked the user for (request_client_secret: its url input's page is /client-secret/{requestId}). The user's own only", response: S.SecretRequest },
   { method: "POST", path: "/api/builder/secret-requests/{requestId}", summary: "Add the client secret camel-builder asked for: checked with Discord and sealed as the app's Settings do, and camel-builder's question answered as the user. 409 request_closed when done or expired; invalid_secret when Discord refuses it (the request stays open)", body: S.AppClientSecret, response: S.SecretAdded },
