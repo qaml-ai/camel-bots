@@ -74,7 +74,13 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   };
   const a = await start("node-a", true);
   const b = await start("node-b", false);
-  await gateway.until(() => gateway.sessions.size === 1);
+  // Node A's shard (the shared app's token), once it has handled READY: its heartbeats carry a sequence from then on, and
+  // it only ever resumes this session. Before that, on a busy runner, an ack read late has it identify again on a new
+  // session, 5 s on (identifies are spaced), and the first session is dead.
+  const shard = () => gateway.connections.find(c => gateway.sessionOf(c) !== undefined
+    && c.received.some(p => (p.op === 2 || p.op === 6) && p.d.token === "bot-token") && c.received.some(p => p.op === 1 && p.d !== null));
+  await gateway.until(() => shard() !== undefined, 15_000);
+  const session = gateway.sessionOf(shard()!)!;
 
   // Release the example as it is in the repository.
   const files = Object.fromEntries(["bot.ts"].map(file => [file, readFileSync(new URL(`../examples/counter-bot/${file}`, import.meta.url), "utf8")]));
@@ -127,10 +133,9 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   assert.deepEqual((await events(2)).map(event => event.node), ["node-a", "node-a"]);
 
   // A mention, through node A's gateway shard: the reply is ctx.ai's.
-  // To the session wherever it is: on a busy runner a heartbeat ack can come late (they are 50 ms apart here), and the
+  // To its session wherever it is: on a busy runner a heartbeat ack can come late (they are 50 ms apart here), and the
   // shard then resumes on a new connection; a dispatch on the old one would be lost. A missed ack is made to happen
   // here, so the mention comes after a resume every time.
-  const session = [...gateway.sessions.keys()][0];
   const connections = gateway.connections.length;
   gateway.ackHeartbeats = false;
   await gateway.until(() => gateway.connections.length > connections);
@@ -259,9 +264,11 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
 
   // A mention of the app's own user, through the app's own gateway connection (the node holds shard 0, so it holds the
   // apps' connections too); the reply is ctx.ai's, sent with the app's token.
-  // Its live connection: the app's gateway may have reconnected since it first identified (and resumed elsewhere).
+  // Its live connection, once the app has handled READY there (its heartbeats carry a sequence): the app's gateway may
+  // have reconnected since it first identified (and resumed elsewhere), and before READY an ack read late has it identify
+  // again on a new session, so what was sent on this one is lost.
   const live = () => gateway.connections.find(c => c.ws.readyState === c.ws.OPEN && gateway.sessionOf(c) !== undefined
-    && c.received.some(p => (p.op === 2 || p.op === 6) && p.d.token === own.token));
+    && c.received.some(p => (p.op === 2 || p.op === 6) && p.d.token === own.token) && c.received.some(p => p.op === 1 && p.d !== null));
   await gateway.until(() => live() !== undefined);
   const appConnection = live()!;
   const mention = { id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: USER, content: `<@${own.botUserId}> how high can you count?`, mentions: [{ id: own.botUserId, username: "Counter Deluxe", bot: true }] };

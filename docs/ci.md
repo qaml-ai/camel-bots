@@ -58,8 +58,11 @@ From a push to the deploy finishing, as medians of recent main runs:
 4. Fix the cause, not the timeout. The usual causes so far:
    - measuring the wrong moment (a reply's arrival instead of the send);
    - a fixed wait for something to happen, where the test should wait for the thing itself;
-   - a gateway session or connection kept from the start: on a busy runner the client resumes on a new connection, or
-     identifies again on a new session. Send to where it is now (`FakeGateway.broadcast`);
+   - a gateway session or connection kept from the start: on a busy runner the client resumes on a new connection, or,
+     before it has handled READY, identifies again on a new session. Wait until it has handled READY (its heartbeats
+     then carry a sequence), and send to where it is now. With one client on the fake, `FakeGateway.broadcast`. With
+     several (app-e2e's own app), `broadcast` reaches all of them, so `dispatch` on that client's live connection,
+     found by the token it identified or resumed with;
    - an e2e step racing the mock's pretend latency. Hold the mock call with `window.api`
      (e2e/mock-discord.ts, `MockWindow`) until the test is ready.
 5. If the image job failed but CI is green, Deploy still ships: it builds the image itself. Look at the image job's
@@ -93,9 +96,19 @@ From a push to the deploy finishing, as medians of recent main runs:
 - tests/preview-agents.test.ts, "a preview's agent turn" (PR #90, ca783de): the delivery writes the run's outcome,
   then marks the turn delivered. The test read the turn's state as soon as the outcome showed, which can be before the
   turn is marked, so it got 'ended'. It now waits for 'delivered'.
-- Each of these three failed with its CI error once its cause was forced (the node's first READY dropped, 74e67ec
-  reverted, the turn's delivered mark held for 300 ms) and passed with its fix. Each file passed 20 runs under 8 busy
-  loops.
+- tests/app-e2e.test.ts, "the counter bot end to end on two nodes" (found after builder-dm's, not from a CI failure):
+  it sent the mention to the fake gateway's first session. Had node A missed an ack before handling READY, as
+  builder-dm's node did, that session was dead, and the mention waited for a resume of it that never came. Pausing the
+  process in bursts while node A started failed it in 3 of 40 runs. The test now takes node A's session once its shard
+  has handled READY, and still sends the mention after a forced resume; it passed 40 such runs. "The counter bot under
+  its own Discord app" now also waits for the app to have handled READY on the connection it sends the mention on.
+- tests/app-gateway-handoff.test.ts (found the same way): it took the session as soon as node A identified. Had node A
+  identified again, it had no session to hand off when drained, and node B's connection was not the second. It now
+  waits for node A to have handled READY, and finds node B's connection among those after the drain.
+- Each of these five failed once its cause was forced, and passed with its fix. The forcing: the node's first READY
+  and heartbeat acks dropped (builder-dm, app-e2e, app-gateway-handoff), nothing sent on the own app's first connection
+  after its IDENTIFY (app-e2e's own app), 74e67ec reverted, and the turn's delivered mark held for 300 ms. Each file
+  passed 20 runs under 8 busy loops.
 - Already fixed when CI was last tuned: storage-workers (a8cd911), discord-apps 401 marking (9fd0c27), app-agents web
   search (4433295), the e2e popup authorize (e2e/mock-discord.ts) and builds typechecks (419b868). Each passed 20
   runs under 8 busy loops.

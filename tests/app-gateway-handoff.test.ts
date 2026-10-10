@@ -43,8 +43,12 @@ test("drain hands the gateway session off; the next gateway node resumes it and 
   };
 
   const a = await start("node-a");
-  await gateway.until(() => gateway.sessions.size === 1);
-  const session = [...gateway.sessions.keys()][0]!;
+  // Node A's shard, once it has handled READY: its heartbeats carry a sequence from then on, and it has a session to hand
+  // off. Before that, on a busy runner, an ack read late has it identify again on a new session, 5 s on (identifies are
+  // spaced), and the first session is dead.
+  const shard = () => gateway.connections.find((c) => gateway.sessionOf(c) !== undefined && c.received.some((p) => p.op === 1 && p.d !== null));
+  await gateway.until(() => shard() !== undefined, 15_000);
+  const session = gateway.sessionOf(shard()!)!;
   // Bound in Postgres, so both nodes route to it.
   await a.directory.upsertBot({ id: "counter", name: "counter" });
   await a.directory.bind("counter", GUILD, [CHANNEL]);
@@ -52,18 +56,22 @@ test("drain hands the gateway session off; the next gateway node resumes it and 
   const message = (content: string) => ({ id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: { id: "300000000000000001", username: "ana" }, content });
 
   await a.drain();
-  await gateway.until(() => gateway.connections[0]!.closeCode !== undefined);
-  assert.equal(gateway.connections[0]!.closeCode, 4000, "closed resumably");
+  // Its last connection, not its first: it may have reconnected since.
+  const left = gateway.connections.at(-1)!;
+  await gateway.until(() => left.closeCode !== undefined);
+  assert.equal(left.closeCode, 4000, "closed resumably");
   assert.deepEqual((await a.db.query("select session_id from discord_gateway_sessions")).rows.map((r) => r.session_id), [session]);
 
   // Sent while no node is connected.
   const away = message("counter, while away");
   gateway.broadcast("MESSAGE_CREATE", away);
 
+  const before = gateway.connections.length;
   const b = await start("node-b");
-  await gateway.until(() => gateway.connections.length === 2 && gateway.connections[1]!.received.some((p) => p.op === 6));
-  assert.equal(gateway.connections[1]!.received.find((p) => p.op === 6)!.d.session_id, session, "node B resumed node A's session");
-  assert.ok(!gateway.connections[1]!.received.some((p) => p.op === 2), "and did not identify");
+  const resumed = () => gateway.connections.slice(before).find((c) => c.received.some((p) => p.op === 6));
+  await gateway.until(() => resumed() !== undefined);
+  assert.equal(resumed()!.received.find((p) => p.op === 6)!.d.session_id, session, "node B resumed node A's session");
+  assert.ok(!gateway.connections.slice(before).some((c) => c.received.some((p) => p.op === 2)), "and did not identify");
   assert.equal((await b.db.query("select count(*)::int as n from discord_gateway_sessions")).rows[0].n, 0, "the saved session was taken");
 
   // The message sent in between reached node B (a resumed session: the app's user came from GET /users/@me).
