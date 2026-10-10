@@ -185,6 +185,8 @@ test("killed mid-handler: another node runs the event again once the dead node's
   assert.deepEqual((await c.runs(b, 1)).map(run => [run.ok, run.node]), [[true, "node-b"]]);
   // A's half-run handler wrote nothing that lasted: the count is 1, not 2.
   assert.ok(c.replies(command.token).includes("count 1"), `replies: ${c.replies(command.token)}`);
+  // The reply and event record precede the inbox completion update.
+  await done(b, `interaction:${command.id}`);
   const row = (await b.db.query("select attempts, done_at from event_inbox where key = $1", [`interaction:${command.id}`])).rows[0];
   assert.equal(row.attempts, 2);
   assert.ok(row.done_at);

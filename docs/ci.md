@@ -73,6 +73,10 @@ From a push to the deploy finishing, as medians of recent main runs:
 
 ## Flaky tests fixed
 
+- tests/app-deploy-safety.test.ts, "killed mid-handler": the reply and bot-event record can arrive before the inbox
+  completion update. The test now waits for the inbox row to be done before checking its attempts and done_at.
+  Delaying the completion update by 300 ms reproduced the failure; the fixed test passed 10 runs with that delay.
+
 - tests/discord-gateway.test.ts, "identify spacing": it timed READY coming back rather than the identify going out. A
   slow first READY put the two READYs 129 ms apart against a 200 ms interval. Now it times when the queue releases
   each identify.
