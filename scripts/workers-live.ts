@@ -2,7 +2,8 @@
 // tenant, with Discord faked: one node on a local Postgres schema, reachable by camelRun through a tunnel (for the
 // builder's and the workers' tools). The person (signed in through the fake Discord) makes two bots and asks their
 // camel-builder, through the chat route, to hand both to workers; the check waits for both notifications and reads what
-// they did. Then it hands one bot over again and stops that worker from the chat's Stop. Then it deletes what it made:
+// they did. Then it hands one bot over again and stops that worker from the chat's Stop, and has camel-builder preview
+// a bot with a file of its /workspace attached. Then it deletes what it made:
 // the bots (their workers and drafts), the builder agent, the definitions, the schema.
 //
 //   CAMELRUN_API_KEY=… TEST_DATABASE_URL=postgres://… PUBLIC_URL=https://<tunnel> PORT=<the tunnel's local port> \
@@ -139,6 +140,18 @@ try {
   const last = (await operator("GET", `/v1/agents/${builder}/history?limit=30`)).entries.map((entry: { message: unknown }) => entry.message).map(agentNotice).filter((notice: any) => notice?.agentId === dice).at(-1);
   console.log(`after Stop: ${JSON.stringify(last)}`);
   if (last?.status !== "aborted") fail(`expected the stopped worker's notification to say aborted, got ${last?.status}`);
+
+  // 3. camel-builder's own preview with an attachment from its /workspace (read through the volume mounted there).
+  const runs = async () => (await db.query("select request, outcome from preview_runs where bot = $1 and actor = 'builder' and kind = 'run' order by seq", [made[1]])).rows;
+  const ran = (await runs()).length;
+  await api("POST", "/api/builder/chat", {
+    action: "send", clientId: `c${randomBytes(6).toString("hex")}`,
+    text: `Write /workspace/hello.txt containing "hi". Then preview @${names[1]} yourself (don't hand it to a worker): a message "${names[1]}, look" with attachments [{ path: "/workspace/hello.txt" }]. Then tell me in one line what the preview's outcome was.`,
+  });
+  await until("the builder's preview", async () => (await runs()).length > ran, 300);
+  const preview = (await runs()).at(-1)!;
+  console.log(`preview attachments: ${JSON.stringify(preview.request?.attachments?.map((file: { name: string; contentType: string }) => [file.name, file.contentType]))}`);
+  if (!preview.request?.attachments?.some((file: { name: string }) => file.name === "hello.txt")) fail("the builder's preview had no hello.txt attached");
 } catch (error) {
   fail((error as Error).message);
 } finally {

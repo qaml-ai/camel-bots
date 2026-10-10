@@ -405,7 +405,12 @@ export class Builder {
    */
   private async agentFile(agent: string, path: string, maxBytes: number): Promise<{ data: Uint8Array; contentType: string }> {
     if (!/^\/(workspace|bot)\/[^\0]+$/.test(path) || path.split("/").includes("..")) throw new Error(`${path}: attach a file under /workspace or /bot`);
-    const response = await (this.config.camelRun.fetch ?? fetch)(new URL(`/v1/agents/${encodeURIComponent(agent)}/files/${path.slice(1).split("/").map(encodeURIComponent).join("/")}`, this.config.camelRun.url), {
+    // The volume mounted there, as camelRun has the agent's mounts now: an agent's own files route is for its token only.
+    const mounts = await this.agents.runtime.mounts(agent);
+    const mount = mounts.filter(entry => path.startsWith(`${entry.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
+    if (!mount) throw new Error(`${path}: no such file`);
+    const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), path.slice(mount.path.length + 1)].filter(Boolean).join("/");
+    const response = await (this.config.camelRun.fetch ?? fetch)(new URL(`/v1/volumes/${encodeURIComponent(mount.volumeId)}/files/${inVolume.split("/").map(encodeURIComponent).join("/")}`, this.config.camelRun.url), {
       headers: { authorization: `Bearer ${this.config.camelRun.apiKey}` }, redirect: "manual", signal: AbortSignal.timeout(30_000),
     }).catch(error => { throw new Error(`camelRun didn't answer for ${path} (${(error as Error).message}); try again`); });
     if (response.status === 404) throw new Error(`${path}: no such file`);

@@ -295,16 +295,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         return [200, { deleted: true }];
       }
       if (rest === "mounts" && method === "GET") return [200, agent.mounts];
-      // One of its files, at the path it sees it: in a mounted volume this fake keeps (not its own workspace).
-      const agentFile = rest && method === "GET" && /^files(\/.+)$/.exec(rest)?.[1];
-      if (agentFile) {
-        const at = decodeURIComponent(agentFile);
-        const mount = agent.mounts.find(entry => at.startsWith(`${entry.path}/`));
-        const file = mount && volumes.get(mount.volumeId)?.files.get(at.slice(mount.path.length));
-        if (!file) return refuse(404, "not_found", "No such file");
-        const types: Record<string, string> = { png: "image/png", ogg: "audio/ogg", txt: "text/plain" };
-        return { content: file.content, version: file.version, contentType: types[at.split(".").pop()!] ?? "application/octet-stream" };
-      }
+      // No /files: as on camelRun, an agent's files by path are its own token's route, never an operator's.
+      if (rest?.startsWith("files")) return refuse(404, "NOT_FOUND", "Unknown agent route");
       if (rest === undefined && method === "GET") {
         return [200, { id: agent.id, key: agent.key, spendLimit: agent.spendLimit ?? null, busy: !!agent.running, queuedRuns: 0, requests: [...agent.requests.values()].map(record => ({ method: "prompt", ...record })) }];
       }
@@ -450,7 +442,9 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     // A Range read (bytes=<start>-<end>, end inclusive) answers those bytes.
     const range = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ""));
     if (range) return { content: found.content.subarray(Number(range[1]), range[2] ? Number(range[2]) + 1 : undefined), version: found.version, partial: true };
-    return found;
+    // Its type, as camelRun keeps a file's: here by its extension.
+    const types: Record<string, string> = { png: "image/png", ogg: "audio/ogg", txt: "text/plain" };
+    return { ...found, contentType: types[name.split(".").pop()!] ?? "application/octet-stream" };
   }
 
   const server = createServer(async (req, res) => {

@@ -278,8 +278,12 @@ test("files in previews: uploads attached to a message (a voice message too), th
   assert.equal(sent.outcome.ok, true, sent.outcome.error);
   assert.deepEqual(sent.request.attachments.map((file: { name: string; voice?: unknown }) => [file.name, file.voice ?? null]), [["my cat.png", null], ["voice-message.ogg", { seconds: 4.5 }]]);
   assert.equal((await call("POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "x", attachments: ["pf_gone"] })).status, 400);
+  const read = camelRun.calls.length;
   const tried = await tool("preview", { bot: "filer", kind: "message", content: "filer, look", attachments: [{ path: "/bot/cat.png" }] });
   assert.equal(tried.outcome.ok, true, tried.outcome.error);
+  // Read from the volume mounted at /bot, with the API key (an agent's own files route is its token's only).
+  const draft = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
+  assert.deepEqual(camelRun.calls.slice(read).filter(entry => /\/files\//.test(entry.path)).map(entry => `${entry.method} ${entry.path}`), [`GET /v1/volumes/${draft}/files/cat.png`]);
   assert.equal(tried.request.attachments[0].name, "cat.png");
   assert.equal(tried.actions[0].message.content, "got cat.png:image/png:-");
   const echo = tried.actions[0].message.files[0];
