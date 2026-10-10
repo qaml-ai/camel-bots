@@ -93,6 +93,11 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   assert.equal(screen.searchParams.get("scope"), "bot applications.commands identify webhook.incoming");
   // Only a path of this app comes back after a sign-in.
   assert.equal((await signIn("ana", `/auth/discord?next=${encodeURIComponent("//evil.example/x")}`)).next, "/");
+  for (const away of ["/\\evil.example", "https://evil.example/", "javascript:alert(1)"]) {
+    assert.equal((await signIn("ana", `/auth/discord?next=${encodeURIComponent(away)}`)).next, "/", away);
+  }
+  // The web app's sign-in from a page (lib/sign-in.ts) comes back to it.
+  assert.equal((await signIn("ana", `/auth/discord?next=${encodeURIComponent("/new")}`)).next, "/new");
   // Someone else's bot: not theirs to add; a page says so, with a way to sign in as someone else.
   const notYours = await fetch(`${base}/bots/${bot}/add`, { redirect: "manual", headers: { cookie: bo } });
   assert.equal(notYours.status, 403);

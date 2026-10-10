@@ -39,6 +39,7 @@ export interface Api {
   me(): Promise<Me | null>;
   /** Change the account's settings: whether they're told when a bot goes offline. */
   updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
+  /** Sign in with Discord, and come back to this page (lib/sign-in.ts). */
   signIn(): void;
   signOut(): Promise<void>;
   guilds(): Promise<Guild[]>;

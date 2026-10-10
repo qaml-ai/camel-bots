@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { signInUrl } from "@/lib/sign-in";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
@@ -42,7 +43,7 @@ export const realApi: Api = {
     return json(meSchema, "PATCH", "/api/me", patch);
   },
   signIn() {
-    window.location.assign("/auth/discord");
+    window.location.assign(signInUrl(window.location));
   },
   async signOut() {
     await request("POST", "/auth/logout");

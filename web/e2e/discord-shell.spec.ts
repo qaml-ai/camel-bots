@@ -127,6 +127,15 @@ test("the shell doesn't remount the page as it appears: a notice from the addres
   await expect(toast).toHaveCount(1);
 });
 
+test("signing in comes back to the page it started from", async ({ page }) => {
+  await page.goto("/new?mock=new&fast");
+  await expect(page.getByText("You're signed out.")).toBeVisible();
+  await page.getByRole("button", { name: "Sign in with Discord" }).click();
+  await expect(page).toHaveURL(/\/new(\?|$)/);
+  await expect(page.getByRole("textbox", { name: "What should your bot do?" })).toBeVisible();
+  await expect(page.getByText("You're signed out.")).toHaveCount(0);
+});
+
 test("signed out, its own sign-in page, with why the last sign-in didn't finish", async ({ page }) => {
   await page.goto("/?mock=new&fast&signinError=access_denied");
   await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();

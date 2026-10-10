@@ -1,4 +1,5 @@
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
+import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
 import { ApiError, type Activity, type Bot, type BotChanges, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
@@ -196,7 +197,10 @@ export const mockApi: Api = {
   signIn() {
     state.signedIn = true;
     save(state);
-    window.location.assign("/");
+    // Back to the same page, without the scenario that would seed it signed out again.
+    const at = new URL(window.location.href);
+    at.searchParams.delete("mock");
+    window.location.assign(signInReturn(at));
   },
   async signOut() {
     await latency();
