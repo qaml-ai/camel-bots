@@ -70,6 +70,7 @@ Heuristic: keep Discord's look, plain words, show only what the moment needs, an
     - Disabled buttons look disabled (grey), not a faded colour. No unsaved-changes bar.
   - **Problems show above the tabs, with the fix in the notice**, so every tab shows them, one at a time:
     - "Discord stopped accepting Pebble's token, so it isn't answering. It keeps its channels." with **Paste a new token** (a private token box opens in the notice).
+      When its last token was refused within an hour of being added (`app.tokenLastedMinutes`, from `discord_apps.token_at` and `token_refused_at`), the notice says why and how instead: "Discord stopped accepting Pebble's token 4 minutes after you added it. That happens when Reset Token is clicked again, or the token is pasted somewhere Discord scans… click Reset Token once, copy the token, and paste it here. Then keep it private.", with **Open its Bot page ↗** and the token box already open. Right after a token is connected (the create flow's found card, the chat's token card, a saved new token), a line says to keep it private and not reset it again.
     - "Its Discord app is turned off, so Pebble isn't answering. Switch to another app to keep it going." with **Switch app**.
     - "quizzy is paused. It ignores messages and commands until you resume it." with **Resume**. A paused bot shows no uses after it was paused.
     - "Pebble isn't in Dice Goblins yet, so it can't answer there." with **Add to server ↗**.

@@ -210,6 +210,9 @@ test("client: one REST client per token generation; a 401 marks only the generat
   const marked = (await d.find(app.id))!;
   assert.equal(marked.status, "needs_token");
   assert.match(marked.statusDetail!, /stopped accepting/);
+  // When the token was added and when it was refused are kept, for the bot's page to tell a quick reset.
+  const { rows: [times] } = await pg!.db.query("select token_at is not null as added, token_refused_at >= token_at as refused from discord_apps where application_id = $1", [app.id]);
+  assert.deepEqual(times, { added: true, refused: true });
   await assert.rejects(d.client(app.id), AppUnavailable);
   // Interaction webhooks (no bot token) answering 401 say nothing about the token.
   fakes.apps.set(app.token, app);

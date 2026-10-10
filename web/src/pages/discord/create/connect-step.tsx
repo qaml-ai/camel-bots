@@ -288,6 +288,12 @@ function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onC
           {codeGrant ? <TriangleAlert aria-label="Needs a change" className="size-4" /> : <Check aria-label="Token works" className="size-4" strokeWidth={3} />}
         </span>
       </div>
+      {before ? null : (
+        <Notice tone="warn">
+          <strong className="text-dc-strong">Keep this token private.</strong> Don't click Reset Token again or paste it anywhere else (a Discord message, GitHub, a
+          chat): Discord then turns it off and {app.name} goes offline.
+        </Notice>
+      )}
       {codeGrant ? (
         <p className="text-sm text-foreground">
           <strong className="text-dc-strong">Requires OAuth2 Code Grant</strong> is on, so adding {app.name} to a server won't work. Switch it off on its{" "}

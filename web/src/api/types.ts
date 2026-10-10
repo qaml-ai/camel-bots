@@ -57,6 +57,8 @@ export const botAppSchema = z.object({
   messages: z.enum(["arriving", "connecting", "not arriving"]).optional(),
   /** When messages aren't arriving: what is wrong, in words. */
   problem: z.string().optional(),
+  /** needs_token: how many minutes its last token worked before Discord stopped taking it, when known. */
+  tokenLastedMinutes: z.number().optional(),
 });
 export type BotApp = z.infer<typeof botAppSchema>;
 

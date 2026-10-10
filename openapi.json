@@ -2483,6 +2483,12 @@
           "problem": {
             "description": "When messages aren't arriving: what is wrong and what to do",
             "type": "string"
+          },
+          "tokenLastedMinutes": {
+            "description": "needs_token: how many minutes its last token worked before Discord stopped taking it (when known). Under an hour usually means Reset Token was clicked again, or the token was posted somewhere public",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [
