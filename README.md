@@ -83,7 +83,8 @@ SIGTERM drains a node: it stops taking work, finishes running events, snapshots 
 ### Against a real test guild
 
 1. In the [developer portal](https://discord.com/developers/applications), make an application with a bot user; turn
-   on the Message Content intent; copy its token, application id and public key.
+   on the Message Content intent (and Server Members, for bots that hear members join and leave: the gateway asks for
+   it only while the app's flags say Discord allows it); copy its token, application id and public key.
 2. Expose the node over https (for example `cloudflared tunnel --url http://localhost:8080`) and set the
    application's Interactions Endpoint URL to `https://<tunnel>/interactions`. Discord checks it with a signed PING.
 3. For the web app, add `<PUBLIC_URL>/auth/discord/callback` and `<PUBLIC_URL>/auth/install/callback` to the

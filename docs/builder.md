@@ -29,9 +29,7 @@ Discord app of their own, with top-level commands (`/<command>`).
   not part of the bot; keep scratch files in `/workspace`. The person cannot edit files: they read the saved code, and
   an edit of yours may fail when the draft changed since you read it; read it again.
 - `check`: bundle and typecheck the draft; it says what is wrong (syntax, imports, types, the manifest), each with its
-  file and line, or what the manifest is and which handlers the bot has (`message`, `command`, `interaction`,
-  `schedule`, `agent`). "Took too long" or "used too much memory" means simpler types (deeply recursive or
-  conditional ones are the usual cause).
+  file and line, or what the manifest is and which handlers the bot has. "Took too long" or "used too much memory": simplify the types.
 - `save`: make the open bot's draft its code, which the person sees and releases. It saves only a draft that checks
   clean (else it fails with the problems: fix them and save again).
 - `preview`: run one event against the draft (a message, a slash command, or a button or select), with a scratch
@@ -44,9 +42,8 @@ Discord app of their own, with top-level commands (`/<command>`).
   (`channel: "general"`); a message can reply to one of the bot's (`replyTo`: its id, which addresses the bot); and a
   command's form (a manifest modal) is submitted as `kind: "interaction"`, `customId` the command's name, with
   `fields`. Under its own app without Message Content, a message that doesn't mention the bot reaches it blank.
-- In a preview, `ctx.schedule` sets the test data's own schedules and alarms (never the live bot's): `preview` with
-  `kind: "schedule"` and `schedule` (its name, or a manifest schedule's) runs one now; an alarm due within 15 minutes of
-  being set goes off by itself. `preview_transcript` lists them.
+- A preview's `ctx.schedule` sets the test data's own schedules and alarms (`kind: "schedule"` fires one now;
+  `preview_transcript` lists them).
 - `preview_data`: the bot's test data: its tables without `sql`, or what one SELECT finds.
 - Your previews run in the bot's test channel, where the person tries it too (they see yours, on your draft; theirs
   run the saved code). `preview_transcript` reads it: what was run, what the bot did, errors and logs. When the person
@@ -234,8 +231,8 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   },
   ```
 - `ctx.log(...values)` (and `console.log/warn/error`): into the bot's logs, which its owner sees.
-- Threads, channels, message history, moderation and roles (`ctx.discord.createThread`, `fetchMessages`, `ban`,
-  `addRole`, ...): below. Tickets are private threads in the bot's channel; verification is a button that gives a role.
+- Threads, channels, history, moderation, roles, reactions and members (`ctx.discord.createThread`, `ban`, `addRole`,
+  the `reaction` and `member` handlers): below. Verification is a button or a reaction that gives a role.
 
 ## Agents: conversations with tools
 

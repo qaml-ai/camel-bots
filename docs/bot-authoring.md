@@ -96,10 +96,9 @@ await ctx.discord.deleteChannel(c.id); // channels and threads it made
   `setPermissions(c.id, { role }, { allow: ["view", "send"] })` change them). In a channel it made, only messages that
   address the bot reach it (commands and buttons work anywhere).
 - 50 live channels per server, 10 creates a minute. A retried event's create returns the same one: store its id.
-- A missing Discord permission throws, with a link for the server's managers to grant it.
 - Previews make nothing (the test channel shows what it did); `fetchMessages` reads the test channel.
 
-## Moderation and roles
+## Moderation, roles, reactions and members
 
 Build moderation, verification and role bots; never refuse or fake them. `moderation: true` (kick, ban, timeout;
 servers are asked for Kick Members, Ban Members, Timeout Members) and `roles: true` (Manage Roles). Tell the person to
@@ -113,8 +112,12 @@ const r = await ctx.discord.createRole({ name: "Verified", permissions: ["view",
 const roles = await ctx.discord.listRoles(g); const m = await ctx.discord.fetchMember(g, user); // m: { roles, joinedAt } | null
 ```
 
-- Verification is a button whose `interaction` calls `addRole`; role menus are buttons or a select. Bots get no
-  reaction or join events: say so, and offer those instead.
 - 30 a minute; each in the audit log (with its reason) and the bot's logs, once per event. Discord's refusals (a
-  missing permission, a role above the bot's) throw: catch them and tell the user.
+  missing permission, with a link to grant it; a role above the bot's) throw: catch them and tell the user.
+- `reactions: true` and a `reaction` handler (both or neither): `event.action` "add" or "remove", `event.emoji` ("✅"
+  or `<:name:id>`), `event.message.id`; in its channels and on its messages, never bots'. Reaction roles: keep
+  message and emoji → role in `ctx.kv`.
+- `members: true` and a `member` handler: `event.action` "join" or "leave"; no channel. Discord's Server Members
+  intent: an own app switches it on in its Developer Portal (Bot); the camel app has it while Discord allows (approval
+  past 100 servers).
 - Previews do nothing (the test channel says what they would do); `listRoles` gives sample roles.
