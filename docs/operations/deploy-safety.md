@@ -54,7 +54,7 @@ before the bot runs:
 - The node that receives the event inserts the row and dispatches it at once. When the run ends, the row is marked
   done. When the owner couldn't be reached (draining, gone, a forwarding error), the row is let go with a backoff.
 - Every node sweeps the inbox every second. It takes rows that were let go and are due, and rows whose node's heartbeat
-  (`nodes`) has expired, the node having crashed or been killed mid-run. It runs them again, and gives up after 10
+  (`nodes`) has expired, the node having crashed or been killed mid-run. It runs them again, and gives up after 20
   attempts or 14 min, inside the interaction token's 15 min. Giving up on an interaction tells the person it failed.
 - Each event carries `delivery` (its inbox key). The owner records it in the bot's own SQLite (`_camel_deliveries`), in
   the commit with the handler's writes, as agent deliveries already were, and skips an event it has seen. Events of
@@ -78,10 +78,10 @@ before the bot runs:
 
 | Fix | For | Commit |
 |---|---|---|
-| Durable inbox (`src/app/inbox.ts`), delivery dedup in the bot, retry to the next owner, interactions finalized only on giving up; tests in `tests/app-deploy-safety.test.ts` | 1, 2, 3, 5, 8 | this commit |
-| Discord `nonce` for message sends | 8 | pending |
+| Durable inbox (`src/app/inbox.ts`), delivery dedup in the bot, retry to the next owner, interactions finalized only on giving up; tests in `tests/app-deploy-safety.test.ts` | 1, 2, 3, 5, 8 | b45e322 |
+| Discord `nonce` for message sends | 8 | this commit |
 | Bring-your-own gateway handoff on drain | 6 | dd21573 |
-| `drained` log line (with `ms`) | 13 | this commit |
+| `drained` log line (with `ms`) | 13 | b45e322 |
 
 For one deploy, while nodes from before the inbox may overlap new ones, gateway messages are also claimed in
 `discord_gateway_events` first (whichever node claims a message runs it); that claim goes once no such node runs.

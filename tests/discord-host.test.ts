@@ -49,6 +49,27 @@ test("replying to a message references it and records the bot as its sender", as
   assert.equal(await directory.sentBy(EVENT_CHANNEL, id!), "mochi1");
 });
 
+test("a delivered event's messages carry an enforced nonce: the same on a retry of the event, and not without a delivery", async () => {
+  const event = { ...messageEvent(), delivery: "shared:MESSAGE_CREATE:1" };
+  for (let run = 0; run < 2; run++) {
+    const h = host(event);
+    await h.reply(event, "one");
+    await h.send(BOUND, "two");
+  }
+  const nonces = fake.requests.map(req => [req.body.nonce, req.body.enforce_nonce]);
+  assert.equal(nonces.length, 4);
+  assert.deepEqual(nonces.slice(2), nonces.slice(0, 2), "a retry's handler gets the same nonces");
+  assert.notEqual(nonces[0]![0], nonces[1]![0], "each message its own");
+  assert.ok(nonces.every(([nonce, enforce]) => typeof nonce === "string" && nonce.length <= 25 && enforce === true));
+  // Another bot's (all share the shared app's user) differs; an event without a delivery has none.
+  await host({ ...event, bot: "rex1" }).reply({ ...event, bot: "rex1" }, "one");
+  assert.notEqual(fake.requests[4]!.body.nonce, nonces[0]![0]);
+  const plain = messageEvent();
+  await host(plain).reply(plain, "one");
+  assert.equal(fake.requests[5]!.body.nonce, undefined);
+  assert.equal(fake.requests[5]!.body.enforce_nonce, undefined);
+});
+
 test("files go up as multipart: files[n] and their attachments in payload_json; an edit's replace the message's", async () => {
   const event = messageEvent();
   const png = new Uint8Array([137, 80, 78, 71]);

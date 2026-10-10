@@ -5,6 +5,7 @@
  * the directory's ledger tells them apart), and every action counts against a per-event cap and a per-bot rate.
  */
 
+import { createHash } from "node:crypto";
 import type { BotEvent, BotHost, EventOutcome, OutgoingMessage, Snowflake } from "../types.ts";
 import { MessageFlags, isSnowflake } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
@@ -103,6 +104,17 @@ export class DiscordBotHost implements DiscordHost {
     this.#limiter.take(this.#bot);
   }
 
+  /**
+   * For a message the event's handler posts: a nonce Discord enforces, from the event's delivery and the action's place
+   * in the handler, so a retried event's handler (src/app/inbox.ts) gets its earlier message back instead of posting it
+   * again (Discord keeps nonces a few minutes; all bots of the shared app post as one user, so the bot is in it too).
+   */
+  #nonce(): { nonce?: string; enforce_nonce?: true } {
+    const delivery = this.#event.kind === "tool" ? undefined : this.#event.delivery;
+    if (!delivery) return {};
+    return { nonce: createHash("sha256").update(`${this.#bot}\n${delivery}\n${this.#actions}`).digest("base64url").slice(0, 25), enforce_nonce: true };
+  }
+
   async #checkChannel(channel: unknown): Promise<Snowflake> {
     if (!isSnowflake(channel)) throw new HostError("channel must be a Discord channel id");
     if (channel === this.#event.channel) return channel;
@@ -140,7 +152,7 @@ export class DiscordBotHost implements DiscordHost {
 
     if (e.kind === "message") {
       const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
-        body: { ...payload, message_reference: { message_id: e.message.id, fail_if_not_exists: false } }, ...uploading(files),
+        body: { ...payload, ...this.#nonce(), message_reference: { message_id: e.message.id, fail_if_not_exists: false } }, ...uploading(files),
       });
       return { id: await this.#record(e.channel, sent) };
     }
@@ -168,7 +180,7 @@ export class DiscordBotHost implements DiscordHost {
     const target = await this.#checkChannel(channel);
     const { files, ...payload } = this.#message(message, false);
     this.#take();
-    const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: payload, ...uploading(files) });
+    const sent = await this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: { ...payload, ...this.#nonce() }, ...uploading(files) });
     const id = await this.#record(target, sent);
     if (!id) throw new HostError("Discord didn't return the message");
     return { id };
