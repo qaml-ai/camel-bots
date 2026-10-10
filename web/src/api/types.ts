@@ -9,8 +9,13 @@ export const meSchema = z.object({
   id: z.string(),
   name: z.string(),
   avatarUrl: z.string().nullable().optional(),
-  /** The verified email Discord gave at sign-in: where offline notices go, besides a DM. */
+  /** Their email: the verified one Discord gave at sign-in, or one they confirmed by a link. Where notices go, besides a DM. */
   email: z.string().nullable().optional(),
+  emailSource: z.enum(["discord", "link"]).nullable().optional(),
+  /** They unsubscribed from all camel bots email. */
+  emailOff: z.boolean().optional(),
+  /** What to ask someone with no email: sign in with Discord again (it may give one), or type one. Null: nothing. */
+  emailPrompt: z.enum(["discord", "link"]).nullable().optional(),
   /** Whether they're told when a bot of theirs on its own Discord app goes offline. */
   notifyOffline: z.boolean().optional(),
 });

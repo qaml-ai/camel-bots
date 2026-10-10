@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { errorText } from "@/lib/errors";
+import type { MePatch } from "./contract";
 import { api } from "./index";
 import { ApiError, type Bot, type BotPatch, type DiscordApp, type Guild } from "./types";
 
@@ -72,7 +73,7 @@ export { errorText };
 export function useUpdateMe() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (patch: { notifyOffline?: boolean }) => api.updateMe(patch),
+    mutationFn: (patch: MePatch) => api.updateMe(patch),
     onSuccess: (me) => client.setQueryData(keys.me, me),
   });
 }
