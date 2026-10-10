@@ -556,7 +556,7 @@ test("Switch app to your own app: a server you don't manage needs someone who do
   await dialog.getByRole("radio", { name: /^Pebble/ }).click();
   await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(dialog.getByRole("listitem").filter({ hasText: "It keeps its channels." })).toHaveText(
-    "It keeps its channels. Pebble isn't in Dice Goblins or Book Club yet. Adding it there needs Manage Server.",
+    "It keeps its channels. Pebble isn't in Dice Goblins or Book Club yet: you'll add it to Dice Goblins next. Adding it to Book Club needs Manage Server.",
   );
   await dialog.getByRole("button", { name: "Switch to Pebble" }).click();
 

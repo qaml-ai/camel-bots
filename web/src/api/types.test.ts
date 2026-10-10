@@ -12,6 +12,9 @@ it("reads a bot: ISO times to ms, unnamed guilds and channels filled in", () => 
   expect(bot.updatedAt).toBe(Date.parse("2026-10-07T12:00:00.000Z"));
   expect(bot.bindings[0].guildName).toBe("your server");
   expect(bot.draftChanged).toBe(true);
+  // An older server sends no camelInstalled: the bot still reads (a deploy runs both for a while).
+  const older = botSchema.parse({ ...bot, updatedAt: "2026-10-07T12:00:00.000Z", bindings: [{ guildId: "900000000000000001", guildName: null, channelId: "910000000000000001", channelName: "general" }] });
+  expect(older.bindings[0].camelInstalled).toBeUndefined();
 });
 
 it("keeps the manifest's commands it can read and skips the rest", () => {

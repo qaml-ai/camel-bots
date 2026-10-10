@@ -534,11 +534,20 @@ function NewToken({ app, autoFocus, onSaved }: { app: DiscordApp; autoFocus: boo
 function KeepsChannels({ bot, target }: { bot: Bot; target: DiscordApp | null }) {
   const missing = (useServers(bot, target?.id ?? null) ?? []).filter((server) => !server.added);
   const name = target ? target.name : "camel";
-  const where = missing.map((server) => server.name).join(" or ");
+  const names = (servers: Server[], joiner: string) => servers.map((server) => server.name).join(joiner);
+  const addable = missing.filter((server) => server.canAdd);
+  const blocked = missing.filter((server) => !server.canAdd);
+  const yet = ` ${name} isn't in ${names(missing, " or ")} yet`;
   return (
     <li>
       It keeps its channels.
-      {!missing.length ? "" : missing.every((server) => server.canAdd) ? ` ${name} isn't in ${where} yet: you'll add it next.` : ` ${name} isn't in ${where} yet. Adding it there needs Manage Server.`}
+      {!missing.length
+        ? ""
+        : !blocked.length
+          ? `${yet}: you'll add it next.`
+          : !addable.length
+            ? `${yet}. Adding it there needs Manage Server.`
+            : `${yet}: you'll add it to ${names(addable, " and ")} next. Adding it to ${names(blocked, " and ")} needs Manage Server.`}
     </li>
   );
 }
@@ -547,7 +556,8 @@ type Server = { id: string; name: string; added: boolean; canAdd: boolean };
 
 /**
  * Its channels' servers, and whether an app (Camel's, when null) is in each: Camel's as camel last heard (its bindings
- * say), the person's own app's as Discord says now. Adding an app to a server needs Manage Server there, so `canAdd`:
+ * say; from an older server that doesn't, GET /api/guilds does for the servers it lists), the person's own app's as
+ * Discord says now. Adding an app to a server needs Manage Server there, so `canAdd`:
  * one the person manages (GET /api/guilds lists only those; a bot can be in others, put there with /camel add), or any
  * when that list doesn't load. Null until it's all known.
  */
@@ -559,7 +569,7 @@ function useServers(bot: Bot, appId: string | null, poll = false): Server[] | nu
   const servers = new Map<string, Server>();
   for (const binding of bot.bindings) {
     if (servers.has(binding.guildId)) continue;
-    const added = appId ? inOwn.has(binding.guildId) : binding.camelInstalled;
+    const added = appId ? inOwn.has(binding.guildId) : (binding.camelInstalled ?? !!managed.data?.find((guild) => guild.id === binding.guildId)?.botInstalled);
     servers.set(binding.guildId, { id: binding.guildId, name: binding.guildName, added, canAdd: !managed.data || managed.data.some((guild) => guild.id === binding.guildId && guild.canManage) });
   }
   return [...servers.values()];
@@ -594,7 +604,7 @@ function ServersToAdd({ bot }: { bot: Bot }) {
   if (!missing.length && !listed) return <p className="text-sm text-muted-foreground">{bot.app ? "Its own Discord app" : "camel"} is already in all its servers.</p>;
   return (
     <div className="grid gap-2 text-sm">
-      <p>Add {name} to these servers so it can answer there:</p>
+      <p>{missing.length && !addable ? `Someone who manages these servers needs to add ${name} so it can answer there:` : `Add ${name} to these servers so it can answer there:`}</p>
       <ul className="grid gap-1.5">
         {servers.map((server) => {
           const link = links.data?.[ids.indexOf(server.id)];

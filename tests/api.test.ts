@@ -985,4 +985,7 @@ test("the web lets a server's owner, an Administrator or Manage Server add bots 
   assert.deepEqual(await camelIn(), [true]);
   await db.query("update discord_guilds set installed = false where guild = $1", [GUILD]);
   assert.deepEqual(await camelIn(), [false]);
+  // A server camel never joined has no row at all (a bot under its own app can be bound there).
+  await db.query("delete from discord_guilds where guild = $1", [GUILD]);
+  assert.deepEqual(await camelIn(), [false]);
 });
