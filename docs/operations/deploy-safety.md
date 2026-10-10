@@ -79,12 +79,13 @@ before the bot runs:
 | Fix | For | Commit |
 |---|---|---|
 | Durable inbox (`src/app/inbox.ts`), delivery dedup in the bot, retry to the next owner, interactions finalized only on giving up; tests in `tests/app-deploy-safety.test.ts` | 1, 2, 3, 5, 8 | b45e322 |
-| Discord `nonce` for message sends | 8 | this commit |
+| Discord `nonce` for message sends | 8 | 5473fcf |
 | Bring-your-own gateway handoff on drain | 6 | dd21573 |
 | `drained` log line (with `ms`) | 13 | b45e322 |
 
-For one deploy, while nodes from before the inbox may overlap new ones, gateway messages are also claimed in
-`discord_gateway_events` first (whichever node claims a message runs it); that claim goes once no such node runs.
+For the deploy that brought the inbox in, gateway messages were also claimed in `discord_gateway_events`, so nodes from
+before it, which only claim, couldn't run a message a second time. Since then only camel-builder's DMs are claimed
+there.
 
 Left as they are: alarms (finding 4) keep their lease, because deleting the row only once the handler has committed
 would let a cancel race the run. An alarm is lost only if its owner dies mid-handler. `stopTimeout` stays at 120 s

@@ -390,11 +390,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const url = config.internalUrl ?? `http://${reachable}:${port}`;
   await db.query("insert into app_nodes (node, url) values ($1, $2) on conflict (node) do update set url = excluded.url, updated_at = now()", [config.node, url]);
 
-  // Sessions handed off between nodes on drain, and claims that run each gateway message once (gateway-state.ts).
+  // Sessions handed off between nodes on drain, and claims that run each camel-builder DM once (gateway-state.ts).
   const gatewayState = new PgGatewayState(db);
-  // Gateway messages are also claimed as before the inbox, while nodes from before it (which only claim) may overlap
-  // these in a deploy: whichever claims a message first runs it.
-  const gatewayInbox = (key: string, events: BotEvent[]) => gatewayState.claim(key).then(first => first && inbox.submit(key, events));
   // Gateway dispatches still being handled: a drain waits for them, so the session it hands off is past all of them.
   const handling = new Set<Promise<void>>();
   let gateway: Gateway | undefined;
@@ -405,7 +402,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       directory, dispatch, threads,
       self: () => rest.get<{ id: string }>("/users/@me").then(user => user.id),
       claim: key => gatewayState.claim(`shared:${key}`),
-      inbox: (key, events) => gatewayInbox(`shared:${key}`, events),
+      inbox: (key, events) => inbox.submit(`shared:${key}`, events),
       ...(builderDm ? { builder: (message: RawMessage) => builderDm!.message(message) } : {}),
     });
     gateway.on("dispatch", (type: string, data: unknown) => {
@@ -426,7 +423,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let appGateways: AppGateways | undefined;
   const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
   if (apps && (runAppGateways ?? (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0)))) {
-    appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: gatewayInbox, sessions: gatewayState, ...appGatewayOptions });
+    appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState, ...appGatewayOptions });
     appGateways.start();
   }
   // An alarm is retried by its own lease (schedules.ts); a repeating schedule's run, once claimed, by the inbox.
