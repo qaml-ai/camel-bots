@@ -32,7 +32,7 @@ export interface GuildBot {
   channels: Snowflake[];
 }
 
-export interface BotDirectory extends CreatedChannels {
+export interface BotDirectory extends CreatedChannels, ModerationActions {
   /**
    * Add or change a bot's profile (not its app: a new one starts on the shared app); a shared bot's new name or prefix
    * is checked against every guild it is in. A save racing a delete may add the bot again, but never under an app.
@@ -77,19 +77,20 @@ export interface BotDirectory extends CreatedChannels {
   guildRemoved(guild: Snowflake): Promise<void>;
 }
 
-/** A channel or thread a bot made (or is making: `channel` null until Discord answers). */
+/** A channel, thread or role a bot made (or is making: `channel` null until Discord answers). */
 export interface CreatedChannel {
   guild: Snowflake;
   /** A thread's channel, or a channel's category. */
   parent: Snowflake | null;
-  kind: "channel" | "thread";
+  kind: "channel" | "thread" | "role";
   name: string;
+  /** Its id (a role's too). */
   channel: Snowflake | null;
   /** When the create was recorded, epoch ms. */
   at: number;
 }
 
-/** What bots made in Discord (migrations/034_discord_created.sql): the channels and threads they may manage. */
+/** What bots made in Discord (migrations/034_discord_created.sql, 039): the channels, threads and roles they may manage. */
 export interface CreatedChannels {
   /**
    * Record a create under its idempotency key before Discord is asked: null when it is new, else the row a run of the
@@ -99,12 +100,31 @@ export interface CreatedChannels {
   finishCreate(bot: string, key: string, channel: Snowflake): Promise<void>;
   /** Discord refused it: forget the key (while no channel is recorded for it). */
   abortCreate(bot: string, key: string): Promise<void>;
-  /** A live channel or thread the bot made. */
+  /** A live channel, thread or role the bot made. */
   createdChannel(bot: string, channel: Snowflake): Promise<CreatedChannel | null>;
   /** The live ones of a kind the bot made in a guild. */
   createdIn(bot: string, guild: Snowflake, kind: CreatedChannel["kind"]): Promise<Snowflake[]>;
   /** Deleted, or found gone. */
   forgetCreated(bot: string, channel: Snowflake): Promise<void>;
+}
+
+/** A moderation or role action a bot takes (ban, addRole, …): what the ledger keeps. */
+export interface ModerationAction {
+  guild: Snowflake;
+  /** The call: "ban", "kick", "addRole", … */
+  action: string;
+  /** Its user, role or channel. */
+  target: Snowflake;
+  reason: string | null;
+}
+
+/** The moderation and role actions bots take (migrations/039_discord_moderation.sql): once per key, and their record. */
+export interface ModerationActions {
+  /** Record an action under its idempotency key before Discord is asked: null when it is new, else whether a run of the same event finished it. */
+  startAction(bot: string, key: string, action: ModerationAction): Promise<{ done: boolean } | null>;
+  finishAction(bot: string, key: string): Promise<void>;
+  /** Discord refused it: forget the key while it isn't done. */
+  abortAction(bot: string, key: string): Promise<void>;
 }
 
 export class BindingConflict extends Error {
@@ -168,6 +188,8 @@ export class MemoryBotDirectory implements BotDirectory {
   readonly installed = new Map<Snowflake, string>();
   /** bot → key → what it made */
   readonly #created = new Map<string, Map<string, CreatedChannel & { deleted?: true }>>();
+  /** bot → key → action taken */
+  readonly actions = new Map<string, Map<string, ModerationAction & { done: boolean; at: number }>>();
   readonly #maxSent: number;
 
   constructor({ maxSent = 10_000 } = {}) {
@@ -321,5 +343,23 @@ export class MemoryBotDirectory implements BotDirectory {
 
   async guildRemoved(guild: Snowflake) {
     this.installed.delete(guild);
+  }
+
+  async startAction(bot: string, key: string, action: ModerationAction) {
+    const rows = this.actions.get(bot) ?? new Map();
+    this.actions.set(bot, rows);
+    const prior = rows.get(key);
+    if (prior) return { done: prior.done };
+    rows.set(key, { ...action, done: false, at: Date.now() });
+    return null;
+  }
+
+  async finishAction(bot: string, key: string) {
+    const row = this.actions.get(bot)?.get(key);
+    if (row) row.done = true;
+  }
+
+  async abortAction(bot: string, key: string) {
+    if (this.actions.get(bot)?.get(key)?.done === false) this.actions.get(bot)!.delete(key);
   }
 }

@@ -7,7 +7,7 @@
 import type { Db, Sql } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { BotManifest, Snowflake } from "../types.ts";
-import { BindingConflict, checkCollision, validateChannels, validateProfile, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot } from "./directory.ts";
+import { BindingConflict, checkCollision, validateChannels, validateProfile, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
 
 interface BotRow {
   bot: string;
@@ -37,7 +37,7 @@ async function lockGuilds(sql: Sql, guilds: Snowflake[]) {
 
 const BOT_COLUMNS = "b.bot, b.name, b.description, b.prefix, b.app";
 
-interface CreatedRow { guild: string; parent: string | null; kind: "channel" | "thread"; name: string; channel: string | null; created_at: Date }
+interface CreatedRow { guild: string; parent: string | null; kind: CreatedChannel["kind"]; name: string; channel: string | null; created_at: Date }
 const CREATED_COLUMNS = "guild, parent, kind, name, channel, created_at";
 const created = (row: CreatedRow): CreatedChannel => ({ guild: row.guild, parent: row.parent, kind: row.kind, name: row.name, channel: row.channel, at: row.created_at.getTime() });
 
@@ -253,6 +253,24 @@ export class PgBotDirectory implements BotDirectory {
 
   async forgetCreated(bot: string, channel: Snowflake): Promise<void> {
     await this.#db.query("update discord_created set deleted = true where bot = $1 and channel = $2", [bot, channel]);
+  }
+
+  async startAction(bot: string, key: string, action: ModerationAction): Promise<{ done: boolean } | null> {
+    const { rowCount } = await this.#db.query(
+      "insert into discord_actions (bot, key, guild, action, target, reason) values ($1, $2, $3, $4, $5, $6) on conflict (bot, key) do nothing",
+      [bot, key, action.guild, action.action, action.target, action.reason],
+    );
+    if (rowCount) return null;
+    const { rows } = await this.#db.query<{ done: boolean }>("select done from discord_actions where bot = $1 and key = $2", [bot, key]);
+    return { done: rows[0]?.done === true };
+  }
+
+  async finishAction(bot: string, key: string): Promise<void> {
+    await this.#db.query("update discord_actions set done = true where bot = $1 and key = $2", [bot, key]);
+  }
+
+  async abortAction(bot: string, key: string): Promise<void> {
+    await this.#db.query("delete from discord_actions where bot = $1 and key = $2 and not done", [bot, key]);
   }
 
   /** Whether the app is in a guild, as the gateway last said. */

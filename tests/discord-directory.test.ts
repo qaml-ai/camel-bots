@@ -208,6 +208,29 @@ for (const [label, make, skipped] of implementations) {
     assert.deepEqual(await d.createdIn(a, guild, "channel"), []);
     // A retry of the event that deleted it still gets its id back, and makes nothing.
     assert.equal((await d.startCreate(a, "k2", entry))!.channel, "900000000000000002");
+    // Roles it made are kept the same way.
+    await d.startCreate(a, "k3", { guild, parent: null, kind: "role", name: "Verified" });
+    await d.finishCreate(a, "k3", "900000000000000003");
+    assert.equal((await d.createdChannel(a, "900000000000000003"))!.kind, "role");
+    assert.deepEqual(await d.createdIn(a, guild, "role"), ["900000000000000003"]);
+  });
+
+  test(`${label}: moderation actions: a key once, done once Discord answered, a refused one forgotten`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, b, guild } = ids();
+    await d.upsertBot({ id: a, name: `n${a}` });
+    await d.upsertBot({ id: b, name: `n${b}` });
+    const action = { guild, action: "ban", target: "300000000000000001", reason: "raid" };
+    assert.equal(await d.startAction(a, "k1", action), null, "new");
+    assert.deepEqual(await d.startAction(a, "k1", action), { done: false }, "a retry finds the first run's, not done");
+    assert.equal(await d.startAction(b, "k1", action), null, "another bot's key is its own");
+    await d.finishAction(a, "k1");
+    assert.deepEqual(await d.startAction(a, "k1", action), { done: true });
+    // A refused action is forgotten; a done one is not.
+    await d.abortAction(a, "k1");
+    assert.deepEqual(await d.startAction(a, "k1", action), { done: true });
+    await d.abortAction(b, "k1");
+    assert.equal(await d.startAction(b, "k1", action), null);
   });
 }
 
