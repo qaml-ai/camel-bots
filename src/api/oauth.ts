@@ -10,7 +10,9 @@ import { localPath } from "./auth.ts";
  * that rotate (a reused one ends its grant, but within REFRESH_GRACE_MS of its rotation gets the same successor), and
  * revocation (RFC 7009). People sign in with the web app's session (Discord), or with an email and password where an
  * operator gave their account one (src/api/passwords.ts), and consent on a page of ours. Access tokens are opaque and
- * act for that person at /mcp only, until they expire or the grant is revoked.
+ * act for that person at one resource only, until they expire or the grant is revoked: /mcp (scope bots), or the
+ * team's read-only operations endpoint /ops/mcp (scope ops, src/ops/mcp.ts), which only `opsUsers` may consent to.
+ * The authorization request's `resource` (RFC 8707) picks it, or else its scope; a token of one is refused at the other.
  *
  * Clients have no rows: a client_id is its registration, signed, and a confidential client's secret is an HMAC of its id
  * (keys derived from SESSION_SECRET). Each registration's id carries a random nonce, so registering the same metadata
@@ -24,9 +26,14 @@ export interface OAuthConfig {
   publicAliases?: string[];
   /** SESSION_SECRET: client ids are signed, and client secrets derived, with keys made from it. */
   secret: string;
+  /** The users who may connect to /ops/mcp (OPS_MCP_USERS); nobody without it. */
+  opsUsers?: ReadonlySet<string>;
 }
 
 export const SCOPE = "bots";
+/** What a grant's tokens act on, its scope, and where. */
+export type Resource = "bots" | "ops";
+export const RESOURCES: Record<Resource, { scope: string; path: string }> = { bots: { scope: SCOPE, path: "/mcp" }, ops: { scope: "ops", path: "/ops/mcp" } };
 export const ACCESS_TOKEN_MS = 3600_000;
 export const REFRESH_TOKEN_MS = 30 * 86_400_000;
 export const REFRESH_GRACE_MS = 10_000;
@@ -35,7 +42,7 @@ const ACCESS = "cbo_", REFRESH = "cbr_", CODE = "cbc_";
 const AUTH_METHODS = ["none", "client_secret_post", "client_secret_basic"] as const;
 type AuthMethod = typeof AUTH_METHODS[number];
 interface Client { name: string; redirectUris: string[]; method: AuthMethod; nonce: string }
-interface AuthorizationRequest { client: Client; clientId: string; redirectUri: string; state?: string; challenge: string }
+interface AuthorizationRequest { client: Client; clientId: string; redirectUri: string; state?: string; challenge: string; resource: Resource }
 /** Who an access token acts for. */
 export interface McpPrincipal { owner: string; grantId: string }
 
@@ -102,7 +109,7 @@ export class OAuth {
       issuer: this.issuer,
       authorization_endpoint: `${this.issuer}/oauth/authorize`, token_endpoint: `${this.issuer}/oauth/token`,
       registration_endpoint: `${this.issuer}/oauth/register`, revocation_endpoint: `${this.issuer}/oauth/revoke`,
-      scopes_supported: [SCOPE], response_types_supported: ["code"], response_modes_supported: ["query"],
+      scopes_supported: [SCOPE, RESOURCES.ops.scope], response_types_supported: ["code"], response_modes_supported: ["query"],
       grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: [...AUTH_METHODS], revocation_endpoint_auth_methods_supported: [...AUTH_METHODS],
       authorization_response_iss_parameter_supported: true,
@@ -110,17 +117,30 @@ export class OAuth {
     };
   }
 
-  protectedResource(origin: string) {
-    return { resource: `${origin}/mcp`, authorization_servers: [this.issuer], scopes_supported: [SCOPE], bearer_methods_supported: ["header"], resource_name: "camelBots" };
+  protectedResource(origin: string, resource: Resource = "bots") {
+    const { scope, path } = RESOURCES[resource];
+    return { resource: `${origin}${path}`, authorization_servers: [this.issuer], scopes_supported: [scope], bearer_methods_supported: ["header"], resource_name: resource === "ops" ? "camelBots operations" : "camelBots" };
   }
 
-  /** Who an OAuth access token acts for, while it is unexpired and its grant stands. */
-  async authenticate(authorization: string | null): Promise<McpPrincipal | undefined> {
+  /** Whether `user` may connect to /ops/mcp. */
+  opsUser(user: string) { return this.config.opsUsers?.has(user) ?? false; }
+
+  /** Who an OAuth access token acts for at `resource`, while it is unexpired and its grant stands. */
+  async authenticate(authorization: string | null, resource: Resource = "bots"): Promise<McpPrincipal | undefined> {
     if (!authorization?.startsWith(`Bearer ${ACCESS}`)) return undefined;
     const { rows: [row] } = await this.config.db.query(`
       select g.id, g.owner from mcp_tokens t join mcp_grants g on g.id = t.grant_id
-      where t.sha256 = $1 and t.kind = 'access' and t.expires_at > now()`, [sha(authorization.slice(7))]);
+      where t.sha256 = $1 and t.kind = 'access' and t.expires_at > now() and g.resource = $2`, [sha(authorization.slice(7)), resource]);
     return row ? { owner: row.owner, grantId: row.id } : undefined;
+  }
+
+  /** The resource a `resource` parameter names (null: none named; undefined: not one of ours). */
+  private resourceNamed(value: string | null): Resource | null | undefined {
+    if (value === null) return null;
+    const url = /^(https?:\/\/[^/]+)(\/.*)?$/.exec(value);
+    if (!url || !this.origins.includes(url[1])) return undefined;
+    const path = (url[2] ?? "/").replace(/\/$/, "");
+    return path === RESOURCES.ops.path ? "ops" : path === RESOURCES.bots.path || path === "" ? "bots" : undefined;
   }
 
   // Clients: the registration is the id.
@@ -170,10 +190,12 @@ export class OAuth {
     if (params.get("response_type") !== "code") throw fail("unsupported_response_type", "response_type must be code");
     const challenge = params.get("code_challenge") ?? "";
     if (params.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9._~-]{43,128}$/.test(challenge)) throw fail("invalid_request", "PKCE is required: code_challenge with code_challenge_method S256");
-    const resource = params.get("resource");
-    if (resource !== null && !this.origins.some(origin => [`${origin}/mcp`, `${origin}/mcp/`, origin, `${origin}/`].includes(resource))) throw fail("invalid_target", `The resource is ${this.issuer}/mcp`);
+    // The resource named, else the scope: ops only when asked for (a client that names neither gets /mcp, as before).
+    const named = this.resourceNamed(params.get("resource"));
+    if (named === undefined) throw fail("invalid_target", `The resource is ${this.issuer}/mcp or ${this.issuer}/ops/mcp`);
+    const resource = named ?? ((params.get("scope") ?? "").split(" ").includes(RESOURCES.ops.scope) ? "ops" : "bots");
     if ((request.state?.length ?? 0) > 2000) throw fail("invalid_request", "state is too long");
-    return { ...request, challenge };
+    return { ...request, challenge, resource };
   }
 
   private redirectTo(to: { redirectUri: string; state?: string }, params: Record<string, string>) {
@@ -185,7 +207,7 @@ export class OAuth {
   private async code(owner: string, request: AuthorizationRequest) {
     const code = `${CODE}${randomBytes(32).toString("base64url")}`;
     await this.config.db.query("insert into mcp_tokens (sha256, kind, expires_at, data) values ($1, 'code', now() + make_interval(secs => $2), $3)", [sha(code), CODE_MS / 1000, JSON.stringify({
-      owner, clientId: request.clientId, clientName: request.client.name, redirectUri: request.redirectUri, challenge: request.challenge,
+      owner, clientId: request.clientId, clientName: request.client.name, redirectUri: request.redirectUri, challenge: request.challenge, resource: request.resource,
     })]);
     return code;
   }
@@ -206,7 +228,7 @@ export class OAuth {
     return { clientId: clientId!, client };
   }
 
-  private async issue(grantId: string) {
+  private async issue(grantId: string, resource: Resource) {
     const access = `${ACCESS}${randomBytes(32).toString("base64url")}`, refresh = `${REFRESH}${randomBytes(32).toString("base64url")}`;
     await this.config.db.query(`
       insert into mcp_tokens (sha256, kind, grant_id, expires_at) values
@@ -218,12 +240,17 @@ export class OAuth {
       this.swept = Date.now();
       await this.config.db.query("delete from mcp_tokens where expires_at < now() - interval '1 day'").catch(() => {});
     }
-    return { access_token: access, token_type: "Bearer", expires_in: ACCESS_TOKEN_MS / 1000, refresh_token: refresh, scope: SCOPE };
+    return { access_token: access, token_type: "Bearer", expires_in: ACCESS_TOKEN_MS / 1000, refresh_token: refresh, scope: RESOURCES[resource].scope };
   }
 
   private async exchange(request: Request, form: URLSearchParams) {
     const { clientId, client } = this.authenticateClient(request, form);
     const db = this.config.db;
+    // A token request may name the resource again (RFC 8707): it must be the grant's.
+    const target = (resource: Resource) => {
+      const named = this.resourceNamed(form.get("resource"));
+      if (named !== null && named !== resource) throw new OAuthError("invalid_target", `This grant is for ${this.issuer}${RESOURCES[resource].path}`);
+    };
     switch (form.get("grant_type")) {
       case "authorization_code": {
         // Deleting it is what makes a code single-use.
@@ -235,21 +262,24 @@ export class OAuth {
         const verifier = form.get("code_verifier") ?? "";
         if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || !same(b64(createHash("sha256").update(verifier).digest()), data.challenge)) throw new OAuthError("invalid_grant", "The code_verifier does not match the code_challenge");
         if (!(await db.query("select 1 from users where id = $1", [data.owner])).rowCount) throw new OAuthError("invalid_grant", "The account no longer exists");
+        const resource: Resource = data.resource ?? "bots";
+        target(resource);
         const grantId = `grt_${randomBytes(12).toString("hex")}`;
-        await db.query("insert into mcp_grants (id, owner, client_id, client_name) values ($1, $2, $3, $4)", [grantId, data.owner, clientId, client.name]);
-        return this.issue(grantId);
+        await db.query("insert into mcp_grants (id, owner, client_id, client_name, resource) values ($1, $2, $3, $4, $5)", [grantId, data.owner, clientId, client.name, resource]);
+        return this.issue(grantId, resource);
       }
       case "refresh_token": {
         const presented = form.get("refresh_token") ?? "", hash = sha(presented);
         const { rows: [current] } = await db.query(`
-          select t.grant_id, t.expires_at > now() as fresh, t.used_at, g.client_id from mcp_tokens t join mcp_grants g on g.id = t.grant_id
+          select t.grant_id, t.expires_at > now() as fresh, t.used_at, g.client_id, g.resource from mcp_tokens t join mcp_grants g on g.id = t.grant_id
           where t.sha256 = $1 and t.kind = 'refresh'`, [hash]);
         if (!current) throw new OAuthError("invalid_grant", "The refresh token is unknown, used or revoked");
         if (current.client_id !== clientId) throw new OAuthError("invalid_grant", "The refresh token was issued to another client");
         if (!current.fresh) throw new OAuthError("invalid_grant", "The refresh token expired; connect again");
+        target(current.resource);
         if (current.used_at === null) {
           // The successor is stored before the rotation is claimed, so a request that loses the claim finds it.
-          const tokens = await this.issue(current.grant_id);
+          const tokens = await this.issue(current.grant_id, current.resource);
           const claimed = (await db.query("update mcp_tokens set used_at = now(), data = $2 where sha256 = $1 and used_at is null returning 1", [hash, { successor: seal(presented, tokens) }])).rowCount;
           if (claimed) return tokens;
           await db.query("delete from mcp_tokens where sha256 = any($1)", [[sha(tokens.access_token), sha(tokens.refresh_token)]]);
@@ -274,6 +304,10 @@ export class OAuth {
 
   private page(status: number, title: string, body: string) { return new Response(PAGE(title, body), { status, headers: PAGE_HEADERS }); }
   private forbidden() { return this.page(403, "Forbidden", "<h1>Forbidden</h1><p>This form must be sent from this site.</p>"); }
+  /** Someone outside the team asking to connect to /ops/mcp. */
+  private notTeam(name: string) {
+    return this.page(403, "Not available", `<h1>Not available</h1><p>camelBots operations is for the camelBots team only, and <strong>${escapeHtml(name)}</strong> isn't on its list. Nothing was shared.</p>`);
+  }
   private shown(error: unknown) {
     if (!(error instanceof OAuthError)) throw error;
     if (error.redirect) return this.redirectTo(error.redirect, { error: error.code, error_description: error.message });
@@ -284,7 +318,7 @@ export class OAuth {
   async handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url);
     const path = url.pathname, method = request.method;
-    const open = ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/oauth/register", "/oauth/token", "/oauth/revoke"];
+    const open = ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/oauth/register", "/oauth/token", "/oauth/revoke", "/.well-known/oauth-protected-resource/ops/mcp"];
     if (method === "OPTIONS" && open.includes(path)) return new Response(null, { status: 204, headers: { ...OPEN, "access-control-max-age": "86400" } });
     const oauthError = (error: unknown) => {
       if (!(error instanceof OAuthError)) throw error;
@@ -301,6 +335,7 @@ export class OAuth {
     };
 
     if (method === "GET" && (path === open[0] || path === open[1])) return json(this.protectedResource(this.reached(request)), 200, { "cache-control": "public, max-age=300" });
+    if (method === "GET" && path === open[6]) return json(this.protectedResource(this.reached(request), "ops"), 200, { "cache-control": "public, max-age=300" });
     if (method === "GET" && path === open[2]) return json(this.metadata(), 200, { "cache-control": "public, max-age=300" });
     if (method === "POST" && path === "/oauth/register") {
       try {
@@ -330,11 +365,15 @@ export class OAuth {
       const session = await this.config.auth.session(request);
       const here = `/oauth/authorize?${url.searchParams}`;
       if (!session) return this.signInPage(authorization, here);
+      if (authorization.resource === "ops" && !this.opsUser(session.user.id)) return this.notTeam(session.user.name);
       const destination = escapeHtml(destinationOf(authorization.redirectUri));
+      const asks = authorization.resource === "ops"
+        ? "is asking to read camelBots' production operations data: every account and bot, signups, event counts, findings and node health (never messages, tokens or secrets). It reads as this account until you revoke it."
+        : "is asking to build and manage your Discord bots: create bots, talk to camel-builder for you, publish them and get their links to add them to Discord. It acts for this account until you revoke it.";
       return this.page(200, "Connect", `<h1>Connect an application?</h1>
 <p class="muted">Signed in to camelBots as <strong>${escapeHtml(session.user.name)}</strong></p>
 <p class="destination">Access goes to<br><strong><code>${destination}</code></strong></p>
-<p>An application calling itself <strong>${escapeHtml(authorization.client.name)}</strong> <span class="muted">(a name it chose; camelBots has not verified it)</span> is asking to build and manage your Discord bots: create bots, talk to camel-builder for you, publish them and get their links to add them to Discord. It acts for this account until you revoke it.</p>
+<p>An application calling itself <strong>${escapeHtml(authorization.client.name)}</strong> <span class="muted">(a name it chose; camelBots has not verified it)</span> ${asks}</p>
 <p class="muted">Only connect if you trust <code>${destination}</code>, whatever the application calls itself.</p>
 <form method="post" action="/oauth/authorize">${[...url.searchParams].map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`).join("")}
 <button type="submit" name="decision" value="allow">Allow</button> <button type="submit" name="decision" value="deny" class="secondary">Deny</button></form>`);
@@ -349,7 +388,8 @@ export class OAuth {
       const session = await this.config.auth.session(request);
       if (!session) return new Response(null, { status: 303, headers: { location: `/oauth/authorize?${params}` } });
       if (decision !== "allow") return this.redirectTo(authorization, { error: "access_denied", error_description: "The person declined" });
-      console.log(JSON.stringify({ type: "mcp_consent", owner: session.user.id, client: authorization.client.name }));
+      if (authorization.resource === "ops" && !this.opsUser(session.user.id)) return this.notTeam(session.user.name);
+      console.log(JSON.stringify({ type: "mcp_consent", owner: session.user.id, client: authorization.client.name, resource: authorization.resource }));
       return this.redirectTo(authorization, { code: await this.code(session.user.id, authorization) });
     }
 

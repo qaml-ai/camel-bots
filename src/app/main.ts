@@ -74,8 +74,10 @@ const node = await createNode({
   },
   // Operations (docs/operations/observability.md): the operator API with OPS_TOKEN; the watcher's alerts to OPS_ALERT_TO.
   // CAMELRUN_MONTHLY_CAP_USD: the camelRun tenant's monthly cap (its maxMonthlyCost), which the watcher compares spend with.
+  // OPS_MCP_USERS: the Discord user ids (comma separated) who may use /ops/mcp; Miguel and Illiana by default.
   ops: {
     ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}), ...(env.OPS_ALERT_TO ? { alertTo: env.OPS_ALERT_TO } : {}),
+    ...(env.OPS_MCP_USERS ? { mcpUsers: env.OPS_MCP_USERS.split(",").map(id => id.trim()).filter(Boolean) } : {}),
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
   },
   // OWNER_NOTICES=send: tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); off by default.

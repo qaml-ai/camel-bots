@@ -1,12 +1,14 @@
 # Observability: the operator CLI and the watcher's alerts
 
-For operators, and for agents debugging production from a Claude Code chat. Two parts:
+For operators, and for agents debugging production from a Claude Code chat. Three parts:
 
 - **`scripts/ops.ts`**: a read-only view of production. It calls bots.camelai.com's `/ops/` API with the operator
   token and prints compact tables. Allow agents exactly this one command; it needs no ECS Exec, no database access, and
   no secrets in the chat.
 - **The watcher** (src/ops/watcher.ts): checks production every 5 minutes and emails support@camelai.com when something
   breaks, and again when it recovers. It also sends a daily digest.
+- **`/ops/mcp`** (src/ops/mcp.ts): the same production data as rows, over MCP, for the team's claude.ai dashboards
+  ([below](#the-ops-mcp-connector-claudeai-dashboards)).
 
 The code is in src/ops/, and the tables are in migrations/035_ops.sql.
 
@@ -78,6 +80,40 @@ Most of it is the product's own tables: `users`, `app_bots`, `discord_bots`, `di
 | `ops_content_read` | `builder --content` | reason |
 
 Writes never fail the request, and each node writes at most 120 a minute (more are dropped).
+
+## The ops MCP connector (claude.ai dashboards)
+
+`https://bots.camelai.com/ops/mcp` is a read-only MCP server for the team. A claude.ai Dashboard artifact calls its
+tools live, on each viewer's own connection. To add it, once per person:
+
+1. claude.ai → Settings → Connectors → **Add custom connector**.
+2. Name it `camelBots ops`, URL `https://bots.camelai.com/ops/mcp`. Leave the OAuth client id and secret empty (it
+   registers itself).
+3. **Connect**: sign in to camelBots with Discord and **Allow**. The consent page says "read camelBots' production
+   operations data".
+
+Only the Discord user ids in `OPS_MCP_USERS` (comma separated; Miguel's and Illiana's when it is unset) get past the
+consent page and the endpoint; everyone else gets a 403. The list is checked on every request, so taking someone off
+ends their access at the next deploy. It signs in with the same OAuth server as `/mcp` (src/api/oauth.ts), but a grant
+is for one resource (`mcp_grants.resource`): a `/mcp` token is refused at `/ops/mcp` and an `/ops/mcp` token at `/mcp`.
+To cut off one connection now, delete its row in `mcp_grants` (which deletes its tokens).
+
+Every tool answers `{ rows: [...] }` (`health` adds a `summary`), and is annotated read-only:
+
+| tool | arguments | one row per |
+|---|---|---|
+| `users` | none | account: `id, name, joined, ref, team, last_signin, last_seen, bots, live_bots, events_7d, failed_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d` |
+| `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, failed_7d, people_reached_7d, last_event, paused` |
+| `signups_daily` | `days` (1 to 365, default 90) | UTC day and source, outside the team only: `day, source` (the ref, or `direct`), `count` |
+| `events_hourly` | `hours` (1 to 168, default 72) | UTC hour and event kind: `hour, kind, ok, failed, team` |
+| `findings` | `days` (1 to 30, default 7) | finding, open first: `id, check, severity, summary, state, opened_at, last_seen_at, resolved_at, emailed` |
+| `health` | none | node seen in the last hour: `node, live, bots, sha, started_at, gateway`; `summary`: open findings, camelRun spend and cap, guilds, gateway closes/stalls/fatal in 24 h, last deploy |
+
+`team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). `people_reached_7d`
+counts the distinct Discord users the bots answered; it never names them. The tools answer counts, names and times only:
+no message text, tokens, secrets, sessions, bots' end users, or findings' details (which can quote an error), and
+there is nothing like `--content`. tests/ops-mcp.test.ts checks the allowlist, the token audiences, the schemas and
+this redaction.
 
 ## Alerts
 

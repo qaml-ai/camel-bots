@@ -39,6 +39,7 @@ import { IssueReports, type Mailer } from "../api/issue-reports.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
+import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
 import { OpsWatcher } from "../ops/watcher.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
 
@@ -111,9 +112,10 @@ export interface NodeConfig {
   /**
    * Operations (src/ops; docs/operations/observability.md): the operator API at /ops/ when `token` is set (OPS_TOKEN),
    * and the watcher, which emails `alertTo` (support@camelai.com by default) through issueReports' mailer and sender.
-   * `watch: false` turns the watcher off (tests run it by hand).
+   * `watch: false` turns the watcher off (tests run it by hand). With `web`, the team's read-only MCP endpoint at
+   * /ops/mcp (src/ops/mcp.ts), for the Discord user ids `mcpUsers` (OPS_MCP_USERS; Miguel and Illiana by default).
    */
-  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number };
+  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; mcpUsers?: string[] };
   /**
    * Telling owners their own app's bot went offline (src/ops/owner-notices.ts), with own apps: DMs from the shared app,
    * and email through issueReports' mailer and sender. Nothing is sent unless `send` (OWNER_NOTICES=send); `watch:
@@ -306,6 +308,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let reports: IssueReports | undefined;
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
+  let opsMcp: ((request: Request) => Promise<Response>) | undefined;
   if (config.web) {
     const staticDir = config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname;
     web = serveWeb(staticDir, { objects: config.objects });
@@ -377,8 +380,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     void syncCamelCommand(rest, config.discord.applicationId, subcommands)
       .then(result => console.log(JSON.stringify({ type: "camel_command_synced", result })))
       .catch(error => console.error(JSON.stringify({ type: "camel_command_sync_failed", error: (error as Error).message })));
-    // The MCP endpoint (/mcp) and the OAuth server it signs in with: keys derived from the session secret.
-    const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret });
+    // The MCP endpoints (/mcp, and the team's /ops/mcp) and the OAuth server they sign in with: keys derived from the session secret.
+    const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
+    const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team) });
+    opsMcp = createOpsMcp({ db, oauth, team });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
   }
@@ -394,6 +399,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(ownerNotices ? { ownerNotices } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
+    if (opsMcp && path === "/ops/mcp") return opsMcp(request);
     const operator = await ops(request);
     if (operator) return operator;
     const answered = api && await api(request);
