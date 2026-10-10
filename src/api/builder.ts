@@ -1388,7 +1388,7 @@ export class Builder {
         },
       }),
       add_channel: tool({
-        description: "Put a bot under the person's own Discord app in a channel they named (list_channels gives the ids): it then reads every message there and its commands work there. Call it only for a channel the person asked for. A bot on the camel app is added with request_install instead.",
+        description: "Put a bot under the person's own Discord app in a channel they named (list_channels gives the ids): it then reads every message there and its commands work there. Call it only for a channel the person asked for. The app's role needs View Channel and Send Messages there (Discord's channel settings, Permissions): without them it hears nothing there, and its sends fail with Missing Permissions. A bot on the camel app is added with request_install instead.",
         input: schema.Object({ bot, guild: schema.String({ description: "The server's id" }), channel: schema.String({ description: "The channel's id" }) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
