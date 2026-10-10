@@ -58,9 +58,13 @@ export class PgGatewayState implements GatewaySessionStore, GatewayEventClaims {
     return rowCount === 1;
   }
 
-  /** Forget claims older than `ms` (Discord replays a resumed session's events within minutes). */
+  /**
+   * Forget claims older than `ms` (Discord replays a resumed session's events within minutes), and sessions saved that
+   * long ago that no node took (one per app and token, otherwise: a handoff nobody resumed).
+   */
   async prune(ms: number): Promise<void> {
     await this.#db.query("delete from discord_gateway_events where claimed_at < now() - make_interval(secs => $1)", [ms / 1000]);
+    await this.#db.query("delete from discord_gateway_sessions where saved_at < now() - make_interval(secs => $1)", [ms / 1000]);
   }
 }
 

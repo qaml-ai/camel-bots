@@ -102,7 +102,7 @@ export interface NodeConfig {
    * The apps' gateway connections: `run` says whether this node holds them (by default, when it holds the shared app's
    * shard 0); the rest is how they reconcile and reconnect (tests use short intervals).
    */
-  appGateways?: { run?: boolean; intervalMs?: number; retryMs?: number; identifyIntervalMs?: number; reconnectBaseMs?: number };
+  appGateways?: { run?: boolean; intervalMs?: number; retryMs?: number; checkMs?: number; identifyIntervalMs?: number; reconnectBaseMs?: number };
   outbound?: OutboundPolicy;
   ownershipTtlMs?: number;
   /** How often each node renews and takes over agent turns (src/app/turns.ts). */
@@ -415,7 +415,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let appGateways: AppGateways | undefined;
   const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
   if (apps && (runAppGateways ?? (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0)))) {
-    appGateways = new AppGateways({ apps, directory, dispatch, threads, claim: key => gatewayState.claim(key), ...appGatewayOptions });
+    appGateways = new AppGateways({ apps, directory, dispatch, threads, claim: key => gatewayState.claim(key), sessions: gatewayState, ...appGatewayOptions });
     appGateways.start();
   }
   const scheduler = new Scheduler(schedules, event => dispatch(event), config.schedulerTickMs);
@@ -448,14 +448,17 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     clearInterval(prune);
     clearInterval(previewAlarms);
     scheduler.stop();
-    appGateways?.stop();
   };
   return {
     node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns, ...(reports ? { reports } : {}), ...(builderDm ? { builderDm } : {}),
     async drain() {
       stopTaking();
       // Resumable, so the next node to start the shared app's shards resumes them and misses nothing.
-      await gateway?.handoff().catch(error => console.error(JSON.stringify({ type: "gateway_handoff_failed", error: (error as Error).message })));
+      await Promise.all([
+        gateway?.handoff().catch(error => console.error(JSON.stringify({ type: "gateway_handoff_failed", error: (error as Error).message }))),
+        // Bring-your-own apps' too, each under its app and token, once the messages they are handling are dispatched.
+        appGateways?.handoff().catch(error => console.error(JSON.stringify({ type: "app_gateway_handoff_failed", error: (error as Error).message }))),
+      ]);
       await Promise.allSettled([...handling]);
       // Its turns go to the other nodes at once; their streams go on from their rows.
       await turns!.stop();
@@ -475,6 +478,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       turns!.crash();
       await builderDm?.crash();
       gateway?.stop();
+      appGateways?.stop();
       ownership.stop();
       reports?.close();
       await closeServer();

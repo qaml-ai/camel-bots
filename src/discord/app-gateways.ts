@@ -6,15 +6,25 @@
  * and resumes on its own (gateway.ts); a 4004 close (the token was reset) marks that token generation `needs_token`; a
  * 4014 (the Message Content intent is off in the portal) re-reads the app's flags and connects without it.
  *
+ * A reset token isn't always refused at once: the gateway may only refuse it (4004) at the connection's next reconnect,
+ * many minutes later, while the app still shows ready and its bot hears nothing. So every `checkMs` each connected app
+ * asks Discord who it is; a 401 marks it `needs_token` (the app's REST client does), and the next reconcile takes it
+ * offline, so its owner sees it needs a new token within minutes.
+ *
+ * On drain, `handoff()` closes every connection resumably and saves its session under `app:<id>:<generation>`
+ * (gateway-state.ts); the next node to connect that app with that token resumes it, so what Discord sent in between
+ * still reaches the bot. Each connection change is logged (`app_gateway_ready`, `_resumed`, `_closed`, `_stalled`).
+ *
  * Later these can be leased across gateway nodes like bots (an `app:<id>` actor in the ownership table): `reconcile`
  * would only take the apps this node holds.
  */
 
 import type { MessageEvent, Snowflake } from "../types.ts";
 import type { RawMessage } from "./api.ts";
-import { AppFlags, appIntents, type AppRecord, type DiscordApps } from "./apps.ts";
+import { AppFlags, appIntents, type AppClient, type AppRecord, type DiscordApps } from "./apps.ts";
 import type { BotDirectory } from "./directory.ts";
 import { Gateway } from "./gateway.ts";
+import type { GatewaySessionStore } from "./gateway-state.ts";
 import { routeAppMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
 
@@ -26,7 +36,11 @@ export interface AppGatewaysOptions {
   threads?: ThreadMap;
   /** Claims `app:<id>:MESSAGE_CREATE:<message id>` before its bot runs; one already claimed is skipped (gateway-state.ts). */
   claim?: (key: string) => Promise<boolean>;
+  /** Where connections hand their sessions off on drain (`handoff`), and resume them from on connect. */
+  sessions?: GatewaySessionStore;
   intervalMs?: number;
+  /** How often each connected app's token is checked with Discord (default 5 minutes). */
+  checkMs?: number;
   /** After a connection fails for good (a fatal close), how long before it is tried again. */
   retryMs?: number;
   /** Passed to each app's connection (tests use short ones). */
@@ -43,15 +57,25 @@ interface Connection {
   /** The app's name on Discord, which its bot answers to too (kept up to date by `reconcile`). */
   name: string;
   gateway: Gateway | null;
+  /** The app's REST client for this token (null until connected). */
+  rest: AppClient["rest"] | null;
+  /** When its token was last checked with Discord. */
+  checkedAt: number;
   /** Set when it closed for good: when it may be tried again. */
   retryAt: number | null;
 }
+
+/** The session key of an app's connection: a session belongs to the token it was identified with. */
+const sessionKey = (app: Snowflake, generation: number) => `app:${app}:${generation}`;
+const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
 
 const CONTENT = AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED;
 
 export class AppGateways {
   readonly #options: AppGatewaysOptions;
   readonly #connections = new Map<Snowflake, Connection>();
+  /** Messages being routed and dispatched: a handoff waits for them. */
+  readonly #handling = new Set<Promise<void>>();
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<void> | null = null;
   #stopped = false;
@@ -80,6 +104,20 @@ export class AppGateways {
     if (this.#timer) clearTimeout(this.#timer);
     for (const connection of this.#connections.values()) connection.gateway?.stop();
     this.#connections.clear();
+  }
+
+  /**
+   * Stop, closing every connection resumably and saving its session for the next node (a drain), once the reconcile
+   * under way is done; then wait for the messages being handled.
+   */
+  async handoff(): Promise<void> {
+    this.#stopped = true;
+    if (this.#timer) clearTimeout(this.#timer);
+    await this.#running;
+    const connections = [...this.#connections.values()];
+    this.#connections.clear();
+    await Promise.all(connections.map(connection => connection.gateway?.handoff().catch(error => this.#error(error))));
+    await Promise.allSettled([...this.#handling]);
   }
 
   /** Make the connections match Postgres. One at a time. */
@@ -111,11 +149,16 @@ export class AppGateways {
         connection.activity = app.activity;
         connection.gateway.setPresence({ activity: app.activity });
       }
+      if (connection?.gateway && connection.rest && Date.now() - connection.checkedAt >= (this.#options.checkMs ?? 300_000)) {
+        // A 401 marks the token generation needs_token (the client's onUnauthorized); the next reconcile drops it.
+        connection.checkedAt = Date.now();
+        void connection.rest.get("/users/@me").catch(() => undefined);
+      }
     }
   }
 
   async #connect(app: AppRecord): Promise<void> {
-    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), activity: app.activity, name: app.name, gateway: null, retryAt: null };
+    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), activity: app.activity, name: app.name, gateway: null, rest: null, checkedAt: Date.now(), retryAt: null };
     this.#connections.set(app.applicationId, connection);
     const failed = () => {
       connection.gateway?.stop();
@@ -125,8 +168,10 @@ export class AppGateways {
     try {
       const client = await this.#options.apps.client(app.applicationId);
       if (client.generation !== app.generation) return void this.#connections.delete(app.applicationId);
+      connection.rest = client.rest;
       const gateway = new Gateway({
         token: client.token,
+        ...(this.#options.sessions ? { sessions: this.#options.sessions, sessionKey: sessionKey(app.applicationId, app.generation) } : {}),
         intents: connection.intents,
         rest: client.rest,
         totalShards: 1,
@@ -138,7 +183,7 @@ export class AppGateways {
       gateway.on("dispatch", (type: string, data: unknown) => {
         this.#options.threads?.observe(type, data);
         if (type !== "MESSAGE_CREATE") return;
-        void (async () => {
+        const done = (async () => {
           const bot = await this.#options.directory.appBot(app.applicationId);
           if (!bot) return;
           const events = await routeAppMessage(this.#options.directory, bot, client.botUserId, data as RawMessage, this.#options.threads, client.rest, connection.name);
@@ -148,7 +193,16 @@ export class AppGateways {
             await Promise.resolve(this.#options.dispatch(event)).catch((error) => this.#error(error));
           }
         })().catch((error) => this.#error(error));
+        this.#handling.add(done);
+        void done.finally(() => this.#handling.delete(done));
       });
+      // One line per connection change (rare), so whether an app is connected is visible in the logs.
+      const fields = { app: app.applicationId, generation: app.generation };
+      gateway.on("resuming", () => log("app_gateway_resuming", fields));
+      gateway.on("ready", () => log("app_gateway_ready", fields));
+      gateway.on("resumed", () => log("app_gateway_resumed", fields));
+      gateway.on("closed", (code: number) => log("app_gateway_closed", { ...fields, code }));
+      gateway.on("stalled", () => log("app_gateway_stalled", fields));
       gateway.on("fatal", (code: number) => {
         console.error(JSON.stringify({ type: "app_gateway_fatal", app: app.applicationId, code }));
         failed();

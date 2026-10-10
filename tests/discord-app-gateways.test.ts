@@ -4,7 +4,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import type { MessageEvent } from "../src/types.ts";
-import { AppGateways, DiscordApps, Intents, LocalTokenVault, MemoryBotDirectory, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
+import { AppGateways, DiscordApps, Intents, LocalTokenVault, MemoryBotDirectory, MemoryGatewayState, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
 import { FakeApps, FakeGateway, FakeRest, snowflake, until } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
 
@@ -169,4 +169,54 @@ test("one connection per ready app serving a bot, following its token, intents, 
   await directory.setApp("rex", null);
   await gateways.reconcile();
   assert.deepEqual(gateways.connected, []);
+});
+
+test("a drain hands each app's session off and the next holder resumes it; a token reset without a close goes needs_token", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  const { generation } = await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  const state = new MemoryGatewayState();
+  const events: MessageEvent[] = [];
+  const holder = (checkMs: number) => new AppGateways({
+    apps, directory, dispatch: event => { events.push(event); }, claim: key => state.claim(key), sessions: state,
+    intervalMs: 60_000, retryMs: 0, checkMs, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {},
+  });
+  const sent = (conn: (typeof gateway.connections)[number], op: number) => conn.received.filter(p => p.op === op && p.d?.token === app.token);
+  const mine = () => gateway.connections.filter(conn => sent(conn, 2).length || sent(conn, 6).length);
+
+  const a = holder(60_000);
+  await a.reconcile();
+  // Once it has READY: a heartbeat carries the sequence it saw.
+  await gateway.until(() => mine().length === 1 && mine()[0]!.received.some(p => p.op === 1 && p.d >= 1));
+  const [first] = mine();
+  const session = gateway.sessionOf(first!)!;
+  await a.handoff();
+  await gateway.until(() => first!.closeCode !== undefined);
+  assert.equal(first!.closeCode, 4000, "closed resumably");
+  assert.equal(state.sessions.get(`app:${app.id}:${generation}/0/1`)?.sessionId, session, "saved under its app and token");
+
+  // Sent while no node holds it: the next holder resumes the session, so it still reaches the bot, once.
+  const away = { id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: USER, content: "while away" };
+  gateway.dispatchTo(session, "MESSAGE_CREATE", away);
+  const b = holder(0);
+  after(() => b.stop());
+  await b.reconcile();
+  await gateway.until(() => mine().length === 2 && sent(mine()[1]!, 6).length === 1);
+  assert.equal(sent(mine()[1]!, 6)[0].d.session_id, session, "resumed, not identified");
+  assert.equal(sent(mine()[1]!, 2).length, 0);
+  await until(() => events.some(event => event.message.id === away.id));
+  assert.equal(events.filter(event => event.message.id === away.id).length, 1);
+
+  // The token is reset in the portal and Discord keeps the connection open: the token check sees the 401, the app goes
+  // needs_token, and the next reconcile takes it offline.
+  fakes.apps.delete(app.token);
+  await b.reconcile();
+  for (let i = 0; i < 100 && (await apps.find(app.id))!.status === "ready"; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal((await apps.find(app.id))!.status, "needs_token");
+  await b.reconcile();
+  assert.deepEqual(b.connected, []);
 });
