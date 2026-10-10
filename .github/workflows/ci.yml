@@ -11,8 +11,8 @@ jobs:
     # The node tests are split across two runners (TEST_SHARD, package.json), each with its own Postgres.
     needs: v8-exec
     timeout-minutes: 20
-    # Set CI_RUNNER_LABELS after registering the Azure runners. Fork PRs stay on GitHub-hosted runners.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
+    runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     strategy:
       fail-fast: false
       matrix: { shard: [1, 2] }
@@ -41,8 +41,8 @@ jobs:
   v8-exec:
     # The sandbox for bot code (sandbox/v8-exec, vendored from qaml-ai/run), built as camelRun's CI builds it.
     timeout-minutes: 20
-    # Set CI_RUNNER_LABELS after registering the Azure runners. Fork PRs stay on GitHub-hosted runners.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
+    runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       # The binary itself, keyed by everything it is built from: a hit skips cargo altogether.
@@ -70,8 +70,8 @@ jobs:
   web:
     # The web app (web/): typecheck, unit tests and the build. Its end-to-end tests are the e2e job's.
     timeout-minutes: 20
-    # Set CI_RUNNER_LABELS after registering the Azure runners. Fork PRs stay on GitHub-hosted runners.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
+    runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     defaults:
       run: { working-directory: web }
     steps:
@@ -88,8 +88,8 @@ jobs:
     # The web app's end-to-end tests against a mock-mode build (web/playwright.config.ts), split across runners: the
     # tests mostly wait on the app's pretend latency, so more runners is what makes them quicker.
     timeout-minutes: 20
-    # Set CI_RUNNER_LABELS after registering the Azure runners. Fork PRs stay on GitHub-hosted runners.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
+    runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     strategy:
       fail-fast: false
       matrix: { shard: [1, 2, 3, 4] }

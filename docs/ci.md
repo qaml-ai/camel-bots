@@ -116,14 +116,16 @@ From a push to the deploy finishing, as medians of recent main runs:
 ## Azure self-hosted CI
 
 The test, v8-exec, web and e2e jobs select runners through the repository variable `CI_RUNNER_LABELS` (a JSON
-array of GitHub runner labels). With the variable unset, they use `ubuntu-latest`. Fork PRs always use GitHub-hosted
+array of GitHub runner labels). With the variable unset, they use `ubuntu-latest`. PRs and non-main dispatches always use GitHub-hosted
 runners. The native ARM64 image build and production deploy retain their existing GitHub-hosted runners.
 
-The Azure setup uses `CI_RUNNER_LABELS=["self-hosted","Linux","X64","camel-bots-ci"]` with two repository-scoped
-runners on `camel-devbox`: `camel-devbox-bots-1` and `camel-devbox-bots-2`. Their accounts are `camel-ci-1` and
+The Azure setup uses `CI_RUNNER_LABELS=["self-hosted","Linux","X64","azure-ci"]` with two organization-scoped
+runners on `camel-devbox`: `camel-devbox-ci-1` and `camel-devbox-ci-2`. Their accounts are `camel-ci-1` and
 `camel-ci-2`, with installations in `/home/camel-ci-{1,2}/actions-runner`. Each runs as an enabled systemd service
-(`actions.runner.qaml-ai-camel-bots.camel-devbox-bots-{1,2}.service`). Both share `camel-bots-ci.slice`, limited to
-8 CPUs and 24 GiB, with lower CPU scheduling weight; each service is limited to 4 CPUs and 12 GiB. Docker service
+(`actions.runner.qaml-ai.camel-devbox-ci-{1,2}.service`). Both share `camel-bots-ci.slice`, limited to
+8 vCPUs and 24 GiB; each service is limited to 4 vCPUs and 12 GiB. Its parent `camel.slice` has CPUWeight=300
+versus system.slice's 100 (DST runs under cron there). CPUs are shared, with CI favored under contention;
+when CI is idle, DST can use all CPUs. No CPU affinity is imposed. Docker service
 containers run under the existing Docker daemon and are outside those service limits. CI jobs time out after
 20 minutes. The VM also hosts other workloads.
 
@@ -138,8 +140,25 @@ so concurrent test jobs get separate databases without competing for port 5432. 
 caches must also live in separate runner account homes. System dependencies are provisioned on the VM rather
 than installed with sudo during CI jobs.
 
-Inspect runner services with `sudo systemctl status 'actions.runner.qaml-ai-camel-bots.*'` and their logs with
-`sudo journalctl -u actions.runner.qaml-ai-camel-bots.camel-devbox-bots-1.service`. Use `gh workflow run CI` to
+Inspect runner services with `sudo systemctl status 'actions.runner.qaml-ai.camel-devbox-ci-*'` and their logs with
+`sudo journalctl -u actions.runner.qaml-ai.camel-devbox-ci-1.service`. Use `gh workflow run CI` to
 verify all test jobs on the Azure VM without triggering a production deployment.
 Delete the variable to route new runs back to GitHub-hosted runners. The runner services need outbound GitHub
 access; Tailscale is used for VM administration.
+
+The `azure-ci` organization runner group allows only `qaml-ai/camel-bots`, `qaml-ai/run`, and `qaml-ai/camelAI`.
+It also restricts use to explicitly listed CI workflow files on trusted branches (main, plus camelAI's production
+CI). Pull-request merge refs are excluded. `run` and `camelAI` are public, so this workflow restriction is enforced
+by GitHub at the runner-group level, not only by an editable `runs-on` expression. All repositories share the two
+runner slots and the same resource budget. `camel-bots-ci` remains as a compatibility label.
+
+An allowed workflow can select this pool with:
+
+```yaml
+runs-on:
+  group: azure-ci
+  labels: [self-hosted, Linux, X64, azure-ci]
+```
+
+Use GitHub-hosted runners for PRs and other refs. Add a workflow to the group's explicit trusted-ref allowlist before
+routing it here. Additional repository access is managed in the organization's Actions runner-group settings.
