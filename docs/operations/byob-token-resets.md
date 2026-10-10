@@ -45,8 +45,8 @@ The cause. Two possibilities remain:
 Counting token-shaped messages in the owners' camelRun histories (counts and times only) would settle the first. That
 reads user content, so it waits on Miguel's decision. A script that does it (run in a nodes task with ECS Exec;
 read-only; it prints counts, roles and times, never a token or text) is kept outside the repo as `q2.js`, in the
-scratchpad of the session that wrote this. Asking the owners
-whether Discord sent them a "token found" system message would also settle it; nobody has contacted them.
+scratchpad of the session that wrote this. Asking the owners whether Discord sent them a "token found" system message
+would also settle it; nobody has contacted them.
 
 ## What shipped
 
@@ -75,4 +75,4 @@ aws logs filter-log-events --region us-west-2 --log-group-name /ecs/camel-bots \
 
 A `remaining` falling fast in `app_gateway_sessions`, or `app_gateway_identify_budget`, points at us. A 4003 on a quiet,
 READY session with one identify points at the token being reset outside camel. `builder_token_refused` shows someone
-pasted a token into a chat or DM (owner and channel only, never the token).
+pasted a token into a chat or DM (the owner and where: `web` or `discord`; never the token).
