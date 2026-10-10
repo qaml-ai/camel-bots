@@ -45,7 +45,7 @@ export interface FakePrompt {
   files?: Array<{ url?: string; name?: string; contentType?: string }>;
 }
 /** A request's record, as GET /v1/agents/:id/requests/:id answers it. */
-export interface FakeRequest { id: string; state: "running" | "completed"; status?: "completed" | "input_required" | "failed"; stopped?: string; outcome?: { result?: Record<string, unknown>; error?: string } }
+export interface FakeRequest { id: string; state: "running" | "completed"; startedAt?: number; status?: "completed" | "input_required" | "failed"; stopped?: string; outcome?: { result?: Record<string, unknown>; error?: string } }
 export interface FakeAgent {
   id: string; key: string;
   /** What its latest upsert asked for (POST /v1/agents). */
@@ -305,7 +305,9 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         const types: Record<string, string> = { png: "image/png", ogg: "audio/ogg", txt: "text/plain" };
         return { content: file.content, version: file.version, contentType: types[at.split(".").pop()!] ?? "application/octet-stream" };
       }
-      if (rest === undefined && method === "GET") return [200, { id: agent.id, key: agent.key, spendLimit: agent.spendLimit ?? null, busy: !!agent.running, queuedRuns: 0 }];
+      if (rest === undefined && method === "GET") {
+        return [200, { id: agent.id, key: agent.key, spendLimit: agent.spendLimit ?? null, busy: !!agent.running, queuedRuns: 0, requests: [...agent.requests.values()].map(record => ({ method: "prompt", ...record })) }];
+      }
       // Its running turn stops (tests read `aborts`).
       if (rest === "abort" && method === "POST") {
         agent.aborts = (agent.aborts ?? 0) + 1;

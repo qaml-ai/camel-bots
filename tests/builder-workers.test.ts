@@ -120,7 +120,7 @@ test("work_on_bot prepares the bot's worker and answers with a spawn directive; 
   const directive = handed.result._meta["camelrun/spawn"];
   const worker = camelRun.agent(workerKey(publicUrl, dice))!;
   diceWorker = worker.id;
-  assert.deepEqual({ agent: directive.agent, task: directive.task, name: directive.name }, { agent: worker.id, task: "Add a /roll d20 command", name: "bot-dice" });
+  assert.deepEqual({ agent: directive.agent, task: directive.task, name: directive.name }, { agent: worker.id, task: 'Your bot: dice (pass bot: "dice").\n\nAdd a /roll d20 command', name: "bot-dice" });
   assert.deepEqual(directive.output.required, ["summary", "checks", "saved", "questions"]);
   // Made for Ana, about dice, from the worker definition, with dice's draft at its /bot.
   assert.equal(worker.body.subject, USERS.ana.id);
@@ -147,8 +147,10 @@ test("work_on_bot prepares the bot's worker and answers with a spawn directive; 
 });
 
 test("while a worker holds its bot, camel-builder can't open, check, save or preview it, nor hand it a second task", async () => {
-  // Just handed over: held before camelRun shows the worker busy.
+  // Just handed over: held before camelRun shows the worker busy, until camelRun shows its task's run, here already ended.
   assert.match((await tool("open_bot", { bot: "dice" })).value, /A worker is working on dice/);
+  camelRun.agent(diceWorker)!.requests.set("spawn_1", { id: "spawn_1", state: "completed", startedAt: Date.now() });
+  assert.equal((await tool("open_bot", { bot: "dice" })).error, false);
   await setBusy(diceWorker, true);
   assert.match((await tool("open_bot", { bot: "dice" })).value, /A worker is working on dice/);
   assert.match((await tool("work_on_bot", { bot: "dice", task: "Something else" }, asAna, "call-2")).value, /A worker is working on dice already/);

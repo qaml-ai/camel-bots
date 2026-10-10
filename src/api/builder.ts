@@ -900,10 +900,10 @@ export class Builder {
     await this.forOwner(caller.owner, async sql => {
       if (context.signal?.aborted) throw new Error("The call was cancelled before the task was handed over");
       const { rows } = await sql.query(`
-        select bot, agent, call_key, started_at > now() - make_interval(secs => $2) as starting from bot_workers
+        select bot, agent, call_key, started_at, started_at > now() - make_interval(secs => $2) as starting from bot_workers
         where owner = $1 and started_at > now() - interval '1 day'`, [caller.owner, STARTING_SECONDS]);
       if (key && rows.some(row => row.bot === found.id && row.call_key === key)) return;
-      const live = await Promise.all(rows.map(async row => ({ bot: row.bot as string, live: row.starting || await this.workers.busy(row.agent) })));
+      const live = await Promise.all(rows.map(async row => ({ bot: row.bot as string, live: await this.workers.busy(row.agent, row.starting ? row.started_at : undefined) })));
       if (live.some(row => row.bot === found.id && row.live)) throw new Error(`A worker is working on ${found.name} already: wait for its notification, then hand it the next task`);
       if (live.filter(row => row.live).length >= MAX_WORKERS) throw new Error(`${MAX_WORKERS} workers are busy on this person's bots, the most at once: wait for a notification, or do this one yourself`);
       // Out of camel-builder's /bot, so only the worker edits the draft.
@@ -913,7 +913,8 @@ export class Builder {
         on conflict (bot) do update set owner = excluded.owner, agent = excluded.agent, call_key = excluded.call_key, started_at = excluded.started_at`,
         [found.id, caller.owner, worker, key]);
     });
-    return spawnAgent({ agent: worker, task, name: workerName(found.name), output: WORKER_OUTPUT });
+    // The worker's tools take its bot by name, as camel-builder's do: the task says which it is.
+    return spawnAgent({ agent: worker, task: `Your bot: ${found.name} (pass bot: "${found.name}").\n\n${task}`, name: workerName(found.name), output: WORKER_OUTPUT });
   }
 
   /**

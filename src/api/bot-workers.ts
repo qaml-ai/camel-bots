@@ -79,7 +79,7 @@ export function workerName(bot: string): string {
   return `bot-${bot.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 64);
 }
 
-/** How long a task just handed over counts as live before camelRun shows the worker busy (its run being started). */
+/** How long a task just handed over holds its bot at most before camelRun shows its run (busy). */
 export const STARTING_SECONDS = 30;
 
 /** One call to camelRun's API with the operator's key, made once, with a deadline (Builder's operatorCall). */
@@ -137,22 +137,29 @@ export class BotWorkers {
     return session.id;
   }
 
-  /** Whether a worker runs a task now, or has one queued, as camelRun says; one camelRun no longer has does not. */
-  async busy(agent: string): Promise<boolean> {
+  /**
+   * Whether a worker holds its bot, as camelRun says: it runs a task now, or has one queued. `handed`: when it was just
+   * handed one (within STARTING_SECONDS), which holds it until camelRun shows that task's run, which may already have
+   * ended. One camelRun no longer has holds nothing.
+   */
+  async busy(agent: string, handed?: Date): Promise<boolean> {
     try {
-      const found = await this.config.call("GET", `/v1/agents/${encodeURIComponent(agent)}`, undefined, CALL_MS, "read the worker") as { busy?: boolean; queuedRuns?: number };
-      return found.busy === true || (found.queuedRuns ?? 0) > 0;
+      const found = await this.config.call("GET", `/v1/agents/${encodeURIComponent(agent)}`, undefined, CALL_MS, "read the worker") as
+        { busy?: boolean; queuedRuns?: number; requests?: Array<{ method?: string; startedAt?: number }> };
+      if (found.busy === true || (found.queuedRuns ?? 0) > 0) return true;
+      // A few seconds' leeway for the clocks of this database and camelRun.
+      return !!handed && !(found.requests ?? []).some(request => request.method === "prompt" && (request.startedAt ?? 0) >= handed.getTime() - 5_000);
     } catch (error) {
       if ((error as { status?: number }).status === 404) return false;
       throw error;
     }
   }
 
-  /** Whether a worker holds the bot now: it was just handed a task, or camelRun says it is busy. */
+  /** Whether a worker holds the bot now (busy). */
   async holds(bot: string): Promise<boolean> {
     const { rows: [row] } = await this.config.db.query(
-      `select agent, started_at > now() - make_interval(secs => $2) as starting from bot_workers where bot = $1 and started_at is not null`, [bot, STARTING_SECONDS]);
-    return !!row && (row.starting || await this.busy(row.agent));
+      `select agent, started_at, started_at > now() - make_interval(secs => $2) as starting from bot_workers where bot = $1 and started_at is not null`, [bot, STARTING_SECONDS]);
+    return !!row && await this.busy(row.agent, row.starting ? row.started_at : undefined);
   }
 
   /** Stop the owner's worker `agent` (its running task, and those queued): a 404 for anyone else's. */
