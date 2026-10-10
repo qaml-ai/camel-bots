@@ -168,7 +168,7 @@ export class Bots {
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
-      select g.bot, g.guild, gu.name as guild_name, bound.channel, c.name as channel_name
+      select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name
       from discord_bindings g cross join unnest(g.channels) as bound (channel)
       left join discord_guilds gu on gu.guild = g.guild left join bot_channels c on c.channel = bound.channel
       where g.bot = any($1) order by g.guild, bound.channel`, [ids]);
@@ -180,7 +180,7 @@ export class Bots {
       draftChanged: row.source_hash === null || row.source_hash !== row.draft_hash,
       lastActivityAt: row.last_activity ? iso(row.last_activity) : null,
       bindings: bindings.filter(binding => binding.bot === row.bot)
-        .map(binding => ({ guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name })),
+        .map(binding => ({ guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name, camelInstalled: binding.camel_installed })),
       app: row.app_id ? {
         id: row.app_id, name: row.app_name, avatarUrl: avatarUrl(row.app_user, row.app_avatar), status: row.app_status, oneScreenInstall: row.app_secret === true,
         ...appHealth({

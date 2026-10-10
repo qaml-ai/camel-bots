@@ -9,7 +9,7 @@ const mochi: Parameters<typeof railBot>[0] = {
   status: "live",
   releasedVersion: 2,
   draftChanged: true,
-  bindings: [{ guildId: "900000000000000002", guildName: "Dice Goblins", channelId: "920000000000000002", channelName: "dice-tower" }],
+  bindings: [{ guildId: "900000000000000002", guildName: "Dice Goblins", channelId: "920000000000000002", channelName: "dice-tower", camelInstalled: true }],
   app: null,
 };
 const pebble = (patch: Partial<BotApp>): Bot["app"] => ({ id: "1300000000000000077", name: "Pebble", avatarUrl: "https://cdn.example/pebble.png", status: "ready", ...patch });

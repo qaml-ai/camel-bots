@@ -26,6 +26,8 @@ export const bindingSchema = z.object({
   guildName: z.string().nullable().transform((name) => name ?? "your server"),
   channelId: z.string(),
   channelName: z.string().nullable().transform((name) => name ?? "a channel"),
+  /** Camel's app is in its server (as camel last heard), whether or not the person manages that server; absent from older servers. */
+  camelInstalled: z.boolean().optional(),
 });
 export type Binding = z.output<typeof bindingSchema>;
 

@@ -1,12 +1,14 @@
-import type { Activity, Bot, Channel, DiscordApp, Guild, LogLine, Me, TokenRequest } from "../types";
+import type { Activity, Binding, Bot, Channel, DiscordApp, Guild, LogLine, Me, TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
 
 /** `files` is null for a version released before code was kept; `rolledBackFrom`, the version a rollback copied. */
 export interface MockVersion { version: number; createdAt: number; commands: string[]; files: Record<string, string> | null; rolledBackFrom?: number }
+/** A bot as kept: its channels without whether camel is in their servers, which `botView` reads (as the server's join does). */
+export type StoredBot = Omit<Bot, "bindings"> & { bindings: Array<Omit<Binding, "camelInstalled">> };
 export interface MockBot {
-  bot: Bot;
+  bot: StoredBot;
   kind: Kind;
   /** The draft: its commands and files (what the preview runs). */
   commands: string[];
@@ -77,6 +79,18 @@ export const GUILDS: Guild[] = [
   },
   { id: "900000000000000004", name: "Pixel Pals", iconUrl: null, canManage: false, botInstalled: false },
 ];
+/**
+ * A server Rowan is in without Manage Server, so their list of servers (GET /api/guilds) leaves it out. camel is in it,
+ * and a bot of theirs can be in one of its channels, put there with `/camel add` (Manage Channels is enough for that).
+ */
+export const BOOK_CLUB = { id: "900000000000000005", name: "Book Club", botInstalled: true };
+
+/** Whether camel is in a server: from the start, or added since. */
+const camelIn = (state: MockState, guildId: string) => state.installed.includes(guildId) || [...GUILDS, BOOK_CLUB].some((guild) => guild.id === guildId && guild.botInstalled);
+/** A bot as the server sends it, with whether camel is in each of its channels' servers now. */
+export function botView(state: MockState, bot: StoredBot): Bot {
+  return structuredClone({ ...bot, bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })) });
+}
 export const CHANNELS: Record<string, Channel[]> = {
   "900000000000000001": [
     { id: "910000000000000001", name: "general", category: "Text channels" },
@@ -144,7 +158,7 @@ function seedActivity(bot: string, commands: string[], now: number, count: numbe
   return { events, logs };
 }
 
-function seedBot(id: string, name: string, emoji: string, description: string, kind: Kind, versionCount: number, now: number, extra: Partial<Bot>): MockBot {
+function seedBot(id: string, name: string, emoji: string, description: string, kind: Kind, versionCount: number, now: number, extra: Partial<StoredBot>): MockBot {
   const features = KIND_FEATURES[kind];
   const versions: MockVersion[] = Array.from({ length: versionCount }, (_, index) => {
     const commands = features.slice(0, Math.min(index + 1, features.length));
@@ -276,7 +290,9 @@ const seedPebble = (now: number) =>
  * `?mock=seeded`: mochi (live, with a failed event), quizzy (paused) and penny (a draft). `?mock=needs-token` adds
  * pebble (above). `?mock=problems` adds pebble, nimbus, whose own app isn't in its server yet, and juniper, whose own
  * app is turned off. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
- * needing a new token, Biscuit, Waffles turned off): five, the most one account can have.
+ * needing a new token, Biscuit, Waffles turned off): five, the most one account can have. `?mock=book-club` is `apps`
+ * with mochi and juniper also in Book Club's #reading, a server Rowan doesn't manage, and juniper in Study Hall's
+ * #general, where camel isn't.
  */
 export function seedState(scenario: string | null): MockState {
   const now = Date.now();
@@ -315,7 +331,7 @@ export function seedState(scenario: string | null): MockState {
       { guild: GUILDS[0], channelId: "910000000000000003", channelName: "memes" },
     ));
   }
-  if (scenario === "apps") {
+  if (scenario === "apps" || scenario === "book-club") {
     add(seedOwnApp(
       now,
       { id: "bot_juniper", name: "juniper", emoji: "🌿", description: "Welcomes people to Cozy Corner.", kind: "welcome" },
@@ -330,6 +346,12 @@ export function seedState(scenario: string | null): MockState {
       seedApp(now, { id: "1300000000000000055", name: "Biscuit", picture: null, status: "ready" }, null),
       seedApp(now, { id: "1300000000000000044", name: "Waffles", picture: null, status: "disabled", statusDetail: "Discord turned this application off." }, null),
     );
+  }
+  if (scenario === "book-club") {
+    for (const entry of state.bots.filter((candidate) => ["bot_mochi", "bot_juniper"].includes(candidate.bot.id))) {
+      entry.bot.bindings.push({ guildId: BOOK_CLUB.id, guildName: BOOK_CLUB.name, channelId: "950000000000000001", channelName: "reading" });
+    }
+    state.bots.find((entry) => entry.bot.id === "bot_juniper")!.bot.bindings.push({ guildId: GUILDS[2].id, guildName: GUILDS[2].name, channelId: "930000000000000001", channelName: "general" });
   }
   return state;
 }

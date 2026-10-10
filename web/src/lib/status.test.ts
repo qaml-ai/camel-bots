@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BotApp, Binding } from "@/api/types";
 import { statusLine } from "./status";
 
-const channel = (name: string): Binding => ({ guildId: "900000000000000001", guildName: "Dice Goblins", channelId: "910000000000000001", channelName: name });
+const channel = (name: string): Binding => ({ guildId: "900000000000000001", guildName: "Dice Goblins", channelId: "910000000000000001", channelName: name, camelInstalled: true });
 const pebble = (status: BotApp["status"]): BotApp => ({ id: "1300000000000000001", name: "Pebble", avatarUrl: null, status });
 type StatusBot = Parameters<typeof statusLine>[0];
 const bot = (patch: Partial<StatusBot> = {}): StatusBot => ({
@@ -40,7 +40,7 @@ describe("statusLine", () => {
     expect(statusLine(bot({ app: pebble("ready") }))).toEqual({ text: "Live in #dice-tower", dot: "green", changes: null });
   });
   it("says where its own app can't answer, once its servers are known", () => {
-    const tavern: Binding = { guildId: "900000000000000002", guildName: "Dice Goblins", channelId: "920000000000000001", channelName: "tavern" };
+    const tavern: Binding = { guildId: "900000000000000002", guildName: "Dice Goblins", channelId: "920000000000000001", channelName: "tavern", camelInstalled: true };
     const two = bot({ app: pebble("ready"), bindings: [channel("dice-tower"), tavern] });
     expect(statusLine(two, ["900000000000000001"])).toEqual({ text: "Not answering in #tavern", dot: "yellow", changes: null });
     expect(statusLine(two, [])).toEqual({ text: "Not answering in #dice-tower +1", dot: "yellow", changes: null });

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Binding, BotApp } from "@/api/types";
 import { botProblem, stillWaiting, WAIT_MS } from "./bot-problem";
 
-const channel = (guildId: string, guildName: string, channelName = "general"): Binding => ({ guildId, guildName, channelId: `${guildId}-${channelName}`, channelName });
+const channel = (guildId: string, guildName: string, channelName = "general"): Binding => ({ guildId, guildName, channelId: `${guildId}-${channelName}`, channelName, camelInstalled: true });
 const app = (status: BotApp["status"]): BotApp => ({ id: "1300000000000000077", name: "Pebble", avatarUrl: null, status });
 type ProblemBot = Parameters<typeof botProblem>[0];
 const bot = (patch: Partial<ProblemBot> = {}): ProblemBot => ({ status: "live", app: null, bindings: [channel("1", "Dice Goblins")], ...patch });

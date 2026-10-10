@@ -5,7 +5,7 @@ import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
 import { mockRuns, snowflake } from "./preview";
-import { CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
+import { botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
@@ -226,11 +226,11 @@ export const mockApi: Api = {
     await latency();
     if (botsMode === "fail" && !botsBack()) throw new ApiError(500, "internal", "Listing the bots failed");
     if (botsMode === "slow") await new Promise((resolve) => setTimeout(resolve, 2500));
-    return state.bots.map((entry) => clone(entry.bot)).sort((a, b) => b.updatedAt - a.updatedAt);
+    return state.bots.map((entry) => botView(state, entry.bot)).sort((a, b) => b.updatedAt - a.updatedAt);
   },
   async bot(id) {
     await latency();
-    return clone(find(id).bot);
+    return botView(state, find(id).bot);
   },
   async createBot({ name: picked, description, avatarEmoji, appId }) {
     await latency();
@@ -250,7 +250,7 @@ export const mockApi: Api = {
     state.bots.push(entry);
     save(state);
     if (app) await apps.setBotApp(id, app.id);
-    return clone(find(id).bot);
+    return botView(state, find(id).bot);
   },
   async idea(id) {
     await latency();
@@ -261,7 +261,7 @@ export const mockApi: Api = {
   async startIdea(id, { name, description, avatarEmoji }) {
     const idea = ideas.get(id);
     if (!idea) throw new ApiError(404, "not_found", "This idea expired. Open its link again.");
-    if (idea.botId) return { bot: clone(find(idea.botId).bot), created: false };
+    if (idea.botId) return { bot: botView(state, find(idea.botId).bot), created: false };
     const bot = await mockApi.createBot({ name: uniqueName(name, state.bots.map((entry) => entry.bot.name)), description, avatarEmoji });
     idea.botId = bot.id;
     return { bot, created: true };
@@ -280,7 +280,7 @@ export const mockApi: Api = {
     if (paused !== undefined) entry.bot.status = paused ? "paused" : "draft";
     entry.bot.status = statusOf(entry);
     touch(entry);
-    return clone(entry.bot);
+    return botView(state, entry.bot);
   },
   async deleteBot(id) {
     await latency();
@@ -429,7 +429,7 @@ export const mockApi: Api = {
     }
     entry.bot.status = statusOf(entry);
     touch(entry);
-    return clone(entry.bot);
+    return botView(state, entry.bot);
   },
   async unbind(id, _guildId, channelId) {
     await latency();

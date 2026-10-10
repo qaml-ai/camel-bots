@@ -91,6 +91,8 @@ const ONCE_KEEP = "48 hours";
 const MAX_BOTS = 100;
 const MAX_CHANNELS = 10;
 const OPEN_LIMITS = { files: 200, notesBytes: 2_048 };
+/** A bot's channel as its tools show it: without whether camel's app is in its server, which `installs` says per app. */
+const channelOf = ({ camelInstalled: _, ...binding }: z.infer<typeof S.Binding>) => binding;
 const MAX_PROBLEMS = 20;
 /** Runs preview_transcript returns at most. */
 const TRANSCRIPT_LIMIT = 50;
@@ -1216,7 +1218,7 @@ export class Builder {
             bots: listed.slice(0, MAX_BOTS).map(entry => ({
               id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
               app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status, messages: entry.app.messages, ...(entry.app.problem ? { problem: entry.app.problem } : {}) },
-              channels: entry.bindings.slice(0, MAX_CHANNELS), ...(entry.bindings.length > MAX_CHANNELS ? { moreChannels: entry.bindings.length - MAX_CHANNELS } : {}),
+              channels: entry.bindings.slice(0, MAX_CHANNELS).map(channelOf), ...(entry.bindings.length > MAX_CHANNELS ? { moreChannels: entry.bindings.length - MAX_CHANNELS } : {}),
               open: typeof open === "object" && entry.id === open.id,
             })),
             ...(listed.length > MAX_BOTS ? { moreBots: listed.length - MAX_BOTS } : {}),
@@ -1515,7 +1517,7 @@ export class Builder {
             throw error;
           }
           console.log(JSON.stringify({ type: "builder_add_channel", bot: found.id, app: found.app.id, guild: args.guild, channel: args.channel }));
-          return { bot: { id: found.id, name: found.name }, added: { guild: args.guild, channel: args.channel }, channels: after.bindings };
+          return { bot: { id: found.id, name: found.name }, added: { guild: args.guild, channel: args.channel }, channels: after.bindings.map(channelOf) };
         },
       }),
       request_install: tool({
@@ -1671,7 +1673,7 @@ export class Builder {
             await bots.unbind(found.id, args.guild, args.channel);
             return {
               bot: found, removed: { guild: args.guild, guildName: was?.guildName ?? null, channel: args.channel, channelName: was?.channelName ?? null },
-              channels: (await bots.get(caller.owner, found.id)).bindings,
+              channels: (await bots.get(caller.owner, found.id)).bindings.map(channelOf),
             };
           }, async kept => kept);
         },

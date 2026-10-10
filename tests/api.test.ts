@@ -12,7 +12,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { openapi } from "../scripts/openapi.ts";
-import { LocalTokenVault } from "../src/discord/index.ts";
+import { LocalTokenVault, Permissions } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -507,7 +507,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await pool().query("update discord_guilds set installed = true where guild = $1", [GUILD]);
   const bound = await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL });
   assert.equal(bound.status, 201, JSON.stringify(bound.body));
-  assert.deepEqual(bound.body.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: CHANNEL, channelName: "general" }]);
+  assert.deepEqual(bound.body.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: CHANNEL, channelName: "general", camelInstalled: true }]);
   // Now the channel has a name, events there show it.
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/events`)).body.items[0].channelName, "general");
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: "200000000000000009" })).status, 400);
@@ -707,8 +707,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
 /**
  * A node with the web API and bring-your-own apps (unless `apps` is false), Discord and camelRun faked, and two
  * signed-in users. Nothing on it runs bot code: no v8-exec process starts, so tests on it run without v8-exec too.
+ * `member`: how each user is in GUILD, as Discord's guild list says when asked (else its owner, with Administrator).
  */
-async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean } = {}) {
+async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } } = {}) {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new V8Exec({ prespawn: 0 });
@@ -725,7 +726,10 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: `token-${new URLSearchParams(req.body).get("code")!.split(":")[0]}`, refresh_token: "r", expires_in: 3600 } };
     const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
-    if (req.path === "/users/@me/guilds" && user) return { body: [{ id: GUILD, name: "Test server", icon: null, owner: true, permissions: "8" }] };
+    if (req.path === "/users/@me/guilds" && user) {
+      const { owner, permissions } = options.member?.(user) ?? { owner: true, permissions: Permissions.ADMINISTRATOR };
+      return { body: [{ id: GUILD, name: "Test server", icon: null, owner, permissions: String(permissions) }] };
+    }
     if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: CHANNEL, name: "general", type: 0, position: 0 }] };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     return undefined;
@@ -944,4 +948,44 @@ test("a bot created under its own app: named after it, there from the start, nev
   const off = await appsNode(t, { apps: false });
   assert.deepEqual(code(await off.call(off.ana, "POST", "/api/bots", { appId: pebble.id, description: "x" })), [503, "apps_unavailable"]);
   await off.create(off.ana, "mochi");
+});
+
+test("the web lets a server's owner, an Administrator or Manage Server add bots there, as Discord's guild list says; not Manage Channels alone", { timeout: 60_000 }, async t => {
+  // Discord's guild list has a user's own permissions in a server (their roles'), not expanded: Administrator brings no
+  // other bit along, and an owner's needn't have either (36953089 is Discord's own example of an owner's).
+  const everyone = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.READ_MESSAGE_HISTORY;
+  const member = { ana: { owner: true, permissions: 36953089n }, bo: { owner: false, permissions: Permissions.ADMINISTRATOR | everyone } };
+  const { db, call, create, ana, bo } = await appsNode(t, { member: user => member[user] });
+  await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Test server', true)", [GUILD]);
+  /** Whether the server is in the user's list, and how its channels' list answers them. */
+  const manages = async (cookie: string) => [
+    (await call(cookie, "GET", "/api/guilds")).body.some((guild: { id: string }) => guild.id === GUILD),
+    (await call(cookie, "GET", `/api/guilds/${GUILD}/channels`)).status,
+  ];
+
+  // An Administrator who doesn't own the server: it's listed, with its channels, and their bot goes in one.
+  assert.deepEqual(await manages(bo), [true, 200]);
+  const bot = await create(bo, "mochi");
+  const bound = await call(bo, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL });
+  assert.equal(bound.status, 201, JSON.stringify(bound.body));
+  assert.deepEqual(bound.body.bindings, [{ guildId: GUILD, guildName: "Test server", channelId: CHANNEL, channelName: "general", camelInstalled: true }]);
+  // Its owner, though neither bit is set for them; Manage Server.
+  assert.deepEqual(await manages(ana), [true, 200]);
+  member.bo = { owner: false, permissions: Permissions.MANAGE_GUILD | everyone };
+  assert.deepEqual(await manages(bo), [true, 200]);
+
+  // Manage Channels alone isn't enough here (it is for /camel add, in that channel): not listed, and refused.
+  member.bo = { owner: false, permissions: Permissions.MANAGE_CHANNELS | everyone };
+  assert.deepEqual(await manages(bo), [false, 403]);
+  const refused = await call(bo, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL });
+  assert.deepEqual([...code(refused), refused.body.error.message], [403, "not_a_manager", "You need Manage Server or Administrator in that server"]);
+  // Its bot still says camel is in that server, which the person's list leaves out now (as for one put there with
+  // /camel add); and when camel leaves it.
+  const camelIn = async () => (await call(bo, "GET", `/api/bots/${bot}`)).body.bindings.map((binding: { camelInstalled: boolean }) => binding.camelInstalled);
+  assert.deepEqual(await camelIn(), [true]);
+  await db.query("update discord_guilds set installed = false where guild = $1", [GUILD]);
+  assert.deepEqual(await camelIn(), [false]);
+  // A server camel never joined has no row at all (a bot under its own app can be bound there).
+  await db.query("delete from discord_guilds where guild = $1", [GUILD]);
+  assert.deepEqual(await camelIn(), [false]);
 });

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { approvalWords, closedWords } from "./approval";
 
-const mochi = { name: "mochi", status: "live" as const, releasedVersion: 2, bindings: [{ guildId: "g", guildName: "Dice Goblins", channelId: "c", channelName: "dice-tower" }] };
+const mochi = { name: "mochi", status: "live" as const, releasedVersion: 2, bindings: [{ guildId: "g", guildName: "Dice Goblins", channelId: "c", channelName: "dice-tower", camelInstalled: true }] };
 
 it("words publishing from the call, never the input's message", () => {
   expect(approvalWords("bot__publish_bot", { bot: "b1" }, mochi)).toMatchObject({
