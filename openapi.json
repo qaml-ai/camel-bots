@@ -70,44 +70,6 @@
         }
       }
     },
-    "/api/me/email": {
-      "post": {
-        "summary": "Email a link that makes this address the user's once opened (5 an hour)",
-        "operationId": "postApiMeEmail",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConfirmEmail"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EmailLinkSent"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/guilds": {
       "get": {
         "summary": "Servers the user manages, and whether the camel app is in each",
@@ -2375,30 +2337,12 @@
           },
           "email": {
             "nullable": true,
-            "description": "Their email: the verified one Discord gave at sign-in, or one they confirmed by a link (emailSource). Used only to tell them about their bots",
+            "description": "The verified email Discord gave at sign-in, or null: used only to tell them about their bots",
             "type": "string"
-          },
-          "emailSource": {
-            "nullable": true,
-            "description": "Where email came from",
-            "type": "string",
-            "enum": [
-              "discord",
-              "link"
-            ]
           },
           "emailOff": {
             "type": "boolean",
             "description": "They unsubscribed from all camel bots email"
-          },
-          "emailPrompt": {
-            "nullable": true,
-            "description": "What to ask someone with no email: sign in with Discord again (it may give one), or type one (POST /api/me/email); null: nothing (they have one, or closed the banner)",
-            "type": "string",
-            "enum": [
-              "discord",
-              "link"
-            ]
           },
           "notifyOffline": {
             "type": "boolean",
@@ -2410,9 +2354,7 @@
           "name",
           "avatarUrl",
           "email",
-          "emailSource",
           "emailOff",
-          "emailPrompt",
           "notifyOffline"
         ]
       },
@@ -2422,44 +2364,11 @@
           "notifyOffline": {
             "type": "boolean"
           },
-          "emailPromptDismissed": {
-            "description": "Close the banner that asks for their email, for good",
-            "type": "boolean",
-            "enum": [
-              true
-            ]
-          },
           "emailOff": {
             "description": "Unsubscribe from all camel bots email (true), or subscribe again",
             "type": "boolean"
           }
         }
-      },
-      "ConfirmEmail": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string",
-            "maxLength": 254
-          }
-        },
-        "required": [
-          "email"
-        ]
-      },
-      "EmailLinkSent": {
-        "type": "object",
-        "properties": {
-          "sent": {
-            "type": "boolean",
-            "enum": [
-              true
-            ]
-          }
-        },
-        "required": [
-          "sent"
-        ]
       },
       "Guild": {
         "type": "object",

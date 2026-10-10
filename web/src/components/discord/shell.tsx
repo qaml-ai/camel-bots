@@ -2,7 +2,6 @@ import { useMatches, useMatchRoute } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useBots, useMe } from "@/api/queries";
 import { cn } from "@/lib/utils";
-import { EmailBanner } from "./email-banner";
 import { Rail } from "./rail";
 
 /**
@@ -28,8 +27,6 @@ export function DiscordLayout({ children }: { children: ReactNode }) {
       {/* The page's edge beside the rail, as in Discord: a hairline down its left and along its top, rounded where
           they meet. Drawn over the page, so it takes no room and stays put while the page scrolls. */}
       {on ? <div aria-hidden className={cn("pointer-events-none fixed inset-y-0 right-0 left-[72px] z-40 rounded-tl-[12px] border-t border-l", aside)} /> : null}
-      {/* Not while making a bot: that comes first. */}
-      {on && !making ? <EmailBanner me={me.data!} /> : null}
     </div>
   );
 }

@@ -14,19 +14,15 @@ export const ApiErrorBody = z.object({
 
 export const Me = z.object({
   id: z.string(), name: z.string(), avatarUrl: z.string().nullable(),
-  email: z.string().nullable().describe("Their email: the verified one Discord gave at sign-in, or one they confirmed by a link (emailSource). Used only to tell them about their bots"),
-  emailSource: z.enum(["discord", "link"]).nullable().describe("Where email came from"),
+  email: z.string().nullable().describe("The verified email Discord gave at sign-in, or null: used only to tell them about their bots"),
   emailOff: z.boolean().describe("They unsubscribed from all camel bots email"),
-  emailPrompt: z.enum(["discord", "link"]).nullable().describe("What to ask someone with no email: sign in with Discord again (it may give one), or type one (POST /api/me/email); null: nothing (they have one, or closed the banner)"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"),
 }).meta({ id: "Me" });
 export const UpdateMe = z.object({
   notifyOffline: z.boolean().optional(),
-  emailPromptDismissed: z.literal(true).optional().describe("Close the banner that asks for their email, for good"),
   emailOff: z.boolean().optional().describe("Unsubscribe from all camel bots email (true), or subscribe again"),
 }).meta({ id: "UpdateMe" });
-export const ConfirmEmail = z.object({ email: z.string().max(254) }).meta({ id: "ConfirmEmail" });
-export const EmailLinkSent = z.object({ sent: z.literal(true) }).meta({ id: "EmailLinkSent" });
+
 
 export const Guild = z.object({
   id: snowflake, name: z.string(), iconUrl: z.string().nullable(),

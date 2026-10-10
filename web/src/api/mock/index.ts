@@ -193,13 +193,8 @@ export const mockApi: Api = {
   async updateMe(patch) {
     await latency();
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
-    if (patch.emailPromptDismissed) ME.emailPrompt = null;
     if (patch.emailOff !== undefined) ME.emailOff = patch.emailOff;
     return clone(ME);
-  },
-  async confirmEmail(email) {
-    await latency();
-    if (!/^\S+@\S+\.\S+$/.test(email.trim())) throw new ApiError(400, "invalid_email", "That doesn't look like an email address.");
   },
   signIn() {
     state.signedIn = true;

@@ -37,20 +37,13 @@ the token card open (`/bots/<bot>?fix=token`). camel-builder's `list_apps` gives
 src/api/user-email.ts; migrations/041_user_email.sql. Owner notices and the team's replies (`scripts/ops.ts reply
 --email`) use it.
 
-- **From Discord.** Sign-in asks for the `email` scope (from 2026-10-10) and keeps the address when Discord says it is
-  verified (`email_source` `discord`). A sign-in that gives none keeps the one there.
-- **Asking people who have none.** `GET /api/me` says what to ask (`emailPrompt`): `discord` when they last signed in
-  before camel asked for the scope (`email_checked_at` is null), else `link`. The web shows a small card at the bottom
-  right (not while making a bot): "Get notified when your bot needs attention: confirm your email" signs in with Discord
-  again and comes back to the same page; "add your email" opens the email dialog. Closing it is for good
-  (`emailPromptDismissed`).
-- **Typed and confirmed by a link.** The account menu's **Email** dialog takes an address (`POST /api/me/email`, 5 an
-  hour) and emails it a link (`/email/verify?t=…`, a day, once). Opening it makes that address theirs (`email_source`
-  `link`), which Discord's never replaces. Only the token's SHA-256 is stored.
+- **From Discord only.** Sign-in asks for the `email` scope (from 2026-10-10) and keeps the address when Discord says it
+  is verified. A sign-in that gives none keeps the one there. People who signed in before the scope have none until they
+  sign in again.
 - **Unsubscribing.** Every email to a person ends with `/email/unsubscribe?u=<user>&t=<HMAC>` (signed with a key derived
   from SESSION_SECRET). GET asks, so a mail scanner opening it changes nothing; POST (the button, or a mail client's
-  one-click) sets `email_off_at`. The dialog's "Email me about my bots" switch turns it back on, as does confirming a new
-  address.
+  one-click `List-Unsubscribe`) sets `email_off_at`. The account menu's "Email me about my bots" switch, which shows the
+  address, turns it off and on.
 - **Never in logs.** Logs and the operator API name the user, never the address: `scripts/ops.ts notices` and `reply
   --email` show it masked (`a**@example.com`), and a mail error's text has addresses replaced with `[email]`.
 

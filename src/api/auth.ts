@@ -115,18 +115,13 @@ export class Auth {
       avatarUrl: me.avatar ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png` : null,
     };
     // signup_ref only on the account's first sign-in: an existing account keeps its own. The email only when Discord
-    // says it's verified, and only to tell them about their bots (src/api/user-email.ts). It never replaces one they
-    // typed and confirmed (email_source 'link'), and a sign-in that gives none keeps the one there. email_checked_at:
-    // this sign-in had the email scope, so signing in again won't give one where it gave none.
-    const scoped = "email" in me;
-    const email = scoped && me.verified && me.email ? me.email : null;
+    // says it's verified, and only to tell them about their bots (src/api/user-email.ts). A sign-in that gives none
+    // (no email scope, or not verified) keeps the one there.
+    const email = me.verified && me.email ? me.email : null;
     await this.config.db.query(`
-      insert into users (id, name, avatar_url, signup_ref, email, email_source, email_checked_at)
-        values ($1, $2, $3, $4, $5, case when $5::text is not null then 'discord' end, case when $6 then now() end)
+      insert into users (id, name, avatar_url, signup_ref, email) values ($1, $2, $3, $4, $5)
       on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now(),
-        email = case when excluded.email is not null and users.email_source is distinct from 'link' then excluded.email else users.email end,
-        email_source = case when excluded.email is not null and users.email_source is distinct from 'link' then 'discord' else users.email_source end,
-        email_checked_at = coalesce(excluded.email_checked_at, users.email_checked_at)`, [user.id, user.name, user.avatarUrl, rows[0].idea_ref ?? null, email, scoped]);
+        email = coalesce(excluded.email, users.email)`, [user.id, user.name, user.avatarUrl, rows[0].idea_ref ?? null, email]);
     const id = base64url(randomBytes(32));
     await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
       [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);

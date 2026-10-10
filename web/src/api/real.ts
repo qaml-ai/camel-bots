@@ -42,9 +42,6 @@ export const realApi: Api = {
   updateMe(patch) {
     return json(meSchema, "PATCH", "/api/me", patch);
   },
-  async confirmEmail(email) {
-    await request("POST", "/api/me/email", { email });
-  },
   signIn() {
     window.location.assign(signInUrl(window.location));
   },
