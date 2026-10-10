@@ -232,6 +232,15 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.deepEqual([published.structuredContent.published, published.structuredContent.bot.status, published.structuredContent.bot.publishedVersion], [1, "live", 1]);
   assert.match((await call("get_bot", { bot: "nope" })).content[0].text, /no bot called nope/);
   assert.equal((await call("create_bot", {})).isError, true);
+  // A bot token never reaches camel-builder, from a message or a new bot's description.
+  const token = `${Buffer.from("1558342476270538905").toString("base64").replace(/=+$/, "")}.GAbcde.${"k".repeat(38)}`;
+  const prompted = camelRun.agent(agentKey)!.prompts.length;
+  for (const [name, args] of [["message_builder", { message: `my token is ${token}` }], ["create_bot", { description: `A bot with token ${token}` }]] as const) {
+    const refused = await call(name, args);
+    assert.equal(refused.isError, true, name);
+    assert.match(refused.content[0]!.text, /looks like a Discord bot token/);
+  }
+  assert.equal(camelRun.agent(agentKey)!.prompts.length, prompted);
 
   // Someone signed in with Discord connects too, and sees only their own bots; the reviewer's request isn't theirs.
   const state = new URL((await fetch(`${base}/auth/discord?next=${encodeURIComponent("/oauth/authorize?x=1")}`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;

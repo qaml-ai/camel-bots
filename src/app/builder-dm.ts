@@ -24,7 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, containsToken, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser } from "../discord/index.ts";
 import { MAX_MESSAGE, dailyBuilderLimit, type Builder } from "../api/builder.ts";
 import type { Bots } from "../api/bots.ts";
 import type { CamelRun, RequestRecord } from "./camelrun.ts";
@@ -49,6 +49,12 @@ export const BUILDER_DM_LIMITS = Object.freeze({
   questions: 4,
   options: 25,
 });
+
+/** What a DM holding a bot token gets back (it never reaches camel-builder). */
+export const DM_TOKEN_REFUSED = (publicUrl: string) =>
+  "That looks like a Discord bot token, so I didn't pass it on. It's in a Discord message now, so treat it as leaked: reset it " +
+  `on your app's **Bot** page in the Developer Portal, delete your message, and paste the new token only on ${publicUrl} ` +
+  "(the token card camel-builder shows, or your app's settings). Never send a token in a message.";
 
 /** camelRun's id for the run that resumes a turn suspended in `request` once its inputs are answered (resumeId there). */
 export const resumeId = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
@@ -158,6 +164,11 @@ export class BuilderDm {
       return;
     }
     if (text.length > MAX_MESSAGE) return void await this.say(channel, `That's too long for camel-builder: ${MAX_MESSAGE.toLocaleString("en-US")} characters at most.`);
+    if (containsToken(text)) {
+      // Never to the model; and a token posted in a Discord message is one to reset (scanners find them).
+      console.error(JSON.stringify({ type: "builder_token_refused", owner: author.id, via: "discord" }));
+      return void await this.say(channel, DM_TOKEN_REFUSED(this.options.publicUrl));
+    }
     await builder.discordUser(author);
     let agent = await builder.ensureAgent(author.id);
     const refused = await builder.admit(author.id, agent);

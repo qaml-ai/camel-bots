@@ -5,7 +5,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, BotEvent, BotManifest, EventOutcome, HandlerName, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, discordMessage,
+  DiscordTimeoutError, RateLimitedError, TOKEN_IN_PUBLIC_TEXT, containsToken, discordMessage,
   type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
@@ -200,6 +200,7 @@ export class Bots {
    * never on Camel's app: its profile is made under the app, so no server's names constrain it.
    */
   async create(user: string, input: { name?: string; description: string; avatarEmoji?: string; appId?: string }) {
+    if (containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
     let name: string;
     if (input.appId) {
       const app = await this.apps().owned(user, input.appId).catch(error => { throw this.conflict(error); });
@@ -236,6 +237,7 @@ export class Bots {
   /** A new name only for a bot on Camel's app (free among the owner's bots): under its own app, it has the app's. */
   async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; paused?: boolean }) {
     await this.owned(user, bot);
+    if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
     if (input.name !== undefined || input.description !== undefined) {
       const current = (await this.deps.admin.directory.bot(bot))!;
       if (input.name !== undefined && input.name !== current.name) {

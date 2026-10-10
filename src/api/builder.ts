@@ -4,7 +4,7 @@ import { Agents, publishTool, schema, tool, type AgentInput, type DefinitionInpu
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { appInstallUrl, MAX_APPS_PER_OWNER, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { appInstallUrl, containsToken, MAX_APPS_PER_OWNER, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
@@ -234,7 +234,7 @@ export class Builder {
   }
 
   /**
-   * Before a message reaches the agent: too long a one is refused (413), and one past the person's limits (admit) is
+   * Before a message reaches the agent: too long a one is refused (413), one holding a bot token (400), and one past the person's limits (admit) is
    * refused with why (429). `data.viewing`, the bot the person has open in the app, goes along as the message's metadata
    * when it is theirs (the model never sees metadata). The text is the person's own, led by what they tried in their
    * bots' test channels since their last message (previewNews).
@@ -242,6 +242,11 @@ export class Builder {
   private async onSend({ auth, text, data }: SendEvent) {
     const refuse = (status: number, code: string, message: string) => new Response(JSON.stringify({ error: { code, message } }), { status, headers: { "content-type": "application/json" } });
     if (text.length > MAX_MESSAGE) throw refuse(413, "message_too_long", `A message is at most ${MAX_MESSAGE} characters`);
+    // A bot token never goes to the model (the chat keeps what was sent): the token card takes it.
+    if (containsToken(text)) {
+      console.error(JSON.stringify({ type: "builder_token_refused", owner: auth.userId, via: "web" }));
+      throw refuse(400, "token_in_message", TOKEN_IN_MESSAGE);
+    }
     const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId));
     if (refused) throw refuse(429, "builder_limit", refused);
     const news = await this.previewNews(auth.userId);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { MessageEvent } from "../src/types.ts";
 import { EDGE_INTENTS } from "../src/discord/api.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
-import { Gateway, gatewayHandler, IdentifyQueue, shardOf } from "../src/discord/gateway.ts";
+import { Gateway, gatewayHandler, IdentifyQueue, SessionLimitError, shardOf } from "../src/discord/gateway.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeGateway, FakeRest, snowflake, until } from "./discord/fakes.ts";
 
@@ -176,6 +176,31 @@ test("refuses to start without enough session starts left", async () => {
   fakeRest.handler = () => ({ body: { url: gw.url, shards: 2, session_start_limit: { total: 1000, remaining: 1, reset_after: 60000, max_concurrency: 1 } } });
   const { ready } = start();
   await assert.rejects(ready, /1 more gateway sessions/);
+});
+
+test("says how many identifies Discord allows today, and keeps a floor under them (minSessionsRemaining)", async () => {
+  fakeRest.handler = () => ({ body: { url: gw.url, shards: 1, session_start_limit: { total: 1000, remaining: 99, reset_after: 60000, max_concurrency: 1 } } });
+  const { gateway, ready } = start({ totalShards: 1, minSessionsRemaining: 100 });
+  const limits: any[] = [];
+  gateway.on("sessions", (limit: unknown) => limits.push(limit));
+  await assert.rejects(ready, (error: unknown) => error instanceof SessionLimitError && error.limit.remaining === 99 && error.limit.resetAt > Date.now());
+  assert.deepEqual(limits.map((l) => [l.remaining, l.total]), [[99, 1000]]);
+  assert.equal(gw.connections.length, 0, "never connected");
+});
+
+test("mayIdentify: asked before every IDENTIFY, never before a RESUME; a no stops the shard (exhausted)", async () => {
+  gw.answerIdentify = false;
+  let asked = 0;
+  const { gateway, ready } = start({ totalShards: 1, handshakeTimeoutMs: 50, mayIdentify: () => ++asked <= 3 });
+  let exhausted = false;
+  gateway.on("exhausted", () => (exhausted = true));
+  await ready;
+  // Discord never answers: each handshake times out and identifies again, until the fourth is refused.
+  await gw.until(() => exhausted, 5000);
+  assert.equal(identifies().length, 3);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(identifies().length, 3, "stopped for good");
+  assert.equal(asked, 4);
 });
 
 test("the dispatch handler routes messages to bots and tracks installs", async () => {

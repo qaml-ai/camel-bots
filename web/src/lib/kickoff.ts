@@ -27,7 +27,7 @@ export function sessionStore(): Storage | null {
 /**
  * How a kickoff went: `sent`; `none` (nothing to send, or it's in the chat already); `waiting` (one on its way, from
  * before a reload); `failed` (kept, to try again the next time the chat opens); `too-long` (the server refused it for
- * its length: forgotten, since it would fail again).
+ * its length, or a bot token in it: forgotten, since it would fail again).
  */
 export type KickoffResult = "sent" | "none" | "waiting" | "failed" | "too-long";
 
@@ -41,9 +41,10 @@ export function kickoffWaitsUntil(botId: string, storage: Pick<Storage, "getItem
   }
 }
 
+/** Refused for what it says (too long, or holding a bot token): it would fail again. */
 const tooLong = (error: unknown) => {
   const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown };
-  return status === 413 || code === "message_too_long";
+  return status === 413 || code === "message_too_long" || code === "token_in_message";
 };
 
 /**

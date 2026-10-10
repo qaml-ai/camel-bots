@@ -156,6 +156,25 @@ test("feedback: someone else's bot is left out; a turn without tool calls, or a 
   assert.ok(email.text.includes("(couldn't be read)") && email.text.includes("camel-bots: unknown"));
 });
 
+test("a bot token in a report, or in a tool's error it attaches, is removed before it is stored or emailed", async () => {
+  const token = `${Buffer.from("1558342476270538905").toString("base64").replace(/=+$/, "")}.GAbcde.${"k".repeat(38)}`;
+  camelRun.agent(asAna.agent)!.history = [
+    { role: "user", content: "it won't connect", timestamp: 1 },
+    { role: "toolResult", toolName: "switch_app", isError: true, content: [{ type: "text", text: `refused ${token}` }], timestamp: 2 },
+  ];
+  const sentBefore = sent.length;
+  const reported = await tool("report_issue", { kind: "bug", summary: `Token ${token} fails`, details: `They pasted Bot ${token} in the chat.` });
+  assert.equal(reported.error, false, reported.value);
+  const stored = await row(reported.value.reportId);
+  assert.equal(stored.summary, "Token [token removed] fails");
+  assert.equal(stored.details, "They pasted Bot [token removed] in the chat.");
+  assert.equal(stored.context.recentTools[0].error, "refused [token removed]");
+  await node.reports!.settled();
+  assert.ok(!JSON.stringify(sent.slice(sentBefore)).includes(token));
+  // Out of the hour's count, which a later test counts on.
+  await db.query("delete from issue_reports where id = $1", [reported.value.reportId]);
+});
+
 test("only the agent's own person's camel-builder may report; bad arguments are refused", async () => {
   assert.match((await tool("report_issue", { kind: "bug", summary: "x" }, { as: { ...asAna, context: { bot: anaBot } } })).value, /not a camel-builder chat/);
   assert.match((await tool("report_issue", { kind: "bug", summary: "x" }, { as: { ...asAna, subject: USERS.bo.id } })).value, /not its person's camel-builder/);

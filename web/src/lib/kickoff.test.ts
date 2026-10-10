@@ -7,7 +7,7 @@ function memory(initial: Record<string, string> = {}) {
   return { items, getItem: (key: string) => items.get(key) ?? null, removeItem: (key: string) => void items.delete(key), setItem: (key: string, value: string) => void items.set(key, value) };
 }
 
-type Ending = "sent" | "failed" | "throws" | "too-long" | "too-long-throws" | "never";
+type Ending = "sent" | "failed" | "throws" | "too-long" | "too-long-throws" | "token-throws" | "never";
 /** A chat whose messages already hold another bot's conversation; `ending` is how the new message's send ends. Its sends name the bot, as the chat page's do. */
 function chat(ending: Ending, name = "dicey", status: BuilderSnapshot["status"] = "ready") {
   const messages: Array<{ id: string; role: "user"; status: string; text: string; error?: { code: string; message: string; status?: number } }> = [
@@ -18,6 +18,7 @@ function chat(ending: Ending, name = "dicey", status: BuilderSnapshot["status"] 
     send: vi.fn((text: string) => {
       if (ending === "throws") return Promise.reject(new Error("offline"));
       if (ending === "too-long-throws") return Promise.reject(Object.assign(new Error("A message is at most 8000 characters"), { status: 413, code: "message_too_long" }));
+      if (ending === "token-throws") return Promise.reject(Object.assign(new Error("That looks like a Discord bot token"), { status: 400, code: "token_in_message" }));
       if (ending === "never") return new Promise<{ id: string }>(() => {});
       const failed = ending === "failed" || ending === "too-long";
       messages.push({
@@ -55,7 +56,7 @@ describe("kickoff", () => {
   });
 
   it("drops what was asked when the server refuses it as too long, instead of trying forever", async () => {
-    for (const ending of ["too-long", "too-long-throws"] as const) {
+    for (const ending of ["too-long", "too-long-throws", "token-throws"] as const) {
       const storage = memory({ [KICKOFF_KEY("b1")]: "Roll dice" });
       expect(await kickoff(chat(ending), b1, storage)).toBe("too-long");
       expect(storage.items.size).toBe(0);

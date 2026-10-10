@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AgentInput } from "@camelai/run";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
+import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { resumeId } from "../app/builder-dm.ts";
 import { MAX_MESSAGE, type Builder } from "./builder.ts";
 import type { Bots } from "./bots.ts";
@@ -167,6 +168,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   /** A message to the person's camel-builder, as the web chat and DMs send one: within their limits. */
   const send = async (owner: Owner, text: string) => {
+    // A bot token never goes to the model (it keeps what it's sent).
+    if (containsToken(text)) throw new ToolError(TOKEN_IN_MESSAGE);
     let agent = await builder.ensureAgent(owner.id);
     const refused = await builder.admit(owner.id, agent);
     if (refused) throw new ToolError(refused);
@@ -255,6 +258,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async run(owner, args) {
+      if (containsToken(args.description)) throw new ToolError(TOKEN_IN_MESSAGE);
       const taken = (await bots.list(owner.id)).map(bot => bot.name);
       const base = nameFromApp(args.name || args.description.split(/\s+/).filter(word => word.length > 2).slice(0, 2).join(" ") || "bot");
       const name = uniqueName(base, taken);

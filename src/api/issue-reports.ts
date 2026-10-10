@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import { transaction, type Db } from "../db.ts";
+import { redactTokens } from "../discord/apps.ts";
 
 /**
  * Bug reports and feedback about camel-bots itself, which camel-builder sends for its person (report_issue,
@@ -92,10 +93,11 @@ export class IssueReports {
    * the last hour, with a message the agent passes on.
    */
   async report(input: ReportInput): Promise<{ id: string; emailed: boolean }> {
-    const summary = input.summary.replace(/\s+/g, " ").trim();
+    // A bot token pasted in the chat never reaches the report or its email.
+    const summary = redactTokens(input.summary.replace(/\s+/g, " ").trim());
     if (!summary) throw new Error("summary: say in a sentence what went wrong, or what the feedback is");
     if (summary.length > MAX_SUMMARY) throw new Error(`summary: at most ${MAX_SUMMARY} characters; put the rest in details`);
-    const details = input.details?.trim() || null;
+    const details = redactTokens(input.details?.trim() ?? "") || null;
     if (details && details.length > MAX_DETAILS) throw new Error(`details: at most ${MAX_DETAILS} characters`);
     const id = input.key
       ? createHash("sha256").update(`${input.agent}:${input.key}`).digest("base64url").slice(0, 16)
@@ -124,7 +126,7 @@ export class IssueReports {
         recentTools: input.recentTools ?? null,
       };
       await sql.query("insert into issue_reports (id, owner, kind, summary, details, context) values ($1, $2, $3, $4, $5, $6)",
-        [id, input.owner, input.kind, summary, details, JSON.stringify(context)]);
+        [id, input.owner, input.kind, summary, details, redactTokens(JSON.stringify(context))]);
     });
     if (this.emailing) this.deliver();
     return { id, emailed: this.emailing };

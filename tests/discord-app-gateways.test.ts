@@ -220,3 +220,53 @@ test("a drain hands each app's session off and the next holder resumes it; a tok
   await b.reconcile();
   assert.deepEqual(b.connected, []);
 });
+
+test("an app's identifies are budgeted: one failing over and over goes offline long before Discord's 1000 a day, and none start near that limit", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  const gateways = new AppGateways({ apps, directory, dispatch: () => {}, intervalMs: 60_000, retryMs: 0, identifiesPerDay: 3, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {} });
+  after(() => gateways.stop());
+  const identifiedOn = () => gateway.connections.filter(conn => conn.received.some(p => p.op === 2 && p.d.token === app.token));
+
+  // Each connection drops right after its IDENTIFY, before READY: every reconnect identifies afresh.
+  gateway.answerIdentify = false;
+  const dropping = setInterval(() => { for (const conn of identifiedOn()) if (conn.closeCode === undefined) conn.ws.close(4000); }, 5);
+  try {
+    await gateways.reconcile();
+    for (let i = 0; i < 250 && (await apps.find(app.id))!.gateway?.state !== "offline"; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  } finally {
+    clearInterval(dropping);
+    gateway.answerIdentify = true;
+  }
+  assert.equal(identifiedOn().length, 3, "three identifies, then no more");
+  const found = (await apps.find(app.id))!;
+  assert.equal(found.status, "ready", "the token is fine: nothing to paste");
+  assert.match(found.gateway!.detail!, /kept failing, so camel stopped reconnecting until/);
+  // Its retry waits out the day: reconciling doesn't identify again.
+  await gateways.reconcile();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(identifiedOn().length, 3);
+  assert.deepEqual(gateways.connected, []);
+  gateways.stop();
+
+  // Discord says few identifies are left today (another process used them): it isn't connected until they reset.
+  const handler = rest.handler;
+  rest.handler = req => req.path === "/gateway/bot"
+    ? { body: { url: gateway.url, shards: 1, session_start_limit: { total: 1000, remaining: 40, reset_after: 3_600_000, max_concurrency: 1 } } }
+    : handler!(req);
+  try {
+    const fresh = new AppGateways({ apps, directory, dispatch: () => {}, intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {} });
+    after(() => fresh.stop());
+    await fresh.reconcile();
+    for (let i = 0; i < 100 && !/few more connections today \(40 of 1000\)/.test((await apps.find(app.id))!.gateway?.detail ?? ""); i++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.match((await apps.find(app.id))!.gateway!.detail!, /few more connections today \(40 of 1000\)/);
+    assert.equal(identifiedOn().length, 3, "never identified");
+    assert.deepEqual(fresh.connected, []);
+  } finally {
+    rest.handler = handler;
+  }
+});

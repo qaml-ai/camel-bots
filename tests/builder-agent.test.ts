@@ -172,6 +172,14 @@ test("messages: the person's own words, with the bot they view as metadata; at m
   assert.deepEqual([long.status, long.body.error.code], [413, "message_too_long"]);
   assert.equal(prompts.length, sent);
   assert.equal((await send(ana, CHAT_PATH, "x".repeat(MAX_MESSAGE))).status, 200);
+
+  // A bot token pasted in the chat never reaches the model: the token card takes it.
+  const token = `${Buffer.from("1558342476270538905").toString("base64").replace(/=+$/, "")}.GAbcde.${"k".repeat(38)}`;
+  const pasted = prompts.length;
+  const refused = await send(ana, CHAT_PATH, `here's my token: ${token} thanks`);
+  assert.deepEqual([refused.status, refused.body.error.code], [400, "token_in_message"]);
+  assert.match(refused.body.error.message, /reset it on your app's Bot page/);
+  assert.equal(prompts.length, pasted);
 });
 
 test("tools: every bot of the person's through one agent, by name or id; check, save and preview only on the open bot", async () => {

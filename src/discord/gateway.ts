@@ -79,11 +79,17 @@ export interface ShardOptions {
   resume?: GatewaySession | null;
   /** Sent with IDENTIFY; Discord's default (online, no activity) without it. */
   presence?: Presence;
+  /**
+   * Asked before each IDENTIFY (not RESUME): false stops the shard for good, with `exhausted`, instead of identifying.
+   * Discord resets a token that identifies 1000 times in a day, so a connection that keeps failing must stop first.
+   */
+  mayIdentify?: () => boolean;
 }
 
 /**
  * One gateway connection. Events: `dispatch` (type, data), `ready`, `resumed`, `reconnecting` (resume?), `fatal`
- * (close code), `closed` (code), `stalled` (a handshake step timed out; a reconnect follows).
+ * (close code), `closed` (code), `stalled` (a handshake step timed out; a reconnect follows), `identifying`, `exhausted`
+ * (`mayIdentify` said no: stopped).
  */
 export class Shard extends EventEmitter {
   readonly id: number;
@@ -255,6 +261,12 @@ export class Shard extends EventEmitter {
     }
     await this.#options.identify.wait(this.id);
     if (this.#ws !== ws) return;
+    if (this.#options.mayIdentify && !this.#options.mayIdentify()) {
+      this.stop();
+      this.emit("exhausted");
+      return;
+    }
+    this.emit("identifying");
     this.#armHandshake(ws);
     this.#send({
       op: GatewayOp.IDENTIFY,
@@ -383,9 +395,34 @@ export interface GatewayOptions {
   sessionKey?: string;
   /** A handed-off session older than this is not resumed (default 2 minutes); the shard identifies. */
   sessionMaxAgeMs?: number;
+  /**
+   * Start no shard while Discord allows fewer identifies than this until its daily reset (default: one per shard):
+   * `start` throws `SessionLimitError` instead. Discord resets the token of an app that runs out.
+   */
+  minSessionsRemaining?: number;
+  /** Asked before each shard's IDENTIFY (ShardOptions.mayIdentify), with the shard's id. */
+  mayIdentify?: (shard: number) => boolean;
 }
 
-/** All of this process's shards. Re-emits shard events with the shard id appended. */
+/** What GET /gateway/bot says of the app's identifies: how many it may still make, of how many, until `resetAt`. */
+export interface SessionLimit {
+  remaining: number;
+  total: number;
+  resetAt: number;
+  maxConcurrency: number;
+}
+
+/** Too few identifies left today (GatewayOptions.minSessionsRemaining) to start. */
+export class SessionLimitError extends Error {
+  readonly limit: SessionLimit;
+  constructor(limit: SessionLimit) {
+    super(`Discord allows ${limit.remaining} more gateway sessions until ${new Date(limit.resetAt).toISOString()}`);
+    this.name = "SessionLimitError";
+    this.limit = limit;
+  }
+}
+
+/** All of this process's shards. Re-emits shard events with the shard id appended; `sessions` (SessionLimit) at start. */
 export class Gateway extends EventEmitter {
   readonly shards: Shard[] = [];
   readonly #options: GatewayOptions;
@@ -396,20 +433,21 @@ export class Gateway extends EventEmitter {
   }
 
   async start(): Promise<void> {
-    const info = await this.#options.rest.get<{ url: string; shards: number; session_start_limit: { remaining: number; reset_after: number; max_concurrency: number } }>("/gateway/bot");
+    const info = await this.#options.rest.get<{ url: string; shards: number; session_start_limit: { total: number; remaining: number; reset_after: number; max_concurrency: number } }>("/gateway/bot");
     const total = this.#options.totalShards ?? info.shards;
     const ids = this.#options.shardIds ?? [...Array(total).keys()];
-    if (info.session_start_limit.remaining < ids.length) {
-      throw new Error(`Discord allows ${info.session_start_limit.remaining} more gateway sessions until ${new Date(Date.now() + info.session_start_limit.reset_after).toISOString()}`);
-    }
+    const { session_start_limit: given } = info;
+    const limit: SessionLimit = { remaining: given.remaining, total: given.total, resetAt: Date.now() + given.reset_after, maxConcurrency: given.max_concurrency };
+    this.emit("sessions", limit);
+    if (limit.remaining < Math.max(ids.length, this.#options.minSessionsRemaining ?? 0)) throw new SessionLimitError(limit);
     const identify = new IdentifyQueue(info.session_start_limit.max_concurrency || 1, this.#options.identifyIntervalMs ?? 5000);
     for (const id of ids) {
       if (id < 0 || id >= total) throw new Error(`shard ${id} is outside 0..${total - 1}`);
       const { sessions, sessionKey } = this.#options;
       const resume = sessions && sessionKey ? await sessions.take(sessionKey, id, total, this.#options.sessionMaxAgeMs ?? 120_000) : null;
       if (resume) this.emit("resuming", id);
-      const shard = new Shard({ resume, id, total, token: this.#options.token, intents: this.#options.intents, url: info.url, identify, reconnectBaseMs: this.#options.reconnectBaseMs, handshakeTimeoutMs: this.#options.handshakeTimeoutMs, ...(this.#options.presence ? { presence: this.#options.presence } : {}) });
-      for (const event of ["dispatch", "ready", "resumed", "reconnecting", "fatal", "closed", "stalled"]) {
+      const shard = new Shard({ resume, id, total, token: this.#options.token, intents: this.#options.intents, url: info.url, identify, reconnectBaseMs: this.#options.reconnectBaseMs, handshakeTimeoutMs: this.#options.handshakeTimeoutMs, ...(this.#options.presence ? { presence: this.#options.presence } : {}), ...(this.#options.mayIdentify ? { mayIdentify: () => this.#options.mayIdentify!(id) } : {}) });
+      for (const event of ["dispatch", "ready", "resumed", "reconnecting", "fatal", "closed", "stalled", "identifying", "exhausted"]) {
         shard.on(event, (...args: unknown[]) => this.emit(event, ...args, id));
       }
       this.shards.push(shard);

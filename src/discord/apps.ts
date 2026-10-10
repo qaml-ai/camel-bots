@@ -138,7 +138,7 @@ export interface AppInspection {
   guildCount: number | null;
 }
 
-export type AppErrorCode = "invalid_secret" | "invalid_token" | "not_owner" | "reserved" | "taken" | "limit" | "attached" | "endpoint" | "invalid_image" | "rate_limited" | "discord" | "not_found";
+export type AppErrorCode = "invalid_secret" | "invalid_token" | "not_owner" | "reserved" | "taken" | "limit" | "attached" | "endpoint" | "invalid_image" | "rate_limited" | "discord" | "not_found" | "token_in_text";
 
 /** A problem to show the app's owner, with its API status. */
 export class AppError extends Error {
@@ -171,6 +171,34 @@ export function normalizeToken(token: string): string | null {
   const t = token.trim().replace(/^Bot\s+/i, "");
   return /^[A-Za-z0-9_-]{18,40}\.[A-Za-z0-9_-]{4,12}\.[A-Za-z0-9_-]{20,64}$/.test(t) ? t : null;
 }
+
+/** A bot token's shape anywhere in text: the bot's id in base64, a timestamp, an HMAC (`normalizeToken`'s parts). */
+const TOKEN_IN_TEXT = /(?<![\w-])([A-Za-z0-9_-]{18,40})\.[A-Za-z0-9_-]{4,12}\.[A-Za-z0-9_-]{20,64}(?![\w-])/g;
+
+/**
+ * Text with each Discord bot token in it replaced by `[token removed]`: one of `normalizeToken`'s shape whose first part
+ * decodes to a user id, which a JWT or a random id doesn't. For text bound for the model, an email or a public place.
+ */
+export function redactTokens(text: string): string {
+  return text.replace(TOKEN_IN_TEXT, (token, id: string) => /^\d{17,20}$/.test(Buffer.from(id, "base64").toString("latin1")) ? "[token removed]" : token);
+}
+
+/** Whether text holds a Discord bot token (`redactTokens`). */
+export function containsToken(text: string): boolean {
+  return redactTokens(text) !== text;
+}
+
+/** Why text holding a bot token was refused, for its sender: it may have leaked already. */
+export const TOKEN_IN_MESSAGE = "That looks like a Discord bot token, so it wasn't sent. Never paste a token in a chat or a message: anyone who sees it can run your bot, and Discord resets tokens it finds posted. If it's real, reset it on your app's Bot page in the Developer Portal, then paste the new one where camel asks for it (the token card, or your app's settings on bots.camelai.com).";
+
+/**
+ * An app's status detail once Discord stopped taking its token, for its owner (and camel-builder, which passes it on):
+ * what likely happened, and what to do. We never identify often enough to cause it (AppGateways' identify budget).
+ */
+export const TOKEN_RESET_DETAIL = "Discord stopped accepting this app's bot token, so its bot is offline. Discord resets a token when it shows up somewhere public (a Discord message, a public GitHub repo, a paste site), or when someone clicks Reset Token in the Developer Portal. Reset it on the app's Bot page and paste the new token into camel's token card or the app's settings, never into a chat message.";
+
+/** Why public text (a description, a status) holding a bot token was refused. */
+export const TOKEN_IN_PUBLIC_TEXT = "That looks like a Discord bot token. This text is public on Discord, so it wasn't saved. If the token is real, reset it on your app's Bot page in the Developer Portal.";
 
 /** Which call to Discord failed, for the log: what it was for, and the app's id when it was one person's app. */
 export interface DiscordCall {
@@ -438,7 +466,7 @@ export class DiscordApps {
       generation,
       token,
       rest: this.#rest(token, () => {
-        void this.markNeedsToken(applicationId, generation, "Discord stopped accepting the bot token (it was reset or the bot was deleted).").catch((error) =>
+        void this.markNeedsToken(applicationId, generation, TOKEN_RESET_DETAIL).catch((error) =>
           console.error(JSON.stringify({ type: "app_mark_failed", app: applicationId, error: (error as Error).message })),
         );
       }),
@@ -552,6 +580,7 @@ export class DiscordApps {
     if (input.banner !== undefined) user.banner = input.banner === null ? null : checkImage(input.banner, "banner");
     if (input.description !== undefined && input.description.length > 400) throw new AppError("discord", 400, "The description must be at most 400 characters");
     const activity = input.activity === undefined ? undefined : input.activity === null || !input.activity.trim() ? null : input.activity.trim();
+    if (containsToken(`${input.name ?? ""} ${input.description ?? ""} ${activity ?? ""}`)) throw new AppError("token_in_text", 400, TOKEN_IN_PUBLIC_TEXT);
     if (activity && activity.length > MAX_ACTIVITY) throw new AppError("discord", 400, `The status must be at most ${MAX_ACTIVITY} characters`);
     const { rest } = await this.#ownedClient(owner, applicationId);
     const fail = (error: unknown): never => {

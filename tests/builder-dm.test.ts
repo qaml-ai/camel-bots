@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, MAX_MESSAGE, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, builderToolStatus } from "../src/app/builder-dm.ts";
+import { BuilderDm, DM_TOKEN_REFUSED, builderToolStatus } from "../src/app/builder-dm.ts";
 import { BUILDER } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -457,6 +457,14 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   dm("cy", "x".repeat(MAX_MESSAGE + 1));
   await until(() => posts("cy").length > before);
   assert.equal(posts("cy").at(-1)!.body.content, "That's too long for camel-builder: 8,000 characters at most.");
+
+  // A bot token in a DM goes nowhere; the reply says to reset it, since it's in a Discord message now.
+  const token = `${Buffer.from("1558342476270538905").toString("base64").replace(/=+$/, "")}.GAbcde.${"k".repeat(38)}`;
+  const pasted = posts("cy").length;
+  dm("cy", `my token is Bot ${token}`);
+  await until(() => posts("cy").length > pasted);
+  assert.equal(posts("cy").at(-1)!.body.content, DM_TOKEN_REFUSED(publicUrl));
+  assert.ok(!agentOf("cy")?.prompts.some(prompt => prompt.text.includes(token)));
 
   for (let i = 0; i < 8; i++) {
     dm("cy", `message ${i}`);

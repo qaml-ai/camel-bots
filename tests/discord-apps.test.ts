@@ -4,7 +4,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { DecryptCommand, EncryptCommand } from "@aws-sdk/client-kms";
-import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, normalizeToken, vaultFromEnv } from "../src/discord/index.ts";
+import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
 import { Intents } from "../src/discord/api.ts";
 import { FakeApps, FakeRest } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -78,6 +78,31 @@ test("tokens, intents and images are checked before Discord sees them", () => {
   assert.throws(() => checkImage("data:image/svg+xml;base64,PHN2Zz4=", "avatar"), AppError);
   assert.throws(() => checkImage("https://example.com/a.png", "avatar"), AppError);
   assert.throws(() => checkImage(`data:image/png;base64,${Buffer.alloc(800 * 1024).toString("base64")}`, "avatar"), /at most 700 KB/);
+});
+
+test("bot tokens are found in text (to keep them from the model, emails and public places), and JWTs and ids are not", () => {
+  const id = (snowflake: string) => Buffer.from(snowflake).toString("base64").replace(/=+$/, "");
+  const token = `${id("1558342476270538905")}.GAbcde.${"k".repeat(38)}`;
+  const older = `${id("235148962103951360")}.Xr8bTw.${"Q".repeat(27)}`;
+  for (const text of [token, `Bot ${token}`, `my token: ${token}, thanks`, `TOKEN="${older}"`, `line one\n${token}\n`]) assert.ok(containsToken(text), text);
+  for (const text of [
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+    `${Buffer.from("not a snowflake!!!").toString("base64")}.GAbcde.${"k".repeat(38)}`,
+    "1558342476270538905", "a.b.c", "https://bots.camelai.com/connect/abc.def",
+  ]) assert.ok(!containsToken(text), text);
+  assert.equal(redactTokens(`a ${token} b ${older}`), "a [token removed] b [token removed]");
+  assert.equal(redactTokens("nothing here"), "nothing here");
+});
+
+test("a token is never made public: an app's description or status holding one is refused before Discord sees it", { skip }, async () => {
+  const d = apps();
+  const app = fakes.add({ owner: ANA });
+  await d.connect(ANA, app.token);
+  const before = rest.requests.length;
+  for (const input of [{ description: `Token: ${app.token}` }, { activity: app.token }]) {
+    await assert.rejects(d.updateProfile(ANA, app.id, input), (error: unknown) => error instanceof AppError && error.code === "token_in_text" && error.status === 400);
+  }
+  assert.equal(rest.requests.length, before);
 });
 
 test("inspect: what the token belongs to, and only for its owner or team", { skip }, async () => {

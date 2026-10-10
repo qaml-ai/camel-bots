@@ -17,6 +17,10 @@
  * recorded on the app (`DiscordApps.setGateway`: connected, reconnecting, offline), so its owner and camel-builder can
  * tell on any node whether its bot hears messages.
  *
+ * Discord resets a token that identifies 1000 times in a day, so ours never come near: each app has `identifiesPerDay`
+ * on this node (a connection that keeps failing goes offline until the day is out), and isn't connected while Discord
+ * says fewer than `minSessionsRemaining` are left (`app_gateway_sessions` logs what it says at each connect).
+ *
  * A watchdog backs up each connection's own reconnects (gateway.ts: missed heartbeat acks, handshake timeouts, closes,
  * with backoff, resuming when it can): a connection that hasn't been up for `staleMs` is dropped and connected afresh.
  * A new token (the owner pasted one on any node: Postgres says so) reconnects at the next reconcile, every `intervalMs`.
@@ -27,9 +31,9 @@
 
 import type { MessageEvent, Snowflake } from "../types.ts";
 import type { RawMessage } from "./api.ts";
-import { AppFlags, appIntents, type AppClient, type AppGateway, type AppRecord, type DiscordApps } from "./apps.ts";
+import { AppFlags, TOKEN_RESET_DETAIL, appIntents, type AppClient, type AppGateway, type AppRecord, type DiscordApps } from "./apps.ts";
 import type { BotDirectory } from "./directory.ts";
-import { Gateway } from "./gateway.ts";
+import { Gateway, SessionLimitError, type SessionLimit } from "./gateway.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
 import { routeAppMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -53,6 +57,14 @@ export interface AppGatewaysOptions {
   staleMs?: number;
   /** After a connection fails for good (a fatal close), how long before it is tried again. */
   retryMs?: number;
+  /**
+   * IDENTIFYs one app's connections may make in a day on this node (default 50): past it the app goes offline until the
+   * oldest is a day old. Discord resets a token that identifies 1000 times in a day, so a connection failing over and
+   * over (each reconnect identifying afresh) must stop long before; resumes don't count.
+   */
+  identifiesPerDay?: number;
+  /** An app isn't connected while Discord says it has fewer identifies than this left today (default 100 of 1000). */
+  minSessionsRemaining?: number;
   /** Passed to each app's connection (tests use short ones). */
   identifyIntervalMs?: number;
   reconnectBaseMs?: number;
@@ -83,6 +95,7 @@ interface Connection {
 const sessionKey = (app: Snowflake, generation: number) => `app:${app}:${generation}`;
 const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
 
+const DAY_MS = 86_400_000;
 const CONTENT = AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED;
 
 export class AppGateways {
@@ -90,6 +103,8 @@ export class AppGateways {
   readonly #connections = new Map<Snowflake, Connection>();
   /** Messages being routed and dispatched: a handoff waits for them. */
   readonly #handling = new Set<Promise<void>>();
+  /** Each app's IDENTIFYs in the last day, oldest first: kept across its connections (identifiesPerDay). */
+  readonly #identifies = new Map<Snowflake, number[]>();
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<void> | null = null;
   #stopped = false;
@@ -189,11 +204,13 @@ export class AppGateways {
         .catch((error) => this.#error(error));
     };
     this.#connections.set(app.applicationId, connection);
-    const failed = () => {
+    const failed = (retryAt = Date.now() + (this.#options.retryMs ?? 60_000)) => {
       connection.gateway?.stop();
       connection.gateway = null;
-      connection.retryAt = Date.now() + (this.#options.retryMs ?? 60_000);
+      connection.retryAt = retryAt;
     };
+    const identifies = this.#identifies.get(app.applicationId) ?? [];
+    this.#identifies.set(app.applicationId, identifies);
     try {
       const client = await this.#options.apps.client(app.applicationId);
       if (client.generation !== app.generation) return void this.#connections.delete(app.applicationId);
@@ -205,6 +222,13 @@ export class AppGateways {
         rest: client.rest,
         totalShards: 1,
         presence: { activity: app.activity },
+        minSessionsRemaining: this.#options.minSessionsRemaining ?? 100,
+        mayIdentify: () => {
+          while (identifies.length && identifies[0]! <= Date.now() - DAY_MS) identifies.shift();
+          if (identifies.length >= (this.#options.identifiesPerDay ?? 50)) return false;
+          identifies.push(Date.now());
+          return true;
+        },
         ...(this.#options.identifyIntervalMs !== undefined ? { identifyIntervalMs: this.#options.identifyIntervalMs } : {}),
         ...(this.#options.reconnectBaseMs !== undefined ? { reconnectBaseMs: this.#options.reconnectBaseMs } : {}),
       });
@@ -233,13 +257,21 @@ export class AppGateways {
       gateway.on("ready", () => { log("app_gateway_ready", fields); record("connected"); });
       gateway.on("resumed", () => { log("app_gateway_resumed", fields); record("connected"); });
       gateway.on("closed", (code: number) => { log("app_gateway_closed", { ...fields, code }); record("reconnecting", `Discord closed the connection (${code})`); });
+      gateway.on("sessions", (limit: SessionLimit) => log("app_gateway_sessions", { ...fields, remaining: limit.remaining, total: limit.total, resetAt: new Date(limit.resetAt).toISOString() }));
+      gateway.on("identifying", () => log("app_gateway_identifying", { ...fields, today: identifies.length }));
+      gateway.on("exhausted", () => {
+        const until = identifies[0]! + DAY_MS;
+        console.error(JSON.stringify({ type: "app_gateway_identify_budget", ...fields, identifies: identifies.length, until: new Date(until).toISOString() }));
+        record("offline", `Its connection to Discord kept failing, so camel stopped reconnecting until ${new Date(until).toISOString()} (Discord resets a token that connects too often)`);
+        failed(until);
+      });
       gateway.on("stalled", () => { log("app_gateway_stalled", fields); record("reconnecting", "Discord didn't finish connecting in time"); });
       gateway.on("fatal", (code: number) => {
         console.error(JSON.stringify({ type: "app_gateway_fatal", app: app.applicationId, code }));
         record("offline", code === 4004 ? "Discord refused the bot token (4004)" : code === 4014 ? "Discord refused the Message Content intent (4014)" : `Discord refused the connection (${code})`);
         failed();
         if (code === 4004) {
-          void this.#options.apps.markNeedsToken(app.applicationId, app.generation, "Discord rejected the bot token when connecting (it was reset).").catch((error) => this.#error(error));
+          void this.#options.apps.markNeedsToken(app.applicationId, app.generation, TOKEN_RESET_DETAIL).catch((error) => this.#error(error));
         } else if (code === 4014) {
           // Discord won't give it Message Content (the portal's switch is off): record the app as without it, which the
           // next reconcile connects without. Checking the app again in the web app reads its flags afresh.
@@ -251,6 +283,11 @@ export class AppGateways {
       await gateway.start();
     } catch (error) {
       this.#error(error);
+      if (error instanceof SessionLimitError) {
+        // Too few identifies left today: one more could reach Discord's limit, which resets the token.
+        record("offline", `Discord allows this app few more connections today (${error.limit.remaining} of ${error.limit.total}); camel waits until ${new Date(error.limit.resetAt).toISOString()}`);
+        return void failed(error.limit.resetAt);
+      }
       record("reconnecting", "Couldn't start the connection to Discord; trying again");
       failed();
     }
