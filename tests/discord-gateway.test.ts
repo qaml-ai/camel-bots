@@ -45,9 +45,13 @@ test("identifies every shard with its shard pair and the intents", async () => {
 test("identify spacing: one per interval per rate-limit key", async () => {
   // When the queue lets each shard identify, which it then sends at once. Not when READY comes back: under load the
   // first READY can come back late enough to land within the interval of the second (129 ms apart on a busy runner).
+  // From when the first asked (its slot starts then) to when the second was let go: the first's own resolution can come
+  // late on a busy runner, which would make the gap between the two resolutions look short.
+  const asked: number[] = [];
   const stamps: number[] = [];
   const wait = IdentifyQueue.prototype.wait;
   IdentifyQueue.prototype.wait = async function (this: IdentifyQueue, shard: number) {
+    asked.push(Date.now());
     await wait.call(this, shard);
     stamps.push(Date.now());
   };
@@ -62,7 +66,7 @@ test("identify spacing: one per interval per rate-limit key", async () => {
   }
   assert.equal(identifies().length, 2);
   // A timer can fire a millisecond before Date.now() reaches its due time.
-  assert.ok(stamps[1]! - stamps[0]! >= 199, `identifies ${stamps[1]! - stamps[0]!} ms apart`);
+  assert.ok(stamps[1]! - asked[0]! >= 199, `identifies ${stamps[1]! - asked[0]!} ms apart`);
 });
 
 test("runs only the shards it is given", async () => {
