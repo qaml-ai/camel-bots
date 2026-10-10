@@ -40,7 +40,7 @@ export const THRESHOLDS = Object.freeze({
   /** A drain that took longer than this. */
   drainMs: 90_000,
   /** camelRun's spend this UTC month against the tenant's cap (maxMonthlyCost): warn at `warn`, critical at `critical`. */
-  camelRunSpend: { capUsd: 1_000, warn: 0.5, critical: 0.8 },
+  camelRunSpend: { capUsd: 10_000, warn: 0.5, critical: 0.8 },
   /** The shared app's servers (read daily): Discord verification can be requested at `warn`; unverified apps stop at `cap`. */
   guilds: { warn: 75, critical: 95, cap: 100 },
 });

@@ -172,7 +172,7 @@ unset op
 
 ### Limits
 
-- **Spend cap: $1,000 per UTC month** (`maxMonthlyCost` in the tenants file, set by Miguel). It counts all the
+- **Spend cap: $10,000 per UTC month** (`maxMonthlyCost` in the tenants file, set by Miguel). It counts all the
   tenant's model spend. At the cap, new runs are refused (402) and a running turn stops after its current model
   response (`stopped: "spend_limit"`). Then bots' `ctx.ai` calls fail with "AI is unavailable right now: the AI
   service's spending limit has been reached", and nodes log `ai_spend_limit` with `limit: "service"` (src/app/ai.ts

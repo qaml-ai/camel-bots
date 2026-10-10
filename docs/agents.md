@@ -275,7 +275,7 @@ released version. JSON-RPC is answered statelessly with the SDK's `answerMcp`.
 | A turn's spend | `limits.maxUsd` (or `send`'s `maxUsd`, lower only): a quarter of the daily budget by default, the daily budget at most; capped by what is left of the day | `stopped: "budget"` |
 | A bot's day | `AI_DAILY_USD` ($1), shared by `ctx.ai` and agents, in `bot_ai_spend` | before a turn: `send` throws; mid-turn: `stopped: "budget"`; agents' turns also stop each other at the line, overshooting by at most one model response per running turn |
 | Turns per bot | 4 running or queued, across its agents | `send` throws `This bot has 4 agent turns running; try again when one ends` |
-| The tenant's month | camelRun's monthly cap ($1,000 for `camel-bots`) | `send` throws, or the turn ends with `phase: "error"`, code `service`: `AI is unavailable right now: the AI service's spending limit has been reached` |
+| The tenant's month | camelRun's monthly cap ($10,000 for `camel-bots`) | `send` throws, or the turn ends with `phase: "error"`, code `service`: `AI is unavailable right now: the AI service's spending limit has been reached` |
 | Agents per bot | 1,000 keys; idle ones are deleted (Lifecycle) | `send` with a new key throws |
 | Tool events | `timeoutMs` up to 120 s, `cpuMs` up to 10 s | the model reads the call's error (time or CPU limit) |
 | Text | 16,000 characters a send | `send` throws |
