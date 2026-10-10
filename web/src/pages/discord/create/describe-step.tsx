@@ -2,12 +2,19 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { MAX_ASK } from "@/lib/kickoff";
 import { StepHead } from "./step-head";
 
-/** Ideas, one click from a filled-in box. */
+/**
+ * Ideas, one click from a filled-in box: the four simple ones the previews know, then what the first people from
+ * camelai.com/discord built most (an AI to chat with, support tickets, moderation, verification and roles).
+ */
 const IDEAS = [
   { emoji: "🎲", label: "Dice roller", prompt: "Roll dice for our D&D group, with a button to roll again" },
   { emoji: "🧠", label: "Trivia night", prompt: "Post a trivia question when asked, with answer buttons, and keep score" },
   { emoji: "👋", label: "Welcome people", prompt: "Welcome new members with a friendly message and show them the rules" },
   { emoji: "💡", label: "Fun facts", prompt: "Share a fun fact when asked, and one every morning" },
+  { emoji: "💬", label: "AI chat buddy", prompt: "A friendly AI character people can chat with when they mention it, that remembers the conversation" },
+  { emoji: "🎫", label: "Support tickets", prompt: "Let members open a support ticket with a button, so staff can claim, answer and close it" },
+  { emoji: "🛡️", label: "Moderation", prompt: "Give moderators /warn, /kick and /ban commands, and keep a list of each member's warnings" },
+  { emoji: "✅", label: "Verify and roles", prompt: "Post a verify button that gives new members a role, and let people pick their own roles" },
 ];
 
 /** Step 1, "What should your bot do?": one big box with no resize handle, and ideas. Enter continues. */
@@ -56,7 +63,10 @@ export function DescribeStep({ words, onWords, onNext }: { words: string; onWord
           className="min-h-[6em] w-full resize-none border-0 bg-transparent text-base leading-normal text-foreground outline-none placeholder:text-dc-faint"
         />
       </div>
-      <div role="group" aria-label="Ideas" className="flex flex-wrap gap-2">
+      <p id="ideas-label" className="-mb-1 text-[13px] text-muted-foreground">
+        Or start from an idea:
+      </p>
+      <div role="group" aria-labelledby="ideas-label" className="flex flex-wrap gap-2">
         {IDEAS.map((idea) => (
           <button
             key={idea.label}
