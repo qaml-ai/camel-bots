@@ -264,8 +264,8 @@ export const BotChanges = z.object({
   live: z.number().int().nullable().describe("The live version, or null"),
   nextVersion: z.number().int().describe("The number publishing now would give"),
   files: z.array(z.object({ path: z.string(), change: z.enum(["added", "changed", "removed"]) })).describe("Code files changed since the live version (notes left out)"),
-  capabilities: z.array(z.object({ name: z.enum(["channels", "history"]), added: z.boolean().describe("Not in the live version") }))
-    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages)"),
+  capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles"]), added: z.boolean().describe("Not in the live version") }))
+    .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles)"),
 }).meta({ id: "BotChanges" });
 export const AppClientSecret = z.object({ secret: z.string().min(1).max(200).describe("From the app's OAuth2 page") }).meta({ id: "AppClientSecret" });
 const image = z.string().max(1_000_000).nullable();

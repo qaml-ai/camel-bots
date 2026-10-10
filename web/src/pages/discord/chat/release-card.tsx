@@ -43,6 +43,8 @@ const CHANGE = {
 const CAPABILITY = {
   channels: "make and manage threads and channels (its servers are asked for Manage Channels and Manage Threads)",
   history: "read its channels' messages, older ones too",
+  moderation: "kick, ban and time out members (its servers are asked for Kick Members, Ban Members and Timeout Members)",
+  roles: "give, take and make roles, and change who may use the channels it made (its servers are asked for Manage Roles)",
 } as const;
 
 /** Publish vN: what the saved code changes since live, and one click to release it (the click is the approval). */
@@ -90,7 +92,7 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             It asks Discord to let it{" "}
             {capabilities.map((capability, index) => (
               <span key={capability.name}>
-                {index ? " and " : ""}
+                {index ? (index === capabilities.length - 1 ? " and " : ", ") : ""}
                 {CAPABILITY[capability.name]}
                 {capability.added ? <strong className="font-semibold text-dc-strong"> (new)</strong> : null}
               </span>

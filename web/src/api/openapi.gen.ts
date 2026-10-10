@@ -1295,10 +1295,10 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles) */
             capabilities: {
                 /** @enum {string} */
-                name: "channels" | "history";
+                name: "channels" | "history" | "moderation" | "roles";
                 /** @description Not in the live version */
                 added: boolean;
             }[];

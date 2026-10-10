@@ -367,6 +367,23 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([ticket.actions[1].type, ticket.actions[1].channel], ["send", ticket.actions[0].id]);
   // The bot's replies and the person's messages, oldest first, the message being handled last.
   assert.equal(ticket.actions[1].message.content, "counter-bot: count 1 | counter-bot: count 2 | counter-bot: count 3 | counter-bot: count 1 | Ana: I need help");
+  // A moderation and roles bot: publishing shows both; a preview bans and gives roles in no server, and says so.
+  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { moderation: true, roles: true } satisfies Manifest;
+    export default {
+      async message(event, ctx) {
+        const roles = await ctx.discord.listRoles(event.guild!);
+        await ctx.discord.addRole(event.guild!, event.user.id, roles[0].id, { reason: "verified" });
+        await ctx.discord.timeout(event.guild!, event.user.id, 600, { reason: "spam" });
+      },
+    } satisfies Bot;`);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body.capabilities, [{ name: "moderation", added: true }, { name: "roles", added: true }]);
+  const moderated = (await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "spam spam" })).body;
+  assert.equal(moderated.outcome.ok, true, moderated.outcome.error);
+  assert.deepEqual(moderated.actions.map((action: { note: string }) => action.note.replace(/until \S+/, "until …")), [
+    "Gave role Moderator to Ana (reason: verified) (a preview changes nothing in Discord)",
+    "Timed out Ana until … (reason: spam) (a preview changes nothing in Discord)",
+  ]);
   await write("bot.ts", source);
   // camelRun down: the source can't be read (a 503 that says so), and the live bot runs as ever, from its bundle.
   camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);

@@ -4116,7 +4116,9 @@
                   "type": "string",
                   "enum": [
                     "channels",
-                    "history"
+                    "history",
+                    "moderation",
+                    "roles"
                   ]
                 },
                 "added": {
@@ -4129,7 +4131,7 @@
                 "added"
               ]
             },
-            "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages)"
+            "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles)"
           }
         },
         "required": [

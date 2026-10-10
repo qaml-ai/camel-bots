@@ -26,7 +26,7 @@ import { opsEvent } from "../ops/events.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -460,7 +460,7 @@ export class Bots {
       else if (before[path] !== saved[path]) files.push({ path, change: "changed" });
     }
     const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
-    // What it asks of Discord (the manifest's `channels` and `history`): the person approves these by publishing.
+    // What it asks of Discord (the manifest's `channels`, `history`, `moderation` and `roles`): the person approves these by publishing.
     const [bundled, released] = await Promise.all([
       this.bundle(bot, saved).catch(() => null),
       version === null ? null : this.deps.db.query("select manifest from bot_versions where bot = $1 and version = $2", [bot, version]).then(result => result.rows[0]?.manifest as BotManifest | undefined),

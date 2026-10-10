@@ -9,6 +9,7 @@
 
 import type { Snowflake } from "../../types.ts";
 import { ComponentType, OptionType, Permissions } from "../api.ts";
+import { permissionNames } from "../install.ts";
 import type { CamelInvocation, CamelReply, CamelSubcommand } from "./index.ts";
 
 /** What `/camel add` and `/camel remove` need from camel bots. Errors carry a `code` and a message for people. */
@@ -90,13 +91,14 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
         throw error;
       }
       const added = `${bot.name} is in <#${place.channel}> now. Type / here to use its commands.`;
-      // A bot that makes channels and threads (its manifest's `channels`) needs more of the shared app than it may have
-      // here: someone who manages the server grants it on Discord's screen (the app's role gets them).
+      // A bot that makes channels and threads, moderates or manages roles (its manifest's `channels`, `moderation` and
+      // `roles`) needs more of the shared app than it may have here: someone who manages the server grants it on
+      // Discord's screen (the app's role gets them).
       if (bot.app || invocation.appPermissions === null) return added;
       const needed = await bots.permissions(bot.id);
       if ((invocation.appPermissions & needed) === needed || (invocation.appPermissions & Permissions.ADMINISTRATOR) !== 0n) return added;
       return {
-        content: `${added} It also makes channels and threads, which needs permissions camel bots doesn't have here yet (Manage Channels and Manage Threads): someone who manages the server can grant them.`,
+        content: `${added} It also needs permissions camel bots doesn't have here yet (${permissionNames(needed & ~invocation.appPermissions).join(", ")}): someone who manages the server can grant them.`,
         components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Grant permissions", url: bots.appInstallUrl(bots.sharedAppId, place.guild, needed) }] }],
       };
     },

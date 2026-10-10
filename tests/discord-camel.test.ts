@@ -11,7 +11,7 @@ import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { nodeListener } from "../src/discord/http.ts";
 import { createInteractionHandler } from "../src/discord/interactions.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
-import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS } from "../src/discord/install.ts";
+import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS, MODERATION_PERMISSIONS, ROLE_PERMISSIONS } from "../src/discord/install.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 
 const APP = "500000000000000001";
@@ -51,7 +51,7 @@ function fakeBots() {
       if (channel === "200000000000000077") throw Object.assign(new Error("That channel is not a text channel of that server"), { status: 400, code: "invalid_request" });
       bindings.set(channel, new Set([...(bindings.get(channel) ?? []), bot]));
     },
-    permissions: async bot => bot === "ticket1" ? BOT_PERMISSIONS | CHANNEL_PERMISSIONS : BOT_PERMISSIONS,
+    permissions: async bot => bot === "ticket1" ? BOT_PERMISSIONS | CHANNEL_PERMISSIONS | MODERATION_PERMISSIONS | ROLE_PERMISSIONS : BOT_PERMISSIONS,
     inChannel: async (_guild, channel) => [...(bindings.get(channel) ?? [])].map(id => ({ id, name: names.get(id)! })),
     async remove(bot, guild, channel) {
       calls.push(`remove ${bot} ${guild} ${channel}`);
@@ -154,18 +154,21 @@ test("/camel add: the invoker's own bots only, in a server, with Manage Server, 
   assert.ok(bindings.get(CHANNEL)!.has("rex1"));
 });
 
-test("/camel add: a bot that makes channels, where the camel app lacks their permissions, is added with a link that grants them", async () => {
+test("/camel add: a bot that makes channels and moderates, where the camel app lacks their permissions, is added with a link that grants them", async () => {
   const { bots, calls } = fakeBots();
   const handle = createCamelHandler({ subcommands: [addCommand(bots), removeCommand(bots)], rest });
   const run = async (value: string, app?: bigint, user: typeof ANA | typeof CY = CY) =>
     (await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "add", [{ name: "bot", value }], { user, ...(app !== undefined ? { app } : {}) }))).data;
   const lacking = await run("ticket1", BOT_PERMISSIONS);
-  assert.match(lacking.content!, /^ticket is in <#\d+> now\..*makes channels and threads, which needs permissions camel bots doesn't have here yet/);
+  assert.match(lacking.content!, /^ticket is in <#\d+> now\..*It also needs permissions camel bots doesn't have here yet \(Manage Channels, Manage Threads, Create Public Threads, Create Private Threads, Kick Members, Ban Members, Timeout Members, Manage Roles\)/);
   assert.equal(lacking.components![0].components[0].label, "Grant permissions");
-  assert.equal(lacking.components![0].components[0].url, `https://discord.com/oauth2/authorize?client_id=${APP}&guild_id=${GUILD}&permissions=${BOT_PERMISSIONS | CHANNEL_PERMISSIONS}`);
+  const all = BOT_PERMISSIONS | CHANNEL_PERMISSIONS | MODERATION_PERMISSIONS | ROLE_PERMISSIONS;
+  assert.equal(lacking.components![0].components[0].url, `https://discord.com/oauth2/authorize?client_id=${APP}&guild_id=${GUILD}&permissions=${all}`);
   assert.deepEqual(calls, [`add ${CY.id} ticket1 ${GUILD} ${CHANNEL}`]);
+  // Only what is missing is named.
+  assert.match((await run("ticket1", BOT_PERMISSIONS | CHANNEL_PERMISSIONS)).content!, /doesn't have here yet \(Kick Members, Ban Members, Timeout Members, Manage Roles\)/);
   // With them (or as an administrator), or when Discord didn't say: added, nothing more.
-  assert.equal((await run("ticket1", BOT_PERMISSIONS | CHANNEL_PERMISSIONS)).components, undefined);
+  assert.equal((await run("ticket1", all)).components, undefined);
   assert.equal((await run("ticket1", 1n << 3n)).components, undefined);
   assert.equal((await run("ticket1")).components, undefined);
   // A bot without `channels` never asks.
