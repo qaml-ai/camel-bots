@@ -2,12 +2,17 @@ name: CI
 on:
   push: { branches: [main] }
   pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   test:
     # Bot code runs on v8-exec (src/runtime), built once by the v8-exec job; its tests fail without it on CI.
     # The node tests are split across two runners (TEST_SHARD, package.json), each with its own Postgres.
     needs: v8-exec
-    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Set CI_RUNNER_LABELS after registering the Azure runners. Fork PRs stay on GitHub-hosted runners.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     strategy:
       fail-fast: false
       matrix: { shard: [1, 2] }
@@ -15,10 +20,9 @@ jobs:
       postgres:
         image: public.ecr.aws/docker/library/postgres:16-alpine
         env: { POSTGRES_PASSWORD: test }
-        ports: ["5432:5432"]
+        ports: ["5432"]
         options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     env:
-      TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
       TEST_SHARD: ${{ matrix.shard }}/2
     steps:
       - uses: actions/checkout@v4
@@ -27,13 +31,18 @@ jobs:
       - run: chmod +x sandbox/v8-exec/target/release/v8-exec
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
-      - run: sudo apt-get update -q && sudo apt-get install -yq libsqlite3-dev
+      - if: runner.environment == 'github-hosted'
+        run: sudo apt-get update -q && sudo apt-get install -yq libsqlite3-dev
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
   v8-exec:
     # The sandbox for bot code (sandbox/v8-exec, vendored from qaml-ai/run), built as camelRun's CI builds it.
-    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Set CI_RUNNER_LABELS after registering the Azure runners. Fork PRs stay on GitHub-hosted runners.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       # The binary itself, keyed by everything it is built from: a hit skips cargo altogether.
@@ -41,7 +50,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: sandbox/v8-exec/target/release/v8-exec
-          key: v8-exec-binary-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('sandbox/v8-exec/Cargo.lock', 'sandbox/v8-exec/Cargo.toml', 'sandbox/v8-exec/rust-toolchain.toml', 'sandbox/v8-exec/src/**') }}
+          key: v8-exec-binary-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('sandbox/v8-exec/Cargo.lock', 'sandbox/v8-exec/Cargo.toml', 'sandbox/v8-exec/rust-toolchain.toml', 'sandbox/v8-exec/src/**') }}
       # The toolchain is sandbox/v8-exec/rust-toolchain.toml's; rusty_v8's prebuilt V8 library is cached with the target dir.
       - if: steps.binary.outputs.cache-hit != 'true'
         uses: actions/cache@v4
@@ -49,7 +58,7 @@ jobs:
           path: |
             ~/.cargo/registry
             sandbox/v8-exec/target
-          key: v8-exec-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('sandbox/v8-exec/Cargo.lock', 'sandbox/v8-exec/rust-toolchain.toml') }}
+          key: v8-exec-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('sandbox/v8-exec/Cargo.lock', 'sandbox/v8-exec/rust-toolchain.toml') }}
       - if: steps.binary.outputs.cache-hit != 'true'
         run: cd sandbox/v8-exec && cargo build --release --locked
       - uses: actions/upload-artifact@v4
@@ -60,7 +69,9 @@ jobs:
           if-no-files-found: error
   web:
     # The web app (web/): typecheck, unit tests and the build. Its end-to-end tests are the e2e job's.
-    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Set CI_RUNNER_LABELS after registering the Azure runners. Fork PRs stay on GitHub-hosted runners.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     defaults:
       run: { working-directory: web }
     steps:
@@ -76,7 +87,9 @@ jobs:
   e2e:
     # The web app's end-to-end tests against a mock-mode build (web/playwright.config.ts), split across runners: the
     # tests mostly wait on the app's pretend latency, so more runners is what makes them quicker.
-    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Set CI_RUNNER_LABELS after registering the Azure runners. Fork PRs stay on GitHub-hosted runners.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
     strategy:
       fail-fast: false
       matrix: { shard: [1, 2, 3, 4] }
@@ -93,13 +106,15 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ steps.playwright.outputs.version }}
       - run: npx playwright install chromium
       - run: npx playwright test --project=desktop --project=mobile --shard=${{ matrix.shard }}/4 --workers=2
       - if: matrix.shard == 1
         run: npm run e2e:production -- --workers=2
+      - if: matrix.shard == 1 && runner.environment == 'github-hosted'
+        run: npx playwright install-deps webkit
       - if: matrix.shard == 1
-        run: npx playwright install --with-deps webkit && npm run e2e:production -- --browser=webkit --workers=2
+        run: npx playwright install webkit && npm run e2e:production -- --browser=webkit --workers=2
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: "playwright-traces-${{ matrix.shard }}", path: web/test-results, retention-days: 7 }

@@ -112,3 +112,34 @@ From a push to the deploy finishing, as medians of recent main runs:
 - Already fixed when CI was last tuned: storage-workers (a8cd911), discord-apps 401 marking (9fd0c27), app-agents web
   search (4433295), the e2e popup authorize (e2e/mock-discord.ts) and builds typechecks (419b868). Each passed 20
   runs under 8 busy loops.
+
+## Azure self-hosted CI
+
+The test, v8-exec, web and e2e jobs select runners through the repository variable `CI_RUNNER_LABELS` (a JSON
+array of GitHub runner labels). With the variable unset, they use `ubuntu-latest`. Fork PRs always use GitHub-hosted
+runners. The native ARM64 image build and production deploy retain their existing GitHub-hosted runners.
+
+The Azure setup uses `CI_RUNNER_LABELS=["self-hosted","Linux","X64","camel-bots-ci"]` with two repository-scoped
+runners on `camel-devbox`: `camel-devbox-bots-1` and `camel-devbox-bots-2`. Their accounts are `camel-ci-1` and
+`camel-ci-2`, with installations in `/home/camel-ci-{1,2}/actions-runner`. Each runs as an enabled systemd service
+(`actions.runner.qaml-ai-camel-bots.camel-devbox-bots-{1,2}.service`). Both share `camel-bots-ci.slice`, limited to
+8 CPUs and 24 GiB, with lower CPU scheduling weight; each service is limited to 4 CPUs and 12 GiB. Docker service
+containers run under the existing Docker daemon and are outside those service limits. CI jobs time out after
+20 minutes. The VM also hosts other workloads.
+
+The dedicated CI accounts have separate work directories and Docker access. Required packages are Git, build-essential,
+pkg-config, libsqlite3-dev, rustup, and the Chromium and WebKit system dependencies for the locked Playwright
+version. `actions/setup-node` installs Node 22; Cargo selects the repository's pinned Rust toolchain.
+
+If multiple runner services share the VM, give each service a distinct `E2E_PORT` in its runner `.env` file
+(for example 15179 and 15180) and restart the services after changing it. Both Playwright configs honor that
+variable; each runner executes only one job at a time. Postgres uses a dynamically assigned Docker host port,
+so concurrent test jobs get separate databases without competing for port 5432. Browser downloads and Cargo
+caches must also live in separate runner account homes. System dependencies are provisioned on the VM rather
+than installed with sudo during CI jobs.
+
+Inspect runner services with `sudo systemctl status 'actions.runner.qaml-ai-camel-bots.*'` and their logs with
+`sudo journalctl -u actions.runner.qaml-ai-camel-bots.camel-devbox-bots-1.service`. Use `gh workflow run CI` to
+verify all test jobs on the Azure VM without triggering a production deployment.
+Delete the variable to route new runs back to GitHub-hosted runners. The runner services need outbound GitHub
+access; Tailscale is used for VM administration.
