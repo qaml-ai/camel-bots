@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { clip, opsEvent } from "./events.ts";
+import type { UserEmail } from "../api/user-email.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
@@ -21,6 +22,8 @@ export interface OpsApiConfig {
   node?: string;
   /** For `notices`: who would be told their app's bot is offline (a dry run: nothing is sent). */
   ownerNotices?: OwnerNotices;
+  /** For `reply` with `email`: emailing the reply too (src/api/user-email.ts). */
+  userEmail?: UserEmail;
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -72,23 +75,41 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     }
   };
 
-  /** POST /ops/reply {to, text, author}: a reply from the team for a report's sender (`to`: the report's id) or a user. */
+  /**
+   * POST /ops/reply {to, text, author, email?}: a reply from the team for a report's sender (`to`: the report's id) or a
+   * user. With `email: true`, it's emailed too when we have their address and they haven't unsubscribed; the answer
+   * says how that went, with the address masked.
+   */
   async function reply(request: Request): Promise<Response> {
-    const body = await request.json().catch(() => null) as { to?: unknown; text?: unknown; author?: unknown } | null;
-    if (!body || typeof body.to !== "string" || typeof body.text !== "string" || typeof body.author !== "string") {
-      return json({ error: "a JSON body: {\"to\": \"<report id, user id or name>\", \"text\": \"…\", \"author\": \"<who>\"}" }, 400);
+    const body = await request.json().catch(() => null) as { to?: unknown; text?: unknown; author?: unknown; email?: unknown } | null;
+    if (!body || typeof body.to !== "string" || typeof body.text !== "string" || typeof body.author !== "string" || (body.email !== undefined && typeof body.email !== "boolean")) {
+      return json({ error: "a JSON body: {\"to\": \"<report id, user id or name>\", \"text\": \"…\", \"author\": \"<who>\", \"email\": false}" }, 400);
     }
+    if (body.email && !config.userEmail) return json({ error: "email isn't set up on this node" }, 503);
     try {
       const sent = await sendTeamMessage(db, { to: body.to, text: body.text, author: body.author });
-      // Metadata only: never the text.
-      await opsEvent(db, "team_reply", sent.user.id, { message: sent.id, report: sent.report?.id ?? null, author: sent.author, chars: sent.text.length }, config.node ?? null);
-      return json({ message: sent }, 201);
+      const emailed = body.email ? await emailReply(sent) : null;
+      // Metadata only: never the text, nor the address.
+      await opsEvent(db, "team_reply", sent.user.id, { message: sent.id, report: sent.report?.id ?? null, author: sent.author, chars: sent.text.length, email: emailed?.result ?? null }, config.node ?? null);
+      return json({ message: { ...sent, ...(emailed ? { email: emailed } : {}) } }, 201);
     } catch (error) {
       const status = (error as { status?: number }).status;
       if (status) return json({ error: (error as Error).message }, status);
       console.error(JSON.stringify({ type: "ops_api_failed", command: "reply", error: (error as Error).message }));
       return json({ error: clip(error) }, 500);
     }
+  }
+
+  /** Email a team reply (and mark it emailed): what they read, and where to answer. */
+  async function emailReply(sent: Awaited<ReturnType<typeof sendTeamMessage>>) {
+    const userEmail = config.userEmail!;
+    const about = sent.report ? ` about your report "${sent.report.summary.replace(/[\r\n]+/g, " ").slice(0, 120)}"` : "";
+    const emailed = await userEmail.send(sent.user.id, {
+      subject: "A message from the camel team",
+      text: [`The camel team wrote to you${about}:`, "", sent.text, "", `To answer, message camel-builder: ${new URL("/", userEmail.publicUrl)}`].join("\n"),
+    }, "team_reply");
+    if (emailed.result === "sent") await db.query("update team_messages set emailed_at = now() where id = $1", [sent.id]);
+    return emailed;
   }
 
   async function builder(user: string, query: URLSearchParams): Promise<Response> {

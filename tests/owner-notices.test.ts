@@ -9,6 +9,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { maskEmail, offlineNotice, OwnerNotices, tokenPageUrl } from "../src/ops/owner-notices.ts";
+import { UserEmail } from "../src/api/user-email.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { randomBytes } from "node:crypto";
@@ -111,7 +112,7 @@ test("sign-in keeps the email Discord verified, and /api/me turns the notices of
     { id: USERS.bo.id, email: null, notify_offline: true },
     { id: USERS.cy.id, email: null, notify_offline: true },
   ]);
-  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", notifyOffline: true });
+  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", emailOff: false, notifyOffline: true });
   assert.equal((await me(cookies.ana, { notifyOffline: false })).notifyOffline, false);
   assert.equal((await me(cookies.ana)).notifyOffline, false);
   assert.equal((await me(cookies.ana, { notifyOffline: true })).notifyOffline, true);
@@ -138,6 +139,10 @@ test("an app down 10 minutes: its owner gets one DM and one email, then one note
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].to, ["ana@example.com"]);
   assert.match(sent[0].subject, new RegExp(`@${app.name} is offline: Discord reset ${app.appName}'s token`));
+  // Every email can unsubscribe from all of it: a link, and one-click headers.
+  const unsubscribe = /Unsubscribe from all camel bots email: (\S+)/.exec(sent[0].text)?.[1];
+  assert.ok(unsubscribe?.startsWith(`${publicUrl}/email/unsubscribe?u=${USERS.ana.id}&t=`));
+  assert.deepEqual(sent[0].headers, { "List-Unsubscribe": `<${unsubscribe}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
   assert.deepEqual(await ledger(app.app), [{ kind: "offline", channel: "dm", result: "sent" }, { kind: "offline", channel: "email", result: "sent" }]);
 
   // Still down: nothing more.
@@ -177,6 +182,17 @@ test("not before 10 minutes; nothing while opted out; a moved bot closes quietly
   assert.equal(sent.length, 0);
   assert.deepEqual(await ledger(fresh.app), [{ kind: "offline", channel: "dm", result: "skipped" }, { kind: "offline", channel: "email", result: "skipped" }]);
   await db.query("update users set notify_offline = true where id = $1", [USERS.ana.id]);
+
+  // Unsubscribed from email: the DM still goes, the email is skipped.
+  await db.query("update users set email_off_at = now() where id = $1", [USERS.ana.id]);
+  const other = await downApp("ana", 20);
+  await notices.run();
+  assert.equal(dmsTo(USERS.ana.id).length, 1);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(await ledger(other.app), [{ kind: "offline", channel: "dm", result: "sent" }, { kind: "offline", channel: "email", result: "skipped" }]);
+  assert.equal((await db.query("select detail from owner_notices where app = $1 and channel = 'email'", [other.app])).rows[0].detail, "unsubscribed from email");
+  await db.query("update users set email_off_at = null where id = $1", [USERS.ana.id]);
+  await db.query("update discord_bots set app = null where bot = $1", [other.bot]);
 
   // Its bot moved off the app: closed, not recovered, so no back-online note.
   await db.query("update discord_bots set app = null where bot = $1", [fresh.bot]);
@@ -236,7 +252,8 @@ test("with sending off, incidents are kept and nothing is sent", async () => {
   await reset();
   const app = await downApp("ana", 30);
   const ownership = { holds: () => true, acquire: async () => ({ claim: {} }) } as any;
-  const quiet = new OwnerNotices({ db, ownership, rest: undefined as any, publicUrl, send: false, mail: { mailer, from: "x@example.com" } });
+  const email = new UserEmail({ db, publicUrl, secret: "a-session-secret-of-at-least-32-characters", mail: { mailer, from: "x@example.com" } });
+  const quiet = new OwnerNotices({ db, ownership, rest: undefined as any, publicUrl, send: false, email });
   const result = await quiet.run();
   assert.equal(result?.sent, 0);
   assert.equal(dmsTo(USERS.ana.id).length, 0);

@@ -32,13 +32,16 @@ export interface BuilderChat {
   destroy(): void;
 }
 
+/** What PATCH /api/me changes: offline notices, and unsubscribing from all email. */
+export interface MePatch { notifyOffline?: boolean; emailOff?: boolean }
+
 /** Everything the web app asks of the server; `real.ts` calls it, `mock.ts` imitates it. */
 export interface Api {
   mode: "mock" | "real";
   /** null when signed out. */
   me(): Promise<Me | null>;
-  /** Change the account's settings: whether they're told when a bot goes offline. */
-  updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
+  /** Change the account's settings: whether they're told when a bot goes offline, and whether we email them. */
+  updateMe(patch: MePatch): Promise<Me>;
   /** Sign in with Discord, and come back to this page (lib/sign-in.ts). */
   signIn(): void;
   signOut(): Promise<void>;

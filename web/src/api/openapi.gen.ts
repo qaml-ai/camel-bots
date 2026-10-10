@@ -18,7 +18,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change the signed-in user's settings: notifyOffline */
+        /** Change the signed-in user's settings: notifyOffline, email */
         patch: operations["patchApiMe"];
         trace?: never;
     };
@@ -769,13 +769,17 @@ export interface components {
             id: string;
             name: string;
             avatarUrl: string | null;
-            /** @description The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline */
+            /** @description The verified email Discord gave at sign-in, or null: used only to tell them about their bots */
             email: string | null;
+            /** @description They unsubscribed from all camel bots email */
+            emailOff: boolean;
             /** @description Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline */
             notifyOffline: boolean;
         };
         UpdateMe: {
             notifyOffline?: boolean;
+            /** @description Unsubscribe from all camel bots email (true), or subscribe again */
+            emailOff?: boolean;
         };
         Guild: {
             id: string;

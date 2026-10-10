@@ -193,6 +193,7 @@ export const mockApi: Api = {
   async updateMe(patch) {
     await latency();
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
+    if (patch.emailOff !== undefined) ME.emailOff = patch.emailOff;
     return clone(ME);
   },
   signIn() {

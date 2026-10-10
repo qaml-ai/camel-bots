@@ -9,8 +9,10 @@ export const meSchema = z.object({
   id: z.string(),
   name: z.string(),
   avatarUrl: z.string().nullable().optional(),
-  /** The verified email Discord gave at sign-in: where offline notices go, besides a DM. */
+  /** The verified email Discord gave at sign-in: where notices go, besides a DM. */
   email: z.string().nullable().optional(),
+  /** They unsubscribed from all camel bots email. */
+  emailOff: z.boolean().optional(),
   /** Whether they're told when a bot of theirs on its own Discord app goes offline. */
   notifyOffline: z.boolean().optional(),
 });

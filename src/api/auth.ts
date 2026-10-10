@@ -115,13 +115,13 @@ export class Auth {
       avatarUrl: me.avatar ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png` : null,
     };
     // signup_ref only on the account's first sign-in: an existing account keeps its own. The email only when Discord
-    // says it's verified, and only to tell them their bot went offline (src/ops/owner-notices.ts); a sign-in without the
-    // email scope keeps the one there.
-    const email = "email" in me ? (me.verified && me.email ? me.email : null) : undefined;
+    // says it's verified, and only to tell them about their bots (src/api/user-email.ts). A sign-in that gives none
+    // (no email scope, or not verified) keeps the one there.
+    const email = me.verified && me.email ? me.email : null;
     await this.config.db.query(`
       insert into users (id, name, avatar_url, signup_ref, email) values ($1, $2, $3, $4, $5)
       on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now(),
-        email = case when $6 then excluded.email else users.email end`, [user.id, user.name, user.avatarUrl, rows[0].idea_ref ?? null, email ?? null, email !== undefined]);
+        email = coalesce(excluded.email, users.email)`, [user.id, user.name, user.avatarUrl, rows[0].idea_ref ?? null, email]);
     const id = base64url(randomBytes(32));
     await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
       [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);

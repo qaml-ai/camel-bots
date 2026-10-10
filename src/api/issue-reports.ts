@@ -27,7 +27,7 @@ const EMAIL_TIMEOUT_MS = 15_000;
 const RECENT_TOOLS = 10;
 const ERROR_LENGTH = 300;
 
-export interface OutgoingMail { to: string[]; from: string; subject: string; text: string }
+export interface OutgoingMail { to: string[]; from: string; subject: string; text: string; headers?: Record<string, string> }
 export interface Mailer { send(mail: OutgoingMail, signal: AbortSignal): Promise<void> }
 
 /** Amazon SES (v2), with the task's AWS credentials and AWS_REGION: `from` must be an address its identity verifies. */
@@ -37,7 +37,10 @@ export function sesMailer(client = new SESv2Client({})): Mailer {
       await client.send(new SendEmailCommand({
         FromEmailAddress: mail.from,
         Destination: { ToAddresses: mail.to },
-        Content: { Simple: { Subject: { Data: mail.subject, Charset: "UTF-8" }, Body: { Text: { Data: mail.text, Charset: "UTF-8" } } } },
+        Content: { Simple: {
+          Subject: { Data: mail.subject, Charset: "UTF-8" }, Body: { Text: { Data: mail.text, Charset: "UTF-8" } },
+          ...(mail.headers ? { Headers: Object.entries(mail.headers).map(([Name, Value]) => ({ Name, Value })) } : {}),
+        } },
       }), { abortSignal: signal });
     },
   };

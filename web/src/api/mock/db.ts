@@ -64,7 +64,7 @@ export function kindOf(description: string): Kind {
   return "general";
 }
 
-export const ME: Me = { id: "200000000000000001", name: "Rowan", avatarUrl: null, email: "rowan@example.com", notifyOffline: true };
+export const ME: Me = { id: "200000000000000001", name: "Rowan", avatarUrl: null, email: "rowan@example.com", emailOff: false, notifyOffline: true };
 /** A made-up server's picture, in the page itself (mock mode and its tests call nothing outside). */
 const serverPicture = (fill: string, art: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${art}</svg>`)}`;

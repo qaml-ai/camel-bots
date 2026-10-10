@@ -11,7 +11,8 @@ const initial = "text-[0.42em] font-bold text-white";
 
 /**
  * Your avatar at the bottom of the rail, and the only account-level things: who you're signed in as, whether you're
- * told when a bot goes offline (PATCH /api/me), and Sign out (POST /auth/logout). It opens beside the rail, from the
+ * told when a bot goes offline (PATCH /api/me), whether we email them at all (the address Discord gave at sign-in), and
+ * Sign out (POST /auth/logout). It opens beside the rail, from the
  * avatar up.
  */
 export function AccountMenu({ me }: { me: Me }) {
@@ -45,9 +46,23 @@ export function AccountMenu({ me }: { me: Me }) {
         >
           <span className="grid min-w-0">
             <span>Tell me when a bot goes offline</span>
-            <span className="text-xs break-words text-muted-foreground">{me.email ? `A DM from camel, and an email to ${me.email}` : "A DM from camel"}</span>
+            <span className="text-xs break-words text-muted-foreground">{me.email && !me.emailOff ? `A DM from camel, and an email to ${me.email}` : "A DM from camel"}</span>
           </span>
         </DropdownMenuCheckboxItem>
+        {me.email ? (
+          <DropdownMenuCheckboxItem
+            checked={!me.emailOff}
+            disabled={update.isPending}
+            onSelect={(event) => event.preventDefault()}
+            onCheckedChange={(checked) => update.mutate({ emailOff: !checked }, { onError: () => toast.error("Couldn't change that. Try again.") })}
+            className="items-start"
+          >
+            <span className="grid min-w-0">
+              <span>Email me about my bots</span>
+              <span className="text-xs break-words text-muted-foreground">{me.email}</span>
+            </span>
+          </DropdownMenuCheckboxItem>
+        ) : null}
         <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
         <DropdownMenuItem
           onSelect={() => {

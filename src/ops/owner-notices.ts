@@ -1,5 +1,5 @@
 import type { Db } from "../db.ts";
-import type { Mailer } from "../api/issue-reports.ts";
+import { maskEmail, type UserEmail } from "../api/user-email.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
@@ -9,11 +9,14 @@ import { clip } from "./events.ts";
  * node holds the `ops:owner-notices` lease: an own app that runs a bot and is down (its token reset: needs_token; turned
  * off: disabled; its gateway offline or reconnecting) is an incident (app_incidents) until it is ready and connected
  * again. Once one has lasted `downMin`, its owner is told once: a DM from the shared camel app, and an email when we
- * have their verified address. When it recovers, whoever was told hears it's back. Every attempt is in owner_notices.
+ * have their address and they haven't unsubscribed (src/api/user-email.ts). When it recovers, whoever was told hears
+ * it's back. Every attempt is in owner_notices.
  *
  * Sending is off unless `send` is set (OWNER_NOTICES=send): incidents are still kept, and `plan` lists who would be
  * told now, by which channel (the operator API's /ops/notices; scripts/ops.ts notices).
  */
+export { maskEmail };
+
 export const NOTICES_ACTOR = "ops:owner-notices";
 
 export const NOTICE_LIMITS = Object.freeze({
@@ -120,7 +123,8 @@ export interface OwnerNoticesOptions {
   /** The shared camel app's REST client: its DMs. */
   rest: DiscordRest;
   publicUrl: string;
-  mail?: { mailer: Mailer; from: string };
+  /** Their email (with its unsubscribe footer), when it can send. */
+  email?: UserEmail;
   /** Whether to send at all (OWNER_NOTICES=send). Off: incidents are kept, nothing is sent. */
   send: boolean;
   /** How often it looks (2 minutes). */
@@ -144,8 +148,6 @@ export interface PlannedNotice {
   message: { subject: string; text: string };
 }
 
-/** `ana@example.com` as `a**@example.com`: enough to tell addresses apart, not to read them. */
-export const maskEmail = (address: string) => address.replace(/^(.)([^@]*)@/, (_all, first: string, rest: string) => `${first}${"*".repeat(Math.min(rest.length, 6))}@`);
 
 /** Whether a channel is done with: an attempt that wasn't a failure, or as many failures as are tried. */
 const finished = (results: string[]) => results.some(result => result !== "failed") || results.length >= NOTICE_LIMITS.attempts;
@@ -223,22 +225,22 @@ export class OwnerNotices {
     const { db, publicUrl } = this.options;
     let sent = 0;
     const { rows: due } = await db.query(`
-      select i.id, i.app, i.owner, i.bot, i.reason, a.name as app_name, d.name as bot_name, a.gateway_detail, u.email, u.notify_offline
+      select i.id, i.app, i.owner, i.bot, i.reason, a.name as app_name, d.name as bot_name, a.gateway_detail, u.email, u.email_off_at, u.notify_offline
       from app_incidents i join discord_apps a on a.application_id = i.app join discord_bots d on d.bot = i.bot join users u on u.id = i.owner
       where i.resolved_at is null and i.since < now() - make_interval(mins => $1)`, [NOTICE_LIMITS.downMin]);
     for (const row of due) {
       const notice = offlineNotice(downOf(row), publicUrl);
       const tried = await this.tries(row.id, "offline");
       for (const channel of ["dm", "email"] as const) {
-        if (finished(tried[channel]) || (channel === "email" && (!row.email || !this.options.mail))) continue;
-        const skip = !row.notify_offline ? "opted out" : await this.toldLately(row.owner, row.app, channel, row.id);
+        if (finished(tried[channel]) || (channel === "email" && !this.canEmail(row))) continue;
+        const skip = !row.notify_offline ? "opted out" : channel === "email" && row.email_off_at ? UNSUBSCRIBED : await this.toldLately(row.owner, row.app, channel, row.id);
         if (skip) await this.record(row.id, row.owner, row.app, "offline", channel, "skipped", skip);
-        else if (await this.attempt(row.id, row.owner, row.app, "offline", channel, notice, row.email)) sent++;
+        else if (await this.attempt(row.id, row.owner, row.app, "offline", channel, notice)) sent++;
       }
     }
     // Back online: each channel that was told it went offline, once.
     const { rows: back } = await db.query(`
-      select i.id, i.app, i.owner, a.name as app_name, d.name as bot_name, u.email, u.notify_offline
+      select i.id, i.app, i.owner, a.name as app_name, d.name as bot_name, u.email, u.email_off_at, u.notify_offline
       from app_incidents i join discord_apps a on a.application_id = i.app join discord_bots d on d.bot = i.bot join users u on u.id = i.owner
       where i.recovered and i.resolved_at > now() - interval '1 day'
         and exists (select 1 from owner_notices n where n.incident = i.id and n.kind = 'offline' and n.result = 'sent')`);
@@ -246,12 +248,15 @@ export class OwnerNotices {
       if (!row.notify_offline) continue;
       const [told, tried] = await Promise.all([this.tries(row.id, "offline"), this.tries(row.id, "recovered")]);
       for (const channel of ["dm", "email"] as const) {
-        if (!told[channel].includes("sent") || finished(tried[channel]) || (channel === "email" && (!row.email || !this.options.mail))) continue;
-        if (await this.attempt(row.id, row.owner, row.app, "recovered", channel, recoveredNotice({ botName: row.bot_name, appName: row.app_name }, publicUrl), row.email)) sent++;
+        if (!told[channel].includes("sent") || finished(tried[channel]) || (channel === "email" && (!this.canEmail(row) || row.email_off_at))) continue;
+        if (await this.attempt(row.id, row.owner, row.app, "recovered", channel, recoveredNotice({ botName: row.bot_name, appName: row.app_name }, publicUrl))) sent++;
       }
     }
     return sent;
   }
+
+  /** Whether an email can go to this owner at all: we have their address, and email is set up. */
+  private canEmail(row: { email: string | null }) { return !!row.email && !!this.options.email?.canSend; }
 
   /** The results of an incident's attempts of one kind, by channel. */
   private async tries(incident: number, kind: "offline" | "recovered"): Promise<Record<Channel, string[]>> {
@@ -273,10 +278,13 @@ export class OwnerNotices {
   }
 
   /** Send one notice and record how it went. Whether it was sent. */
-  private async attempt(incident: number, user: string, app: string, kind: "offline" | "recovered", channel: Channel, notice: { subject: string; text: string }, email: string | null): Promise<boolean> {
+  private async attempt(incident: number, user: string, app: string, kind: "offline" | "recovered", channel: Channel, notice: { subject: string; text: string }): Promise<boolean> {
     try {
       if (channel === "dm") await this.dm(user, notice.text);
-      else await this.options.mail!.mailer.send({ to: [email!], from: this.options.mail!.from, subject: notice.subject, text: `${notice.text}\n` }, AbortSignal.timeout(15_000));
+      else {
+        const { result } = await this.options.email!.send(user, notice, `owner_notice_${kind}`);
+        if (result !== "sent") throw new Error(`email ${result}`);
+      }
       await this.record(incident, user, app, kind, channel, "sent", null);
       console.log(JSON.stringify({ type: "owner_notice_sent", user, app, kind, channel }));
       return true;
@@ -327,14 +335,14 @@ export class OwnerNotices {
     const down = await downApps(db);
     const notices: PlannedNotice[] = [];
     for (const app of down) {
-      const { rows: [user] } = await db.query("select name, email, notify_offline from users where id = $1", [app.owner]);
+      const { rows: [user] } = await db.query("select name, email, email_off_at, notify_offline from users where id = $1", [app.owner]);
       const { rows: [incident] } = await db.query("select id, since from app_incidents where app = $1 and resolved_at is null", [app.app]);
       const since: Date = incident?.since ?? app.since;
       const tried = incident ? await this.tries(incident.id, "offline") : { dm: [], email: [] };
       const optedOut = user?.notify_offline === false;
       const skip = async (channel: Channel) => optedOut ? "opted out" : await this.toldLately(app.owner, app.app, channel, incident?.id ?? 0);
       const dmSkip = finished(tried.dm) ? null : await skip("dm");
-      const emailSkip = !user?.email || finished(tried.email) ? null : await skip("email");
+      const emailSkip = !user?.email || finished(tried.email) ? null : user.email_off_at && !optedOut ? UNSUBSCRIBED : await skip("email");
       const address = user?.email ? maskEmail(user.email) : undefined;
       notices.push({
         user: { id: app.owner, name: user?.name ?? null, optedOut },
@@ -354,6 +362,8 @@ export class OwnerNotices {
     return { sending: this.options.send, notices };
   }
 }
+
+const UNSUBSCRIBED = "unsubscribed from email";
 
 /** Discord's SUPPRESS_EMBEDS message flag: the links stay links, without previews. */
 const SUPPRESS_EMBEDS = 1 << 2;

@@ -14,10 +14,15 @@ export const ApiErrorBody = z.object({
 
 export const Me = z.object({
   id: z.string(), name: z.string(), avatarUrl: z.string().nullable(),
-  email: z.string().nullable().describe("The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline"),
+  email: z.string().nullable().describe("The verified email Discord gave at sign-in, or null: used only to tell them about their bots"),
+  emailOff: z.boolean().describe("They unsubscribed from all camel bots email"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"),
 }).meta({ id: "Me" });
-export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
+export const UpdateMe = z.object({
+  notifyOffline: z.boolean().optional(),
+  emailOff: z.boolean().optional().describe("Unsubscribe from all camel bots email (true), or subscribe again"),
+}).meta({ id: "UpdateMe" });
+
 
 export const Guild = z.object({
   id: snowflake, name: z.string(), iconUrl: z.string().nullable(),

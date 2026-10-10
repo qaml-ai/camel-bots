@@ -104,8 +104,7 @@ test("the account menu: who you are, closes on Escape, and signs out", async ({ 
   // By keyboard: focus lands on the sign-in page's button, not lost on <body> as the menu and the rail go.
   await page.keyboard.press("Enter");
   await expect(menu).toBeVisible();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
   await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();
