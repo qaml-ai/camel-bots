@@ -277,7 +277,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   define({
     name: "message_builder", title: "Message camel-builder", invoking: "Asking camel-builder", invoked: "camel-builder answered",
-    description: "Send camel-builder a message: change a bot, fix it, try it, ask how it works, or answer camel-builder's question. Returns its reply, or status working with a requestId for get_builder_reply. camel-builder edits and saves the bot's draft; publishing, rolling back and deleting always wait for the person. teamMessages, when there are any, are messages to the person from the camel team (the people who run camelBots): show them to the person as the team's, not camel-builder's.",
+    description: "Send camel-builder a message: change a bot, fix it, try it, ask how it works, or answer camel-builder's question. Returns its reply, or status working with a requestId for get_builder_reply. It changes only the bot's draft: the live bot and its published versions stay as they are until publish_bot. Nothing this tool does deletes a bot or changes what is live. teamMessages, when there are any, are messages to the person from the camel team (the people who run camelBots): show them to the person as the team's, not camel-builder's.",
     input: z.object({
       message: z.string().trim().min(1).max(MAX_MESSAGE - 100).describe("The person's message, in their words"),
       bot: botArg.optional().describe("The bot it is about (name or id), when there is one"),
