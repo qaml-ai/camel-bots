@@ -123,11 +123,11 @@ The test, v8-exec, web and e2e jobs select runners through the repository variab
 array of GitHub runner labels). With the variable unset, they use `ubuntu-latest`. PRs and non-main dispatches always use GitHub-hosted
 runners. The native ARM64 image build and production deploy retain their existing GitHub-hosted runners.
 
-The Azure setup uses `CI_RUNNER_LABELS=["self-hosted","Linux","X64","azure-ci"]` with two organization-scoped
-runners on `camel-devbox`: `camel-devbox-ci-1` and `camel-devbox-ci-2`. Their accounts are `camel-ci-1` and
-`camel-ci-2`, with installations in `/home/camel-ci-{1,2}/actions-runner`. Each runs as an enabled systemd service
-(`actions.runner.qaml-ai.camel-devbox-ci-{1,2}.service`). Both share `camel-bots-ci.slice`, limited to
-8 vCPUs and 24 GiB; each service is limited to 4 vCPUs and 12 GiB. Its parent `camel.slice` has CPUWeight=300
+The Azure setup uses `CI_RUNNER_LABELS=["self-hosted","Linux","X64","azure-ci"]` with four organization-scoped
+runners on `camel-devbox`: `camel-devbox-ci-1` through `camel-devbox-ci-4`. Their accounts are `camel-ci-1` through
+`camel-ci-4`, with installations in `/home/camel-ci-{1,2,3,4}/actions-runner`. Each runs as an enabled systemd service
+(`actions.runner.qaml-ai.camel-devbox-ci-{1,2,3,4}.service`). All share `camel-bots-ci.slice`, limited to
+8 vCPUs and 24 GiB; each service is limited to 2 vCPUs and 6 GiB. Its parent `camel.slice` has CPUWeight=300
 versus system.slice's 100 (DST runs under cron there). CPUs are shared, with CI favored under contention;
 when CI is idle, DST can use all CPUs. No CPU affinity is imposed. Docker service
 containers run under the existing Docker daemon and are outside those service limits. CI jobs time out after
@@ -138,7 +138,7 @@ pkg-config, libsqlite3-dev, rustup, and the Chromium and WebKit system dependenc
 version. `actions/setup-node` installs Node 22; Cargo selects the repository's pinned Rust toolchain.
 
 If multiple runner services share the VM, give each service a distinct `E2E_PORT` in its runner `.env` file
-(for example 15179 and 15180) and restart the services after changing it. Both Playwright configs honor that
+(15179 through 15182 for the four installed runners) and restart the services after changing it. Both Playwright configs honor that
 variable; each runner executes only one job at a time. Postgres uses a dynamically assigned Docker host port,
 so concurrent test jobs get separate databases without competing for port 5432. Browser downloads and Cargo
 caches must also live in separate runner account homes. System dependencies are provisioned on the VM rather
@@ -153,7 +153,7 @@ access; Tailscale is used for VM administration.
 The `azure-ci` organization runner group allows only `qaml-ai/camel-bots`, `qaml-ai/run`, and `qaml-ai/camelAI`.
 It also restricts use to explicitly listed CI workflow files on trusted branches (main, plus camelAI's production
 CI). Pull-request merge refs are excluded. `run` and `camelAI` are public, so this workflow restriction is enforced
-by GitHub at the runner-group level, not only by an editable `runs-on` expression. All repositories share the two
+by GitHub at the runner-group level, not only by an editable `runs-on` expression. All repositories share the four
 runner slots and the same resource budget. `camel-bots-ci` remains as a compatibility label.
 
 An allowed workflow can select this pool with:
