@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
-import { Check, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
+import { Check, Info, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot } from "@/api";
@@ -135,6 +135,7 @@ function Page({ bot }: { bot: Bot }) {
           </div>
         </div>
         <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} />
+        <NotInDiscord bot={bot} onPick={() => setAdding(true)} />
         {events.length ? (
           <div className="grid gap-3 md:grid-cols-3">
             <div className="grid gap-0.5 rounded-xl border bg-card px-4 py-3">
@@ -200,18 +201,9 @@ function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
   const commands = useCheck(bot.id).data?.manifest?.commands?.length ?? 0;
   const ready = commands > 0 || bot.releasedVersion !== null;
   const inDiscord = bot.bindings.length > 0 && bot.releasedVersion !== null;
-  const go = useMutation({
-    mutationFn: () => api.installUrl(bot.id),
-    onSuccess: (url) => window.location.assign(url),
-    onError: (error) => {
-      // Its own app isn't ready for Discord's screen (no redirect yet): pick the channel here, saying why.
-      if (picksHere(error)) onPick();
-      toast.error(errorText(error));
-    },
-  });
-  const oneScreen = !bot.app || bot.app.oneScreenInstall;
+  const { go, start } = useAddToDiscord(bot, onPick);
   const add = (
-    <Button variant="blurple" size="sm" className="px-3.5" disabled={!ready || go.isPending} onClick={() => (oneScreen ? go.mutate() : onPick())}>
+    <Button variant="blurple" size="sm" className="px-3.5" disabled={!ready || go.isPending} onClick={start}>
       {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}
       <span className="max-sm:hidden">Add to Discord</span>
       <span className="sm:hidden">Add</span>
@@ -240,6 +232,41 @@ function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
           <span className="max-sm:hidden">Up to date</span>
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+/** Add to Discord: Discord's own screen, or (its own app without a client secret) the picker here. */
+function useAddToDiscord(bot: Bot, onPick: () => void) {
+  const go = useMutation({
+    mutationFn: () => api.installUrl(bot.id),
+    onSuccess: (url) => window.location.assign(url),
+    onError: (error) => {
+      // Its own app isn't ready for Discord's screen (no redirect yet): pick the channel here, saying why.
+      if (picksHere(error)) onPick();
+      toast.error(errorText(error));
+    },
+  });
+  return { go, start: () => (!bot.app || bot.app.oneScreenInstall ? go.mutate() : onPick()) };
+}
+
+/**
+ * Published but in no channel: nobody can use it yet, which is where some new people stopped. Says so, with Add to
+ * Discord right there (as the header's). Not while its own app needs fixing first (BotProblems says what) or it's paused.
+ */
+function NotInDiscord({ bot, onPick }: { bot: Bot; onPick: () => void }) {
+  const { go, start } = useAddToDiscord(bot, onPick);
+  if (bot.releasedVersion === null || bot.bindings.length > 0 || bot.status === "paused" || (bot.app && bot.app.status !== "ready")) return null;
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm text-foreground">
+      <Info aria-hidden className="size-[18px] shrink-0 text-dc-blurple-text" />
+      <p className="min-w-[200px] flex-1">
+        {bot.name} is published, but it isn't in a Discord channel yet, so nobody can use it. Add it to a server and pick its channel.
+      </p>
+      <Button variant="blurple" size="sm" className="h-7 gap-1.5 px-2.5 text-[13px]" disabled={go.isPending} onClick={start}>
+        {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}
+        Add to Discord
+      </Button>
     </div>
   );
 }
