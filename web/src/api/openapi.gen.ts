@@ -18,8 +18,25 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change the signed-in user's settings: notifyOffline */
+        /** Change the signed-in user's settings: notifyOffline, email */
         patch: operations["patchApiMe"];
+        trace?: never;
+    };
+    "/api/me/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email a link that makes this address the user's once opened (5 an hour) */
+        post: operations["postApiMeEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/guilds": {
@@ -769,13 +786,39 @@ export interface components {
             id: string;
             name: string;
             avatarUrl: string | null;
-            /** @description The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline */
+            /** @description Their email: the verified one Discord gave at sign-in, or one they confirmed by a link (emailSource). Used only to tell them about their bots */
             email: string | null;
+            /**
+             * @description Where email came from
+             * @enum {string|null}
+             */
+            emailSource: "discord" | "link" | null;
+            /** @description They unsubscribed from all camel bots email */
+            emailOff: boolean;
+            /**
+             * @description What to ask someone with no email: sign in with Discord again (it may give one), or type one (POST /api/me/email); null: nothing (they have one, or closed the banner)
+             * @enum {string|null}
+             */
+            emailPrompt: "discord" | "link" | null;
             /** @description Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline */
             notifyOffline: boolean;
         };
         UpdateMe: {
             notifyOffline?: boolean;
+            /**
+             * @description Close the banner that asks for their email, for good
+             * @enum {boolean}
+             */
+            emailPromptDismissed?: true;
+            /** @description Unsubscribe from all camel bots email (true), or subscribe again */
+            emailOff?: boolean;
+        };
+        ConfirmEmail: {
+            email: string;
+        };
+        EmailLinkSent: {
+            /** @enum {boolean} */
+            sent: true;
         };
         Guild: {
             id: string;
@@ -1448,6 +1491,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmEmail"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailLinkSent"];
                 };
             };
             /** @description An error */

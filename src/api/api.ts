@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { AppError, InstallExchangeError, Permissions, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
-import type { Auth, Session } from "./auth.ts";
+import type { Auth, Session, User } from "./auth.ts";
 import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
@@ -14,6 +14,7 @@ import { createMcp } from "./mcp.ts";
 import type { OAuth } from "./oauth.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import * as S from "./schemas.ts";
+import type { UserEmail } from "./user-email.ts";
 
 export interface ApiConfig {
   auth: Auth;
@@ -31,6 +32,8 @@ export interface ApiConfig {
    * camel-builder's turns. Absent: neither is served.
    */
   mcp?: { db: Db; oauth: OAuth; camelRun: CamelRun; turnWaitMs?: number };
+  /** People's emails: /api/me's, confirming a typed one, and the links in emails (src/api/user-email.ts). */
+  userEmail: UserEmail;
 }
 
 /**
@@ -109,6 +112,33 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const start = guild ?? (await bots.lastGuild(user)) ?? undefined;
     const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: user, e: Date.now() + INSTALL_MS, ...(app ? { a: app.id } : {}), ...(request ? { r: request } : {}) })).toString("base64url"));
     return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, permissions: await bots.permissions(bot), ...(start ? { guildId: start, lockGuild: !!guild } : {}) });
+  };
+
+  /**
+   * /email/verify?t= (GET): a typed address becomes theirs. /email/unsubscribe?u=&t=: GET asks (a mail scanner opening
+   * the link changes nothing), POST unsubscribes (the button, or a mail client's List-Unsubscribe=One-Click).
+   */
+  const emailPage = async (request: Request, url: URL): Promise<Response> => {
+    const open = { label: "Open camel bots", href: "/" };
+    if (url.pathname === "/email/verify") {
+      if (request.method !== "GET") return json({ error: { code: "method_not_allowed", message: "Use GET" } }, 405, { allow: "GET" });
+      const done = await config.userEmail.verify(url.searchParams.get("t") ?? "");
+      return done
+        ? installPage({ ok: true, tab: "Email confirmed", title: "Email confirmed", detail: "camel bots will email you here when one of your bots needs attention.", links: [open] })
+        : installPage({ ok: false, tab: "Link expired", title: "This link doesn't work any more", detail: "It was used already, or it's more than a day old. Ask for a new one in camel bots: click your avatar, then Email.", links: [open] }, 410);
+    }
+    const user = url.searchParams.get("u") ?? "", signature = url.searchParams.get("t") ?? "";
+    if (request.method === "GET") {
+      return installPage({
+        ok: false, tab: "Unsubscribe", title: "Unsubscribe from camel bots email?", detail: "You won't get any more email from camel bots, about any of your bots. You can turn it back on from your avatar in camel bots.",
+        form: { action: `${url.pathname}${url.search}`, label: "Unsubscribe" }, links: [open],
+      });
+    }
+    if (request.method !== "POST") return json({ error: { code: "method_not_allowed", message: "Use GET or POST" } }, 405, { allow: "GET, POST" });
+    if (!(await config.userEmail.unsubscribe(user, signature))) {
+      return installPage({ ok: false, tab: "Unsubscribe", title: "This link doesn't work", detail: "Unsubscribe from your avatar in camel bots instead: click it, then Email.", links: [open] }, 400);
+    }
+    return installPage({ ok: true, tab: "Unsubscribed", title: "You're unsubscribed", detail: "camel bots won't email you any more. You can turn it back on from your avatar in camel bots.", links: [open] });
   };
 
   const mcp = config.mcp && config.builder
@@ -315,13 +345,20 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   // The user.
-  route("GET", "/api/me", async (_request, _params, context) => {
-    const { user } = signedIn(context);
-    return ok(S.Me, { ...user, ...await auth.account(user.id) });
-  });
+  const me = async (user: User, change: { notifyOffline?: boolean } = {}) =>
+    ok(S.Me, { ...user, ...await auth.account(user.id, change), ...await config.userEmail.account(user.id) });
+  route("GET", "/api/me", async (_request, _params, context) => me(signedIn(context).user));
   route("PATCH", "/api/me", async (request, _params, context) => {
     const { user } = signedIn(context);
-    return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)) });
+    const { emailPromptDismissed, emailOff, ...change } = await body(request, S.UpdateMe);
+    await config.userEmail.update(user.id, { ...(emailPromptDismissed ? { emailPromptDismissed } : {}), ...(emailOff !== undefined ? { emailOff } : {}) });
+    return me(user, change);
+  });
+  // An email they type: it's theirs once they open the link this sends it.
+  route("POST", "/api/me/email", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    await config.userEmail.startVerify(user.id, (await body(request, S.ConfirmEmail)).email);
+    return ok(S.EmailLinkSent, { sent: true }, 202);
   });
   route("GET", "/api/guilds", async (_request, _params, context) => {
     const guilds = await managed(signedIn(context));
@@ -537,6 +574,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       if (path === "/.well-known/openai-apps-challenge" && request.method === "GET") {
         return OPENAI_APPS_CHALLENGE ? new Response(OPENAI_APPS_CHALLENGE, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }) : new Response("not found", { status: 404 });
       }
+      // The links in emails: their token is the check (no session, no CSRF header: a mail client's one-click POST).
+      if (path === "/email/verify" || path === "/email/unsubscribe") return await emailPage(request, url);
       // /bots/:id/add is a page's address, which this answers with a redirect (the app's other pages are the web's).
       // So are /add, and /new with an idea or a source (without, /new is the web's create flow).
       const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
@@ -565,7 +604,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
-  { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
+  { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline, email", body: S.UpdateMe, response: S.Me },
+  { method: "POST", path: "/api/me/email", summary: "Email a link that makes this address the user's once opened (5 an hour)", body: S.ConfirmEmail, response: S.EmailLinkSent, status: 202 },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },
   { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
   { method: "GET", path: "/api/apps", summary: "The user's own Discord apps", response: S.DiscordApp.array() },

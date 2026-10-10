@@ -15,9 +15,10 @@
 //   scripts/ops.ts findings                    the watcher's open and recent findings
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, by which channel (sends nothing)
 //   scripts/ops.ts reports [--since 7d]        issue reports from camel-builder (report_issue): id, user, summary, and our replies
-//   scripts/ops.ts reply <report id|user> "<text>" [--as <name>]   reply to the user, in their camel-builder chat: shown
-//                                              there as the camel team's, and given to camel-builder with their next message
-//                                              (no turn now, no AI). --as: who's writing (default: git user.name)
+//   scripts/ops.ts reply <report id|user> "<text>" [--as <name>] [--email]   reply to the user, in their camel-builder
+//                                              chat: shown there as the camel team's, and given to camel-builder with their
+//                                              next message (no turn now, no AI). --as: who's writing (default: git
+//                                              user.name). --email: email it too, if we have their address (shown masked)
 // Add --json for the API's JSON. OPS_URL changes the server (default https://bots.camelai.com).
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -36,6 +37,7 @@ const since = flag("since");
 const content = flag("content") !== undefined;
 const reason = flag("reason");
 const as = flag("as");
+const email = flag("email") !== undefined;
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -230,14 +232,18 @@ const commands: Record<string, () => Promise<void> | void> = {
   async reply() {
     const [to, ...words] = rest;
     const text = words.join(" ").trim();
-    if (!to || !text) die("usage: scripts/ops.ts reply <report id|user id|user name> \"<text>\" [--as <name>]");
+    if (!to || !text) die("usage: scripts/ops.ts reply <report id|user id|user name> \"<text>\" [--as <name>] [--email]");
     let author = as;
     if (!author) { try { author = execFileSync("git", ["config", "user.name"], { encoding: "utf8" }).trim(); } catch { author = ""; } }
     author ||= userInfo().username;
-    const { message } = await get("reply", { method: "POST", body: { to, text, author } });
+    const { message } = await get("reply", { method: "POST", body: { to, text, author, ...(email ? { email: true } : {}) } });
     if (asJson) return void console.log(JSON.stringify(message, null, 2));
     console.log(`Saved ${message.id} for ${message.user.name} (${message.user.id})${message.report ? `, about report ${message.report.id}: ${message.report.summary}` : ""}.`);
-    console.log("Nothing was sent and no AI ran. They see it as the camel team's the next time they open camel-builder (web: when the chat loads; DM: before camel-builder's next reply), and camel-builder gets it with their next message. Track it with: scripts/ops.ts reports");
+    if (message.email) {
+      const { result, address } = message.email;
+      console.log(result === "sent" ? `Emailed it to ${address}.` : `Not emailed: ${({ no_email: "we have no email for them", unsubscribed: `they unsubscribed (${address})`, no_mailer: "email isn't set up on the server", failed: `sending to ${address} failed` } as Record<string, string>)[result] ?? result}.`);
+    }
+    console.log((message.email ? "No AI ran." : "Nothing was sent and no AI ran.") + " They see it as the camel team's the next time they open camel-builder (web: when the chat loads; DM: before camel-builder's next reply), and camel-builder gets it with their next message. Track it with: scripts/ops.ts reports");
   },
 };
 

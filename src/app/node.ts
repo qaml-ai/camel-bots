@@ -42,6 +42,7 @@ import { opsHandler } from "../ops/api.ts";
 import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
 import { OpsWatcher } from "../ops/watcher.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
+import { UserEmail } from "../api/user-email.ts";
 
 /** The route that takes a test channel's file uploads (src/api/api.ts). */
 const PREVIEW_UPLOAD = /^\/api\/bots\/[^/?]+\/preview\/files(\?|$)/;
@@ -118,7 +119,7 @@ export interface NodeConfig {
   ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; mcpUsers?: string[] };
   /**
    * Telling owners their own app's bot went offline (src/ops/owner-notices.ts), with own apps: DMs from the shared app,
-   * and email through issueReports' mailer and sender. Nothing is sent unless `send` (OWNER_NOTICES=send); `watch:
+   * and email (src/api/user-email.ts) through issueReports' mailer and sender. Nothing is sent unless `send` (OWNER_NOTICES=send); `watch:
    * false` turns its rounds off (tests run them by hand).
    */
   ownerNotices?: { send?: boolean; watch?: boolean; intervalMs?: number };
@@ -309,6 +310,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
+  // People's emails (src/api/user-email.ts): sent through issueReports' mailer and sender, when both are set.
+  const { mailer, from } = config.issueReports ?? {};
+  const userEmail = config.web ? new UserEmail({ db, publicUrl: config.web.publicUrl, secret: config.web.sessionSecret, ...(mailer && from ? { mail: { mailer, from } } : {}) }) : undefined;
   if (config.web) {
     const staticDir = config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname;
     web = serveWeb(staticDir, { objects: config.objects });
@@ -385,18 +389,17 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team) });
     opsMcp = createOpsMcp({ db, oauth, team });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
-    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
+    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, userEmail: userEmail!, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
   const opsCamelRun = new CamelRun(camelRunConfig);
-  const { mailer, from } = config.issueReports ?? {};
   const ownerNotices = apps && config.web ? new OwnerNotices({
     db, ownership, rest, publicUrl: config.web.publicUrl, send: config.ownerNotices?.send ?? false,
-    ...(mailer && from ? { mail: { mailer, from } } : {}),
+    ...(userEmail ? { email: userEmail } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
   }) : undefined;
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(ownerNotices ? { ownerNotices } : {}) });
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(ownerNotices ? { ownerNotices } : {}), ...(userEmail ? { userEmail } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
