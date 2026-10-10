@@ -147,7 +147,8 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   assert.equal(done.costUsd, 0.05);
   assert.equal(Number((await db.query("select usd from builder_preview_spend where owner = $1", [ANA.id])).rows[0].usd), 0.05);
   assert.equal((await db.query("select count(*)::int as n from bot_ai_spend where bot = $1", [bot.id])).rows[0].n, 0);
-  assert.equal((await db.query("select state from bot_agent_turns where id = $1", [prompt.requestId])).rows[0].state, "delivered");
+  // Delivered just after: the run's outcome is written by the delivery, which then marks the turn (src/app/turns.ts).
+  await until(async () => (await db.query("select state from bot_agent_turns where id = $1", [prompt.requestId])).rows[0].state === "delivered", 5_000);
   // Nothing went to Discord.
   assert.equal(discord.requests.filter(request => /^\/(channels|webhooks)\//.test(request.path)).length, 0);
   // The builder reads it all in the transcript.

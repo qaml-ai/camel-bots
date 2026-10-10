@@ -75,8 +75,10 @@ const start = async (name: string, withGateway: boolean) => {
   return node;
 };
 const node = await start("dm-a", true);
-await gateway.until(() => gateway.sessions.size === 1);
-const session = [...gateway.sessions.keys()][0];
+// Up once it has handled READY: its heartbeats carry a sequence from then on. Before that, on a busy runner, an ack read
+// late (heartbeats are 50 ms apart here) has it identify again on a new session, 5 s on (identifies are spaced), and the
+// first session is dead.
+await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 1 && p.d !== null)), 15_000);
 
 const signIn = async (user: Who) => {
   const state = new URL((await fetch(`${node.url}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
@@ -91,10 +93,10 @@ const call = async (cookie: string, method: string, path: string, json?: unknown
   return { status: response.status, body: (response.headers.get("content-type") ?? "").includes("json") ? await response.json() : await response.text() };
 };
 
-/** A DM from `who` to the camel app, through the gateway. */
+/** A DM from `who` to the camel app, through the gateway: to the shard's session wherever it is, live or resuming. */
 const dm = (who: Who, content: string, extra: Record<string, unknown> = {}) => {
   const id = snowflake();
-  gateway.dispatchTo(session, "MESSAGE_CREATE", { id, channel_id: DMS[who], author: USERS[who], content, ...extra });
+  gateway.broadcast("MESSAGE_CREATE", { id, channel_id: DMS[who], author: USERS[who], content, ...extra });
   return id;
 };
 const agentOf = (who: Who) => camelRun.agent(userAgentKey(publicUrl, USERS[who].id));
@@ -584,8 +586,10 @@ test("a turn whose node died goes on from its row on another node", async () => 
   try {
     await lock.query("begin");
     await lock.query("select 1 from builder_dm_turns where id = $1 for update", [prompt.requestId]);
+    // Blocked by this lock: test files running beside this one share the database, and their renewals are not this one.
+    const { rows: [{ pid }] } = await lock.query("select pg_backend_pid() as pid");
     await eventually(async () => (await db.query(`select 1 from pg_stat_activity
-      where datname = current_database() and wait_event_type = 'Lock' and query like '%update builder_dm_turns set lease_until = now() +%'`)).rowCount === 1, 8000);
+      where $1 = any(pg_blocking_pids(pid)) and query like '%update builder_dm_turns set lease_until = now() +%'`, [pid])).rowCount === 1, 8000);
     const crashed = node.crash();
     await lock.query("commit");
     await crashed;

@@ -51,9 +51,18 @@ From a push to the deploy finishing, as medians of recent main runs:
      node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/<file>.test.ts | grep -E "^# fail"; done
    ```
    For e2e: `cd web && npx playwright test <spec>:<line> --repeat-each=40 --workers=12`.
+   Use Node 22, as CI does (under Node 23, node:sqlite fails preview-agents' "the test data, read"), and run
+   `npm run build:native` once first (`npm test` runs it). On a machine with many cores, busy loops may never stall the
+   test process long enough. Pausing it in bursts does: `kill -STOP` and `kill -CONT` on its process group, about 2 ms
+   running and 60 ms stopped. That is how the builder-dm session flake below was reproduced.
 4. Fix the cause, not the timeout. The usual causes so far:
    - measuring the wrong moment (a reply's arrival instead of the send);
    - a fixed wait for something to happen, where the test should wait for the thing itself;
+   - a gateway session or connection kept from the start: on a busy runner the client resumes on a new connection, or,
+     before it has handled READY, identifies again on a new session. Wait until it has handled READY (its heartbeats
+     then carry a sequence), and send to where it is now. With one client on the fake, `FakeGateway.broadcast`. With
+     several (app-e2e's own app), `broadcast` reaches all of them, so `dispatch` on that client's live connection,
+     found by the token it identified or resumed with;
    - an e2e step racing the mock's pretend latency. Hold the mock call with `window.api`
      (e2e/mock-discord.ts, `MockWindow`) until the test is ready.
 5. If the image job failed but CI is green, Deploy still ships: it builds the image itself. Look at the image job's
@@ -75,6 +84,31 @@ From a push to the deploy finishing, as medians of recent main runs:
 - tests/app-e2e.test.ts, "the counter bot under its own Discord app": it sent the mention on the connection the app
   first identified on. When the app's gateway had resumed on a new connection, that one had no session, and the
   dispatch crashed. Now it uses the app's live connection.
+- tests/builder-dm.test.ts, every DM test at once (main, c1b8bc9): the node missed a heartbeat ack before it had handled
+  READY, so it identified again on a second session. The test kept sending DMs to the first session, which was dead, and
+  none of them arrived. The test now waits until the node has handled READY, and sends each DM to every session of the
+  shard, as Discord does. The "Cannot use a pool after calling end on the pool" lines in that log come at teardown, and
+  passing runs have them too.
+- tests/builder-dm.test.ts, "a turn whose node died goes on from its row on another node" (PR #90, de12dab): a tick
+  still under way on the crashed node renewed its lease after the test had let it run out. 74e67ec fixed this: crash
+  now waits for that tick. Its test waited for any renewal blocked on a lock anywhere in the database, so a test file
+  running beside it could stall it. It now waits for the renewal that its own lock blocks.
+- tests/preview-agents.test.ts, "a preview's agent turn" (PR #90, ca783de): the delivery writes the run's outcome,
+  then marks the turn delivered. The test read the turn's state as soon as the outcome showed, which can be before the
+  turn is marked, so it got 'ended'. It now waits for 'delivered'.
+- tests/app-e2e.test.ts, "the counter bot end to end on two nodes" (found after builder-dm's, not from a CI failure):
+  it sent the mention to the fake gateway's first session. Had node A missed an ack before handling READY, as
+  builder-dm's node did, that session was dead, and the mention waited for a resume of it that never came. Pausing the
+  process in bursts while node A started failed it in 3 of 40 runs. The test now takes node A's session once its shard
+  has handled READY, and still sends the mention after a forced resume; it passed 40 such runs. "The counter bot under
+  its own Discord app" now also waits for the app to have handled READY on the connection it sends the mention on.
+- tests/app-gateway-handoff.test.ts (found the same way): it took the session as soon as node A identified. Had node A
+  identified again, it had no session to hand off when drained, and node B's connection was not the second. It now
+  waits for node A to have handled READY, and finds node B's connection among those after the drain.
+- Each of these five failed once its cause was forced, and passed with its fix. The forcing: the node's first READY
+  and heartbeat acks dropped (builder-dm, app-e2e, app-gateway-handoff), nothing sent on the own app's first connection
+  after its IDENTIFY (app-e2e's own app), 74e67ec reverted, and the turn's delivered mark held for 300 ms. Each file
+  passed 20 runs under 8 busy loops.
 - Already fixed when CI was last tuned: storage-workers (a8cd911), discord-apps 401 marking (9fd0c27), app-agents web
   search (4433295), the e2e popup authorize (e2e/mock-discord.ts) and builds typechecks (419b868). Each passed 20
   runs under 8 busy loops.
