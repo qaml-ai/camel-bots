@@ -82,7 +82,7 @@ before the bot runs:
 | Discord `nonce` for message sends | 8 | 5473fcf |
 | Bring-your-own gateway handoff on drain | 6 | dd21573 |
 | `drained` log line (with `ms`) | 13 | b45e322 |
-| Alarms through the inbox, taken under their claim and deleted after the run | 4 | this commit |
+| Alarms through the inbox, taken under their claim and deleted after the run | 4 | bcfbc59 |
 
 For the deploy that brought the inbox in, gateway messages were also claimed in `discord_gateway_events`, so nodes from
 before it, which only claim, couldn't run a message a second time. Since then only camel-builder's DMs are claimed

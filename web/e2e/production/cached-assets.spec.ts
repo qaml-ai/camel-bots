@@ -7,6 +7,19 @@ const returned = "/bots/b46a89c3ff7dbf0b3?installed=1&guildId=106138454419389239
 // WebKit fetches the asset again on the fresh navigation; Chromium uses the cache repaired by fetch().
 const repaired = (browser: string, status: number) => browser === "webkit" ? [status, status] : [status];
 
+/**
+ * Recovered: the page's load got the 404, the one repair (fetch with cache: "reload") got the file, and nothing got a
+ * 404 after it. How many plain requests WebKit makes in between is a race, so they are not counted: a page's
+ * modulepreload and its entry's import of the same file are separate requests there, and the import, issued after the
+ * preload's 404, reaches the server or the cache depending on timing; when it reaches the server after the repair, the
+ * next page finds the file cached and asks for nothing.
+ */
+function expectRecovered(state: { responses: number[]; repairs: number[] }) {
+  expect(state.responses[0]).toBe(404);
+  expect(state.repairs).toEqual([200]);
+  expect(state.responses.slice(1)).not.toContain(404);
+}
+
 /** A real HTTP cache matters here: Playwright routing disables it, which hides the original four-hour cached 404. */
 async function deployment(baseURL: string, options: {
   cacheControl?: string;
@@ -19,18 +32,22 @@ async function deployment(baseURL: string, options: {
   const dependency = "/assets/startup-dependency-test.js";
   const target = options.asset === "stylesheet" ? css : options.asset === "dependency" ? dependency : entry;
   if (options.asset === "dependency") html = html.replace("</head>", `<link rel="modulepreload" href="${dependency}"></head>`);
-  const state = { failures: options.failures ?? 1, documents: 0, responses: [] as number[] };
+  // `repairs`: the target's responses to fetch(..., { cache: "reload" }), which sends no-cache (also in `responses`).
+  const state = { failures: options.failures ?? 1, documents: 0, responses: [] as number[], repairs: [] as number[] };
   const server = createServer(async (request, response) => {
     try {
       const path = new URL(request.url!, baseURL).pathname;
+      const repair = path === target && request.headers["cache-control"] === "no-cache";
       if (path === target && state.failures-- > 0) {
         state.responses.push(404);
+        if (repair) state.repairs.push(404);
         response.writeHead(404, { "content-type": "text/plain", "cache-control": options.cacheControl ?? "max-age=14400" });
         response.end("not found");
         return;
       }
       if (path.startsWith("/assets/")) {
         if (path === target) state.responses.push(200);
+        if (repair) state.repairs.push(200);
         const upstream = path === dependency ? null : await fetch(new URL(path, baseURL));
         let body = upstream ? Buffer.from(await upstream.arrayBuffer()) : Buffer.from("export {};");
         if (options.asset === "dependency" && path === entry) body = Buffer.concat([Buffer.from(`import "${dependency}";\n`), body]);
@@ -66,19 +83,20 @@ async function deployment(baseURL: string, options: {
 }
 
 for (const asset of ["entry", "stylesheet", "dependency"] as const) {
-  test(`a cached 404 of the ${asset} recovers without user action`, async ({ page, baseURL, browserName }) => {
+  test(`a cached 404 of the ${asset} recovers without user action`, async ({ page, baseURL }) => {
     const server = await deployment(baseURL!, { asset });
     try {
       await page.goto(server.origin + returned, { waitUntil: "commit" });
       await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
       expect(page.url()).toBe(server.origin + returned);
-      expect(server.state.responses).toEqual([404, ...repaired(browserName, 200)]);
+      expectRecovered(server.state);
       expect(server.state.documents).toBe(2);
       await expect(page.locator("#startup")).toHaveCount(0);
       // A further ordinary load uses the repaired cache; there is no second automatic refresh.
+      const before = [...server.state.responses];
       await page.reload();
       await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
-      expect(server.state.responses).toEqual([404, ...repaired(browserName, 200)]);
+      expect(server.state.responses).toEqual(before);
       expect(server.state.documents).toBe(3);
     } finally {
       await server.close();
@@ -86,12 +104,12 @@ for (const asset of ["entry", "stylesheet", "dependency"] as const) {
   });
 }
 
-test("an uncached entry 404 also recovers automatically", async ({ page, baseURL, browserName }) => {
+test("an uncached entry 404 also recovers automatically", async ({ page, baseURL }) => {
   const server = await deployment(baseURL!, { cacheControl: "no-store" });
   try {
     await page.goto(server.origin + returned, { waitUntil: "commit" });
     await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
-    expect(server.state.responses).toEqual([404, ...repaired(browserName, 200)]);
+    expectRecovered(server.state);
     expect(server.state.documents).toBe(2);
   } finally {
     await server.close();
