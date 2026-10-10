@@ -7,11 +7,13 @@ import { publishAssets, serveWeb } from "../src/app/static.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 
 test("the web app: files, the SPA fallback, and never the server's own paths", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "web-"));
-  await mkdir(join(dir, "assets"));
+  // The web dir and a file beside it, in a directory of this test's own (CI runners share /tmp as different users).
+  const outside = await mkdtemp(join(tmpdir(), "static-"));
+  const dir = join(outside, "web");
+  await mkdir(join(dir, "assets"), { recursive: true });
   await writeFile(join(dir, "index.html"), "<!doctype html><title>app</title>");
   await writeFile(join(dir, "assets", "index-abc.js"), "console.log(1)");
-  await writeFile(join(tmpdir(), "secret.txt"), "no");
+  await writeFile(join(outside, "secret.txt"), "no");
   const serve = serveWeb(dir);
   const get = (path: string, method = "GET") => serve(new Request(`http://app${path}`, { method }));
 
