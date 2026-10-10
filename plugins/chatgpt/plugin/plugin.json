@@ -51,6 +51,7 @@
       },
       "onboardingSkill": "./skills/build-first-bot/SKILL.md",
       "review": {
+        "demo_recording_url": "https://youtu.be/t_N5NrgrDG4",
         "test_cases": {
           "positive": [
             {
