@@ -33,6 +33,8 @@ export interface MockActions {
   preview: (id: string, request: PreviewRequest, commands: readonly string[]) => Promise<PreviewRun>;
   /** What the person tried in test channels since the builder was last told: the block that leads their message. */
   news: () => string | null;
+  /** The camel team's messages waiting for the person, taken (once) to lead their message, as blocks; or null. */
+  team: () => string | null;
 }
 
 /** Answers that fail before reaching the agent, to try a card's error (`?mockAnswer=fail`, or tests). */
@@ -104,7 +106,10 @@ function lastBot(turns: MockTurn[]): string | null {
 
 /** The chat's agent and its open bot, as `GET /api/builder` says them. */
 export function mockBuilderState(state: MockState): BuilderState {
-  return { endpoint: "/api/builder/chat", agentId: state.chat ? AGENT : null, openBot: state.openBot && state.bots.some((entry) => entry.bot.id === state.openBot) ? state.openBot : null };
+  return {
+    endpoint: "/api/builder/chat", agentId: state.chat ? AGENT : null, openBot: state.openBot && state.bots.some((entry) => entry.bot.id === state.openBot) ? state.openBot : null,
+    teamMessages: (state.teamMessages ?? []).filter((message) => !message.delivered).map(({ delivered: _, ...message }) => message),
+  };
 }
 
 function userMessage(id: string, text: string, at: number, viewing?: string, status: UserChatMessage["status"] = "sent"): UserChatMessage {
@@ -169,9 +174,9 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
 
   async function turn(id: string, text: string, viewing: string | undefined, at: number) {
     stopped = false;
-    // As the server sends it: led by what the person tried in test channels since.
-    const news = actions.news();
-    const sent = news ? `${news}\n\n${text}` : text;
+    // As the server sends it: led by the camel team's messages waiting, and what the person tried in test channels since.
+    const lead = [actions.team(), actions.news()].filter(Boolean).join("\n\n");
+    const sent = lead ? `${lead}\n\n${text}` : text;
     set({ status: "submitted", messages: snapshot.messages.map((message) => (message.id === id ? userMessage(id, sent, at, viewing) : message)) });
     await wait(400 * speed());
 

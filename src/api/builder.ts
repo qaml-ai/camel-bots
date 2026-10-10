@@ -12,6 +12,7 @@ import { BotWorkers, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS,
 import { DraftProject, Drafts, draftOf, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
+import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
@@ -64,6 +65,9 @@ export const dailyBuilderLimit = (usd: number) => `You've used today's camel-bui
 export const CHAT_PATH = "/api/builder/chat";
 /** The longest message the chat takes, in characters (413 above it). */
 export const MAX_MESSAGE = 8_000;
+
+/** The person's message as camel-builder gets it: what leads it (Builder.lead), then their own words. */
+export const led = (lead: { text: string | null }, text: string) => lead.text ? `${lead.text}\n\n${text}` : text;
 const TOOLS_PATH = "/builder/mcp";
 /** Production's public URL: its keys are the plain ones. */
 export const PRODUCTION_URL = "https://bots.camelai.com";
@@ -253,10 +257,27 @@ export class Builder {
     }
     const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId));
     if (refused) throw refuse(429, "builder_limit", refused);
-    const news = await this.previewNews(auth.userId);
+    const lead = await this.lead(auth.userId);
+    const own = ownWords(text);
     const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
     const theirs = typeof viewing === "string" && !!(await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount;
-    return { ...(news ? { text: `${news}\n\n${text}` } : {}), ...(theirs ? { metadata: { viewing: viewing as string } } : {}) };
+    return { ...(lead.text || own !== text ? { text: led(lead, own) } : {}), ...(theirs ? { metadata: { viewing: viewing as string } } : {}) };
+  }
+
+  /**
+   * What leads the person's next message to camel-builder (from the web, a DM or the ChatGPT app): the camel team's
+   * messages waiting for them (each taken once: claimTeamMessages), then what they tried in their bots' test channels
+   * (previewNews). `team` is what was taken, for the entrance to show them. Never fails the message: what can't be
+   * read is left out (and a team message left waiting).
+   */
+  async lead(owner: string): Promise<{ text: string | null; team: TeamMessage[] }> {
+    let team: TeamMessage[] = [];
+    try { team = await claimTeamMessages(this.config.db, owner); }
+    catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
+    const news = await this.previewNews(owner);
+    const blocks = [...team.map(teamMessageBlock), ...(news ? [news] : [])];
+    if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
+    return { text: blocks.length ? blocks.join("\n\n") : null, team };
   }
 
   /**
@@ -434,8 +455,12 @@ export class Builder {
    * it) and the bot open in it.
    */
   async state(owner: string) {
-    const { rows } = await this.config.db.query("select agent, open_bot from builder_agents where owner = $1", [owner]);
-    return { endpoint: CHAT_PATH, agentId: (rows[0]?.agent as string | undefined) ?? null, openBot: (rows[0]?.open_bot as string | null | undefined) ?? null };
+    const [{ rows }, teamMessages] = await Promise.all([
+      this.config.db.query("select agent, open_bot from builder_agents where owner = $1", [owner]),
+      // Shown in the chat from now on, as the camel team's: they go to camel-builder with the next message.
+      pendingTeamMessages(this.config.db, owner),
+    ]);
+    return { endpoint: CHAT_PATH, agentId: (rows[0]?.agent as string | undefined) ?? null, openBot: (rows[0]?.open_bot as string | null | undefined) ?? null, teamMessages };
   }
 
   /**

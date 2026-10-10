@@ -2,9 +2,10 @@
 
 For operators, and for agents debugging production from a Claude Code chat. Three parts:
 
-- **`scripts/ops.ts`**: a read-only view of production. It calls bots.camelai.com's `/ops/` API with the operator
-  token and prints compact tables. Allow agents exactly this one command; it needs no ECS Exec, no database access, and
-  no secrets in the chat.
+- **`scripts/ops.ts`**: a read-only view of production, but for `reply`. It calls bots.camelai.com's `/ops/` API with
+  the operator token and prints compact tables. Allow agents exactly this one command; it needs no ECS Exec, no database
+  access, and no secrets in the chat. `reply` is the one that writes, and reaches a user: an agent runs it only with
+  the operator's words, as the operator asked.
 - **The watcher** (src/ops/watcher.ts): checks production every 5 minutes and emails support@camelai.com when something
   breaks, and again when it recovers. It also sends a daily digest.
 - **`/ops/mcp`** (src/ops/mcp.ts): the same production data as rows, over MCP, for the team's claude.ai dashboards
@@ -58,6 +59,8 @@ Every command takes `--json` for the raw answer.
 | `inbox` | The event inbox: pending events, how many are older than 2 min, how many are retrying, the most attempts, the oldest, done in the last hour, and given up in 24 h. Then the 10 oldest pending events. |
 | `health` | Nodes: live or not, bots held, the release they run (sha) and their gateway shards. Then the last deploys (each sha's first node start), the shared gateway's closes and stalls in 24 h, saved gateway sessions, recent drains with their duration, camelRun's spend this month against its cap, the camel app's server count, and how many findings are open. |
 | `findings` | The watcher's findings: open ones, and ones resolved in the last 7 days, with when each was opened, last seen and resolved, and whether it was emailed. |
+| `reports [--since 7d]` | Bug reports and feedback camel-builder sent for its people (`report_issue`, also emailed to support@camelai.com), newest first: the report id, when, kind, the user (name and id), the summary, and our replies to it (pending, seen, or delivered to camel-builder). |
+| `reply <report id\|user> "<text>" [--as <name>]` | A reply from the camel team to a user, by a report's id (its sender, and the reply says which report) or their user id or name (`POST /ops/reply`; src/api/team-messages.ts). It is only stored: no turn runs, no AI is spent, nothing is sent now. The user sees it as the camel team's (never camel-builder's) the next time they open camel-builder: the web chat shows it when it loads, and a DM posts it just before camel-builder's reply to their next message (camel never DMs first). It goes to camel-builder with their next message, once, quoted as data in a `<team-message>` block, so camel-builder knows and doesn't repeat it. `--as` records who wrote it (default: git `user.name`); users never see it. At most 4,000 characters, plain text. |
 | `notices` | Owner notices (docs/operations/owner-notices.md), as a dry run: every own app down now, its owner, whether it's due (down 10 minutes), and per channel what would happen: a DM (and whether camel can likely DM them, and why) and an email (masked). Then the message text. Sends nothing, writes nothing. |
 
 ## Where the data comes from

@@ -11,7 +11,8 @@ import { waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
 import { KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, sessionStore } from "@/lib/kickoff";
 import { cn } from "@/lib/utils";
-import { ChatLog } from "./chat-log";
+import { splitPreviewNews } from "@/lib/preview-news";
+import { ChatLog, TeamMessage } from "./chat-log";
 import { buildInChat, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
 import { Composer } from "./composer";
 import { TestPanel } from "./test-panel";
@@ -159,6 +160,18 @@ export function ChatPage({ me }: { me: Me }) {
     }
   };
   const working = snapshot.status === "submitted" || snapshot.status === "streaming";
+  // The camel team's messages waiting for the next message (which takes them to camel-builder), at the end of the chat;
+  // once one went with a message, it shows just before that message instead.
+  const delivered = useMemo(() => new Set(messages.flatMap((message) => (message.role === "user" ? splitPreviewNews(message.text).team.map((note) => note.id) : []))), [messages]);
+  const waitingTeam = (builder.data?.teamMessages ?? []).filter((message) => !delivered.has(message.id));
+  // A message sent while some waited took them along: asked again once camel-builder has answered it.
+  const refetchBuilder = builder.refetch;
+  const hadTeam = waitingTeam.length > 0;
+  const wasWorking = useRef(false);
+  useEffect(() => {
+    if (wasWorking.current && !working && hadTeam) void refetchBuilder();
+    wasWorking.current = working;
+  }, [working, hadTeam, refetchBuilder]);
 
   return (
     <div className="flex h-dvh min-w-0">
@@ -215,6 +228,9 @@ export function ChatPage({ me }: { me: Me }) {
             ) : chat ? (
               <ChatLog messages={messages} chat={chat} bots={list} me={me} onMention={onMention} />
             ) : null}
+            {snapshot.loaded
+              ? waitingTeam.map((message) => <TeamMessage key={message.id} note={message} at={Date.parse(message.at)} />)
+              : null}
           </div>
         </div>
         <div className="flex-none px-4">

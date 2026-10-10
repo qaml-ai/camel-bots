@@ -4,12 +4,14 @@ import type { CamelRun } from "../app/camelrun.ts";
 import { clip, opsEvent } from "./events.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import * as Q from "./queries.ts";
+import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
 
 /**
- * The operator API (docs/operations/observability.md): read-only JSON under /ops/, for scripts/ops.ts. Every request
- * carries `Authorization: Bearer <OPS_TOKEN>`; without OPS_TOKEN configured, /ops/ is not served at all (404). What it
+ * The operator API (docs/operations/observability.md): JSON under /ops/, for scripts/ops.ts. Every request carries
+ * `Authorization: Bearer <OPS_TOKEN>`; without OPS_TOKEN configured, /ops/ is not served at all (404). What it
  * answers is metadata: never tokens, client secrets, sessions or people's messages, except the builder's messages with
- * `content=1`, and every such read is recorded (ops_events `ops_content_read`).
+ * `content=1`, and every such read is recorded (ops_events `ops_content_read`). It reads only, except `POST
+ * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent.
  */
 export interface OpsApiConfig {
   db: Db;
@@ -37,8 +39,9 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (url.pathname !== "/ops" && !url.pathname.startsWith("/ops/")) return null;
     if (!config.token) return null;
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
-    if (request.method !== "GET") return json({ error: "read-only: GET only" }, 405);
     const [, , command, ...rest] = url.pathname.split("/");
+    if (command === "reply") return request.method === "POST" ? await reply(request) : json({ error: "POST /ops/reply" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
@@ -58,8 +61,9 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "health": return json(await Q.health(db));
         case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30)) });
         case "builder": return await builder(arg, query);
+        case "reports": return json({ reports: await recentReports(db, Q.sinceSeconds(query.get("since"), "7d")) });
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "inbox", "health", "findings", "notices"] }, 404);
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "inbox", "health", "findings", "notices", "reports", "POST reply"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -67,6 +71,25 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       return json({ error: clip(error) }, 500);
     }
   };
+
+  /** POST /ops/reply {to, text, author}: a reply from the team for a report's sender (`to`: the report's id) or a user. */
+  async function reply(request: Request): Promise<Response> {
+    const body = await request.json().catch(() => null) as { to?: unknown; text?: unknown; author?: unknown } | null;
+    if (!body || typeof body.to !== "string" || typeof body.text !== "string" || typeof body.author !== "string") {
+      return json({ error: "a JSON body: {\"to\": \"<report id, user id or name>\", \"text\": \"…\", \"author\": \"<who>\"}" }, 400);
+    }
+    try {
+      const sent = await sendTeamMessage(db, { to: body.to, text: body.text, author: body.author });
+      // Metadata only: never the text.
+      await opsEvent(db, "team_reply", sent.user.id, { message: sent.id, report: sent.report?.id ?? null, author: sent.author, chars: sent.text.length }, config.node ?? null);
+      return json({ message: sent }, 201);
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status) return json({ error: (error as Error).message }, status);
+      console.error(JSON.stringify({ type: "ops_api_failed", command: "reply", error: (error as Error).message }));
+      return json({ error: clip(error) }, 500);
+    }
+  }
 
   async function builder(user: string, query: URLSearchParams): Promise<Response> {
     if (!user) return json({ error: "whose builder: /ops/builder/<user id or name>" }, 400);

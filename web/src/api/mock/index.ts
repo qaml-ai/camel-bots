@@ -6,6 +6,7 @@ import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
 import { mockRuns, snowflake } from "./preview";
+import { teamMessageBlock } from "@/lib/preview-news";
 import { botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
@@ -537,6 +538,12 @@ export const mockApi: Api = {
       release: (bot, version) => mockApi.release(bot, version), rollback: (bot, version) => mockApi.rollback(bot, version), remove: (bot) => mockApi.deleteBot(bot),
       preview: (bot, request, commands) => mockPreview(bot, request, "builder", commands),
       news: () => mockRuns.news((bot) => state.bots.find((entry) => entry.bot.id === bot)?.bot.name),
+      team: () => {
+        const pending = (state.teamMessages ?? []).filter((message) => !message.delivered);
+        for (const message of pending) message.delivered = true;
+        save(state);
+        return pending.length ? pending.map(teamMessageBlock).join("\n\n") : null;
+      },
     }));
     // Each page that opens it lets go of its own listeners only, not another's.
     const mine = new Set<() => void>();

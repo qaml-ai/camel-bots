@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
-// operator token and prints compact tables. Read-only. The token is read from ~/.config/camel-bots/ops-token (mode
-// 0600; `login` writes it from Secrets Manager) and never printed.
+// operator token and prints compact tables. Read-only, but for `reply`. The token is read from
+// ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
 //   scripts/ops.ts users                       every user: signup, ref, last seen, builder turns, bots, events, failures, apps
@@ -14,10 +14,14 @@
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts findings                    the watcher's open and recent findings
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, by which channel (sends nothing)
+//   scripts/ops.ts reports [--since 7d]        issue reports from camel-builder (report_issue): id, user, summary, and our replies
+//   scripts/ops.ts reply <report id|user> "<text>" [--as <name>]   reply to the user, in their camel-builder chat: shown
+//                                              there as the camel team's, and given to camel-builder with their next message
+//                                              (no turn now, no AI). --as: who's writing (default: git user.name)
 // Add --json for the API's JSON. OPS_URL changes the server (default https://bots.camelai.com).
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 
 const TOKEN_FILE = join(homedir(), ".config", "camel-bots", "ops-token");
@@ -31,6 +35,7 @@ const asJson = flag("json") !== undefined;
 const since = flag("since");
 const content = flag("content") !== undefined;
 const reason = flag("reason");
+const as = flag("as");
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -56,8 +61,11 @@ function token(): string {
   return readFileSync(TOKEN_FILE, "utf8").trim();
 }
 
-async function get(path: string): Promise<any> {
-  const response = await fetch(new URL(`/ops/${path}`, base), { headers: { authorization: `Bearer ${token()}` }, signal: AbortSignal.timeout(60_000) });
+async function get(path: string, init: { method: string; body: unknown } | null = null): Promise<any> {
+  const response = await fetch(new URL(`/ops/${path}`, base), {
+    headers: { authorization: `Bearer ${token()}`, ...(init ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(60_000),
+    ...(init ? { method: init.method, body: JSON.stringify(init.body) } : {}),
+  });
   const body = await response.json().catch(() => null) as any;
   // A node without OPS_TOKEN (say, one still on an older revision mid-deploy) answers the web app's page instead.
   if (response.ok && body === null) die(`${base} answered a page, not the ops API: that node has no OPS_TOKEN (mid-deploy? try again in a minute)`);
@@ -209,6 +217,27 @@ const commands: Record<string, () => Promise<void> | void> = {
       shown.add(notice.reason);
       console.log(`\n--- message (${notice.reason}, for @${notice.bot.name}) ---\nSubject (email): ${notice.message.subject}\n\n${notice.message.text}`);
     }
+  },
+  async reports() {
+    const { reports } = await get(`reports?since=${encodeURIComponent(since || "7d")}`);
+    if (asJson) return void console.log(JSON.stringify(reports, null, 2));
+    const replyState = (reply: any) => reply.deliveredAt ? `delivered ${ago(reply.deliveredAt)}` : reply.seenAt ? `seen ${ago(reply.seenAt)}, pending` : "pending";
+    table(`${reports.length} reports in the last ${since || "7d"} (newest first); reply with: scripts/ops.ts reply <id> "<text>"`, reports.map((report: any) => ({
+      id: report.id, at: ago(report.at), kind: report.kind, user: report.user ? `${report.user.name} (${report.user.id})` : "(gone)", summary: report.summary,
+      reply: report.replies.length ? report.replies.map(replyState).join("; ") : "-",
+    })), 80);
+  },
+  async reply() {
+    const [to, ...words] = rest;
+    const text = words.join(" ").trim();
+    if (!to || !text) die("usage: scripts/ops.ts reply <report id|user id|user name> \"<text>\" [--as <name>]");
+    let author = as;
+    if (!author) { try { author = execFileSync("git", ["config", "user.name"], { encoding: "utf8" }).trim(); } catch { author = ""; } }
+    author ||= userInfo().username;
+    const { message } = await get("reply", { method: "POST", body: { to, text, author } });
+    if (asJson) return void console.log(JSON.stringify(message, null, 2));
+    console.log(`Saved ${message.id} for ${message.user.name} (${message.user.id})${message.report ? `, about report ${message.report.id}: ${message.report.summary}` : ""}.`);
+    console.log("Nothing was sent and no AI ran. They see it as the camel team's the next time they open camel-builder (web: when the chat loads; DM: before camel-builder's next reply), and camel-builder gets it with their next message. Track it with: scripts/ops.ts reports");
   },
 };
 

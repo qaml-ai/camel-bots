@@ -3776,6 +3776,45 @@
           "previewsUsd"
         ]
       },
+      "TeamMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "What the team wrote, as they wrote it (plain text)"
+          },
+          "report": {
+            "nullable": true,
+            "description": "The person's report it answers",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "summary"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "description": "When it was written (ISO 8601)"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "report",
+          "at"
+        ]
+      },
       "BuilderState": {
         "type": "object",
         "properties": {
@@ -3792,12 +3831,20 @@
             "nullable": true,
             "description": "The bot whose draft camel-builder has open, if any",
             "type": "string"
+          },
+          "teamMessages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamMessage"
+            },
+            "description": "Messages from the camel team not yet given to camel-builder, the oldest first: the chat shows them as the team's (asking marks them seen), and they go to camel-builder with the next message"
           }
         },
         "required": [
           "endpoint",
           "agentId",
-          "openBot"
+          "openBot",
+          "teamMessages"
         ]
       },
       "DiscordApp": {

@@ -1195,6 +1195,18 @@ export interface components {
             /** @description What the previews' AI spent of it today */
             previewsUsd: number;
         };
+        TeamMessage: {
+            id: string;
+            /** @description What the team wrote, as they wrote it (plain text) */
+            text: string;
+            /** @description The person's report it answers */
+            report: {
+                id: string;
+                summary: string;
+            } | null;
+            /** @description When it was written (ISO 8601) */
+            at: string;
+        };
         BuilderState: {
             /** @description The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint }) */
             endpoint: string;
@@ -1202,6 +1214,8 @@ export interface components {
             agentId: string | null;
             /** @description The bot whose draft camel-builder has open, if any */
             openBot: string | null;
+            /** @description Messages from the camel team not yet given to camel-builder, the oldest first: the chat shows them as the team's (asking marks them seen), and they go to camel-builder with the next message */
+            teamMessages: components["schemas"]["TeamMessage"][];
         };
         DiscordApp: {
             /** @description The application id */

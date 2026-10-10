@@ -25,7 +25,8 @@ import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
 import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, containsToken, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser } from "../discord/index.ts";
-import { MAX_MESSAGE, dailyBuilderLimit, type Builder } from "../api/builder.ts";
+import { MAX_MESSAGE, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
+import { ownWords, releaseTeamMessages, teamMessageDm } from "../api/team-messages.ts";
 import type { Bots } from "../api/bots.ts";
 import type { CamelRun, RequestRecord } from "./camelrun.ts";
 import { TurnStream, type StreamState } from "./stream.ts";
@@ -181,11 +182,17 @@ export class BuilderDm {
       insert into builder_dm_turns (id, owner, agent, channel, request, state, stream, lease_node, lease_until)
       values ($1, $2, $3, $4, $1, 'running', $5, $6, now() + $7 * interval '1 millisecond')`,
       [id, author.id, agent, channel, JSON.stringify(stream), this.options.node, BUILDER_DM_LIMITS.leaseMs]);
-    // What they tried in their bots' test channels since leads it, as from the web (Builder.previewNews).
-    const news = await builder.previewNews(author.id);
-    const said = skipped ? `${text}\n\n(${skipped} more file${skipped === 1 ? " was" : "s were"} too big to send along.)`.trim() : text;
+    // The camel team's messages waiting for them, and what they tried in their bots' test channels since, lead it, as
+    // from the web (Builder.lead). The team's are posted here first, as camel's own: just before camel-builder's reply.
+    const lead = await builder.lead(author.id);
+    for (const message of lead.team) {
+      try { await this.say(channel, teamMessageDm(message)); }
+      catch (error) { console.error(JSON.stringify({ type: "team_message_dm_failed", owner: author.id, message: message.id, error: (error as Error).message })); }
+    }
+    const own = ownWords(text);
+    const said = skipped ? `${own}\n\n(${skipped} more file${skipped === 1 ? " was" : "s were"} too big to send along.)`.trim() : own;
     const prompt = (to: string) => this.options.camelRun.prompt(to, {
-      text: news ? `${news}\n\n${said}` : said,
+      text: led(lead, said),
       requestId: id, from: { id: author.id, name: author.global_name || author.username }, metadata: { via: "discord" },
       ...(files.length ? { files } : {}),
     });
@@ -201,6 +208,8 @@ export class BuilderDm {
       }
     } catch (error) {
       await this.options.db.query("delete from builder_dm_turns where id = $1", [id]);
+      // Not given to camel-builder after all: they go with the next message.
+      await releaseTeamMessages(this.options.db, lead.team);
       const status = (error as { status?: number }).status;
       console.error(JSON.stringify({ type: "builder_dm_send_failed", owner: author.id, status, error: (error as Error).message }));
       return void await this.say(channel, status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."

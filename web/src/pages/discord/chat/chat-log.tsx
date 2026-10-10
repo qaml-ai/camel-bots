@@ -1,7 +1,7 @@
 import type { ToolPart, UserChatMessage } from "@camelai/run/chat";
-import { Check, ChevronRight, FlaskConical, LoaderCircle, Square, Users, Wrench, X } from "lucide-react";
+import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Square, Users, Wrench, X } from "lucide-react";
 import { watchAgent, type Watcher } from "@camelai/run/watch";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 import { api, type Bot, type BuilderChat, type Me } from "@/api";
 import { errorText } from "@/api/queries";
 import { CamelAvatar } from "@/components/discord/camel-mark";
@@ -10,7 +10,7 @@ import { UserAvatar } from "@/components/user-menu";
 import { type Block, chatRows, type Row } from "@/lib/chat-rows";
 import { commandText } from "@/lib/commands";
 import { findMentions } from "@/lib/mentions";
-import { splitPreviewNews } from "@/lib/preview-news";
+import { splitPreviewNews, type TeamNote } from "@/lib/preview-news";
 import { stepLabel, workLine } from "@/lib/steps";
 import { workerLine } from "@/lib/workers";
 import { discordTime } from "@/lib/time";
@@ -240,6 +240,39 @@ function NoticeRow({ row }: { row: Extract<Row, { kind: "notice" }> }) {
   );
 }
 
+/**
+ * A message from the camel team (the people who run camel bots), usually a reply to a report: never camel-builder's
+ * words, so never in its style. It waits in the chat until the person's next message, which takes it to camel-builder;
+ * after that it shows just before that message.
+ */
+export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
+  return (
+    <article aria-label="camel team" data-team-message={note.id} className="mt-[17px] grid grid-cols-[72px_minmax(0,1fr)] py-0.5 pr-12 max-md:pr-4">
+      <div className="flex justify-center pt-0.5">
+        <span aria-hidden className="grid size-10 place-items-center rounded-full bg-brand text-white">
+          <Megaphone className="size-5" />
+        </span>
+      </div>
+      <div className="min-w-0">
+        <p className="flex flex-wrap items-baseline gap-x-1.5 leading-[22px]">
+          <span className="font-medium text-dc-strong">camel team</span>
+          <span className="rounded-[3px] bg-brand px-1 text-[10px] leading-4 font-semibold tracking-wide text-white uppercase">Team</span>
+          <time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at)}</time>
+        </p>
+        <div className="mt-0.5 max-w-[640px] rounded-md border border-l-4 border-input border-l-brand bg-dc-embed px-3 py-2">
+          {note.report ? (
+            <p className="mb-1 text-xs text-muted-foreground">
+              About your report <code className="font-mono">{note.report.id}</code>
+              {note.report.summary ? `: ${note.report.summary}` : null}
+            </p>
+          ) : null}
+          <p className={cn(prose, "whitespace-pre-wrap")}>{note.text}</p>
+        </div>
+      </div>
+    </article>
+  );
+}
+
 function UserText({ message, mentions, onRetry }: { message: UserChatMessage; mentions: ReturnType<typeof withMentions>; onRetry: () => void }) {
   // What the person tried in a test channel went along with it, for camel-builder: folded away under their words.
   const { news, text } = splitPreviewNews(message.text);
@@ -302,12 +335,20 @@ export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Par
     if (row.kind === "work") return <WorkRow key={row.key} row={row} bots={bots} />;
     if (row.kind === "worker") return <WorkerRow key={row.key} row={row} bots={bots} />;
     if (row.kind === "notice") return <NoticeRow key={row.key} row={row} />;
-    if (row.kind === "user")
+    if (row.kind === "user") {
+      // The camel team's messages that went to camel-builder with it: shown as theirs, just before it.
+      const { team } = splitPreviewNews(row.message.text);
       return (
-        <Message key={row.key} who={me.name} label={me.name} at={row.at} grouped={row.grouped} avatar={<UserAvatar me={me} className="size-10 text-[40px]" initialClassName={initial} />}>
-          <UserText message={row.message} mentions={mentions} onRetry={() => void chat.retry(row.message.id)} />
-        </Message>
+        <Fragment key={row.key}>
+          {team.map((note) => (
+            <TeamMessage key={note.id} note={note} at={row.at} />
+          ))}
+          <Message who={me.name} label={me.name} at={row.at} grouped={row.grouped && !team.length} avatar={<UserAvatar me={me} className="size-10 text-[40px]" initialClassName={initial} />}>
+            <UserText message={row.message} mentions={mentions} onRetry={() => void chat.retry(row.message.id)} />
+          </Message>
+        </Fragment>
       );
+    }
     return (
       <Message key={row.key} who="camel-builder" label="camel-builder" at={row.at} grouped={row.grouped} avatar={<CamelAvatar className="size-10" />}>
         {row.blocks.map((block) => (

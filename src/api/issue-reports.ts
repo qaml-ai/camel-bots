@@ -197,6 +197,8 @@ export function reportEmail(row: { id: string; kind: string; summary: string; de
     "",
     "Recent tool calls this turn (oldest first):",
     ...(recentTools === null ? ["(couldn't be read)"] : recentTools.length ? recentTools.map((call: RecentTool) => `- ${call.tool}: ${call.error ? `error: ${call.error}` : "ok"}`) : ["(none)"]),
+    "",
+    `Reply to them in their camel-builder chat (no AI runs): scripts/ops.ts reply ${row.id} "<text>"`,
   ];
   return { subject: `[camel-bots ${row.kind}] ${oneLine}`, text: `${lines.join("\n")}\n` };
 }

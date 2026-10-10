@@ -1,4 +1,4 @@
-import type { Activity, Binding, Bot, Channel, DiscordApp, Guild, LogLine, Me, TokenRequest } from "../types";
+import type { Activity, Binding, Bot, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
@@ -44,6 +44,8 @@ export interface MockState {
   openBot?: string | null;
   /** Bot tokens camel-builder asked for. */
   tokenRequests?: TokenRequest[];
+  /** Messages from the camel team (`?mockTeam`): shown in the chat until the next message takes them to camel-builder. */
+  teamMessages?: Array<TeamMessage & { delivered?: boolean }>;
 }
 
 export type Kind = "dice" | "trivia" | "welcome" | "poll" | "general";
@@ -397,6 +399,9 @@ export function load(): MockState {
   const scenario = params.get("mock");
   if (scenario) {
     const state = seedState(scenario);
+    // `?mockTeam`: a reply from the camel team to a report, waiting in the chat.
+    if (params.has("mockTeam"))
+      state.teamMessages = [{ id: "tm_mock1", text: "Thanks for the report! The test channel froze because of a bug on our side. It's fixed now; try /roll again.", report: { id: "Rp0rt1d2e3f4g5h6", summary: "The test channel stopped answering /roll" }, at: new Date().toISOString() }];
     save(state);
     return state;
   }

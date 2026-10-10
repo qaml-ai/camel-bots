@@ -406,7 +406,10 @@ export type WorkerToken = z.infer<typeof workerTokenSchema>;
 export const builderBudgetSchema = z.object({ dailyUsd: z.number(), spentUsd: z.number(), previewsUsd: z.number() });
 export type BuilderBudget = z.infer<typeof builderBudgetSchema>;
 
-export const builderStateSchema = z.object({ endpoint: z.string(), agentId: z.string().nullable(), openBot: z.string().nullable() });
+/** A message from the camel team to the person, not yet given to camel-builder: the chat shows it as the team's. */
+export const teamMessageSchema = z.object({ id: z.string(), text: z.string(), report: z.object({ id: z.string(), summary: z.string() }).nullable(), at: z.string() });
+export type TeamMessage = z.infer<typeof teamMessageSchema>;
+export const builderStateSchema = z.object({ endpoint: z.string(), agentId: z.string().nullable(), openBot: z.string().nullable(), teamMessages: z.array(teamMessageSchema) });
 export type BuilderState = z.infer<typeof builderStateSchema>;
 
 /**

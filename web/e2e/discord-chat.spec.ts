@@ -308,3 +308,22 @@ test("when the page's own answer to a token request fails too, the card says so 
   await expect(page.getByText("Say the word and I'll move @penny onto it.")).toBeVisible();
   await expect(card.getByRole("button", { name: "Tell camel-builder" })).toHaveCount(0);
 });
+
+test("a reply from the camel team waits in the chat as the team's, then shows before the message that took it to camel-builder", async ({ page }) => {
+  await open(page, "&mockTeam");
+  const team = page.getByRole("article", { name: "camel team" });
+  // At the end of the chat, as the team's (not camel-builder's), with the report it answers.
+  await expect(team).toHaveCount(1);
+  await expect(team).toContainText("It's fixed now; try /roll again.");
+  await expect(team).toContainText("About your report Rp0rt1d2e3f4g5h6: The test channel stopped answering /roll");
+  await expect(replies(page).filter({ hasText: "It's fixed now" })).toHaveCount(0);
+  await noSideScroll(page);
+
+  // The next message takes it to camel-builder: it then shows once, just before that message.
+  await ask(page, "@penny thanks, it works");
+  await expect(team).toHaveCount(1);
+  const mine = page.getByRole("article", { name: "Rowan" }).last();
+  await expect(mine).toContainText("@penny thanks, it works");
+  await expect(mine).not.toContainText("team-message");
+  expect(await team.evaluate((element, user) => !!(element.compareDocumentPosition(user!) & Node.DOCUMENT_POSITION_FOLLOWING), await mine.elementHandle())).toBe(true);
+});

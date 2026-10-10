@@ -5,7 +5,8 @@ import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { resumeId } from "../app/builder-dm.ts";
-import { MAX_MESSAGE, type Builder } from "./builder.ts";
+import { MAX_MESSAGE, led, type Builder } from "./builder.ts";
+import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages.ts";
 import type { Bots } from "./bots.ts";
 import { ApiError } from "./http.ts";
 import { nameFromApp, uniqueName } from "./names.ts";
@@ -175,10 +176,10 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     if (refused) throw new ToolError(refused);
     // A plain reply while camel-builder waits on its question answers the question, as in DMs.
     const answering = await answer(owner, agent, text);
-    if (answering) return { agent, requestId: answering };
+    if (answering) return { agent, requestId: answering, team: [] as TeamMessage[] };
     const requestId = `mcp_${randomBytes(12).toString("hex")}`;
-    const news = await builder.previewNews(owner.id);
-    const prompt = (to: string) => camelRun.prompt(to, { text: news ? `${news}\n\n${text}` : text, requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" } });
+    const lead = await builder.lead(owner.id);
+    const prompt = (to: string) => camelRun.prompt(to, { text: led(lead, ownWords(text)), requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" } });
     try {
       try { await prompt(agent); }
       catch (error) {
@@ -189,12 +190,14 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         await prompt(agent);
       }
     } catch (error) {
+      // Not given to camel-builder after all: they go with the next message.
+      await releaseTeamMessages(db, lead.team);
       const status = (error as { status?: number }).status;
       console.error(JSON.stringify({ type: "mcp_builder_send_failed", owner: owner.id, status, error: (error as Error).message }));
       throw new ToolError(status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.");
     }
-    return { agent, requestId };
+    return { agent, requestId, team: lead.team };
   };
 
   /** Answer camel-builder's pending question with `text` when it fits every question; the turn it resumes, or null. */
@@ -220,9 +223,11 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   /** Start a turn (or answer camel-builder's question) and follow it a while. */
   const turn = async (owner: Owner, text: string) => {
-    const { agent, requestId } = await send(owner, text);
+    const { agent, requestId, team } = await send(owner, text);
     console.log(JSON.stringify({ type: "mcp_builder_turn", owner: owner.id, request: requestId }));
-    return follow(owner, agent, requestId, Date.now() + turnWaitMs);
+    const result = await follow(owner, agent, requestId, Date.now() + turnWaitMs);
+    // The camel team's messages that went with it, to show the person as the team's (camel-builder knows of them).
+    return team.length ? { ...result, teamMessages: team.map(message => ({ from: "camel team", text: message.text, report: message.report })) } : result;
   };
 
   // --- Tools ---
@@ -272,7 +277,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   define({
     name: "message_builder", title: "Message camel-builder", invoking: "Asking camel-builder", invoked: "camel-builder answered",
-    description: "Send camel-builder a message: change a bot, fix it, try it, ask how it works, or answer camel-builder's question. Returns its reply, or status working with a requestId for get_builder_reply. camel-builder edits and saves the bot's draft; publishing, rolling back and deleting always wait for the person.",
+    description: "Send camel-builder a message: change a bot, fix it, try it, ask how it works, or answer camel-builder's question. Returns its reply, or status working with a requestId for get_builder_reply. camel-builder edits and saves the bot's draft; publishing, rolling back and deleting always wait for the person. teamMessages, when there are any, are messages to the person from the camel team (the people who run camelBots): show them to the person as the team's, not camel-builder's.",
     input: z.object({
       message: z.string().trim().min(1).max(MAX_MESSAGE - 100).describe("The person's message, in their words"),
       bot: botArg.optional().describe("The bot it is about (name or id), when there is one"),

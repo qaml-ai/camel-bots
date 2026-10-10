@@ -216,10 +216,17 @@ export const BuilderBudget = z.object({
   previewsUsd: z.number().describe("What the previews' AI spent of it today"),
 }).meta({ id: "BuilderBudget" });
 
+export const TeamMessage = z.object({
+  id: z.string(), text: z.string().describe("What the team wrote, as they wrote it (plain text)"),
+  report: z.object({ id: z.string(), summary: z.string() }).nullable().describe("The person's report it answers"),
+  at: z.string().describe("When it was written (ISO 8601)"),
+}).meta({ id: "TeamMessage" });
+
 export const BuilderState = z.object({
   endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
   agentId: z.string().nullable().describe("The user's camel-builder agent; null until the chat first opens"),
   openBot: z.string().nullable().describe("The bot whose draft camel-builder has open, if any"),
+  teamMessages: z.array(TeamMessage).describe("Messages from the camel team not yet given to camel-builder, the oldest first: the chat shows them as the team's (asking marks them seen), and they go to camel-builder with the next message"),
 }).meta({ id: "BuilderState" });
 
 export const DiscordApp = z.object({
