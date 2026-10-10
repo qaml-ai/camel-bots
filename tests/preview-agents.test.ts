@@ -112,8 +112,8 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   assert.deepEqual(definition[1].fields.mcpServers[0].allowTools, ["lookup"]);
   const prompt = agent.prompts[0];
   assert.equal(prompt.text, "helper, where is order a-1?");
-  // A quarter of the day's camel-builder budget ($10), all of it left.
-  assert.deepEqual((prompt as { spendLimit?: unknown }).spendLimit, { usd: 2.5 });
+  // A quarter of the day's camel-builder budget ($50), all of it left.
+  assert.deepEqual((prompt as { spendLimit?: unknown }).spendLimit, { usd: 12.5 });
 
   // The answer's run shows at once, as the agent working; then what it writes, as it streams.
   const runs = async () => (await call("GET", `/api/bots/${bot.id}/preview`)).body.runs as Array<{ seq: number; actor: string; code: string; request: any; outcome: any; actions: any[]; costUsd: number }>;

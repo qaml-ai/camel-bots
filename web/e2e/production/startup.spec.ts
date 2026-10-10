@@ -45,7 +45,7 @@ test("a signed-in install return opens the channel picker, and home still render
       [`/api/bots/${botId}/events`]: { items: [], nextCursor: null },
       [`/api/bots/${botId}/logs`]: { items: [], nextCursor: null },
       "/api/builder": { endpoint: "/builder", agentId: null, openBot: null },
-      "/api/builder/budget": { dailyUsd: 10, spentUsd: 0, previewsUsd: 0 },
+      "/api/builder/budget": { dailyUsd: 50, spentUsd: 0, previewsUsd: 0 },
     };
     if (path.startsWith("/api/builder/chat")) return route.fulfill({ status: 503, json: { error: "offline" } });
     if (path in responses) return route.fulfill({ json: responses[path] });

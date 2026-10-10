@@ -47,7 +47,7 @@ password or a token.
   - `publish_bot`: also shows the card.
   - `get_install_link`: Discord's one-screen install link, valid 30 minutes, which works without a camelBots session.
 
-  Everything goes through the web app's code (Bots, Builder): the same budget ($10 a day, 20 messages in 10 minutes),
+  Everything goes through the web app's code (Bots, Builder): the same budget ($50 a day, 120 messages in 10 minutes),
   the same one conversation with camel-builder (the web chat shows turns started from ChatGPT), and the same install
   link. Publishing, rolling back, deleting and uninstalling never happen through camel-builder here. When it asks to
   publish, the answer points to `publish_bot`, and the rest point to the bot's page.
@@ -103,7 +103,7 @@ The package is ready except for the demo video, the domain token and the reviewe
    ```
    The account has no Discord: it builds, tries (the test channel), publishes and gets install links, but finishing an
    install needs a Discord account that manages a server. Review case P5 says so. Its builder budget is the normal
-   $10 a day.
+   $50 a day.
 4. **Try it in ChatGPT first (developer mode).** Settings, Security and login, turn on Developer mode. Then at
    https://chatgpt.com/plugins select +, name it camelBots, URL `https://bots.camelai.com/mcp`, authentication OAuth.
    ChatGPT registers itself, so there is no client id, secret or redirect URI to enter. Sign in (Discord, or the

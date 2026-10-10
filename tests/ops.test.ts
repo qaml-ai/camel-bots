@@ -227,7 +227,7 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
     await db.query(`insert into ops_events (kind, detail) values ('http_5xx', '{"method":"GET","route":"/api/bots/:id","status":500}')`);
   }
   await db.query("insert into users (id, name, created_at) values ('300000000000000099', 'Quiet', now() - interval '45 minutes')");
-  await db.query(`insert into ops_events (kind, subject, detail) values ('builder_budget', '300000000000000099', '{"dailyUsd":10}')`);
+  await db.query(`insert into ops_events (kind, subject, detail) values ('builder_budget', '300000000000000099', '{"dailyUsd":50}')`);
   // Builder use from Discord DMs or the ChatGPT app counts as much as from the web.
   await db.query("insert into users (id, name, created_at) values ('300000000000000097', 'Dm', now() - interval '45 minutes'), ('300000000000000098', 'Mcp', now() - interval '45 minutes')");
   await db.query("insert into builder_dm_turns (id, owner, agent, channel, request, state) values ('dm_x', '300000000000000097', 'agent-dm', '700000000000000001', 'dm_x', 'ended')");
@@ -238,7 +238,7 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.ok(keys.includes("http_5xx"), keys.join());
   assert.ok(keys.includes("funnel:300000000000000099"), keys.join());
   assert.ok(!keys.includes(`funnel:${ANA.id}`), "Ana built");
-  assert.equal(found.find(finding => finding.check === "builder_budget")?.summary, "Quiet hit today's camel-builder budget ($10)");
+  assert.equal(found.find(finding => finding.check === "builder_budget")?.summary, "Quiet hit today's camel-builder budget ($50)");
   assert.ok(!keys.includes("funnel:300000000000000097"), "built in DMs");
   assert.ok(!keys.includes("funnel:300000000000000098"), "built from the ChatGPT app");
 

@@ -113,16 +113,16 @@ test("AI in the test channel is real and costs: each answer says what, and the d
   await open(page);
   await message(page).fill("@mochi ");
   const channel = panel(page, "mochi");
-  await expect(channel.getByText("AI today: $0.42 of $10.00")).toBeVisible();
+  await expect(channel.getByText("AI today: $0.42 of $50.00")).toBeVisible();
   const field = channel.getByRole("combobox", { name: "Message #try-mochi" });
   await field.fill("mochi, hi");
   await field.press("Enter");
   await expect(channel.getByText("AI $0.0031")).toBeVisible();
-  await expect(channel.getByText("AI today: $0.42 of $10.00")).toBeVisible();
+  await expect(channel.getByText("AI today: $0.42 of $50.00")).toBeVisible();
   await field.fill("mochi, again");
   await field.press("Enter");
   await expect(channel.getByText("AI $0.0031")).toHaveCount(2);
-  await expect(channel.getByText("AI today: $0.43 of $10.00")).toBeVisible();
+  await expect(channel.getByText("AI today: $0.43 of $50.00")).toBeVisible();
 });
 
 test("the test channel's ⏰ lists what the bot scheduled, and runs one now", async ({ page }) => {

@@ -24,7 +24,7 @@ let rev = 0;
 let told = 0;
 /** What the pretend camel-builder's own turns spent today, and the day's budget. */
 const BUILDER_SPENT = 0.42;
-const DAILY_USD = 10;
+const DAILY_USD = 50;
 
 /** An id that reads like Discord's. */
 let ids = 0;
