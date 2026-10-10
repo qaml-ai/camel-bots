@@ -35,6 +35,8 @@ export const THRESHOLDS = Object.freeze({
   http5xx: { windowMin: 10, count: 5 },
   /** A new user with no builder message (web, DM or MCP) and no bot `afterMin` after signing up (looked at until `untilMin`). */
   funnel: { afterMin: 30, untilMin: 90 },
+  /** A bot's mass moderation: `actions` bans, kicks and timeouts in `windowMin` (told, never stopped). */
+  massModeration: { windowMin: 10, actions: 50 },
   /** A drain that took longer than this. */
   drainMs: 90_000,
   /** camelRun's spend this UTC month against the tenant's cap (maxMonthlyCost): warn at `warn`, critical at `critical`. */
@@ -98,7 +100,7 @@ export interface Finding {
 export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date } = {}): Promise<Finding[]> {
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db), camelRunSpend(db, options.now ?? new Date()), guilds(db)]);
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db), massModeration(db), camelRunSpend(db, options.now ?? new Date()), guilds(db)]);
   return results.flat();
 }
 
@@ -114,6 +116,21 @@ async function botFailures(db: Db): Promise<Finding[]> {
     key: `bot_failures:${row.bot}`, check: "bot_failures", severity: "warn",
     summary: `@${row.name ?? row.bot}: ${row.failed} of ${row.n} events failed in ${windowMin} min`,
     detail: { bot: row.bot, failed: row.failed, events: row.n, example: row.example ? clip(row.example, 200) : null },
+  }));
+}
+
+/** A bot banning, kicking or timing out many members at once (discord_actions): a runaway or a raid, for us to look at. */
+async function massModeration(db: Db): Promise<Finding[]> {
+  const { windowMin, actions } = THRESHOLDS.massModeration;
+  const { rows } = await db.query(`
+    with recent as (select bot, guild, action from discord_actions where done and action in ('ban', 'kick', 'timeout') and at > now() - make_interval(mins => $1))
+    select r.bot, d.name, count(*)::int as n, count(distinct r.guild)::int as guilds,
+      (select jsonb_object_agg(action, k) from (select action, count(*)::int as k from recent x where x.bot = r.bot group by action) t) as actions
+    from recent r left join discord_bots d using (bot) group by 1, 2 having count(*) >= $2`, [windowMin, actions]);
+  return rows.map(row => ({
+    key: `mass_moderation:${row.bot}`, check: "mass_moderation", severity: "warn",
+    summary: `@${row.name ?? row.bot}: ${row.n} bans, kicks and timeouts in ${windowMin} min (${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
+    detail: { bot: row.bot, actions: row.actions, guilds: row.guilds },
   }));
 }
 
@@ -506,6 +523,8 @@ export class OpsWatcher {
     if (Date.now() - this.prunedAt > 3600_000) {
       this.prunedAt = Date.now();
       await pruneOpsEvents(db).catch(error => console.error(JSON.stringify({ type: "ops_events_prune_failed", error: (error as Error).message })));
+      await db.query("delete from discord_actions where at < now() - interval '30 days'")
+        .catch(error => console.error(JSON.stringify({ type: "discord_actions_prune_failed", error: (error as Error).message })));
     }
     console.log(JSON.stringify({ type: "metric", name: "ops_watcher", found: found.length, opened: opened.length, resolved: resolved.length, emailed }));
     return { found: found.length, opened: opened.length, resolved: resolved.length, emailed, digest: sentDigest };

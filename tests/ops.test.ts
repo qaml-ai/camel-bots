@@ -250,6 +250,25 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.ok(!sent[0].text.includes(SECRETS.botToken));
 });
 
+test("a bot's mass moderation (50 bans, kicks and timeouts in 10 minutes) is found, to tell us, not to stop it", async () => {
+  const insert = (n: number, action: string, minutesAgo = 1, done = true) => db.query(`
+    insert into discord_actions (bot, key, guild, action, target, done, at)
+    select 'b0123456789abcdef', $1 || g, $2, $3, '300000000000000050', $4, now() - make_interval(mins => $5) from generate_series(1, $6) g`,
+    [`${action}-${minutesAgo}-${done}-`, GUILD, action, done, minutesAgo, n]);
+  await insert(30, "ban");
+  await insert(10, "kick");
+  // Neither old ones, nor ones not done, nor role changes count.
+  await insert(20, "ban", 30);
+  await insert(20, "ban", 1, false);
+  await insert(20, "addRole");
+  const key = "mass_moderation:b0123456789abcdef";
+  assert.ok(!(await detect(db)).some(finding => finding.key === key));
+  await insert(10, "timeout");
+  const found = (await detect(db)).find(finding => finding.key === key);
+  assert.deepEqual([found?.severity, found?.summary, found?.detail], ["warn", "@mochi: 50 bans, kicks and timeouts in 10 min (1 server)", { bot: "b0123456789abcdef", actions: { ban: 30, kick: 10, timeout: 10 }, guilds: 1 }]);
+  await db.query("delete from discord_actions");
+});
+
 test("camelRun's monthly spend opens a finding at 50% and at 80% of the cap, with its pace and the day it would hit the cap", async () => {
   const now = new Date("2026-10-10T12:00:00Z");
   let spent = 400;
