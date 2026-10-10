@@ -204,11 +204,11 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   `{ text, json? }` (`json: true` asks for a JSON object). Billed to the bot's owner, within a daily budget (in a
   preview, the person's camel-builder budget, never the bot's).
 - `ctx.transcribe(attachment, { language?, prompt? })`: what an audio attachment says, `{ text, language, seconds }`
-  (25 MB and 30 min at most; billed to the same budget). Only when the bot needs it: nothing is transcribed unasked.
+  (25 MB and 30 min at most; billed to the same budget).
   `ctx.ai({ prompt, audio: [attachment] })` and `agent.send(text, { audio: [attachment] })` transcribe it for you (5
   at most; `text` may be ""): `send(event.message.content, { audio: event.message.attachments?.filter(a => a.voice) })`.
-- `ctx.images.generate({ prompt, size?, quality?, images? })`: an image (about 10 s; billed to the AI budget, about
-  $0.01, $0.05 at `quality: "high"`, which can take over a minute); `images` (4 at most) to edit or combine. Put it in
+- `ctx.images.generate({ prompt, size?, quality?, images? })`: an image (AI budget; about 10 s and $0.01, or up to a
+  minute and $0.05 at `quality: "high"`); `images` (4 at most) to edit or combine. Put it in
   `files` (or edit it again) in the same event: `await ctx.reply({ files: [await ctx.images.generate({ prompt })] })`.
 - `ctx.schedule.at(name, when, data?)`: run the `schedule` handler once, later: for reminders, timeouts and
   follow-ups. `when` is a delay in ms, a `Date` or an ISO-8601 string, 1 s to a year ahead (a past time is refused),
@@ -234,8 +234,8 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   },
   ```
 - `ctx.log(...values)` (and `console.log/warn/error`): into the bot's logs, which its owner sees.
-- Threads, channels and message history (`ctx.discord.createThread`, `fetchMessages`, ...): below. Tickets are private
-  threads in the bot's channel.
+- Threads, channels, message history, moderation and roles (`ctx.discord.createThread`, `fetchMessages`, `ban`,
+  `addRole`, ...): below. Tickets are private threads in the bot's channel; verification is a button that gives a role.
 
 ## Agents: conversations with tools
 
