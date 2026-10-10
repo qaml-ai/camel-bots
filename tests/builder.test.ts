@@ -123,6 +123,14 @@ test("the system prompt fits a definition's 32,000 characters, with room to grow
   assert.match(BUILDER_INSTRUCTIONS, /`read_sdk_reference` returns them in full/);
 });
 
+test("the builder never asks for a token or secret in the chat, warns at once when one is pasted, and explains needs_token", () => {
+  // BYOB apps had their tokens reset minutes after connecting: a token posted where Discord scans gets reset.
+  const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
+  assert.match(prompt, /Never ask for a bot token or client secret in the chat: always send its card \(`request_bot_token`, `request_client_secret`\)/);
+  assert.match(prompt, /If they paste a token anyway .*never repeat it; tell them at once that Discord will likely reset it, have them reset it on the app's Bot page, and send the card/);
+  assert.match(prompt, /An app that `needs_token`: explain the likely reason \(its token was posted somewhere Discord scans.*\), then send the card/);
+});
+
 test("the builder is told to check a bot's channels when messages don't arrive, and to offer adding the channel", () => {
   // glitchdark: its owner moved to a channel the bot wasn't in, and heard nothing; nothing pointed at the binding.
   assert.match(BUILDER_INSTRUCTIONS, /doesn't get my messages" in a channel: `list_installs` first\. A channel it isn't in: say so, and offer to add it\s+\(`add_channel`; on the camel app, `request_install`\)/);
