@@ -70,6 +70,62 @@
         }
       }
     },
+    "/api/ops/{tool}": {
+      "get": {
+        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query",
+        "operationId": "getApiOpsBy_tool",
+        "parameters": [
+          {
+            "name": "tool",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default)"
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "events_hourly: 1 to 168 (72 by default)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsRows"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/guilds": {
       "get": {
         "summary": "Servers the user manages, and whether the camel app is in each",
@@ -2343,6 +2399,10 @@
           "notifyOffline": {
             "type": "boolean",
             "description": "Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"
+          },
+          "ops": {
+            "type": "boolean",
+            "description": "Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"
           }
         },
         "required": [
@@ -2350,7 +2410,29 @@
           "name",
           "avatarUrl",
           "email",
-          "notifyOffline"
+          "notifyOffline",
+          "ops"
+        ]
+      },
+      "OpsRows": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {}
+            },
+            "description": "One per account, bot, day, hour, finding or node: counts, names and times only"
+          },
+          "summary": {
+            "description": "health only: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy",
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "rows"
         ]
       },
       "UpdateMe": {
