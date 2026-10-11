@@ -185,8 +185,15 @@ function HealthTiles({ health }: { health: UseQueryResult<OpsHealth> }) {
   const live = health.data?.rows.filter((node) => node.live).length;
   const gateway = summary ? summary.gateway_closed_24h + summary.gateway_stalled_24h + summary.gateway_fatal_24h : 0;
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
       <Stat label="Open findings" tone={summary?.open_findings ? "warn" : undefined}>{summary ? count(summary.open_findings) : loading}</Stat>
+      <Stat
+        label="Owners not reached"
+        tone={summary?.owners_unreached ? "warn" : undefined}
+        sub={summary?.own_apps_down !== undefined ? `No DM or email got through; they see it on the site. ${count(summary.own_apps_down)} own ${summary.own_apps_down === 1 ? "app" : "apps"} down` : undefined}
+      >
+        {summary ? (summary.owners_unreached !== undefined ? count(summary.owners_unreached) : "—") : loading}
+      </Stat>
       <Stat label="camelRun this month" sub={money?.cap ? `of ${money.cap} cap` : summary ? "No cap known" : undefined}>
         {money ? money.spent : loading}
         {money?.share !== null && money?.share !== undefined ? <Meter share={money.share} label="camelRun spend of this month's cap" /> : null}

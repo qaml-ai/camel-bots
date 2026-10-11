@@ -1,6 +1,7 @@
 import type { Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
 import { clip } from "./events.ts";
+import { reachSummary } from "./owner-notices.ts";
 
 /**
  * What the operator API answers (src/ops/api.ts), read from Postgres. Every query names its columns: tokens, client
@@ -239,6 +240,8 @@ export async function health(db: Db) {
     db.query("select key, shard, total, saved_at from discord_gateway_sessions order by saved_at desc limit 10"),
     db.query("select count(*)::int as open from ops_findings where resolved_at is null"),
   ]);
+  // Emails go in production (SES): an owner with an address isn't unreached until that failed too.
+  const notices = await reachSummary(db, true);
   const { rows: state } = await db.query("select key, value from ops_state where key in ('camelrun_spend', 'guild_count')");
   const kept = (key: string) => { try { const row = state.find(entry => entry.key === key); return row ? JSON.parse(row.value) : null; } catch { return null; } };
   return {
@@ -250,6 +253,8 @@ export async function health(db: Db) {
     openFindings: findings.rows[0].open as number,
     camelRunSpend: kept("camelrun_spend") as { month: string; spentUsd: number; capUsd: number; at: string } | null,
     guilds: kept("guild_count") as { count: number; at: string } | null,
+    /** Own apps down now (open incidents), and the owners no notice reached (src/ops/owner-notices.ts: incidentReach). */
+    ownerNotices: notices,
   };
 }
 

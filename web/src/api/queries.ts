@@ -2,12 +2,13 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { toast } from "sonner";
 import { errorText } from "@/lib/errors";
 import { api } from "./index";
-import { ApiError, type Bot, type BotPatch, type DiscordApp, type Guild } from "./types";
+import { ApiError, type Bot, type BotPatch, type DiscordApp, type Guild, type OwnerProblem } from "./types";
 
 /** Server state: query keys and the hooks the screens use. */
 
 export const keys = {
   me: ["me"] as const,
+  problems: ["me", "problems"] as const,
   guilds: ["guilds"] as const,
   channels: (guildId: string, botId?: string) => ["guilds", guildId, "channels", botId ?? ""] as const,
   bots: ["bots"] as const,
@@ -24,6 +25,20 @@ export const keys = {
 };
 
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.me(), staleTime: 5 * 60_000 });
+/** What's wrong with the person's own apps' bots (the owner notices' incidents), asked again every 2 minutes, as they are kept. */
+export const useOwnerProblems = (enabled = true) => useQuery({ queryKey: keys.problems, queryFn: () => api.problems(), enabled, refetchInterval: 2 * 60_000 });
+/** Dismiss a problem that's back: gone at once. */
+export function useDismissProblem() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.dismissProblem(id),
+    onMutate: (id) => client.setQueryData<OwnerProblem[]>(keys.problems, (problems) => problems?.filter((problem) => problem.id !== id)),
+    onError: (error) => {
+      toast.error(errorText(error));
+      void client.invalidateQueries({ queryKey: keys.problems });
+    },
+  });
+}
 export const useGuilds = (enabled = true) => useQuery({ queryKey: keys.guilds, queryFn: () => api.guilds(), enabled });
 const iconsById = (guilds: Guild[]) => new Map(guilds.map((guild) => [guild.id, guild.iconUrl ?? null]));
 /**
@@ -111,6 +126,8 @@ export const useAppGuilds = (id: string | null, poll = false) =>
 export function storeApp(client: QueryClient, app: DiscordApp) {
   client.setQueryData(keys.app(app.id), app);
   client.setQueryData<DiscordApp[]>(keys.apps, (apps) => apps && (apps.some((candidate) => candidate.id === app.id) ? apps.map((candidate) => (candidate.id === app.id ? app : candidate)) : [app, ...apps]));
+  // A new token, say: a problem it fixes goes from the list (the server stops showing it as soon as the app is up).
+  void client.invalidateQueries({ queryKey: keys.problems });
   if (app.botId) {
     const summary = { id: app.id, name: app.name, avatarUrl: app.avatarUrl, status: app.status };
     const bot = client.getQueryData<Bot>(keys.bot(app.botId));

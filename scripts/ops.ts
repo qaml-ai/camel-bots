@@ -38,6 +38,9 @@ const reason = flag("reason");
 const as = flag("as");
 const [command, ...rest] = args;
 
+/** A Discord error's code and words ("50278 Cannot send messages to this user due to having no mutual guilds"), or the detail as is. */
+const discordCode = (detail: string) => /failed: \d+ \((\d+)\) (.*)$/.exec(detail)?.slice(1).join(" ") ?? detail;
+
 function die(message: string): never { console.error(message); process.exit(1); }
 
 function login() {
@@ -205,10 +208,11 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { sending, notices } = await get("notices");
     if (asJson) return void console.log(JSON.stringify({ sending, notices }, null, 2));
     console.log(`Owner notices: sending is ${sending ? "ON" : "off (OWNER_NOTICES is not \"send\")"}. Nothing is sent by this command.`);
-    table(`${notices.length} own apps down now`, notices.map((notice: any) => ({
+    const unreached = new Set(notices.filter((notice: any) => notice.reach === "unreached").map((notice: any) => notice.user.id));
+    table(`${notices.length} own apps down now; ${unreached.size} ${unreached.size === 1 ? "owner" : "owners"} not reached (they see it only on the site)`, notices.map((notice: any) => ({
       user: `${notice.user.name ?? "?"} (${notice.user.id})${notice.user.optedOut ? " opted out" : ""}`, bot: `@${notice.bot.name}`, app: `${notice.app.name} (${notice.app.id})`,
-      why: notice.reason, since: ago(notice.since), due: notice.due ? "yes" : "not yet",
-      dm: notice.dm.state === "would_send" ? `would send; ${notice.dm.reach.likely ? "likely reachable" : "likely NOT reachable"}: ${notice.dm.reach.why}` : `${notice.dm.state}${notice.dm.result ? `: ${notice.dm.result}` : ""}`,
+      why: notice.reason, since: ago(notice.since), due: notice.due ? "yes" : "not yet", reach: notice.reach ?? "?",
+      dm: notice.dm.state === "would_send" ? `would send; ${notice.dm.reach.likely ? "likely reachable" : "likely NOT reachable"}: ${notice.dm.reach.why}` : `${notice.dm.state}${notice.dm.result ? `: ${notice.dm.result}` : ""}${notice.dm.detail ? ` (${discordCode(notice.dm.detail)})` : ""}`,
       email: notice.email.state === "no_email" ? "no email" : `${notice.email.state} ${notice.email.address}${notice.email.result ? `: ${notice.email.result}` : ""}`,
     })), 90);
     const shown = new Set<string>();

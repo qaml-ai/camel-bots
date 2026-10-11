@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import type { Bot, BuilderChat, Me } from "@/api";
 import { errorText, useBots } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { OwnerProblems } from "@/components/discord/owner-problems";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -187,6 +188,7 @@ export function ChatPage({ me }: { me: Me }) {
             </Button>
           ) : null}
         </header>
+        <OwnerProblems className="max-h-[40dvh] flex-none overflow-y-auto border-b px-4 py-3" />
         <p aria-live="polite" className="sr-only">
           {asking ?? ""}
         </p>

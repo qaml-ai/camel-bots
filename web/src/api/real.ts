@@ -5,7 +5,7 @@ import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsBotSchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsSignupSchema, opsUserSchema,
-  ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema,
+  ideaSchema, ideaStartedSchema, meSchema, ownerProblemSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -44,6 +44,10 @@ export const realApi: Api = {
   },
   updateMe(patch) {
     return json(meSchema, "PATCH", "/api/me", patch);
+  },
+  problems: () => json(ownerProblemSchema.array(), "GET", "/api/me/problems"),
+  async dismissProblem(id) {
+    await request("POST", `/api/me/problems/${enc(id)}/dismiss`);
   },
   signIn() {
     window.location.assign(signInUrl(window.location));

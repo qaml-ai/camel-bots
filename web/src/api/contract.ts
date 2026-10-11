@@ -1,7 +1,7 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
   OpsBot, OpsFinding, OpsHealth, OpsHour, OpsSignup, OpsUser,
-  Activity, AppCheck, BotChanges, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
+  Activity, AppCheck, BotChanges, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, OwnerProblem, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -40,6 +40,10 @@ export interface Api {
   me(): Promise<Me | null>;
   /** Change the account's settings: whether they're told when a bot goes offline. */
   updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
+  /** What's wrong with their own apps' bots (GET /api/me/problems): showing one that's down tells the server they know. */
+  problems(): Promise<OwnerProblem[]>;
+  /** Dismiss one once it's back (409 still_down while it isn't). */
+  dismissProblem(id: string): Promise<void>;
   /** Sign in with Discord, and come back to this page (lib/sign-in.ts). */
   signIn(): void;
   signOut(): Promise<void>;

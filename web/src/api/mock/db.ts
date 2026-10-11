@@ -44,6 +44,11 @@ export interface MockState {
   openBot?: string | null;
   /** Bot tokens camel-builder asked for. */
   tokenRequests?: TokenRequest[];
+  /**
+   * The owner notices' incidents, as the web app sees them (GET /api/me/problems): one per own app seen down, `back`
+   * once it's ready again, gone when dismissed.
+   */
+  problems?: Array<{ id: string; appId: string; botId: string; reason: "needs_token" | "disabled"; since: number; back?: boolean; dismissed?: boolean }>;
   /** Messages from the camel team (`?mockTeam`): shown in the chat until the next message takes them to camel-builder. */
   teamMessages?: Array<TeamMessage & { delivered?: boolean }>;
 }
