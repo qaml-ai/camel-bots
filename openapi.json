@@ -3097,6 +3097,7 @@
               "reply",
               "send",
               "edit",
+              "delete",
               "react",
               "agent",
               "discord"

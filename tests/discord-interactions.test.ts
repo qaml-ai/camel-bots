@@ -220,6 +220,17 @@ test("a button round-trip: the bot's id comes back without its namespace; reply 
   assert.equal(fake.requests.length, 2, "a component's silent ack needs no clean-up");
 });
 
+test("a button that removes its own message: delete goes through the interaction, and nothing is left to clean up", async () => {
+  const interaction = component("b:mochi1:remove");
+  await post(interaction);
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as InteractionEvent;
+  const h = host(event);
+  await h.delete(CHANNEL, interaction.message.id);
+  await h.finalize({ ok: true });
+  assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.path}`), [`DELETE /webhooks/${APP}/${interaction.token}/messages/@original`]);
+});
+
 test("a select and a modal carry their values and fields", async () => {
   await post({ ...component("b:mochi1:pick"), data: { custom_id: "b:mochi1:pick", component_type: 3, values: ["a", "b"] } });
   await post({

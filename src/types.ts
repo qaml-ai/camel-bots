@@ -202,6 +202,8 @@ export interface BotHost {
     reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }>;
     send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }>;
     edit(channel: Snowflake, messageId: Snowflake, message: OutgoingMessage | string): Promise<void>;
+    /** Only one of the bot's own messages, as for edit. */
+    delete(channel: Snowflake, messageId: Snowflake): Promise<void>;
     react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void>;
     /** Threads and channels (the manifest's `channels`), and history (its `history`): src/discord/host.ts scopes them. */
     createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;

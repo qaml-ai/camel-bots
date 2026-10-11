@@ -91,7 +91,7 @@ test("check typechecks a bot against the SDK, quickly, with no DOM and no Node",
         const count = await ctx.kv.get<number>("count");
         await ctx.kv.set("count", (count ?? 0) + 1);
       },
-      async interaction(event, ctx) { if (event.message) await ctx.discord.edit(event.message.id, "edited"); },
+      async interaction(event, ctx) { if (event.message) { await ctx.discord.edit(event.message.id, "edited"); await ctx.discord.delete(event.message.id); } },
     } satisfies Bot;`;
   const lib = { "lib.ts": "export const greet = (name: string): string => `hi ${name}`;", "notes.js": "export const x = y;" };
   const started = performance.now();

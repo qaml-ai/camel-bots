@@ -128,7 +128,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 }
 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
-export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
+export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
   "discord_timeout", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate"] as const;
 
@@ -293,6 +293,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
     reply: args => host.discord.reply(event, message(args.message)),
     discord_send: args => host.discord.send(string(args.channel, "channel"), message(args.message)),
     discord_edit: args => host.discord.edit(channel(args.channel), string(args.messageId, "messageId"), message(args.message)),
+    discord_delete_message: args => host.discord.delete(channel(args.channel), string(args.messageId, "messageId")),
     discord_react: args => {
       const own = "message" in event ? event.message?.id : undefined;
       const id = optional(args.messageId, "messageId", string) ?? own ?? (() => { throw new TypeError("This event has no message: pass a message id"); })();

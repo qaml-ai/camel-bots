@@ -182,9 +182,9 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
 - `ctx.reply(message)`: answer the event (a message, a command or a component). For a command it replaces the
   "thinking…" Discord shows; for a message it replies to it.
 - `ctx.discord.send(channelId, message)`, `ctx.discord.edit(messageId, message, channelId?)`,
-  `ctx.discord.react(emoji, messageId?, channelId?)`: in the bot's own channels (and the event's). `edit` takes the
-  bot's own messages; on a button's event, `edit(event.message.id, …)` updates the message the button is on. `send`
-  returns `{ id }`.
+  `ctx.discord.delete(messageId, channelId?)`, `ctx.discord.react(emoji, messageId?, channelId?)`: in the bot's own
+  channels (and the event's). `edit` and `delete` take only the bot's own messages; on a button's event,
+  `edit(event.message.id, …)` updates the message the button is on. `send` returns `{ id }`.
 - A message is a string or `{ content, embeds, components, ephemeral }`. Embeds: `{ title, description, url, color,
   fields: [{ name, value, inline }], footer: { text }, image: { url }, thumbnail: { url } }`. Components are rows:
   `{ type: "row", components: [...] }` with buttons `{ type: "button", customId, label, style: "primary" |

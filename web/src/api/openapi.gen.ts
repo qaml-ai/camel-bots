@@ -1000,7 +1000,7 @@ export interface components {
              * @description agent: a turn agent.send started, whose answer is a run of its own; discord: a thread, channel or permission change, described (`note`), never made
              * @enum {string}
              */
-            type: "reply" | "send" | "edit" | "react" | "agent" | "discord";
+            type: "reply" | "send" | "edit" | "delete" | "react" | "agent" | "discord";
             /** @description The message as the bot wrote it, once checked as Discord's would be (files by name, type and size) */
             message?: {
                 [key: string]: unknown;

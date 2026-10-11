@@ -44,6 +44,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       reply: async (event, message) => (record("reply", event.kind, message), { id: "r1" }),
       send: async (channel, message) => (record("send", channel, message), { id: "s1" }),
       edit: async (channel, id, message) => record("edit", channel, id, message),
+      delete: async (channel, id) => record("delete", channel, id),
       react: async (channel, id, emoji) => record("react", channel, id, emoji),
       createThread: async (channel, options) => (record("createThread", channel, options), { id: "t1" }),
       createChannel: async options => (record("createChannel", options), { id: "c9" }),
@@ -180,6 +181,7 @@ test("ctx calls round-trip through the host", { skip, timeout: 30_000 }, async (
       async message(event, ctx) {
         const sent = await ctx.discord.send("c2", { content: "hello", embeds: [{ title: "t" }] });
         await ctx.discord.edit(sent.id, "edited");
+        await ctx.discord.delete(sent.id, "c2");
         await ctx.discord.react("👍");
         const response = await ctx.fetch("https://example.com/x", { method: "POST", headers: { a: "b" }, body: "{}" });
         const ai = await ctx.ai("ping");
@@ -204,6 +206,7 @@ test("ctx calls round-trip through the host", { skip, timeout: 30_000 }, async (
   assert.deepEqual(calls, [
     ["send", "c2", { content: "hello", embeds: [{ title: "t" }] }],
     ["edit", "c1", "s1", "edited"],
+    ["delete", "c2", "s1"],
     ["react", "c1", "m1", "👍"],
     ["fetch", "https://example.com/x", { method: "POST", headers: { a: "b" }, body: "{}" }],
     ["ai", { prompt: "ping" }],
