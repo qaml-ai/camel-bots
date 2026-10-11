@@ -41,6 +41,10 @@ export const PREVIEW_ROLES: readonly GuildRole[] = Object.freeze([
 ]);
 
 /** A message id for a message that was never sent: a snowflake for now, so it reads like one. */
+/** An overwrite's permissions, said: "allowed view, send, denied attach". */
+const allowed = (p: ChannelPermissions) =>
+  [p.allow?.length ? `allowed ${p.allow.join(", ")}` : "", p.deny?.length ? `denied ${p.deny.join(", ")}` : ""].filter(Boolean).join(", ");
+
 const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(randomInt(4_194_304)));
 
 /**
@@ -183,7 +187,8 @@ export class RecordingDiscordHost implements DiscordHost {
     requireCapability(this.manifest, "channels", "createChannel");
     const opts = checkChannelOptions(options);
     const id = fakeId();
-    this.note(`Made a ${opts.private ? "private" : "public"} channel #${opts.name}${this.people(opts.members, opts.roles)}`, { id });
+    const own = opts.permissions.map(entry => `${"user" in entry ? this.person(entry.user) : this.role(entry.role)} ${allowed(entry.permissions) || "none"}`);
+    this.note(`Made a ${opts.private ? "private" : "public"} channel #${opts.name}${this.people(opts.members, opts.roles)}${own.length ? `; ${own.join("; ")}` : ""}`, { id });
     this.labels.set(id, `#${opts.name}`);
     this.made.add(id);
     return { id };
@@ -235,8 +240,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const who = checkTarget(target);
     const bits = checkPermissions(permissions);
     const name = "user" in who ? this.person(who.user) : this.role(who.role);
-    const said = bits ? [bits.permissions.allow?.length ? `allowed ${bits.permissions.allow.join(", ")}` : "", bits.permissions.deny?.length ? `denied ${bits.permissions.deny.join(", ")}` : ""].filter(Boolean).join(", ") : "";
-    this.note(bits ? `Set ${name}'s permissions in ${this.place(where)}: ${said || "none"}` : `Removed ${name}'s permissions in ${this.place(where)}`, { channel: where });
+    this.note(bits ? `Set ${name}'s permissions in ${this.place(where)}: ${allowed(bits.permissions) || "none"}` : `Removed ${name}'s permissions in ${this.place(where)}`, { channel: where });
   }
 
   // Moderation and roles: checked as live (manage.ts), then described, never done. The test server is any server.

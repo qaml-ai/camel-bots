@@ -279,9 +279,11 @@ export interface ChannelOptions {
   category?: Snowflake;
   topic?: string;
   private?: boolean;
-  /** 25 at most, with `roles`: set as it is made, and not changed after. */
+  /** Let in as it is made (see, post, read back): 25 at most, with `roles` and `permissions`. */
   members?: Snowflake[];
   roles?: Snowflake[];
+  /** A member's or a role's own allow and deny as it is made (on top of `members` and `roles` for those). */
+  permissions?: Array<PermissionTarget & ChannelPermissions>;
 }
 
 export interface ThreadEdit { name?: string; archived?: boolean; locked?: boolean }

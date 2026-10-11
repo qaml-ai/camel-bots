@@ -84,7 +84,10 @@ interface RawRole { id: Snowflake; name: string; color?: number; position?: numb
 const DOES = {
   kick: "kick that member", ban: "ban that user", timeout: "time out that member", addRole: "give that role to that member",
   removeRole: "take that role from that member", editRole: "edit that role", deleteRole: "delete that role", setPermissions: "change that channel's permissions",
+  createChannel: "make that channel with those permissions",
 } as const;
+/** Calls that set a channel's overwrites: Discord refuses one allowing or denying a permission the app hasn't itself. */
+const OVERWRITES: ReadonlySet<string> = new Set([DOES.setPermissions, DOES.createChannel]);
 
 /** A channel in Discord's REST API, as far as this reads it. */
 interface RawChannel { id: Snowflake; type: number; guild_id?: Snowflake; parent_id?: Snowflake | null; name?: string }
@@ -304,8 +307,8 @@ export class DiscordBotHost implements DiscordHost {
 
   // Threads, channels and history (the manifest's `channels` and `history`; manage.ts checks their arguments). Every
   // bot on the shared app acts as one Discord user, so what each may touch is decided here: threads in its channels,
-  // deletes only of what it made (the ledger, CreatedChannels), a new channel's overwrites set once as it is made (never
-  // for a managed role, and @everyone only hidden), and nothing in a server it isn't in. Each request names the bot in
+  // deletes only of what it made (the ledger, CreatedChannels), a made channel's overwrites set as it is made (and after
+  // only with `roles`; never for a managed role or the app, and @everyone only hidden), and nothing in a server it isn't in. Each request names the bot in
   // the server's audit log.
 
   /** What the server's audit log says made a change (and why, when the bot said): all bots on the shared app share its user. */
@@ -331,6 +334,10 @@ export class DiscordBotHost implements DiscordHost {
       if (!(error instanceof DiscordApiError)) throw error;
       if (error.code === 50013) {
         const grant = grantUrl(this.#app, guild ?? undefined, botPermissions(this.#capabilities));
+        if (does && OVERWRITES.has(does)) {
+          throw new HostError(`Discord won't let the bot ${does}: its app needs the ${needs} permission in this server, and can allow or deny only the ` +
+            `permissions it has itself (in the server, or in that channel). Someone who manages the server can grant them: ${grant}`);
+        }
         // On a member or a role, Discord's hierarchy refuses the same way as a missing permission: say both.
         if (does) {
           throw new HostError(`Discord won't let the bot ${does}: its app needs the ${needs} permission in this server, and its app's highest role must be ` +
@@ -461,17 +468,25 @@ export class DiscordBotHost implements DiscordHost {
       const raw = await this.#call("View Channel", guild, () => this.#rest.get<RawChannel>(`/channels/${category}`));
       if (raw.type !== 4 || raw.guild_id !== guild) throw new HostError("category must be a category of that server");
     }
-    for (const role of opts.roles) await this.#checkRole(guild, role);
     const me = await this.#me();
-    const members = opts.members.filter((member) => member !== me);
+    for (const entry of opts.permissions) if ("user" in entry && entry.user === me) throw new HostError("a bot can't change its app's own permissions");
+    const roles = [...new Set([...opts.roles, ...opts.permissions.flatMap((entry) => ("role" in entry ? [entry.role] : []))])];
+    for (const role of roles) await this.#checkRole(guild, role);
     this.#take();
     const reason = await this.#reason();
-    const allow = (id: Snowflake, type: 0 | 1, bits: bigint) => ({ id, type, allow: String(bits), deny: "0" });
+    // Each member's and role's: see, post and read back for `members` and `roles`, then its own `permissions` on top.
+    const own = new Map<Snowflake, { id: Snowflake; type: 0 | 1; allow: bigint; deny: bigint }>();
+    for (const member of opts.members) if (member !== me) own.set(member, { id: member, type: 1, allow: MEMBER_ALLOW, deny: 0n });
+    for (const role of opts.roles) own.set(role, { id: role, type: 0, allow: MEMBER_ALLOW, deny: 0n });
+    for (const entry of opts.permissions) {
+      const id = "user" in entry ? entry.user : entry.role;
+      const base = own.get(id)?.allow ?? 0n;
+      own.set(id, { id, type: "user" in entry ? 1 : 0, allow: (base | entry.allow) & ~entry.deny, deny: entry.deny });
+    }
     const overwrites = [
       // Private: hidden from @everyone (the one change a bot may make to it), and open to the app itself.
-      ...(opts.private ? [{ id: guild, type: 0, allow: "0", deny: String(Permissions.VIEW_CHANNEL) }, allow(me, 1, SELF_ALLOW)] : []),
-      ...members.map((member) => allow(member, 1, MEMBER_ALLOW)),
-      ...opts.roles.map((role) => allow(role, 0, MEMBER_ALLOW)),
+      ...(opts.private ? [{ id: guild, type: 0, allow: "0", deny: String(Permissions.VIEW_CHANNEL) }, { id: me, type: 1, allow: String(SELF_ALLOW), deny: "0" }] : []),
+      ...[...own.values()].map((o) => ({ id: o.id, type: o.type, allow: String(o.allow), deny: String(o.deny) })),
     ];
     const id = await this.#create(
       { guild, parent: category, kind: "channel", name: opts.name },
@@ -481,7 +496,7 @@ export class DiscordBotHost implements DiscordHost {
         this.#createLimiter.take(this.#bot);
         const made = await this.#call("Manage Channels", guild, () => this.#rest.post<{ id: Snowflake }>(`/guilds/${guild}/channels`, {
           body: { name: opts.name, type: 0, ...(opts.topic ? { topic: opts.topic } : {}), ...(category ? { parent_id: category } : {}), permission_overwrites: overwrites }, reason,
-        }));
+        }), undefined, opts.permissions.length ? DOES.createChannel : undefined);
         if (!isSnowflake(made?.id)) throw new Error("Discord didn't return the channel");
         return made.id;
       },
@@ -498,8 +513,8 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /**
-   * A thread's members. A channel's are set as it is made: changing its overwrites afterwards would need Manage Roles,
-   * which the shared app doesn't ask for.
+   * A thread's members. A channel's are set as it is made: changing its overwrites afterwards needs Manage Roles, which
+   * a server is asked for only with `roles`.
    */
   async #member(channel: Snowflake, user: Snowflake, add: boolean): Promise<void> {
     const call = add ? "addMember" : "removeMember";

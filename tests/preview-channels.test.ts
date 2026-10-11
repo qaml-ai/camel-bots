@@ -51,6 +51,7 @@ test("a preview bans, times out and gives roles in no server: it says what the b
   await host.removeRole(guild, event.user!.id, PREVIEW_ROLES[0]!.id, {});
   // A channel it made takes members once it has roles.
   const channel = await host.createChannel({ name: "staff" });
+  await host.createChannel({ name: "ticket-2", members: [event.user!.id], permissions: [{ user: event.user!.id, allow: ["attach"] }, { role: role.id, allow: ["view"], deny: ["send"] }] });
   await host.addMember(channel.id, "200000000000000101");
   await host.setPermissions(channel.id, { role: role.id }, { allow: ["view"] });
   assert.deepEqual(host.actions.map(action => (action as Extract<PreviewAction, { type: "discord" }>).note.replace(" (a preview changes nothing in Discord)", "")), [
@@ -61,6 +62,7 @@ test("a preview bans, times out and gives roles in no server: it says what the b
     "Gave role Verified to Ana (reason: verified)",
     "Took role Moderator from Ana",
     "Made a private channel #staff",
+    "Made a private channel #ticket-2 for Ana; Ana allowed attach; role Verified allowed view, denied send",
     "Added Alex to #staff",
     "Set role Verified's permissions in #staff: allowed view",
   ]);
@@ -69,6 +71,7 @@ test("a preview bans, times out and gives roles in no server: it says what the b
   // Its arguments and manifest are checked as live.
   await assert.rejects(host.ban(guild, "200000000000000101", { deleteMessageSeconds: -1 }), refused(/deleteMessageSeconds/));
   await assert.rejects(host.addRole(guild, event.user!.id, guild, {}), refused(/@everyone/));
+  await assert.rejects(host.createChannel({ name: "x", permissions: [{ user: event.user!.id, allow: ["administrator" as "view"] }] }), refused(/allow must be a list of view/));
   await assert.rejects(new RecordingDiscordHost(event, { manifest: { roles: true } }).kick(guild, "200000000000000101", {}), refused(/kick needs `moderation: true`/));
   await assert.rejects(new RecordingDiscordHost(event, { manifest: { channels: true } }).listRoles(guild), refused(/`roles: true` or `moderation: true`/));
 });

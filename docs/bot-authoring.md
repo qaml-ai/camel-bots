@@ -54,7 +54,7 @@ Each call takes one statement. These are refused, with a message saying why:
 - `PRAGMA`s, except reading ones like `table_info`, `table_list`, `index_list`, `foreign_key_list` and
   `integrity_check`. (Setting `user_version` is refused: track schema versions in a table of your own.)
 
-Everything else in SQLite works: tables, indexes, views, triggers, enforced foreign keys, `UPSERT`, `RETURNING`, JSON
+Everything else in SQLite works: views, triggers, enforced foreign keys, `UPSERT`, `RETURNING`, JSON
 and window functions, CTEs.
 
 Create tables on first use: `create table if not exists ...`.
@@ -74,7 +74,7 @@ Create tables on first use: `create table if not exists ...`.
 ## Errors
 
 Storage refuses a call for `quota` (a limit above), `timeout`, `refused` (SQL from the list above) or `lost_claim`
-(the bot moved while the event ran; its writes were not saved): the event's outcome says which. Any other error is SQLite's own (a typo, a missing table, a `UNIQUE` or `NOT NULL` constraint) and fails only that
+(the bot moved while the event ran; its writes were not saved): the event's outcome says which. Any other error is SQLite's own (a typo, a constraint) and fails only that
 statement: catch it to carry on.
 
 ## Threads, channels and history
@@ -88,14 +88,15 @@ const t = await ctx.discord.createThread(event.channel, { name: `ticket-${n}`, m
 await ctx.discord.addMember(t.id, staff); await ctx.discord.removeMember(t.id, user); // threads only
 await ctx.discord.editThread(t.id, { archived: true, locked: true });
 const page = await ctx.discord.fetchMessages(t.id, { limit: 100 }); // oldest first; `before: page[0].id` for more
-const c = await ctx.discord.createChannel({ name: "reports", members: [user], roles: [staffRole] }); // private
+const c = await ctx.discord.createChannel({ name: "ticket-7", members: [user], roles: [staff],
+  permissions: [{ user, allow: ["attach"] }] }); // private
 await ctx.discord.deleteChannel(c.id); // channels and threads it made
 ```
 
-- A channel's members and roles are set when it is made (with `roles: true` too, `addMember`, `removeMember` and
-  `setPermissions(c.id, { role }, { allow: ["view", "send"] })` change them). In a channel it made, only messages that
-  address the bot reach it (commands and buttons work anywhere).
-- 50 live channels per server, 10 creates a minute. A retried event's create returns the same one: store its id.
+- With `roles: true` too, `addMember`, `removeMember` and `setPermissions(c.id, { user }, { deny: ["send"] })` change
+  a made channel's people later. Its app gives only permissions it has. There, only messages that address the bot
+  reach it (commands and buttons work anywhere).
+- 200 live channels per server (50 per category), 10 creates a minute. A retried create returns the same: store its id.
 - Previews make nothing (the test channel shows what it did); `fetchMessages` reads the test channel.
 
 ## Moderation, roles, reactions and members

@@ -295,6 +295,8 @@ test("a made channel's overwrites, with roles: members in and out, a role's perm
   const channels = new Map<string, { id: string; type: number; guild_id: string; name: string }>();
   const base = fake.handler;
   fake.handler = (req) => {
+    const out = override?.(req);
+    if (out) return out;
     const path = req.path.split("?")[0]!;
     if (req.method === "POST" && path === `/guilds/${GUILD}/channels`) { const id = fake.nextId(); channels.set(id, { id, type: 0, guild_id: GUILD, name: req.body.name }); return { body: { id } }; }
     if (req.method === "GET" && channels.has(path.split("/")[2]!) && /^\/channels\/\d+$/.test(path)) return { body: channels.get(path.split("/")[2]!) };
@@ -311,6 +313,11 @@ test("a made channel's overwrites, with roles: members in and out, a role's perm
   await h.setPermissions(id, { role: STAFF }, { allow: ["view", "send", "history"], deny: ["attach"] });
   assert.deepEqual(fake.find("PUT", `/channels/${id}/permissions/${STAFF}`)[0]!.body, { type: 0, allow: String(MEMBER_ALLOW), deny: String(1n << 15n) });
   await h.setPermissions(id, { user: ANA }, null);
+  // Discord lets the app give only what it has itself: said, with the grant link.
+  override = (req) => (req.method === "PUT" && /\/permissions\//.test(req.path) ? { status: 403, body: { code: 50013, message: "Missing Permissions" } } : undefined);
+  await assert.rejects(h.setPermissions(id, { role: STAFF }, { allow: ["manageMessages"] }),
+    refused(/won't let the bot change that channel's permissions: its app needs the Manage Roles permission in this server, and can allow or deny only the permissions it has itself/));
+  override = null;
   await assert.rejects(h.setPermissions(id, { role: GUILD }, { deny: ["view"] }), refused(/@everyone/));
   await assert.rejects(h.setPermissions(id, { role: BOT_ROLE }, { allow: ["view"] }), refused(/bot or an integration/));
   await assert.rejects(h.setPermissions(id, { user: ME }, { deny: ["view"] }), refused(/its app's own/));

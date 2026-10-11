@@ -254,9 +254,21 @@ declare module "camel-bots" {
       createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;
       /**
        * A text channel in one of the bot's servers (the event's, by default): private by default, so only the bot,
-       * `members` and `roles` see it; who is in it is fixed once it is made (for people coming and going, a private
-       * thread). 50 the bot made per server at most; the same create in a retried event returns the first one's
+       * `members` and `roles` see it, and `permissions` sets anyone's own. With `roles: true` too, addMember,
+       * removeMember and setPermissions change who is in it later. 200 the bot made per server at most (deleted ones
+       * don't count; Discord holds 50 in a category); the same create in a retried event returns the first one's
        * channel. Messages there reach the bot when they address it (or are commands and buttons).
+       *
+       * A ticket system (`channels: true` and `roles: true`):
+       * ```ts
+       * const t = await ctx.discord.createChannel({ name: `ticket-${n}`, category: TICKETS, members: [event.user.id],
+       *   roles: [STAFF], permissions: [{ user: event.user.id, allow: ["attach", "embed"] }] }); // store t.id with the ticket
+       * await ctx.discord.addMember(t.id, helper);                                          // later: someone else in
+       * await ctx.discord.setPermissions(t.id, { user: event.user.id }, { allow: ["view", "history"], deny: ["send"] }); // closed: read-only
+       * await ctx.discord.deleteChannel(t.id);                                             // or gone (store a transcript first: fetchMessages)
+       * ```
+       * Discord lets the bot's app allow or deny only the permissions it has itself in the server (Manage Messages,
+       * say, only once the server gives it that).
        */
       createChannel(options: ChannelOptions): Promise<{ id: Snowflake }>;
       /**
@@ -409,9 +421,14 @@ declare module "camel-bots" {
     topic?: string;
     /** true by default: hidden from everyone but the bot, `members` and `roles`. */
     private?: boolean;
-    /** Who can see, post and read back there (fixed once it is made): 25 members and roles at most. */
+    /** Who can see, post and read back there: 25 members and roles at most, with `permissions`. */
     members?: Snowflake[];
     roles?: Snowflake[];
+    /**
+     * A member's or a role's own allow and deny there (on top of `members` and `roles` for those): never @everyone's,
+     * a bot role's or the bot's own. `[{ role: staff, allow: ["manageThreads"] }, { user, deny: ["attach"] }]`.
+     */
+    permissions?: Array<({ user: Snowflake } | { role: Snowflake }) & ChannelPermissions>;
   }
 
   /** A message `fetchMessages` read back. */
