@@ -13,8 +13,45 @@ export const meSchema = z.object({
   email: z.string().nullable().optional(),
   /** Whether they're told when a bot of theirs on its own Discord app goes offline. */
   notifyOffline: z.boolean().optional(),
+  /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
+  ops: z.boolean().optional(),
 });
 export type Me = z.infer<typeof meSchema>;
+
+/**
+ * The team's dashboard (`/ops`): what /ops/mcp's tools answer (GET /api/ops/:tool), row for row. Counts, names and
+ * times only. Times are ISO strings or null.
+ */
+const at = z.string().nullable();
+export const opsUserSchema = z.object({
+  id: z.string(), name: z.string(), joined: at, ref: z.string().nullable(), team: z.boolean(), last_signin: at, last_seen: at,
+  bots: z.number(), live_bots: z.number(), events_7d: z.number(), failed_7d: z.number(), people_reached_7d: z.number(), last_bot_event: at,
+  own_apps: z.array(z.object({ name: z.string(), status: z.string() })), dm_turns: z.number(), builder_turns_14d: z.number(),
+});
+export type OpsUser = z.infer<typeof opsUserSchema>;
+export const opsBotSchema = z.object({
+  id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), owner_id: z.string(), team: z.boolean(), created: at,
+  live_version: z.number().nullable(), published: at, runs_on: z.string(), servers: z.number(), events_7d: z.number(), failed_7d: z.number(),
+  people_reached_7d: z.number(), last_event: at, paused: z.boolean(),
+});
+export type OpsBot = z.infer<typeof opsBotSchema>;
+export const opsSignupSchema = z.object({ day: z.string(), source: z.string(), count: z.number() });
+export type OpsSignup = z.infer<typeof opsSignupSchema>;
+export const opsHourSchema = z.object({ hour: z.string(), kind: z.string(), ok: z.number(), failed: z.number(), team: z.boolean() });
+export type OpsHour = z.infer<typeof opsHourSchema>;
+export const opsFindingSchema = z.object({
+  id: z.number(), check: z.string(), severity: z.string(), summary: z.string(), state: z.enum(["open", "resolved"]),
+  opened_at: at, last_seen_at: at, resolved_at: at, emailed: z.boolean(),
+});
+export type OpsFinding = z.infer<typeof opsFindingSchema>;
+export const opsHealthSchema = z.object({
+  rows: z.array(z.object({ node: z.string(), live: z.boolean(), bots: z.number(), sha: z.string().nullable(), started_at: at, gateway: z.string().nullable() })),
+  summary: z.object({
+    open_findings: z.number(), camelrun_spent_usd: z.number().nullable(), camelrun_cap_usd: z.number().nullable(), guilds: z.number().nullable(),
+    gateway_closed_24h: z.number(), gateway_stalled_24h: z.number(), gateway_fatal_24h: z.number(), last_deploy: z.object({ sha: z.string().nullable(), at }).nullable(),
+  }),
+});
+export type OpsHealth = z.infer<typeof opsHealthSchema>;
 
 export const guildSchema = z.object({
   id: z.string(),

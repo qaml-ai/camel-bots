@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+import type { OpsBot, OpsHour, OpsUser } from "@/api";
+import { activityByHour, filterBots, filterUsers, funnel, kpis, nextSort, shortAgo, signupsByDay, sortRows, spend, takeaway, userRows } from "./ops";
+
+const user = (patch: Partial<OpsUser>): OpsUser => ({
+  id: "u", name: "u", joined: "2026-10-01T00:00:00.000Z", ref: null, team: false, last_signin: null, last_seen: null, bots: 0, live_bots: 0,
+  events_7d: 0, failed_7d: 0, people_reached_7d: 0, last_bot_event: null, own_apps: [], dm_turns: 0, builder_turns_14d: 0, ...patch,
+});
+const bot = (patch: Partial<OpsBot>): OpsBot => ({
+  id: "b", name: "b", owner: "u", owner_id: "u", team: false, created: null, live_version: null, published: null, runs_on: "shared camel app",
+  servers: 0, events_7d: 0, failed_7d: 0, people_reached_7d: 0, last_event: null, paused: false, ...patch,
+});
+
+const USERS = [
+  user({ id: "a", name: "ana", bots: 2, live_bots: 1, events_7d: 40, own_apps: [{ name: "Ana App", status: "needs_token" }, { name: "Ana Two", status: "ready" }] }),
+  user({ id: "b", name: "bo", bots: 1, live_bots: 1, events_7d: 0, ref: "reddit" }),
+  user({ id: "c", name: "cy", bots: 1 }),
+  user({ id: "d", name: "di" }),
+  user({ id: "e", name: "ed" }),
+  // The team's: never counted.
+  user({ id: "t", name: "Rowan", team: true, bots: 3, live_bots: 3, events_7d: 900, own_apps: [{ name: "Team", status: "needs_token" }] }),
+];
+const BOTS = [
+  bot({ id: "1", events_7d: 30 }),
+  bot({ id: "2", events_7d: 10 }),
+  bot({ id: "3", events_7d: 0 }),
+  bot({ id: "t", team: true, events_7d: 900 }),
+];
+
+describe("kpis", () => {
+  it("counts outside accounts and their bots, as the claude.ai dashboard did", () => {
+    expect(kpis(USERS, BOTS)).toEqual({ signups: 5, built: 3, published: 2, activeBots: 2, events: 40, ownApps: 2, needsToken: 1 });
+  });
+  it("says it in a line, naming tokens only when some are needed", () => {
+    expect(takeaway(kpis(USERS, BOTS))).toBe("5 outside people have signed up; 2 published a bot and 2 of their bots handled 40 events this week. 1 of 2 own Discord apps need a new token.");
+    expect(takeaway(kpis([user({})], []))).toBe("1 outside people have signed up; 0 published a bot and 0 of their bots handled 0 events this week.");
+  });
+});
+
+describe("funnel", () => {
+  it("counts each step, its share of the one before, and marks the biggest drop", () => {
+    expect(funnel(USERS)).toEqual([
+      { step: "Signed up", users: 5, share: null, worst: false },
+      { step: "Made a bot", users: 3, share: 0.6, worst: false },
+      { step: "Published", users: 2, share: 2 / 3, worst: false },
+      { step: "Bot in use", users: 1, share: 0.5, worst: false },
+    ].map((step, index) => ({ ...step, worst: index === 1 })));
+  });
+  it("marks no drop when nobody is lost, and no share after a step of none", () => {
+    expect(funnel([]).map((step) => [step.users, step.share, step.worst])).toEqual([[0, null, false], [0, null, false], [0, null, false], [0, null, false]]);
+  });
+});
+
+describe("activityByHour", () => {
+  it("sums outside bots' kinds per hour and fills empty hours, the current hour last", () => {
+    const now = Date.parse("2026-10-11T12:30:00Z");
+    const rows: OpsHour[] = [
+      { hour: "2026-10-11T12:00:00.000Z", kind: "command", ok: 2, failed: 1, team: false },
+      { hour: "2026-10-11T12:00:00.000Z", kind: "message", ok: 3, failed: 0, team: false },
+      { hour: "2026-10-11T12:00:00.000Z", kind: "command", ok: 50, failed: 5, team: true },
+      { hour: "2026-10-11T10:00:00.000Z", kind: "message", ok: 1, failed: 0, team: false },
+      // Before the window.
+      { hour: "2026-10-11T08:00:00.000Z", kind: "message", ok: 9, failed: 0, team: false },
+    ];
+    expect(activityByHour(rows, 3, now)).toEqual([
+      { at: Date.parse("2026-10-11T10:00:00Z"), ok: 1, failed: 0 },
+      { at: Date.parse("2026-10-11T11:00:00Z"), ok: 0, failed: 0 },
+      { at: Date.parse("2026-10-11T12:00:00Z"), ok: 5, failed: 1 },
+    ]);
+  });
+});
+
+describe("signupsByDay", () => {
+  const now = Date.parse("2026-10-11T08:00:00Z");
+  it("fills every day of the range and ranks sources by sign-ups", () => {
+    const days = signupsByDay([{ day: "2026-10-11", source: "reddit", count: 1 }, { day: "2026-10-09", source: "direct", count: 3 }, { day: "2026-09-01", source: "x", count: 5 }], 3, now);
+    expect(days.days).toEqual(["2026-10-09", "2026-10-10", "2026-10-11"]);
+    // x is ranked (it is in the rows) but its day is out of the range.
+    expect(days.sources).toEqual(["x", "direct", "reddit"]);
+    expect(days.counts).toEqual([{ x: 0, direct: 3, reddit: 0 }, { x: 0, direct: 0, reddit: 0 }, { x: 0, direct: 0, reddit: 1 }]);
+    expect(days.total).toBe(4);
+  });
+  it("folds sources past the most into other", () => {
+    const rows = ["a", "b", "c", "d"].map((source, index) => ({ day: "2026-10-11", source, count: 10 - index }));
+    const days = signupsByDay(rows, 1, now, 3);
+    expect(days.sources).toEqual(["a", "b", "other"]);
+    expect(days.counts).toEqual([{ a: 10, b: 9, other: 15 }]);
+  });
+});
+
+describe("the tables", () => {
+  const rows = userRows(USERS);
+  it("search names, own apps and where they came from, and hide the team's unless asked", () => {
+    expect(rows[0].own_apps).toBe("Ana App (needs_token), Ana Two (ready)");
+    expect(filterUsers(rows, "", false).map((row) => row.id)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(filterUsers(rows, "", true)).toHaveLength(6);
+    expect(filterUsers(rows, " needs_TOKEN ", false).map((row) => row.id)).toEqual(["a"]);
+    expect(filterUsers(rows, "reddit", false).map((row) => row.id)).toEqual(["b"]);
+    expect(filterBots([bot({ id: "x", name: null, owner: "kit", runs_on: "own app: Kit" }), bot({ id: "t", team: true })], "kit", true).map((row) => row.id)).toEqual(["x"]);
+  });
+  it("sort text A to Z first and numbers highest first, flipping on a second click", () => {
+    expect(nextSort({ key: "joined", dir: -1 }, "name")).toEqual({ key: "name", dir: 1 });
+    expect(nextSort({ key: "name", dir: 1 }, "name")).toEqual({ key: "name", dir: -1 });
+    expect(nextSort({ key: "name", dir: 1 }, "events_7d")).toEqual({ key: "events_7d", dir: -1 });
+    expect(sortRows(rows, { key: "events_7d", dir: -1 }).map((row) => row.id).slice(0, 2)).toEqual(["t", "a"]);
+    expect(sortRows([{ at: null }, { at: "2026-10-02" }, { at: "2026-10-01" }], { key: "at", dir: -1 })).toEqual([{ at: "2026-10-02" }, { at: "2026-10-01" }, { at: null }]);
+  });
+});
+
+it("says how long ago, and what was spent of the cap", () => {
+  const now = Date.parse("2026-10-11T12:00:00Z");
+  expect([shortAgo(null, now), shortAgo("2026-10-11T11:55:00Z", now), shortAgo("2026-10-11T09:00:00Z", now), shortAgo("2026-10-08T12:00:00Z", now)]).toEqual(["", "5m ago", "3h ago", "3d ago"]);
+  expect(spend(521.4, 1000)).toEqual({ spent: "$521", cap: "$1,000", share: 0.5214 });
+  expect(spend(null, null)).toEqual({ spent: "—", cap: null, share: null });
+});
