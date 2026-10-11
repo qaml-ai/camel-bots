@@ -12,6 +12,7 @@ import {
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
 import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
 import { createCommand } from "../discord/camel/create.ts";
+import { recordUnheard } from "../discord/reach.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { CamelRunAi } from "./ai.ts";
@@ -487,7 +488,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let appGateways: AppGateways | undefined;
   const { run: runAppGateways, ...appGatewayOptions } = config.appGateways ?? {};
   if (apps && (runAppGateways ?? (config.discord.gateway !== false && (config.discord.gateway?.shardIds ?? [0]).includes(0)))) {
-    appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState, ...appGatewayOptions });
+    appGateways = new AppGateways({ apps, directory, dispatch, threads, inbox: (key, events) => inbox.submit(key, events), sessions: gatewayState,
+      unheard: (bot, guild, channel) => recordUnheard(db, bot, guild, channel), ...appGatewayOptions });
     appGateways.start();
   }
   // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time, an alarm by its claim.

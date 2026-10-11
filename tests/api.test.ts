@@ -73,6 +73,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   let channelsFail: "kicked" | "denied" | null = null;
   // The user's guild list answers 429 this many times first.
   let guildsLimited = 0;
+  // #general's overwrites, as own apps see them (src/discord/reach.ts): @everyone can't view or read history there, and
+  // the app's role is allowed to view it (`role`) or not.
+  let general: "open" | "hidden" | "role" = "open";
   discord.handler = async req => {
     if (channelsFail && req.path === `/guilds/${GUILD}/channels` && req.headers.authorization === "Bot bot-token") {
       const fail = channelsFail;
@@ -108,11 +111,19 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
       return { body: [
         { id: "200000000000000010", name: "Bots", type: 4, position: 0 },
         { id: "200000000000000011", name: "commands", type: 0, position: 0, parent_id: "200000000000000010" },
-        { id: CHANNEL, name: "general", type: 0, position: 1 },
+        {
+          id: CHANNEL, name: "general", type: 0, position: 1,
+          permission_overwrites: general === "open" ? [] : [
+            { id: GUILD, type: 0, allow: "0", deny: String((1 << 10) | (1 << 16)) },
+            ...(general === "role" ? [{ id: "800000000000000001", type: 0, allow: String(1 << 10), deny: "0" }] : []),
+          ],
+        },
         { id: "200000000000000009", name: "Voice", type: 2 },
       ] };
     }
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+    if (req.path === `/guilds/${GUILD}/roles`) return { body: [{ id: GUILD, permissions: String((1 << 10) | (1 << 11) | (1 << 16)) }, { id: "800000000000000001", permissions: "0" }] };
+    if (req.path.startsWith(`/guilds/${GUILD}/members/`)) return { body: { roles: ["800000000000000001"] } };
     return undefined;
   };
 
@@ -704,6 +715,25 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(discord.requests.slice(before).find(request => request.path === `/guilds/${GUILD}/channels`)!.headers.authorization, `Bot ${own.token}`);
   assert.equal((await call(bo, "GET", `/api/guilds/${GUILD}/channels?bot=${bot.id}`)).status, 404);
   assert.deepEqual((await call(ana, "GET", `/api/apps/${own.id}/guilds`)).body, [{ id: GUILD, name: "Test server" }]);
+  // Where messages can't reach it (src/discord/reach.ts), as its own app sees it: a channel it's added to that its
+  // role can't see or read the history of, and the channels its owner wrote in today that it isn't added to.
+  const toGeneral = await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL });
+  assert.equal(toGeneral.status, 201, JSON.stringify(toGeneral.body));
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/reach`)).body, { blocked: [], unheard: [] });
+  general = "hidden";
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/reach`)).body.blocked, [
+    { guildId: GUILD, channelId: CHANNEL, channelName: "general", missing: ["View Channel", "Send Messages", "Read Message History"] },
+  ]);
+  general = "role";
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/reach`)).body.blocked.map((entry: { missing: string[] }) => entry.missing), [["Read Message History"]]);
+  general = "open";
+  await db.query(`insert into bot_unheard_channels (bot, guild, channel, last_at) values
+    ($1, $2, '200000000000000011', now() - interval '5 minutes'), ($1, $2, $3, now()), ($1, $2, '200000000000000012', now() - interval '2 days')`, [bot.id, GUILD, CHANNEL]);
+  const reach = (await call(ana, "GET", `/api/bots/${bot.id}/reach`)).body;
+  assert.deepEqual(reach.unheard.map((entry: { channelId: string; channelName: string | null }) => [entry.channelId, entry.channelName]), [["200000000000000011", "commands"]],
+    "not its own channel, nor one from two days ago");
+  assert.equal((await call(bo, "GET", `/api/bots/${bot.id}/reach`)).status, 404);
+  assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/bindings/${GUILD}/${CHANNEL}`)).status, 204);
 
   // What Discord shows: name, description, custom status; Discord's limit on name changes comes back plainly.
   const edited = await call(ana, "PATCH", `/api/apps/${own.id}`, { name: "Counter Max", description: "Counts things", activity: "Counting sheep" });

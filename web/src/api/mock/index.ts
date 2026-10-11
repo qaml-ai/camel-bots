@@ -430,6 +430,13 @@ export const mockApi: Api = {
     if (!files.length && entry.bot.draftChanged) files.push({ path: "bot.ts", change: "changed" });
     return { live: entry.bot.releasedVersion, nextVersion: (entry.versions.at(-1)?.version ?? 0) + 1, files, capabilities: [] };
   },
+  async reach(id) {
+    await latency();
+    const reach = find(id).reach ?? { blocked: [], unheard: [] };
+    // Adding it to a channel answers that channel's unheard messages, as the server's join does.
+    const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
+    return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
+  },
   async bind(id, guildId, channelId) {
     await latency();
     const entry = find(id);

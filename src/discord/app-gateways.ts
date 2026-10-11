@@ -52,6 +52,11 @@ export interface AppGatewaysOptions {
   sessions?: GatewaySessionStore;
   /** Takes a message's events under `app:<id>:MESSAGE_CREATE:<message id>` instead of `dispatch` and `claim` (src/app/inbox.ts). */
   inbox?(key: string, events: BotEvent[]): Promise<unknown>;
+  /**
+   * The app's owner wrote in a channel of a server its bot is in, but not one the bot is added to, so the bot didn't
+   * hear it (nor anyone's message there that doesn't mention it): their bot page says so. Ids only, never the message.
+   */
+  unheard?(bot: string, guild: Snowflake, channel: Snowflake): Promise<unknown>;
   intervalMs?: number;
   /** How often each connected app's token is checked with Discord (default 5 minutes). */
   checkMs?: number;
@@ -80,6 +85,8 @@ interface Connection {
   activity: string | null;
   /** The app's name on Discord, which its bot answers to too (kept up to date by `reconcile`). */
   name: string;
+  /** Its owner's Discord user id. */
+  owner: string;
   gateway: Gateway | null;
   /** The app's REST client for this token (null until connected). */
   rest: AppClient["rest"] | null;
@@ -201,7 +208,7 @@ export class AppGateways {
   }
 
   async #connect(app: AppRecord): Promise<void> {
-    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), activity: app.activity, name: app.name, gateway: null, rest: null, checkedAt: Date.now(), downSince: null, recorded: Promise.resolve(), retryAt: null };
+    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), activity: app.activity, name: app.name, owner: app.owner, gateway: null, rest: null, checkedAt: Date.now(), downSince: null, recorded: Promise.resolve(), retryAt: null };
     const record = (state: AppGateway["state"], detail: string | null = null) => {
       connection.recorded = connection.recorded
         .then(() => this.#options.apps.setGateway(app.applicationId, app.generation, state, detail))
@@ -249,7 +256,14 @@ export class AppGateways {
             : type in REACTION_TYPES
               ? await routeAppReaction(directory, bot, client.botUserId, REACTION_TYPES[type as keyof typeof REACTION_TYPES], data as RawReaction, threads, client.rest)
               : await routeAppMember(directory, bot, client.botUserId, MEMBER_TYPES[type as keyof typeof MEMBER_TYPES], data as RawMemberEvent);
-          if (!events.length) return;
+          if (!events.length) {
+            const message = data as RawMessage;
+            // Not addressed and not in its channels (routeAppMessage): only its owner's, who expects it to hear them.
+            if (type === "MESSAGE_CREATE" && message.guild_id && message.author.id === connection.owner && !message.author.bot && !message.webhook_id) {
+              await this.#options.unheard?.(bot.id, message.guild_id, message.channel_id);
+            }
+            return;
+          }
           const key = `app:${app.applicationId}:${type === "MESSAGE_CREATE" ? `MESSAGE_CREATE:${(data as RawMessage).id}` : dispatchKey(type, meta)}`;
           if (this.#options.inbox) return void (await this.#options.inbox(key, events));
           if (this.#options.claim && !(await this.#options.claim(key))) return;
