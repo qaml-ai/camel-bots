@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db, type Sql } from "../db.ts";
-import type { AgentEvent, BotEvent, BotManifest, EventOutcome, HandlerName, ToolEvent } from "../types.ts";
+import type { AgentEvent, BotEvent, BotManifest, CommandEvent, EventOutcome, HandlerName, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
   DiscordTimeoutError, RateLimitedError, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
@@ -51,7 +51,7 @@ export interface PreviewInput {
   replyTo?: string;
   /** interaction: a command's modal, submitted (`customId` is the command's name). */
   fields?: Record<string, string>;
-  /** message: files uploaded to the test channel (uploadPreviewFile), by id, as its attachments. */
+  /** message: files uploaded to the test channel (uploadPreviewFile), by id, as its attachments; command: its attachment options' files, in order. */
   attachments?: string[];
   /** schedule: which of its schedules or alarms (or its manifest's schedules) to fire. */
   schedule?: string;
@@ -577,12 +577,19 @@ export class Bots {
     } else if (input.kind === "command") {
       if (!input.command) throw badRequest("command: which subcommand to run");
       const { command, options: values = {} } = input;
-      request = { kind: "command", command, options: values, ...where };
+      // Its files fill its attachment options, in order, as Discord's file pickers would.
+      const files = (await this.attachments(bot, previewGeneration, input.attachments)).map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size }));
+      request = { kind: "command", command, options: values, ...(files.length ? { attachments: files } : {}), ...where };
       // An ephemeral command's replies are private, as the live edge defers it.
       event = bundled => {
         const spec = bundled.manifest.commands?.find(entry => entry.name === command);
         if (spec?.modal) throw badRequest(`/${command} opens a form: submit it (kind interaction, customId "${command}", fields)`);
-        return { ...base, kind: "command", name: command, options: values, interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) } };
+        const pickers = (spec?.options ?? []).filter(option => option.type === "attachment");
+        const typed = pickers.find(option => option.name in values);
+        if (typed) throw badRequest(`${typed.name} is a file: attach one (attachments) instead of giving a value`);
+        if (files.length > pickers.length) throw badRequest(`/${command} takes ${pickers.length} file${pickers.length === 1 ? "" : "s"} (its attachment options), not ${files.length}`);
+        const options: CommandEvent["options"] = { ...values, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) };
+        return { ...base, kind: "command", name: command, options, interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) } };
       };
     } else if (input.kind === "schedule") {
       const name = input.schedule;

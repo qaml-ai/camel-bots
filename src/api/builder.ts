@@ -1379,7 +1379,7 @@ export class Builder {
           attachments: schema.Optional(schema.Array(schema.Object({
             path: schema.String({ description: "A file of yours, under /workspace or /bot" }),
             voice: schema.Optional(schema.Number({ description: "Send it as a voice message this many seconds long (an audio file)" })),
-          }), { description: "message: files to attach (10 at most, 10 MB each), as the person would in Discord" })),
+          }), { description: "message: files to attach (10 at most, 10 MB each), as the person would in Discord; command: the files for its attachment options, in order" })),
         }),
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,
