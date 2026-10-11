@@ -449,7 +449,7 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
 /** The daily digest's text: users, signups and the funnel, events and top errors, what needs attention. */
 export async function digest(db: Db): Promise<{ subject: string; text: string }> {
   const day = 86400;
-  const [signups, errors, findings, totals, attention] = await Promise.all([
+  const [signups, errors, findings, totals, attention, turnErrors] = await Promise.all([
     Q.signups(db, day), Q.errors(db, day), Q.findings(db, 1),
     db.query(`
       select (select count(*)::int from users) as users,
@@ -461,7 +461,13 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
     db.query(`
       select d.bot, d.name, count(*) filter (where not e.ok)::int as failed, count(*)::int as n from bot_events e join discord_bots d using (bot)
       where e.at > now() - interval '24 hours' group by 1, 2 having count(*) filter (where not e.ok) > 0 order by failed desc limit 10`),
+    // Every failed turn of the day, not errors' latest 20: counted by error, then the provider's refusals told apart.
+    db.query(`
+      select detail->>'refusal' = 'true' as refusal, detail->>'error' as error, count(*)::int as n from ops_events
+      where kind = 'builder_turn_error' and at > now() - interval '24 hours' group by 1, 2`),
   ]);
+  const turnCounts = { failed: 0, blocked: 0 };
+  for (const row of turnErrors.rows) turnCounts[turnRefused({ refusal: row.refusal === true, error: row.error }) ? "blocked" : "failed"] += row.n;
   const t = totals.rows[0];
   const [spend, servers] = await Promise.all([external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend"), external<{ count: number }>(db, "guild_count")]);
   const open = findings.filter(finding => !finding.resolvedAt);
@@ -480,7 +486,7 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
     "Top handler errors:",
     ...(errors.handlers.slice(0, 5).map(row => `  ${row.count}x @${row.name ?? row.bot} ${row.kind}: ${row.errorKind || row.reason}`) || []),
     ...(errors.handlers.length ? [] : ["  none"]),
-    `camel-builder tool errors: ${errors.builderTools.reduce((sum, row) => sum + row.count, 0)}; failed turns: ${errors.builderTurns.filter(turn => !turn.refused).length}; blocked by the provider's safety filter: ${errors.builderTurns.filter(turn => turn.refused).length}; API 5xx: ${errors.http5xx.reduce((sum, row) => sum + row.count, 0)}; inbox drops: ${errors.inboxDropped.reduce((sum, row) => sum + row.count, 0)}.`,
+    `camel-builder tool errors: ${errors.builderTools.reduce((sum, row) => sum + row.count, 0)}; failed turns: ${turnCounts.failed}; blocked by the provider's safety filter: ${turnCounts.blocked}; API 5xx: ${errors.http5xx.reduce((sum, row) => sum + row.count, 0)}; inbox drops: ${errors.inboxDropped.reduce((sum, row) => sum + row.count, 0)}.`,
     "",
     "Bots that need attention (failures today):",
     ...(attention.rows.length ? attention.rows.map(row => `  @${row.name}: ${row.failed} of ${row.n} events failed`) : ["  none"]),
