@@ -1,4 +1,5 @@
-import { LogOut } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { ChartColumn, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import type { Me } from "@/api";
 import { useUpdateMe } from "@/api/queries";
@@ -11,7 +12,7 @@ const initial = "text-[0.42em] font-bold text-white";
 
 /**
  * Your avatar at the bottom of the rail, and the only account-level things: who you're signed in as, whether you're
- * told when a bot goes offline (PATCH /api/me), and Sign out (POST /auth/logout). It opens beside the rail, from the
+ * told when a bot goes offline (PATCH /api/me), the team's dashboard for the team, and Sign out (POST /auth/logout). It opens beside the rail, from the
  * avatar up.
  */
 export function AccountMenu({ me }: { me: Me }) {
@@ -49,6 +50,15 @@ export function AccountMenu({ me }: { me: Me }) {
           </span>
         </DropdownMenuCheckboxItem>
         <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
+        {/* The team's dashboard: only for the team (OPS_MCP_USERS), and nowhere else in the app. */}
+        {me.ops ? (
+          <DropdownMenuItem asChild className="gap-2.5">
+            <Link to="/ops">
+              <ChartColumn />
+              Team dashboard
+            </Link>
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem
           onSelect={() => {
             // The menu and the rail go away: the sign-in page takes focus, not <body>.

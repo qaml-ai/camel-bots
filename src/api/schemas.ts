@@ -16,7 +16,12 @@ export const Me = z.object({
   id: z.string(), name: z.string(), avatarUrl: z.string().nullable(),
   email: z.string().nullable().describe("The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"),
+  ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
 }).meta({ id: "Me" });
+export const OpsRows = z.object({
+  rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding or node: counts, names and times only"),
+  summary: z.record(z.string(), z.unknown()).optional().describe("health only: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy"),
+}).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
 
 export const Guild = z.object({

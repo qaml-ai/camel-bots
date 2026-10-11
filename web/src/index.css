@@ -162,6 +162,34 @@
   --dc-green-text: #57d38c;
 }
 
+/*
+ * The team's dashboard's charts (/ops): categorical slots in a fixed order, a status red for failures, and recessive
+ * grid and axis lines. Each mode has its own steps (checked for colour-blind separation against its card surface);
+ * the app shows the dark ones, on Discord's dark card.
+ */
+:root {
+  --chart-1: #2a78d6;
+  --chart-2: #eb6834;
+  --chart-3: #1baf7a;
+  --chart-4: #eda100;
+  --chart-5: #e87ba4;
+  --chart-other: #898781;
+  --chart-critical: #d03b3b;
+  --chart-grid: oklch(0.92 0.004 286.32);
+  --chart-axis: oklch(0.8 0.004 286.32);
+}
+.dark {
+  --chart-1: #3987e5;
+  --chart-2: #d95926;
+  --chart-3: #199e70;
+  --chart-4: #c98500;
+  --chart-5: #d55181;
+  --chart-other: #898781;
+  --chart-critical: #d03b3b;
+  --chart-grid: rgb(255 255 255 / 7%);
+  --chart-axis: rgb(255 255 255 / 16%);
+}
+
 @theme inline {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
