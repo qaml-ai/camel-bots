@@ -591,8 +591,8 @@ export class OpsWatcher {
   }
 
   /**
-   * Stop both timers, and the backfill and a servers refresh under way at their next request (`settled` waits for the
-   * refresh).
+   * Stop both timers, and the backfill and a servers refresh under way at their next request (`settled` waits for both,
+   * so the backfill saves its progress and lets its claim go before the pool closes).
    */
   stop() {
     clearInterval(this.timer);
@@ -602,9 +602,9 @@ export class OpsWatcher {
     this.stopping.abort();
   }
 
-  /** Once a servers refresh under way is done (stopped, after `stop`). */
+  /** Once a servers refresh and the backfill under way are done (stopped, after `stop`). */
   async settled(): Promise<void> {
-    await this.refreshing;
+    await Promise.all([this.refreshing, this.backfill]);
   }
 
   /**
