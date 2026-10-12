@@ -79,7 +79,7 @@ export async function fakeAgentRuntime() {
       return res.end(await answer.text());
     }
     if (path === "/v1/me") return send(200, { tenant: "test", via: "key" });
-    if (path === "/v1/model-profiles" && req.method === "GET") return state.modelProfiles ? send(200, { data: state.modelProfiles }) : send(404, { error: "Not found" });
+    if (path === "/v1/model-profiles" && req.method === "GET") return state.modelProfiles ? send(200, state.modelProfiles) : send(404, { error: "Not found" });
     const fileAt = path.startsWith("/signed/") ? path.slice("/signed".length) : /^\/v1\/agents\/[^/]+\/files(\/.*)$/.exec(path)?.[1];
     if (req.method === "GET" && fileAt !== undefined) {
       const file = state.files.get(decodeURIComponent(fileAt));

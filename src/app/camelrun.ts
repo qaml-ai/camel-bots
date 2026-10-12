@@ -138,8 +138,10 @@ export class CamelRun {
 
   /** The tenant's model profiles, or null when camelRun predates them (404 for the route). */
   async modelProfiles(signal?: AbortSignal): Promise<ModelProfile[] | null> {
-    const answer = await this.call<{ data?: ModelProfile[] }>("GET", "/v1/model-profiles", { ok404: true, signal: signal ?? AbortSignal.timeout(15_000) });
-    return answer === null ? null : answer?.data ?? [];
+    // A bare array (as GET /v1/providers answers); `{ data }` is taken too.
+    const answer = await this.call<ModelProfile[] | { data?: ModelProfile[] }>("GET", "/v1/model-profiles", { ok404: true, signal: signal ?? AbortSignal.timeout(15_000) });
+    if (answer === null) return null;
+    return Array.isArray(answer) ? answer : answer?.data ?? [];
   }
 
   /** Set a profile's chain (1-8 "provider/model-id" refs, most preferred first): camelRun refuses unknown models (400). */

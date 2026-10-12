@@ -30,7 +30,7 @@ async function fakeCamelRun() {
       state.asked++;
       if (state.fail) { res.statusCode = 503; return res.end(JSON.stringify({ error: "down" })); }
       if (!state.profiles) { res.statusCode = 404; return res.end(JSON.stringify({ error: "Not found" })); }
-      return res.end(JSON.stringify({ data: state.profiles }));
+      return res.end(JSON.stringify(state.profiles));
     }
     if (req.method === "POST" && req.url === "/v1/runs") {
       const body = JSON.parse(text);
