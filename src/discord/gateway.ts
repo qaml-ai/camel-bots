@@ -12,8 +12,9 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { BotEvent, Snowflake } from "../types.ts";
-import { API_VERSION, type RawMessage } from "./api.ts";
+import { API_VERSION, isSnowflake, type RawMessage } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
+import { guildDetails, type GuildDetails } from "./guilds.ts";
 import { MEMBER_TYPES, REACTION_TYPES, routeMember, routeReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
 import { BUILDER, dmTarget, routeMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
@@ -501,7 +502,8 @@ export const dispatchKey = (type: string, meta?: DispatchMeta) =>
 /**
  * The edge's dispatch handler: messages become `MessageEvent`s for their bots, reactions and members joining and
  * leaving `ReactionEvent`s and `MemberEvent`s (guild-events.ts); GUILD_CREATE and GUILD_DELETE track installs (a
- * GUILD_DELETE with `unavailable` is an outage, not a removal); channel and thread events feed `threads`.
+ * GUILD_DELETE with `unavailable` is an outage, not a removal), and GUILD_CREATE and GUILD_UPDATE keep the server's
+ * details for the team (guilds.ts); channel and thread events feed `threads`.
  */
 export function gatewayHandler(options: {
   directory: BotDirectory;
@@ -542,8 +544,31 @@ export function gatewayHandler(options: {
     }
     return appUserId;
   };
+  /**
+   * A server the app is in, with its details for the team. It gets only what `guildDetails` copied, so a big server's
+   * GUILD_CREATE (its channels, roles, members) isn't held while the row is written. A failed write fails nothing else.
+   */
+  const installed = async (guild: Snowflake, name: string, details: GuildDetails) => {
+    try {
+      await options.directory.guildInstalled(guild, name, details);
+    } catch (error) {
+      onError(error);
+    }
+  };
   return (type: string, data: unknown, _shard?: number, meta?: DispatchMeta): Promise<void> => {
     options.threads?.observe(type, data);
+    if (type === "GUILD_CREATE" || type === "GUILD_UPDATE") {
+      // Read here, not in `run`: its closure would keep the whole payload until the write is done. Nothing it reads
+      // can throw out of the handler.
+      let guild: { id: Snowflake; name: string; details: GuildDetails } | null = null;
+      try {
+        const d = (data ?? {}) as { id?: unknown; name?: string; unavailable?: boolean };
+        if (!d.unavailable && isSnowflake(d.id)) guild = { id: d.id, name: d.name ?? "", details: guildDetails(data) };
+      } catch (error) {
+        onError(error);
+      }
+      return guild ? installed(guild.id, guild.name, guild.details) : Promise.resolve();
+    }
     const run = async () => {
       switch (type) {
         case "MESSAGE_REACTION_ADD":
@@ -570,11 +595,6 @@ export function gatewayHandler(options: {
             return;
           }
           return deliver(`MESSAGE_CREATE:${message.id}`, await routeMessage(options.directory, appUserId!, data as RawMessage, options.threads));
-        }
-        case "GUILD_CREATE": {
-          const guild = data as { id: Snowflake; name?: string; unavailable?: boolean };
-          if (!guild.unavailable) await options.directory.guildInstalled(guild.id, guild.name ?? "");
-          return;
         }
         case "GUILD_DELETE": {
           const guild = data as { id: Snowflake; unavailable?: boolean };

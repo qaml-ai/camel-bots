@@ -26,6 +26,9 @@
  * with backoff, resuming when it can): a connection that hasn't been up for `staleMs` is dropped and connected afresh.
  * A new token (the owner pasted one on any node: Postgres says so) reconnects at the next reconcile, every `intervalMs`.
  *
+ * Each app's servers, for the team, are kept in app_guilds (guilds.ts) from its GUILD_CREATE, GUILD_UPDATE and
+ * GUILD_DELETE (one with `unavailable` is an outage, not a removal); a failed write is logged and changes nothing else.
+ *
  * Later these can be leased across gateway nodes like bots (an `app:<id>` actor in the ownership table): `reconcile`
  * would only take the apps this node holds.
  */
@@ -37,6 +40,7 @@ import type { BotDirectory } from "./directory.ts";
 import { Gateway, SessionLimitError, dispatchKey, type DispatchMeta, type SessionLimit } from "./gateway.ts";
 import { MEMBER_TYPES, REACTION_TYPES, routeAppMember, routeAppReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
+import { appGuildEvent, appGuildInstalled, appGuildRemoved, type AppGuildEvent } from "./guilds.ts";
 import { routeAppMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
 
@@ -246,6 +250,12 @@ export class AppGateways {
       connection.gateway = gateway;
       gateway.on("dispatch", (type: string, data: unknown, _shard: number, meta?: DispatchMeta) => {
         this.#options.threads?.observe(type, data);
+        if (type === "GUILD_CREATE" || type === "GUILD_UPDATE" || type === "GUILD_DELETE") {
+          // Its fields copied now (appGuildEvent), so a big server's payload isn't held while the row is written.
+          const guild = appGuildEvent(type, data);
+          if (guild) this.#track(this.#guild(app.applicationId, guild));
+          return;
+        }
         if (type !== "MESSAGE_CREATE" && !(type in REACTION_TYPES) && !(type in MEMBER_TYPES)) return;
         const done = (async () => {
           const bot = await this.#options.directory.appBot(app.applicationId);
@@ -318,6 +328,22 @@ export class AppGateways {
       record("reconnecting", "Couldn't start the connection to Discord; trying again");
       failed();
     }
+  }
+
+  /** Record that the app's bot is in a server, or left it (app_guilds); never throws. */
+  async #guild(app: Snowflake, guild: AppGuildEvent): Promise<void> {
+    try {
+      if (guild.removed) await appGuildRemoved(this.#options.apps.db, app, guild.id);
+      else await appGuildInstalled(this.#options.apps.db, app, guild);
+    } catch (error) {
+      this.#error(error);
+    }
+  }
+
+  /** Work a handoff waits for (`#handling`). Its own frame, so it holds nothing of the dispatch that started it. */
+  #track(done: Promise<void>): void {
+    this.#handling.add(done);
+    void done.finally(() => this.#handling.delete(done));
   }
 
   #error(error: unknown): void {

@@ -1,6 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  OpsBot, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsSignup, OpsUser,
+  OpsBot, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsServer, OpsSignup, OpsUser,
   Activity, AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
@@ -147,5 +147,7 @@ export interface Api {
     health(): Promise<OpsHealth>;
     /** Growth by UTC day, the last `days` (1 to 365). */
     daily(days: number): Promise<OpsDay[]>;
+    /** The Discord servers our apps are in, one row each: size, language, kind, our apps and bots there. */
+    servers(): Promise<OpsServer[]>;
   };
 }
