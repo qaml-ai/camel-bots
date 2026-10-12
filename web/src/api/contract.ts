@@ -1,5 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
+  OpsBot, OpsFinding, OpsHealth, OpsHour, OpsSignup, OpsUser,
   Activity, AppCheck, BotChanges, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
@@ -133,4 +134,14 @@ export interface Api {
   disconnectApp(appId: string): Promise<void>;
   /** Run the bot under one of the user's apps, or back under camel bots (null). */
   setBotApp(botId: string, appId: string | null): Promise<Bot>;
+
+  /** The team's dashboard (`/ops`, GET /api/ops/:tool): 403 not_team for anyone off the team. */
+  ops: {
+    users(): Promise<OpsUser[]>;
+    bots(): Promise<OpsBot[]>;
+    signupsDaily(days: number): Promise<OpsSignup[]>;
+    eventsHourly(hours: number): Promise<OpsHour[]>;
+    findings(days: number): Promise<OpsFinding[]>;
+    health(): Promise<OpsHealth>;
+  };
 }

@@ -12,6 +12,7 @@ import type { CamelRun } from "../app/camelrun.ts";
 import type { Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
 import type { OAuth } from "./oauth.ts";
+import { opsTools } from "../ops/mcp.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import * as S from "./schemas.ts";
 
@@ -31,6 +32,11 @@ export interface ApiConfig {
    * camel-builder's turns. Absent: neither is served.
    */
   mcp?: { db: Db; oauth: OAuth; camelRun: CamelRun; turnWaitMs?: number };
+  /**
+   * The team's dashboard (GET /api/ops/:tool, the /ops page): /ops/mcp's tools (src/ops/mcp.ts) for a signed-in member
+   * of `team` (OPS_MCP_USERS). Absent: those routes answer 404.
+   */
+  ops?: { db: Db; team: string[] };
 }
 
 /**
@@ -109,6 +115,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const start = guild ?? (await bots.lastGuild(user)) ?? undefined;
     const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: user, e: Date.now() + INSTALL_MS, ...(app ? { a: app.id } : {}), ...(request ? { r: request } : {}) })).toString("base64url"));
     return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, permissions: await bots.permissions(bot), ...(start ? { guildId: start, lockGuild: !!guild } : {}) });
+  };
+
+  const team = new Set(config.ops?.team ?? []);
+  const tools = config.ops ? opsTools(config.ops.db, config.ops.team) : [];
+  /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
+  const teamMember = (context: Context): Session => {
+    const session = signedIn(context);
+    if (!team.has(session.user.id)) throw new ApiError(403, "not_team", "camelBots operations is for the camelBots team only");
+    return session;
   };
 
   const mcp = config.mcp && config.builder
@@ -317,11 +332,25 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // The user.
   route("GET", "/api/me", async (_request, _params, context) => {
     const { user } = signedIn(context);
-    return ok(S.Me, { ...user, ...await auth.account(user.id) });
+    return ok(S.Me, { ...user, ...await auth.account(user.id), ops: team.has(user.id) });
   });
   route("PATCH", "/api/me", async (request, _params, context) => {
     const { user } = signedIn(context);
-    return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)) });
+    return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)), ops: team.has(user.id) });
+  });
+
+  // The team's dashboard: one of /ops/mcp's tools, its arguments from the query (`?days=30`), its answer as is.
+  route("GET", "/api/ops/:tool", async (request, params, context) => {
+    teamMember(context);
+    const tool = tools.find(entry => entry.name === params.tool);
+    if (!tool) throw notFound(`No ${params.tool}`);
+    const args = Object.fromEntries([...new URL(request.url).searchParams].map(([key, value]) => [key, /^-?\d+$/.test(value) ? Number(value) : value]));
+    const parsed = tool.input.safeParse(args);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      throw badRequest(`${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`);
+    }
+    return json(await tool.run(parsed.data));
   });
   route("GET", "/api/guilds", async (_request, _params, context) => {
     const guilds = await managed(signedIn(context));
@@ -566,6 +595,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
+  {
+    method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query",
+    query: { days: "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default)", hours: "events_hourly: 1 to 168 (72 by default)" },
+  },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },
   { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
   { method: "GET", path: "/api/apps", summary: "The user's own Discord apps", response: S.DiscordApp.array() },

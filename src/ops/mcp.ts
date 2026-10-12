@@ -32,15 +32,18 @@ const CORS = {
 };
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
-interface ToolDef<S extends z.ZodType> {
-  name: string; title: string; description: string; input: S;
+export interface OpsTool<S extends z.ZodType = z.ZodType> {
+  name: (typeof OPS_TOOL_NAMES)[number]; title: string; description: string; input: S;
   run(args: z.infer<S>): Promise<Record<string, unknown>>;
 }
 
-export function createOpsMcp(config: OpsMcpConfig): (request: Request) => Promise<Response> {
-  const { db, oauth, team } = config;
-  const tools: ToolDef<any>[] = [];
-  const define = <S extends z.ZodType>(tool: ToolDef<S>) => { tools.push(tool); };
+/**
+ * The tools, with what each answers: /ops/mcp's, and the same for the team's dashboard page (GET /api/ops/:tool,
+ * src/api/api.ts), so both answer the same rows, redacted the same way.
+ */
+export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
+  const tools: OpsTool<any>[] = [];
+  const define = <S extends z.ZodType>(tool: OpsTool<S>) => { tools.push(tool); };
 
   define({
     name: "users", title: "Accounts",
@@ -103,6 +106,12 @@ export function createOpsMcp(config: OpsMcpConfig): (request: Request) => Promis
   });
 
   if (tools.map(tool => tool.name).join() !== OPS_TOOL_NAMES.join()) throw new Error("OPS_TOOL_NAMES is out of date");
+  return tools;
+}
+
+export function createOpsMcp(config: OpsMcpConfig): (request: Request) => Promise<Response> {
+  const { db, oauth, team } = config;
+  const tools = opsTools(db, team);
   const toolList = tools.map(tool => ({
     name: tool.name, title: tool.title, description: tool.description,
     inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>),

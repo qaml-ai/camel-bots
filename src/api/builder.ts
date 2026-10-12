@@ -24,7 +24,7 @@ import { tokenPageUrl } from "../ops/owner-notices.ts";
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
  * docs/bot-authoring.md (storage). A definition's system prompt is at most 32,000 characters (tests/builder.test.ts
- * keeps it well under), so the bot SDK's types, which `check` typechecks against, are not in it: the agent reads them
+ * checks it), so the bot SDK's types, which `check` typechecks against, are not in it: the agent reads them
  * with read_sdk_reference, which answers with this process's own copy (never out of step with `check`'s).
  */
 export const BUILDER_INSTRUCTIONS = [
