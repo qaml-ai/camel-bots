@@ -173,7 +173,10 @@ export function AddToDiscord({ bot, open, returned, onOpenChange, onDashboard }:
                   ) : (
                     <ChannelPicker channels={channels.data ?? []} loading={channels.isPending} value={channel} taken={taken} onChange={setChannel} />
                   )}
-                  <p className="text-xs text-muted-foreground">{bot.name} reads messages there and answers its commands.</p>
+                  <p className="text-xs text-muted-foreground">
+                    {bot.name} reads messages there and answers its commands. Private channels {appName} can't view aren't listed: to add it to one, open
+                    the channel's settings in Discord, then Permissions, and allow View Channel for {appName}.
+                  </p>
                 </div>
               ) : null}
             </div>

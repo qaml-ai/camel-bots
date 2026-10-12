@@ -10,6 +10,7 @@ import { transaction } from "../db.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { BindingConflict, checkCollision, validateChannels, validateProfile, type AppBot, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
 import { DETAIL_COLUMNS, detailUpdates, detailValues, type GuildDetails } from "./guilds.ts";
+import type { ChannelVisibility } from "./visibility.ts";
 
 interface BotRow {
   bot: string;
@@ -231,6 +232,22 @@ export class PgBotDirectory implements BotDirectory {
        on conflict (guild) do update set name = excluded.name, installed = true, updated_at = now(), ${detailUpdates("discord_guilds")}`,
       [guild, name, ...detailValues(details)],
     );
+  }
+
+  async channelVisibility(app: Snowflake | null, seen: ChannelVisibility): Promise<void> {
+    const key = app ?? "";
+    if (seen.complete) {
+      await this.#db.query("delete from discord_hidden_channels where app = $1 and guild = $2 and channel <> all($3::text[])", [key, seen.guild, seen.hidden]);
+    } else if (seen.visible.length) {
+      await this.#db.query("delete from discord_hidden_channels where app = $1 and channel = any($2::text[])", [key, seen.visible]);
+    }
+    if (!seen.hidden.length) return;
+    // Only the ones a bot on that app is added to (an obfuscated channel's own data says nothing worth keeping).
+    await this.#db.query(`
+      insert into discord_hidden_channels (app, guild, channel)
+      select $1, $2, h.channel from unnest($3::text[]) as h (channel)
+      where exists (select 1 from discord_bindings g join discord_bots d using (bot) where g.guild = $2 and h.channel = any(g.channels) and coalesce(d.app, '') = $1)
+      on conflict (app, channel) do nothing`, [key, seen.guild, seen.hidden]);
   }
 
   async guildRemoved(guild: Snowflake): Promise<void> {

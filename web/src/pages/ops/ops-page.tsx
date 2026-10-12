@@ -227,7 +227,7 @@ function HealthTiles({ health }: { health: UseQueryResult<OpsHealth> }) {
   const live = health.data?.rows.filter((node) => node.live).length;
   const gateway = summary ? summary.gateway_closed_24h + summary.gateway_stalled_24h + summary.gateway_fatal_24h : 0;
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
       <Stat label="Open findings" tone={summary?.open_findings ? "warn" : undefined}>{summary ? count(summary.open_findings) : loading}</Stat>
       <Stat label="camelRun this month" sub={money?.cap ? `of ${money.cap} cap` : summary ? "No cap known" : undefined}>
         {money ? money.spent : loading}
@@ -244,7 +244,27 @@ function HealthTiles({ health }: { health: UseQueryResult<OpsHealth> }) {
       >
         {summary ? `${count(gateway)} ${gateway === 1 ? "issue" : "issues"}` : loading}
       </Stat>
+      <ReachTile summary={summary} loading={loading} />
     </div>
+  );
+}
+
+/**
+ * The shared app's reach: its servers' members summed (an upper bound of its users), against the line from which
+ * Discord reviews its Message Content and Server Members access.
+ */
+function ReachTile({ summary, loading }: { summary: OpsHealth["summary"] | undefined; loading: ReactNode }) {
+  const users = summary?.reachable_users ?? null;
+  const review = summary?.privileged_review_at ?? null;
+  const share = users !== null && review ? users / review : null;
+  const parts = summary
+    ? [summary.guilds !== null ? `${count(summary.guilds)} servers` : null, review ? `review at ${count(review)}` : null, summary.user_installs != null ? `${count(summary.user_installs)} user installs` : null].filter(Boolean)
+    : [];
+  return (
+    <Stat label="Shared app reach" tone={share !== null && share >= 0.75 ? "warn" : undefined} sub={parts.length ? parts.join(" · ") : undefined}>
+      {summary ? (users !== null ? `${count(users)} users` : "—") : loading}
+      {share !== null ? <Meter share={Math.min(share, 1)} label="Users the camel app reaches, of Discord's privileged-intent review line" /> : null}
+    </Stat>
   );
 }
 

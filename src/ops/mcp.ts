@@ -115,7 +115,7 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
 
   define({
     name: "health", title: "Nodes and health",
-    description: "One row per node seen in the last hour: node, live, bots (held), sha and started_at (the release it runs, since when) and gateway (its shared-gateway shards). Beside the rows, summary: open_findings, camelrun_spent_usd and camelrun_cap_usd this month, guilds (the camel app's servers), and the shared gateway's closes, stalls and fatal closes in 24 h.",
+    description: "One row per node seen in the last hour: node, live, bots (held), sha and started_at (the release it runs, since when) and gateway (its shared-gateway shards). Beside the rows, summary: open_findings, camelrun_spent_usd and camelrun_cap_usd this month, guilds (the camel app's servers, Discord's approximate_guild_count), reachable_users (its servers' members summed: an upper bound of the users it reaches, against privileged_review_at, the 10,000-user line from which Discord reviews Message Content and Server Members access), user_installs (approximate_user_install_count: users who installed it to their account), and the shared gateway's closes, stalls and fatal closes in 24 h.",
     input: z.object({}),
     async run() {
       const health = await Q.health(db);
@@ -124,7 +124,8 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
         rows: health.nodes.map(node => ({ node: node.node, live: node.live, bots: node.bots, sha: node.started?.sha ?? null, started_at: node.started?.at ?? null, gateway: node.started?.gateway ?? null })),
         summary: {
           open_findings: health.openFindings, camelrun_spent_usd: health.camelRunSpend?.spentUsd ?? null, camelrun_cap_usd: health.camelRunSpend?.capUsd ?? null,
-          guilds: health.guilds?.count ?? null, gateway_closed_24h: gateway("gateway_closed"), gateway_stalled_24h: gateway("gateway_stalled"), gateway_fatal_24h: gateway("gateway_fatal"),
+          guilds: health.guilds?.count ?? null, reachable_users: health.reach.users, privileged_review_at: health.reach.review, user_installs: health.guilds?.userInstalls ?? null,
+          gateway_closed_24h: gateway("gateway_closed"), gateway_stalled_24h: gateway("gateway_stalled"), gateway_fatal_24h: gateway("gateway_fatal"),
           last_deploy: health.deploys[0] ? { sha: health.deploys[0].sha, at: health.deploys[0].firstAt } : null,
         },
       };

@@ -13,7 +13,9 @@ import { BACKFILL_KEY, backfillBuilderHistory, type BackfillResult } from "../sr
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns } from "../src/ops/queries.ts";
-import { CHECK_CLASS, camelRunSpend, classOf, detect, digest, fixFor, guilds, notify, reconcile, refreshExternal, sendDigest, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
+import { CHECK_CLASS, camelRunSpend, classOf, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
+import { PgBotDirectory } from "../src/discord/pg-directory.ts";
+import { channelVisibility } from "../src/discord/visibility.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -556,7 +558,7 @@ test("camelRun's monthly spend opens a finding at 50% and at 80% of the cap, wit
 
 test("the camel app's server count is read once a day, and found at 75 (critical at 95)", async () => {
   let reads = 0, count = 74;
-  const external = { guildCount: async () => { reads++; return count; } };
+  const external = { appReach: async () => { reads++; return { guilds: count, userInstalls: 7, userAuthorizations: 40 }; } };
   const day = new Date("2026-10-10T12:00:00Z");
   await refreshExternal(db, external, day);
   assert.deepEqual(await guilds(db), []);
@@ -575,6 +577,58 @@ test("the camel app's server count is read once a day, and found at 75 (critical
   assert.equal((await guilds(db))[0].severity, "critical");
   const health = await (await ops("health")).json() as any;
   assert.equal(health.guilds.count, 96);
+  assert.equal(health.guilds.userInstalls, 7);
+});
+
+test("the shared app's reach: its servers' members (GUILD_CREATE) summed, found at 7,500 and critical at 9,000 of the 10,000 review line", async () => {
+  const directory = new PgBotDirectory(db);
+  await directory.guildInstalled("100000000000000071", "Big", { memberCount: 6_000 });
+  await directory.guildInstalled("100000000000000072", "Small", { memberCount: 1_000 });
+  assert.deepEqual(await reach(db), []);
+  await directory.guildInstalled("100000000000000073", "Another", { memberCount: 600 });
+  // A GUILD_CREATE without a count keeps the last one; a server the app left counts no more.
+  await directory.guildInstalled("100000000000000072", "Small", undefined);
+  const [found] = await reach(db);
+  assert.equal(found.key, "reach:shared");
+  assert.equal(found.severity, "warn");
+  assert.match(found.summary, /reaches up to 7600 users in \d+ servers: Discord reviews Message Content and Server Members access from 10000/);
+  await directory.guildInstalled("100000000000000073", "Another", { memberCount: 2_000 });
+  assert.equal((await reach(db))[0].severity, "critical");
+  const health = await (await ops("health")).json() as any;
+  assert.equal(health.reach.users, 9_000);
+  assert.equal(health.reach.review, 10_000);
+  await directory.guildRemoved("100000000000000071");
+  assert.deepEqual(await reach(db), []);
+  await db.query("delete from discord_guilds where guild = any($1)", [["100000000000000071", "100000000000000072", "100000000000000073"]]);
+});
+
+test("a bot added to a channel its app's gateway sends obfuscated (it can't view it) is found until the channel comes in full", async () => {
+  const directory = new PgBotDirectory(db);
+  const SHARED = "b00000000000000c1", G = "100000000000000081", SECRET = "200000000000000081", OPEN = "200000000000000082", ELSE = "200000000000000083";
+  await db.query("insert into discord_bots (bot, name, manifest) values ($1, 'lurker', '{}') on conflict do nothing", [SHARED]);
+  await db.query("insert into discord_bindings (bot, guild, channels) values ($1, $2, $3)", [SHARED, G, [SECRET, OPEN]]);
+  const hidden = (id: string) => ({ id, guild_id: G, type: 0, name: "___hidden___", flags: 1 << 17, permission_overwrites: [{ id: G, type: 0, allow: "0", deny: "1024" }] });
+  // GUILD_CREATE: the bound channel it can't view, and one no bot is in (not kept).
+  await directory.channelVisibility(null, channelVisibility("GUILD_CREATE", { id: G, name: "S", channels: [hidden(SECRET), hidden(ELSE), { id: OPEN, guild_id: G, type: 0, name: "open", flags: 0 }] })!);
+  // The same channel seen hidden by some own app is that app's, not the shared one's: no bot of it is there.
+  await directory.channelVisibility("600000000000000001", channelVisibility("CHANNEL_UPDATE", hidden(OPEN))!);
+  assert.deepEqual((await db.query("select app, channel from discord_hidden_channels order by channel")).rows, [{ app: "", channel: SECRET }]);
+  const [found] = await hiddenChannels(db);
+  assert.equal(found.key, `hidden_channels:${SHARED}`);
+  assert.match(found.summary, /^@lurker: added to 1 channel the camel app can't view \(private\), so it hears nothing there: allow View Channel/);
+  assert.deepEqual(found.detail!.channels, [SECRET]);
+  assert.ok(!JSON.stringify(found).includes("___hidden___"), "never the placeholder name");
+  assert.ok((await detect(db)).some(finding => finding.key === `hidden_channels:${SHARED}`));
+  // Allowed View Channel: Discord sends it in full again.
+  await directory.channelVisibility(null, channelVisibility("CHANNEL_UPDATE", { id: SECRET, guild_id: G, type: 0, name: "secret", flags: 0 })!);
+  assert.deepEqual(await hiddenChannels(db), []);
+  // Hidden again, then a reconnect's GUILD_CREATE with it in full clears it too.
+  await directory.channelVisibility(null, channelVisibility("CHANNEL_UPDATE", hidden(SECRET))!);
+  assert.equal((await hiddenChannels(db)).length, 1);
+  await directory.channelVisibility(null, channelVisibility("GUILD_CREATE", { id: G, channels: [{ id: SECRET, guild_id: G, type: 0, name: "secret" }] })!);
+  assert.deepEqual(await hiddenChannels(db), []);
+  await db.query("delete from discord_bots where bot = $1", [SHARED]);
+  await db.query("delete from discord_hidden_channels");
 });
 
 test("the provider's refusals are no failed turns: one quiet finding per person a day, labelled in errors and the digest", async () => {

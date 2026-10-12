@@ -452,8 +452,16 @@ export class DiscordBotHost implements DiscordHost {
     let live = await this.#directory.createdIn(this.#bot, guild, "channel");
     if (live.length < MANAGE_LIMITS.liveChannels) return;
     const present = new Set((await this.#call("View Channel", guild, () => this.#rest.get<RawChannel[]>(`/guilds/${guild}/channels`))).map((c) => c.id));
-    for (const channel of live) if (!present.has(channel)) await this.#directory.forgetCreated(this.#bot, channel);
-    live = live.filter((channel) => present.has(channel));
+    // Not listed is deleted, or (from 2026-11-16, when Discord leaves those out) one it made but can no longer view,
+    // which still counts: only a 404 forgets it.
+    const gone = new Set<Snowflake>();
+    for (const channel of live.filter((entry) => !present.has(entry))) {
+      if (await this.#rest.get(`/channels/${channel}`).then(() => false, (error) => error instanceof DiscordApiError && error.status === 404)) {
+        gone.add(channel);
+        await this.#directory.forgetCreated(this.#bot, channel);
+      }
+    }
+    live = live.filter((channel) => !gone.has(channel));
     if (live.length >= MANAGE_LIMITS.liveChannels) {
       throw new HostError(`a bot keeps at most ${MANAGE_LIMITS.liveChannels} channels it made in a server: delete some first (ctx.discord.deleteChannel)`);
     }

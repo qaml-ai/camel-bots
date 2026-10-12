@@ -74,6 +74,20 @@ export const ComponentType = { ACTION_ROW: 1, BUTTON: 2, STRING_SELECT: 3, TEXT_
 /** Channel types that are threads (their messages carry the thread's id, not the channel's). */
 export const THREAD_TYPES = new Set([10, 11, 12]);
 
+/**
+ * A channel the app can't view, as the gateway sends it (mandatory for every bot from 2026-11-16): only `id`, `type`,
+ * `position` and `parent_id` are real; its name is `___hidden___` and its overwrites a lone @everyone deny of View
+ * Channel. REST never sends one: GET /guilds/{id}/channels leaves such channels out, and GET /channels/{id} is 403
+ * (https://docs.discord.com/developers/resources/channel, CHANNEL_OBFUSCATED).
+ */
+export const CHANNEL_OBFUSCATED = 1 << 17;
+export const HIDDEN_CHANNEL_NAME = "___hidden___";
+
+/** Discord sent this channel obfuscated (by its flag, or, should the flag be missing, by its placeholder name). */
+export function isObfuscated(channel: { flags?: number | null; name?: string | null } | null | undefined): boolean {
+  return !!channel && ((((channel.flags ?? 0) & CHANNEL_OBFUSCATED) !== 0) || channel.name === HIDDEN_CHANNEL_NAME);
+}
+
 export const ButtonStyle = { primary: 1, secondary: 2, success: 3, danger: 4, link: 5 } as const;
 
 export const MessageFlags = { EPHEMERAL: 1 << 6 } as const;

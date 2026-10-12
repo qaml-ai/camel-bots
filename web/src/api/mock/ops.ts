@@ -260,7 +260,7 @@ function build(now: number): OpsData {
       { node: "node-b", live: true, bots: 13, sha: "d751562", started_at: iso(now - 9 * HOUR), gateway: null },
     ],
     summary: {
-      open_findings: 2, camelrun_spent_usd: 521.4, camelrun_cap_usd: 1_000, guilds: 63, gateway_closed_24h: 1, gateway_stalled_24h: 0, gateway_fatal_24h: 0,
+      open_findings: 2, camelrun_spent_usd: 521.4, camelrun_cap_usd: 1_000, guilds: 63, reachable_users: 4_210, privileged_review_at: 10_000, user_installs: 12, gateway_closed_24h: 1, gateway_stalled_24h: 0, gateway_fatal_24h: 0,
       last_deploy: { sha: "d751562", at: iso(now - 9 * HOUR) },
     },
   };

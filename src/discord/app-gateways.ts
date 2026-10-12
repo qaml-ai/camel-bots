@@ -58,6 +58,7 @@ import { appGuildEvent, appGuildInstalled, appGuildRemoved, type AppGuildEvent }
 import { hearsMessages, routeAppMessage } from "./messages.ts";
 import { DiscordTimeoutError } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
+import { channelVisibility } from "./visibility.ts";
 
 export interface AppGatewaysOptions {
   apps: DiscordApps;
@@ -279,6 +280,10 @@ export class AppGateways {
       connection.gateway = gateway;
       gateway.on("dispatch", (type: string, data: unknown, _shard: number, meta?: DispatchMeta) => {
         this.#options.threads?.observe(type, data);
+        const visibility = channelVisibility(type, data);
+        if (visibility && this.#options.directory.channelVisibility) {
+          this.#track(this.#options.directory.channelVisibility(app.applicationId, visibility).catch((error) => this.#error(error)));
+        }
         if (type === "GUILD_CREATE" || type === "GUILD_UPDATE" || type === "GUILD_DELETE") {
           // Its fields copied now (appGuildEvent), so a big server's payload isn't held while the row is written.
           const guild = appGuildEvent(type, data);

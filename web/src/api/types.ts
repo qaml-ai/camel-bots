@@ -78,6 +78,7 @@ export const opsHealthSchema = z.object({
   rows: z.array(z.object({ node: z.string(), live: z.boolean(), bots: z.number(), sha: z.string().nullable(), started_at: at, gateway: z.string().nullable() })),
   summary: z.object({
     open_findings: z.number(), camelrun_spent_usd: z.number().nullable(), camelrun_cap_usd: z.number().nullable(), guilds: z.number().nullable(),
+    reachable_users: z.number().nullable().optional(), privileged_review_at: z.number().nullable().optional(), user_installs: z.number().nullable().optional(),
     gateway_closed_24h: z.number(), gateway_stalled_24h: z.number(), gateway_fatal_24h: z.number(), last_deploy: z.object({ sha: z.string().nullable(), at }).nullable(),
   }),
 });
