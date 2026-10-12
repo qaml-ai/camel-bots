@@ -25,6 +25,15 @@ describe("parseSlash", () => {
     expect(parseSlash("/nope", commands)).toMatchObject({ command: null, name: "nope" });
     expect(parseSlash("/roll colour:red", commands)?.problems).toEqual(["/roll has no colour option"]);
   });
+  it("takes an attachment option's file from what's attached, never from typing", () => {
+    const upload: CommandSpec = { name: "upload", description: "Upload", options: [{ name: "file", description: "File", type: "attachment", required: true }, { name: "note", description: "Note", type: "string" }] };
+    expect(parseSlash("/upload", [upload], 1)).toMatchObject({ options: {}, problems: [] });
+    expect(parseSlash("/upload note:hi", [upload])?.problems).toEqual(["file needs a file: attach one (📎)"]);
+    expect(parseSlash("/upload file:cat.png", [upload], 1)?.problems).toEqual(["file is a file: attach it (📎) instead of typing it"]);
+    expect(parseSlash("/upload", [upload], 2)?.problems).toEqual(["/upload takes 1 file"]);
+    expect(suggest("/upload ", [upload]).map((s) => (s.kind === "option" ? s.option.name : ""))).toEqual(["note"]);
+    expect(enterPicks("/upload", suggest("/upload", [upload]), 0)).toBe(false);
+  });
   it("is not a command without a slash", () => {
     expect(parseSlash("hello", commands)).toBeNull();
   });

@@ -48,6 +48,11 @@ it("a delete removes the message it names, and says so", () => {
   expect(entries.at(-1)).toMatchObject({ author: "system", message: { content: "The bot deleted its message." } });
 });
 
+it("a command's attachment options' files are named in its trigger", () => {
+  const sent = run({ request: { kind: "command", command: "upload", attachments: [{ id: "pf_1", name: "cat.png", url: "https://x/cat.png", contentType: "image/png", size: 3 }] }, actions: [{ type: "reply", id: "61", message: { content: "got it" } }] });
+  expect(previewEntries([sent], [], words)[0]).toMatchObject({ trigger: "used /mochi upload with cat.png" });
+});
+
 it("says why a message got no reply, shows runs still going as thinking, and resets", () => {
   const unaddressed = run({ request: { kind: "message", content: "hi", messageId: "30", mentionsBot: false } });
   const running = run({ actor: "builder", code: "draft", request: { kind: "command", command: "roll" }, outcome: null, actions: null });

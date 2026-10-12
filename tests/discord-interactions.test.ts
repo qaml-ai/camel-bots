@@ -161,6 +161,18 @@ test("a slash command round-trip: deferred ack, CommandEvent, reply edits the or
   assert.equal(fake.requests.length, 2, "nothing to clean up after a reply");
 });
 
+test("an attachment option comes as its file: metadata and the CDN url Discord resolved, nothing fetched", async () => {
+  const file = { id: "700000000000000001", filename: "cat.png", url: "https://cdn.discordapp.com/ephemeral-attachments/1/2/cat.png?ex=1", content_type: "image/png", size: 1234, width: 10, height: 10 };
+  const interaction = command("mochi", "roll", [{ name: "pic", type: 11, value: file.id }, { name: "gone", type: 11, value: "700000000000000002" }], {});
+  (interaction.data as Record<string, unknown>).resolved = { attachments: { [file.id]: file } };
+  await post(interaction);
+  await until(() => dispatched.length === 1);
+  assert.deepEqual((dispatched[0] as CommandEvent).options, {
+    pic: { id: file.id, name: "cat.png", url: file.url, contentType: "image/png", size: 1234 },
+  });
+  assert.equal(fake.requests.length, 0);
+});
+
 test("an ephemeral first reply replaces the public 'thinking…' with an ephemeral follow-up", async () => {
   await post(command("mochi", "secret"));
   await until(() => dispatched.length === 1);

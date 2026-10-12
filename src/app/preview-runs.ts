@@ -49,7 +49,7 @@ export interface PreviewRunRequest {
   blank?: boolean;
   /** interaction: a command's form, submitted. */
   fields?: Record<string, string>;
-  /** A message's files, as the bot got them. */
+  /** A message's files, or a command's attachment options', as the bot got them. */
   attachments?: Array<{ id: string; name: string; url: string; contentType: string | null; size: number; voice?: { seconds: number } }>;
   /** schedule: which schedule or alarm fired; `once`, an alarm; `auto`, one that went off by itself (not fired by hand). */
   schedule?: string;
@@ -257,7 +257,7 @@ function triggerText(request: PreviewRunRequest): string {
       const said = request.content ? `said ${quote(request.content)}${attached ? ` with ${attached}` : ""}` : `sent ${attached}`;
       return `${said}${request.replyTo ? ` (a reply to message ${request.replyTo})` : ""}${request.blank ? " (the bot got it with no text or files: its app lacks Message Content, and it didn't mention the bot)" : ""}${placeOf(request)}`;
     }
-    case "command": return `used /${request.command}${Object.entries(request.options ?? {}).map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("")}${placeOf(request)}`;
+    case "command": return `used /${request.command}${Object.entries(request.options ?? {}).map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("")}${(request.attachments ?? []).map(file => ` with ${file.name} (${file.contentType ?? "file"})`).join("")}${placeOf(request)}`;
     case "interaction": return request.fields
       ? `submitted /${request.customId}'s form (${Object.entries(request.fields).map(([name, value]) => `${name}=${JSON.stringify(clip(value, 60))}`).join(", ")})${placeOf(request)}`
       : `clicked ${request.customId}${request.values?.length ? ` (picked ${request.values.join(", ")})` : ""}${placeOf(request)}`;

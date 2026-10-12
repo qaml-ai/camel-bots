@@ -24,7 +24,7 @@ declare module "camel-bots" {
     message: { id: Snowflake; content: string; mentionsBot: boolean; replyTo?: Snowflake; attachments?: Attachment[] };
   }
 
-  /** A file on a message; `url` is signed for about a day. A voice message has one, with `voice` (its content is ""). */
+  /** A file on a message (or a command's attachment option); `url` is signed for about a day. A voice message has one, with `voice` (its content is ""). */
   export interface Attachment {
     id: Snowflake;
     name: string;
@@ -46,7 +46,8 @@ declare module "camel-bots" {
   export interface CommandEvent extends EventBase {
     kind: "command";
     name: string;
-    options: Record<string, string | number | boolean>;
+    /** By name; an `attachment` option's is the file picked (metadata and its `url`; ctx.fetch, ctx.transcribe and ctx.images take it as any attachment). */
+    options: Record<string, string | number | boolean | Attachment>;
     interaction: { id: Snowflake };
   }
 
@@ -504,7 +505,7 @@ declare module "camel-bots" {
   export interface CommandOption {
     name: string;
     description: string;
-    type: "string" | "integer" | "number" | "boolean" | "user" | "channel";
+    type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "attachment";
     required?: boolean;
     choices?: Array<{ name: string; value: string | number }>;
   }

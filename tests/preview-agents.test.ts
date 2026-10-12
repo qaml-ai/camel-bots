@@ -228,8 +228,15 @@ test("a preview's schedules and alarms: its test data's own, listed, fired by ha
 });
 
 const FILES = `
-  import type { Bot } from "camel-bots";
+  import type { Attachment, Bot, Manifest } from "camel-bots";
+  export const manifest = {
+    commands: [{ name: "upload", description: "Upload", options: [{ name: "file", description: "A file", type: "attachment", required: true }] }],
+  } satisfies Manifest;
   export default {
+    async command(event, ctx) {
+      const file = event.options.file as Attachment;
+      await ctx.reply("upload " + file.name + ":" + file.contentType + ":" + file.size + ":" + file.url.startsWith("http"));
+    },
     async message(event, ctx) {
       const got = (event.message.attachments ?? []).map(file => file.name + ":" + file.contentType + ":" + (file.voice ? file.voice.seconds : "-")).join(",");
       await ctx.reply({ content: "got " + got, files: [{ name: "echo.txt", data: new Uint8Array([104, 105]), contentType: "text/plain" }] });
@@ -294,6 +301,14 @@ test("files in previews: uploads attached to a message (a voice message too), th
   const voiced = await tool("preview", { bot: "filer", kind: "message", content: "", attachments: [{ path: "/bot/cat.png", voice: 3 }] });
   assert.equal(voiced.actions[0].message.content, "got cat.png:image/png:3");
   assert.match((await tool("preview_transcript", { bot: "filer", limit: 1 })).runs, /you sent a voice message \(3 s\)/);
+  // A command's files fill its attachment options, in order; a typed value or a file too many is refused.
+  const uploaded = await tool("preview", { bot: "filer", kind: "command", command: "upload", attachments: [{ path: "/bot/cat.png" }] });
+  assert.equal(uploaded.outcome.ok, true, uploaded.outcome.error);
+  assert.equal(uploaded.actions[0].message.content, "upload cat.png:image/png:4:true");
+  assert.equal(uploaded.request.attachments[0].name, "cat.png");
+  assert.match((await tool("preview_transcript", { bot: "filer", limit: 1 })).runs, /used \/upload with cat\.png \(image\/png\)/);
+  assert.match(await tool("preview", { bot: "filer", kind: "command", command: "upload", options: { file: "cat.png" } }), /file is a file: attach one/);
+  assert.match(await tool("preview", { bot: "filer", kind: "command", command: "upload", attachments: [{ path: "/bot/cat.png" }, { path: "/bot/cat.png" }] }), /takes 1 file \(its attachment options\), not 2/);
 
   // A reset drops the test data's files.
   assert.equal((await call("DELETE", `/api/bots/${bot.id}/preview`)).status, 204);

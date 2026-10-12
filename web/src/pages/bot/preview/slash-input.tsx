@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
  * command as people type it in Discord (`/mochi roll`); with it (the Discord-style UI) the box says just "Message
  * #channel" and leaves the hints to the channel's welcome.
  */
-export function SlashInput({ commands, channel, botName, disabled, onText, onCommand, command, above, start, end, ready, onFiles }: {
+export function SlashInput({ commands, channel, botName, disabled, onText, onCommand, command, above, start, end, ready, attached = 0, onFiles }: {
   commands: CommandSpec[];
   channel: string;
   botName: string;
@@ -23,6 +23,8 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
   end?: ReactNode;
   /** Files are ready to send: a message may then have no text. */
   ready?: boolean;
+  /** How many: a command's attachment options take them, in order. */
+  attached?: number;
   /** Files pasted into the box. */
   onFiles?: (files: File[]) => void;
 }) {
@@ -50,7 +52,7 @@ export function SlashInput({ commands, channel, botName, disabled, onText, onCom
     const text = value.trim();
     if ((!text && !ready) || disabled) return;
     if (text.startsWith("/")) {
-      const parsed = parseSlash(withoutBotName(text, botName), commands);
+      const parsed = parseSlash(withoutBotName(text, botName), commands, attached);
       if (!parsed?.command) return setProblem(parsed?.name ? `${botName} doesn't have /${parsed.name}. Type / to see its commands.` : "Type a command name after /");
       if (parsed.problems.length) return setProblem(parsed.problems.join(" · "));
       onCommand(parsed.command.name, parsed.options);

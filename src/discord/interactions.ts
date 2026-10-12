@@ -201,7 +201,7 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
   const base = eventBase(interaction);
   if (!base) return { ok: false, message: NOT_AVAILABLE };
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
-    const read = readTopLevel(interaction.data?.name, interaction.data?.options);
+    const read = readTopLevel(interaction.data?.name, interaction.data?.options, interaction.data?.resolved);
     const command = read && (await directory.manifest(bot.id))?.commands?.find((c) => c.name === read.name);
     if (!read || !command) return { ok: false, message: NOT_AVAILABLE };
     if (command.modal) return { ok: true, modal: modalResponse(bot.id, command.name, command.modal) };
@@ -244,7 +244,7 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     if (!guild || !interaction.data?.name) return { ok: false, message: NOT_AVAILABLE };
     const bots = await directory.guildBots(guild);
     const bot = bots.find((b) => b.bot.name === interaction.data!.name)?.bot;
-    const sub = readSubcommand(interaction.data.options);
+    const sub = readSubcommand(interaction.data.options, interaction.data.resolved);
     if (!bot || !sub) return { ok: false, message: NOT_AVAILABLE };
     const command = (await directory.manifest(bot.id))?.commands?.find((c) => c.name === sub.name);
     await directory.setDmBot(rawUser.id, bot.id);

@@ -982,7 +982,7 @@ export interface components {
             messageId?: string;
             /** @description The page's own id for the run, echoed in it (so the page knows its own runs) */
             clientId?: string;
-            /** @description message: files uploaded to the test channel (POST …/preview/files), by id */
+            /** @description message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order */
             attachments?: string[];
             /** @description message: the id of the message it replies to (a reply to the bot addresses it) */
             replyTo?: string;
@@ -1084,7 +1084,7 @@ export interface components {
                 messageId?: string;
                 /** @description A message: whether it addressed the bot */
                 mentionsBot?: boolean;
-                /** @description A message: its files, as the bot got them */
+                /** @description A message's files, or a command's attachment options', as the bot got them */
                 attachments?: {
                     id: string;
                     name: string;

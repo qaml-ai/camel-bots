@@ -211,6 +211,8 @@ export interface RawInteraction {
     component_type?: number;
     values?: string[];
     components?: RawComponent[];
+    /** What option values name: an attachment option's file, by its id. */
+    resolved?: { attachments?: Record<Snowflake, RawAttachment> };
   };
 }
 

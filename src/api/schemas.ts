@@ -118,7 +118,7 @@ export const PreviewRequest = z.object({
   values: z.array(z.string()).optional().describe("interaction: a select's values"),
   messageId: z.string().max(20).optional().describe("interaction: the id of the message the component is on; reaction: the message reacted to"),
   clientId: z.string().max(64).optional().describe("The page's own id for the run, echoed in it (so the page knows its own runs)"),
-  attachments: z.array(z.string().max(40)).max(10).optional().describe("message: files uploaded to the test channel (POST …/preview/files), by id"),
+  attachments: z.array(z.string().max(40)).max(10).optional().describe("message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order"),
   replyTo: z.string().max(20).optional().describe("message: the id of the message it replies to (a reply to the bot addresses it)"),
   fields: z.record(z.string(), z.string().max(4000)).optional().describe("interaction: a command's form, submitted (customId: the command's name), by field id"),
   as: z.enum(["alex", "sam"]).optional().describe("Say it as someone else in the server, not the bot's owner"),
@@ -156,7 +156,7 @@ export const PreviewRun = z.object({
     attachments: z.array(z.object({
       id: z.string(), name: z.string(), url: z.string(), contentType: z.string().nullable(), size: z.number(),
       voice: z.object({ seconds: z.number() }).optional(),
-    })).optional().describe("A message: its files, as the bot got them"),
+    })).optional().describe("A message's files, or a command's attachment options', as the bot got them"),
     replyTo: z.string().optional(), blank: z.boolean().optional().describe("A message the bot got without text or files (its own app lacks Message Content, and it didn't mention the bot)"),
     fields: z.record(z.string(), z.string()).optional().describe("interaction: a command's form, submitted"),
     as: z.string().optional().describe("Who said it, when not the owner"), channel: z.string().optional().describe("Where, when not the test channel's own"),

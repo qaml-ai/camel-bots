@@ -181,7 +181,7 @@ export const fileContentSchema = z.object({ path: z.string(), content: z.string(
 const optionSchema = z.object({
   name: z.string(),
   description: z.string().catch(""),
-  type: z.enum(["string", "integer", "number", "boolean", "user", "channel"]).catch("string"),
+  type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "attachment"]).catch("string"),
   required: z.boolean().optional().catch(undefined),
   choices: z.array(z.object({ name: z.string(), value: z.union([z.string(), z.number()]) })).optional().catch(undefined),
 });
