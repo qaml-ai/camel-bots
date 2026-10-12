@@ -1201,6 +1201,8 @@ export interface components {
             hasSources: boolean;
             /** @description The version a rollback copied into this one */
             rolledBackFrom: number | null;
+            /** @description A release's: what its code or manifest asks that is ignored (a model: camel picks it). Released all the same */
+            warnings?: string[];
         };
         Release: {
             version?: number;

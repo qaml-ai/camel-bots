@@ -1345,14 +1345,17 @@ export class Builder {
         // The check's handlers and the files it read go on to store: nothing is worked out twice.
         validate: async files => {
           const draft = draftOf(files);
-          const { problems, handlers } = await bots.checkDraft(draft);
+          const { problems, handlers, warnings } = await bots.checkDraft(draft);
           const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) => ({ ...(file ? { path: file } : {}), ...(line ? { line } : {}), message }));
-          return { problems: problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown, data: { draft, handlers } };
+          return { problems: problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown, data: { draft, handlers, warnings } };
         },
         store: async (_files, version, { project, checked }) => {
           const { bot: found } = project as DraftProject;
-          const { draft, handlers } = checked!;
-          return { bot: found, ...await bots.saveDraft(found.id, draft.files, version), handlers, ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
+          const { draft, handlers, warnings } = checked!;
+          return {
+            bot: found, ...await bots.saveDraft(found.id, draft.files, version), handlers, ...(warnings?.length ? { warnings } : {}),
+            ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}),
+          };
         },
         published: ({ stored }) => stored,
       }),
@@ -1740,9 +1743,15 @@ export class Builder {
           const caller = await this.approvedCaller(context.identity);
           const found = await this.botById(caller.owner, args.bot);
           return this.once(context, caller, "publish_bot",
-            async () => ({ bot: found, version: (await bots.release(found.id, args.version, caller.owner)).version }),
+            async () => {
+              const released = await bots.release(found.id, args.version, caller.owner);
+              return { bot: found, version: released.version, ...("warnings" in released && released.warnings?.length ? { warnings: released.warnings } : {}) };
+            },
             // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).
-            async kept => ({ bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null) }));
+            async kept => ({
+              bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),
+              ...(kept.warnings?.length ? { warnings: kept.warnings } : {}),
+            }));
         },
       }),
       rollback_bot: tool({

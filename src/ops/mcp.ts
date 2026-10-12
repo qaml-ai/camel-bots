@@ -3,6 +3,7 @@ import type { Db } from "../db.ts";
 import type { OAuth } from "../api/oauth.ts";
 import { clip } from "./events.ts";
 import * as Q from "./queries.ts";
+import { MODEL_KINDS, SEED_PROFILES, type ModelProfiles } from "../app/models.ts";
 
 /**
  * The team's read-only operations MCP endpoint at /ops/mcp (docs/operations/observability.md), for a claude.ai custom
@@ -18,12 +19,14 @@ export interface OpsMcpConfig {
   oauth: OAuth;
   /** Discord user ids (OPS_MCP_USERS): who may use it, and whose accounts count as the team's in the rows. */
   team: string[];
+  /** For `models`: the node's last read of camelRun's model profiles. */
+  models?: ModelProfiles;
 }
 
 /** Miguel and Illiana, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "health"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "health", "models"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -41,7 +44,7 @@ export interface OpsTool<S extends z.ZodType = z.ZodType> {
  * The tools, with what each answers: /ops/mcp's, and the same for the team's dashboard page (GET /api/ops/:tool,
  * src/api/api.ts), so both answer the same rows, redacted the same way.
  */
-export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
+export function opsTools(db: Db, team: string[], models?: ModelProfiles): OpsTool<any>[] {
   const tools: OpsTool<any>[] = [];
   const define = <S extends z.ZodType>(tool: OpsTool<S>) => { tools.push(tool); };
 
@@ -105,13 +108,32 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
     },
   });
 
+  define({
+    name: "models", title: "AI models",
+    description: "Which models serve bots' built-in AI (camel picks them; bots can't): one row per model of each camelRun model profile's chain, most preferred first (bots-fast serves ctx.ai, bots-agent agents' turns), then any other model that served them. Rows of profile, position (1 = primary; null: not in the chain), model, health (ok, cooling, or null when unknown), cooling_until, reason, calls_1h, calls_24h, fallback_24h (calls of the profile where its primary served none) and last_served. Beside the rows, summary: supported (whether camelRun has profiles; null before the node read them), read_at, and source (camelrun, or seed when the chains are the checked-in ones because camelRun has none).",
+    input: z.object({}),
+    async run() {
+      const known = models?.snapshot() ?? { profiles: null, at: null };
+      const chains = known.profiles?.length
+        ? known.profiles.map(profile => ({ profile: profile.name, models: profile.models, health: profile.health ?? [] }))
+        : Object.entries(SEED_PROFILES).map(([profile, seed]) => ({ profile, models: seed.models, health: [] }));
+      return {
+        rows: await Q.modelRows(db, chains),
+        summary: {
+          supported: known.at === null ? null : known.profiles !== null, read_at: known.at ? new Date(known.at).toISOString() : null,
+          source: known.profiles?.length ? "camelrun" : "seed", kinds: MODEL_KINDS,
+        },
+      };
+    },
+  });
+
   if (tools.map(tool => tool.name).join() !== OPS_TOOL_NAMES.join()) throw new Error("OPS_TOOL_NAMES is out of date");
   return tools;
 }
 
 export function createOpsMcp(config: OpsMcpConfig): (request: Request) => Promise<Response> {
   const { db, oauth, team } = config;
-  const tools = opsTools(db, team);
+  const tools = opsTools(db, team, config.models);
   const toolList = tools.map(tool => ({
     name: tool.name, title: tool.title, description: tool.description,
     inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>),

@@ -6,6 +6,7 @@ import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifes
 import { HostError } from "../discord/index.ts";
 import { previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
+import type { ModelProfiles } from "./models.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 
@@ -67,6 +68,8 @@ export interface AgentsOptions {
   runs?: PreviewRuns;
   /** Each person's camel-builder budget per UTC day, which previews' turns come out of (a turn's default is a share). */
   previewDailyUsd?: number;
+  /** camel's model profiles (src/app/models.ts): agents name bots-agent when camelRun has it, else no model. */
+  models?: ModelProfiles;
 }
 
 /** A preview's turn (bot_agent_turns.preview): whose budget, which test data and code, who ran it, and its run. */
@@ -162,14 +165,23 @@ export class BotAgents {
     return `cb-${bot}-${sha(JSON.stringify([this.env, name, key])).slice(0, 32)}`;
   }
 
-  private definitionInput(bot: string, botName: string, name: string, config: BotAgentConfig, manifest: BotManifest, tenant: string): DefinitionInput {
+  /**
+   * The model an agent's definition names: camel's (the bots-agent profile, or none for camelRun's default), never the
+   * manifest's, which is accepted and ignored (logged once per bot and agent).
+   */
+  private async model(bot: string, name: string, config: BotAgentConfig): Promise<string | undefined> {
+    if ((config as { model?: unknown }).model !== undefined) this.options.models?.ignored(bot, `agent:${name}`);
+    return this.options.models?.model("agent");
+  }
+
+  private definitionInput(bot: string, botName: string, name: string, config: BotAgentConfig, manifest: BotManifest, tenant: string, model: string | undefined): DefinitionInput {
     const builtins = new Set(config.builtins ?? []);
     const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
     const longest = Math.max(0, ...tools.map(tool => tool.timeoutMs ?? 30_000));
     return {
       name: `${botName}: ${name}`.slice(0, 100),
       systemPrompt: `${preamble(botName, builtins.has("images"))}\n\n${config.instructions}`,
-      ...(config.model ? { model: config.model } : {}),
+      ...(model ? { model } : {}),
       ...(config.thinking ? { thinkingLevel: config.thinking } : {}),
       builtins: [...builtins.has("web") ? BUILTINS.web : [], ...builtins.has("images") ? BUILTINS.images : []],
       codeMode: builtins.has("code"),
@@ -185,31 +197,32 @@ export class BotAgents {
   }
 
   /**
-   * A release's agents in camelRun: each manifest agent's definition upserted (camelRun refuses a model it does not
-   * know, and its message fails the release before anything changes). Returns what `apply` then applies.
+   * A release's agents in camelRun: each manifest agent's definition upserted (camelRun's refusal fails the release
+   * before anything changes). Returns what `apply` then applies.
    */
-  async prepare(bot: string, botName: string, manifest: BotManifest): Promise<Array<{ name: string; id: string; revision: number }>> {
+  async prepare(bot: string, botName: string, manifest: BotManifest): Promise<Array<{ name: string; id: string; revision: number; model: string | null }>> {
     const prepared = [];
     const tenant = Object.keys(manifest.agents ?? {}).length ? await this.tenant() : "";
     for (const [name, config] of Object.entries(manifest.agents ?? {})) {
+      const model = await this.model(bot, name, config);
       let definition;
       try {
-        definition = await this.runtime.upsertDefinition(this.definitionKey(bot, name), this.definitionInput(bot, botName, name, config, manifest, tenant));
+        definition = await this.runtime.upsertDefinition(this.definitionKey(bot, name), this.definitionInput(bot, botName, name, config, manifest, tenant, model));
       } catch (error) {
         throw new HostError(`camelRun refused agent "${name}": ${(error as Error).message}`);
       }
-      prepared.push({ name, id: definition.id, revision: definition.revision });
+      prepared.push({ name, id: definition.id, revision: definition.revision, model: model ?? null });
     }
     return prepared;
   }
 
   /** After the release: record the definitions, and apply each new revision to the bot's live agents of its name. */
-  async apply(bot: string, prepared: Array<{ name: string; id: string; revision: number }>) {
-    for (const { name, id, revision } of prepared) {
+  async apply(bot: string, prepared: Array<{ name: string; id: string; revision: number; model?: string | null }>) {
+    for (const { name, id, revision, model } of prepared) {
       const { rows } = await this.options.db.query("select definition_id, revision from bot_agent_definitions where bot = $1 and name = $2", [bot, name]);
       await this.options.db.query(`
-        insert into bot_agent_definitions (bot, name, definition_id, revision) values ($1, $2, $3, $4)
-        on conflict (bot, name) do update set definition_id = excluded.definition_id, revision = excluded.revision`, [bot, name, id, revision]);
+        insert into bot_agent_definitions (bot, name, definition_id, revision, model) values ($1, $2, $3, $4, $5)
+        on conflict (bot, name) do update set definition_id = excluded.definition_id, revision = excluded.revision, model = excluded.model`, [bot, name, id, revision, model ?? null]);
       if (rows[0]?.definition_id === id && rows[0]?.revision === revision) continue;
       const agents = await this.options.db.query("select 1 from bot_agents where bot = $1 and name = $2 limit 1", [bot, name]);
       if (!agents.rowCount) continue;
@@ -220,6 +233,44 @@ export class BotAgents {
       const failed = (applied?.applied ?? []).filter(result => result.status === "failed").length;
       console.log(JSON.stringify({ type: "agent_definition_applied", bot, name, revision, agents: applied?.applied?.length ?? 0, failed }));
     }
+  }
+
+  /**
+   * Move every recorded agent definition (released bots' and previews') onto camel's profile for agents, without a
+   * release: those saved with another model (an author's, from before camel picked them) or none. Each is updated in
+   * camelRun and applied to its live agents (between their turns), then recorded. Only when camelRun has the profile;
+   * one node at a time; `limit` per call. Idempotent: a definition already on it is not touched.
+   */
+  async reconcileModels(limit = 200): Promise<{ model: string | null; updated: number; gone: number; failed: number; left: number }> {
+    const model = await this.options.models?.model("agent");
+    const counts = { model: model ?? null, updated: 0, gone: 0, failed: 0, left: 0 };
+    if (!model) return counts;
+    await transaction(this.options.db, async sql => {
+      const { rows: [lock] } = await sql.query("select pg_try_advisory_xact_lock(hashtext('camel-bots-agent-models')) as taken");
+      if (!lock.taken) return;
+      const { rows } = await sql.query(
+        "select bot, name, definition_id from bot_agent_definitions where model is distinct from $1 order by bot, name limit $2", [model, limit + 1]);
+      counts.left = Math.max(rows.length - limit, 0);
+      for (const row of rows.slice(0, limit)) {
+        try {
+          const updated = await this.runtime.updateDefinition(row.definition_id, { model, apply: "all" });
+          await sql.query("update bot_agent_definitions set model = $3, revision = $4 where bot = $1 and name = $2 and definition_id = $5",
+            [row.bot, row.name, model, updated.revision, row.definition_id]);
+          counts.updated++;
+        } catch (error) {
+          if ((error as { status?: number }).status === 404) {
+            // Gone from camelRun: the bot's next send sets it up again (agentFor), on the profile.
+            await sql.query("delete from bot_agent_definitions where bot = $1 and name = $2 and definition_id = $3", [row.bot, row.name, row.definition_id]);
+            counts.gone++;
+          } else {
+            counts.failed++;
+            console.error(JSON.stringify({ type: "agent_model_reconcile_failed", bot: row.bot, name: row.name, error: (error as Error).message }));
+          }
+        }
+      }
+    });
+    if (counts.updated || counts.gone || counts.failed) console.log(JSON.stringify({ type: "agent_models_reconciled", ...counts }));
+    return counts;
   }
 
   /** What is left of the bot's day, in USD (ctx.ai and agents share it). */
@@ -425,14 +476,15 @@ export class BotAgents {
     const { generation, code } = preview;
     const config = manifest.agents![name];
     const tenant = await this.tenant();
+    const model = await this.model(bot, name, config);
     // One definition per code (saved, draft), so the person's and the builder's previews don't undo each other's.
-    const definition = await this.runtime.upsertDefinition(`${this.definitionKey(bot, name)}-preview-${code}`, this.definitionInput(bot, botName, name, config, manifest, tenant))
+    const definition = await this.runtime.upsertDefinition(`${this.definitionKey(bot, name)}-preview-${code}`, this.definitionInput(bot, botName, name, config, manifest, tenant, model))
       .catch(error => { throw new HostError(`camelRun refused agent "${name}": ${(error as Error).message}`); });
     const recorded = `preview:${code}:${name}`;
     const { rows: before } = await db.query("select definition_id, revision from bot_agent_definitions where bot = $1 and name = $2", [bot, recorded]);
     await db.query(`
-      insert into bot_agent_definitions (bot, name, definition_id, revision) values ($1, $2, $3, $4)
-      on conflict (bot, name) do update set definition_id = excluded.definition_id, revision = excluded.revision`, [bot, recorded, definition.id, definition.revision]);
+      insert into bot_agent_definitions (bot, name, definition_id, revision, model) values ($1, $2, $3, $4, $5)
+      on conflict (bot, name) do update set definition_id = excluded.definition_id, revision = excluded.revision, model = excluded.model`, [bot, recorded, definition.id, definition.revision, model ?? null]);
     const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
     const known = await db.query(
       "update preview_agents set last_used_at = now(), tools = $6 where bot = $1 and generation = $2 and code = $3 and name = $4 and key = $5 returning agent_id",

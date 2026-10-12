@@ -4,7 +4,7 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  opsBotSchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsSignupSchema, opsUserSchema,
+  opsBotSchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsModelsSchema, opsSignupSchema, opsUserSchema,
   ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema,
 } from "./types";
 
@@ -187,5 +187,6 @@ export const realApi: Api = {
     eventsHourly: async (hours) => (await json(rowsOf(opsHourSchema), "GET", `/api/ops/events_hourly?hours=${hours}`)).rows,
     findings: async (days) => (await json(rowsOf(opsFindingSchema), "GET", `/api/ops/findings?days=${days}`)).rows,
     health: () => json(opsHealthSchema, "GET", "/api/ops/health"),
+    models: () => json(opsModelsSchema, "GET", "/api/ops/models"),
   },
 };

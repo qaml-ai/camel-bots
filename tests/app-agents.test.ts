@@ -487,26 +487,57 @@ test("another node takes a turn whose node died, finishes its stream, and the ha
   assert.equal((await b.db.query("select count(*)::int as n from bot_events where bot = $1 and kind = 'agent'", [BOT])).rows[0].n, 1);
 });
 
-test("a release with a model camelRun refuses changes nothing; deleting a bot deletes its agents and definitions", { skip, timeout: 120_000 }, async () => {
+test("camel picks agents' models: a manifest's is ignored, released bots move onto the profile without a release, turns record what served them; deleting a bot deletes its agents and definitions", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   after(env.cleanup);
   const { camelRun, a } = env;
   await a.dispatcher.dispatch(env.message("hello"));
   await env.delivered(1);
 
-  const files = { "bot.ts": readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace(`builtins: ["web"],`, `builtins: ["web"], model: "nobody/unknown",`) };
-  const { script, manifest } = await bundleBot(files, "bot.ts", { pool: env.v8 });
-  const bad = await a.versions.create(BOT, script, manifest);
-  await assert.rejects(a.release(BOT, bad.version), /camelRun refused agent "support": Unknown model/);
-  assert.equal((await a.versions.released(BOT))!.version, env.version.version);
+  // A model in the manifest is accepted and ignored: camelRun before profiles gets no model (its default).
+  const withModel = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace(`builtins: ["web"],`, `builtins: ["web"], model: "nobody/unknown",`);
+  const bundled = await bundleBot({ "bot.ts": withModel }, "bot.ts", { pool: env.v8 });
+  const ignored = await a.versions.create(BOT, bundled.script, bundled.manifest);
+  await a.release(BOT, ignored.version);
+  assert.equal((await a.versions.released(BOT))!.version, ignored.version);
+  const definition = () => camelRun.definitions.get(a.agents.definitionKey(BOT, "support"))!;
+  assert.equal(definition().body.model, undefined);
+  // Nothing to reconcile without profiles.
+  assert.deepEqual(await a.agents.reconcileModels(), { model: null, updated: 0, gone: 0, failed: 0, left: 0 });
 
   // A changed release applies its new revision to the bot's live agents.
-  const changed = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace("maxSeconds: 300", "maxSeconds: 120");
+  const changed = withModel.replace("maxSeconds: 300", "maxSeconds: 120");
   const next = await bundleBot({ "bot.ts": changed }, "bot.ts", { pool: env.v8 });
   const version = await a.versions.create(BOT, next.script, next.manifest);
   await a.release(BOT, version.version);
-  const patches = camelRun.calls.filter(call => call.method === "PATCH" && call.path.startsWith("/v1/definitions/"));
-  assert.deepEqual(patches.map(call => call.body), [{ revision: 2, apply: "all" }]);
+  const patches = () => camelRun.calls.filter(call => call.method === "PATCH" && call.path.startsWith("/v1/definitions/"));
+  assert.deepEqual(patches().map(call => call.body), [{ revision: 2, apply: "all" }]);
+
+  // camelRun gains the profile: the definition (an author's model, or none) moves onto it, applied to its live agents,
+  // once; then nothing is left to do.
+  camelRun.state.modelProfiles = [{ name: "bots-fast", models: ["anthropic/claude-haiku-5-5"] }, { name: "bots-agent", models: ["anthropic/claude-sonnet-5-5", "openrouter/anthropic/claude-sonnet-5.5"] }];
+  await a.agents.options.models!.refresh();
+  assert.deepEqual(await a.agents.reconcileModels(), { model: "profile:bots-agent", updated: 1, gone: 0, failed: 0, left: 0 });
+  assert.deepEqual(patches().at(-1)!.body, { model: "profile:bots-agent", apply: "all" });
+  assert.equal(definition().body.model, "profile:bots-agent");
+  const recorded = (await a.db.query("select revision, model from bot_agent_definitions where bot = $1 and name = 'support'", [BOT])).rows[0];
+  assert.deepEqual(recorded, { revision: definition().revision, model: "profile:bots-agent" });
+  assert.deepEqual(await a.agents.reconcileModels(), { model: "profile:bots-agent", updated: 0, gone: 0, failed: 0, left: 0 });
+  // A release now names the profile itself.
+  const again = await a.versions.create(BOT, bundled.script, bundled.manifest);
+  await a.release(BOT, again.version);
+  assert.equal(definition().body.model, "profile:bots-agent");
+
+  // A turn records which models served it: here camelRun fell back from the profile's first model.
+  camelRun.state.script = async turn => { await turn.say("ok"); return { reply: "ok", costUsd: 0.001, models: { "openrouter/anthropic/claude-sonnet-5.5": 2 } }; };
+  await a.dispatcher.dispatch(env.message("hello again"));
+  await env.delivered(2);
+  let calls;
+  for (let i = 0; i < 400 && !calls; i++) {
+    calls = (await a.db.query("select bot, kind, profile, model, primary_model, fallback from ai_model_calls")).rows.at(0);
+    if (!calls) await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.deepEqual(calls, { bot: BOT, kind: "agent", profile: "bots-agent", model: "openrouter/anthropic/claude-sonnet-5.5", primary_model: "anthropic/claude-sonnet-5-5", fallback: true });
 
   await a.agents.removeBot(BOT);
   assert.ok([...camelRun.agents.values()].every(agent => agent.deleted));

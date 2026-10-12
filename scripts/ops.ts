@@ -13,6 +13,8 @@
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts findings                    the watcher's open and recent findings
+//   scripts/ops.ts models                      model profiles in camelRun (chains, health), the seed, and which models served bots' AI
+//   scripts/ops.ts models apply [--yes]        put the checked-in chains (src/ops/model-profiles.json) in camelRun: shows the change; writes only with --yes
 //   scripts/ops.ts notices                     owners who'd be told now that their bot is offline, by which channel (sends nothing)
 //   scripts/ops.ts reports [--since 7d]        issue reports from camel-builder (report_issue): id, user, summary, and our replies
 //   scripts/ops.ts reply <report id|user> "<text>" [--as <name>]   reply to the user, in their camel-builder chat: shown
@@ -36,6 +38,7 @@ const since = flag("since");
 const content = flag("content") !== undefined;
 const reason = flag("reason");
 const as = flag("as");
+const yes = flag("yes") !== undefined;
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -200,6 +203,43 @@ const commands: Record<string, () => Promise<void> | void> = {
       state: finding.resolvedAt ? "resolved" : "OPEN", severity: finding.severity, check: finding.check, summary: finding.summary,
       opened: ago(finding.openedAt), seen: ago(finding.lastSeenAt), resolved: ago(finding.resolvedAt), emailed: finding.emailed,
     })), 90);
+  },
+  async models() {
+    const body = await get("models");
+    if (rest[0] === "apply") {
+      if (body.supported === false) die("camelRun has no model profiles yet (GET /v1/model-profiles is a 404): nothing to apply.");
+      const current = new Map<string, string[]>(body.profiles.map((profile: any) => [profile.name, profile.models]));
+      const changes = Object.entries(body.seed as Record<string, { models: string[] }>).map(([name, seed]) => ({
+        profile: name, now: current.get(name)?.join(" > ") ?? "(none)", seed: seed.models.join(" > "),
+        change: JSON.stringify(current.get(name) ?? null) === JSON.stringify(seed.models) ? "same" : current.has(name) ? "UPDATE" : "CREATE",
+      }));
+      if (asJson && !yes) return void console.log(JSON.stringify(changes, null, 2));
+      table(`Applying the seed to camelRun at ${base} (the server's src/ops/model-profiles.json)`, changes, 120);
+      if (!changes.some(change => change.change !== "same")) return void console.log("\nNothing to change.");
+      if (!yes) return void console.log("\nDry run: nothing was written. Run again with --yes to put these chains in camelRun.");
+      const { applied } = await get("models/apply", { method: "POST", body: {} });
+      table("applied", applied.map((entry: any) => ({ profile: entry.name, ok: entry.ok ? "ok" : "FAIL", models: entry.models.join(" > "), error: entry.error })), 120);
+      return;
+    }
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    console.log(body.supported === null ? `camelRun couldn't be asked: ${body.error}` : body.supported ? "camelRun model profiles:" : "camelRun has no model profiles yet (GET /v1/model-profiles is a 404): bots' AI uses camelRun's default model.");
+    for (const profile of body.profiles) {
+      const seed = body.seed[profile.name]?.models;
+      const health = new Map<string, any>((profile.health ?? []).map((entry: any) => [entry.model, entry]));
+      table(`${profile.name}${profile.description ? `: ${profile.description}` : ""} (updated ${ago(profile.updatedAt ? new Date(profile.updatedAt).toISOString() : null)})`, profile.models.map((model: string, index: number) => {
+        const entry = health.get(model);
+        return {
+          "#": index + 1, model, health: entry ? entry.state === "cooling" ? `cooling until ${entry.until ? `${new Date(entry.until).toISOString().slice(11, 16)} UTC` : "?"}` : "ok" : "-",
+          failures: entry?.failures ?? "-", "last failed": ago(entry?.lastFailedAt ? new Date(entry.lastFailedAt).toISOString() : null), reason: entry?.reason,
+        };
+      }), 70);
+      if (seed && JSON.stringify(seed) !== JSON.stringify(profile.models)) console.log(`  differs from the seed: ${seed.join(" > ")} (models apply)`);
+    }
+    const missing = Object.keys(body.seed).filter(name => !body.profiles.some((profile: any) => profile.name === name));
+    if (body.supported && missing.length) console.log(`\nNot in camelRun yet: ${missing.join(", ")} (their calls use camelRun's default): scripts/ops.ts models apply`);
+    table("served bots' AI, last 24 h (kind: ai = ctx.ai, agent = agents' turns)", body.served.map((row: any) => ({
+      kind: row.kind, profile: row.profile, model: row.model, primary: row.model === row.primary ? "yes" : "no", "1h": row.calls1h, "24h": row.calls24h, "fell back": row.fallback24h, last: ago(row.lastAt),
+    })), 70);
   },
   async notices() {
     const { sending, notices } = await get("notices");

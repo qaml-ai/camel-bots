@@ -13,6 +13,7 @@ import type { Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
 import type { OAuth } from "./oauth.ts";
 import { opsTools } from "../ops/mcp.ts";
+import type { ModelProfiles } from "../app/models.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import * as S from "./schemas.ts";
 
@@ -36,7 +37,7 @@ export interface ApiConfig {
    * The team's dashboard (GET /api/ops/:tool, the /ops page): /ops/mcp's tools (src/ops/mcp.ts) for a signed-in member
    * of `team` (OPS_MCP_USERS). Absent: those routes answer 404.
    */
-  ops?: { db: Db; team: string[] };
+  ops?: { db: Db; team: string[]; models?: ModelProfiles };
 }
 
 /**
@@ -118,7 +119,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   const team = new Set(config.ops?.team ?? []);
-  const tools = config.ops ? opsTools(config.ops.db, config.ops.team) : [];
+  const tools = config.ops ? opsTools(config.ops.db, config.ops.team, config.ops.models) : [];
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
     const session = signedIn(context);

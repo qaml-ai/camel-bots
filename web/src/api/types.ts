@@ -52,6 +52,15 @@ export const opsHealthSchema = z.object({
   }),
 });
 export type OpsHealth = z.infer<typeof opsHealthSchema>;
+/** Which models serve bots' built-in AI: each camelRun model profile's chain, with health and the calls each served. */
+export const opsModelsSchema = z.object({
+  rows: z.array(z.object({
+    profile: z.string(), position: z.number().nullable(), model: z.string(), health: z.string().nullable(), cooling_until: at, reason: z.string().nullable(),
+    calls_1h: z.number(), calls_24h: z.number(), fallback_24h: z.number(), last_served: at,
+  })),
+  summary: z.object({ supported: z.boolean().nullable(), read_at: at, source: z.enum(["camelrun", "seed"]), kinds: z.record(z.string(), z.string()) }),
+});
+export type OpsModels = z.infer<typeof opsModelsSchema>;
 
 export const guildSchema = z.object({
   id: z.string(),

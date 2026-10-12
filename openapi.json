@@ -3730,6 +3730,13 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "warnings": {
+            "description": "A release's: what its code or manifest asks that is ignored (a model: camel picks it). Released all the same",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [

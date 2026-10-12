@@ -16,6 +16,7 @@ import { recordUnheard } from "../discord/reach.ts";
 import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { CamelRunAi } from "./ai.ts";
+import { ModelProfiles, RECHECK_MS } from "./models.ts";
 import { BotAgents, type PreviewTurn } from "./agents.ts";
 import { Turns } from "./turns.ts";
 import { BuilderDm } from "./builder-dm.ts";
@@ -195,7 +196,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
-  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
+  // Which model serves bots' AI: camel's profiles in camelRun, never the bot's choice (src/app/models.ts).
+  const models = new ModelProfiles(camelRunConfig);
+  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, models, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
   // And their files, served with the web app.
@@ -211,7 +214,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let fireAlarms: (() => Promise<void>) | undefined;
   const agents = new BotAgents({
     db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio),
-    runs, previewDailyUsd,
+    runs, previewDailyUsd, models,
     previewTranscribe: (owner, bot, audio) => ai.transcribe({ bot, preview: { owner, budget: () => builderBudget(owner) } }, audio),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
@@ -385,9 +388,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     // The MCP endpoints (/mcp, and the team's /ops/mcp) and the OAuth server they sign in with: keys derived from the session secret.
     const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team) });
-    opsMcp = createOpsMcp({ db, oauth, team });
+    opsMcp = createOpsMcp({ db, oauth, team, models });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
-    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
+    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, models }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -398,7 +401,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ...(mailer && from ? { mail: { mailer, from } } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
   }) : undefined;
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(ownerNotices ? { ownerNotices } : {}) });
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, models, node: config.node, ...(ownerNotices ? { ownerNotices } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
@@ -529,6 +532,13 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       .catch(error => console.error(JSON.stringify({ type: "prune_gateway_events_failed", error: (error as Error).message })));
   }, 3600_000);
   prune.unref();
+  // Released bots' agents onto camel's profile for them, without a release: now, and whenever profiles are read again.
+  const reconcileModels = () => void agents.reconcileModels()
+    .catch(error => console.error(JSON.stringify({ type: "agent_models_reconcile_failed", error: (error as Error).message })));
+  const modelsTimer = setInterval(reconcileModels, RECHECK_MS);
+  modelsTimer.unref();
+  const modelsStart = setTimeout(reconcileModels, 5_000);
+  modelsStart.unref();
   let filesSweptAt = 0;
   const previewAlarms = setInterval(() => {
     void fireAlarms?.().catch(error => console.error(JSON.stringify({ type: "preview_alarms_failed", error: (error as Error).message })));
@@ -547,6 +557,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ownerNotices?.stop();
     accepting = false;
     clearInterval(prune);
+    clearInterval(modelsTimer);
+    clearTimeout(modelsStart);
     clearInterval(previewAlarms);
     scheduler.stop();
     inbox.stop();

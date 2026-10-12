@@ -2,7 +2,7 @@ import { useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tans
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, RefreshCw, TriangleAlert } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
-import { api, ApiError, type OpsBot, type OpsFinding, type OpsHealth } from "@/api";
+import { api, ApiError, type OpsBot, type OpsFinding, type OpsHealth, type OpsModels } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -44,7 +44,8 @@ export function OpsPage() {
   });
   const signups = useQuery({ queryKey: opsKey("signups_daily", signupDays), queryFn: () => api.ops.signupsDaily(signupDays), ...OPTIONS });
   const events = useQuery({ queryKey: opsKey("events_hourly", hours), queryFn: () => api.ops.eventsHourly(hours), ...OPTIONS });
-  const all = [users, bots, health, findings, signups, events];
+  const models = useQuery({ queryKey: opsKey("models"), queryFn: () => api.ops.models(), ...OPTIONS });
+  const all = [users, bots, health, findings, signups, events, models];
   // Taken off the list since the page opened: nothing more shows.
   if (all.some(forbidden)) return <NotAllowed />;
   const updated = Math.max(...all.map((query) => query.dataUpdatedAt));
@@ -121,6 +122,9 @@ export function OpsPage() {
             {health.data ? <Nodes health={health.data} /> : null}
           </Card>
         </div>
+        <Card title="AI models" note="Which models serve bots' AI (camel picks them, not bots): each camelRun profile's chain, first choice first, and the calls each served in 24 h. bots-fast serves ctx.ai; bots-agent, agents' turns." query={models}>
+          {models.data ? <Models models={models.data} /> : null}
+        </Card>
       </section>
 
       <Card title="Who is doing what" note={`One row per account. "People reached" counts distinct Discord users who used that person's bots in the last 7 days.`} query={users}>
@@ -249,6 +253,52 @@ function Findings({ findings }: { findings: OpsFinding[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+function Models({ models }: { models: OpsModels }) {
+  const { summary } = models;
+  const profiles = [...new Set(models.rows.map((row) => row.profile))];
+  return (
+    <div className="grid gap-3">
+      {summary.supported === false || summary.source === "seed" ? (
+        <p className="flex items-center gap-1.5 text-sm text-warning">
+          <TriangleAlert className="size-4 shrink-0" />
+          {summary.supported === false
+            ? "camelRun has no model profiles yet: bots' AI uses its default model. These are the checked-in chains."
+            : "These are the checked-in chains: camelRun's weren't read yet, or it has none (scripts/ops.ts models apply)."}
+        </p>
+      ) : null}
+      <div className="grid gap-3 md:grid-cols-2">
+        {profiles.map((profile) => {
+          const rows = models.rows.filter((row) => row.profile === profile);
+          const fellBack = rows[0]?.fallback_24h ?? 0;
+          return (
+            <div key={profile} className="min-w-0 rounded-lg border px-3 py-2">
+              <p className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
+                <span className="font-mono font-medium text-foreground">{profile}</span>
+                <span className={cn("text-xs tabular-nums", fellBack ? "text-warning" : "text-muted-foreground")}>{count(fellBack)} fell back in 24 h</span>
+              </p>
+              <ol className="mt-1 grid gap-1">
+                {rows.map((row) => (
+                  <li key={row.model} className="flex flex-wrap items-center justify-between gap-x-3 text-xs">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="w-4 shrink-0 text-muted-foreground tabular-nums">{row.position ?? "–"}</span>
+                      {row.health === "cooling" ? <TriangleAlert className="size-3.5 shrink-0 text-warning" /> : row.health === "ok" ? <CircleCheck className="size-3.5 shrink-0 text-success" /> : null}
+                      <span className="truncate font-mono text-foreground" title={row.reason ?? undefined}>{row.model}</span>
+                    </span>
+                    <span className="text-muted-foreground tabular-nums">
+                      {count(row.calls_24h)} calls{row.last_served ? ` · ${shortAgo(row.last_served)}` : ""}
+                      {row.health === "cooling" ? ` · cooling${row.reason ? `: ${row.reason}` : ""}` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 

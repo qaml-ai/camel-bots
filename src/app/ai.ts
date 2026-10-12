@@ -2,6 +2,7 @@ import type pg from "pg";
 import { Agents } from "@camelai/run";
 import type { AudioInput, BotHost, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
+import { MODEL_KINDS, recordModelCall, type ModelProfiles } from "./models.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type TranscribeOptions = Parameters<BotHost["transcribe"]>[1];
@@ -71,6 +72,8 @@ export interface AiOptions {
   /** How long a run may take (within an event's wall time): camelRun ends it then. */
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
+  /** camel's model profiles (src/app/models.ts): ctx.ai names bots-fast when camelRun has it, else no model. */
+  models?: ModelProfiles;
 }
 
 /** JSON mode: any object. */
@@ -210,12 +213,15 @@ export class CamelRunAi implements Ai {
     const asked = request.prompt ?? (request.messages ?? []).map(message => `${message.role === "user" ? "User" : "Assistant"}: ${message.content}`).join("\n\n");
     const input = heard.length ? withTranscripts(asked, heard) : asked;
     const timeoutS = Math.max(1, Math.floor((this.options.timeoutMs ?? 25_000) / 1000));
+    // camel picks the model (a profile, or camelRun's default), never the bot: a model the code asked for is ignored.
+    if (request.modelIgnored) this.options.models?.ignored(bot, "ctx.ai");
+    const model = await this.options.models?.model("ai");
     let run;
     try {
       run = await this.agents.run({
         input, codeMode: false, spendLimit: { usd: Math.round(left * 1e6) / 1e6 }, runLimits: { maxSeconds: timeoutS },
         ...(request.system ? { instructions: request.system } : {}),
-        ...(request.model ? { model: request.model } : {}),
+        ...(model ? { model } : {}),
         ...(request.json ? { output: ANY_OBJECT } : {}),
         throwOnError: false,
         // camelRun ends the run at maxSeconds; this only bounds the wait for its answer.
@@ -229,6 +235,11 @@ export class CamelRunAi implements Ai {
     }
     const cost = Number(run.usage?.costUsd ?? 0) + Number(run.usage?.subagentCostUsd ?? 0);
     await wallet.record(cost);
+    const served = (run.usage as { models?: Record<string, number> } | null | undefined)?.models;
+    if (served) {
+      const profile = model ? MODEL_KINDS.ai : null;
+      await recordModelCall(this.options.db, { bot, kind: "ai", profile, primary: profile ? this.options.models!.chain(profile)[0] ?? null : null, models: served });
+    }
     if (run.error?.code === "spend_limit") {
       // camelRun says the same for either limit. The run's own (the bot's daily budget left) stops it once it has spent
       // that; stopped short of it, the tenant's monthly cap stopped it.

@@ -20,7 +20,6 @@ export const manifest = {
   agents: {
     support: {
       instructions: "You are Acme's support agent. Look orders up with lookup_order before answering about one.",
-      model: "anthropic/claude-sonnet-5",      // optional: camelRun's default otherwise
       thinking: "low",                          // optional: off | minimal | low | medium | high
       builtins: ["web"],                        // optional: web (search + fetch), code (js_exec), files (file tools), images
       tools: ["lookup_order"],                  // optional: which of the bot's tools; all of them by default
@@ -35,11 +34,41 @@ Why the manifest and not `ctx.agent(key, options)` options (the target's sketch)
   and applied to the bot's live agents on release (and on rollback). Options given at each call would mean an upsert per
   call (camelRun counts a changed upsert as an agent create), configurations that differ between handlers for the
   same key, and nothing a release could re-apply.
-- Release checks it: names, instruction length (32,000), known built-ins, tools that exist, limits in range, and the
-  model (camelRun refuses an unknown one when the definition is saved, which fails the release with its message).
+- Release checks it: names, instruction length (32,000), known built-ins, tools that exist and limits in range
+  (camelRun refusing the definition when it is saved fails the release with its message).
 - The builder agent and the web app can read it, as they read commands and schedules.
 
 Names are 1-32 lowercase letters, digits, `-` or `_`; at most 8 agents per bot.
+
+### Models: camel's choice, not the bot's
+
+A bot never picks its model (src/app/models.ts). Each kind of built-in AI names a camelRun **model profile**, a chain
+of models camel keeps in camelRun (most preferred first), and camelRun resolves it at every turn: a model out of
+credit, rate limited, overloaded, timing out, refusing or failing auth fails over to the next one within the turn, and
+one that just failed is tried last for a while. A changed chain applies to every bot's next call, with no release.
+
+| Kind | Profile | Serves |
+|---|---|---|
+| `ctx.ai` | `bots-fast` | stateless short chat and JSON: the cheapest model good enough first |
+| agents' turns (live and previews) | `bots-agent` | tools, web, code and files: a stronger model first |
+| `ctx.transcribe`, `ctx.images`, an agent's `generate_image` | none | camelRun picks their models; nothing to choose |
+
+- Authors get no model, quality or tier knob. They can't judge cost against quality, and the builder would always pick
+  "best"; the levers are the bot's daily AI budget, an agent's `limits.maxUsd`, and its `thinking`.
+- `model` in a manifest agent or in `ctx.ai({ model })` is still accepted, so older bots run on, and is ignored: the
+  node logs `{ type: "ai_model_ignored", bot, where }` once per bot and place per process, and `check`, `save` and a
+  release return a warning (not a problem) naming where it is. The SDK's types mark it deprecated.
+- No profile carries images in: agents get attachments' text (audio as transcripts), never images, and `ctx.ai`
+  takes text. The seed's models all take images anyway, should that change.
+- camelRun before profiles (`GET /v1/model-profiles` is a 404), or a tenant without the kind's profile: no model is
+  sent, so camelRun's default serves the call (never the author's). Each node asks again every 10 minutes.
+- Released bots' agent definitions move to `profile:bots-agent` without a release: every 10 minutes (and at start),
+  one node updates each recorded definition not on it yet (`bot_agent_definitions.model`) and applies it to the
+  agents' next turn (`agent_models_reconciled` logs the counts).
+- Which models served each call (camelRun's `usage.models`) is kept a week in `ai_model_calls`, with whether the
+  profile's first model served none of it; `scripts/ops.ts models` shows it, and the watcher's `model_fallback`
+  finding opens when a profile's first model served none of its calls for 15 minutes (docs/operations/observability.md).
+- The chains are checked in at src/ops/model-profiles.json and put in camelRun with `scripts/ops.ts models apply`.
 
 ### Using one: `ctx.agent(key, name?)`
 

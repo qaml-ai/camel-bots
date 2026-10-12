@@ -343,10 +343,12 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
         if (!Array.isArray(value) || !value.every(entry => (entry?.role === "user" || entry?.role === "assistant") && typeof entry.content === "string")) throw new TypeError("messages must be { role: \"user\" | \"assistant\", content: string }[]");
         return value.map(entry => ({ role: entry.role as "user" | "assistant", content: entry.content as string }));
       });
-      const prompt = optional(args.prompt, "prompt", string), system = optional(args.system, "system", string), model = optional(args.model, "model", string);
+      const prompt = optional(args.prompt, "prompt", string), system = optional(args.system, "system", string);
+      // camel picks the model: one the code passes (still a string, as it always had to be) is ignored.
+      const model = optional(args.model, "model", string);
       const audio = optional(args.audio, "audio", audioList);
       if (prompt === undefined && !messages && !audio?.length) throw new TypeError("ctx.ai takes a prompt, messages or audio");
-      return host.ai({ ...(prompt !== undefined ? { prompt } : {}), ...(messages ? { messages } : {}), ...(system !== undefined ? { system } : {}), ...(model ? { model } : {}), ...(args.json === true ? { json: true } : {}), ...(audio?.length ? { audio } : {}) });
+      return host.ai({ ...(prompt !== undefined ? { prompt } : {}), ...(messages ? { messages } : {}), ...(system !== undefined ? { system } : {}), ...(model ? { modelIgnored: true } : {}), ...(args.json === true ? { json: true } : {}), ...(audio?.length ? { audio } : {}) });
     },
     transcribe: args => {
       const options = optional(args.options, "options", record) ?? {};

@@ -3,6 +3,7 @@ import type { CamelRun } from "../app/camelrun.ts";
 import type { Mailer } from "../api/issue-reports.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
+import { pruneModelCalls } from "../app/models.ts";
 import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
 import * as Q from "./queries.ts";
 
@@ -46,6 +47,11 @@ export const THRESHOLDS = Object.freeze({
   camelRunSpend: { capUsd: 10_000, warn: 0.5, critical: 0.8 },
   /** The shared app's servers (read daily): Discord verification can be requested at `warn`; unverified apps stop at `cap`. */
   guilds: { warn: 75, critical: 95, cap: 100 },
+  /**
+   * A model profile's first model failing over: in the last `windowMin` (MODEL_FALLBACK_MINUTES), at least `calls` of
+   * the profile's calls, every one served by other models of its chain.
+   */
+  modelFallback: { windowMin: Number(process.env.MODEL_FALLBACK_MINUTES) || 15, calls: 3 },
 });
 
 /**
@@ -103,7 +109,7 @@ export interface Finding {
 export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date } = {}): Promise<Finding[]> {
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, options.now ?? new Date()), guilds(db)]);
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, options.now ?? new Date()), guilds(db), modelFallback(db)]);
   return results.flat();
 }
 
@@ -384,6 +390,24 @@ export async function camelRunSpend(db: Db, now = new Date()): Promise<Finding[]
   }];
 }
 
+/**
+ * A profile whose first model served none of its calls for THRESHOLDS.modelFallback.windowMin (ai_model_calls): camelRun
+ * is failing over past it (out of credit, rate limited, down, refusing). Bots still get answers, from the chain's next
+ * models, which may cost more or answer worse: look at `scripts/ops.ts models`.
+ */
+export async function modelFallback(db: Db): Promise<Finding[]> {
+  const { windowMin, calls } = THRESHOLDS.modelFallback;
+  const { rows } = await db.query(`
+    select profile, count(*)::int as n, max(primary_model) as primary_model, mode() within group (order by model) as served, min(at) as first_at
+    from ai_model_calls where profile is not null and at > now() - make_interval(mins => $1)
+    group by profile having count(*) >= $2 and count(*) filter (where not fallback) = 0`, [windowMin, calls]);
+  return rows.map(row => ({
+    key: `model_fallback:${row.profile}`, check: "model_fallback", severity: "warn" as const,
+    summary: `Model profile ${row.profile}: its first model (${row.primary_model ?? "?"}) served none of ${row.n} calls in ${windowMin} min; ${row.served} is serving them`,
+    detail: { profile: row.profile, primary: row.primary_model, servedBy: row.served, calls: row.n, since: (row.first_at as Date).toISOString() },
+  }));
+}
+
 /** The shared app's server count at THRESHOLDS.guilds.warn or more: time to request verification (unverified apps stop at the cap). */
 export async function guilds(db: Db): Promise<Finding[]> {
   const read = await external<{ count: number; at: string }>(db, "guild_count");
@@ -578,6 +602,7 @@ export class OpsWatcher {
       await pruneOpsEvents(db).catch(error => console.error(JSON.stringify({ type: "ops_events_prune_failed", error: (error as Error).message })));
       await db.query("delete from discord_actions where at < now() - interval '30 days'")
         .catch(error => console.error(JSON.stringify({ type: "discord_actions_prune_failed", error: (error as Error).message })));
+      await pruneModelCalls(db).catch(error => console.error(JSON.stringify({ type: "ai_model_calls_prune_failed", error: (error as Error).message })));
     }
     console.log(JSON.stringify({ type: "metric", name: "ops_watcher", found: found.length, opened: opened.length, resolved: resolved.length, emailed }));
     return { found: found.length, opened: opened.length, resolved: resolved.length, emailed, digest: sentDigest };

@@ -9,6 +9,7 @@ import {
   type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
+import { modelWarnings } from "../runtime/model-warnings.ts";
 import type { PreviewTurn } from "../app/agents.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
@@ -533,7 +534,12 @@ export class Bots {
     const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", sources);
     const types = bundled.ok ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
-    return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems, ...(draft.ignored.length ? { ignored: draft.ignored } : {}) };
+    // What runs but is ignored (a model the code or manifest picks): said, never a problem.
+    const warnings = bundled.ok ? modelWarnings(bundled.manifest, sources) : [];
+    return {
+      ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems,
+      ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: draft.ignored } : {}),
+    };
   }
 
   /**
@@ -829,6 +835,7 @@ export class Bots {
    */
   async release(bot: string, version?: number, user?: string) {
     let number = version;
+    let warnings: string[] = [];
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
       const saved = await this.saved(bot);
@@ -841,12 +848,16 @@ export class Bots {
       }
       // Its sources, exactly as bundled, kept as a pinned snapshot of the bot's project (labelled with the number it is
       // likely to get: a label only).
+      // Released all the same: a model the code or manifest picks is ignored, and said.
+      warnings = modelWarnings(bundled.manifest, sources);
+      if (warnings.length) console.log(JSON.stringify({ type: "release_warnings", bot, warnings }));
       const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
       const snapshot = await this.deps.drafts.pinRelease(bot, next, saved);
       number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, ...(user ? { releasedBy: user } : {}) })).version;
     } else if (!(await this.deps.versions.get(bot, number))) throw notFound(`No version ${number}`);
     await this.publish(bot, number);
-    return (await this.listVersions(bot)).find(entry => entry.version === number)!;
+    const released = (await this.listVersions(bot)).find(entry => entry.version === number)!;
+    return warnings.length ? { ...released, warnings } : released;
   }
 
   private async publish(bot: string, version: number) {

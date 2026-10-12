@@ -1,0 +1,18 @@
+{
+  "bots-fast": {
+    "description": "camel-bots ctx.ai: short chat and JSON answers. The cheapest model good enough for them first.",
+    "models": [
+      "anthropic/claude-haiku-5-5",
+      "openrouter/anthropic/claude-haiku-5.5",
+      "amazon-bedrock/global.anthropic.claude-haiku-5-5"
+    ]
+  },
+  "bots-agent": {
+    "description": "camel-bots agents' turns: tools, web, code and files. A stronger model first.",
+    "models": [
+      "anthropic/claude-sonnet-5-5",
+      "openrouter/anthropic/claude-sonnet-5.5",
+      "amazon-bedrock/global.anthropic.claude-sonnet-5-5"
+    ]
+  }
+}

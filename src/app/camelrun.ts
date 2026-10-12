@@ -32,10 +32,16 @@ export interface RunResult {
   error?: string | null;
   code?: string;
   stopped?: string;
-  usage?: { costUsd?: number; subagentCostUsd?: number; imageCostUsd?: number } | null;
+  /** `models`: which concrete models answered the run, and how many responses each (camelRun with model profiles). */
+  usage?: { costUsd?: number; subagentCostUsd?: number; imageCostUsd?: number; models?: Record<string, number> } | null;
   /** A run asked for `output` (a schema): its answer in that shape. */
   output?: unknown;
 }
+
+/** One model of a profile's chain, as the camelRun node answering sees it: cooling after recent failures, or ok. */
+export interface ModelHealth { model: string; state: "ok" | "cooling"; until: number | null; reason: string | null; failures: number; lastFailedAt: number | null }
+/** A tenant's named model profile (GET /v1/model-profiles): its chain of models, most preferred first. */
+export interface ModelProfile { name: string; description?: string; models: string[]; updatedAt?: number; health?: ModelHealth[] }
 
 /** One frame of an agent's event stream, from a long poll. */
 export interface EventFrame { id: string; data: Record<string, any> }
@@ -128,6 +134,17 @@ export class CamelRun {
     const month = now.toISOString().slice(0, 7);
     const usage = await this.call<{ days?: Array<{ day: string; cost: number }> }>("GET", `/v1/usage?days=${now.getUTCDate()}`);
     return (usage?.days ?? []).filter(entry => entry.day.startsWith(month)).reduce((sum, entry) => sum + Number(entry.cost || 0), 0);
+  }
+
+  /** The tenant's model profiles, or null when camelRun predates them (404 for the route). */
+  async modelProfiles(signal?: AbortSignal): Promise<ModelProfile[] | null> {
+    const answer = await this.call<{ data?: ModelProfile[] }>("GET", "/v1/model-profiles", { ok404: true, signal: signal ?? AbortSignal.timeout(15_000) });
+    return answer === null ? null : answer?.data ?? [];
+  }
+
+  /** Set a profile's chain (1-8 "provider/model-id" refs, most preferred first): camelRun refuses unknown models (400). */
+  putModelProfile(name: string, profile: { models: string[]; description?: string }) {
+    return this.call<ModelProfile>("PUT", `/v1/model-profiles/${encodeURIComponent(name)}`, { body: profile }) as Promise<ModelProfile>;
   }
 
   /** Stop the agent's running turn and the ones queued behind it. */

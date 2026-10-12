@@ -22,7 +22,7 @@ export interface FakeTurn {
 
 export interface FakeAgent { id: string; key: string; body: Record<string, any>; deleted: boolean }
 
-type Script = (turn: FakeTurn) => Promise<{ reply?: string; costUsd?: number; imageCostUsd?: number; stopped?: string; code?: string; error?: string } | void>;
+type Script = (turn: FakeTurn) => Promise<{ reply?: string; costUsd?: number; imageCostUsd?: number; stopped?: string; code?: string; error?: string; models?: Record<string, number> } | void>;
 
 export async function fakeAgentRuntime() {
   const calls: Array<{ method: string; path: string; body: any; headers: IncomingMessage["headers"] }> = [];
@@ -46,6 +46,8 @@ export async function fakeAgentRuntime() {
     files: new Map<string, Buffer>(),
     /** Where the bots' MCP endpoint is, and the public URL its tokens are for. */
     toolsUrl: "", publicUrl: "",
+    /** GET /v1/model-profiles answers these; null: a camelRun before model profiles (404). */
+    modelProfiles: null as null | Array<{ name: string; models: string[] }>,
   };
   const wake = () => { for (const waiter of [...waiters]) waiter(); };
   const wait = (ms: number, done: () => boolean) => new Promise<void>(resolve => {
@@ -77,6 +79,7 @@ export async function fakeAgentRuntime() {
       return res.end(await answer.text());
     }
     if (path === "/v1/me") return send(200, { tenant: "test", via: "key" });
+    if (path === "/v1/model-profiles" && req.method === "GET") return state.modelProfiles ? send(200, { data: state.modelProfiles }) : send(404, { error: "Not found" });
     const fileAt = path.startsWith("/signed/") ? path.slice("/signed".length) : /^\/v1\/agents\/[^/]+\/files(\/.*)$/.exec(path)?.[1];
     if (req.method === "GET" && fileAt !== undefined) {
       const file = state.files.get(decodeURIComponent(fileAt));
@@ -104,8 +107,14 @@ export async function fakeAgentRuntime() {
     }
     let match = /^\/v1\/definitions\/([^/]+)$/.exec(path);
     if (match && req.method === "PATCH") {
-      const applied = [...agents.values()].filter(agent => agent.body.definition === match![1] && !agent.deleted).map(agent => ({ agent: agent.id, requestId: "r", status: "updated" }));
-      return send(200, { id: match[1], revision: body.revision, applied });
+      const known = [...definitions.values()].find(definition => definition.id === match![1]);
+      if (!known) return send(404, { error: "No such definition" });
+      const { revision, apply, ...fields } = body;
+      if (revision !== undefined && revision !== known.revision) return send(409, { error: `The definition is at revision ${known.revision}, not ${revision}` });
+      // Fields given: a new revision.
+      if (Object.keys(fields).length) { known.body = { ...known.body, ...fields }; known.revision++; }
+      const applied = apply === "all" ? [...agents.values()].filter(agent => agent.body.definition === match![1] && !agent.deleted).map(agent => ({ agent: agent.id, requestId: "r", status: "updated" })) : [];
+      return send(200, { id: match[1], revision: known.revision, ...known.body, applied });
     }
     if (match && req.method === "DELETE") {
       for (const [key, definition] of definitions) if (definition.id === match[1]) definitions.delete(key);
@@ -194,7 +203,7 @@ export async function fakeAgentRuntime() {
     catch (error) { result = { error: (error as Error).message, code: "failed" }; }
     const outcome = turn.aborted
       ? { result: { error: "aborted", code: "aborted", usage: { costUsd: 0 } } }
-      : { result: { reply: result?.reply, ...(result?.stopped ? { stopped: result.stopped, code: result.stopped } : {}), ...(result?.code ? { code: result.code } : {}), ...(result?.error ? { error: result.error } : {}), usage: { costUsd: result?.costUsd ?? 0, ...(result?.imageCostUsd ? { imageCostUsd: result.imageCostUsd } : {}) } } };
+      : { result: { reply: result?.reply, ...(result?.stopped ? { stopped: result.stopped, code: result.stopped } : {}), ...(result?.code ? { code: result.code } : {}), ...(result?.error ? { error: result.error } : {}), usage: { costUsd: result?.costUsd ?? 0, ...(result?.imageCostUsd ? { imageCostUsd: result.imageCostUsd } : {}), ...(result?.models ? { models: result.models } : {}) } } };
     requests.set(requestId, { state: "completed", outcome, ...(result?.stopped ? { stopped: result.stopped } : {}) });
     publish(agent.id, { type: "response", id: requestId, outcome });
   }

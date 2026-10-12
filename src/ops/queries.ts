@@ -56,7 +56,11 @@ export function manifestSummary(manifest: BotManifest | null) {
   return {
     commands: (manifest.commands ?? []).map(command => command.name),
     schedules: (manifest.schedules ?? []).map(schedule => `${schedule.name} (${schedule.every})`),
-    agents: Object.entries(manifest.agents ?? {}).map(([name, agent]) => `${name}${agent.model ? ` (${agent.model})` : ""}`),
+    // A model the manifest still sets is shown as ignored: camel picks agents' models (src/app/models.ts).
+    agents: Object.entries(manifest.agents ?? {}).map(([name, agent]) => {
+      const model = (agent as { model?: unknown }).model;
+      return `${name}${typeof model === "string" ? ` (model ${model}, ignored)` : ""}`;
+    }),
     tools: (manifest.tools ?? []).map(tool => tool.name),
   };
 }
@@ -265,6 +269,48 @@ export async function findings(db: Db, days = 7) {
     detail: row.detail as Record<string, unknown> | null, openedAt: iso(row.opened_at), lastSeenAt: iso(row.last_seen_at), resolvedAt: iso(row.resolved_at),
     emailed: Boolean(row.emailed_at),
   }));
+}
+
+/**
+ * Which models served bots' built-in AI (ai_model_calls): per kind, profile and model, the calls in the last hour and
+ * 24 hours, those that fell back (the profile's first model served none of the call), and the latest.
+ */
+export async function modelCalls(db: Db) {
+  const { rows } = await db.query(`
+    select kind, profile, model, max(primary_model) as primary_model,
+      count(*) filter (where at > now() - interval '1 hour')::int as calls_1h, count(*)::int as calls_24h,
+      count(*) filter (where fallback)::int as fallback_24h, max(at) as last_at
+    from ai_model_calls where at > now() - interval '24 hours'
+    group by 1, 2, 3 order by kind, profile nulls last, calls_24h desc`);
+  return rows.map(row => ({
+    kind: row.kind as string, profile: row.profile as string | null, model: row.model as string, primary: row.primary_model as string | null,
+    calls1h: row.calls_1h as number, calls24h: row.calls_24h as number, fallback24h: row.fallback_24h as number, lastAt: iso(row.last_at),
+  }));
+}
+
+/**
+ * The ops page's `models` rows: each profile's chain in order with its health, and the calls each model served of that
+ * profile (ai_model_calls, 24 hours); then models that served a profile from outside its chain (position null).
+ */
+export async function modelRows(db: Db, chains: Array<{ profile: string; models: string[]; health: Array<{ model: string; state: string; until: number | null; reason: string | null }> }>) {
+  const { rows } = await db.query(`
+    select profile, model, count(*) filter (where at > now() - interval '1 hour')::int as calls_1h, count(*)::int as calls_24h, max(at) as last_at
+    from ai_model_calls where at > now() - interval '24 hours' and profile is not null group by 1, 2`);
+  const { rows: fallbacks } = await db.query(`
+    select profile, count(*) filter (where fallback)::int as n from ai_model_calls where at > now() - interval '24 hours' and profile is not null group by 1`);
+  const served = new Map(rows.map(row => [`${row.profile}\u0000${row.model}`, row]));
+  const fellBack = new Map(fallbacks.map(row => [row.profile as string, row.n as number]));
+  const row = (profile: string, position: number | null, model: string, health?: { state: string; until: number | null; reason: string | null }) => {
+    const calls = served.get(`${profile}\u0000${model}`);
+    served.delete(`${profile}\u0000${model}`);
+    return {
+      profile, position, model, health: health?.state ?? null, cooling_until: health?.until ? new Date(health.until).toISOString() : null, reason: health?.reason ?? null,
+      calls_1h: calls?.calls_1h ?? 0, calls_24h: calls?.calls_24h ?? 0, fallback_24h: fellBack.get(profile) ?? 0, last_served: iso(calls?.last_at ?? null),
+    };
+  };
+  const listed = chains.flatMap(chain => chain.models.map((model, index) => row(chain.profile, index + 1, model, chain.health.find(entry => entry.model === model))));
+  const others = [...served.values()].map(extra => row(extra.profile, null, extra.model));
+  return [...listed, ...others];
 }
 
 /** A user by id or name (case-insensitive); several when the name is shared. */

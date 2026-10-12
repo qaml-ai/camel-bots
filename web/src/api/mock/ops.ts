@@ -1,5 +1,5 @@
 import type { Api } from "../contract";
-import { ApiError, type OpsBot, type OpsFinding, type OpsHealth, type OpsHour, type OpsSignup, type OpsUser } from "../types";
+import { ApiError, type OpsBot, type OpsFinding, type OpsHealth, type OpsHour, type OpsModels, type OpsSignup, type OpsUser } from "../types";
 
 /**
  * The team's dashboard in mock mode: made-up rows shaped as /ops/mcp's tools answer them, the same on every load (so
@@ -34,6 +34,7 @@ interface OpsData {
   hours: OpsHour[];
   findings: OpsFinding[];
   health: OpsHealth;
+  models: OpsModels;
 }
 
 function build(now: number): OpsData {
@@ -128,7 +129,22 @@ function build(now: number): OpsData {
       last_deploy: { sha: "d751562", at: iso(now - 9 * HOUR) },
     },
   };
-  return { users, bots, signups, hours, findings, health };
+  const served = (profile: string, position: number | null, model: string, calls24h: number, health: string | null = "ok") => ({
+    profile, position, model, health, cooling_until: null, reason: null, calls_1h: Math.round(calls24h / 24), calls_24h: calls24h,
+    fallback_24h: profile === "bots-fast" ? 3 : 0, last_served: calls24h ? iso(now - 4 * 60_000) : null,
+  });
+  const models: OpsModels = {
+    rows: [
+      { ...served("bots-fast", 1, "anthropic/claude-haiku-5-5", 412), health: "cooling", cooling_until: iso(now + 2 * 60_000), reason: "rate limited (429)" },
+      served("bots-fast", 2, "openrouter/anthropic/claude-haiku-5.5", 3),
+      served("bots-fast", 3, "amazon-bedrock/global.anthropic.claude-haiku-5-5", 0),
+      served("bots-agent", 1, "anthropic/claude-sonnet-5-5", 188),
+      served("bots-agent", 2, "openrouter/anthropic/claude-sonnet-5.5", 0),
+      served("bots-agent", 3, "amazon-bedrock/global.anthropic.claude-sonnet-5-5", 0),
+    ],
+    summary: { supported: true, read_at: iso(now - 3 * 60_000), source: "camelrun", kinds: { ai: "bots-fast", agent: "bots-agent" } },
+  };
+  return { users, bots, signups, hours, findings, health, models };
 }
 
 let data: OpsData | null = null;
@@ -150,5 +166,6 @@ export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
     eventsHourly: (hours) => answer((from) => from.hours.filter((row) => since(row.hour, hours * HOUR))),
     findings: () => answer((from) => from.findings),
     health: () => answer((from) => from.health),
+    models: () => answer((from) => from.models),
   };
 }

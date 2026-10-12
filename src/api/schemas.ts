@@ -199,6 +199,7 @@ export const Version = z.object({
   releasedBy: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who released it; null when unknown (released before this was recorded)"),
   hasSources: z.boolean().describe("Whether its source was recorded: its files can be read, downloaded and rolled back to"),
   rolledBackFrom: z.number().int().nullable().describe("The version a rollback copied into this one"),
+  warnings: z.array(z.string()).optional().describe("A release's: what its code or manifest asks that is ignored (a model: camel picks it). Released all the same"),
 }).meta({ id: "Version" });
 export const Release = z.object({ version: z.number().int().positive().optional() }).meta({ id: "Release" });
 

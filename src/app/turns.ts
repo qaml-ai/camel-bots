@@ -11,6 +11,7 @@ import type { AgentEvent, Snowflake } from "../types.ts";
 import type { BotDirectory, DiscordRest } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
 import { previewBudgetUsed } from "./ai.ts";
+import { MODEL_KINDS, recordModelCall } from "./models.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import type { RequestRecord } from "./camelrun.ts";
@@ -303,6 +304,13 @@ export class Turns {
     });
     if (!ended) return;
     console.log(JSON.stringify({ type: "agent_turn_ended", bot: row.bot, turn: row.id, phase: end.phase, stopped: end.stopped ?? null, error: end.error?.code ?? null, cost: costUsd }));
+    // Which models answered it (camelRun with model profiles says): for the ops view and the watcher's fallback check.
+    const served = record.outcome?.result?.usage?.models;
+    if (served) {
+      const models = this.options.agents.options.models;
+      const profile = models ? models.profileOf("agent") : null;
+      await recordModelCall(db, { bot: row.bot, kind: "agent", profile, primary: profile ? models!.chain(MODEL_KINDS.agent)[0] ?? null : null, models: served });
+    }
     await this.deliver(ended);
   }
 

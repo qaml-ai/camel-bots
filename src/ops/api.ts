@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
+import { SEED_PROFILES, type ModelProfiles } from "../app/models.ts";
 import { clip, opsEvent } from "./events.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import * as Q from "./queries.ts";
@@ -11,7 +12,8 @@ import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
  * `Authorization: Bearer <OPS_TOKEN>`; without OPS_TOKEN configured, /ops/ is not served at all (404). What it
  * answers is metadata: never tokens, client secrets, sessions or people's messages, except the builder's messages with
  * `content=1`, and every such read is recorded (ops_events `ops_content_read`). It reads only, except `POST
- * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent.
+ * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent;
+ * and `POST /ops/models/apply`, which puts the checked-in model profiles (src/ops/model-profiles.json) in camelRun.
  */
 export interface OpsApiConfig {
   db: Db;
@@ -21,6 +23,8 @@ export interface OpsApiConfig {
   node?: string;
   /** For `notices`: who would be told their app's bot is offline (a dry run: nothing is sent). */
   ownerNotices?: OwnerNotices;
+  /** For `models`: which profiles serve bots' AI (src/app/models.ts). */
+  models?: ModelProfiles;
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -42,7 +46,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
     const [, , command, ...rest] = url.pathname.split("/");
     if (command === "reply") return request.method === "POST" ? await reply(request) : json({ error: "POST /ops/reply" }, 405);
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply" }, 405);
+    if (command === "models" && rest[0] === "apply") return request.method === "POST" ? await applyModels() : json({ error: "POST /ops/models/apply" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply and POST /ops/models/apply" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
@@ -64,7 +69,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "builder": return await builder(arg, query);
         case "reports": return json({ reports: await recentReports(db, Q.sinceSeconds(query.get("since"), "7d")) });
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "inbox", "health", "findings", "notices", "reports", "POST reply"] }, 404);
+        case "models": return json(await models());
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "inbox", "health", "findings", "notices", "reports", "models", "POST reply", "POST models/apply"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -72,6 +78,41 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       return json({ error: clip(error) }, 500);
     }
   };
+
+  /**
+   * GET /ops/models: camelRun's profiles now (each chain with its health, as the node answering sees it; `supported`
+   * false when camelRun predates them), the checked-in seed, and which models served bots' AI lately.
+   */
+  async function models() {
+    let profiles = null, error = null;
+    try { profiles = config.camelRun ? await config.camelRun.modelProfiles() : null; }
+    catch (failed) { error = clip(failed); }
+    return {
+      supported: error ? null : profiles !== null, profiles: profiles ?? [], ...(error ? { error } : {}), seed: SEED_PROFILES,
+      readAt: config.models?.snapshot().at ? new Date(config.models.snapshot().at!).toISOString() : null,
+      served: await Q.modelCalls(db),
+    };
+  }
+
+  /**
+   * POST /ops/models/apply: put each checked-in profile (src/ops/model-profiles.json) in camelRun, as this node's
+   * release has it. scripts/ops.ts shows the change first and sends this only with --yes.
+   */
+  async function applyModels(): Promise<Response> {
+    if (!config.camelRun) return json({ error: "camelRun is not configured on this node" }, 503);
+    if ((await config.camelRun.modelProfiles()) === null) return json({ error: "camelRun has no model profiles yet (GET /v1/model-profiles is a 404)" }, 409);
+    const applied = [];
+    for (const [name, profile] of Object.entries(SEED_PROFILES)) {
+      try {
+        const saved = await config.camelRun.putModelProfile(name, { models: profile.models, description: profile.description });
+        applied.push({ name, models: saved?.models ?? profile.models, ok: true });
+      } catch (failed) {
+        applied.push({ name, models: profile.models, ok: false, error: clip(failed) });
+      }
+    }
+    await opsEvent(db, "model_profiles_applied", null, { profiles: applied.map(entry => ({ name: entry.name, ok: entry.ok, models: entry.models })) }, config.node ?? null);
+    return json({ applied }, applied.every(entry => entry.ok) ? 200 : 502);
+  }
 
   /** POST /ops/reply {to, text, author}: a reply from the team for a report's sender (`to`: the report's id) or a user. */
   async function reply(request: Request): Promise<Response> {
