@@ -174,7 +174,7 @@ export class BuilderDm {
     }
     await builder.discordUser(author);
     let agent = await builder.ensureAgent(author.id);
-    const refused = await builder.admit(author.id, agent);
+    const refused = await builder.admit(author.id, agent, "dm");
     if (refused) return void await this.say(channel, refused);
     if (text && !files.length && await this.answerWithWords(author, agent, channel, text)) return;
 

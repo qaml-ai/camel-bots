@@ -4,7 +4,8 @@ import { activityByHour, filterBots, filterUsers, funnel, kpis, nextSort, shortA
 
 const user = (patch: Partial<OpsUser>): OpsUser => ({
   id: "u", name: "u", joined: "2026-10-01T00:00:00.000Z", ref: null, team: false, last_signin: null, last_seen: null, bots: 0, live_bots: 0,
-  events_7d: 0, failed_7d: 0, people_reached_7d: 0, last_bot_event: null, own_apps: [], dm_turns: 0, builder_turns_14d: 0, ...patch,
+  events_7d: 0, failed_7d: 0, people_reached_7d: 0, last_bot_event: null, own_apps: [], dm_turns: 0, builder_turns_14d: 0,
+  builder_messages_total: 0, builder_messages_7d: 0, builder_messages_30d: 0, first_builder_message_day: null, last_builder_message_day: null, active_days_30d: 0, ...patch,
 });
 const bot = (patch: Partial<OpsBot>): OpsBot => ({
   id: "b", name: "b", owner: "u", owner_id: "u", team: false, created: null, live_version: null, published: null, runs_on: "shared camel app",

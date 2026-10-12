@@ -160,14 +160,20 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     const [person] = found;
     const content = query.get("content") === "1";
     const { rows: [agent] } = await db.query("select agent, open_bot, spend_day from builder_agents where owner = $1", [person.id]);
+    // The last 24 hours and the last one's time from ops_events (kept 14 days); in all and the last day from builder_daily (for good).
     const { rows: [sends] } = await db.query(`
-      select count(*) filter (where at > now() - interval '24 hours')::int as day, count(*)::int as total, max(at) as last_at
+      select count(*) filter (where at > now() - interval '24 hours')::int as day, max(at) as last_at,
+        (select coalesce(sum(messages), 0)::int from builder_daily where owner = $1) as total,
+        (select to_char(max(day), 'YYYY-MM-DD') from builder_daily where owner = $1) as last_day
       from ops_events where kind = 'builder_send' and subject = $1`, [person.id]);
     const { rows: budget } = await db.query(
       "select at from ops_events where kind = 'builder_budget' and subject = $1 and at > now() - interval '7 days' order by id desc limit 5", [person.id]);
     const base = {
       user: person, agent: agent?.agent ?? null, openBot: agent?.open_bot ?? null,
-      sends: { last24h: sends.day as number, total: sends.total as number, lastAt: sends.last_at ? (sends.last_at as Date).toISOString() : null },
+      sends: {
+        last24h: sends.day as number, total: sends.total as number, lastAt: sends.last_at ? (sends.last_at as Date).toISOString() : null,
+        lastDay: sends.last_day as string | null,
+      },
       budgetHits: budget.map(row => (row.at as Date).toISOString()),
     };
     if (!agent) return json({ ...base, turns: [] });

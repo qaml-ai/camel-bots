@@ -492,6 +492,10 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   const web = await call(cy, "POST", CHAT_PATH, { action: "send", text: "from the web", clientId: `client-${randomBytes(6).toString("hex")}` });
   assert.equal(web.status, 429);
   assert.match(JSON.stringify(web.body), /builder_limit/);
+  // The 8 it took count for the day, as from Discord (builder_daily, for operations); none it refused.
+  const counted = async () => (await db.query("select source, messages from builder_daily where owner = $1", [USERS.cy.id])).rows;
+  await eventually(async () => (await counted())[0]?.messages === 8);
+  assert.deepEqual(await counted(), [{ source: "dm", messages: 8 }]);
 
   // Today's spend used up: refused before camelRun runs anything, from either side.
   dm("di", "hello");

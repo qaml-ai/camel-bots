@@ -27,6 +27,13 @@ export const opsUserSchema = z.object({
   id: z.string(), name: z.string(), joined: at, ref: z.string().nullable(), team: z.boolean(), last_signin: at, last_seen: at,
   bots: z.number(), live_bots: z.number(), events_7d: z.number(), failed_7d: z.number(), people_reached_7d: z.number(), last_bot_event: at,
   own_apps: z.array(z.object({ name: z.string(), status: z.string() })), dm_turns: z.number(), builder_turns_14d: z.number(),
+  // Optional: an API from before them (a half-done deploy) answers rows without them. Missing is unknown, not zero.
+  /** Messages to camel-builder (web, DMs, the ChatGPT app; before those were counted, rebuilt from its history): ever, and the last 7 and 30 UTC days. */
+  builder_messages_total: z.number().optional(), builder_messages_7d: z.number().optional(), builder_messages_30d: z.number().optional(),
+  /** UTC days (YYYY-MM-DD) of the first and last message to camel-builder; null: none. */
+  first_builder_message_day: z.string().nullable().optional(), last_builder_message_day: z.string().nullable().optional(),
+  /** UTC days of the last 30 they signed in or messaged camel-builder. */
+  active_days_30d: z.number().optional(),
 });
 export type OpsUser = z.infer<typeof opsUserSchema>;
 export const opsBotSchema = z.object({
@@ -39,6 +46,17 @@ export const opsSignupSchema = z.object({ day: z.string(), source: z.string(), c
 export type OpsSignup = z.infer<typeof opsSignupSchema>;
 export const opsHourSchema = z.object({ hour: z.string(), kind: z.string(), ok: z.number(), failed: z.number(), team: z.boolean() });
 export type OpsHour = z.infer<typeof opsHourSchema>;
+/**
+ * Growth outside the team, one row per UTC day (YYYY-MM-DD), oldest first, today the last, a day with nothing all zeros.
+ * Every field required: an API from before the tool has no /api/ops/daily at all (404, thrown as ApiError), and one
+ * that has it answers them all.
+ */
+export const opsDaySchema = z.object({
+  day: z.string(), signups: z.number(), builders_active: z.number(), builder_messages: z.number(), active_users: z.number(),
+  bots_created: z.number(), bots_first_live: z.number(), versions_published: z.number(),
+  bots_active: z.number(), events: z.number(), failed_events: z.number(), people_reached: z.number(),
+});
+export type OpsDay = z.infer<typeof opsDaySchema>;
 export const opsFindingSchema = z.object({
   id: z.number(), check: z.string(), severity: z.string(), summary: z.string(), state: z.enum(["open", "resolved"]),
   opened_at: at, last_seen_at: at, resolved_at: at, emailed: z.boolean(),
