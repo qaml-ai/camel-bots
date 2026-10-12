@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The secrets set by hand (infra/terraform/secrets.sh). Never prints a value.
-# Usage: infra/secrets.sh status          which secrets have a value (from their versions, not their values)
-#        infra/secrets.sh set <VARIABLE>  reads the value from stdin (hidden at a terminal) and stores it
+# Usage: infra/secrets.sh status                 which secrets have a value (from their versions, not their values);
+#                                                fails if one every task gets has none (optional ones may be unset)
+#        infra/secrets.sh status <VARIABLE>...   fails unless each of these has a value
+#        infra/secrets.sh set <VARIABLE>         reads the value from stdin (hidden at a terminal) and stores it
 # Tasks read secrets only when they start: after changing one, redeploy (infra/ecs-deploy.sh <running tag>).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,23 +18,36 @@ has_value() {
 case "${1:-}" in
 status)
   missing=0
-  for name in "${MANUAL_SECRETS[@]}" SESSION_SECRET INTERNAL_SECRET DATABASE_URL; do
+  if [[ $# -gt 1 ]]; then required=("${@:2}") optional=(); else
+    required=("${MANUAL_SECRETS[@]}" SESSION_SECRET INTERNAL_SECRET OPS_TOKEN DATABASE_URL) optional=("${OPTIONAL_SECRETS[@]}")
+  fi
+  for name in "${required[@]}"; do
     if has_value "$name"; then echo "set      $name"; else echo "missing  $name"; missing=1; fi
+  done
+  for name in "${optional[@]}"; do
+    if has_value "$name"; then echo "set      $name"; else echo "unset    $name (optional)"; fi
   done
   exit $missing
   ;;
 set)
   name=${2:-}
-  [[ " ${MANUAL_SECRETS[*]} " == *" $name "* ]] || { echo "usage: $0 set <${MANUAL_SECRETS[*]// /|}>" >&2; exit 2; }
+  settable=("${MANUAL_SECRETS[@]}" "${OPTIONAL_SECRETS[@]}")
+  [[ " ${settable[*]} " == *" $name "* ]] || { echo "usage: $0 set <$(IFS='|'; echo "${settable[*]}")>" >&2; exit 2; }
   if [[ -t 0 ]]; then read -rs -p "$name (input hidden): " value; echo; else value=$(cat); fi
   value=${value%$'\n'}
   [[ -n "$value" ]] || { echo "Empty value; nothing stored." >&2; exit 1; }
   if [[ $name == DISCORD_PUBLIC_KEY && ! $value =~ ^[0-9a-fA-F]{64}$ ]]; then echo "DISCORD_PUBLIC_KEY must be 64 hex characters." >&2; exit 1; fi
   if [[ $name == DISCORD_APPLICATION_ID && ! $value =~ ^[0-9]+$ ]]; then echo "DISCORD_APPLICATION_ID must be digits." >&2; exit 1; fi
+  if [[ $name == OPS_READ_TOKEN && ! $value =~ ^[0-9A-Za-z_-]{32,}(,[0-9A-Za-z_-]{32,})*$ ]]; then
+    echo "OPS_READ_TOKEN must be comma-separated tokens of at least 32 characters each (openssl rand -hex 32)." >&2; exit 1
+  fi
+  if [[ $name == GITHUB_TRIAGE_TOKEN && ! $value =~ ^github_pat_[0-9A-Za-z_]+$ ]]; then
+    echo "GITHUB_TRIAGE_TOKEN must be a fine-grained GitHub token (github_pat_...)." >&2; exit 1
+  fi
   file=$(mktemp); trap 'rm -f "$file"' EXIT; chmod 600 "$file"
   printf %s "$value" > "$file"
   aws secretsmanager put-secret-value --secret-id "$SECRET_PREFIX/$name" --secret-string "file://$file" --query VersionId --output text >/dev/null
   echo "stored $name"
   ;;
-*) echo "usage: $0 status | set <VARIABLE>" >&2; exit 2 ;;
+*) echo "usage: $0 status [VARIABLE...] | set <VARIABLE>" >&2; exit 2 ;;
 esac
