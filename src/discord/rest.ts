@@ -40,6 +40,8 @@ export interface RequestOptions {
 
 /** An upload's attempt gets this many times the client's per-attempt time (still within the request's deadline). */
 const UPLOAD_TIME = 3;
+/** Tries again of an interaction webhook Discord doesn't know yet (250, 500 and 1000 ms apart). */
+const UNKNOWN_WEBHOOK_RETRIES = 3;
 
 export class DiscordApiError extends Error {
   readonly status: number;
@@ -278,6 +280,13 @@ export class DiscordRest {
         continue;
       }
       if (response.status >= 500 && method !== "POST" && attempt < maxRetries) {
+        await this.#waitUntil(Date.now() + 250 * 2 ** attempt, deadline, route);
+        continue;
+      }
+      // An interaction's webhook used right after its ack can reach Discord before the ack has: Unknown Webhook. Its
+      // handler's first reply came 150-330 ms after the ack each time it happened. Nothing was sent, so a POST too is
+      // tried again; a token that really expired (15 minutes) costs these waits once.
+      if (response.status === 404 && interaction && (body as { code?: unknown } | null)?.code === 10015 && attempt < UNKNOWN_WEBHOOK_RETRIES) {
         await this.#waitUntil(Date.now() + 250 * 2 ** attempt, deadline, route);
         continue;
       }
