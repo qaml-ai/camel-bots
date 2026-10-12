@@ -6,6 +6,7 @@ import { providerRefusal } from "../app/refusal.ts";
 import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
 import { backfillBuilderHistory } from "./activity.ts";
 import * as Q from "./queries.ts";
+import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -80,6 +81,26 @@ export async function refreshExternal(db: Db, reads: ExternalReads, now = new Da
       catch (error) { console.error(JSON.stringify({ type: "ops_guild_count_failed", error: (error as Error).message })); }
     }
   }
+}
+
+/**
+ * Every app's servers and their counts (src/ops/servers.ts), once SERVERS_REFRESH_MS has passed since the last one that
+ * finished: kept as 'servers_refresh' in ops_state, with what it did. One stopped by a drain, or that threw, isn't kept,
+ * so the next tick tries again (a failed app inside it waits for the next refresh). Whether one ran.
+ */
+export async function refreshServersDue(db: Db, refresh: (signal: AbortSignal) => Promise<ServersRefreshed>, signal: AbortSignal, now = new Date()): Promise<boolean> {
+  const { rows: [last] } = await db.query("select updated_at from ops_state where key = 'servers_refresh'");
+  if ((last && now.getTime() - (last.updated_at as Date).getTime() < SERVERS_REFRESH_MS - 60_000) || signal.aborted) return false;
+  try {
+    const done = await refresh(signal);
+    if (done.stopped) return true;
+    await db.query(`
+      insert into ops_state (key, value, updated_at) values ('servers_refresh', $1, $2) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+      [JSON.stringify({ ...done, at: now.toISOString() }), now]);
+  } catch (error) {
+    console.error(JSON.stringify({ type: "ops_servers_refresh_failed", error: clip(error, 200) }));
+  }
+  return true;
 }
 
 /** A value refreshExternal keeps. */
@@ -544,6 +565,11 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
         (select count(*)::int from bot_releases) as live_bots,
         (select count(*)::int from bot_events where at > now() - interval '24 hours') as events,
         (select count(*)::int from bot_events where at > now() - interval '24 hours' and not ok) as failed,
+        -- Use and chatter apart (Q.USAGE_SQL): the failure rate stays over every event.
+        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'used') as used,
+        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'ai') as ai,
+        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'heard') as heard,
+        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'untracked') as untracked,
         (select count(*)::int from ops_events where kind = 'builder_send' and at > now() - interval '24 hours') as builder_sends`),
     db.query(`
       select d.bot, d.name, count(*) filter (where not e.ok)::int as failed, count(*)::int as n from bot_events e join discord_bots d using (bot)
@@ -563,7 +589,7 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
     `camel-bots, the last 24 hours (${new Date().toISOString().slice(0, 16)}Z)`,
     "",
     `Users: ${t.users} in all, ${t.active} seen, ${signups.funnel.signups} new. Live bots: ${t.live_bots}. Builder messages: ${t.builder_sends}.`,
-    `Events: ${t.events}, ${t.failed} failed${t.events ? ` (${Math.round((100 * t.failed) / t.events)}%)` : ""}.`,
+    `Bot events: ${t.events}, ${t.failed} failed${t.events ? ` (${Math.round((100 * t.failed) / t.events)}%)` : ""}. Of the rest, used: ${t.used} (a command or button, or a message, reaction, join or schedule a bot did something people see for); AI working: ${t.ai} (agents' turns and tool calls); only heard: ${t.heard}; not tracked yet: ${t.untracked} (from before what bots did was recorded).`,
     `camelRun spend ${spend ? `${spend.month}: $${spend.spentUsd.toFixed(2)} of the $${spend.capUsd} cap` : "not read"}. camel app servers: ${servers ? `${servers.count} of ${THRESHOLDS.guilds.cap} (unverified)` : "not read"}.`,
     "",
     `Funnel (new users): ${funnel.signups} signed up, ${funnel.builder} used the builder, ${funnel.published} published, ${funnel.installed} installed.`,
@@ -583,7 +609,7 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
     "",
     "More: scripts/ops.ts users | errors --since 24h | signups | findings",
   ].join("\n");
-  return { subject: `[camel-bots ops] daily: ${funnel.signups} signups, ${t.events} events, ${open.length} open findings`, text: `${text}\n` };
+  return { subject: `[camel-bots ops] daily: ${funnel.signups} signups, ${t.used} used events, ${open.length} open findings`, text: `${text}\n` };
 }
 
 export interface WatcherOptions {
@@ -600,14 +626,24 @@ export interface WatcherOptions {
   external?: ExternalReads;
   /** The team's Discord user ids (OPS_MCP_USERS): their accounts aren't sign-ups. */
   team?: string[];
+  /**
+   * Every app's servers (src/ops/servers.ts `refreshServers`), every SERVERS_REFRESH_MS on the lease's node: on a timer
+   * of its own, so a refresh that takes minutes holds up no check. `stop` stops it between requests.
+   */
+  servers?: (signal: AbortSignal) => Promise<ServersRefreshed>;
 }
 
-/** Runs the checks every `intervalMs` on whichever node holds the `ops:watcher` lease; the others skip their turn. */
+/**
+ * Runs the checks every `intervalMs` on whichever node holds the `ops:watcher` lease; the others skip their turn. The
+ * servers' refresh, when due, ticks as often beside them, on the node holding the lease.
+ */
 export class OpsWatcher {
   private readonly options: WatcherOptions;
   private claim?: Claim;
   private timer?: ReturnType<typeof setInterval>;
+  private serversTimer?: ReturnType<typeof setInterval>;
   private running?: Promise<unknown>;
+  private refreshing?: Promise<boolean>;
   private prunedAt = 0;
   /** builder_daily's backfill from camelRun's histories (backfillBuilderHistory): running, or done on this node. */
   private backfill?: Promise<void>;
@@ -618,11 +654,46 @@ export class OpsWatcher {
 
   start() {
     if (this.stopping.signal.aborted) this.stopping = new AbortController();
-    this.timer ??= setInterval(() => void this.run(), this.options.intervalMs ?? 5 * 60_000);
+    const every = this.options.intervalMs ?? 5 * 60_000;
+    this.timer ??= setInterval(() => void this.run(), every);
     this.timer.unref();
+    if (this.options.servers && !this.serversTimer) {
+      this.serversTimer = setInterval(() => void this.refreshServers(), every);
+      this.serversTimer.unref();
+    }
   }
 
-  stop() { clearInterval(this.timer); this.timer = undefined; this.stopping.abort(); }
+  /**
+   * Stop both timers, and the backfill and a servers refresh under way at their next request (`settled` waits for both,
+   * so the backfill saves its progress and lets its claim go before the pool closes).
+   */
+  stop() {
+    clearInterval(this.timer);
+    this.timer = undefined;
+    clearInterval(this.serversTimer);
+    this.serversTimer = undefined;
+    this.stopping.abort();
+  }
+
+  /** Once a servers refresh and the backfill under way are done (stopped, after `stop`). */
+  async settled(): Promise<void> {
+    await Promise.all([this.refreshing, this.backfill]);
+  }
+
+  /**
+   * The servers' refresh if it is due and this node holds the lease (taken by the checks' rounds); whether one ran.
+   * One at a time; never throws.
+   */
+  refreshServers(now = new Date()): Promise<boolean> {
+    const { db, ownership, servers } = this.options;
+    return this.refreshing ??= (async () => {
+      if (!servers || this.stopping.signal.aborted || !this.claim || !ownership.holds(this.claim)) return false;
+      return refreshServersDue(db, servers, this.stopping.signal, now);
+    })().catch(error => {
+      console.error(JSON.stringify({ type: "ops_servers_refresh_failed", error: clip(error, 200) }));
+      return false;
+    }).finally(() => { this.refreshing = undefined; });
+  }
 
   /** One round, if this node holds (or can take) the lease; undefined when another node does. */
   run(): Promise<{ found: number; opened: number; resolved: number; emailed: { opened: number; resolved: number }; digest: boolean } | undefined> {

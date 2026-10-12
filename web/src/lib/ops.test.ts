@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { OpsBot, OpsHour, OpsUser } from "@/api";
-import { activityByHour, filterBots, filterUsers, funnel, kpis, nextSort, shortAgo, signupsByDay, sortRows, spend, takeaway, userRows } from "./ops";
+import { z } from "zod";
+import { opsBotSchema, opsHourSchema, opsUserSchema, type OpsBot, type OpsHour, type OpsUser } from "@/api/types";
+import { ACTIVITY_RANGES, activity, filterBots, filterUsers, funnel, kpis, nextSort, shortAgo, signupsByDay, sortRows, spend, takeaway, untracked7d, userRows } from "./ops";
 
 const user = (patch: Partial<OpsUser>): OpsUser => ({
   id: "u", name: "u", joined: "2026-10-01T00:00:00.000Z", ref: null, team: false, last_signin: null, last_seen: null, bots: 0, live_bots: 0,
@@ -14,6 +15,7 @@ const bot = (patch: Partial<OpsBot>): OpsBot => ({
 
 const USERS = [
   user({ id: "a", name: "ana", bots: 2, live_bots: 1, events_7d: 40, own_apps: [{ name: "Ana App", status: "needs_token" }, { name: "Ana Two", status: "ready" }] }),
+  // Bo's bot only hears messages: not in use.
   user({ id: "b", name: "bo", bots: 1, live_bots: 1, events_7d: 0, ref: "reddit" }),
   user({ id: "c", name: "cy", bots: 1 }),
   user({ id: "d", name: "di" }),
@@ -24,17 +26,20 @@ const USERS = [
 const BOTS = [
   bot({ id: "1", events_7d: 30 }),
   bot({ id: "2", events_7d: 10 }),
-  bot({ id: "3", events_7d: 0 }),
-  bot({ id: "t", team: true, events_7d: 900 }),
+  bot({ id: "3", events_7d: 0, failed_7d: 2, untracked_7d: 12 }),
+  bot({ id: "t", team: true, events_7d: 900, untracked_7d: 50 }),
 ];
 
 describe("kpis", () => {
-  it("counts outside accounts and their bots, as the claude.ai dashboard did", () => {
+  it("counts outside bots' events from before what bots did was recorded, for the note by the figures", () => {
+    expect(untracked7d(BOTS)).toBe(12);
+  });
+  it("counts outside accounts and their bots used, never what bots only heard", () => {
     expect(kpis(USERS, BOTS)).toEqual({ signups: 5, built: 3, published: 2, activeBots: 2, events: 40, ownApps: 2, needsToken: 1 });
   });
   it("says it in a line, naming tokens only when some are needed", () => {
-    expect(takeaway(kpis(USERS, BOTS))).toBe("5 outside people have signed up; 2 published a bot and 2 of their bots handled 40 events this week. 1 of 2 own Discord apps need a new token.");
-    expect(takeaway(kpis([user({})], []))).toBe("1 outside people have signed up; 0 published a bot and 0 of their bots handled 0 events this week.");
+    expect(takeaway(kpis(USERS, BOTS))).toBe("5 outside people have signed up; 2 published a bot and 2 of their bots were used 40 times this week. 1 of 2 own Discord apps need a new token.");
+    expect(takeaway(kpis([user({})], []))).toBe("1 outside people have signed up; 0 published a bot and 0 of their bots were used 0 times this week.");
   });
 });
 
@@ -52,21 +57,61 @@ describe("funnel", () => {
   });
 });
 
-describe("activityByHour", () => {
-  it("sums outside bots' kinds per hour and fills empty hours, the current hour last", () => {
+describe("activity", () => {
+  const row = (hour: string, kind: string, counts: Partial<OpsHour>): OpsHour => ({ hour, kind, ok: 0, failed: 0, used: 0, ai: 0, heard: 0, untracked: 0, team: false, ...counts });
+  const none = { commands: 0, messages: 0, schedules: 0, members: 0, other: 0 };
+  it("stacks outside bots' used events by what they did, keeps AI work, failures and what they only heard apart, and fills empty hours", () => {
     const now = Date.parse("2026-10-11T12:30:00Z");
     const rows: OpsHour[] = [
-      { hour: "2026-10-11T12:00:00.000Z", kind: "command", ok: 2, failed: 1, team: false },
-      { hour: "2026-10-11T12:00:00.000Z", kind: "message", ok: 3, failed: 0, team: false },
-      { hour: "2026-10-11T12:00:00.000Z", kind: "command", ok: 50, failed: 5, team: true },
-      { hour: "2026-10-11T10:00:00.000Z", kind: "message", ok: 1, failed: 0, team: false },
+      row("2026-10-11T12:00:00.000Z", "command", { ok: 2, used: 2, failed: 1 }),
+      row("2026-10-11T12:00:00.000Z", "interaction", { ok: 1, used: 1 }),
+      row("2026-10-11T12:00:00.000Z", "message", { ok: 40, used: 3, heard: 36, untracked: 1, failed: 2 }),
+      row("2026-10-11T12:00:00.000Z", "reaction", { ok: 1, used: 1 }),
+      row("2026-10-11T12:00:00.000Z", "command", { ok: 50, used: 50, failed: 5, team: true }),
+      row("2026-10-11T10:00:00.000Z", "schedule", { ok: 4, used: 1, heard: 3 }),
+      row("2026-10-11T10:00:00.000Z", "agent", { ok: 2, ai: 2 }),
+      row("2026-10-11T10:00:00.000Z", "something-new", { ok: 1, used: 1 }),
       // Before the window.
-      { hour: "2026-10-11T08:00:00.000Z", kind: "message", ok: 9, failed: 0, team: false },
+      row("2026-10-11T08:00:00.000Z", "message", { ok: 9, used: 9, untracked: 4 }),
     ];
-    expect(activityByHour(rows, 3, now)).toEqual([
-      { at: Date.parse("2026-10-11T10:00:00Z"), ok: 1, failed: 0 },
-      { at: Date.parse("2026-10-11T11:00:00Z"), ok: 0, failed: 0 },
-      { at: Date.parse("2026-10-11T12:00:00Z"), ok: 5, failed: 1 },
+    const { bars, groups, untracked } = activity(rows, { by: "hour", hours: 3 }, now);
+    expect(bars).toEqual([
+      { at: Date.parse("2026-10-11T10:00:00Z"), used: { ...none, schedules: 1, other: 1 }, ai: 2, failed: 0, heard: 3 },
+      { at: Date.parse("2026-10-11T11:00:00Z"), used: none, ai: 0, failed: 0, heard: 0 },
+      { at: Date.parse("2026-10-11T12:00:00Z"), used: { ...none, commands: 3, messages: 4 }, ai: 0, failed: 3, heard: 36 },
+    ]);
+    // The legend's: only what the range has, bottom to top.
+    expect(groups).toEqual(["commands", "messages", "schedules", "other"]);
+    expect(untracked).toBe(1);
+  });
+  it("by day: one bar per UTC day, today's last", () => {
+    const now = Date.parse("2026-10-11T03:00:00Z");
+    const rows = [row("2026-10-11T00:00:00.000Z", "command", { ok: 2, used: 2 }), row("2026-10-09T00:00:00.000Z", "message", { ok: 5, used: 1, heard: 4 }), row("2026-10-08T00:00:00.000Z", "command", { ok: 7, used: 7 })];
+    const { bars } = activity(rows, { by: "day", days: 3 }, now);
+    expect(bars.map((bar) => [new Date(bar.at).toISOString().slice(0, 10), bar.used.commands + bar.used.messages, bar.heard])).toEqual([["2026-10-09", 1, 4], ["2026-10-10", 0, 0], ["2026-10-11", 2, 0]]);
+  });
+  it("reads an older node's rows (before used, ai, heard and untracked): they parse, their events are untracked, and by day its hourly rows are left out", () => {
+    const now = Date.parse("2026-10-11T12:30:00Z");
+    const old = z.object({ rows: z.array(opsHourSchema) }).parse({ rows: [
+      { hour: "2026-10-11T12:00:00.000Z", kind: "message", ok: 30, failed: 2, team: false },
+      { hour: "2026-10-11T11:00:00.000Z", kind: "command", ok: 4, failed: 0, team: false },
+    ] }).rows;
+    const hourly = activity(old, { by: "hour", hours: 2 }, now);
+    expect(hourly.bars.map((bar) => [Object.values(bar.used).reduce((sum, value) => sum + value, 0), bar.ai, bar.failed, bar.heard])).toEqual([[0, 0, 0, 0], [0, 0, 2, 0]]);
+    expect([hourly.groups, hourly.untracked]).toEqual([[], 34]);
+    // It ignores by=day and answers hours: none at a UTC midnight, so no bar, and nothing untracked counted twice.
+    const daily = activity(old, { by: "day", days: 30 }, now);
+    expect(daily.bars.every((bar) => !bar.failed && !bar.heard && !bar.ai)).toBe(true);
+    expect(daily.untracked).toBe(0);
+    // Its users and bots too: no untracked_7d, so no note.
+    const users = z.array(opsUserSchema).parse([{ ...user({}), untracked_7d: undefined }]);
+    const bots = z.array(opsBotSchema).parse([{ id: "b", name: "b", owner: "u", owner_id: "u", team: false, created: null, live_version: null, published: null, runs_on: "shared camel app",
+      servers: 0, events_7d: 3, failed_7d: 0, people_reached_7d: 1, last_event: null, paused: false }]);
+    expect([kpis(users, bots).events, untracked7d(bots)]).toEqual([3, 0]);
+  });
+  it("offers hourly bars for a day and a week, daily for a month and a quarter", () => {
+    expect(ACTIVITY_RANGES.map((entry) => [entry.label, entry.range])).toEqual([
+      ["24 hours", { by: "hour", hours: 24 }], ["7 days", { by: "hour", hours: 168 }], ["30 days", { by: "day", days: 30 }], ["90 days", { by: "day", days: 90 }],
     ]);
   });
 });

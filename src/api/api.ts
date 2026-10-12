@@ -605,7 +605,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
     summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query",
-    query: { days: "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default)", hours: "events_hourly: 1 to 168 (72 by default)" },
+    query: {
+      days: "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default)",
+      hours: "events_hourly by hour: 1 to 168 (72 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
+    },
   },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },
   { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
