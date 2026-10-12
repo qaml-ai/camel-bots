@@ -205,7 +205,8 @@ export class Bots {
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
-        case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes
+        case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes,
+        a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
@@ -232,6 +233,7 @@ export class Bots {
         ...appHealth({
           applicationId: row.app_id, name: row.app_name, status: row.app_status, statusDetail: row.app_status_detail,
           gateway: row.app_gateway_state ? { state: row.app_gateway_state, detail: row.app_gateway_detail, since: row.app_gateway_since } : null,
+          commandsProblem: row.app_commands_problem_kind ? { kind: row.app_commands_problem_kind, detail: row.app_commands_problem ?? "" } : null,
         }),
       } : null,
       updatedAt: iso(row.updated_at),

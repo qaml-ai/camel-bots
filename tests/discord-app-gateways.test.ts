@@ -4,10 +4,11 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import type { MessageEvent } from "../src/types.ts";
-import { AppGateways, DiscordApps, appIntents, Intents, LocalTokenVault, MemoryBotDirectory, MemoryGatewayState, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
+import { AppGateways, DiscordApps, OVER_GATEWAY, appIntents, Intents, LocalTokenVault, MemoryBotDirectory, MemoryGatewayState, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
 import { FakeApps, FakeGateway, FakeRest, snowflake, until } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
 import { recordUnheard } from "../src/discord/reach.ts";
+import { appHealth } from "../src/api/apps.ts";
 
 const ANA = "300000000000000001";
 const GUILD = "100000000000000001";
@@ -431,4 +432,85 @@ test("an app's identifies are budgeted: one failing over and over goes offline l
   } finally {
     rest.handler = handler;
   }
+});
+
+test("each check keeps an app's commands and buttons reaching its bot: an emptied endpoint is set again, one elsewhere and refused commands are said", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  const ours = apps.interactionsUrl(app.id);
+  assert.equal(app.endpoint, ours);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await directory.setManifest("mochi", { commands: [{ name: "roll", description: "Roll a die" }] });
+  const checking = (checkMs: number) => new AppGateways({ apps, directory, dispatch: () => {}, intervalMs: 60_000, retryMs: 0, checkMs, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {} });
+  const problem = async () => (await apps.find(app.id))!.commandsProblem;
+  const settled = async (check: () => boolean | Promise<boolean>) => { for (let i = 0; i < 200 && !(await check()); i++) await new Promise(resolve => setTimeout(resolve, 20)); };
+
+  const a = checking(0);
+  after(() => a.stop());
+  await a.reconcile();
+  await gateway.until(() => gateway.connections.some(conn => conn.received.some(p => p.op === 2 && p.d.token === app.token)));
+  // The first check, right after connecting: commands registered elsewhere (or never) become the bot's released ones.
+  await a.reconcile();
+  await settled(() => app.commands.length === 1);
+  assert.deepEqual(app.commands.map(c => c.name), ["roll"]);
+  assert.equal(await problem(), null);
+
+  // A save of the portal's General Information page from a stale tab empties the endpoint: set again at the next check.
+  app.endpoint = null;
+  await a.reconcile();
+  await settled(() => app.endpoint === ours);
+  assert.equal(app.endpoint, ours);
+  assert.equal(await problem(), null);
+
+  // Pointed elsewhere by its owner: left alone, and said, with the portal page to fix it on.
+  app.endpoint = "https://example.org/hooks/discord";
+  await a.reconcile();
+  await settled(async () => (await problem()) !== null);
+  assert.equal((await problem())?.kind, "endpoint");
+  assert.match((await problem())!.detail, /Interactions Endpoint URL is https:\/\/example\.org\/hooks\/discord, not camel's/);
+  assert.equal(app.endpoint, "https://example.org/hooks/discord");
+  const health = appHealth((await apps.find(app.id))!);
+  assert.equal(health.commandsFixUrl, `https://discord.com/developers/applications/${app.id}/information`);
+  assert.match(health.commandsProblem!, /Empty that field/);
+
+  // Emptied: camel's again, and the problem goes.
+  app.endpoint = null;
+  await a.reconcile();
+  await settled(async () => (await problem()) === null);
+  assert.equal(app.endpoint, ours);
+
+  // Discord refuses the commands: said, and tried again at the next check.
+  const handler = rest.handler;
+  rest.handler = req => req.method === "PUT" && req.path === `/applications/${app.id}/commands`
+    ? { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { 0: { name: { _errors: [{ message: "Command name is invalid" }] } } } } }
+    : handler!(req);
+  await directory.setManifest("mochi", { commands: [{ name: "roll", description: "Roll a die" }, { name: "flip", description: "Flip a coin" }] });
+  await a.reconcile();
+  await settled(async () => (await problem()) !== null);
+  assert.deepEqual([(await problem())?.kind, appHealth((await apps.find(app.id))!).commandsFixUrl], ["registration", undefined]);
+  assert.match((await problem())!.detail, /Discord didn't take mochi's slash commands \(Discord refused them: Command name is invalid\)/);
+  rest.handler = handler;
+  await a.reconcile();
+  await settled(async () => (await problem()) === null);
+  assert.deepEqual(app.commands.map(c => c.name).sort(), ["flip", "roll"]);
+  a.stop();
+
+  // An interaction over the gateway (the app has no endpoint, so Discord sends it there): answered privately, and the
+  // endpoint set again at once, without waiting for the next check.
+  const b = checking(3_600_000);
+  after(() => b.stop());
+  await b.reconcile();
+  await gateway.until(() => gateway.connections.filter(conn => conn.received.some(p => p.op === 2 && p.d.token === app.token)).length === 2);
+  const conn = gateway.connections.filter(conn => conn.received.some(p => p.op === 2 && p.d.token === app.token)).at(-1)!;
+  app.endpoint = null;
+  const id = snowflake();
+  gateway.dispatch(conn, gateway.sessionOf(conn)!, "INTERACTION_CREATE", { id, application_id: app.id, type: 2, token: "itok", guild_id: GUILD, channel_id: CHANNEL, member: { user: USER }, data: { name: "roll" } });
+  await settled(() => app.endpoint === ours && rest.find("POST", `/interactions/${id}/itok/callback`).length === 1);
+  assert.equal(app.endpoint, ours);
+  const [callback] = rest.find("POST", `/interactions/${id}/itok/callback`);
+  assert.deepEqual(callback!.body, { type: 4, data: { content: OVER_GATEWAY, flags: 64 } });
+  assert.equal(callback!.headers.authorization, undefined, "no bot token on an interaction callback");
 });

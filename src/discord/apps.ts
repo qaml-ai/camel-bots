@@ -108,8 +108,19 @@ export interface AppRecord {
   gateway: AppGateway | null;
   /** Whether its OAuth2 client secret is set (Add to Discord is then one Discord screen for it too). */
   hasClientSecret: boolean;
+  /** Why its slash commands and buttons don't reach its bot, as its gateway holder last checked; null when they do. */
+  commandsProblem: CommandsProblem | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/**
+ * Why an app's slash commands and buttons don't reach its bot: its Interactions Endpoint URL isn't camel's (`endpoint`:
+ * Discord sends them elsewhere), or Discord didn't take the bot's commands (`registration`). `detail` says it in words.
+ */
+export interface CommandsProblem {
+  kind: "endpoint" | "registration";
+  detail: string;
 }
 
 /** What a token says about its application, before anything is saved. */
@@ -313,7 +324,7 @@ export function checkImage(dataUri: string, field: string): string {
 
 const COLUMNS = `a.application_id, a.owner, a.bot_user_id, a.name, a.avatar, a.banner, a.description, a.public_key, a.flags, a.token_generation,
   a.status, a.status_detail, a.activity, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot,
-  a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since`;
+  a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since, a.commands_problem_kind, a.commands_problem`;
 
 function record(row: Record<string, any>): AppRecord {
   return {
@@ -321,6 +332,7 @@ function record(row: Record<string, any>): AppRecord {
     description: row.description, publicKey: row.public_key, flags: Number(row.flags), generation: row.token_generation, status: row.status,
     statusDetail: row.status_detail, activity: row.activity, bot: row.bot ?? null, hasClientSecret: row.has_client_secret === true,
     gateway: row.gateway_state ? { state: row.gateway_state, detail: row.gateway_detail ?? null, since: row.gateway_since } : null,
+    commandsProblem: row.commands_problem_kind ? { kind: row.commands_problem_kind, detail: row.commands_problem ?? "" } : null,
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
@@ -396,7 +408,7 @@ export class DiscordApps {
          on conflict (application_id) do update set bot_user_id = excluded.bot_user_id, name = excluded.name, avatar = excluded.avatar,
            banner = excluded.banner, description = excluded.description, public_key = excluded.public_key, flags = excluded.flags,
            token = excluded.token, token_generation = discord_apps.token_generation + 1, token_at = now(), token_refused_at = null, status = 'ready', status_detail = null,
-           gateway_state = null, gateway_detail = null, gateway_since = now(), updated_at = now()`,
+           gateway_state = null, gateway_detail = null, gateway_since = now(), commands_problem_kind = null, commands_problem = null, updated_at = now()`,
         [found.applicationId, owner, found.botUserId, found.name, found.avatar, found.banner, found.description, found.publicKey, found.flags, sealed],
       );
       return !existing;
@@ -666,6 +678,19 @@ export class DiscordApps {
     );
     // Each change, for operations (src/ops: reconnect loops, the app's last gateway event).
     if (rowCount) await opsEvent(this.#options.db, "app_gateway", applicationId, { state, detail });
+  }
+
+  /**
+   * Record why the app's slash commands and buttons don't reach its bot (null: they do), as the token of `generation`
+   * found it (a newer token's check is left alone). Logged when it changes.
+   */
+  async setCommandsProblem(applicationId: Snowflake, generation: number, problem: CommandsProblem | null): Promise<void> {
+    const { rowCount } = await this.#options.db.query(
+      `update discord_apps set commands_problem_kind = $3, commands_problem = $4
+       where application_id = $1 and token_generation = $2 and (commands_problem_kind is distinct from $3 or commands_problem is distinct from $4)`,
+      [applicationId, generation, problem?.kind ?? null, problem?.detail ?? null],
+    );
+    if (rowCount) console.log(JSON.stringify({ type: "app_commands_problem", app: applicationId, kind: problem?.kind ?? null }));
   }
 
   /** Record what Discord said of the app's flags (the gateway learns them again after a 4014). */

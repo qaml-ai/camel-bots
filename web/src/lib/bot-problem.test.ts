@@ -32,6 +32,17 @@ describe("botProblem", () => {
   });
 });
 
+describe("botProblem: commands and buttons that don't reach it", () => {
+  const ready = (patch: Partial<BotApp>): BotApp => ({ ...app("ready"), messages: "arriving", ...patch });
+  it("says why, with the portal page when the fix is its owner's, after a lost connection and before a pause", () => {
+    const portal = "https://discord.com/developers/applications/1300000000000000077/information";
+    expect(botProblem(bot({ app: ready({ commandsProblem: "It sends them elsewhere.", commandsFixUrl: portal }), status: "paused" }), ["1"]))
+      .toEqual({ kind: "commands", app: "Pebble", detail: "It sends them elsewhere.", fixUrl: portal });
+    expect(botProblem(bot({ app: ready({ commandsProblem: "Discord didn't take them." }) }), ["1"])).toEqual({ kind: "commands", app: "Pebble", detail: "Discord didn't take them.", fixUrl: null });
+    expect(botProblem(bot({ app: ready({ commandsProblem: "x", messages: "not arriving", problem: "down" }) }), ["1"])?.kind).toBe("disconnected");
+  });
+});
+
 describe("botProblem: channels it isn't added to", () => {
   const tried = (channelId: string, channelName: string | null, failures: number) => ({ channelId, channelName, failures, lastAt: "2026-10-10T00:00:00Z" });
 

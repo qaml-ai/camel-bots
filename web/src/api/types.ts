@@ -152,6 +152,10 @@ export const botAppSchema = z.object({
   problem: z.string().optional(),
   /** needs_token: how many minutes its last token worked before Discord stopped taking it, when known. */
   tokenLastedMinutes: z.number().optional(),
+  /** When its slash commands and buttons don't reach it: what is wrong and what to do, in words. */
+  commandsProblem: z.string().optional(),
+  /** With `commandsProblem`, when the fix is its owner's: the app's page in Discord's Developer Portal. */
+  commandsFixUrl: z.string().optional(),
 });
 export type BotApp = z.infer<typeof botAppSchema>;
 
