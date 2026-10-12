@@ -1,9 +1,10 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  opsBotSchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsSignupSchema, opsUserSchema,
   ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema,
 } from "./types";
 
@@ -28,6 +29,8 @@ async function json<T extends z.ZodType>(schema: T, method: string, path: string
 }
 
 const bots = botSchema.array();
+/** /ops/mcp's tools answer `{ rows }`. */
+const rowsOf = <T extends z.ZodType>(row: T) => z.object({ rows: z.array(row) });
 
 export const realApi: Api = {
   mode: "real",
@@ -175,4 +178,13 @@ export const realApi: Api = {
     await request("DELETE", `/api/apps/${enc(appId)}`);
   },
   setBotApp: (botId, appId) => json(botSchema, "PUT", `/api/bots/${enc(botId)}/app`, { appId }),
+
+  ops: {
+    users: async () => (await json(rowsOf(opsUserSchema), "GET", "/api/ops/users")).rows,
+    bots: async () => (await json(rowsOf(opsBotSchema), "GET", "/api/ops/bots")).rows,
+    signupsDaily: async (days) => (await json(rowsOf(opsSignupSchema), "GET", `/api/ops/signups_daily?days=${days}`)).rows,
+    eventsHourly: async (hours) => (await json(rowsOf(opsHourSchema), "GET", `/api/ops/events_hourly?hours=${hours}`)).rows,
+    findings: async (days) => (await json(rowsOf(opsFindingSchema), "GET", `/api/ops/findings?days=${days}`)).rows,
+    health: () => json(opsHealthSchema, "GET", "/api/ops/health"),
+  },
 };
