@@ -4753,6 +4753,47 @@
             },
             "description": "The other camel bots there: they reply with the identity's name and picture"
           },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "chosen",
+              "first",
+              "none"
+            ],
+            "description": "Why the identity is shown: chosen for the server, the first bot added there with a look, or none has one (camel's own)"
+          },
+          "chosenBy": {
+            "nullable": true,
+            "description": "chosen: who chose it",
+            "type": "object",
+            "properties": {
+              "name": {
+                "nullable": true,
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "admin"
+                ],
+                "description": "Its bot's owner, or a server admin"
+              }
+            },
+            "required": [
+              "name",
+              "role"
+            ]
+          },
+          "identityAddedAt": {
+            "nullable": true,
+            "description": "ISO 8601: when the identity bot was added to the server",
+            "type": "string"
+          },
+          "why": {
+            "type": "string",
+            "description": "The reason in words"
+          },
           "state": {
             "type": "string",
             "enum": [
@@ -4781,6 +4822,10 @@
           "guildName",
           "identity",
           "others",
+          "reason",
+          "chosenBy",
+          "identityAddedAt",
+          "why",
           "state",
           "error",
           "appliedAt",

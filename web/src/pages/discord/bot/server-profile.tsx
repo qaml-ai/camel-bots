@@ -225,10 +225,16 @@ function ServerLine({ bot, server }: { bot: Bot; server: ServerIdentity }) {
         {shown ? <span aria-hidden>{shown.emoji}</span> : <CamelAvatar className="size-5" />}
         <span className="min-w-0 flex-1">
           <strong className="font-semibold text-dc-strong">{where}</strong>{" "}
-          {isMe ? `shows ${bot.name}'s look.` : shown ? `shows ${shown.name}'s look${shown.mine ? "" : " (someone else's bot)"}.` : "shows camel's look."}
+          {isMe ? `shows ${bot.name}'s look` : shown ? `shows ${shown.name}'s look${shown.mine ? "" : " (someone else's bot)"}` : "shows camel's own look"}: {whyText(server)}.
         </span>
         <StateChip server={server} />
       </div>
+      {shown && !isMe ? (
+        <p className="text-[13px] text-muted-foreground">
+          Another bot's look is shown here;{" "}
+          {server.reason === "chosen" ? `${shown.name} was chosen for this server by ${chooser(server)}.` : `${shown.name} was added first.`}
+        </p>
+      ) : null}
       {sharing.length > 1 ? (
         <p className="text-[13px] text-muted-foreground">
           {listed(sharing)} share this server's camel identity{shown ? `; ${shown.name} is shown` : ""}. Every camel bot in a server is the same Discord member, so they all
@@ -254,6 +260,18 @@ function ServerLine({ bot, server }: { bot: Bot; server: ServerIdentity }) {
       ) : null}
     </li>
   );
+}
+
+/** Who chose the server's identity, in words: "its owner, Ana" or "a server admin, Ana". */
+const chooser = (server: ServerIdentity) =>
+  `${server.chosenBy?.role === "owner" ? "its owner" : "a server admin"}${server.chosenBy?.name ? `, ${server.chosenBy.name}` : ""}`;
+
+/** Why the server shows the look it shows, in words, with the date it was added in the person's own format. */
+function whyText(server: ServerIdentity): string {
+  if (server.reason === "none") return "no bot here has one yet";
+  if (server.reason === "chosen") return `chosen for this server by ${chooser(server)}`;
+  const added = server.identityAddedAt ? new Date(server.identityAddedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null;
+  return `the first bot added here with a look${added ? ` (added ${added})` : ""}`;
 }
 
 function StateChip({ server }: { server: ServerIdentity }) {

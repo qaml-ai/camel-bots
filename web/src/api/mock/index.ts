@@ -93,12 +93,21 @@ function identityIn(guildId: string) {
   const chosen = state.identities?.[guildId];
   return { bots, shown: bots.find((bot) => bot.id === chosen) ?? bots.find((bot) => bot.hasProfile) ?? null, chosen };
 }
+/** When each bot was added to a server, as the mock tells it: other people's bots on Oct 1, Rowan's a week later. */
+const addedAt = (bot: { mine: boolean }) => (bot.mine ? "2026-10-08T15:00:00.000Z" : "2026-10-01T15:00:00.000Z");
 function serverIdentity(guildId: string): ServerIdentity {
   const { bots, shown, chosen } = identityIn(guildId);
   const guild = [...GUILDS, BOOK_CLUB].find((candidate) => candidate.id === guildId);
   const strip = ({ hasProfile: _, ...bot }: (typeof bots)[number]) => bot;
+  const reason = !shown ? "none" : shown.id === chosen ? "chosen" : "first";
+  const by = reason === "chosen" ? { name: ME.name, role: shown!.mine ? ("owner" as const) : ("admin" as const) } : null;
+  const added = shown ? addedAt(shown) : null;
   return {
     guildId, guildName: guild?.name ?? null,
+    reason, chosenBy: by, identityAddedAt: added,
+    why: reason === "none" ? "camel's own look: no bot here has one yet"
+      : reason === "chosen" ? `chosen for this server by ${by!.role === "owner" ? "its owner" : "a server admin"}, ${by!.name}`
+      : `the first bot added here with a look (added ${added!.slice(0, 10)})`,
     identity: shown ? { ...strip(shown), chosen: shown.id === chosen } : null,
     others: bots.filter((bot) => bot !== shown).map(strip),
     state: "applied", error: null, appliedAt: new Date().toISOString(), retryAt: null,

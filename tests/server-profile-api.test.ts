@@ -133,6 +133,8 @@ test("a bot's server profile: owners only, checked images, a public picture, the
   await apply();
   assert.equal(patches().length, 1);
   const theirs = (await api(bo, "GET", `/api/bots/${quiz}/profile`)).body.servers[0];
+  assert.equal(theirs.reason, "first");
+  assert.match(theirs.why, /^the first bot added here with a look \(added \d{4}-\d{2}-\d{2}\)$/);
   assert.deepEqual([theirs.identity.name, theirs.identity.mine, theirs.others.map((other: { name: string; mine: boolean }) => [other.name, other.mine])], ["dice", false, [["quiz", true]]]);
   // Bo can't take the server's identity from Ana's bot: he doesn't manage the server.
   const denied = await api(bo, "PUT", `/api/guilds/${GUILD}/identity`, { botId: quiz });
@@ -141,6 +143,8 @@ test("a bot's server profile: owners only, checked images, a public picture, the
   const chosen = await api(ana, "PUT", `/api/guilds/${GUILD}/identity`, { botId: quiz });
   assert.equal(chosen.status, 200, JSON.stringify(chosen.body));
   assert.deepEqual([chosen.body.identity.name, chosen.body.identity.mine, chosen.body.identity.chosen, chosen.body.state], ["quiz", false, true, "pending"]);
+  // Why: chosen by a server admin (Ana doesn't own quiz), by name.
+  assert.deepEqual([chosen.body.reason, chosen.body.chosenBy, chosen.body.why], ["chosen", { name: "Ana", role: "admin" }, "chosen for this server by a server admin, Ana"]);
   await apply();
   assert.deepEqual(patches().at(-1), { nick: "Quiz Master", avatar: null, bio: null });
   servers = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers;
@@ -187,7 +191,7 @@ test("a bot's server profile: owners only, checked images, a public picture, the
   assert.deepEqual([set.servers[0].identity.name, set.servers[0].others[0].name], ["quiz", "dice"]);
   assert.deepEqual(Buffer.from(await (await fetch(`${base}${set.profile.bannerUrl}`)).arrayBuffer()), banner);
   // list_installs says whose look each server shows.
-  assert.deepEqual((await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look, { shows: "@quiz (someone else's)", state: "applied" });
+  assert.deepEqual((await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look, { shows: "@quiz (someone else's)", why: "chosen for this server by a server admin, Ana", state: "applied" });
   // Cleared: the bot has none.
   assert.equal((await call("set_bot_profile", { bot: dice, clear: true }, { key: "p-4", approvedBy: { via: "api", from: USERS.ana.id } })).value.profile, null);
   // Deleting a bot takes its profile; its server goes back to the first bot there with one.

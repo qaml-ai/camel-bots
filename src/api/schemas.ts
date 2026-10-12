@@ -313,6 +313,10 @@ export const ServerIdentity = z.object({
   identity: ServerBot.extend({ chosen: z.boolean().describe("Chosen there (else it's the first bot added there with a profile)") }).nullable()
     .describe("The bot whose profile the server shows (or will), or null: camel's own"),
   others: z.array(ServerBot).describe("The other camel bots there: they reply with the identity's name and picture"),
+  reason: z.enum(["chosen", "first", "none"]).describe("Why the identity is shown: chosen for the server, the first bot added there with a look, or none has one (camel's own)"),
+  chosenBy: z.object({ name: z.string().nullable(), role: z.enum(["owner", "admin"]).describe("Its bot's owner, or a server admin") }).nullable().describe("chosen: who chose it"),
+  identityAddedAt: z.string().nullable().describe("ISO 8601: when the identity bot was added to the server"),
+  why: z.string().describe("The reason in words"),
   state: z.enum(["applied", "pending", "failed"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error)"),
   error: z.string().nullable(), appliedAt: z.string().nullable(), retryAt: z.string().nullable().describe("When Discord asked to wait: when it's tried again"),
 }).meta({ id: "ServerIdentity" });

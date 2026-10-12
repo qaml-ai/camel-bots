@@ -309,7 +309,9 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // No look yet: camel's own in the preview. Dice Goblins already has another person's camel bot with one, added first.
   await expect(look.getByLabel("Preview")).toContainText("camel");
   const server = look.getByRole("listitem").filter({ hasText: "Dice Goblins" });
-  await expect(server).toContainText("Dice Goblins shows goblin-gm's look (someone else's bot).");
+  // Why that one: it was added first with a look, and when.
+  await expect(server).toContainText("Dice Goblins shows goblin-gm's look (someone else's bot): the first bot added here with a look (added Oct 1, 2026).");
+  await expect(server).toContainText("Another bot's look is shown here; goblin-gm was added first.");
   await expect(server).toContainText("goblin-gm and mochi share this server's camel identity; goblin-gm is shown.");
   await expect(server).toContainText("The server's admins (Manage Server) can change which.");
 
@@ -331,7 +333,8 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // Rowan manages Dice Goblins, so mochi's look can show there instead.
   await server.getByRole("button", { name: "Show mochi's look here" }).click();
   await expect(page.getByText("Dice Goblins shows mochi's look now")).toBeVisible();
-  await expect(server).toContainText("Dice Goblins shows mochi's look.");
+  await expect(server).toContainText("Dice Goblins shows mochi's look: chosen for this server by its owner, Rowan.");
+  await expect(server).not.toContainText("Another bot's look is shown here");
   await expect(server).toContainText("mochi and goblin-gm share this server's camel identity; mochi is shown.");
   await expect(server.getByRole("button", { name: "Show mochi's look here" })).toHaveCount(0);
 
@@ -339,6 +342,10 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await look.getByRole("button", { name: "Use camel's look" }).click();
   await expect(page.getByText("mochi looks like camel again")).toBeVisible();
   await expect(look.getByLabel("Preview")).not.toContainText("Mochi the Dice Goblin");
+
+  // A server where no camel bot has a look: camel's own, and why.
+  const quizzy = (await open(page, "bot_quizzy", "seeded", "Settings")).getByRole("region", { name: "Look in Discord" });
+  await expect(quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" })).toContainText("Cozy Corner shows camel's own look: no bot here has one yet.");
 });
 
 test("Settings on its own app: the ⋯ menu, Message Content, a name and picture in Discord, more profile options", async ({ page }) => {

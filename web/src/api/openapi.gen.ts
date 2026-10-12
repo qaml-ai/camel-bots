@@ -1482,6 +1482,24 @@ export interface components {
                 mine: boolean;
             }[];
             /**
+             * @description Why the identity is shown: chosen for the server, the first bot added there with a look, or none has one (camel's own)
+             * @enum {string}
+             */
+            reason: "chosen" | "first" | "none";
+            /** @description chosen: who chose it */
+            chosenBy: {
+                name: string | null;
+                /**
+                 * @description Its bot's owner, or a server admin
+                 * @enum {string}
+                 */
+                role: "owner" | "admin";
+            } | null;
+            /** @description ISO 8601: when the identity bot was added to the server */
+            identityAddedAt: string | null;
+            /** @description The reason in words */
+            why: string;
+            /**
              * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error)
              * @enum {string}
              */

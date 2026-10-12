@@ -164,6 +164,15 @@ export interface ServerStatus {
   identity: { id: string; name: string; emoji: string; mine: boolean; chosen: boolean } | null;
   /** The other camel bots there, whoever owns them. */
   others: Array<{ id: string; name: string; emoji: string; mine: boolean }>;
+  /**
+   * Why the identity is the one shown: `chosen` for the server (by `chosenBy`: its bot's owner, or a server admin),
+   * `first` added there with a look (`identityAddedAt`), or `none`: no camel bot there has a look, so camel's own.
+   */
+  reason: "chosen" | "first" | "none";
+  chosenBy: { name: string | null; role: "owner" | "admin" } | null;
+  identityAddedAt: string | null;
+  /** The reason in words, for camel-builder: "the first bot added here with a look (added 2026-10-12)". */
+  why: string;
   /** applied: Discord shows it; pending: on its way; failed: Discord refused (`error`). */
   state: "applied" | "pending" | "failed";
   error: string | null;
@@ -295,8 +304,9 @@ export class ServerProfiles {
   /** Each server a bot is in on the shared app: who it shows, the other camel bots there, and how applying went. */
   async servers(bot: string, viewer: string): Promise<ServerStatus[]> {
     const { rows: guilds } = await this.#db.query(`
-      select g.guild, gu.name as guild_name, p.chosen_bot, p.applied, p.applied_bot, p.applied_at, p.error, p.due_at
+      select g.guild, gu.name as guild_name, p.chosen_bot, p.chosen_by, u.name as chosen_by_name, p.applied, p.applied_bot, p.applied_at, p.error, p.due_at
       from discord_bindings g join discord_bots d using (bot) left join discord_guilds gu on gu.guild = g.guild left join guild_bot_profiles p on p.guild = g.guild
+        left join users u on u.id = p.chosen_by
       where g.bot = $1 and d.app is null order by g.created_at, g.guild`, [bot]);
     const out: ServerStatus[] = [];
     for (const row of guilds) {
@@ -307,8 +317,15 @@ export class ServerProfiles {
       const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
       const done = FIELDS.every(field => applied[field] === member[field]);
       const waiting = row.due_at && row.error && new Date(row.due_at).getTime() > Date.now();
+      const reason = !shown ? "none" : row.chosen_bot === shown.bot ? "chosen" : "first";
+      const chosenBy = reason === "chosen" ? { name: row.chosen_by_name ?? null, role: row.chosen_by === shown!.owner ? "owner" as const : "admin" as const } : null;
+      const addedAt = shown ? new Date(shown.boundAt).toISOString() : null;
       out.push({
         guildId: row.guild, guildName: row.guild_name ?? null,
+        reason, chosenBy, identityAddedAt: addedAt,
+        why: reason === "none" ? "camel's own look: no bot here has one yet"
+          : reason === "chosen" ? `chosen for this server by ${chosenBy!.role === "owner" ? "its owner" : "a server admin"}${chosenBy!.name ? `, ${chosenBy!.name}` : ""}`
+          : `the first bot added here with a look (added ${addedAt!.slice(0, 10)})`,
         identity: shown ? { id: shown.bot, name: shown.name, emoji: shown.emoji, mine: shown.owner === viewer, chosen: row.chosen_bot === shown.bot } : null,
         others: bots.filter(entry => entry.bot !== shown?.bot).map(entry => ({ id: entry.bot, name: entry.name, emoji: entry.emoji, mine: entry.owner === viewer })),
         state: done && !row.error ? "applied" : row.error && !row.due_at ? "failed" : "pending",

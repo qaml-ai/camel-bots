@@ -254,6 +254,11 @@ export const serverIdentitySchema = z.object({
   /** Whose look the server shows (or will): null for camel's own. */
   identity: serverBotSchema.extend({ chosen: z.boolean() }).nullable(),
   others: z.array(serverBotSchema),
+  /** Why the identity is shown: chosen there (by `chosenBy`), the first added with a look, or no bot there has one. */
+  reason: z.enum(["chosen", "first", "none"]),
+  chosenBy: z.object({ name: z.string().nullable(), role: z.enum(["owner", "admin"]) }).nullable(),
+  identityAddedAt: z.string().nullable(),
+  why: z.string(),
   state: z.enum(["applied", "pending", "failed"]),
   error: z.string().nullable(),
   appliedAt: z.string().nullable(),
