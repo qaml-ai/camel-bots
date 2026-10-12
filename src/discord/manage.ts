@@ -42,10 +42,10 @@ export const MANAGE_LIMITS = Object.freeze({
   topic: 1024,
   /** Members added with a new thread. */
   threadMembers: 10,
-  /** Members and roles let into a new channel. */
+  /** Members and roles let into a new channel (or given permissions there). */
   channelMembers: 25,
-  /** Channels a bot has made and not deleted, per server. */
-  liveChannels: 50,
+  /** Channels a bot has made and not deleted, per server (a ticket bot's open tickets; Discord's own cap is 500). */
+  liveChannels: 200,
   /** Threads and channels a bot makes per minute, on top of its Discord actions' rate. */
   createsPerMinute: 10,
   fetch: { default: 50, max: 100 },
@@ -151,15 +151,31 @@ export function checkThreadOptions(value: unknown): ThreadOptions & { private: b
   };
 }
 
-export function checkChannelOptions(value: unknown): ChannelOptions & { private: boolean; members: Snowflake[]; roles: Snowflake[] } {
+/** A new channel's own permissions for a member or a role, checked, with their bits. */
+export type ChannelOverwrite = PermissionTarget & { permissions: ChannelPermissions; allow: bigint; deny: bigint };
+
+export function checkChannelOptions(value: unknown): Omit<ChannelOptions, "permissions"> & { private: boolean; members: Snowflake[]; roles: Snowflake[]; permissions: ChannelOverwrite[] } {
   const given = record(value, "options");
   const members = ids(given.members, "members", MANAGE_LIMITS.channelMembers);
   const roles = ids(given.roles, "roles", MANAGE_LIMITS.channelMembers);
-  if (members.length + roles.length > MANAGE_LIMITS.channelMembers) throw new HostError(`members and roles take ${MANAGE_LIMITS.channelMembers} at most together`);
+  if (given.permissions !== undefined && given.permissions !== null && !Array.isArray(given.permissions)) throw new HostError("permissions must be a list of { user or role, allow, deny }");
+  const permissions = ((given.permissions as unknown[] | undefined) ?? []).map((entry, index): ChannelOverwrite => {
+    const target = checkTarget(entry, `permissions[${index}]`);
+    const { allow, deny, ...rest } = record(entry, `permissions[${index}]`);
+    const extra = Object.keys(rest).filter((key) => key !== "user" && key !== "role");
+    if (extra.length) throw new HostError(`permissions[${index}] takes user or role, allow and deny (not ${extra.join(", ")})`);
+    const bits = checkPermissions({ allow, deny })!;
+    return { ...target, ...bits };
+  });
+  const targets = permissions.map((entry) => ("user" in entry ? entry.user : entry.role));
+  if (new Set(targets).size < targets.length) throw new HostError("permissions names a member or a role once at most");
+  if (new Set([...members, ...roles, ...targets]).size > MANAGE_LIMITS.channelMembers) {
+    throw new HostError(`members, roles and permissions take ${MANAGE_LIMITS.channelMembers} at most together`);
+  }
   const guild = optionalSnowflake(given.guild, "guild"), category = optionalSnowflake(given.category, "category");
   const topic = given.topic === undefined || given.topic === null ? undefined : text(given.topic, "topic", MANAGE_LIMITS.topic);
   return {
-    name: text(given.name, "name", MANAGE_LIMITS.name), private: flag(given.private, "private") ?? true, members, roles,
+    name: text(given.name, "name", MANAGE_LIMITS.name), private: flag(given.private, "private") ?? true, members, roles, permissions,
     ...(guild ? { guild } : {}), ...(category ? { category } : {}), ...(topic ? { topic } : {}),
   };
 }
@@ -181,12 +197,12 @@ export function checkFetch(value: unknown): Required<Pick<FetchOptions, "limit">
   return { limit, ...(before ? { before } : {}), ...(after ? { after } : {}) };
 }
 
-export function checkTarget(value: unknown): PermissionTarget {
-  const given = record(value, "target");
-  if ("user" in given && "role" in given) throw new HostError("target is { user } or { role }, not both");
-  if (given.user !== undefined) return { user: snowflake(given.user, "target.user") };
-  if (given.role !== undefined) return { role: snowflake(given.role, "target.role") };
-  throw new HostError("target must be { user: id } or { role: id }");
+export function checkTarget(value: unknown, name = "target"): PermissionTarget {
+  const given = record(value, name);
+  if ("user" in given && "role" in given) throw new HostError(`${name} is { user } or { role }, not both`);
+  if (given.user !== undefined) return { user: snowflake(given.user, `${name}.user`) };
+  if (given.role !== undefined) return { role: snowflake(given.role, `${name}.role`) };
+  throw new HostError(`${name} must be { user: id } or { role: id }`);
 }
 
 function permissionList<T extends string>(value: unknown, name: string, names: readonly T[]): T[] {
