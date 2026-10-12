@@ -89,6 +89,15 @@ test("Add to Discord, always in the header, picks the server and the channel on 
   await expect(dialog.getByRole("button", { name: "Add penny to #general" })).toBeEnabled();
 });
 
+test("a token refused soon after it was added: the notice says why and how, with the field open", async ({ page }) => {
+  await page.goto("/bots/bot_pebble?mock=token-soon&fast");
+  await expect(notice(page, /^Discord stopped accepting Pebble's token 4 minutes after you added it\. That happens when Reset Token is clicked again/)).toBeVisible();
+  await expect(page.getByLabel("Bot token")).toBeFocused();
+  await expect(page.getByRole("link", { name: /Open its Bot page/ })).toHaveAttribute("href", `https://discord.com/developers/applications/${PEBBLE}/bot`);
+  await page.getByLabel("Bot token").fill(token(PEBBLE));
+  await expect(page.getByText("Keep it private: don't reset it again.")).toBeVisible();
+});
+
 test("a token Discord stopped accepting: paste a new one right in the notice", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/bots/bot_pebble?mock=problems&fast");
