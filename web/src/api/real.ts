@@ -5,7 +5,7 @@ import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsBotSchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsSignupSchema, opsUserSchema,
-  ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema,
+  ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, botBudgetSchema, botBudgetSetSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -99,6 +99,8 @@ export const realApi: Api = {
   versions: (id) => json(versionSchema.array(), "GET", `/api/bots/${enc(id)}/versions`),
   changes: (id) => json(botChangesSchema, "GET", `/api/bots/${enc(id)}/changes`),
   reach: (id) => json(botReachSchema, "GET", `/api/bots/${enc(id)}/reach`),
+  botBudget: (id) => json(botBudgetSchema, "GET", `/api/bots/${enc(id)}/budget`),
+  setBotBudget: (id, dailyUsd) => json(botBudgetSetSchema, "PUT", `/api/bots/${enc(id)}/budget`, { dailyUsd }),
   release: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/release`, version === undefined ? {} : { version }),
   rollback: (id, version) => json(versionSchema, "POST", `/api/bots/${enc(id)}/versions/${version}/rollback`),
   versionFiles: (id, version) => json(botFileSchema.array(), "GET", `/api/bots/${enc(id)}/versions/${version}/files`),

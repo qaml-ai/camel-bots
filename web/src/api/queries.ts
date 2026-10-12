@@ -14,6 +14,7 @@ export const keys = {
   bot: (id: string) => ["bots", id] as const,
   check: (id: string) => ["bots", id, "check"] as const,
   reach: (id: string) => ["bots", id, "reach"] as const,
+  budget: (id: string) => ["bots", id, "budget"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
   events: (id: string) => ["bots", id, "events"] as const,
   logs: (id: string) => ["bots", id, "logs"] as const,
@@ -54,6 +55,17 @@ export const usePreviewSchedules = (id: string) => useQuery({ queryKey: keys.pre
 export const useCheck = (id: string, enabled = true) => useQuery({ queryKey: keys.check(id), queryFn: () => api.check(id), enabled });
 /** Where messages can't reach a bot under its own app, as Discord says now (not retried: the notice just doesn't show). */
 export const useReach = (id: string, enabled = true) => useQuery({ queryKey: keys.reach(id), queryFn: () => api.reach(id), enabled, retry: false });
+/** A bot's AI budget today; read again every minute while the page is open (its spend goes on). */
+export const useBotBudget = (id: string) => useQuery({ queryKey: keys.budget(id), queryFn: () => api.botBudget(id), refetchInterval: 60_000, retry: false });
+/** Set a bot's daily AI budget: shown at once, with what the server set (at most the cap). */
+export function useSetBotBudget(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (dailyUsd: number) => api.setBotBudget(id, dailyUsd),
+    onSuccess: ({ previousUsd: _previous, clamped: _clamped, ...budget }) => client.setQueryData(keys.budget(id), budget),
+    onError: (error) => toast.error(errorText(error)),
+  });
+}
 export const useVersions = (id: string) => useQuery({ queryKey: keys.versions(id), queryFn: () => api.versions(id) });
 export const useEvents = (id: string) => useQuery({ queryKey: keys.events(id), queryFn: () => api.events(id) });
 

@@ -1,7 +1,7 @@
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
-import { ApiError, type Activity, type Bot, type BotChanges, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
+import { ApiError, type Activity, type Bot, type BotBudget, type BotChanges, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
@@ -52,6 +52,24 @@ function find(id: string): MockBot {
   if (!entry) throw new ApiError(404, "not_found", "That bot doesn't exist anymore.");
   return entry;
 }
+/** The server's defaults: $1 a bot until its owner sets one, $5 at most, $20 for all of an owner's bots. */
+const MOCK_BUDGET = { defaultUsd: 1, maxUsd: 5, ownerMaxUsd: 20 };
+
+function mockBudget(entry: MockBot): BotBudget {
+  const ai = entry.ai;
+  const dailyUsd = ai?.dailyUsd ?? MOCK_BUDGET.defaultUsd;
+  const usedUsd = ai?.usedUsd ?? 0;
+  const ownerUsed = state.bots.reduce((sum, other) => sum + (other.ai?.usedUsd ?? 0), 0);
+  const leftUsd = Math.max(0, Math.min(dailyUsd - usedUsd, MOCK_BUDGET.ownerMaxUsd - ownerUsed));
+  const midnight = new Date();
+  midnight.setUTCHours(24, 0, 0, 0);
+  return {
+    dailyUsd, isDefault: ai?.dailyUsd == null, usedUsd, leftUsd, defaultUsd: MOCK_BUDGET.defaultUsd, maxUsd: MOCK_BUDGET.maxUsd,
+    owner: { usedUsd: ownerUsed, maxUsd: MOCK_BUDGET.ownerMaxUsd }, resetsAt: midnight.toISOString(),
+    stopped: ai?.limited && leftUsd <= 0 ? "bot" : null, usesAi: !!ai,
+  };
+}
+
 function touch(entry: MockBot) {
   entry.bot.updatedAt = Date.now();
   const live = entry.versions.find((version) => version.version === entry.bot.releasedVersion);
@@ -436,6 +454,19 @@ export const mockApi: Api = {
     // Adding it to a channel answers that channel's unheard messages, as the server's join does.
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
+  },
+  async botBudget(id) {
+    await latency();
+    return mockBudget(find(id));
+  },
+  async setBotBudget(id, dailyUsd) {
+    await latency();
+    const entry = find(id);
+    const previousUsd = mockBudget(entry).dailyUsd;
+    const set = Math.min(Math.round(dailyUsd * 100) / 100, MOCK_BUDGET.maxUsd);
+    entry.ai = { usedUsd: 0, limited: false, ...entry.ai, dailyUsd: set };
+    save(state);
+    return { ...mockBudget(entry), previousUsd, clamped: dailyUsd > MOCK_BUDGET.maxUsd };
   },
   async bind(id, guildId, channelId) {
     await latency();

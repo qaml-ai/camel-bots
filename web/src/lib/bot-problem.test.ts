@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Binding, BotApp } from "@/api/types";
+import type { Binding, BotApp, BotBudget } from "@/api/types";
 import { botProblem, notAddedNames, stillWaiting, tokenResetSoon, WAIT_MS } from "./bot-problem";
 
 const channel = (guildId: string, guildName: string, channelName = "general"): Binding => ({ guildId, guildName, channelId: `${guildId}-${channelName}`, channelName, camelInstalled: true });
@@ -7,7 +7,20 @@ const app = (status: BotApp["status"]): BotApp => ({ id: "1300000000000000077", 
 type ProblemBot = Parameters<typeof botProblem>[0];
 const bot = (patch: Partial<ProblemBot> = {}): ProblemBot => ({ status: "live", app: null, bindings: [channel("1", "Dice Goblins")], ...patch });
 
+const budget = (patch: Partial<BotBudget> = {}): BotBudget => ({
+  dailyUsd: 1, isDefault: true, usedUsd: 1.01, leftUsd: 0, defaultUsd: 1, maxUsd: 5, owner: { usedUsd: 1.01, maxUsd: 20 },
+  resetsAt: "2026-10-13T00:00:00.000Z", stopped: "bot", usesAi: true, ...patch,
+});
+
 describe("botProblem", () => {
+  it("says when its AI stopped for today's budget, after what stops it answering at all", () => {
+    expect(botProblem(bot(), undefined, budget())).toEqual({ kind: "ai_budget", budget: budget() });
+    expect(botProblem(bot({ status: "paused" }), undefined, budget())).toEqual({ kind: "paused" });
+    expect(botProblem(bot(), undefined, budget({ stopped: null, leftUsd: 0.5, usedUsd: 0.5 }))).toBeNull();
+    // A bot that doesn't use AI shows nothing about it.
+    expect(botProblem(bot(), undefined, budget({ usesAi: false }))).toBeNull();
+    expect(botProblem(bot({ notAddedChannels: [{ channelId: "c", channelName: "x", failures: 2, lastAt: "2026-10-12T00:00:00.000Z" }] }), undefined, budget())).toMatchObject({ kind: "ai_budget" });
+  });
   it("is nothing for a bot that's answering", () => {
     expect(botProblem(bot())).toBeNull();
     expect(botProblem(bot({ app: app("ready") }), ["1"])).toBeNull();

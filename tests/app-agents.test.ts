@@ -16,6 +16,7 @@ import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fake
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { toolsAudience } from "../src/app/agents.ts";
+import { BotBudgets } from "../src/app/budgets.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 
@@ -389,6 +390,17 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
   // The day's budget, shared with ctx.ai: used up, sends are refused.
   await a.db.query("update bot_ai_spend set usd = 1 where bot = $1", [BOT]);
   assert.match((await failure("x"))!, /This bot has used today's AI budget \(\$1\)/);
+  // The refusal is kept for its page and the watcher.
+  assert.ok((await a.db.query("select limited_at from bot_ai_spend where bot = $1", [BOT])).rows[0].limited_at);
+  // Its owner raises it: the same day, the next send runs, with what the new budget leaves (a quarter of it by default).
+  await a.db.query("insert into users (id, name) values ('budget-owner', 'Owner') on conflict do nothing");
+  await a.db.query("insert into app_bots (bot, owner) values ($1, 'budget-owner') on conflict (bot) do nothing", [BOT]);
+  await new BotBudgets(a.db, { defaultUsd: 1 }).set(BOT, "budget-owner", 3, "web");
+  camelRun.state.script = async () => ({ reply: "ok" });
+  assert.equal(await failure("x"), null);
+  const raised = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST").at(-1)!.body.spendLimit.usd;
+  assert.ok(Math.abs(raised - 0.75) < 1e-9, String(raised));
+  await a.db.query("update app_bots set ai_daily_usd = null where bot = $1", [BOT]);
   // What is left caps a turn's spend limit.
   await a.db.query("update bot_ai_spend set usd = 0.9 where bot = $1", [BOT]);
   camelRun.state.script = async () => ({ reply: "ok" });

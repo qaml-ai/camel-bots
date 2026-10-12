@@ -10,6 +10,7 @@ import {
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import type { PreviewTurn } from "../app/agents.ts";
+import { BotBudgets, type BotBudget } from "../app/budgets.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
@@ -119,7 +120,12 @@ export interface BotsDeps {
   previewFiles?: PreviewFiles;
   /** Bots' source: their camelRun projects (src/api/drafts.ts), which the saved code and each version are snapshots of. */
   drafts: Drafts;
+  /** Bots' daily AI budgets (the node's; by default, the default caps). */
+  budgets?: BotBudgets;
 }
+
+/** Released code that calls AI: ctx.ai, ctx.transcribe, ctx.images, or an agent. */
+const AI_CALLS = /\b(ai|transcribe|agent)\(|\bimages\.(generate|edit)\b/;
 
 const iso = (value: Date | string) => new Date(value).toISOString();
 
@@ -148,8 +154,10 @@ export class Bots {
   readonly runs: PreviewRuns;
   /** Their schedules and alarms. */
   readonly schedules: PreviewSchedules;
+  readonly budgets: BotBudgets;
   constructor(deps: BotsDeps) {
     this.deps = deps;
+    this.budgets = deps.budgets ?? new BotBudgets(deps.db);
     this.runs = deps.runs ?? new PreviewRuns(deps.db);
     this.schedules = new PreviewSchedules(deps.db);
   }
@@ -1027,6 +1035,36 @@ export class Bots {
   }
 
   /**
+   * The owner's bot's AI budget today (GET /api/bots/:id/budget): its limit, what it and all its owner's bots spent,
+   * when the day resets, whether a call was stopped for it with nothing left, and whether the bot uses AI at all.
+   */
+  async budget(user: string, bot: string) {
+    await this.owned(user, bot);
+    const [budget, uses] = await Promise.all([this.budgets.get(bot), this.usesAi(bot)]);
+    return { ...budgetView(budget), usesAi: uses || !budget.isDefault || budget.usedUsd > 0 };
+  }
+
+  /**
+   * Set the owner's bot's daily AI budget (PUT /api/bots/:id/budget, camel-builder's set_bot_budget): at most the cap,
+   * recorded with who and from where. Its next AI call has it, the same day.
+   */
+  async setBudget(user: string, bot: string, dailyUsd: number, via: "web" | "builder") {
+    await this.owned(user, bot);
+    if (!Number.isFinite(dailyUsd) || dailyUsd < 0) throw badRequest("dailyUsd: 0 or more dollars");
+    const { budget, previousUsd, clamped } = await this.budgets.set(bot, user, dailyUsd, via);
+    return { ...budgetView(budget), usesAi: true, previousUsd, clamped };
+  }
+
+  /** Whether the bot calls AI: agents or AI calls in its released code, or AI spend in the last 30 days. */
+  private async usesAi(bot: string): Promise<boolean> {
+    const { rows: [row] } = await this.deps.db.query(`
+      select exists (select 1 from bot_ai_spend where bot = $1 and day > (now() at time zone 'utc')::date - 30 and usd > 0) as spent`, [bot]);
+    if (row.spent) return true;
+    const released = await this.deps.versions.released(bot);
+    return !!released && (Object.keys(released.manifest.agents ?? {}).length > 0 || AI_CALLS.test(released.script));
+  }
+
+  /**
    * Where messages can't reach a bot under its own app though its owner may expect them to (src/discord/reach.ts), for
    * its page: its channels where that app's role lacks View Channel, Send Messages or Read Message History, as Discord
    * says now (`blocked`), and channels of its servers where its owner wrote in the last day though it isn't added there
@@ -1197,5 +1235,16 @@ function versionView(row: { version: number; created_at: Date; manifest: BotMani
     releasedBy: row.released_by ? { id: row.released_by, name: row.released_by_name ?? "" } : null,
     hasSources: row.has_sources, rolledBackFrom: row.rolled_back_from,
     manifest: { commands: (row.manifest.commands ?? []).map(command => command.name), schedules: (row.manifest.schedules ?? []).map(schedule => schedule.name) },
+  };
+}
+
+/** A bot's budget as the API and camel-builder show it. */
+export function budgetView(budget: BotBudget) {
+  return {
+    dailyUsd: budget.limitUsd, isDefault: budget.isDefault, usedUsd: budget.usedUsd, leftUsd: Math.max(0, budget.leftUsd),
+    defaultUsd: budget.defaultUsd, maxUsd: budget.maxUsd, owner: { usedUsd: budget.ownerUsedUsd, maxUsd: budget.ownerMaxUsd },
+    resetsAt: budget.resetsAt.toISOString(),
+    // limitedAt is today's (bot_ai_spend's row for the day).
+    stopped: budget.limitedAt && budget.leftUsd <= 0 ? (budget.ownerLimited ? "owner" as const : "bot" as const) : null,
   };
 }

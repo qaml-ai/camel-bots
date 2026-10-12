@@ -2,6 +2,7 @@ import type pg from "pg";
 import { Agents } from "@camelai/run";
 import type { AudioInput, BotHost, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
+import { BotBudgets } from "./budgets.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type TranscribeOptions = Parameters<BotHost["transcribe"]>[1];
@@ -19,14 +20,15 @@ export interface Ai {
   image(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage>;
 }
 
-/** A payer's budget: what is left of it today, recording a cost, and what to say once it is used. */
+/** A payer's budget: what is left of it today and what to say once it is used, and recording a cost. */
 interface Wallet {
   bot: string;
-  left(): Promise<number>;
+  left(): Promise<{ left: number; used: string }>;
   record(usd: number): Promise<void>;
-  /** What it is called ("today's AI budget"), and what to say once it is used. */
+  /** A call refused or stopped for the budget (kept for the bot's page). */
+  refused(): Promise<void>;
+  /** What it is called ("today's AI budget"). */
   name: string;
-  used: string;
 }
 
 /** What a preview is told once its owner's camel-builder budget is used. */
@@ -64,8 +66,10 @@ export interface AiOptions {
   url: string;
   apiKey: string;
   db: pg.Pool;
-  /** Each bot's camelRun spend per UTC day. */
+  /** Each bot's camelRun spend per UTC day, by default (its owner may set its own: `budgets`). */
   dailyUsd: number;
+  /** Bots' budgets (by default, `dailyUsd` for every bot and the default caps). */
+  budgets?: BotBudgets;
   /** Each person's camel-builder budget per UTC day, as previews' AI tells them it is used (BUILDER_LIMITS by default). */
   previewDailyUsd?: number;
   /** How long a run may take (within an event's wall time): camelRun ends it then. */
@@ -86,8 +90,10 @@ const SERVICE_LIMIT = "AI is unavailable right now: the AI service's spending li
 export class CamelRunAi implements Ai {
   private readonly options: AiOptions;
   private readonly agents: Agents;
+  private readonly budgets: BotBudgets;
   constructor(options: AiOptions) {
     this.options = options;
+    this.budgets = options.budgets ?? new BotBudgets(options.db, { defaultUsd: options.dailyUsd });
     this.agents = new Agents({ apiKey: options.apiKey, url: options.url, ...(options.fetch ? { fetch: options.fetch } : {}) });
   }
 
@@ -98,7 +104,7 @@ export class CamelRunAi implements Ai {
     if (preview) {
       return {
         bot,
-        left: async () => (await preview.budget()) - await previewSpent(db, preview.owner),
+        left: async () => ({ left: (await preview.budget()) - await previewSpent(db, preview.owner), used: previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd) }),
         record: async usd => {
           if (!(usd > 0)) return;
           spent?.(usd);
@@ -106,13 +112,13 @@ export class CamelRunAi implements Ai {
             insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
             on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [preview.owner, usd]);
         },
+        refused: async () => {},
         name: "today's camel-builder budget",
-        used: previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd),
       };
     }
     return {
       bot,
-      left: async () => dailyUsd - await this.spent(bot),
+      left: async () => { const budget = await this.budgets.get(bot); return { left: budget.leftUsd, used: budget.stop }; },
       record: async usd => {
         if (!(usd > 0)) return;
         spent?.(usd);
@@ -120,8 +126,8 @@ export class CamelRunAi implements Ai {
           insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
           on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, usd]);
       },
+      refused: () => this.budgets.hit(bot),
       name: "today's AI budget",
-      used: `This bot has used today's AI budget ($${dailyUsd}); it resets at midnight UTC`,
     };
   }
 
@@ -132,8 +138,8 @@ export class CamelRunAi implements Ai {
   async transcribe(payer: AiPayer, audio: AudioInput, options: TranscribeOptions = {}): Promise<Transcript> {
     const wallet = this.wallet(payer);
     const { bot } = wallet;
-    const left = await wallet.left();
-    if (left <= 0) throw new HostError(wallet.used);
+    const { left, used } = await wallet.left();
+    if (left <= 0) throw await refused(wallet, used);
     const estimate = (audio.seconds ?? 0) * USD_PER_AUDIO_SECOND;
     if (estimate > left) throw new HostError(`Transcribing this audio costs about $${estimate.toFixed(4)}, more than the $${left.toFixed(4)} left of ${wallet.name}`);
     let result;
@@ -162,8 +168,8 @@ export class CamelRunAi implements Ai {
   async image(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage> {
     const wallet = this.wallet(payer);
     const { bot } = wallet;
-    const left = await wallet.left();
-    if (left <= 0) throw new HostError(wallet.used);
+    const { left, used } = await wallet.left();
+    if (left <= 0) throw await refused(wallet, used);
     const estimate = imageEstimate(request);
     if (estimate > left) throw new HostError(`This image costs up to $${estimate.toFixed(4)}, more than the $${left.toFixed(4)} left of ${wallet.name}`);
     const options = {
@@ -194,18 +200,13 @@ export class CamelRunAi implements Ai {
     return { data: new Uint8Array(Buffer.from(image.data, "base64")), contentType: image.contentType ?? "image/png", width: image.width ?? 0, height: image.height ?? 0 };
   }
 
-  private async spent(bot: string): Promise<number> {
-    const { rows } = await this.options.db.query("select usd from bot_ai_spend where bot = $1 and day = (now() at time zone 'utc')::date", [bot]);
-    return Number(rows[0]?.usd ?? 0);
-  }
-
   async run(payer: AiPayer, request: AiRequest): Promise<{ text: string; json?: unknown }> {
     const wallet = this.wallet(payer);
     const { bot } = wallet;
     const heard = [];
     for (const audio of request.audio ?? []) heard.push({ audio, transcript: await this.transcribe(payer, audio) });
-    const left = await wallet.left();
-    if (left <= 0) throw new HostError(wallet.used);
+    const { left, used } = await wallet.left();
+    if (left <= 0) throw await refused(wallet, used);
     // A conversation becomes one input: a stateless run takes one, and its model reads the turns in order.
     const asked = request.prompt ?? (request.messages ?? []).map(message => `${message.role === "user" ? "User" : "Assistant"}: ${message.content}`).join("\n\n");
     const input = heard.length ? withTranscripts(asked, heard) : asked;
@@ -234,11 +235,17 @@ export class CamelRunAi implements Ai {
       // that; stopped short of it, the tenant's monthly cap stopped it.
       const daily = cost >= left * 0.99;
       console.error(JSON.stringify({ type: "ai_spend_limit", bot, limit: daily ? "daily" : "service", cost, left }));
-      throw new HostError(daily ? wallet.used : SERVICE_LIMIT);
+      throw daily ? await refused(wallet, used) : new HostError(SERVICE_LIMIT);
     }
     if (run.error) throw new HostError(`The AI run failed: ${run.error.message || run.error.code}`);
     return { text: run.text ?? "", ...(request.json ? { json: run.output } : {}) };
   }
+}
+
+/** The error for a call refused for the budget, the refusal kept first. */
+async function refused(wallet: Wallet, used: string): Promise<HostError> {
+  await wallet.refused().catch(error => console.error(JSON.stringify({ type: "budget_hit_failed", bot: wallet.bot, error: (error as Error).message })));
+  return new HostError(used);
 }
 
 /** What a person's previews spent on AI today, against their camel-builder budget. */

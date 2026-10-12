@@ -175,7 +175,7 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
  * their approval in the identity token): what can't be undone.
  */
-const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members"] as const;
+const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "set_bot_budget"] as const;
 /** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
 const BOT_ID = BOT_ID_SHAPE;
 
@@ -1724,6 +1724,16 @@ export class Builder {
         },
       }),
 
+      get_bot_budget: tool({
+        description: "A bot's AI budget today (UTC): its daily limit in USD (what ctx.ai, ctx.transcribe, ctx.images and its agents may spend), what it spent, what is left, the most it can be set to, all the person's bots' spend against their daily ceiling, when it resets, and `stopped` when a call was refused for it with nothing left. The person sees and raises it on the bot's page; set_bot_budget changes it.",
+        input: schema.Object({ bot }),
+        execute: async (args, context) => {
+          const { owner } = await this.caller(context.identity);
+          const found = await this.botFor(owner, args.bot);
+          return { bot: found, budget: await bots.budget(owner, found.id), page: new URL(`/bots/${found.id}`, this.config.publicUrl).toString() };
+        },
+      }),
+
       // What can't be undone waits for the person's click: camelRun shows them the call in a card, and calls again with
       // their approval (the definition's approval policy). They take the bot's id. Each acts once per call.
       publish_bot: tool({
@@ -1773,6 +1783,18 @@ export class Builder {
               channels: (await bots.get(caller.owner, found.id)).bindings.map(channelOf),
             };
           }, async kept => kept);
+        },
+      }),
+      set_bot_budget: tool({
+        description: "Set a bot's daily AI budget in USD, up to its maxUsd (get_bot_budget; more is set to maxUsd). It counts at once: a bot stopped for today's budget answers again. We pay for the AI, so raise it only when the person asks. The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots).",
+        input: schema.Object({ bot: botId, dailyUsd: schema.Number({ description: "The new daily budget in USD", minimum: 0 }) }),
+        needsApproval: true,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          const found = await this.botById(caller.owner, args.bot);
+          return this.once(context, caller, "set_bot_budget",
+            async () => ({ bot: found, budget: await bots.setBudget(caller.owner, found.id, args.dailyUsd, "builder") }),
+            async kept => kept);
         },
       }),
       delete_bot: tool({

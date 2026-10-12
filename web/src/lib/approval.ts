@@ -1,5 +1,6 @@
 import type { Bot } from "@/api/types";
 import type { InputOutcome } from "./inputs";
+import { usdText } from "./budget";
 import { toolName } from "./steps";
 
 /**
@@ -7,7 +8,7 @@ import { toolName } from "./steps";
  * `detail.tool` and `detail.arguments`), never from the input's message ("Allow bot__publish_bot to run?") or the
  * model's: "Publish mochi's changes?", with what it does in plain words and the button that does it. The tools
  * (src/api/builder.ts): `publish_bot {bot, version?, summary?}`, `rollback_bot {bot, version}`, `delete_bot {bot}`
- * (which answers `{deleted: {id, name}}`); any other tool that asks gets a plain "Allow …?".
+ * (which answers `{deleted: {id, name}}`), `set_bot_budget {bot, dailyUsd}` (which answers `{bot, budget}`); any other tool that asks gets a plain "Allow …?".
  */
 export interface ApprovalWords {
   title: string;
@@ -132,6 +133,23 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         done: `You turned on Server Members for ${which}`,
         declined: "Left it off",
         failed: "Didn't turn it on",
+      };
+    }
+    case "set_bot_budget": {
+      // What it was set to: the result's (at most the cap), else what was asked.
+      const budget = result?.budget as { dailyUsd?: unknown; clamped?: unknown } | undefined;
+      const usd = typeof budget?.dailyUsd === "number" ? budget.dailyUsd : typeof args.dailyUsd === "number" ? args.dailyUsd : null;
+      const amount = usd === null ? "a new amount" : usdText(usd);
+      return {
+        title: `Set ${name}'s AI budget to ${amount} a day?`,
+        detail: `${name} can spend up to ${amount} a day (UTC) on AI from now on, starting today. You can change it on its page any time.`,
+        confirm: "Set budget",
+        tone: "blurple",
+        busy: "Setting…",
+        done: `You set ${name}'s AI budget to ${amount} a day`,
+        declined: "Kept its budget",
+        failed: "Didn't change the budget",
+        note: budget?.clamped === true ? `That's the most a bot can have.` : undefined,
       };
     }
     case "delete_bot":

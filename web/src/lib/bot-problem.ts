@@ -1,10 +1,11 @@
-import type { Bot } from "@/api/types";
+import type { Bot, BotBudget } from "@/api/types";
 
 /**
  * What stops a bot answering, for the notice above its page's tabs (docs/discord-ui.md): one at a time, in the
  * prototype's order. Its own app's token stopped working, or that app is turned off, or not connected to Discord (camel
  * bots keeps reconnecting it: nothing to do but know); it's paused; its own app isn't
- * in a server where it has channels yet; or its code posts in a channel it isn't added to.
+ * in a server where it has channels yet; its AI calls fail for today's AI budget (its own, or its owner's ceiling); or
+ * its code posts in a channel it isn't added to.
  */
 export type BotProblem =
   | { kind: "token"; app: string }
@@ -12,10 +13,11 @@ export type BotProblem =
   | { kind: "disconnected"; app: string; detail: string }
   | { kind: "paused" }
   | { kind: "not_in_server"; app: string; servers: Array<{ id: string; name: string }> }
+  | { kind: "ai_budget"; budget: BotBudget }
   | { kind: "not_added"; channels: Array<{ id: string; name: string | null }>; failures: number };
 
-/** `appServers`: the ids of the servers its own app is in, once known. */
-export function botProblem(bot: Pick<Bot, "status" | "app" | "bindings"> & Partial<Pick<Bot, "notAddedChannels">>, appServers?: readonly string[]): BotProblem | null {
+/** `appServers`: the ids of the servers its own app is in, once known; `budget`, its AI budget today, once known. */
+export function botProblem(bot: Pick<Bot, "status" | "app" | "bindings"> & Partial<Pick<Bot, "notAddedChannels">>, appServers?: readonly string[], budget?: BotBudget): BotProblem | null {
   if (bot.app?.status === "needs_token") return { kind: "token", app: bot.app.name };
   if (bot.app?.status === "disabled") return { kind: "app_off", app: bot.app.name };
   if (bot.app?.messages === "not arriving") return { kind: "disconnected", app: bot.app.name, detail: bot.app.problem ?? "" };
@@ -25,6 +27,7 @@ export function botProblem(bot: Pick<Bot, "status" | "app" | "bindings"> & Parti
     for (const binding of bot.bindings) if (!appServers.includes(binding.guildId)) servers.set(binding.guildId, binding.guildName);
     if (servers.size) return { kind: "not_in_server", app: bot.app.name, servers: [...servers].map(([id, name]) => ({ id, name })) };
   }
+  if (budget?.usesAi && budget.stopped) return { kind: "ai_budget", budget };
   const notAdded = bot.notAddedChannels ?? [];
   if (!notAdded.length) return null;
   return {

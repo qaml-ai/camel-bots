@@ -80,3 +80,13 @@ it("words turning on Server Members for a bot's own app, by the app's name once 
   });
   expect(approvalWords("bot__enable_server_members", { bot: "b1" }, mochi, { bot: { id: "b1", name: "mochi" }, app: { name: "Mochi App" } }).done).toBe("You turned on Server Members for Mochi App");
 });
+
+it("words setting a bot's AI budget, with what the server set once it ran", () => {
+  expect(approvalWords("bot__set_bot_budget", { bot: "b1", dailyUsd: 3 }, mochi)).toMatchObject({
+    title: "Set mochi's AI budget to $3 a day?",
+    confirm: "Set budget",
+    tone: "blurple",
+  });
+  const done = approvalWords("bot__set_bot_budget", { bot: "b1", dailyUsd: 50 }, mochi, { bot: { id: "b1", name: "mochi" }, budget: { dailyUsd: 5, clamped: true } });
+  expect([done.done, done.note]).toEqual(["You set mochi's AI budget to $5 a day", "That's the most a bot can have."]);
+});

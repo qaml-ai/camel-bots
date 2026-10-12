@@ -465,6 +465,20 @@ export type WorkerToken = z.infer<typeof workerTokenSchema>;
 export const builderBudgetSchema = z.object({ dailyUsd: z.number(), spentUsd: z.number(), previewsUsd: z.number() });
 export type BuilderBudget = z.infer<typeof builderBudgetSchema>;
 
+/**
+ * A bot's AI budget today (UTC): its daily limit, what it and all its owner's bots spent, when it resets, whether a
+ * call was stopped for it (`stopped`: by its own budget, or its owner's ceiling), and whether it uses AI at all.
+ */
+export const botBudgetSchema = z.object({
+  dailyUsd: z.number(), isDefault: z.boolean(), usedUsd: z.number(), leftUsd: z.number(), defaultUsd: z.number(), maxUsd: z.number(),
+  owner: z.object({ usedUsd: z.number(), maxUsd: z.number() }),
+  resetsAt: z.string(), stopped: z.enum(["bot", "owner"]).nullable(), usesAi: z.boolean(),
+});
+export type BotBudget = z.infer<typeof botBudgetSchema>;
+/** Set: what it was, and whether more than the cap was asked for. */
+export const botBudgetSetSchema = botBudgetSchema.extend({ previousUsd: z.number(), clamped: z.boolean() });
+export type BotBudgetSet = z.infer<typeof botBudgetSetSchema>;
+
 /** A message from the camel team to the person, not yet given to camel-builder: the chat shows it as the team's. */
 export const teamMessageSchema = z.object({ id: z.string(), text: z.string(), report: z.object({ id: z.string(), summary: z.string() }).nullable(), at: z.string() });
 export type TeamMessage = z.infer<typeof teamMessageSchema>;

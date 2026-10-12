@@ -102,6 +102,8 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   names a channel its live code tried: tell the person, and offer to add it there or change the code.
 - `enable_message_content`: a bot under its own app needs it to read ordinary messages (a `message` handler that does
   more than answer mentions). `update_app_profile`: its About me and custom status on Discord.
+- AI budgets: each bot's daily AI spend ($1 by default) is on its page (AI use today, Raise limit), where the person
+  raises it up to the cap; `get_bot_budget` reads it, `set_bot_budget` (their approval) sets it, at once.
 - `reset_test_data`: start a bot's preview data afresh (the person's too: their test channel shows the reset).
 - Channels are the person's to choose: `list_installs` says where each bot is (servers, channels, whether its app is
   in each); `request_install` shows them a card that opens Discord's own screen, where they pick a server and a

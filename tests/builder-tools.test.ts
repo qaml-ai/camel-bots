@@ -376,3 +376,45 @@ test("publish_bot makes one version per call from the saved code; rollback_bot o
   assert.equal(await versions(), before + 3);
   assert.equal((await named(dice)).releasedVersion, second.value.version.version + 1);
 });
+
+test("a bot's AI budget: its owner reads and sets it (up to the cap, every change kept), on the web and with camel-builder after their approval", async () => {
+  const budget = (cookie: string) => api(cookie, "GET", `/api/bots/${dice}/budget`);
+  const fresh = await budget(ana);
+  assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+  assert.deepEqual({ ...fresh.body, resetsAt: undefined }, {
+    dailyUsd: 1, isDefault: true, usedUsd: 0, leftUsd: 1, defaultUsd: 1, maxUsd: 5, owner: { usedUsd: 0, maxUsd: 20 }, resetsAt: undefined, stopped: null, usesAi: false,
+  });
+  assert.ok(Date.parse(fresh.body.resetsAt) > Date.now());
+  // Someone else's bot: not found, read or set.
+  assert.equal((await budget(bo)).status, 404);
+  assert.equal((await api(bo, "PUT", `/api/bots/${dice}/budget`, { dailyUsd: 5 })).status, 404);
+  assert.equal((await api(ana, "PUT", `/api/bots/${dice}/budget`, { dailyUsd: -1 })).status, 400);
+
+  const set = await api(ana, "PUT", `/api/bots/${dice}/budget`, { dailyUsd: 3 });
+  assert.deepEqual([set.status, set.body.dailyUsd, set.body.previousUsd, set.body.clamped, set.body.isDefault, set.body.usesAi], [200, 3, 1, false, false, true]);
+  const capped = await api(ana, "PUT", `/api/bots/${dice}/budget`, { dailyUsd: 50 });
+  assert.deepEqual([capped.body.dailyUsd, capped.body.previousUsd, capped.body.clamped], [5, 3, true]);
+
+  // Used up, and a call refused for it today: stopped by the bot's own budget.
+  await db.query("insert into bot_ai_spend (bot, day, usd, limited_at) values ($1, (now() at time zone 'utc')::date, 5.01, now())", [dice]);
+  assert.deepEqual([(await budget(ana)).body.stopped, (await budget(ana)).body.leftUsd, (await budget(ana)).body.owner.usedUsd], ["bot", 0, 5.01]);
+
+  // camel-builder reads it for the person's own bots only.
+  const read = await tool("get_bot_budget", { bot: dice });
+  assert.equal(read.error, false, read.value);
+  assert.deepEqual([read.value.bot.id, read.value.budget.dailyUsd, read.value.budget.stopped, read.value.page], [dice, 5, "bot", `${publicUrl}/bots/${dice}`]);
+  assert.match((await tool("get_bot_budget", { bot: dice }, { as: asBo })).value, /No bot/);
+  // Setting it waits for the person's approval, theirs only, and takes the bot's id.
+  assert.ok((await tool("set_bot_budget", { bot: dice, dailyUsd: 2 }, { key: "budget-1" })).inputRequired);
+  assert.match((await tool("set_bot_budget", { bot: dice, dailyUsd: 2 }, { key: "budget-1", approvedBy: { via: "api", from: USERS.bo.id } })).value, /needs the person's own approval/);
+  assert.match((await tool("set_bot_budget", { bot: "dicey-bot", dailyUsd: 2 }, { key: "budget-2", approvedBy: byAna })).value, /Pass the bot's id/);
+  const lowered = await tool("set_bot_budget", { bot: dice, dailyUsd: 2 }, { key: "budget-1", approvedBy: byAna });
+  assert.equal(lowered.error, false, lowered.value);
+  assert.deepEqual([lowered.value.bot.id, lowered.value.budget.dailyUsd, lowered.value.budget.previousUsd], [dice, 2, 5]);
+  // Once per call: camelRun calling again with the key changes nothing more.
+  assert.deepEqual((await tool("set_bot_budget", { bot: dice, dailyUsd: 2 }, { key: "budget-1", approvedBy: byAna })).value, lowered.value);
+
+  const changes = (await db.query("select actor, via, previous_usd, daily_usd from bot_ai_budget_changes where bot = $1 order by id", [dice])).rows
+    .map(row => [row.actor, row.via, Number(row.previous_usd), Number(row.daily_usd)]);
+  assert.deepEqual(changes, [[USERS.ana.id, "web", 1, 3], [USERS.ana.id, "web", 3, 5], [USERS.ana.id, "builder", 5, 2]]);
+});

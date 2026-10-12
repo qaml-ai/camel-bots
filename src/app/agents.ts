@@ -5,6 +5,7 @@ import { transaction } from "../db.ts";
 import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 import { previewBudgetUsed, withTranscripts } from "./ai.ts";
+import { BotBudgets } from "./budgets.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
@@ -30,7 +31,7 @@ export const TURN_LIMITS = Object.freeze({
 
 /** What a bot is told when camelRun's own spending limit (the tenant's monthly cap), not its daily budget, stops a turn. */
 export const SERVICE_LIMIT = "AI is unavailable right now: the AI service's spending limit has been reached";
-export const dailyLimit = (usd: number) => `This bot has used today's AI budget ($${usd}); it resets at midnight UTC`;
+export { dailyLimit } from "./budgets.ts";
 
 /** Where a turn's answer streams in Discord (src/app/stream.ts). */
 export interface StreamTarget {
@@ -53,8 +54,10 @@ export interface AgentsOptions {
   camelRun: CamelRunConfig;
   versions: Versions;
   node: string;
-  /** Each bot's AI spend per UTC day, shared with ctx.ai (bot_ai_spend). */
+  /** Each bot's AI spend per UTC day by default, shared with ctx.ai (bot_ai_spend). */
   dailyUsd: number;
+  /** Bots' budgets (by default, `dailyUsd` for every bot and the default caps). */
+  budgets?: BotBudgets;
   /** Where camelRun reaches bots' tools (`<publicUrl>/agents/mcp/<bot>`); without it agents get no bot tools. */
   publicUrl?: string;
   /** `send`'s audio, transcribed and billed to the bot's day (ctx.transcribe's). */
@@ -137,12 +140,14 @@ export class BotAgents {
   readonly options: AgentsOptions;
   readonly runtime: AgentRuntime;
   readonly camelRun: CamelRun;
+  readonly budgets: BotBudgets;
   private readonly env: string;
 
   constructor(options: AgentsOptions) {
     this.options = options;
     this.runtime = new AgentRuntime({ apiKey: options.camelRun.apiKey, url: options.camelRun.url, ...(options.camelRun.fetch ? { fetch: options.camelRun.fetch } : {}) });
     this.camelRun = new CamelRun(options.camelRun);
+    this.budgets = options.budgets ?? new BotBudgets(options.db, { defaultUsd: options.dailyUsd });
     this.env = environment(options.publicUrl);
   }
 
@@ -220,12 +225,6 @@ export class BotAgents {
       const failed = (applied?.applied ?? []).filter(result => result.status === "failed").length;
       console.log(JSON.stringify({ type: "agent_definition_applied", bot, name, revision, agents: applied?.applied?.length ?? 0, failed }));
     }
-  }
-
-  /** What is left of the bot's day, in USD (ctx.ai and agents share it). */
-  async budgetLeft(bot: string): Promise<number> {
-    const { rows } = await this.options.db.query("select usd from bot_ai_spend where bot = $1 and day = (now() at time zone 'utc')::date", [bot]);
-    return this.options.dailyUsd - Number(rows[0]?.usd ?? 0);
   }
 
   /** The manifest agent `name` names (its only one, when null) and its configuration in the released version. */
@@ -362,9 +361,13 @@ export class BotAgents {
     const { bot, event, key, options } = request;
     this.checkSend(request);
     const { name, config, manifest } = await this.declared(bot, request.name);
-    const left = await this.budgetLeft(bot);
-    if (left <= 0) throw new HostError(dailyLimit(this.options.dailyUsd));
-    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? this.options.dailyUsd * TURN_LIMITS.defaultBudgetShare, config.limits?.maxUsd ?? Infinity, left);
+    const day = await this.budgets.get(bot);
+    const left = day.leftUsd;
+    if (left <= 0) {
+      await this.budgets.hit(bot).catch(error => console.error(JSON.stringify({ type: "budget_hit_failed", bot, error: (error as Error).message })));
+      throw new HostError(day.stop);
+    }
+    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? day.limitUsd * TURN_LIMITS.defaultBudgetShare, config.limits?.maxUsd ?? Infinity, left);
     const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
     const { target, interaction } = await this.streamTarget(event, options, request.stream);
     const agentId = await this.agentFor(bot, name, key, manifest);

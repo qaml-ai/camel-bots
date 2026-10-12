@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { components } from "./openapi.gen";
 import type {
-  activitySchema, appCheckSchema, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, appCheckSchema, botBudgetSchema, botBudgetSetSchema, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewScheduleSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema,
 } from "./types";
 
@@ -34,6 +34,8 @@ export type Contract = [
   Check<Fits<S["BuilderSession"], z.input<typeof builderSessionSchema>>>,
   Check<Fits<S["BuilderState"], z.input<typeof builderStateSchema>>>,
   Check<Fits<S["BuilderBudget"], z.input<typeof builderBudgetSchema>>>,
+  Check<Fits<S["BotBudget"], z.input<typeof botBudgetSchema>>>,
+  Check<Fits<S["BotBudgetSet"], z.input<typeof botBudgetSetSchema>>>,
   Check<Fits<S["DiscordApp"], z.input<typeof discordAppSchema>>>,
   Check<Fits<S["AppCheck"], z.input<typeof appCheckSchema>>>,
   Check<Fits<S["AppGuild"], z.input<typeof appGuildSchema>>>,
@@ -45,6 +47,7 @@ export type Contract = [
   Check<Fits<AppPatch, S["UpdateApp"]>>,
   Check<Fits<{ token: string }, S["AppToken"]>>,
   Check<Fits<{ appId: string | null }, S["SetBotApp"]>>,
+  Check<Fits<{ dailyUsd: number }, S["SetBotBudget"]>>,
   Check<Fits<PreviewRequest, S["PreviewRequest"]>>,
   Check<Fits<NewBot, S["CreateBot"]>>,
   Check<Fits<BotPatch, S["UpdateBot"]>>,

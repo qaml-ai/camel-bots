@@ -1653,6 +1653,90 @@
         }
       }
     },
+    "/api/bots/{id}/budget": {
+      "get": {
+        "summary": "The bot's AI budget today (UTC): its daily limit, what it and all the owner's bots spent, when it resets, and whether a call was stopped for it",
+        "operationId": "getApiBotsBy_idBudget",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotBudget"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Set the bot's daily AI budget: up to maxUsd (more is set to maxUsd, clamped true), recorded with who changed it. Its next AI call has it, the same day",
+        "operationId": "putApiBotsBy_idBudget",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBotBudget"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotBudgetSet"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/reach": {
       "get": {
         "summary": "Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to",
@@ -3974,6 +4058,180 @@
           "dailyUsd",
           "spentUsd",
           "previewsUsd"
+        ]
+      },
+      "BotBudget": {
+        "type": "object",
+        "properties": {
+          "dailyUsd": {
+            "type": "number",
+            "description": "The bot's AI budget per UTC day: what ctx.ai, ctx.transcribe, ctx.images and its agents may spend"
+          },
+          "isDefault": {
+            "type": "boolean",
+            "description": "Whether it is the default budget (its owner never set one)"
+          },
+          "usedUsd": {
+            "type": "number",
+            "description": "What it spent today"
+          },
+          "leftUsd": {
+            "type": "number",
+            "description": "What it may still spend today: the least of what its budget and its owner's ceiling leave"
+          },
+          "defaultUsd": {
+            "type": "number",
+            "description": "Every bot's budget until its owner sets one"
+          },
+          "maxUsd": {
+            "type": "number",
+            "description": "The most an owner may set a bot's budget to"
+          },
+          "owner": {
+            "type": "object",
+            "properties": {
+              "usedUsd": {
+                "type": "number",
+                "description": "What all the owner's bots spent today"
+              },
+              "maxUsd": {
+                "type": "number",
+                "description": "The most all the owner's bots may spend in a day together"
+              }
+            },
+            "required": [
+              "usedUsd",
+              "maxUsd"
+            ]
+          },
+          "resetsAt": {
+            "type": "string",
+            "description": "The next midnight UTC (ISO 8601), when the day's spend starts again from zero"
+          },
+          "stopped": {
+            "nullable": true,
+            "description": "An AI call was refused or stopped today and nothing is left: by the bot's own budget, or its owner's ceiling; null while it can still spend",
+            "type": "string",
+            "enum": [
+              "bot",
+              "owner"
+            ]
+          },
+          "usesAi": {
+            "type": "boolean",
+            "description": "Whether the bot uses AI: agents in its released manifest or AI calls in its code, AI spend in the last 30 days, or a budget of its own"
+          }
+        },
+        "required": [
+          "dailyUsd",
+          "isDefault",
+          "usedUsd",
+          "leftUsd",
+          "defaultUsd",
+          "maxUsd",
+          "owner",
+          "resetsAt",
+          "stopped",
+          "usesAi"
+        ]
+      },
+      "SetBotBudget": {
+        "type": "object",
+        "properties": {
+          "dailyUsd": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "The new daily budget in USD: set to at most maxUsd"
+          }
+        },
+        "required": [
+          "dailyUsd"
+        ]
+      },
+      "BotBudgetSet": {
+        "type": "object",
+        "properties": {
+          "dailyUsd": {
+            "type": "number",
+            "description": "The bot's AI budget per UTC day: what ctx.ai, ctx.transcribe, ctx.images and its agents may spend"
+          },
+          "isDefault": {
+            "type": "boolean",
+            "description": "Whether it is the default budget (its owner never set one)"
+          },
+          "usedUsd": {
+            "type": "number",
+            "description": "What it spent today"
+          },
+          "leftUsd": {
+            "type": "number",
+            "description": "What it may still spend today: the least of what its budget and its owner's ceiling leave"
+          },
+          "defaultUsd": {
+            "type": "number",
+            "description": "Every bot's budget until its owner sets one"
+          },
+          "maxUsd": {
+            "type": "number",
+            "description": "The most an owner may set a bot's budget to"
+          },
+          "owner": {
+            "type": "object",
+            "properties": {
+              "usedUsd": {
+                "type": "number",
+                "description": "What all the owner's bots spent today"
+              },
+              "maxUsd": {
+                "type": "number",
+                "description": "The most all the owner's bots may spend in a day together"
+              }
+            },
+            "required": [
+              "usedUsd",
+              "maxUsd"
+            ]
+          },
+          "resetsAt": {
+            "type": "string",
+            "description": "The next midnight UTC (ISO 8601), when the day's spend starts again from zero"
+          },
+          "stopped": {
+            "nullable": true,
+            "description": "An AI call was refused or stopped today and nothing is left: by the bot's own budget, or its owner's ceiling; null while it can still spend",
+            "type": "string",
+            "enum": [
+              "bot",
+              "owner"
+            ]
+          },
+          "usesAi": {
+            "type": "boolean",
+            "description": "Whether the bot uses AI: agents in its released manifest or AI calls in its code, AI spend in the last 30 days, or a budget of its own"
+          },
+          "previousUsd": {
+            "type": "number",
+            "description": "The budget before"
+          },
+          "clamped": {
+            "type": "boolean",
+            "description": "Whether more than maxUsd was asked for (it was set to maxUsd)"
+          }
+        },
+        "required": [
+          "dailyUsd",
+          "isDefault",
+          "usedUsd",
+          "leftUsd",
+          "defaultUsd",
+          "maxUsd",
+          "owner",
+          "resetsAt",
+          "stopped",
+          "usesAi",
+          "previousUsd",
+          "clamped"
         ]
       },
       "TeamMessage": {

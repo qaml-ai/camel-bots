@@ -469,6 +469,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (picked !== undefined && !/^\d{15,21}$/.test(picked)) throw new ApiError(400, "invalid_request", "guildId: a Discord id");
     return ok(S.InstallLink, { url: await installLink(session.user.id, bot, picked) });
   });
+  route("GET", "/api/bots/:id/budget", async (_request, params, context) => ok(S.BotBudget, await bots.budget(signedIn(context).user.id, params.id)));
+  route("PUT", "/api/bots/:id/budget", async (request, params, context) =>
+    ok(S.BotBudgetSet, await bots.setBudget(signedIn(context).user.id, params.id, (await body(request, S.SetBotBudget)).dailyUsd, "web")));
   route("GET", "/api/bots/:id/reach", async (_request, params, context) => ok(S.BotReach, await bots.reach(signedIn(context).user.id, params.id)));
   route("GET", "/api/bots/:id/changes", async (_request, params, context) => ok(S.BotChanges, await bots.changes((await owned(context, params)).bot)));
   route("POST", "/api/bots/:id/bindings", async (request, params, context) => {
@@ -644,6 +647,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },
   { method: "POST", path: "/api/bots/{id}/versions/{version}/rollback", summary: "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix)", response: S.Version },
   { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server and channel picked on Discord's screen, and comes back to /bots/:id?added=1 (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)", query: { guildId: "Only this server (else Discord's picker starts on the last one used)" }, response: S.InstallLink },
+  { method: "GET", path: "/api/bots/{id}/budget", summary: "The bot's AI budget today (UTC): its daily limit, what it and all the owner's bots spent, when it resets, and whether a call was stopped for it", response: S.BotBudget },
+  { method: "PUT", path: "/api/bots/{id}/budget", summary: "Set the bot's daily AI budget: up to maxUsd (more is set to maxUsd, clamped true), recorded with who changed it. Its next AI call has it, the same day", body: S.SetBotBudget, response: S.BotBudgetSet },
   { method: "GET", path: "/api/bots/{id}/reach", summary: "Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to", response: S.BotReach },
   { method: "GET", path: "/api/bots/{id}/changes", summary: "What publishing now would release: the next version and the code files changed since the live one", response: S.BotChanges },
   { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel", body: S.CreateBinding, response: S.Bot, status: 201 },

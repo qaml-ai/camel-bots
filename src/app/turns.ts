@@ -278,8 +278,10 @@ export class Turns {
 
   /** Record how the turn ended and what it cost (only while this node holds it), then deliver it. */
   private async end(row: TurnRow, record: RequestRecord, stream: TurnStream | undefined) {
-    const { db, node, dailyUsd } = this.options;
-    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd, row.preview ? previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd) : undefined);
+    const { db, node, dailyUsd, agents } = this.options;
+    // A live turn stopped at the day's budget says which (the bot's, or its owner's ceiling).
+    const used = row.preview ? previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd) : (await agents.budgets.get(row.bot)).stop;
+    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd, used);
     if (stream) {
       const shown = streamNote(end, stream.hasImages);
       await stream.finish(shown.text, shown.note);
@@ -302,6 +304,11 @@ export class Turns {
       return rows[0] as TurnRow;
     });
     if (!ended) return;
+    // The day's budget used up by this turn: kept for the bot's page and the watcher.
+    if (!row.preview && costUsd > 0) {
+      await agents.budgets.get(row.bot).then(day => day.leftUsd <= 0 ? agents.budgets.hit(row.bot) : undefined)
+        .catch(error => console.error(JSON.stringify({ type: "budget_hit_failed", bot: row.bot, error: (error as Error).message })));
+    }
     console.log(JSON.stringify({ type: "agent_turn_ended", bot: row.bot, turn: row.id, phase: end.phase, stopped: end.stopped ?? null, error: end.error?.code ?? null, cost: costUsd }));
     await this.deliver(ended);
   }

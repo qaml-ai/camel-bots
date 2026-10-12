@@ -103,7 +103,7 @@ export interface Finding {
 export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date } = {}): Promise<Finding[]> {
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, options.now ?? new Date()), guilds(db)]);
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), botBudget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, options.now ?? new Date()), guilds(db)]);
   return results.flat();
 }
 
@@ -346,6 +346,26 @@ async function budget(db: Db): Promise<Finding[]> {
     key: `budget:${row.subject}:${(row.at as Date).toISOString().slice(0, 10)}`, check: "builder_budget", severity: "warn", once: true,
     summary: `${row.name ?? row.subject} hit today's camel-builder budget${row.usd ? ` ($${Number(row.usd)})` : ""}`, detail: { user: row.subject },
   }));
+}
+
+/**
+ * A bot hit its daily AI budget (or its owner's ceiling across their bots): once per bot per day. Not a fault: a sign
+ * the bot is used, or that its owner may want a higher budget (they raise it on its page, or with camel-builder).
+ */
+async function botBudget(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select e.subject as bot, d.name, u.name as owner_name, max(e.at) as at, (array_agg(e.detail order by e.id desc))[1] as detail
+    from ops_events e left join discord_bots d on d.bot = e.subject left join users u on u.id = e.detail->>'owner'
+    where e.kind = 'bot_budget' and e.at > now() - interval '15 minutes' group by 1, 2, 3`);
+  return rows.map(row => {
+    const detail = row.detail ?? {};
+    const who = `@${row.name ?? row.bot}${row.owner_name ? ` (${row.owner_name}'s)` : ""}`;
+    return {
+      key: `bot_budget:${row.bot}:${(row.at as Date).toISOString().slice(0, 10)}`, check: "bot_budget", severity: "warn" as const, once: true,
+      summary: detail.ceiling ? `${who} stopped at its owner's daily AI ceiling across their bots ($${detail.ownerMaxUsd})` : `${who} hit its daily AI budget ($${detail.dailyUsd})`,
+      detail: { bot: row.bot, owner: detail.owner ?? null, dailyUsd: detail.dailyUsd ?? null, ceiling: !!detail.ceiling },
+    };
+  });
 }
 
 async function drains(db: Db): Promise<Finding[]> {

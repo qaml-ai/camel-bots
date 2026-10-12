@@ -19,6 +19,8 @@ export interface MockBot {
   logs: LogLine[];
   /** Where messages can't reach it (`?mock=reach`, `?mock=unheard`). */
   reach?: BotReach;
+  /** Its AI use today, for a bot that uses AI (`?mock=ai-budget`: mochi used all of it); none: it doesn't. */
+  ai?: { dailyUsd: number | null; usedUsd: number; limited: boolean };
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */
   turns: Array<{ user: string; steps: Array<{ name: string; args: Record<string, unknown>; result: string }>; reply: string; at: number }>;
 }
@@ -298,7 +300,7 @@ const seedPebble = (now: number) =>
  * isn't added to. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
  * needing a new token, Biscuit, Waffles turned off): five, the most one account can have. `?mock=book-club` is `apps`
  * with mochi and juniper also in Book Club's #reading, a server Rowan doesn't manage, and juniper in Study Hall's
- * #general, where camel isn't.
+ * #general, where camel isn't. `?mock=ai-budget`: mochi used today's AI budget, and a reply failed for it.
  */
 export function seedState(scenario: string | null): MockState {
   const now = Date.now();
@@ -317,6 +319,7 @@ export function seedState(scenario: string | null): MockState {
     pebble.bot.bot.app = { ...pebble.bot.bot.app!, tokenLastedMinutes: 4 };
     add(pebble);
   }
+  if (scenario === "ai-budget") state.bots.find((entry) => entry.bot.id === "bot_mochi")!.ai = { dailyUsd: null, usedUsd: 1.0012, limited: true };
   // `?mock=not-installed`: penny published, but in no channel yet.
   if (scenario === "not-installed") {
     const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;
@@ -404,7 +407,7 @@ function seeded(now: number): MockState {
         bindings: [{ guildId: GUILDS[0].id, guildName: GUILDS[0].name, channelId: "910000000000000002", channelName: "bot-playground" }],
       }),
       seedBot("bot_penny", "penny", "👋", "Welcomes new members and shows the rules.", "welcome", 1, now, { status: "draft" }),
-    ],
+    ].map((entry) => (entry.bot.id === "bot_quizzy" ? { ...entry, ai: { dailyUsd: null, usedUsd: 0.18, limited: false } } : entry)),
   };
 }
 

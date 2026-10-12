@@ -4,7 +4,7 @@ import { Check, Info, Loader2, MessageSquare, Plug, Rocket } from "lucide-react"
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot } from "@/api";
-import { errorText, useBot, useCheck, useEvents, useVersions } from "@/api/queries";
+import { errorText, useBot, useBotBudget, useCheck, useEvents, useVersions } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,6 +21,7 @@ import { useLive } from "../../bot/dashboard/use-live";
 import { usePending, useRelease } from "../../bot/use-publish";
 import { buildInChat } from "../chat/chat-store";
 import { ActivityPanel } from "./activity";
+import { AiBudgetTile } from "./ai-budget";
 import { ChannelsPanel } from "./channels";
 import { BotProblems } from "./problems";
 import { SettingsPanel } from "./settings";
@@ -73,6 +74,7 @@ function Page({ bot }: { bot: Bot }) {
   const navigate = useNavigate({ from: "/bots/$botId" });
   const events = useEvents(bot.id).data?.items ?? [];
   const versions = useVersions(bot.id).data ?? [];
+  const budget = useBotBudget(bot.id).data;
   // Back from Discord's install screen: "Add to Discord" opens on what happened (in a channel; in a server, or with
   // what went wrong).
   const returned: Returned =
@@ -135,16 +137,19 @@ function Page({ bot }: { bot: Bot }) {
             </Button>
           </div>
         </div>
-        <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} />
+        <BotProblems bot={bot} budget={budget} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} />
         <NotInDiscord bot={bot} onPick={() => setAdding(true)} />
-        {events.length ? (
+        {events.length || budget?.usesAi ? (
           <div className="grid gap-3 md:grid-cols-3">
-            <div className="grid gap-0.5 rounded-xl border bg-card px-4 py-3">
-              <span className="text-xs text-muted-foreground">Last 24 hours</span>
-              <b className="text-lg font-bold text-dc-strong">
-                {uses} {uses === 1 ? "use" : "uses"}
-              </b>
-            </div>
+            {events.length ? (
+              <div className="grid gap-0.5 rounded-xl border bg-card px-4 py-3">
+                <span className="text-xs text-muted-foreground">Last 24 hours</span>
+                <b className="text-lg font-bold text-dc-strong">
+                  {uses} {uses === 1 ? "use" : "uses"}
+                </b>
+              </div>
+            ) : null}
+            <AiBudgetTile botId={bot.id} budget={budget} />
           </div>
         ) : null}
         <Tabs value={shown} onValueChange={(value) => setSection(value as Section)} className="gap-4">

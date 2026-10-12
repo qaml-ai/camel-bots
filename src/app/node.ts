@@ -17,6 +17,7 @@ import { V8Exec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
 import { CamelRunAi } from "./ai.ts";
 import { BotAgents, type PreviewTurn } from "./agents.ts";
+import { BUDGET_LIMITS, BotBudgets } from "./budgets.ts";
 import { Turns } from "./turns.ts";
 import { BuilderDm } from "./builder-dm.ts";
 import { CamelRun } from "./camelrun.ts";
@@ -73,7 +74,13 @@ export interface NodeConfig {
   /** Where the edge looks bots up; by default the Postgres one, on `database`. */
   directory?: BotDirectory;
   camelRun: {
-    url: string; apiKey: string; dailyUsd?: number; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string;
+    url: string; apiKey: string; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string;
+    /** A bot's daily AI budget until its owner sets one (AI_DAILY_USD, $1). */
+    dailyUsd?: number;
+    /** The most an owner may set a bot's daily budget to (BOT_AI_BUDGET_MAX_USD, $5). */
+    botMaxUsd?: number;
+    /** The most an owner's bots spend in a day together (OWNER_AI_DAILY_MAX_USD, $20). */
+    ownerMaxUsd?: number;
     /** What each person may use of their camel-builder (BUILDER_LIMITS by default). */
     builderLimits?: Partial<BuilderLimits>;
   };
@@ -191,11 +198,12 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const versions = new Versions(db);
   const schedules = new Schedules(db);
   const pool = config.pool ?? new V8Exec({ prespawn: 2 });
-  const dailyUsd = config.camelRun.dailyUsd ?? 1;
+  const dailyUsd = config.camelRun.dailyUsd ?? BUDGET_LIMITS.defaultUsd;
+  const budgets = new BotBudgets(db, { defaultUsd: dailyUsd, ...(config.camelRun.botMaxUsd !== undefined ? { maxUsd: config.camelRun.botMaxUsd } : {}), ...(config.camelRun.ownerMaxUsd !== undefined ? { ownerMaxUsd: config.camelRun.ownerMaxUsd } : {}) });
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
-  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
+  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, budgets, previewDailyUsd, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
   // And their files, served with the web app.
@@ -210,7 +218,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let previewDeliver: ((event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>) | undefined;
   let fireAlarms: (() => Promise<void>) | undefined;
   const agents = new BotAgents({
-    db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio),
+    db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, budgets, transcribe: (bot, audio) => ai.transcribe(bot, audio),
     runs, previewDailyUsd,
     previewTranscribe: (owner, bot, audio) => ai.transcribe({ bot, preview: { owner, budget: () => builderBudget(owner) } }, audio),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
@@ -326,7 +334,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const publicUrl = config.web.publicUrl;
     const drafts = new Drafts(db, new Agents(camelRun).runtime, bot => draftKey(publicUrl, bot));
     const bots = new Bots({
-      db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}),
+      db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, budgets, ...(previewFiles ? { previewFiles } : {}),
       onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
       // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
       // mounted from here, where its owner's agent may be in a turn.

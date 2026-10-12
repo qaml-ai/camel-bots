@@ -508,6 +508,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The bot's AI budget today (UTC): its daily limit, what it and all the owner's bots spent, when it resets, and whether a call was stopped for it */
+        get: operations["getApiBotsBy_idBudget"];
+        /** Set the bot's daily AI budget: up to maxUsd (more is set to maxUsd, clamped true), recorded with who changed it. Its next AI call has it, the same day */
+        put: operations["putApiBotsBy_idBudget"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/reach": {
         parameters: {
             query?: never;
@@ -1267,6 +1285,72 @@ export interface components {
             spentUsd: number;
             /** @description What the previews' AI spent of it today */
             previewsUsd: number;
+        };
+        BotBudget: {
+            /** @description The bot's AI budget per UTC day: what ctx.ai, ctx.transcribe, ctx.images and its agents may spend */
+            dailyUsd: number;
+            /** @description Whether it is the default budget (its owner never set one) */
+            isDefault: boolean;
+            /** @description What it spent today */
+            usedUsd: number;
+            /** @description What it may still spend today: the least of what its budget and its owner's ceiling leave */
+            leftUsd: number;
+            /** @description Every bot's budget until its owner sets one */
+            defaultUsd: number;
+            /** @description The most an owner may set a bot's budget to */
+            maxUsd: number;
+            owner: {
+                /** @description What all the owner's bots spent today */
+                usedUsd: number;
+                /** @description The most all the owner's bots may spend in a day together */
+                maxUsd: number;
+            };
+            /** @description The next midnight UTC (ISO 8601), when the day's spend starts again from zero */
+            resetsAt: string;
+            /**
+             * @description An AI call was refused or stopped today and nothing is left: by the bot's own budget, or its owner's ceiling; null while it can still spend
+             * @enum {string|null}
+             */
+            stopped: "bot" | "owner" | null;
+            /** @description Whether the bot uses AI: agents in its released manifest or AI calls in its code, AI spend in the last 30 days, or a budget of its own */
+            usesAi: boolean;
+        };
+        SetBotBudget: {
+            /** @description The new daily budget in USD: set to at most maxUsd */
+            dailyUsd: number;
+        };
+        BotBudgetSet: {
+            /** @description The bot's AI budget per UTC day: what ctx.ai, ctx.transcribe, ctx.images and its agents may spend */
+            dailyUsd: number;
+            /** @description Whether it is the default budget (its owner never set one) */
+            isDefault: boolean;
+            /** @description What it spent today */
+            usedUsd: number;
+            /** @description What it may still spend today: the least of what its budget and its owner's ceiling leave */
+            leftUsd: number;
+            /** @description Every bot's budget until its owner sets one */
+            defaultUsd: number;
+            /** @description The most an owner may set a bot's budget to */
+            maxUsd: number;
+            owner: {
+                /** @description What all the owner's bots spent today */
+                usedUsd: number;
+                /** @description The most all the owner's bots may spend in a day together */
+                maxUsd: number;
+            };
+            /** @description The next midnight UTC (ISO 8601), when the day's spend starts again from zero */
+            resetsAt: string;
+            /**
+             * @description An AI call was refused or stopped today and nothing is left: by the bot's own budget, or its owner's ceiling; null while it can still spend
+             * @enum {string|null}
+             */
+            stopped: "bot" | "owner" | null;
+            /** @description Whether the bot uses AI: agents in its released manifest or AI calls in its code, AI spend in the last 30 days, or a budget of its own */
+            usesAi: boolean;
+            /** @description The budget before */
+            previousUsd: number;
+            /** @description Whether more than maxUsd was asked for (it was set to maxUsd) */
+            clamped: boolean;
         };
         TeamMessage: {
             id: string;
@@ -2742,6 +2826,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstallLink"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotBudget"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetBotBudget"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotBudgetSet"];
                 };
             };
             /** @description An error */

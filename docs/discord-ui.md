@@ -68,6 +68,7 @@ Heuristic: keep Discord's look, plain words, show only what the moment needs, an
     - **Name** and **Picture**. On Camel's app the name is the command and the picture shows in Camel only. On its own app both change Discord too (below). Name's **Save** appears only once the name has changed; a picture saves on click.
     - **Pause, download or delete ›**, the last row of the card; it opens Pause (its switch stays on the right, phones too, as in Discord), Download its data and Delete. Everything in the card shares one left edge, and both "›" links are comfortable targets.
     - Disabled buttons look disabled (grey), not a faded colour. No unsaved-changes bar.
+  - **AI use today**, beside the uses (a bot that uses AI only): "AI use today: $0.42 of $1 (resets in 5 h)" with **Raise limit** (a menu of daily amounts up to the cap, $5 by default; at the cap, "That's the most a bot can have"), a bar, and "All your bots today: $1.18 of $20".
   - **Published but in no channel** (a release, no bindings, not paused, its own app ready if it has one): under the problems, a blue note, "penny is published, but it isn't in a Discord channel yet, so nobody can use it. Add it to a server and pick its channel.", with **Add to Discord** (the header's). Some first users stopped right there.
   - **Problems show above the tabs, with the fix in the notice**, so every tab shows them, one at a time:
     - "Discord stopped accepting Pebble's token, so it isn't answering. It keeps its channels." with **Paste a new token** (a private token box opens in the notice).
@@ -75,6 +76,7 @@ Heuristic: keep Discord's look, plain words, show only what the moment needs, an
     - "Its Discord app is turned off, so Pebble isn't answering. Switch to another app to keep it going." with **Switch app**.
     - "quizzy is paused. It ignores messages and commands until you resume it." with **Resume**. A paused bot shows no uses after it was paused.
     - "Pebble isn't in Dice Goblins yet, so it can't answer there." with **Add to server ↗**.
+    - "mochi's AI replies are failing: it used today's $1 AI budget. Raise its budget to keep it going today." with **Raise limit** (steps up to the cap; at the cap it says when it resets instead; "your bots together used today's $20 AI limit" when the owner's ceiling stopped it, no button).
     - "rockwood tried to post in #verify-logs but isn't added there, so 5 events failed in the last day. Add it to that channel, or ask camel-builder to post in one of its own channels." (its code used a channel it isn't added to; no button).
     - With none of those, on its own app, why messages may not reach it while its slash commands work (`GET /api/bots/:id/reach`, src/discord/reach.ts):
       - "Nimbus's role can't see #tavern, so nimbus hears nothing there (its slash commands still work). In Discord, open #tavern's settings, then Permissions, and allow View Channel, Send Messages and Read Message History for Nimbus." with **Check again** (Discord's permissions, read now; just Send Messages missing says it can't answer there).

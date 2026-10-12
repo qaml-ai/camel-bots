@@ -273,7 +273,8 @@ released version. JSON-RPC is answered statelessly with the SDK's `answerMcp`.
 | --- | --- | --- |
 | A turn's time | the agent's `limits.maxSeconds`: 600 s by default, 1,800 s at most (a camelRun run limit) | the turn ends after its current step: `phase: "done"`, `stopped: "time"`, the text so far |
 | A turn's spend | `limits.maxUsd` (or `send`'s `maxUsd`, lower only): a quarter of the daily budget by default, the daily budget at most; capped by what is left of the day | `stopped: "budget"` |
-| A bot's day | `AI_DAILY_USD` ($1), shared by `ctx.ai` and agents, in `bot_ai_spend` | before a turn: `send` throws; mid-turn: `stopped: "budget"`; agents' turns also stop each other at the line, overshooting by at most one model response per running turn |
+| A bot's day | `AI_DAILY_USD` ($1) until its owner sets its own (its page, or camel-builder's `set_bot_budget`) up to `BOT_AI_BUDGET_MAX_USD` ($5); shared by `ctx.ai` and agents, in `bot_ai_spend` (src/app/budgets.ts). A raise counts at once: each run and turn is given what is left as its own spend limit | before a turn: `send` throws; mid-turn: `stopped: "budget"`; agents' turns also stop each other at the line, overshooting by at most one model response per running turn |
+| An owner's day | `OWNER_AI_DAILY_MAX_USD` ($20): all their bots together, whatever their budgets | as a bot's day, saying it is the owner's |
 | Turns per bot | 4 running or queued, across its agents | `send` throws `This bot has 4 agent turns running; try again when one ends` |
 | The tenant's month | camelRun's monthly cap ($10,000 for `camel-bots`) | `send` throws, or the turn ends with `phase: "error"`, code `service`: `AI is unavailable right now: the AI service's spending limit has been reached` |
 | Agents per bot | 1,000 keys; idle ones are deleted (Lifecycle) | `send` with a new key throws |

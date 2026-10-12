@@ -179,6 +179,8 @@ unset op
   tells it from a bot's daily budget by what the run spent). The builder stops answering. Everything else goes on: bot code without `ctx.ai`, slash commands, buttons, schedules, saving and
   releasing. Raising the cap lets it resume.
 - **Each bot's own daily AI budget**: `AI_DAILY_USD` (`var.app_env`, default $1), per bot per UTC day, enforced here.
+  Owners raise their bots' up to `BOT_AI_BUDGET_MAX_USD` (default $5), and an owner's bots together stop at
+  `OWNER_AI_DAILY_MAX_USD` (default $20); both can go in `var.app_env` to change them without a code change.
 - **Other per-tenant limits** (busy agents, storage, rate limits, run caps, `js_exec` limits) are fields of the
   tenant's entry in camelRun's tenants secret (`camelai/agent-runtime/tenants`). `camel-bots` sets none of them, so
   the runtime's defaults apply, and tenants in the file are exempt from the self-serve usage tiers.

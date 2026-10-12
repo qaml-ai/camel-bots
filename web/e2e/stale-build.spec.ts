@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
  * for anew; if it still can't show, it says camel bots was just updated instead of the router's bare error.
  */
 
-const chunk = /\/assets\/add-to-discord-[^/]+\.js$/;
+const chunk = /\/assets\/bot-page-[^/]+\.js$/;
 const missing = { status: 404, body: "not found", headers: { "cache-control": "no-store" } };
 
 test("a code file of another build: the page loads again once, then shows or says camel bots was updated", async ({ page, browserName }) => {

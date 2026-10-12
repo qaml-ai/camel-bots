@@ -230,6 +230,27 @@ export const BuilderBudget = z.object({
   previewsUsd: z.number().describe("What the previews' AI spent of it today"),
 }).meta({ id: "BuilderBudget" });
 
+export const BotBudget = z.object({
+  dailyUsd: z.number().describe("The bot's AI budget per UTC day: what ctx.ai, ctx.transcribe, ctx.images and its agents may spend"),
+  isDefault: z.boolean().describe("Whether it is the default budget (its owner never set one)"),
+  usedUsd: z.number().describe("What it spent today"),
+  leftUsd: z.number().describe("What it may still spend today: the least of what its budget and its owner's ceiling leave"),
+  defaultUsd: z.number().describe("Every bot's budget until its owner sets one"),
+  maxUsd: z.number().describe("The most an owner may set a bot's budget to"),
+  owner: z.object({
+    usedUsd: z.number().describe("What all the owner's bots spent today"),
+    maxUsd: z.number().describe("The most all the owner's bots may spend in a day together"),
+  }),
+  resetsAt: z.string().describe("The next midnight UTC (ISO 8601), when the day's spend starts again from zero"),
+  stopped: z.enum(["bot", "owner"]).nullable().describe("An AI call was refused or stopped today and nothing is left: by the bot's own budget, or its owner's ceiling; null while it can still spend"),
+  usesAi: z.boolean().describe("Whether the bot uses AI: agents in its released manifest or AI calls in its code, AI spend in the last 30 days, or a budget of its own"),
+}).meta({ id: "BotBudget" });
+export const SetBotBudget = z.object({ dailyUsd: z.number().min(0).max(1000).describe("The new daily budget in USD: set to at most maxUsd") }).meta({ id: "SetBotBudget" });
+export const BotBudgetSet = BotBudget.extend({
+  previousUsd: z.number().describe("The budget before"),
+  clamped: z.boolean().describe("Whether more than maxUsd was asked for (it was set to maxUsd)"),
+}).meta({ id: "BotBudgetSet" });
+
 export const TeamMessage = z.object({
   id: z.string(), text: z.string().describe("What the team wrote, as they wrote it (plain text)"),
   report: z.object({ id: z.string(), summary: z.string() }).nullable().describe("The person's report it answers"),

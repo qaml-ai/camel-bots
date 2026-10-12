@@ -2,11 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, Info, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
-import { api, type Bot } from "@/api";
+import { api, type Bot, type BotBudget } from "@/api";
 import { keys, useApp, useUpdateBot } from "@/api/queries";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { botProblem, notAddedNames, tokenResetSoon } from "@/lib/bot-problem";
+import { budgetStopped } from "@/lib/budget";
+import { RaiseBudget } from "./ai-budget";
 import { ReachNotice } from "./reach";
 import { useNewToken } from "./use-token";
 
@@ -35,10 +37,12 @@ export function Notice({ icon = "warn", text, children, ref }: { icon?: "warn" |
  * `onFixed`'s choice when there's none. The same goes when what had the focus in it goes by itself (its "Waiting for
  * Discord…" once the app joins, say), so the focus never falls to the page. `openToken` (a link's `fix=token`: the
  * offline notices') opens the token card's field at once. With none of these, `ReachNotice` says why messages may not
- * reach it (a channel it can't see, one its owner wrote in that it isn't added to, Message Content off).
+ * reach it (a channel it can't see, one its owner wrote in that it isn't added to, Message Content off). `budget`, its
+ * AI budget today: once a reply failed for it with nothing left, the notice says so, with the control to raise it.
  */
-export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixed, openToken = false }: {
+export function BotProblems({ bot, budget, servers, waiting, onWait, onSwitchApp, onFixed, openToken = false }: {
   bot: Bot;
+  budget?: BotBudget;
   servers: string[] | undefined;
   waiting: string[];
   onWait: (serverId: string) => void;
@@ -47,7 +51,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
   openToken?: boolean;
 }) {
   const resume = useUpdateBot(bot.id);
-  const problem = botProblem(bot, servers);
+  const problem = botProblem(bot, servers, budget);
   const notice = useRef<HTMLDivElement>(null);
   const fixed = useRef(false);
   // What in the notice has the focus, if anything does.
@@ -124,6 +128,12 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         text={`${bot.name} tried to post in ${notAddedNames(problem.channels)} but isn't added there, so ${problem.failures === 1 ? "an event" : `${problem.failures} events`} failed in the last day. Add it to that channel, or ask camel-builder to post in one of its own channels.`}
       >
         {null}
+      </Notice>
+    );
+  else if (problem.kind === "ai_budget")
+    shown = (
+      <Notice ref={notice} text={budgetStopped(problem.budget, bot.name)!}>
+        {problem.budget.stopped === "bot" && problem.budget.dailyUsd < problem.budget.maxUsd ? <RaiseBudget botId={bot.id} budget={problem.budget} /> : null}
       </Notice>
     );
   else
