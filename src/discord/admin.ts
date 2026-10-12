@@ -7,7 +7,8 @@
 
 import type { BotManifest, Snowflake } from "../types.ts";
 import { AppUnavailable, type DiscordApps } from "./apps.ts";
-import { ManifestError, botCommand, syncAppCommands, type CommandRegistrar, type SyncResult } from "./commands.ts";
+import { ManifestError, botCommand, registrationDetail, syncAppCommands, type CommandRegistrar, type SyncResult } from "./commands.ts";
+import { DiscordTimeoutError } from "./rest.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 
 export interface DiscordAdmin {
@@ -17,7 +18,10 @@ export interface DiscordAdmin {
   apps?: DiscordApps;
 }
 
-/** A bring-your-own app's commands for its bot's released manifest. An app that is not ready gets them when it is again. */
+/**
+ * A bring-your-own app's commands for its bot's released manifest. An app that is not ready gets them when it is again.
+ * A refusal is recorded for the bot's page (`setRegistrationProblem`), since the release itself stands, and thrown.
+ */
 async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotManifest | null): Promise<void> {
   if (!profile.app) return;
   if (!admin.apps) throw new Error("bring-your-own Discord apps are not configured on this server");
@@ -28,7 +32,17 @@ async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotMa
     if (error instanceof AppUnavailable) return;
     throw error;
   }
-  await syncAppCommands(client.rest, profile.app, profile, manifest);
+  const app = profile.app;
+  try {
+    await syncAppCommands(client.rest, app, profile, manifest);
+  } catch (error) {
+    if (!(error instanceof DiscordTimeoutError)) {
+      await admin.apps.setRegistrationProblem(app, client.generation, registrationDetail(profile.name, error, app))
+        .catch(recording => console.error(JSON.stringify({ type: "app_commands_problem_failed", app, error: (recording as Error).message })));
+    }
+    throw error;
+  }
+  await admin.apps.setRegistrationProblem(app, client.generation, null);
 }
 
 /**

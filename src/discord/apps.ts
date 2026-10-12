@@ -693,6 +693,21 @@ export class DiscordApps {
     if (rowCount) console.log(JSON.stringify({ type: "app_commands_problem", app: applicationId, kind: problem?.kind ?? null }));
   }
 
+  /**
+   * Record that Discord refused the app's commands as a release sent them (null: it took them), unless its endpoint is
+   * the problem (that one is the gateway check's to set and clear).
+   */
+  async setRegistrationProblem(applicationId: Snowflake, generation: number, detail: string | null): Promise<void> {
+    const { rowCount } = detail === null
+      ? await this.#options.db.query("update discord_apps set commands_problem_kind = null, commands_problem = null where application_id = $1 and token_generation = $2 and commands_problem_kind = 'registration'", [applicationId, generation])
+      : await this.#options.db.query(
+          `update discord_apps set commands_problem_kind = 'registration', commands_problem = $3
+           where application_id = $1 and token_generation = $2 and commands_problem_kind is distinct from 'endpoint' and commands_problem is distinct from $3`,
+          [applicationId, generation, detail],
+        );
+    if (rowCount) console.log(JSON.stringify({ type: "app_commands_problem", app: applicationId, kind: detail === null ? null : "registration" }));
+  }
+
   /** Record what Discord said of the app's flags (the gateway learns them again after a 4014). */
   async setFlags(applicationId: Snowflake, flags: number): Promise<void> {
     await this.#options.db.query("update discord_apps set flags = $2, updated_at = now() where application_id = $1", [applicationId, flags]);

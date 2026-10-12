@@ -44,7 +44,7 @@
 import type { BotEvent, Snowflake } from "../types.ts";
 import { Intents, InteractionType, MessageFlags, ResponseType, type RawInteraction, type RawMessage } from "./api.ts";
 import { AppFlags, TOKEN_RESET_DETAIL, appIntents, discordFailure, type AppClient, type AppGateway, type AppRecord, type CommandsProblem, type DiscordApps } from "./apps.ts";
-import { ManifestError, syncAppCommands } from "./commands.ts";
+import { registrationDetail, syncAppCommands } from "./commands.ts";
 import type { BotDirectory } from "./directory.ts";
 import { Gateway, SessionLimitError, dispatchKey, type DispatchMeta, type SessionLimit } from "./gateway.ts";
 import { MEMBER_TYPES, REACTION_TYPES, routeAppMember, routeAppReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
@@ -422,11 +422,7 @@ export class AppGateways {
           if ((await syncAppCommands(rest, connection.app, bot, await directory.manifest(bot.id))).changed) log("app_commands_restored", { ...fields, bot: bot.id });
         } catch (error) {
           if (error instanceof DiscordTimeoutError) throw error;
-          const why = error instanceof ManifestError ? error.message : discordFailure("Discord refused them", error, connection.app);
-          problem = {
-            kind: "registration",
-            detail: `Discord didn't take ${bot.name}'s slash commands (${why}), so they are missing or out of date in Discord. camel tries again every 5 minutes; publishing the bot again tries now.`,
-          };
+          problem = { kind: "registration", detail: registrationDetail(bot.name, error, connection.app) };
         }
       }
     }

@@ -17,6 +17,7 @@ import {
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import { ROLE_PERMISSION_BITS } from "./manage.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
+import { discordFailure } from "./apps.ts";
 
 export class ManifestError extends Error {
   readonly problems: string[];
@@ -337,6 +338,15 @@ function optionValue(o: { type: number; value?: unknown }, resolved: RawResolved
     return file ? { id: file.id, name: file.filename, url: file.url, contentType: file.content_type ?? null, size: file.size } : undefined;
   }
   return typeof o.value === "string" || typeof o.value === "number" || typeof o.value === "boolean" ? o.value : undefined;
+}
+
+/**
+ * Why a bring-your-own app's commands aren't registered, for its owner (`CommandsProblem.detail`): a bulk overwrite is
+ * all or nothing, so Discord refusing one command leaves the commands registered before, all of them.
+ */
+export function registrationDetail(bot: string, error: unknown, app?: Snowflake): string {
+  const why = error instanceof ManifestError ? error.message : discordFailure("Discord refused them", error, app);
+  return `Discord didn't take ${bot}'s slash commands (${why}), so Discord still shows the ones it had before, and new ones are missing. camel tries again every 5 minutes; publishing the bot again tries now.`;
 }
 
 /** A bring-your-own app's command and its options from an interaction's data, in the shape `CommandEvent` carries. */

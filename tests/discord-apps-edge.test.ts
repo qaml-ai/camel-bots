@@ -77,6 +77,107 @@ test("syncing an app's commands overwrites them only when they differ", async ()
   assert.deepEqual(app.commands, []);
 });
 
+/**
+ * Discord's documented rules for a bulk overwrite of global chat-input commands (Application Commands: "Registering a
+ * Command", the limits and the name regex), as a dry run: every problem it would refuse the whole overwrite for.
+ */
+function discordRefuses(defs: Array<Record<string, any>>): string[] {
+  const problems: string[] = [];
+  const NAME = /^[-_\p{L}\p{N}\p{sc=Deva}\p{sc=Thai}]{1,32}$/u;
+  const named = (at: string, def: { name?: unknown; description?: unknown }) => {
+    if (typeof def.name !== "string" || !NAME.test(def.name) || def.name !== def.name.toLowerCase()) problems.push(`${at}: name`);
+    if (typeof def.description !== "string" || [...def.description].length < 1 || [...def.description].length > 100) problems.push(`${at}: description`);
+  };
+  const total = (def: any): number => def.name.length + def.description.length
+    + (def.options ?? []).reduce((n: number, o: any) => n + total(o), 0) + (def.choices ?? []).reduce((n: number, c: any) => n + c.name.length + String(c.value).length, 0);
+  if (defs.length > 100) problems.push("more than 100 global chat-input commands");
+  if (new Set(defs.map(d => d.name)).size !== defs.length) problems.push("two commands share a name");
+  for (const def of defs) {
+    const at = `/${def.name}`;
+    named(at, def);
+    if (def.type !== 1) problems.push(`${at}: type`);
+    if (!def.contexts.every((c: number) => [0, 1, 2].includes(c)) || !def.integration_types.every((t: number) => [0, 1].includes(t))) problems.push(`${at}: contexts`);
+    if ("default_member_permissions" in def && def.default_member_permissions !== null && !/^\d+$/.test(def.default_member_permissions)) problems.push(`${at}: permissions`);
+    if (total(def) > 8000) problems.push(`${at}: over 8000 characters`);
+    const options = def.options ?? [];
+    if (options.length > 25) problems.push(`${at}: more than 25 options`);
+    if (new Set(options.map((o: any) => o.name)).size !== options.length) problems.push(`${at}: two options share a name`);
+    if (options.findIndex((o: any) => !o.required) < options.findLastIndex((o: any) => o.required)) problems.push(`${at}: a required option after an optional one`);
+    for (const option of options) {
+      named(`${at} ${option.name}`, option);
+      if (![3, 4, 5, 6, 7, 8, 9, 10, 11].includes(option.type)) problems.push(`${at} ${option.name}: type`);
+      if (option.choices) {
+        if (![3, 4, 10].includes(option.type) || option.choices.length > 25) problems.push(`${at} ${option.name}: choices`);
+        for (const choice of option.choices) {
+          if ([...choice.name].length < 1 || [...choice.name].length > 100) problems.push(`${at} ${option.name}: a choice's name`);
+          const ok = option.type === 3 ? typeof choice.value === "string" && choice.value.length >= 1 && choice.value.length <= 100
+            : option.type === 4 ? Number.isSafeInteger(choice.value) : typeof choice.value === "number";
+          if (!ok) problems.push(`${at} ${option.name}: a choice's value`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+test("dry run: a moderation bot's 25 commands (moxy-core's shape) are a bulk overwrite Discord takes; moderation changes nothing in it", () => {
+  const user = (name = "user") => ({ name, description: "Who", type: "user" as const, required: true });
+  const reason = { name: "reason", description: "Why (shown in the audit log)", type: "string" as const };
+  const names = ["boosts", "close", "mute", "voteadd", "ban", "kick", "voteremove", "ticketpanel", "votes", "setmembers", "mediapost", "basefind", "review", "rules",
+    "legit", "legitvotes", "welcometest", "eula", "update", "announce", "giveaway", "gcreate", "giveawayremove", "gremove", "embed"];
+  const options: Record<string, any[]> = {
+    ban: [user(), reason, { name: "days", description: "Delete their messages from the last N days", type: "integer", choices: [0, 1, 7].map(n => ({ name: `${n} days`, value: n })) }],
+    kick: [reason, user()],
+    mute: [user(), { name: "minutes", description: "For how long", type: "integer", required: true }, reason],
+    voteadd: [user("member"), { name: "votes", description: "How many", type: "integer" }],
+    voteremove: [user("member"), { name: "votes", description: "How many", type: "integer" }],
+    giveaway: [{ name: "prize", description: "x".repeat(100), type: "string", required: true }, { name: "channel", description: "Where", type: "channel" }, { name: "winners", description: "How many", type: "number" }],
+  };
+  const commands = names.map(name => ({ name, description: `${name}: ${"🎉".repeat(20)}`.slice(0, 100), ...(options[name] ? { options: options[name] } : {}) }));
+  const defs = appCommands({ id: "moxy", name: "moxy-core" }, { commands, moderation: true } as any);
+  assert.equal(defs.length, 25);
+  assert.deepEqual(discordRefuses(defs as any), []);
+  assert.deepEqual(defs, appCommands({ id: "moxy", name: "moxy-core" }, { commands }), "moderation isn't part of what is registered");
+  assert.ok(defs.every(def => !("default_member_permissions" in def)), "everyone sees them; the server's Integrations settings can hide them");
+  const ban = defs.find(def => def.name === "ban")!;
+  assert.deepEqual(discordRefuses([{ ...ban, name: "softban", options: [{ ...ban.options[1]! }, { ...ban.options[0]! }] }]), ["/softban: a required option after an optional one"], "the dry run does refuse");
+});
+
+test("Discord refusing a release's commands (one bad command fails the whole overwrite) leaves the old ones, and the bot page says so until a release goes through", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: SHARED, apiBase: rest.url });
+  const admin = { directory, registrar: new CommandRegistrar({ rest: new DiscordRest({ token: "shared-token", baseUrl: rest.url }), applicationId: SHARED, directory }), apps };
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await releaseBot(admin, "mochi", manifest);
+  assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback"]);
+
+  const working = rest.handler;
+  // Discord refuses the overwrite as a whole for one command it won't take, and keeps what it had.
+  rest.handler = async req => req.method === "PUT" && req.path === `/applications/${app.id}/commands` && req.body.some((c: any) => c.name === "ban")
+    ? { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { 2: { description: { _errors: [{ code: "BASE_TYPE_BAD_LENGTH", message: "Must be between 1 and 100 in length." }] } } } } }
+    : working(req);
+  try {
+    await assert.rejects(releaseBot(admin, "mochi", { commands: [...manifest.commands, { name: "ban", description: "Ban someone" }], moderation: true } as any), /50035/);
+  } finally {
+    rest.handler = working;
+  }
+  assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback"], "the old commands stay");
+  assert.deepEqual((await apps.find(app.id))!.commandsProblem, {
+    kind: "registration",
+    detail: "Discord didn't take mochi's slash commands (Discord refused them: Must be between 1 and 100 in length.), so Discord still shows the ones it had before, and new ones are missing. camel tries again every 5 minutes; publishing the bot again tries now.",
+  });
+  // An endpoint problem isn't the release's to clear.
+  await releaseBot(admin, "mochi", { commands: [...manifest.commands, { name: "ban", description: "Ban someone" }] });
+  assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback", "ban"]);
+  assert.equal((await apps.find(app.id))!.commandsProblem, null, "cleared once a release goes through");
+  await apps.setCommandsProblem(app.id, (await apps.find(app.id))!.generation, { kind: "endpoint", detail: "elsewhere" });
+  await releaseBot(admin, "mochi", manifest);
+  assert.equal((await apps.find(app.id))!.commandsProblem?.kind, "endpoint");
+});
+
 test("moving a bot to its own app and back moves its commands, and releases go where it is", { skip }, async () => {
   const directory = new PgBotDirectory(pg!.db);
   const sharedRest = new DiscordRest({ token: "shared-token", baseUrl: rest.url });
