@@ -220,17 +220,23 @@ export function SignupsChart({ data }: { data: SignupDays }) {
 const hourLabel = (at: number) => new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric" });
 const utcDay = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-/** Each group's slot (index.css --chart-*, "other" grey); what bots only saw is faint grey, failures the status red. */
-const groupColor = (group: ActivityGroup) => seriesColor(group, ACTIVITY_GROUPS.findIndex((entry) => entry.key === group));
+/**
+ * Each group's own slot (index.css --chart-*, "other" grey), the same whichever groups a range has; what bots only saw
+ * is faint grey, failures the status red.
+ */
+const GROUP_COLORS: Record<ActivityGroup, string> = {
+  commands: "var(--chart-1)", messages: "var(--chart-2)", quiet: "var(--chart-6)", schedules: "var(--chart-3)", members: "var(--chart-4)", other: "var(--chart-other)",
+};
+const groupColor = (group: ActivityGroup) => GROUP_COLORS[group];
 const HEARD = { label: "Saw, didn't act", color: "color-mix(in oklab, var(--chart-other) 35%, transparent)" };
 const AI = { label: "AI working", color: "var(--chart-5)" };
 const FAILED = { label: "Failed", color: "var(--chart-critical)" };
 const groupLabel = (group: ActivityGroup) => ACTIVITY_GROUPS.find((entry) => entry.key === group)!.label;
 
 /**
- * Outside bots' used events per hour (the viewer's time) or per UTC day, stacked by what the bot did, then their AI's
- * work (never counted as use), failed ones on top in the status red; with `heard`, what bots only saw as a faint layer
- * above.
+ * Outside bots' used events per hour (the viewer's time) or per UTC day, stacked by what the bot did (quiet work, done
+ * without posting, its own layer by the messages it responded to), then their AI's work (never counted as use), failed
+ * ones on top in the status red; with `heard`, what bots only saw as a faint layer above.
  */
 export function ActivityChart({ data, by, heard }: { data: Activity; by: OpsRange["by"]; heard: boolean }) {
   const { bars, groups } = data;

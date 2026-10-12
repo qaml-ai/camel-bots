@@ -155,9 +155,11 @@ export class BotDatabase implements BotStorage, BotSql {
    * when the event wrote nothing). `delivery` is recorded with them (`delivered`), after a transaction the bot left
    * open is rolled back. On a failed append the local transaction rolls back and the event fails, but the append may
    * still have landed (its outcome is unknown); the file is rebuilt from the log before the next event. The event ends
-   * however this goes, unless it was committing already.
+   * however this goes, unless it was committing already. `wrote`: whether the event's own statements changed rows it
+   * kept, the delivery's row aside (LocalDatabase.prepareCommit; bot_events.worked): told with the commit, at no cost of
+   * its own.
    */
-  async commitEvent(options: { delivery?: string } = {}): Promise<{ seq: number | null }> {
+  async commitEvent(options: { delivery?: string } = {}): Promise<{ seq: number | null; wrote: boolean }> {
     const event = this.event;
     if (!event) throw new Error("No event is open");
     if (event.busy === "commit") throw new Error("The event cannot commit while it is already committing");
@@ -167,9 +169,9 @@ export class BotDatabase implements BotStorage, BotSql {
     try {
       if (running) throw new Error("The event cannot commit while a statement runs");
       if (event.lost) throw event.lost;
-      const prepared = await this.slot.call<{ record: Uint8Array; seq: number; hash: Uint8Array } | null>("prepareCommit", options.delivery);
-      if (!prepared) { done = true; return { seq: null }; }
-      const { record, seq, hash } = prepared;
+      const prepared = await this.slot.call<{ record: Uint8Array; seq: number; hash: Uint8Array; wrote: boolean } | null>("prepareCommit", options.delivery);
+      if (!prepared) { done = true; return { seq: null, wrote: false }; }
+      const { record, seq, hash, wrote } = prepared;
       if (event.lost) throw event.lost;
       this.owned();
       try { await appendRecord(this.options.db, this.claim, seq, Buffer.from(record), Buffer.from(hash)); }
@@ -183,7 +185,7 @@ export class BotDatabase implements BotStorage, BotSql {
       if (seq - this.snapshotSeq >= this.compaction.records || this.bytesSinceSnapshot >= this.compaction.bytes) {
         void this.compact().catch(error => console.error(JSON.stringify({ type: "bot_compaction_failed", bot: this.bot, error: (error as Error).message })));
       }
-      return { seq };
+      return { seq, wrote };
     } finally {
       if (!done) this.rollBack();
       this.finish();

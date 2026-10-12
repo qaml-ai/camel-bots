@@ -3,7 +3,8 @@ import type { OpsBot, OpsHour, OpsRange, OpsSignup, OpsUser } from "@/api";
 /**
  * The team's dashboard's figures (`/ops`), from /ops/mcp's rows: the same definitions as the claude.ai dashboard it
  * replaces. "Outside" is everyone but the team's accounts (OPS_MCP_USERS and operator-made ones, `team` in the rows).
- * "Used" is the tools' (src/ops/queries.ts USAGE_SQL): events in which a bot did something, never messages it only saw.
+ * "Used" is the tools' (src/ops/queries.ts USAGE_SQL): events in which a bot did something, seen or quiet (it saved data,
+ * called an outside service or used AI without posting), never messages it only saw.
  */
 
 const HOUR = 3_600_000;
@@ -21,7 +22,7 @@ export interface Kpis {
   built: number;
   /** Of them, with a published (live) bot. */
   published: number;
-  /** Outside bots used in the last 7 days (events_7d: used events), and how many times. */
+  /** Outside bots used in the last 7 days (events_7d: used events, quiet ones included), and how many times. */
   activeBots: number;
   events: number;
   /** Outside accounts' own Discord apps, and how many of those need a new token. */
@@ -60,7 +61,10 @@ export interface FunnelStep {
   worst: boolean;
 }
 
-/** Outside accounts at each step: signed up, made a bot, published one, a bot used in the last 7 days (events_7d). */
+/**
+ * Outside accounts at each step: signed up, made a bot, published one, a bot used in the last 7 days (events_7d, quiet
+ * use included).
+ */
 export function funnel(users: OpsUser[]): FunnelStep[] {
   const people = outside(users);
   const steps = [
@@ -89,12 +93,14 @@ export type ActivityRangeKey = (typeof ACTIVITY_RANGES)[number]["key"];
 
 /**
  * What the chart stacks: used events (events_hourly's `used`, src/ops/queries.ts USAGE_SQL) by what the bot did, in
- * this order from the bottom. A kind not named here is "other". An agent's turns and tool calls are AI work, a layer of
- * their own: the event that started them is here already.
+ * this order from the bottom. A kind not named here is "other". Quiet use (events_hourly's `quiet`: a message, reaction,
+ * join or schedule the bot worked on without posting) is a group of its own, whatever its kind, and counts as use. An
+ * agent's turns and tool calls are AI work, a layer of their own: the event that started them is here already.
  */
 export const ACTIVITY_GROUPS = [
   { key: "commands", label: "Commands and buttons", kinds: ["command", "interaction"] },
   { key: "messages", label: "Responded to messages", kinds: ["message", "reaction"] },
+  { key: "quiet", label: "Worked quietly", kinds: [] },
   { key: "schedules", label: "Scheduled posts", kinds: ["schedule"] },
   { key: "members", label: "Joins and leaves", kinds: ["member"] },
   { key: "other", label: "Other", kinds: [] },
@@ -105,7 +111,7 @@ const groupOf = (kind: string): ActivityGroup => ACTIVITY_GROUPS.find((group) =>
 export interface ActivityBar {
   /** The hour's or the UTC day's start, ms. */
   at: number;
-  /** Used events that ran ok, by group. */
+  /** Used events that ran ok, by group (quiet ones in `quiet`). */
   used: Record<ActivityGroup, number>;
   /** Agents' turns and tool calls: in no usage figure. */
   ai: number;
@@ -127,8 +133,9 @@ const emptyBar = (at: number): ActivityBar => ({ at, used: Object.fromEntries(AC
 
 /**
  * Outside bots' events over `range`, oldest first, one bar per UTC hour (or UTC day), the current one last and ones
- * with none 0: used events by group, AI work, failures, and what bots only heard. A row without `used` (an older node's)
- * is untracked, and by day a row not at a UTC midnight (an older node answers hours whatever it is asked) is left out.
+ * with none 0: used events by group (quiet use its own), AI work, failures, and what bots only heard. A row without
+ * `used` (an older node's) is untracked, one without `quiet` (a node from before it) has none (its quiet work is in
+ * heard), and by day a row not at a UTC midnight (an older node answers hours whatever it is asked) is left out.
  */
 export function activity(rows: OpsHour[], range: OpsRange, now = Date.now()): Activity {
   const step = range.by === "day" ? DAY : HOUR;
@@ -151,6 +158,8 @@ export function activity(rows: OpsHour[], range: OpsRange, now = Date.now()): Ac
     const group = groupOf(row.kind);
     bar.used[group] += row.used;
     if (row.used) seen.add(group);
+    bar.used.quiet += row.quiet ?? 0;
+    if (row.quiet) seen.add("quiet");
     bar.ai += row.ai ?? 0;
     bar.heard += row.heard ?? 0;
     untracked += row.untracked ?? 0;

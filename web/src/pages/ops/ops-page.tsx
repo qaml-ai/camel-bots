@@ -107,7 +107,7 @@ export function OpsPage() {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card
           title="Where outside users drop off"
-          note={`Each step counts users who reached it. "Bot in use" means one of their bots did something in the last 7 days: answered a command or button, responded to a message, or posted on schedule.`}
+          note={`Each step counts users who reached it. "Bot in use" means one of their bots did something in the last 7 days: answered a command or button, responded to a message, posted on schedule, or worked quietly.`}
           query={users}
         >
           {users.data ? <FunnelChart steps={funnel(users.data)} /> : null}
@@ -124,7 +124,7 @@ export function OpsPage() {
 
       <Card
         title="Bot activity"
-        note={`Events where outside users' bots did something, per ${range.by === "day" ? "day (UTC days)" : "hour (your time)"}: answered a command or button, responded to a message, or posted on schedule. Failed events on top, in red. Events bots saw but didn't act on are hidden unless you turn them on.`}
+        note={`Events where outside users' bots did something, per ${range.by === "day" ? "day (UTC days)" : "hour (your time)"}: answered a command or button, responded to a message, posted on schedule, or worked quietly (saved data, called an outside service or used AI without posting). Failed events on top, in red. Events bots saw but didn't act on are hidden unless you turn them on.`}
         query={events}
         tools={
           <div className="flex flex-wrap items-center gap-3">

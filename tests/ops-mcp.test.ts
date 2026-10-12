@@ -84,7 +84,9 @@ const eve = await signIn("eve");
 
 // Eve came from a link; her bot runs under her own app. This week it answered a command and a message, ran an agent's
 // turn and failed once (a token in its error); it only heard a message and a schedule (acted false), and a message from
-// before that was recorded (acted null) is in no figure.
+// before that was recorded (acted null) is in no figure. Since what else it did was recorded too (worked): it counted a
+// message's XP and logged on a schedule without posting (quiet use), answered a command and a message that it saved as
+// well (used, once each), heard a reaction it did nothing with, and failed on a message whose work was rolled back.
 await db.query("update users set signup_ref = 'reddit' where id = $1", [EVE.id]);
 await db.query("insert into users (id, name, signup_ref) values ('pw_0123456789abcdef', 'camelBots reviewer', 'review')");
 await db.query("insert into discord_bots (bot, name, manifest) values ('b00000000000000e1', 'mochi', $1), ('b00000000000000a1', 'teambot', null)",
@@ -116,6 +118,13 @@ await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, u
   ('b00000000000000e1', 1, 'message', true, 5, 'n', '400000000000000005', 'reader-five', false, now() - interval '30 minutes'),
   ('b00000000000000e1', 1, 'schedule', true, 5, 'n', null, null, false, now() - interval '30 minutes'),
   ('b00000000000000e1', 1, 'message', true, 5, 'n', '400000000000000006', 'reader-six', null, now() - interval '3 hours')`);
+await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, user_name, acted, worked, at) values
+  ('b00000000000000e1', 1, 'message', true, 5, 'n', '400000000000000007', 'reader-seven', false, true, now() - interval '20 minutes'),
+  ('b00000000000000e1', 1, 'schedule', true, 5, 'n', null, null, false, true, now() - interval '20 minutes'),
+  ('b00000000000000e1', 1, 'command', true, 5, 'n', '400000000000000001', 'reader-one', false, true, now() - interval '20 minutes'),
+  ('b00000000000000e1', 1, 'message', true, 5, 'n', '400000000000000004', 'reader-four', true, true, now() - interval '20 minutes'),
+  ('b00000000000000e1', 1, 'reaction', true, 5, 'n', '400000000000000008', 'reader-eight', false, false, now() - interval '20 minutes'),
+  ('b00000000000000e1', 1, 'message', false, 5, 'n', '400000000000000002', 'reader-two', false, true, now() - interval '20 minutes')`);
 await db.query(`insert into ops_findings (key, "check", severity, class, summary, detail) values ('bot_failures:mochi', 'bot_failures', 'warn', 'user_fault', 'Bot mochi: 1 of 2 events failed', $1)`,
   [JSON.stringify({ bot: "b00000000000000e1", failed: 1, events: 2, example: `TypeError for ${SECRETS.email} with ${SECRETS.botToken}`, nested: [{ why: `token=${SECRETS.githubToken}` }] })]);
 // A report and a reply (only the summary may show, redacted), and error text carrying secrets, by every source the errors tool reads.
@@ -262,8 +271,9 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const eveRow = row(users.structuredContent.rows, "id", EVE.id);
   assert.deepEqual({ ...eveRow, joined: !!eveRow.joined, last_signin: !!eveRow.last_signin, last_seen: !!eveRow.last_seen, last_bot_event: !!eveRow.last_bot_event }, {
     id: EVE.id, name: "Eve", joined: true, ref: "reddit", team: false, last_signin: true, last_seen: true, bots: 1, live_bots: 1,
-    // Used: the command and the message it answered (the agent's turn is AI work, in none); reached: reader-one and reader-four.
-    events_7d: 2, failed_7d: 1, heard_7d: 2, untracked_7d: 1, people_reached_7d: 2, last_bot_event: true, own_apps: [{ name: "Mochi App", status: "ready" }], dm_turns: 1, builder_turns_14d: 0,
+    // Used: the commands and the messages it answered, and quietly the XP message and the logging schedule (the agent's
+    // turn is AI work, in none); reached: reader-one, reader-four and reader-seven. Heard: a message, a schedule, a reaction.
+    events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 3, last_bot_event: true, own_apps: [{ name: "Mochi App", status: "ready" }], dm_turns: 1, builder_turns_14d: 0,
     // Signing in made today an active day.
     builder_messages_total: 0, builder_messages_7d: 0, builder_messages_30d: 0, first_builder_message_day: null, last_builder_message_day: null, active_days_30d: 1,
   });
@@ -276,7 +286,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const mochi = row(bots, "name", "mochi");
   assert.deepEqual({ ...mochi, created: !!mochi.created, published: !!mochi.published, last_event: !!mochi.last_event }, {
     id: "b00000000000000e1", name: "mochi", owner: "Eve", owner_id: EVE.id, team: false, created: true, live_version: 1, published: true,
-    runs_on: "own app: Mochi App", servers: 1, events_7d: 2, failed_7d: 1, heard_7d: 2, untracked_7d: 1, people_reached_7d: 2, last_event: true, paused: false,
+    runs_on: "own app: Mochi App", servers: 1, events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 3, last_event: true, paused: false,
   });
   assert.deepEqual([row(bots, "name", "teambot").team, row(bots, "name", "teambot").runs_on, row(bots, "name", "teambot").live_version], [true, "shared camel app", null]);
 
@@ -285,20 +295,25 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   assert.deepEqual((await call(access_token, "signups_daily")).structuredContent.rows, [{ day: today, source: "reddit", count: 1 }]);
 
   const hourly = (await call(access_token, "events_hourly", { hours: 24 })).structuredContent.rows;
-  assert.equal(hourly.reduce((sum: number, entry: any) => sum + entry.ok + entry.failed, 0), 8);
-  assert.deepEqual(hourly.filter((entry: any) => entry.team).map((entry: any) => [entry.kind, entry.ok, entry.failed, entry.used, entry.ai, entry.heard, entry.untracked]), [["command", 1, 0, 1, 0, 0, 0]]);
+  assert.equal(hourly.reduce((sum: number, entry: any) => sum + entry.ok + entry.failed, 0), 14);
+  assert.deepEqual(hourly.filter((entry: any) => entry.team).map((entry: any) => [entry.kind, entry.ok, entry.failed, entry.used, entry.quiet, entry.ai, entry.heard, entry.untracked]), [["command", 1, 0, 1, 0, 0, 0, 0]]);
   assert.ok(hourly.every((entry: any) => /^\d{4}-\d\d-\d\dT\d\d:00:00\.000Z$/.test(entry.hour)));
-  // Outside the team, by kind ([ok, failed, used, ai, heard, untracked]): each ok event used, AI work, heard or untracked; the failed one in failed only.
+  // Outside the team, by kind ([ok, failed, used, quiet, ai, heard, untracked]): each ok event used, quiet, AI work, heard
+  // or untracked; a command that only worked is used, and the failed ones are in failed only, whatever they did.
   const byKind = (rows: any[]) => {
     const kinds: Record<string, number[]> = {};
-    for (const entry of rows.filter(entry => !entry.team)) kinds[entry.kind] = [entry.ok, entry.failed, entry.used, entry.ai, entry.heard, entry.untracked].map((value, index) => value + (kinds[entry.kind]?.[index] ?? 0));
+    for (const entry of rows.filter(entry => !entry.team)) kinds[entry.kind] = [entry.ok, entry.failed, entry.used, entry.quiet, entry.ai, entry.heard, entry.untracked].map((value, index) => value + (kinds[entry.kind]?.[index] ?? 0));
     return kinds;
   };
-  assert.deepEqual(byKind(hourly), { agent: [1, 0, 0, 1, 0, 0], command: [1, 0, 1, 0, 0, 0], message: [3, 1, 1, 0, 1, 1], schedule: [1, 0, 0, 0, 1, 0] });
+  assert.deepEqual(byKind(hourly), {
+    agent: [1, 0, 0, 0, 1, 0, 0], command: [2, 0, 2, 0, 0, 0, 0], message: [5, 2, 2, 1, 0, 1, 1], reaction: [1, 0, 0, 0, 0, 1, 0], schedule: [2, 0, 0, 1, 0, 1, 0],
+  });
   // By UTC day: the same columns, ten days back too.
   const daily = (await call(access_token, "events_hourly", { by: "day", days: 30 })).structuredContent.rows;
   assert.ok(daily.every((entry: any) => /^\d{4}-\d\d-\d\dT00:00:00\.000Z$/.test(entry.hour)));
-  assert.deepEqual(byKind(daily), { agent: [1, 0, 0, 1, 0, 0], command: [1, 0, 1, 0, 0, 0], message: [4, 1, 1, 0, 1, 2], schedule: [1, 0, 0, 0, 1, 0] });
+  assert.deepEqual(byKind(daily), {
+    agent: [1, 0, 0, 0, 1, 0, 0], command: [2, 0, 2, 0, 0, 0, 0], message: [6, 2, 2, 1, 0, 1, 2], reaction: [1, 0, 0, 0, 0, 1, 0], schedule: [2, 0, 0, 1, 0, 1, 0],
+  });
   assert.match((await call(access_token, "events_hourly", { by: "day", days: 91 })).content[0].text, /days/);
   assert.equal((await call(access_token, "events_hourly")).structuredContent.rows.length >= hourly.length, true);
   const tooMany = await call(access_token, "events_hourly", { hours: 500 });
@@ -318,7 +333,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const servers = (await call(access_token, "servers")).structuredContent.rows;
   assert.deepEqual(servers.map((entry: any) => [entry.name, entry.apps, entry.members, entry.community, entry.owner_is_builder, entry.bots, entry.events_7d, entry.people_reached_7d, entry.team]), [
     ["Big community", ["shared camel app"], 5000, true, false, [], 0, 0, false],
-    ["Eve's place", ["own app: Mochi App"], 12, null, true, ["mochi"], 2, 2, false],
+    ["Eve's place", ["own app: Mochi App"], 12, null, true, ["mochi"], 6, 3, false],
   ]);
   assert.deepEqual(Object.keys(servers[0]), ["guild", "name", "apps", "members", "online", "locale", "community", "verified_or_partnered", "boost_tier", "created", "joined_at", "counted_at", "owner_is_builder", "bots", "events_7d", "people_reached_7d", "team"]);
   // Published bots only (teambot never was), with what the profiler made of them.
@@ -530,8 +545,9 @@ test("daily: one row per UTC day, today the last and a day with nothing all zero
   const OUTSIDER = "300000000000000031", REVIEWER = "pw_daily0000000000";
   // Four days ago: an outsider and a team account (pw_) sign up and make a bot each; the outsider, Eve and Miguel (the
   // team's) message camel-builder. Three days ago the outsider's bot publishes and answers a person, fails on another
-  // message, only hears a third and a schedule, and its agent works; a deleted bot (its events stay) answers someone, and
-  // the team's bot is used too. Two days ago, a second version, which answers someone.
+  // message, only hears a third and a schedule, counts a fourth's XP and logs on a schedule without posting (quiet use),
+  // and its agent works; a deleted bot (its events stay) answers someone, and the team's bot is used too. Two days ago, a
+  // second version, which answers someone, and another deleted bot that only saves what someone said (used quietly).
   await db.query(`insert into users (id, name, created_at) values ($1, 'Outsider', ${at(4)}), ($2, 'Reviewer', ${at(4)})`, [OUTSIDER, REVIEWER]);
   await db.query(`insert into builder_daily (owner, day, source, messages) values ($1, ${day(4)}, 'web', 3), ($1, ${day(4)}, 'dm', 1),
     ($2, ${day(4)}, 'mcp', 2), ($3, ${day(4)}, 'web', 7), ($1, ${day(3)}, 'history', 4)`, [OUTSIDER, EVE.id, MIGUEL.id]);
@@ -549,23 +565,30 @@ test("daily: one row per UTC day, today the last and a day with nothing all zero
     ('b0000000000000d02', 1, 'command', true, 5, 'n', '510000000000000003', false, ${at(3)}),
     ('b0000000000000d02', 1, 'command', false, 5, 'n', '510000000000000003', false, ${at(2)}),
     ('b0000000000000d01', 2, 'message', true, 5, 'n', '510000000000000002', true, ${at(2)})`);
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, acted, worked, at) values
+    ('b0000000000000d01', 1, 'message', true, 5, 'n', '510000000000000006', false, true, ${at(3)}),
+    ('b0000000000000d01', 1, 'schedule', true, 5, 'n', null, false, true, ${at(3)}),
+    ('b0000000000000d04', 1, 'message', true, 5, 'n', '510000000000000007', false, true, ${at(2)})`);
 
   const rows = (await call(access_token, "daily", { days: 6 })).structuredContent.rows;
   assert.deepEqual(rows.map((entry: any) => entry.day), [5, 4, 3, 2, 1, 0].map(dayAgo));
-  const zero = { signups: 0, builders_active: 0, builder_messages: 0, active_users: 0, bots_created: 0, bots_first_live: 0, versions_published: 0, bots_active: 0, events: 0, failed_events: 0, people_reached: 0, heard: 0, ai: 0 };
+  const zero = { signups: 0, builders_active: 0, builder_messages: 0, active_users: 0, bots_created: 0, bots_first_live: 0, versions_published: 0, bots_active: 0, events: 0, failed_events: 0, people_reached: 0, quiet: 0, heard: 0, ai: 0 };
   assert.deepEqual(rows.slice(0, 4), [
     { day: dayAgo(5), ...zero },
     { day: dayAgo(4), ...zero, signups: 1, builders_active: 2, builder_messages: 6, active_users: 2, bots_created: 1 },
-    // Used: the answered message and the deleted bot's command; the one that only heard, the schedule and the agent apart.
-    { day: dayAgo(3), ...zero, builders_active: 1, builder_messages: 4, bots_first_live: 1, versions_published: 1, bots_active: 2, events: 2, failed_events: 1, people_reached: 2, heard: 2, ai: 1 },
-    { day: dayAgo(2), ...zero, active_users: 1, versions_published: 1, bots_active: 1, events: 1, people_reached: 1 },
+    // Used: the answered message and the deleted bot's command, and quietly the XP message and the logging schedule; the
+    // message only heard, the schedule and the agent apart.
+    { day: dayAgo(3), ...zero, builders_active: 1, builder_messages: 4, bots_first_live: 1, versions_published: 1, bots_active: 2, events: 4, failed_events: 1, people_reached: 3, quiet: 2, heard: 2, ai: 1 },
+    // A bot used only quietly is active, and the person it saved for reached.
+    { day: dayAgo(2), ...zero, active_users: 1, versions_published: 1, bots_active: 2, events: 2, people_reached: 2, quiet: 1 },
   ]);
-  // Its bot events are events_hourly's by day, the same events sorted the same way: the growth series and Bot activity agree.
+  // Its bot events are events_hourly's by day, the same events sorted the same way (events: used + quiet): the growth
+  // series and Bot activity agree.
   const hourly = (await call(access_token, "events_hourly", { by: "day", days: 6 })).structuredContent.rows.filter((entry: any) => !entry.team);
   for (const entry of rows) {
     const that = hourly.filter((hour: any) => hour.hour.slice(0, 10) === entry.day);
     const sum = (field: string) => that.reduce((total: number, hour: any) => total + hour[field], 0);
-    assert.deepEqual([entry.events, entry.failed_events, entry.heard, entry.ai], [sum("used"), sum("failed"), sum("heard"), sum("ai")], entry.day);
+    assert.deepEqual([entry.events, entry.quiet, entry.failed_events, entry.heard, entry.ai], [sum("used") + sum("quiet"), sum("quiet"), sum("failed"), sum("heard"), sum("ai")], entry.day);
   }
   // 90 days by default, one a day, the last today; a year at most.
   const days = (await call(access_token, "daily")).structuredContent.rows;

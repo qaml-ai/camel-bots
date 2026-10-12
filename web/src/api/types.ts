@@ -20,13 +20,16 @@ export type Me = z.infer<typeof meSchema>;
 
 /**
  * The team's dashboard (`/ops`): what /ops/mcp's tools answer (GET /api/ops/:tool), row for row. Counts, names and
- * times only. Times are ISO strings or null. Fields added since (`untracked_7d`, the hours' `used` and the rest) are
- * optional: a page deployed before its API, or a half-done deploy, still parses an older node's rows.
+ * times only. Times are ISO strings or null. Fields added since (`untracked_7d`, `quiet_7d`, the hours' `used` and the
+ * rest) are optional: a page deployed before its API, or a half-done deploy, still parses an older node's rows.
+ * `events_7d` counts used events, quiet ones included; `quiet_7d` says how many of them were quiet (the bot worked
+ * without posting: saved data, called an outside service, used AI).
  */
 const at = z.string().nullable();
 export const opsUserSchema = z.object({
   id: z.string(), name: z.string(), joined: at, ref: z.string().nullable(), team: z.boolean(), last_signin: at, last_seen: at,
-  bots: z.number(), live_bots: z.number(), events_7d: z.number(), failed_7d: z.number(), untracked_7d: z.number().optional(), people_reached_7d: z.number(), last_bot_event: at,
+  bots: z.number(), live_bots: z.number(), events_7d: z.number(), quiet_7d: z.number().optional(), failed_7d: z.number(), untracked_7d: z.number().optional(),
+  people_reached_7d: z.number(), last_bot_event: at,
   own_apps: z.array(z.object({ name: z.string(), status: z.string() })), dm_turns: z.number(), builder_turns_14d: z.number(),
   // Optional: an API from before them (a half-done deploy) answers rows without them. Missing is unknown, not zero.
   /** Messages to camel-builder (web, DMs, the ChatGPT app; before those were counted, rebuilt from its history): ever, and the last 7 and 30 UTC days. */
@@ -39,19 +42,21 @@ export const opsUserSchema = z.object({
 export type OpsUser = z.infer<typeof opsUserSchema>;
 export const opsBotSchema = z.object({
   id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), owner_id: z.string(), team: z.boolean(), created: at,
-  live_version: z.number().nullable(), published: at, runs_on: z.string(), servers: z.number(), events_7d: z.number(), failed_7d: z.number(),
-  untracked_7d: z.number().optional(), people_reached_7d: z.number(), last_event: at, paused: z.boolean(),
+  live_version: z.number().nullable(), published: at, runs_on: z.string(), servers: z.number(), events_7d: z.number(), quiet_7d: z.number().optional(),
+  failed_7d: z.number(), untracked_7d: z.number().optional(), people_reached_7d: z.number(), last_event: at, paused: z.boolean(),
 });
 export type OpsBot = z.infer<typeof opsBotSchema>;
 export const opsSignupSchema = z.object({ day: z.string(), source: z.string(), count: z.number() });
 export type OpsSignup = z.infer<typeof opsSignupSchema>;
 /**
- * events_hourly's row: an hour's or (by day) a UTC day's events of one kind. `ok` splits into used, ai, heard and
- * untracked (src/ops/queries.ts USAGE_SQL); a failed event is in `failed` only. An older node's rows have none of them.
+ * events_hourly's row: an hour's or (by day) a UTC day's events of one kind. `ok` splits into used (something people
+ * see), quiet (work without posting), ai, heard and untracked (src/ops/queries.ts USAGE_SQL); a failed event is in
+ * `failed` only. An older node's rows have none of them, or (from before quiet was) all but quiet: its quiet work is
+ * in heard.
  */
 export const opsHourSchema = z.object({
   hour: z.string(), kind: z.string(), ok: z.number(), failed: z.number(), team: z.boolean(),
-  used: z.number().optional(), ai: z.number().optional(), heard: z.number().optional(), untracked: z.number().optional(),
+  used: z.number().optional(), quiet: z.number().optional(), ai: z.number().optional(), heard: z.number().optional(), untracked: z.number().optional(),
 });
 export type OpsHour = z.infer<typeof opsHourSchema>;
 /**
@@ -63,8 +68,11 @@ export const opsDaySchema = z.object({
   day: z.string(), signups: z.number(), builders_active: z.number(), builder_messages: z.number(), active_users: z.number(),
   bots_created: z.number(), bots_first_live: z.number(), versions_published: z.number(),
   bots_active: z.number(), events: z.number(), failed_events: z.number(), people_reached: z.number(),
-  /** Bot events sorted as events_hourly's (used ones in events): ones bots only heard, and AI work. Optional: an older node's rows have neither. */
-  heard: z.number().optional(), ai: z.number().optional(),
+  /**
+   * Bot events sorted as events_hourly's (used ones in events, quiet ones included): of those, the quiet ones; ones bots
+   * only heard; and AI work. Optional: an older node's rows lack them.
+   */
+  quiet: z.number().optional(), heard: z.number().optional(), ai: z.number().optional(),
 });
 export type OpsDay = z.infer<typeof opsDaySchema>;
 /** Which events_hourly rows: per UTC hour over the last `hours` (1 to 168), or per UTC day over the last `days` (1 to 90). */

@@ -63,8 +63,8 @@ Every command takes `--json` for the raw answer.
 
 | command | what it shows |
 |---|---|
-| `users` | Every user, last seen first. Shows signup time and `ref` (the link they came from), last seen (any signed-in request, updated at most every 5 min and at a new UTC day's first), builder msgs (every message they sent camel-builder, ever: `builder_daily`), bots live/draft, their bots' last 24 h (events where they were used, failures, and events they only heard: [what "used" means](#what-used-means)), and their own Discord apps with status (and gateway state when it isn't connected). |
-| `bot <id\|name>` | One bot. Shows the owner, whether it is paused, the released version, which node serves it, the time of its last event, and its 24 h counts (used, failed, heard). Then the manifest (commands, schedules, agents with model, tools), its channels by server and channel name, and its own app's status with recent gateway changes. Then its last 25 events with errors, and its last 5 versions. A name shared by several bots answers 409 with their ids. |
+| `users` | Every user, last seen first. Shows signup time and `ref` (the link they came from), last seen (any signed-in request, updated at most every 5 min and at a new UTC day's first), builder msgs (every message they sent camel-builder, ever: `builder_daily`), bots live/draft, their bots' last 24 h (events where they were used, how many of those quietly, failures, and events they only heard: [what "used" means](#what-used-means)), and their own Discord apps with status (and gateway state when it isn't connected). |
+| `bot <id\|name>` | One bot. Shows the owner, whether it is paused, the released version, which node serves it, the time of its last event, and its 24 h counts (used, of those quietly, failed, heard). Then the manifest (commands, schedules, agents with model, tools), its channels by server and channel name, and its own app's status with recent gateway changes. Then its last 25 events with errors, and its last 5 versions. A name shared by several bots answers 409 with their ids. |
 | `errors [--since 1h]` | Everything that failed in the window. Handler failures are grouped by bot, event kind, reason and error kind (the error's first line with numbers folded). Then camel-builder tool errors by tool and error, failed builder turns, API 5xx by route, shared gateway closes, stalls and fatal closes, own apps' gateway changes, and inbox events given up. `--since` takes `30m`, `6h` or `2d` (1 minute to 30 days). |
 | `apps` | Every own Discord app, the broken ones first. Shows the owner, its bot, status (`ready`, `needs_token`, `disabled`, `deleted`: deleted on Discord) and why, gateway state and since when, and its last gateway event. |
 | `signups [--since 24h]` | The funnel. Ideas from links (`/new?prompt=…&ref=…`) by ref, and how many became bots. Then, per new user: signup, ref, first builder message (its time while `ops_events` has it, 14 days, else its UTC day from `builder_daily`), first publish, first install (put in a channel). Above them: signed up, then used the builder, then published, then installed. Landing-page visits aren't counted (nothing tracks them). |
@@ -81,9 +81,10 @@ Every command takes `--json` for the raw answer.
 
 Most of it is the product's own tables: `users`, `app_bots`, `discord_bots`, `discord_apps`, `bot_events`, `event_inbox`,
 `app_nodes`, `nodes`, and so on. `bot_events` has a row for every event a live bot's handler ran on (src/app/dispatcher.ts
-`record`), whether or not it did anything: its kind, outcome and timings, who and where (`guild`, `channel`), and
-`acted`, whether the handler did something people see in Discord ([what "used" means](#what-used-means)). What was only
-a log line before is now also an `ops_events` row, kept 14 days:
+`record`), whether or not it did anything: its kind, outcome and timings, who and where (`guild`, `channel`), `acted`,
+whether the handler did something people see in Discord, and `worked`, whether it did work people may not see (saved
+data, called an outside service, used AI, set or cancelled a schedule): [what "used" means](#what-used-means). What was
+only a log line before is now also an `ops_events` row, kept 14 days:
 
 | kind | written by | detail |
 |---|---|---|
@@ -245,28 +246,30 @@ Every tool answers `{ rows: [...] }` (`health` adds a `summary`), and is annotat
 
 | tool | arguments | one row per |
 |---|---|---|
-| `users` | none | account: `id, name, joined, ref, team, last_signin, last_seen, bots, live_bots, events_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d` |
-| `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_event, paused` |
+| `users` | none | account: `id, name, joined, ref, team, last_signin, last_seen, bots, live_bots, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_bot_event, own_apps [{name, status}], dm_turns, builder_turns_14d, builder_messages_total, builder_messages_7d, builder_messages_30d, first_builder_message_day, last_builder_message_day, active_days_30d` |
+| `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, quiet_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_event, paused` |
 | `signups_daily` | `days` (1 to 365, default 90) | UTC day and source, outside the team only: `day, source` (the ref, or `direct`), `count` |
-| `events_hourly` | `by` (`hour`, the default, or `day`); `hours` (by hour: 1 to 168, default 72); `days` (by day: 1 to 90 UTC days, today's included, default 30) | UTC hour (or day) and event kind: `hour` (the hour's or the day's start), `kind, team, ok, failed, used, ai, heard, untracked` |
+| `events_hourly` | `by` (`hour`, the default, or `day`); `hours` (by hour: 1 to 168, default 72); `days` (by day: 1 to 90 UTC days, today's included, default 30) | UTC hour (or day) and event kind: `hour` (the hour's or the day's start), `kind, team, ok, failed, used, quiet, ai, heard, untracked` |
 | `findings` | `days` (1 to 30, default 7) | finding, open first: `id, check, severity, class, summary, state, opened_at, last_seen_at, resolved_at, emailed, key` (stable per problem, like `silent_bot:<bot>`: de-duplicate by it), `detail` (the check's numbers and ids; its text redacted) |
 | `health` | none | node seen in the last hour: `node, live, bots, sha, started_at, gateway`; `summary`: open findings, camelRun spend and cap, guilds, gateway closes/stalls/fatal in 24 h, last deploy |
-| `daily` | `days` (1 to 365, default 90) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, signups, builders_active, builder_messages, active_users, bots_created, bots_first_live, versions_published, bots_active, events, failed_events, people_reached, heard, ai` |
+| `daily` | `days` (1 to 365, default 90) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, signups, builders_active, builder_messages, active_users, bots_created, bots_first_live, versions_published, bots_active, events, failed_events, people_reached, quiet, heard, ai` |
 | `servers` | none | Discord server our apps are in (one row per server, never one twice), biggest first: `guild, name, apps` (each of our apps in it, as `bots`' `runs_on`; own apps that are ready), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at` (our first app's), `counted_at, owner_is_builder, bots, events_7d, people_reached_7d, team`. See "The servers bots are in" |
 | `bot_insights` | `category` (one of the profiler's), `risk` (`review`) | published bot, needs a look first: `id, name, owner, team, live_version, profiled_version, stale, category, tags, summary, features, risk, risk_reasons, status, profiled_at`; `summary`: the month's profiler spend and its cap |
 | `reports` | `days` (1 to 30, default 7) | camel-builder issue report, newest first: `id, at, kind, user_id, user_name, summary, emailed, replies` (how many the team sent) |
 | `errors` | `hours` (1 to 720, default 24) | error group, what `scripts/ops.ts errors` shows: `source` (`handler`, `builder_tool`, `builder_turn`, `http_5xx`, `gateway`, `app_gateway`, `inbox_dropped`), `subject` (bot, tool, user id, route, node or app), `name, kind, reason, count, users, last_at, error` (the latest example) |
 
 `team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). The 7-day
-counts sort events as [below](#what-used-means): `events_7d` the used ones, `failed_7d` every failed one, `heard_7d` the
-ones a bot only heard, `untracked_7d` the ones from before that was recorded, and `people_reached_7d` the distinct
-Discord users with a used one (never named). `last_bot_event` and `last_event` are the latest event of any kind. In
-`events_hourly`, `ok` and `failed` count every event as before, and `used + ai + heard + untracked = ok`. What the
-tools never answer is [below](#what-the-tools-never-answer).
+counts sort events as [below](#what-used-means): `events_7d` the used ones (quiet ones included), `quiet_7d` how many of
+those were quiet, `failed_7d` every failed one, `heard_7d` the ones a bot only heard, `untracked_7d` the ones from before
+that was recorded, and `people_reached_7d` the distinct Discord users with a used one, quiet or not (never named).
+`last_bot_event` and `last_event` are the latest event of any kind. In `events_hourly`, `ok` and `failed` count every
+event as before, and `used + quiet + ai + heard + untracked = ok`: there `used` is the visible use alone, so the chart
+can draw quiet use as its own layer, and every usage figure elsewhere is its `used + quiet`. What the tools never answer
+is [below](#what-the-tools-never-answer).
 
 In `servers`, a server's apps' rows are merged: its name and details are the freshest that has them, its counts the
-latest counted; `bots` are all of its apps' bots, and `events_7d` and `people_reached_7d` theirs (used events, as in
-`bots`), a person once however many of them they used, and the bots' everywhere (bot_events has no server, so a bot in two servers counts in both). `owner_is_builder` is whether the
+latest counted; `bots` are all of its apps' bots, and `events_7d` and `people_reached_7d` theirs (used events, quiet
+ones included, as in `bots`), a person once however many of them they used, and the bots' everywhere (bot_events has no server, so a bot in two servers counts in both). `owner_is_builder` is whether the
 server's owner made one of those bots (null until Discord said the owner), and `team` means every bot in it is the
 team's. `bots`' `servers` counts distinct servers (a bot in five channels of one server is in one).
 
@@ -278,9 +281,10 @@ days with today, `builder_turns_14d` the last 14 (kept for the dashboard page), 
 `daily` is the growth series. `builders_active` and `builder_messages` are `builder_daily`'s, `active_users` is
 `user_days`', `bots_first_live` counts bots whose first version was published that day and `versions_published` every
 version (both from `bot_versions`, so a deleted bot's go with it), and `bots_active`, `events`, `failed_events`,
-`people_reached` (distinct Discord users; a schedule's event has none), `heard` and `ai` are that day's `bot_events`,
-sorted as `events_hourly` by day sorts them ([what "used" means](#what-used-means)): `events` the used ones,
-`bots_active` and `people_reached` the bots and people with one, so the growth series and Bot activity agree; an event of a bot
+`people_reached` (distinct Discord users; a schedule's event has none), `quiet`, `heard` and `ai` are that day's
+`bot_events`, sorted as `events_hourly` by day sorts them ([what "used" means](#what-used-means)): `events` the used
+ones (`events_hourly`'s `used + quiet`), `quiet` how many of those were quiet, `bots_active` and `people_reached` the bots
+and people with a used one, so the growth series and Bot activity agree; an event of a bot
 since deleted counts as outside the team, as in `events_hourly`. It reads `bot_events` one day at a time through
 `bot_events_at`, so a year is 365 index ranges and never one sort of the whole year: about 1.5 s for 4 million events
 on a laptop. It grows with the events; past that, roll closed days up into a table.
@@ -300,20 +304,26 @@ tests/ops-mcp.test.ts checks the allowlist, the token audiences, the schemas and
 
 Every message in a channel a bot is in runs that bot's handler and records an event, even when the bot does nothing
 with it, so counting events counts how chatty its servers are, not how much it is used. The usage figures (the tools'
-`events_7d`, `people_reached_7d` and `used`, the page's figures, funnel and Bot activity, the operator API's 24 h counts,
-the daily digest) count an event only when the bot was used. Each event is one of five (`USAGE_SQL` in
-src/ops/queries.ts, the one definition all of them read):
+`events_7d`, `people_reached_7d`, `events` and `bots_active`, the page's figures, funnel and Bot activity, the operator
+API's 24 h counts, the daily digest) count an event only when the bot was used: seen or quiet. Each event is one of six
+(`USAGE_SQL` in src/ops/queries.ts, the one definition all of them read):
 
 - **failed**: its handler failed, whatever the event was. Counted in `failed_7d` and `failed` (the chart's red), never
   as use or as chatter.
 - **used**: a command, or a button, menu or form (`interaction`): a person chose to use the bot. Or any other event (a
   message, reaction, member join or leave, schedule) in which the bot did something people see in Discord:
   `bot_events.acted`.
+- **quiet**: one of those others in which the bot did nothing people see but did work: `worked` and not `acted`. An XP
+  or leveling counter, a message logger, a bot that saves data or calls an outside service. It is use: every usage
+  figure counts it with **used**, and the tools say it apart too (`quiet_7d`, `quiet`), so the team can tell visible
+  replies from quiet work. The page's "Worked quietly" layer.
 - **ai**: an agent's turn ending (`agent`) or its call of one of the bot's tools (`tool`): the bot's AI at work on what
   an event that counted already asked (the command, or the message or schedule that started the turn, which acted), so
   one question counts once. The chart's "AI working" layer; in no usage figure.
-- **heard**: a message, reaction, member join or leave, or schedule the bot ran on and did nothing visible for. How
-  chatty a server is: `heard_7d`, `heard`, and the page's "Show events bots saw but didn't act on".
+- **heard**: a message, reaction, member join or leave, or schedule the bot ran on and did nothing for, seen or not. How
+  chatty a server is: `heard_7d`, `heard`, and the page's "Show events bots saw but didn't act on". One recorded after
+  `acted` but before `worked` (migrations/065: a node from that week, or a half-done deploy) is heard unless it acted,
+  as it was then.
 - **untracked**: one of those recorded before `acted` was (migrations/063). In no figure, and said apart
   (`untracked_7d`, the page's note by its figures and under the chart, the digest): they leave the 7-day counts a week
   after that release, so usage looks low that first week. Nothing guesses what they did.
@@ -330,20 +340,34 @@ comes later, through the turn). Reads (`fetchMessages`, `fetchMember`, `listRole
 Discord, a delete of something already gone (a role's counts only on a retry its ledger says was this event's own), and
 the host clearing a "thinking…" nobody answered don't count. A preview's runs are never in `bot_events`.
 
-Known undercount: `acted` is read when the handler returns. A call the handler didn't await (`ctx.discord.send(...)`
-without `await`) can land after that, and its event is then recorded as heard though people saw the message.
+`worked` (src/app/dispatcher.ts `runHere`) is true once one of these has succeeded during the handler: a `ctx.fetch`
+(any HTTP status: the request was made), `ctx.ai`, `transcribe` or `images.generate`, a schedule set (`every`, `at`)
+or one cancelled that was there, or rows changed in the bot's own database that its commit kept. A refused or failed
+call doesn't count, nor does cancelling a schedule that wasn't there. The rows are the storage's own word
+(`BotDatabase.wrote`, asked once the handler returns and before the delivery's own row goes in): a changeset holding
+rows, outside any transaction the bot left open. A table made with no rows, rows put back as they were, a transaction
+the bot rolled back, and a failed handler's writes (all rolled back) don't count; nor does camel's own row for the
+delivery. That asks the bot's SQLite worker once more per event that ran ok, and builds the changeset the commit builds
+anyway (empty, and nothing to build, for an event that wrote nothing). `acted` and `worked` are apart: a reply that also
+saved something has both, and it is used. A failed event keeps the `worked` of its calls (a fetch happened) but not of
+its rolled-back rows; it is failed either way.
+
+Known undercount: `acted` and `worked` are read when the handler returns. A call the handler didn't await
+(`ctx.discord.send(...)` without `await`) can land after that, and its event is then recorded as heard though people saw
+the message.
 
 ## The team's dashboard page (/ops)
 
 `https://bots.camelai.com/ops` is the team's product dashboard, in the app itself: no claude.ai account or connector
 needed. It shows outside users' sign-ups, the funnel (signed up, made a bot, published, a bot in use), sign-ups by
-day and source, bot activity (used events stacked by what bots did, their AI's work, failures on top in red, and on a
+day and source, bot activity (used events stacked by what bots did, "Worked quietly" its own layer beside the messages
+they responded to, their AI's work, failures on top in red, and on a
 switch what bots saw but didn't act on; per hour in the viewer's time over 24 hours or 7 days, per UTC day over 30 or
 90 days), every account and
 bot (search, sort, the team's on a switch), and health: open findings with their class, nodes, camelRun spend against the cap, the last
-deploy and the shared gateway. Its usage figures count used events only ([what "used" means](#what-used-means)), and
+deploy and the shared gateway. Its usage figures count used events only, quiet ones included ([what "used" means](#what-used-means)), and
 while the week has untracked events a line by them says how many they leave out. Rows from a node older than the page
-(a half-done deploy) still show: their events count as untracked.
+(a half-done deploy) still show: their events count as untracked, and a node's from before `worked` has no quiet layer.
 
 - **Who**: sign in with Discord as usual; only the `OPS_MCP_USERS` ids get data (the same list, checked on every
   request). Anyone else signed in sees "This page is for the camelBots team" and no data; signed out, Sign in with
@@ -543,8 +567,9 @@ Thresholds are in `THRESHOLDS` in src/ops/watcher.ts. Change them there and here
 The one email for everything but platform faults. Sent once a day after 15:00 UTC, claimed in `ops_state`, so one
 node sends it; it covers what came since the last one sent (`ops_state` `digest_at`; 24 hours the first time):
 
-- users, live bots, builder messages, events and failures (the rate over every event), and the rest apart: used, AI
-  working, only heard and not tracked yet (they add up); camelRun spend against the cap; the camel app's servers;
+- users, live bots, builder messages, events and failures (the rate over every event), and the rest apart: used (and how
+  many of those quietly), AI working, only heard and not tracked yet (they add up); camelRun spend against the cap; the
+  camel app's servers;
 - the funnel in one line, and builder, 5xx and inbox totals;
 - the findings by class: how many are new (opened since the last digest) and how many ongoing (opened before, still
   open or resolved since; never repeated as new), the count per check, and the top 5 (new first), each with its

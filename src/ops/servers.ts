@@ -212,9 +212,9 @@ const createdAt = (id: string) => isSnowflake(id) ? new Date(Number((BigInt(id) 
  * ready own app's for it (kept apart in discord_guilds and app_guilds) merged by its id. `apps` names each app in it;
  * its name and details are the freshest row's that has them (a row's freshness: its gateway write or its count, the
  * later), its member and online counts the latest counted, `joined_at` when the first of our apps joined. Our bots in
- * it are all of theirs, and their last 7 days' used events (USAGE_SQL, as the bots tool's events_7d): counted by bot,
- * so a bot's events and people count in each server it is in; the week's are read once, as (bot, person) pairs, and a
- * person reached by two of its bots is one. Never the owner's id, nor anything of a message.
+ * it are all of theirs, and their last 7 days' used events, quiet ones included (USAGE_SQL, as the bots tool's
+ * events_7d): counted by bot, so a bot's events and people count in each server it is in; the week's are read once, as
+ * (bot, person) pairs, and a person reached by two of its bots is one. Never the owner's id, nor anything of a message.
  */
 export async function dashboardServers(db: Db, team: string[]) {
   const { rows } = await db.query(`
@@ -241,7 +241,7 @@ export async function dashboardServers(db: Db, team: string[]) {
     features as (select distinct on (guild) guild, features from installs where features is not null order by guild, fresh desc),
     bots as (select i.guild, array_agg(distinct x.bot) as bots from installs i cross join lateral unnest(i.bots) x (bot) group by i.guild),
     pairs as materialized (
-      select e.bot, e.user_id, count(*)::int as n from bot_events e where e.at > now() - interval '7 days' and ${USAGE_SQL("e")} = 'used' group by e.bot, e.user_id
+      select e.bot, e.user_id, count(*)::int as n from bot_events e where e.at > now() - interval '7 days' and ${USAGE_SQL("e")} in ('used', 'quiet') group by e.bot, e.user_id
     ),
     week as (
       select b.guild, sum(p.n)::int as events_7d, count(distinct p.user_id)::int as people_reached_7d
