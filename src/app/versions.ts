@@ -1,13 +1,18 @@
 import type pg from "pg";
-import type { BotManifest, BotVersion } from "../types.ts";
+import type { BotManifest, BotVersion, HandlerName } from "../types.ts";
 
-/** What a version was built from (all optional: scripts/release.ts keeps no source). */
+/** What a version was built from, and what its code has (all optional: scripts/release.ts keeps no source). */
 export interface VersionSource {
   sourceHash?: string;
   /** The pinned camelRun snapshot of its sources (src/api/drafts.ts). */
   snapshot?: string;
   releasedBy?: string;
   rolledBackFrom?: number;
+  /**
+   * Which handlers its code has, as bundling found them (`bundleBot`), or a rollback's `loadScript` found them again:
+   * whether a message is routed to it. Left out, its first message works them out (src/app/dispatcher.ts).
+   */
+  handlers?: HandlerName[];
 }
 
 /**
@@ -20,15 +25,24 @@ export class Versions {
 
   /**
    * Store a new version (the next number for the bot), with what it was built from when known: the hash of its sources,
-   * their snapshot, who released it, and the version a rollback copied.
+   * their snapshot, who released it, the version a rollback copied, and its handlers.
    */
   async create(bot: string, script: string, manifest: BotManifest, from: VersionSource = {}): Promise<BotVersion> {
     const { rows } = await this.db.query(`
-      insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from)
-      values ($1, (select coalesce(max(version), 0) + 1 from bot_versions where bot = $1), $2, $3, $4, $5, $6, $7)
+      insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers)
+      values ($1, (select coalesce(max(version), 0) + 1 from bot_versions where bot = $1), $2, $3, $4, $5, $6, $7, $8)
       returning version, extract(epoch from created_at) * 1000 as created_at`,
-      [bot, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null]);
-    return { bot, version: rows[0].version, script, manifest, createdAt: Math.round(Number(rows[0].created_at)) };
+      [bot, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null]);
+    return { bot, version: rows[0].version, script, manifest, ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
+  }
+
+  /**
+   * Keep the handlers of a version made before they were kept, once worked out (src/app/dispatcher.ts), never over ones
+   * it has: whether they were kept.
+   */
+  async fillHandlers(bot: string, version: number, handlers: HandlerName[]): Promise<boolean> {
+    const { rowCount } = await this.db.query("update bot_versions set handlers = $3 where bot = $1 and version = $2 and handlers is null", [bot, version, handlers]);
+    return !!rowCount;
   }
 
   /** Point the bot at `version`, in `client`'s transaction when given (the release syncs schedules in the same one). */
@@ -42,8 +56,9 @@ export class Versions {
 
   async get(bot: string, version: number, client: pg.Pool | pg.PoolClient = this.db): Promise<BotVersion | null> {
     const { rows } = await client.query(`
-      select version, script, manifest, extract(epoch from created_at) * 1000 as created_at from bot_versions where bot = $1 and version = $2`, [bot, version]);
-    return rows[0] ? { bot, version: rows[0].version, script: rows[0].script, manifest: rows[0].manifest, createdAt: Math.round(Number(rows[0].created_at)) } : null;
+      select version, script, manifest, handlers, extract(epoch from created_at) * 1000 as created_at from bot_versions where bot = $1 and version = $2`, [bot, version]);
+    const row = rows[0];
+    return row ? { bot, version: row.version, script: row.script, manifest: row.manifest, ...(row.handlers ? { handlers: row.handlers } : {}), createdAt: Math.round(Number(row.created_at)) } : null;
   }
 
   /** The version the bot runs, or null when it has none released. */

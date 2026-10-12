@@ -282,6 +282,51 @@ test("an app's servers are kept from its GUILD_CREATE, GUILD_UPDATE and GUILD_DE
   assert.deepEqual(errors, []);
 });
 
+test("a bot whose released code has no message handler gets no message, so no inbox row; where it isn't added is unheard as before", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  const commands = { commands: [{ name: "roll", description: "Roll" }] };
+  const inboxed: Array<{ key: string; bots: string[] }> = [];
+  const unheard: string[][] = [];
+  const gateways = new AppGateways({
+    apps, directory, dispatch: () => { throw new Error("the inbox takes them"); },
+    inbox: async (key, events) => { inboxed.push({ key, bots: events.map(event => event.bot) }); },
+    unheard: async (bot, guild, channel) => { unheard.push([bot, guild, channel]); },
+    intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {},
+  });
+  after(() => gateways.stop());
+  await gateways.reconcile();
+  await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 2 && p.d.token === app.token)));
+  const conn = gateway.connections.find(c => c.received.some(p => p.op === 2 && p.d.token === app.token))!;
+  const send = (fields: object) => gateway.dispatch(conn, gateway.sessionOf(conn)!, "MESSAGE_CREATE", { id: snowflake(), guild_id: GUILD, content: "hi", ...fields });
+  const OWNER = { id: ANA, username: "ana" };
+
+  // A release with a message handler hears its channel, and so does one whose handlers aren't known (as before).
+  await directory.setManifest("mochi", commands, ["message", "command"]);
+  send({ channel_id: CHANNEL, author: USER });
+  await until(() => inboxed.length === 1);
+  await directory.setManifest("mochi", commands, null);
+  send({ channel_id: CHANNEL, author: USER });
+  await until(() => inboxed.length === 2);
+  // One of slash commands only: its channel, a mention, a DM would run nothing, so they aren't written.
+  await directory.setManifest("mochi", commands, ["command"]);
+  send({ channel_id: CHANNEL, author: USER });
+  send({ channel_id: OTHER, author: USER, content: `<@${app.botUserId}> hi` });
+  send({ channel_id: "400000000000000001", guild_id: undefined, author: USER });
+  // Its owner where it isn't added: unheard, as before.
+  send({ channel_id: OTHER, author: OWNER });
+  await until(() => unheard.length === 1);
+  // (A handoff waits for the messages being handled.)
+  await gateways.handoff();
+  assert.deepEqual(unheard, [["mochi", GUILD, OTHER]]);
+  assert.deepEqual(inboxed.map(entry => entry.bots), [["mochi"], ["mochi"]]);
+});
+
 test("a drain hands each app's session off and the next holder resumes it; a token reset without a close goes needs_token", { skip, timeout: 60_000 }, async () => {
   const directory = new PgBotDirectory(pg!.db);
   const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });

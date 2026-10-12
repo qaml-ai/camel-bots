@@ -66,6 +66,38 @@ for (const [label, make, skipped] of implementations) {
     assert.deepEqual(await d.guildBots(guild), []);
   });
 
+  test(`${label}: the released handlers ride with the manifest, and an older version's are filled in only while it is released`, { skip: skipped }, async () => {
+    const d = make();
+    const { a, b, name, guild } = ids();
+    await d.upsertBot({ id: a, name: name("mochi") });
+    await d.bind(a, guild, [C1]);
+    const v1 = { commands: [{ name: "roll", description: "Roll" }] };
+    // A version made before handlers were kept: not known, so left out.
+    await d.setManifest(a, v1, null);
+    assert.equal((await d.guildBots(guild))[0]!.handlers, undefined);
+    await d.fillHandlers(a, v1, ["command"]);
+    assert.deepEqual((await d.guildBots(guild))[0]!.handlers, ["command"]);
+    // Never over ones it has, nor onto another release's manifest.
+    await d.fillHandlers(a, v1, ["message", "command"]);
+    assert.deepEqual((await d.guildBots(guild))[0]!.handlers, ["command"]);
+    const v2 = { commands: [{ name: "roll", description: "Roll two" }] };
+    await d.setManifest(a, v2, null);
+    await d.fillHandlers(a, v1, ["command"]);
+    assert.equal((await d.guildBots(guild))[0]!.handlers, undefined, "v1's handlers don't land on v2");
+    await d.setManifest(a, v2, ["message", "command"]);
+    // A resync of the same release (handlers left out) keeps them.
+    await d.setManifest(a, v2);
+    assert.deepEqual((await d.guildBots(guild))[0]!.handlers, ["message", "command"]);
+
+    // A bring-your-own app's bot carries them too, for its gateway.
+    const app = await makeApp(label);
+    await d.createBot({ id: b, name: name("pebble"), app });
+    assert.equal((await d.appBot(app))!.handlers, undefined);
+    await d.setManifest(b, v1, ["command"]);
+    assert.deepEqual((await d.appBot(app))!.handlers, ["command"]);
+    assert.deepEqual(await d.bot(b), { id: b, name: name("pebble"), app }, "its profile is only its profile");
+  });
+
   test(`${label}: names and prefixes can't collide in a guild, renames included`, { skip: skipped }, async () => {
     const d = make();
     const { a, b, name, guild, other } = ids();

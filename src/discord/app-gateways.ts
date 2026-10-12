@@ -41,7 +41,7 @@ import { Gateway, SessionLimitError, dispatchKey, type DispatchMeta, type Sessio
 import { MEMBER_TYPES, REACTION_TYPES, routeAppMember, routeAppReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
 import { appGuildEvent, appGuildInstalled, appGuildRemoved, type AppGuildEvent } from "./guilds.ts";
-import { routeAppMessage } from "./messages.ts";
+import { hearsMessages, routeAppMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
 
 export interface AppGatewaysOptions {
@@ -274,6 +274,9 @@ export class AppGateways {
             }
             return;
           }
+          // A message it would hear, but its released code has no message handler (when known): nothing would run, so
+          // no inbox row either. Heard all the same (it is added there), so not `unheard`.
+          if (type === "MESSAGE_CREATE" && !hearsMessages(bot)) return;
           const key = `app:${app.applicationId}:${type === "MESSAGE_CREATE" ? `MESSAGE_CREATE:${(data as RawMessage).id}` : dispatchKey(type, meta)}`;
           if (this.#options.inbox) return void (await this.#options.inbox(key, events));
           if (this.#options.claim && !(await this.#options.claim(key))) return;

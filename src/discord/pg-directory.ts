@@ -6,8 +6,8 @@
 
 import type { Db, Sql } from "../db.ts";
 import { transaction } from "../db.ts";
-import type { BotManifest, Snowflake } from "../types.ts";
-import { BindingConflict, checkCollision, validateChannels, validateProfile, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
+import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
+import { BindingConflict, checkCollision, validateChannels, validateProfile, type AppBot, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
 import { DETAIL_COLUMNS, detailUpdates, detailValues, type GuildDetails } from "./guilds.ts";
 
 interface BotRow {
@@ -104,9 +104,9 @@ export class PgBotDirectory implements BotDirectory {
     });
   }
 
-  async appBot(app: Snowflake): Promise<BotProfile | null> {
-    const { rows } = await this.#db.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.app = $1`, [app]);
-    return rows[0] ? profile(rows[0]) : null;
+  async appBot(app: Snowflake): Promise<AppBot | null> {
+    const { rows } = await this.#db.query<BotRow & { handlers: HandlerName[] | null }>(`select ${BOT_COLUMNS}, b.handlers from discord_bots b where b.app = $1`, [app]);
+    return rows[0] ? { ...profile(rows[0]), ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}) } : null;
   }
 
   async channels(bot: string, guild: Snowflake): Promise<Snowflake[]> {
@@ -123,9 +123,16 @@ export class PgBotDirectory implements BotDirectory {
     });
   }
 
-  async setManifest(bot: string, manifest: BotManifest | null): Promise<void> {
-    const { rowCount } = await this.#db.query("update discord_bots set manifest = $2, updated_at = now() where bot = $1", [bot, manifest === null ? null : JSON.stringify(manifest)]);
+  async setManifest(bot: string, manifest: BotManifest | null, handlers?: HandlerName[] | null): Promise<void> {
+    const json = manifest === null ? null : JSON.stringify(manifest);
+    const { rowCount } = handlers === undefined
+      ? await this.#db.query("update discord_bots set manifest = $2, updated_at = now() where bot = $1", [bot, json])
+      : await this.#db.query("update discord_bots set manifest = $2, handlers = $3, updated_at = now() where bot = $1", [bot, json, handlers]);
     if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
+  }
+
+  async fillHandlers(bot: string, manifest: BotManifest, handlers: HandlerName[]): Promise<void> {
+    await this.#db.query("update discord_bots set handlers = $3 where bot = $1 and handlers is null and manifest = $2::jsonb", [bot, JSON.stringify(manifest), handlers]);
   }
 
   async bot(id: string): Promise<BotProfile | null> {
@@ -134,11 +141,11 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
-    const { rows } = await this.#db.query<BotRow & { channels: string[]; manifest: BotManifest | null }>(
-      `select ${BOT_COLUMNS}, g.channels, b.manifest from discord_bindings g join discord_bots b using (bot) where g.guild = $1 and b.app is null order by b.bot`,
+    const { rows } = await this.#db.query<BotRow & { channels: string[]; manifest: BotManifest | null; handlers: HandlerName[] | null }>(
+      `select ${BOT_COLUMNS}, g.channels, b.manifest, b.handlers from discord_bindings g join discord_bots b using (bot) where g.guild = $1 and b.app is null order by b.bot`,
       [guild],
     );
-    return rows.map((row) => ({ bot: profile(row), channels: row.channels, manifest: row.manifest ?? null }));
+    return rows.map((row) => ({ bot: profile(row), channels: row.channels, manifest: row.manifest ?? null, ...(row.handlers ? { handlers: row.handlers } : {}) }));
   }
 
   async botGuilds(bot: string): Promise<Snowflake[]> {

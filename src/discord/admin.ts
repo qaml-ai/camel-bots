@@ -5,7 +5,7 @@
  * saved, so a release Discord can't take is refused rather than half-applied.
  */
 
-import type { BotManifest, Snowflake } from "../types.ts";
+import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { AppUnavailable, type DiscordApps } from "./apps.ts";
 import { ManifestError, botCommand, syncAppCommands, type CommandRegistrar, type SyncResult } from "./commands.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
@@ -43,12 +43,15 @@ export async function saveBotProfile(admin: DiscordAdmin, profile: BotProfile): 
   return (await admin.directory.bot(profile.id))?.app ? [] : admin.registrar.registerBot(profile.id);
 }
 
-/** A release or a rollback: point the bot at a version's manifest (null: no release) and re-register its commands. */
-export async function releaseBot(admin: DiscordAdmin, bot: string, manifest: BotManifest | null): Promise<SyncResult[]> {
+/**
+ * A release or a rollback: point the bot at a version's manifest (null: no release) and handlers (null: not known; left
+ * out, as they are, for a resync of the same release), and re-register its commands.
+ */
+export async function releaseBot(admin: DiscordAdmin, bot: string, manifest: BotManifest | null, handlers?: HandlerName[] | null): Promise<SyncResult[]> {
   const profile = await admin.directory.bot(bot);
   if (!profile) throw new ManifestError([`unknown bot ${bot}`]);
   if (manifest) botCommand(profile, manifest);
-  await admin.directory.setManifest(bot, manifest);
+  await admin.directory.setManifest(bot, manifest, handlers);
   // Under its own app, its commands are the app's alone: the shared app's guilds have nothing of it to change.
   if (profile.app) {
     await syncApp(admin, profile, manifest);
