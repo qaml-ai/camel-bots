@@ -46,7 +46,7 @@ declare module "camel-bots" {
   export interface CommandEvent extends EventBase {
     kind: "command";
     name: string;
-    /** By name; an `attachment` option's is the file picked (metadata and its `url`; ctx.fetch, ctx.transcribe and ctx.images take it as any attachment). */
+    /** By name; an `attachment` option's is the file picked (metadata and its `url`; ctx.fetch, ctx.transcribe, ctx.ai and ctx.images take it as any attachment). */
     options: Record<string, string | number | boolean | Attachment>;
     interaction: { id: Snowflake };
   }
@@ -234,6 +234,11 @@ declare module "camel-bots" {
     json?: boolean;
     /** Audio attachments (5 at most), transcribed first: the model reads their transcripts before the prompt. */
     audio?: Attachment[];
+    /**
+     * Images the model sees (4 at most; PNG, JPEG, GIF or WebP, 5 MiB each, and files 4 MiB in all): a message's
+     * attachments, or files. A prompt, messages or audio says what to do with them.
+     */
+    images?: Array<Attachment | BotFile>;
   }
 
   export interface Ctx {

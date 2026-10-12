@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, HANDLERS, type BotEvent, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type BotHost, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
 import { FILE_LIMITS } from "../discord/files.ts";
 import { errorText } from "./rpc.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
@@ -157,18 +157,19 @@ const sqlParams = (value: unknown) => {
 /** camelRun's limits on one audio file, and on the audio of one ctx.ai call or agent turn. */
 export const AUDIO_LIMITS = Object.freeze({ bytes: 25_000_000, seconds: 30 * 60, files: 5 });
 const DISCORD_CDN = ["cdn.discordapp.com", "media.discordapp.net"];
-/** An attachment's URL: on Discord's CDN, over https. */
-const attachmentUrl = (given: Record<string, unknown>, name: string) => {
+/** An attachment's URL: on Discord's CDN, over https, or one of the event's own (`own`: a preview's are on our origin). */
+const attachmentUrl = (given: Record<string, unknown>, name: string, own: ReadonlySet<string>) => {
   const url = string(given.url, `${name}.url`);
+  if (own.has(url)) return url;
   let host;
   try { const parsed = new URL(url); host = parsed.protocol === "https:" ? parsed.hostname : null; } catch { host = null; }
-  if (!host || !DISCORD_CDN.includes(host)) throw new TypeError(`${name} must be an attachment of a Discord message (its url on cdn.discordapp.com)`);
+  if (!host || !DISCORD_CDN.includes(host)) throw new TypeError(`${name} must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)`);
   return url;
 };
-/** An attachment of a message event, as audio to transcribe: its URL on Discord's CDN, and what it says of itself. */
-const audioInput = (value: unknown, name: string): AudioInput => {
+/** An attachment, as audio to transcribe: its URL (on Discord's CDN, or the event's own), and what it says of itself. */
+const audioInput = (value: unknown, name: string, own: ReadonlySet<string>): AudioInput => {
   const given = record(value, name);
-  const url = attachmentUrl(given, name);
+  const url = attachmentUrl(given, name, own);
   const contentType = optional(given.contentType, `${name}.contentType`, string);
   if (contentType && !/^(audio|video)\//.test(contentType)) throw new TypeError(`${name} is ${contentType}, not audio`);
   if (typeof given.size === "number" && given.size > AUDIO_LIMITS.bytes) throw new TypeError(`${name} is over 25 MB, the most transcription takes`);
@@ -178,11 +179,15 @@ const audioInput = (value: unknown, name: string): AudioInput => {
   const file = optional(given.name, `${name}.name`, string);
   return { url, ...(file ? { name: file } : {}), ...(contentType ? { contentType } : {}), ...(seconds !== undefined && seconds >= 0 ? { seconds } : {}) };
 };
-const audioList = (value: unknown) => {
+const audioList = (value: unknown, own: ReadonlySet<string>) => {
   if (!Array.isArray(value)) throw new TypeError("audio must be an array of attachments");
   if (value.length > AUDIO_LIMITS.files) throw new TypeError(`audio takes at most ${AUDIO_LIMITS.files} attachments`);
-  return value.map((entry, index) => audioInput(entry, `audio[${index}]`));
+  return value.map((entry, index) => audioInput(entry, `audio[${index}]`, own));
 };
+/** The URLs of an event's own attachments: a message's files, or a command's attachment options. */
+const ownAttachments = (event: BotEvent) => new Set(
+  (event.kind === "message" ? event.message.attachments ?? [] : event.kind === "command" ? Object.values(event.options) : [])
+    .flatMap(file => file && typeof file === "object" && typeof file.url === "string" ? [file.url] : []));
 const encodeRow = (row: SqlRow) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key,
   typeof value === "bigint" ? { $bigint: String(value) } : value instanceof Uint8Array ? { $bytes: Buffer.from(value).toString("base64") } : value]));
 
@@ -245,6 +250,7 @@ class EventFiles {
 /** The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. */
 function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }): ToolBridge {
   const files = new EventFiles();
+  const own = ownAttachments(event);
   /** A message's files, by handle (the prelude uploads a file's bytes first), as their bytes. */
   const message = (value: unknown): OutgoingMessage | string => {
     if (typeof value === "string") return value;
@@ -267,7 +273,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
     const given = record(value, at);
     const contentType = optional(given.contentType, `${at}.contentType`, string);
     if (given.handle === undefined) {
-      const url = attachmentUrl(given, at);
+      const url = attachmentUrl(given, at, own);
       if (contentType && !IMAGE_INPUT.types.includes(contentType)) throw new TypeError(`${at} is ${contentType}; images to edit are PNG, JPEG or WebP`);
       if (typeof given.size === "number" && given.size > IMAGE_INPUT.bytes) throw new TypeError(`${at} is over 25 MB, the most an image to edit may be`);
       return { url };
@@ -278,6 +284,18 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
     if (!type || !IMAGE_INPUT.types.includes(type)) throw new TypeError(`${at} is ${type ?? "of no known type"}; images to edit are PNG, JPEG or WebP (give its contentType)`);
     if (stored.data.byteLength > IMAGE_INPUT.bytes) throw new TypeError(`${at} is over 25 MB, the most an image to edit may be`);
     return { data: stored.data, contentType: type };
+  };
+  /** An image for ctx.ai's model: an attachment (camelRun fetches its URL) or an event's file; the host checks its type and size. */
+  const aiImage = (value: unknown, at: string): AiImage => {
+    const given = record(value, at);
+    const name = optional(given.name, `${at}.name`, string), contentType = optional(given.contentType, `${at}.contentType`, string);
+    if (given.handle === undefined) {
+      const url = attachmentUrl(given, at, own);
+      return { url, ...(name ? { name } : {}), ...(contentType ? { contentType } : {}), ...(typeof given.size === "number" ? { size: given.size } : {}) };
+    }
+    const stored = files.get(given.handle, at);
+    const file = name ?? stored.name, type = contentType ?? stored.contentType;
+    return { data: stored.data, ...(file ? { name: file } : {}), ...(type ? { contentType: type } : {}) };
   };
   let made = 0;
   // One statement at a time, in the order the bot made them (BotHost.sql): the guest sends its calls in order, and
@@ -344,14 +362,22 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
         return value.map(entry => ({ role: entry.role as "user" | "assistant", content: entry.content as string }));
       });
       const prompt = optional(args.prompt, "prompt", string), system = optional(args.system, "system", string), model = optional(args.model, "model", string);
-      const audio = optional(args.audio, "audio", audioList);
-      if (prompt === undefined && !messages && !audio?.length) throw new TypeError("ctx.ai takes a prompt, messages or audio");
-      return host.ai({ ...(prompt !== undefined ? { prompt } : {}), ...(messages ? { messages } : {}), ...(system !== undefined ? { system } : {}), ...(model ? { model } : {}), ...(args.json === true ? { json: true } : {}), ...(audio?.length ? { audio } : {}) });
+      const audio = optional(args.audio, "audio", value => audioList(value, own));
+      const images = optional(args.images, "images", value => {
+        if (!Array.isArray(value)) throw new TypeError("images must be an array of attachments or files");
+        return value.map((entry, index) => aiImage(entry, `images[${index}]`));
+      });
+      // Images alone reach the host, which says what they need with them.
+      if (prompt === undefined && !messages && !audio?.length && !images?.length) throw new TypeError("ctx.ai takes a prompt, messages or audio");
+      return host.ai({
+        ...(prompt !== undefined ? { prompt } : {}), ...(messages ? { messages } : {}), ...(system !== undefined ? { system } : {}), ...(model ? { model } : {}),
+        ...(args.json === true ? { json: true } : {}), ...(audio?.length ? { audio } : {}), ...(images?.length ? { images } : {}),
+      });
     },
     transcribe: args => {
       const options = optional(args.options, "options", record) ?? {};
       const language = optional(options.language, "language", string), prompt = optional(options.prompt, "prompt", string);
-      return host.transcribe(audioInput(args.audio, "the attachment"), { ...(language ? { language } : {}), ...(prompt ? { prompt } : {}) });
+      return host.transcribe(audioInput(args.audio, "the attachment", own), { ...(language ? { language } : {}), ...(prompt ? { prompt } : {}) });
     },
     schedule_every: args => {
       if (typeof args.spec !== "string" && typeof args.spec !== "number") throw new TypeError("spec must be a cron string or milliseconds");
@@ -382,7 +408,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
         if (!Object.values(given).every(entry => typeof entry === "string")) throw new TypeError("data's values must be strings");
         return given as Record<string, string>;
       });
-      const audio = optional(options.audio, "audio", audioList);
+      const audio = optional(options.audio, "audio", value => audioList(value, own));
       return host.agent.send(agentName(args.name), string(args.key, "key"), string(args.text, "text"), {
         ...(stream ? { stream } : {}), ...(user ? { user } : {}), ...(maxUsd !== undefined ? { maxUsd } : {}), ...(data ? { data } : {}), ...(audio?.length ? { audio } : {}),
       });

@@ -26,7 +26,7 @@ export interface MessageEvent extends EventBase {
   message: { id: Snowflake; content: string; mentionsBot: boolean; replyTo?: Snowflake; attachments?: Attachment[] };
 }
 
-/** A file on a message (Discord's CDN `url`, signed for about a day). `voice`: a voice message's recording. */
+/** A file on a message (its `url` on Discord's CDN, signed for about a day; in a preview, on our origin). `voice`: a voice message's recording. */
 export interface Attachment {
   id: Snowflake;
   name: string;
@@ -36,7 +36,7 @@ export interface Attachment {
   voice?: { seconds: number };
 }
 
-/** Audio for camelRun to transcribe, as the bridge checked it: an attachment's (Discord's CDN) URL. */
+/** Audio for camelRun to transcribe, as the bridge checked it: an attachment's URL (on Discord's CDN, or the event's own). */
 export interface AudioInput {
   url: string;
   name?: string;
@@ -50,7 +50,7 @@ export interface Transcript { text: string; language: string | null; seconds: nu
 export interface CommandEvent extends EventBase {
   kind: "command";
   name: string;
-  /** By option name; an `attachment` option's is the file (Discord's CDN URL, signed for about a day). */
+  /** By option name; an `attachment` option's is the file (its URL on Discord's CDN, signed for about a day; in a preview, on our origin). */
   options: Record<string, string | number | boolean | Attachment>;
   /** The interaction this answers (the edge acknowledges it; `ctx.reply` completes it). */
   /** `ephemeral`: the edge deferred privately (the command is `ephemeral` in the manifest), so replies are private. */
@@ -190,6 +190,9 @@ export interface ImageRequest {
 /** An image camelRun made. */
 export interface GeneratedImage { data: Uint8Array; contentType: string; width: number; height: number }
 
+/** An image `ctx.ai`'s model sees, as the bridge checked it: an attachment's URL and what it says of itself, or an event's file's bytes. */
+export type AiImage = { url: string; name?: string; contentType?: string; size?: number } | { data: Uint8Array; name?: string; contentType?: string };
+
 export type SqlValue = string | number | bigint | null | Uint8Array;
 export type SqlRow = Record<string, SqlValue>;
 
@@ -245,8 +248,8 @@ export interface BotHost {
     rollback(): Promise<void>;
   };
   fetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ status: number; headers: Record<string, string>; body: string }>;
-  /** `audio` is transcribed first, and its transcripts lead the input. */
-  ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean; audio?: AudioInput[] }): Promise<{ text: string; json?: unknown }>;
+  /** `audio` is transcribed first, and its transcripts lead the input; `images` go with it, for the model to see. */
+  ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean; audio?: AudioInput[]; images?: AiImage[] }): Promise<{ text: string; json?: unknown }>;
   /** camelRun's transcription of one audio attachment, billed to the bot's daily AI budget. */
   transcribe(audio: AudioInput, options: { language?: string; prompt?: string }): Promise<Transcript>;
   /** An image camelRun makes (or edits), billed to the bot's daily AI budget. */

@@ -315,6 +315,40 @@ test("files in previews: uploads attached to a message (a voice message too), th
   assert.equal((await fetch(`${node.url}${new URL(image.body.url).pathname}`)).status, 404);
 });
 
+const LOOKER = `
+  import type { Bot } from "camel-bots";
+  export default {
+    async message(event, ctx) {
+      const images = (event.message.attachments ?? []).filter(file => file.contentType?.startsWith("image/"));
+      await ctx.reply((await ctx.ai({ prompt: "Describe this picture", images })).text);
+    },
+  } satisfies Bot;`;
+
+test("pictures in previews: ctx.ai shows the model the test channel's images, by their links there, on the camel-builder budget", async () => {
+  const bot = (await call("POST", "/api/bots", { name: "looker", description: "Looks" })).body as { id: string; name: string };
+  const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
+  const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    return result.error ? result.text : JSON.parse(result.text);
+  };
+  await tool("open_bot", { bot: "looker" });
+  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
+  const volume = camelRun.volumes.get(volumeId)!;
+  volume.files.set("/bot.ts", { content: Buffer.from(LOOKER), version: ++volume.seq });
+  volume.files.set("/cat.png", { content: Buffer.from([137, 80, 78, 71]), version: ++volume.seq });
+
+  const asked = camelRun.runs.length;
+  const looked = await tool("preview", { bot: "looker", kind: "message", content: "looker, what is this?", attachments: [{ path: "/bot/cat.png" }] });
+  assert.equal(looked.outcome.ok, true, looked.outcome.error);
+  const [file] = looked.request.attachments;
+  assert.match(file.url, new RegExp(`^${publicUrl}/preview-files/pf_[0-9a-f]{32}$`));
+  // camelRun fetches it from its link in the test channel, as it would Discord's.
+  assert.deepEqual(camelRun.runs.slice(asked).map(run => run.input), [[{ type: "text", text: "Describe this picture" }, { type: "file", url: file.url, name: "cat.png", contentType: "image/png" }]]);
+  assert.equal(looked.costUsd, 0.02);
+  assert.equal(Number((await db.query("select count(*)::int as n from bot_ai_spend where bot = $1", [bot.id])).rows[0].n), 0);
+});
+
 const PEOPLE = `
   import type { Bot, Manifest } from "camel-bots";
   export const manifest = {

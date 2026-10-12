@@ -182,8 +182,8 @@ Every handler is optional and async. Every event has `bot`, `guild`, `channel`, 
 `content` "" and one attachment with `voice: { seconds }`. A schedule has no guild, channel or user; it has
 `scheduledAt`, `firedAt`, `data` and, for an alarm, `once: true`. Up to 25 commands, 25 options each, 25 choices each.
 Command and option names are 1-32 lowercase letters, digits, `-` or `_`; descriptions 1-100 characters. An
-`attachment` option asks for a file: `{ id, name, url, contentType, size }`, which `ctx.fetch`, `ctx.transcribe` and
-`ctx.images` take within their limits.
+`attachment` option asks for a file: `{ id, name, url, contentType, size }`, which `ctx.fetch`, `ctx.transcribe`,
+`ctx.ai` and `ctx.images` take within their limits.
 
 Each event runs on its own in a fresh sandbox: nothing in memory survives between events. Keep state in `ctx.sql` or
 `ctx.kv`. A handler gets 2 s of CPU and 30 s in all.
@@ -215,6 +215,10 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   (25 MB and 30 min at most; billed to the same budget).
   `ctx.ai({ prompt, audio: [attachment] })` and `agent.send(text, { audio: [attachment] })` transcribe it for you (5
   at most; `text` may be ""): `send(event.message.content, { audio: event.message.attachments?.filter(a => a.voice) })`.
+- `ctx.ai({ prompt, images })` shows the model pictures: attachments, or images made or bytes (4 at most; PNG, JPEG,
+  GIF or WebP, 5 MiB each; images made or bytes 4 MiB in all), with a prompt (or messages or audio) saying what to do
+  with them:
+  `ctx.ai({ prompt: "Describe this picture", images: event.message.attachments?.filter(a => /^image\/(png|jpeg|gif|webp)$/.test(a.contentType ?? "")) })`.
 - `ctx.images.generate({ prompt, size?, quality?, images? })`: an image (AI budget; about 10 s and $0.01, or up to a
   minute and $0.05 at `quality: "high"`); `images` (4 at most) to edit or combine. Put it in
   `files` (or edit it again) in the same event: `await ctx.reply({ files: [await ctx.images.generate({ prompt })] })`.

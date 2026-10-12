@@ -643,8 +643,8 @@ test("audio: a message's attachments reach the bot, and ctx.transcribe, ctx.ai a
   assert.deepEqual(logs.map(line => line.slice("info: ".length)), [
     JSON.stringify({ text: "heard", language: "en", seconds: 5.2 }),
     "the attachment is image/png, not audio",
-    "the attachment must be an attachment of a Discord message (its url on cdn.discordapp.com)",
-    "the attachment must be an attachment of a Discord message (its url on cdn.discordapp.com)",
+    "the attachment must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
+    "the attachment must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
     "the attachment is over 30 minutes, the most transcription takes",
     "the attachment is over 25 MB, the most transcription takes",
     "audio takes at most 5 attachments",
@@ -697,10 +697,82 @@ test("files: a message's files cross by handle, uploaded in chunks; images made 
     "a file's data must be base64 (or a Uint8Array)",
     "files[0] is no file of this event: an image or file is used in the event that made it",
     "size must be 1024x1024, 1536x1024, 1024x1536",
-    "images[0] must be an attachment of a Discord message (its url on cdn.discordapp.com)",
+    "images[0] must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
     "images[0] is of no known type; images to edit are PNG, JPEG or WebP (give its contentType)",
     "images takes at most 4",
     "a file is 10 MiB at most",
+  ]);
+});
+
+test("images for ctx.ai: a message's attachments, images made and bytes, checked; an event's own attachments off Discord's CDN too (a preview's), never links a schedule's data kept", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const [photo, kept, voice] = event.message.attachments;
+        const made = await ctx.images.generate({ prompt: "a camel" });
+        ctx.log((await ctx.ai({ prompt: "Describe these", images: [photo, kept, made, { name: "dot.gif", data: new Uint8Array([71, 73, 70]) }] })).text);
+        await ctx.ai({ images: [photo] });
+        await ctx.transcribe(voice);
+        const refuse = async (fn) => { try { await fn(); } catch (error) { ctx.log(error.message); } };
+        await refuse(() => ctx.ai({ prompt: "x", images: [{ ...photo, url: "https://example.com/a.png" }] }));
+        await refuse(() => ctx.ai({ prompt: "x", images: [{ ...kept, url: "https://bots.example/preview-files/pf_other" }] }));
+        await refuse(() => ctx.ai({ prompt: "x", images: [{ handle: "file-99", name: "a.png" }] }));
+        await refuse(() => ctx.ai({ prompt: "x", images: photo }));
+        // Not awaited: its bytes upload, and it is asked, before the event ends.
+        ctx.ai({ prompt: "And this", images: [{ name: "x.webp", data: "AQID", contentType: "image/webp" }] });
+      },
+      async command(event, ctx) {
+        await ctx.ai({ prompt: "What is it?", images: [event.options.file] });
+      },
+      async schedule(event, ctx) {
+        const refuse = async (fn) => { try { await fn(); } catch (error) { ctx.log(error.message); } };
+        await refuse(() => ctx.ai({ prompt: "x", images: [event.data.image] }));
+        await refuse(() => ctx.transcribe(event.data.voice));
+      },
+    };
+  `);
+  const photo = { id: "2", name: "image.png", url: "https://cdn.discordapp.com/attachments/c1/2/image.png?ex=1", contentType: "image/png", size: 100 };
+  const kept = { id: "3", name: "image.png", url: `https://bots.example/preview-files/pf_${"a".repeat(32)}`, contentType: "image/jpeg", size: 200 };
+  const voice = { id: "4", name: "voice-message.ogg", url: `https://bots.example/preview-files/pf_${"b".repeat(32)}`, contentType: "audio/ogg", size: 10, voice: { seconds: 2 } };
+  const event = { ...events.message, message: { ...events.message.message, attachments: [photo, kept, voice] } } satisfies BotEvent;
+  const { host, calls, logs } = fakeHost();
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const png = new Uint8Array([137, 80, 78, 71, 0]);
+  assert.deepEqual(calls.slice(1), [
+    ["ai", { prompt: "Describe these", images: [
+      { url: photo.url, name: "image.png", contentType: "image/png", size: 100 },
+      { url: kept.url, name: "image.png", contentType: "image/jpeg", size: 200 },
+      { data: png, name: "image-1.png", contentType: "image/png" },
+      { data: new Uint8Array([71, 73, 70]), name: "dot.gif" },
+    ] }],
+    // Images alone reach the host (which wants words with them: tests/app-units.test.ts).
+    ["ai", { images: [{ url: photo.url, name: "image.png", contentType: "image/png", size: 100 }] }],
+    ["transcribe", { url: voice.url, name: "voice-message.ogg", contentType: "audio/ogg", seconds: 2 }, {}],
+    ["ai", { prompt: "And this", images: [{ data: new Uint8Array([1, 2, 3]), name: "x.webp", contentType: "image/webp" }] }],
+  ]);
+  assert.deepEqual(logs.map(line => line.slice("info: ".length)), [
+    "echo: Describe these",
+    "images[0] must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
+    "images[0] must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
+    "images[0] is no file of this event: an image or file is used in the event that made it",
+    "images must be an array of attachments or files",
+  ]);
+
+  // A command's attachment option is the event's own too.
+  const command = fakeHost();
+  const asked = await run(bot, { ...events.command, options: { file: kept } }, command.host);
+  assert.equal(asked.ok, true, asked.error);
+  assert.deepEqual(command.calls, [["ai", { prompt: "What is it?", images: [{ url: kept.url, name: "image.png", contentType: "image/jpeg", size: 200 }] }]]);
+
+  // A schedule has none of its own: a preview's links kept in its data are no longer an event's, and are refused.
+  const later = fakeHost();
+  const scheduled = await run(bot, { ...events.schedule, data: { image: kept, voice } }, later.host);
+  assert.equal(scheduled.ok, true, scheduled.error);
+  assert.deepEqual(later.calls, []);
+  assert.deepEqual(later.logs.map(line => line.slice("info: ".length)), [
+    "images[0] must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
+    "the attachment must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
   ]);
 });
 
