@@ -1298,4 +1298,15 @@ test("a bot's Last used and uses count real use: not what it ignored, a failed m
   await db.query("insert into bot_events (bot, version, kind, ok, wall_ms, node, acted) values ($1, 1, 'command', true, 5, 'n', true)", [dice]);
   const diceShown = (await call(ana, "GET", `/api/bots/${dice}/events?ignored=hide`)).body;
   assert.deepEqual([diceShown.items.length, diceShown.hidden], [1, false]);
+
+  // Quiet work is use too (migrations/065): a message it posted nothing for but saved (an XP count) moves Last used and
+  // counts in the day's uses, and Activity shows it, as a use; one it neither answered nor saved stays ignored.
+  const quietly = (minutes: number, worked: boolean) => db.query(
+    "insert into bot_events (bot, version, kind, ok, wall_ms, node, acted, worked, at) values ($1, 1, 'message', true, 5, 'n', false, $2, $3)", [bot, worked, minutesAgo(minutes)]);
+  await quietly(0.5, false);
+  assert.deepEqual([await lastUsed(), (await got()).usesLast24h], [minutesAgo(10).toISOString(), 7]);
+  await quietly(0.4, true);
+  assert.deepEqual([await lastUsed(), (await got()).usesLast24h], [minutesAgo(0.4).toISOString(), 8]);
+  const quiet = (await call(ana, "GET", `/api/bots/${bot}/events?ignored=hide`)).body.items[0];
+  assert.deepEqual([quiet.at, quiet.kind, quiet.ignored, quiet.used], [minutesAgo(0.4).toISOString(), "message", false, true]);
 });

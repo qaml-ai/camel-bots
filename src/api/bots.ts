@@ -1515,8 +1515,8 @@ export const previewStore = (bot: string, generation: number) => `${bot}--previe
 
 /**
  * Whether a bot event (bot_events `e`) is one its bot ran on and ignored: a message, reaction, member join or leave, or
- * schedule for which it did nothing people see in Discord (bot_events.acted false). What the team's usage figures call
- * heard (src/ops/queries.ts USAGE_SQL, the one definition). Never a command, button or form, the bot's AI at work (its
+ * schedule for which it did nothing, seen or not (bot_events.acted false, and worked false or not recorded). What the
+ * team's usage figures call heard (src/ops/queries.ts USAGE_SQL, the one definition). Never a command, button or form, the bot's AI at work (its
  * agent's turns and tool calls), a failure, or an event recorded before what bots did was (migrations/063): Activity
  * always shows those.
  */
@@ -1525,12 +1525,14 @@ const IGNORED_SQL = (e: string) => `(${USAGE_SQL(e)} = 'heard')`;
 /**
  * Whether a bot event is a use, for its owner's page: what moves "Last used" (the bot's lastActivityAt), what its
  * "Last 24 hours" card counts (usesLast24h) and an event's `used`, the one rule all three read. What the team's figures
- * call used, or untracked (from before acted was, counted as it always was), as USAGE_SQL says. Not its AI's turns and
- * tool calls ('ai'): the command or message that started the turn counted already, so one question counts once. Of
+ * call used; quiet work, which people don't see but is use all the same (it saved data, called an outside service or
+ * used AI without posting: bot_events.worked); or untracked (from before acted was, counted as it always was), as
+ * USAGE_SQL says. Not its AI's turns and tool calls ('ai'): the command or message that started the turn counted
+ * already, so one question counts once. Of
  * failures, only a command or interaction (someone chose to use the bot), or one from before acted was; a message,
  * reaction, member join or leave, or schedule that failed isn't, so a bot that crashes on every message doesn't look used.
  */
-const LAST_USED_SQL = (e: string) => `(${USAGE_SQL(e)} in ('used', 'untracked')
+const LAST_USED_SQL = (e: string) => `(${USAGE_SQL(e)} in ('used', 'quiet', 'untracked')
   or (not ${e}.ok and (${e}.kind in ('command', 'interaction') or (${e}.acted is null and ${e}.kind not in ('agent', 'tool')))))`;
 
 const EVENT_COLUMNS = `e.id, e.version, e.kind, e.ok, e.reason, e.error, e.wall_ms, e.cpu_ms, e.at, e.name, e.user_id, e.user_name, c.name as channel_name,
