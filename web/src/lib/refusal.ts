@@ -1,0 +1,27 @@
+/**
+ * The model provider's safety filter declining a request, not a failure of ours. pi reports it as an error (stopReason
+ * "error") whose message is the provider's: Anthropic's refusal explanation ("This request triggered restrictions on
+ * violative cyber content and was blocked ...") or pi's stand-ins for a refusal or a safety stop. A twin of the server's
+ * (src/app/refusal.ts): keep the two alike.
+ */
+const REFUSAL = [
+  /triggered restrictions on violative/i,
+  /\bviolative\b.*\bcontent\b/i,
+  /violates? (?:our|the|anthropic's) (?:usage|acceptable use) polic/i,
+  /model refused to complete the request/i,
+  /output blocked by content filtering/i,
+  /provider stopped with: (?:sensitive|safety|prohibited_content|blocklist|spii|image_safety|image_prohibited_content)\b/i,
+  /finish_reason: content_filter\b/i,
+  /stop_reason"?\s*[:=]\s*"?refusal\b/i,
+];
+
+/** Whether a failed turn's error (or its stop reason) is the provider refusing it. */
+export function providerRefusal(error: unknown, stopReason?: unknown): boolean {
+  if (stopReason === "refusal") return true;
+  return (
+    typeof error === "string" && REFUSAL.some((pattern) => pattern.test(error))
+  );
+}
+
+/** What the person sees instead of the provider's words. */
+export const REFUSAL_MESSAGE = "camel-builder can't help with that request.";

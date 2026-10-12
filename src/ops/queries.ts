@@ -1,5 +1,6 @@
 import type { Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
+import { providerRefusal } from "../app/refusal.ts";
 import { clip } from "./events.ts";
 
 /**
@@ -121,7 +122,7 @@ export async function errors(db: Db, seconds: number) {
       from ops_events where kind = 'builder_tool_error' and at > now() - make_interval(secs => $1)
       group by 1, 2 order by n desc limit 20`, since),
     db.query(`
-      select subject as owner, detail->>'error' as error, at from ops_events
+      select subject as owner, detail->>'error' as error, (detail->>'refusal')::boolean as refusal, at from ops_events
       where kind = 'builder_turn_error' and at > now() - make_interval(secs => $1) order by id desc limit 20`, since),
     db.query(`
       select detail->>'method' as method, detail->>'route' as route, (detail->>'status')::int as status, count(*)::int as n, max(at) as last_at
@@ -143,7 +144,8 @@ export async function errors(db: Db, seconds: number) {
   return {
     handlers: handlers.rows.map(row => ({ bot: row.bot as string, name: row.name as string | null, kind: row.kind as string, reason: row.reason as string, errorKind: row.error_kind as string, count: row.n as number, lastAt: iso(row.last_at), example: row.example ? clip(row.example, 200) : null })),
     builderTools: tools.rows.map(row => ({ tool: row.tool as string, errorKind: row.error_kind as string, count: row.n as number, users: row.users as number, lastAt: iso(row.last_at), example: row.example ? clip(row.example, 200) : null })),
-    builderTurns: turns.rows.map(row => ({ owner: row.owner as string, error: row.error ? clip(row.error, 200) : null, at: iso(row.at) })),
+    // refused: the model provider's safety filter blocked it (src/app/refusal.ts), not a failure of ours.
+    builderTurns: turns.rows.map(row => ({ owner: row.owner as string, error: row.error ? clip(row.error, 200) : null, refused: row.refusal === true || providerRefusal(row.error), at: iso(row.at) })),
     http5xx: http.rows.map(row => ({ method: row.method as string, route: row.route as string, status: row.status as number, count: row.n as number, lastAt: iso(row.last_at) })),
     gateway: gateway.rows.map(row => ({ kind: row.kind as string, node: row.node as string, shard: row.shard as string | null, code: row.code as string | null, count: row.n as number, lastAt: iso(row.last_at) })),
     appGateways: apps.rows.map(row => ({ app: row.app as string, name: row.name as string | null, state: row.state as string, count: row.n as number, lastAt: iso(row.last_at), detail: row.detail as string | null })),
@@ -310,6 +312,10 @@ export function builderTurns(messages: any[], content: boolean): BuilderTurn[] {
       turn.costUsd += Number(message.usage?.cost?.total ?? 0);
       turn.stop = message.stopReason ?? turn.stop;
       if (message.stopReason === "error" || message.stopReason === "aborted") turn.error = clip(message.errorMessage ?? message.stopReason, 200);
+      if (message.stopReason === "refusal" || (message.stopReason === "error" && providerRefusal(message.errorMessage))) {
+        turn.stop = "refused";
+        turn.error = `blocked by provider: ${clip(message.errorMessage ?? "refusal", 180)}`;
+      }
       if (content) {
         const text = textOf(message.content);
         if (text) turn.reply = `${turn.reply ? `${turn.reply}\n` : ""}${text}`.slice(0, 4_000);
