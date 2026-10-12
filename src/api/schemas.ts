@@ -19,7 +19,7 @@ export const Me = z.object({
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
-  rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding or node: counts, names and times only"),
+  rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times and error text with secrets removed"),
   summary: z.record(z.string(), z.unknown()).optional().describe("health only: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });

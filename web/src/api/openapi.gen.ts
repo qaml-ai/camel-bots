@@ -29,7 +29,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors), with its arguments from the query */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -811,7 +811,7 @@ export interface components {
             ops: boolean;
         };
         OpsRows: {
-            /** @description One per account, bot, day, hour, finding or node: counts, names and times only */
+            /** @description One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times and error text with secrets removed */
             rows: {
                 [key: string]: unknown;
             }[];
@@ -1532,9 +1532,9 @@ export interface operations {
     getApiOpsBy_tool: {
         parameters: {
             query?: {
-                /** @description signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default) */
+                /** @description signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default) */
                 days?: string;
-                /** @description events_hourly by hour: 1 to 168 (72 by default) */
+                /** @description events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default) */
                 hours?: string;
                 /** @description events_hourly: hour (rows per UTC hour, the default) or day (per UTC day) */
                 by?: string;

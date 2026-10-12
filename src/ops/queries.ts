@@ -132,7 +132,8 @@ export async function bot(db: Db, id: string) {
   };
 }
 
-export async function errors(db: Db, seconds: number) {
+/** `text`: how error text is cut and redacted (`clip`; the team's tools pass `scrub`, which removes emails and keys too). */
+export async function errors(db: Db, seconds: number, text: (value: unknown, chars: number) => string = clip) {
   const since = [seconds];
   const [handlers, tools, turns, http, gateway, apps, dropped] = await Promise.all([
     db.query(`
@@ -167,13 +168,13 @@ export async function errors(db: Db, seconds: number) {
       where dropped is not null and done_at > now() - make_interval(secs => $1) group by 1 order by n desc`, since),
   ]);
   return {
-    handlers: handlers.rows.map(row => ({ bot: row.bot as string, name: row.name as string | null, kind: row.kind as string, reason: row.reason as string, errorKind: row.error_kind as string, count: row.n as number, lastAt: iso(row.last_at), example: row.example ? clip(row.example, 200) : null })),
-    builderTools: tools.rows.map(row => ({ tool: row.tool as string, errorKind: row.error_kind as string, count: row.n as number, users: row.users as number, lastAt: iso(row.last_at), example: row.example ? clip(row.example, 200) : null })),
+    handlers: handlers.rows.map(row => ({ bot: row.bot as string, name: row.name as string | null, kind: row.kind as string, reason: row.reason as string, errorKind: row.error_kind as string, count: row.n as number, lastAt: iso(row.last_at), example: row.example ? text(row.example, 200) : null })),
+    builderTools: tools.rows.map(row => ({ tool: row.tool as string, errorKind: row.error_kind as string, count: row.n as number, users: row.users as number, lastAt: iso(row.last_at), example: row.example ? text(row.example, 200) : null })),
     // refused: the model provider's safety filter blocked it (src/app/refusal.ts), not a failure of ours.
-    builderTurns: turns.rows.map(row => ({ owner: row.owner as string, error: row.error ? clip(row.error, 200) : null, refused: row.refusal === true || providerRefusal(row.error), at: iso(row.at) })),
+    builderTurns: turns.rows.map(row => ({ owner: row.owner as string, error: row.error ? text(row.error, 200) : null, refused: row.refusal === true || providerRefusal(row.error), at: iso(row.at) })),
     http5xx: http.rows.map(row => ({ method: row.method as string, route: row.route as string, status: row.status as number, count: row.n as number, lastAt: iso(row.last_at) })),
     gateway: gateway.rows.map(row => ({ kind: row.kind as string, node: row.node as string, shard: row.shard as string | null, code: row.code as string | null, count: row.n as number, lastAt: iso(row.last_at) })),
-    appGateways: apps.rows.map(row => ({ app: row.app as string, name: row.name as string | null, state: row.state as string, count: row.n as number, lastAt: iso(row.last_at), detail: row.detail as string | null })),
+    appGateways: apps.rows.map(row => ({ app: row.app as string, name: row.name as string | null, state: row.state as string, count: row.n as number, lastAt: iso(row.last_at), detail: row.detail ? text(row.detail, 300) : null })),
     inboxDropped: dropped.rows.map(row => ({ reason: row.dropped as string, count: row.n as number, lastAt: iso(row.last_at) })),
   };
 }
