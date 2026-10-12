@@ -9,8 +9,8 @@
  * guild).
  */
 
-import type { BotManifest, BotModal, Snowflake } from "../types.ts";
-import { ComponentType, Limits, OptionType, ResponseType, type RawApplicationCommand, type RawCommandOptionDef } from "./api.ts";
+import type { BotManifest, BotModal, CommandEvent, Snowflake } from "../types.ts";
+import { ComponentType, Limits, OptionType, ResponseType, type RawApplicationCommand, type RawAttachment, type RawCommandOptionDef } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
@@ -36,6 +36,7 @@ const OPTION_TYPES: Record<ManifestOption["type"], number> = {
   boolean: OptionType.BOOLEAN,
   user: OptionType.USER,
   channel: OptionType.CHANNEL,
+  attachment: OptionType.ATTACHMENT,
 };
 
 export interface CommandDef {
@@ -242,13 +243,28 @@ export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflak
   return { changed: true };
 }
 
+/** What an interaction's data resolves its options' ids to: an attachment option's value is its file's id. */
+export interface ResolvedData { attachments?: Record<Snowflake, RawAttachment> }
+
+type OptionValues = CommandEvent["options"];
+
+/** An option's value as `CommandEvent` carries it: an attachment option's, the file it names (its metadata and CDN URL). */
+function optionValue(o: { type: number; value?: unknown }, resolved: ResolvedData | undefined): OptionValues[string] | undefined {
+  if (o.type === OptionType.ATTACHMENT) {
+    const file = typeof o.value === "string" ? resolved?.attachments?.[o.value] : undefined;
+    return file ? { id: file.id, name: file.filename, url: file.url, contentType: file.content_type ?? null, size: file.size } : undefined;
+  }
+  return typeof o.value === "string" || typeof o.value === "number" || typeof o.value === "boolean" ? o.value : undefined;
+}
+
 /** A bring-your-own app's command and its options from an interaction's data, in the shape `CommandEvent` carries. */
-export function readTopLevel(name: string | undefined, options: Array<{ name: string; type: number; value?: unknown }> | undefined): { name: string; options: Record<string, string | number | boolean> } | null {
+export function readTopLevel(name: string | undefined, options: Array<{ name: string; type: number; value?: unknown }> | undefined, resolved?: ResolvedData): { name: string; options: OptionValues } | null {
   if (!name) return null;
-  const values: Record<string, string | number | boolean> = {};
+  const values: OptionValues = {};
   for (const o of options ?? []) {
     if (o.type === OptionType.SUB_COMMAND || o.type === OptionType.SUB_COMMAND_GROUP) return null;
-    if (typeof o.value === "string" || typeof o.value === "number" || typeof o.value === "boolean") values[o.name] = o.value;
+    const value = optionValue(o, resolved);
+    if (value !== undefined) values[o.name] = value;
   }
   return { name, options: values };
 }
@@ -383,12 +399,13 @@ export class CommandRegistrar {
 }
 
 /** The subcommand and its options from an interaction's data, in the shape `CommandEvent` carries. */
-export function readSubcommand(options: Array<{ name: string; type: number; value?: unknown; options?: unknown[] }> | undefined): { name: string; options: Record<string, string | number | boolean> } | null {
+export function readSubcommand(options: Array<{ name: string; type: number; value?: unknown; options?: unknown[] }> | undefined, resolved?: ResolvedData): { name: string; options: OptionValues } | null {
   const sub = options?.[0];
   if (!sub || sub.type !== OptionType.SUB_COMMAND) return null;
-  const values: Record<string, string | number | boolean> = {};
-  for (const o of (sub.options ?? []) as Array<{ name: string; value?: unknown }>) {
-    if (typeof o.value === "string" || typeof o.value === "number" || typeof o.value === "boolean") values[o.name] = o.value;
+  const values: OptionValues = {};
+  for (const o of (sub.options ?? []) as Array<{ name: string; type: number; value?: unknown }>) {
+    const value = optionValue(o, resolved);
+    if (value !== undefined) values[o.name] = value;
   }
   return { name: sub.name, options: values };
 }

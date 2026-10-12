@@ -73,13 +73,15 @@ function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?:
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member"; emoji?: string; action?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string };
+type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member"; emoji?: string; action?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; attachments?: ReadonlyArray<string | { name: string }> };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {
   if (request.kind === "command") {
     const command = words.command(request.command ?? "");
-    return { trigger: `used ${command}`, failedOn: command };
+    // Its attachment options' files: by name once the server has them (a local run's are only ids).
+    const files = (request.attachments ?? []).map((file) => (typeof file === "string" ? "a file" : file.name));
+    return { trigger: `used ${command}${files.length ? ` with ${files.join(", ")}` : ""}`, failedOn: command };
   }
   if (request.kind === "interaction" && request.fields) {
     const command = words.command(request.customId ?? "");

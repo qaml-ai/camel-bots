@@ -12,6 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { commandText } from "@/lib/commands";
 import { slugName } from "@/lib/naming";
+import { isFile } from "@/lib/slash";
 import { statusLine } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { AddToDiscord } from "../../bot/add/add-to-discord";
@@ -97,9 +98,12 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
     setReplying(null);
   };
   const sendCommand = (command: string, options: Record<string, string | number | boolean>) => {
-    const modal = commands.find((spec) => spec.name === command)?.modal;
-    if (modal) setForm({ command, modal });
-    else void preview.sendCommand(command, options, place);
+    const spec = commands.find((candidate) => candidate.name === command);
+    if (spec?.modal) return setForm({ command, modal: spec.modal });
+    // The attached files are its attachment options' (as Discord's file pickers), when it has any.
+    const files = spec?.options?.some(isFile) ? staged.files : [];
+    void preview.sendCommand(command, options, place, files);
+    if (files.length) staged.clear();
   };
   const sendVoice = async (file: File, seconds: number) => {
     try {
@@ -274,6 +278,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         }
         end={<VoiceButton onRecorded={(file, seconds) => void sendVoice(file, seconds)} />}
         ready={staged.ready}
+        attached={staged.files.length}
         onFiles={staged.add}
       />
       <TestData botId={bot.id} botName={bot.name} open={looking} onOpenChange={setLooking} />

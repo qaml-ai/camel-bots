@@ -110,7 +110,9 @@ export function usePreview(botId: string, words: EntryWords) {
     /** A message, with files uploaded for it (a voice message is one file and no text), maybe a reply, said by whom and where. */
     sendText: (content: string, files: readonly PreviewFile[] = [], extra: PreviewPlace & { replyTo?: string } = {}) =>
       run({ kind: "message", content, ...(files.length ? { attachments: files.map((file) => file.id) } : {}), ...extra }, undefined, files),
-    sendCommand: (command: string, options: Record<string, string | number | boolean>, place: PreviewPlace = {}) => run({ kind: "command", command, options, ...place }),
+    /** A command; `files` (uploaded) fill its attachment options, in order. */
+    sendCommand: (command: string, options: Record<string, string | number | boolean>, place: PreviewPlace = {}, files: readonly PreviewFile[] = []) =>
+      run({ kind: "command", command, options, ...(files.length ? { attachments: files.map((file) => file.id) } : {}), ...place }, undefined, files),
     /** A command's form, submitted. */
     submitForm: (command: string, fields: Record<string, string>, place: PreviewPlace = {}) => run({ kind: "interaction", customId: command, fields, ...place }),
     click: (customId: string, label: string, values?: string[], messageId?: string, place: PreviewPlace = {}) =>
