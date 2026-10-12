@@ -52,8 +52,9 @@ test("phone: a full-screen sheet with Back and Continue docked on every step, an
   await expect(page.getByRole("heading", { name: "Name your bot" })).toBeVisible();
   await docked(page);
   await noSideScroll(page);
-  await page.getByRole("textbox", { name: "Name" }).fill("Trivia Bot For Game Night");
-  await expect(page.getByText(/Use lowercase letters/)).toBeVisible();
+  await page.getByRole("textbox", { name: "Name" }).fill("Trivia Bot For Game Night!");
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("trivia-bot-for-game-night!");
+  await expect(page.getByText(/Use letters, numbers/)).toBeVisible();
   await noSideScroll(page);
   // The longest name there is still fits: the button cuts it short, and so does the command in the preview.
   await page.getByRole("textbox", { name: "Name" }).fill("a-very-long-trivia-bot-name-here");

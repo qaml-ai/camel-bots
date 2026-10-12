@@ -153,13 +153,14 @@ export const RESERVED_NAMES = ["camel", "help", "settings"];
 /**
  * What's wrong with a name for a bot on Camel's app, in plain words, or null. It's also the bot's command (`/mochi
  * roll`) and how people address it (`mochi, roll`), so the server takes `^[a-z0-9_-]{1,32}$`, not a reserved name, and
- * one name per bot among your bots.
+ * one name per bot among your bots. ("Name your bot" makes capitals lowercase and spaces dashes as you type, so neither
+ * gets here.)
  */
 export function nameProblem(name: string, yourNames: readonly string[]): string | null {
   if (!name) return "Give it a name.";
   if (looksLikeToken(name)) return TOKEN_AS_NAME;
   if (name.length > 32) return "Use 32 characters or fewer.";
-  if (!/^[a-z0-9_-]+$/.test(name)) return "Use lowercase letters, numbers, - or _ (no spaces).";
+  if (!/^[a-z0-9_-]+$/.test(name)) return "Use letters, numbers, - or _.";
   if (RESERVED_NAMES.includes(name)) return `“${name}” is saved for Camel itself. Pick another name.`;
   if (yourNames.includes(name)) return `You already have a bot called ${name}.`;
   return null;

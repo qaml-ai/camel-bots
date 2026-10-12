@@ -32,8 +32,8 @@ describe("names on Camel's app", () => {
     expect(nameProblem("dice_bot-2", mine)).toBeNull();
     expect(nameProblem("", mine)).toBe("Give it a name.");
     expect(nameProblem("x".repeat(33), mine)).toBe("Use 32 characters or fewer.");
-    expect(nameProblem("Brainy", mine)).toMatch(/lowercase/);
-    expect(nameProblem("dice bot", mine)).toMatch(/no spaces/);
+    expect(nameProblem("brainy!", mine)).toMatch(/letters, numbers, - or _/);
+    expect(nameProblem("dice bot", mine)).toMatch(/letters, numbers, - or _/);
     expect(nameProblem("camel", mine)).toMatch(/saved for Camel/);
     expect(nameProblem("help", mine)).toMatch(/saved for Camel/);
     expect(nameProblem("quizzy", mine)).toBe("You already have a bot called quizzy.");

@@ -47,9 +47,21 @@ export function NameStep({ me, name, onName, emoji, onEmoji, usedPictures, probl
           maxLength={40}
           spellCheck={false}
           autoComplete="off"
+          autoCapitalize="none"
           aria-invalid={!!problem}
           aria-describedby={problem ? problemId : undefined}
-          onChange={(event) => onName(event.target.value)}
+          onChange={(event) => {
+            // As they're typed, capitals become lowercase (a phone may capitalize the first letter) and spaces dashes,
+            // as the server makes them. One for one, so the caret stays where it was.
+            const input = event.target;
+            const typed = input.value.toLowerCase().replace(/\s/g, "-");
+            if (typed !== input.value) {
+              const { selectionStart, selectionEnd } = input;
+              input.value = typed;
+              input.setSelectionRange(selectionStart, selectionEnd);
+            }
+            onName(typed);
+          }}
           onKeyDown={(event) => {
             // Held down, Enter repeats: only its first press counts.
             if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing) return;
