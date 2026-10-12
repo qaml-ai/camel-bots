@@ -458,8 +458,9 @@ test("daily: one row per UTC day, today the last and a day with nothing all zero
   const at = (n: number) => `((${day(n)} + time '12:00') at time zone 'utc')`;
   const OUTSIDER = "300000000000000031", REVIEWER = "pw_daily0000000000";
   // Four days ago: an outsider and a team account (pw_) sign up and make a bot each; the outsider, Eve and Miguel (the
-  // team's) message camel-builder. Three days ago the outsider's bot publishes, and answers two people (a schedule
-  // answers none), as does a deleted bot (its events stay); the team's bot is used too. Two days ago, a second version.
+  // team's) message camel-builder. Three days ago the outsider's bot publishes and answers a person, fails on another
+  // message, only hears a third and a schedule, and its agent works; a deleted bot (its events stay) answers someone, and
+  // the team's bot is used too. Two days ago, a second version, which answers someone.
   await db.query(`insert into users (id, name, created_at) values ($1, 'Outsider', ${at(4)}), ($2, 'Reviewer', ${at(4)})`, [OUTSIDER, REVIEWER]);
   await db.query(`insert into builder_daily (owner, day, source, messages) values ($1, ${day(4)}, 'web', 3), ($1, ${day(4)}, 'dm', 1),
     ($2, ${day(4)}, 'mcp', 2), ($3, ${day(4)}, 'web', 7), ($1, ${day(3)}, 'history', 4)`, [OUTSIDER, EVE.id, MIGUEL.id]);
@@ -467,24 +468,34 @@ test("daily: one row per UTC day, today the last and a day with nothing all zero
   await db.query(`insert into app_bots (bot, owner, created_at) values ('b0000000000000d01', $1, ${at(4)}), ('b0000000000000d02', $2, ${at(4)})`, [OUTSIDER, REVIEWER]);
   await db.query(`insert into bot_versions (bot, version, script, manifest, created_at) values
     ('b0000000000000d01', 1, '', '{}', ${at(3)}), ('b0000000000000d01', 2, '', '{}', ${at(2)}), ('b0000000000000d02', 1, '', '{}', ${at(3)})`);
-  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, at) values
-    ('b0000000000000d01', 1, 'message', true, 5, 'n', '510000000000000001', ${at(3)}),
-    ('b0000000000000d01', 1, 'message', false, 5, 'n', '510000000000000001', ${at(3)}),
-    ('b0000000000000d01', 1, 'schedule', true, 5, 'n', null, ${at(3)}),
-    ('b0000000000000d03', 1, 'command', true, 5, 'n', '510000000000000004', ${at(3)}),
-    ('b0000000000000d02', 1, 'command', true, 5, 'n', '510000000000000003', ${at(3)}),
-    ('b0000000000000d02', 1, 'command', false, 5, 'n', '510000000000000003', ${at(2)}),
-    ('b0000000000000d01', 2, 'message', true, 5, 'n', '510000000000000002', ${at(2)})`);
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, acted, at) values
+    ('b0000000000000d01', 1, 'message', true, 5, 'n', '510000000000000001', true, ${at(3)}),
+    ('b0000000000000d01', 1, 'message', false, 5, 'n', '510000000000000001', false, ${at(3)}),
+    ('b0000000000000d01', 1, 'message', true, 5, 'n', '510000000000000005', false, ${at(3)}),
+    ('b0000000000000d01', 1, 'schedule', true, 5, 'n', null, false, ${at(3)}),
+    ('b0000000000000d01', 1, 'agent', true, 5, 'n', '510000000000000001', false, ${at(3)}),
+    ('b0000000000000d03', 1, 'command', true, 5, 'n', '510000000000000004', false, ${at(3)}),
+    ('b0000000000000d02', 1, 'command', true, 5, 'n', '510000000000000003', false, ${at(3)}),
+    ('b0000000000000d02', 1, 'command', false, 5, 'n', '510000000000000003', false, ${at(2)}),
+    ('b0000000000000d01', 2, 'message', true, 5, 'n', '510000000000000002', true, ${at(2)})`);
 
   const rows = (await call(access_token, "daily", { days: 6 })).structuredContent.rows;
   assert.deepEqual(rows.map((entry: any) => entry.day), [5, 4, 3, 2, 1, 0].map(dayAgo));
-  const zero = { signups: 0, builders_active: 0, builder_messages: 0, active_users: 0, bots_created: 0, bots_first_live: 0, versions_published: 0, bots_active: 0, events: 0, failed_events: 0, people_reached: 0 };
+  const zero = { signups: 0, builders_active: 0, builder_messages: 0, active_users: 0, bots_created: 0, bots_first_live: 0, versions_published: 0, bots_active: 0, events: 0, failed_events: 0, people_reached: 0, heard: 0, ai: 0 };
   assert.deepEqual(rows.slice(0, 4), [
     { day: dayAgo(5), ...zero },
     { day: dayAgo(4), ...zero, signups: 1, builders_active: 2, builder_messages: 6, active_users: 2, bots_created: 1 },
-    { day: dayAgo(3), ...zero, builders_active: 1, builder_messages: 4, bots_first_live: 1, versions_published: 1, bots_active: 2, events: 4, failed_events: 1, people_reached: 2 },
+    // Used: the answered message and the deleted bot's command; the one that only heard, the schedule and the agent apart.
+    { day: dayAgo(3), ...zero, builders_active: 1, builder_messages: 4, bots_first_live: 1, versions_published: 1, bots_active: 2, events: 2, failed_events: 1, people_reached: 2, heard: 2, ai: 1 },
     { day: dayAgo(2), ...zero, active_users: 1, versions_published: 1, bots_active: 1, events: 1, people_reached: 1 },
   ]);
+  // Its bot events are events_hourly's by day, the same events sorted the same way: the growth series and Bot activity agree.
+  const hourly = (await call(access_token, "events_hourly", { by: "day", days: 6 })).structuredContent.rows.filter((entry: any) => !entry.team);
+  for (const entry of rows) {
+    const that = hourly.filter((hour: any) => hour.hour.slice(0, 10) === entry.day);
+    const sum = (field: string) => that.reduce((total: number, hour: any) => total + hour[field], 0);
+    assert.deepEqual([entry.events, entry.failed_events, entry.heard, entry.ai], [sum("used"), sum("failed"), sum("heard"), sum("ai")], entry.day);
+  }
   // 90 days by default, one a day, the last today; a year at most.
   const days = (await call(access_token, "daily")).structuredContent.rows;
   assert.deepEqual([days.length, days[0].day, days.at(-1).day], [90, dayAgo(89), dayAgo(0)]);

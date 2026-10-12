@@ -491,10 +491,11 @@ export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", c
  * Growth by UTC day, the last `days` (today the last, a day with nothing a row of zeros), outside the team: signups;
  * builders_active and builder_messages (builder_daily); active_users (user_days); bots_created; bots_first_live (a bot's
  * first version, and versions_published, all of them: a deleted bot's versions go with it, so it no longer counts);
- * and that day's bot events: bots_active, events, failed_events and people_reached (distinct Discord users; a
- * schedule's event has none). Events are read a day at a time through bot_events_at, each day hashed by bot and by
- * person: a year of them is 365 index ranges, never one sort of the whole year (about 1.5 s for 4 million events).
- * An event of a bot that is gone (no app_bots row) counts as outside the team, as in eventsHourly.
+ * and that day's bot events, sorted as USAGE_SQL sorts them, so a day here is eventsHourly's by day: events (used),
+ * bots_active (bots with a used one), people_reached (distinct Discord users with a used one; a schedule's event has
+ * none), failed_events (every failed one), heard and ai. Events are read a day at a time through bot_events_at, each day
+ * hashed by bot and by person: a year of them is 365 index ranges, never one sort of the whole year (about 1.5 s for 4
+ * million events). An event of a bot that is gone (no app_bots row) counts as outside the team, as in eventsHourly.
  */
 export async function daily(db: Db, team: string[], days: number) {
   const first = `(${UTC_TODAY} - ($2::int - 1))`;
@@ -526,16 +527,19 @@ export async function daily(db: Db, team: string[], days: number) {
     )
     select to_char(s.day, 'YYYY-MM-DD') as day, coalesce(su.n, 0) as signups, coalesce(bu.owners, 0) as builders_active,
       coalesce(bu.messages, 0) as builder_messages, coalesce(ac.n, 0) as active_users, coalesce(cr.n, 0) as bots_created,
-      coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published, ev.bots_active, ev.events, ev.failed_events, ev.people_reached
+      coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published, ev.bots_active, ev.events, ev.failed_events, ev.people_reached,
+      ev.heard, ev.ai
     from span s left join signups su using (day) left join builders bu using (day) left join active ac using (day)
       left join created cr using (day) left join first_live fl using (day) left join versions ve using (day)
       cross join lateral (
-        -- One row per bot (by_person 0) and one per person (1) that day.
+        -- One row per bot (by_person 0) and one per person (1) that day; n counts its used events.
         select coalesce(sum(g.n) filter (where g.by_person = 0), 0)::int as events, coalesce(sum(g.failed) filter (where g.by_person = 0), 0)::int as failed_events,
-          (count(*) filter (where g.by_person = 0))::int as bots_active, (count(g.user_id) filter (where g.by_person = 1))::int as people_reached
+          coalesce(sum(g.heard) filter (where g.by_person = 0), 0)::int as heard, coalesce(sum(g.ai) filter (where g.by_person = 0), 0)::int as ai,
+          (count(*) filter (where g.by_person = 0 and g.n > 0))::int as bots_active, (count(g.user_id) filter (where g.by_person = 1 and g.n > 0))::int as people_reached
         from (
-          select e.bot, e.user_id, grouping(e.bot) as by_person, count(*) as n, count(*) filter (where not e.ok) as failed
-          from bot_events e
+          select e.bot, e.user_id, grouping(e.bot) as by_person, count(*) filter (where u.usage = 'used') as n, count(*) filter (where u.usage = 'failed') as failed,
+            count(*) filter (where u.usage = 'heard') as heard, count(*) filter (where u.usage = 'ai') as ai
+          from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
           where e.at >= s.day::timestamp at time zone 'utc' and e.at < (s.day + 1)::timestamp at time zone 'utc' and e.bot not in (select bot from team_bots)
           group by grouping sets ((e.bot), (e.user_id))
         ) g
@@ -545,6 +549,6 @@ export async function daily(db: Db, team: string[], days: number) {
     day: row.day as string, signups: row.signups as number, builders_active: row.builders_active as number, builder_messages: row.builder_messages as number,
     active_users: row.active_users as number, bots_created: row.bots_created as number, bots_first_live: row.bots_first_live as number,
     versions_published: row.versions_published as number, bots_active: row.bots_active as number, events: row.events as number,
-    failed_events: row.failed_events as number, people_reached: row.people_reached as number,
+    failed_events: row.failed_events as number, people_reached: row.people_reached as number, heard: row.heard as number, ai: row.ai as number,
   }));
 }

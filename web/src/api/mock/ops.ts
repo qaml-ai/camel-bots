@@ -144,8 +144,20 @@ function build(now: number): OpsData {
   }
 
   // Growth over a year, outside the team: slow, then faster, and the Discord page from 30 days back; quieter weekends.
-  // Its own draws, so the rows above stay as they were.
+  // Its own draws, so the rows above stay as they were. Its last 90 days' bot events are the hours' above, by UTC day,
+  // as the tools' are.
   const growth = seeded(11);
+  const hourly = new Map<string, { events: number; failed: number; heard: number; ai: number }>();
+  for (const row of hours) {
+    if (row.team) continue;
+    const day = row.hour.slice(0, 10);
+    const sum = hourly.get(day) ?? { events: 0, failed: 0, heard: 0, ai: 0 };
+    sum.events += row.used ?? 0;
+    sum.failed += row.failed;
+    sum.heard += row.heard ?? 0;
+    sum.ai += row.ai ?? 0;
+    hourly.set(day, sum);
+  }
   const days: OpsDay[] = [];
   for (let back = 364; back >= 0; back--) {
     const at = today - back * DAY;
@@ -154,11 +166,13 @@ function build(now: number): OpsData {
     const draw = (rate: number) => Math.floor(growth() * rate * lift);
     const builders = draw(3);
     const events = draw(500);
-    days.push({
+    const row: OpsDay = {
       day: new Date(at).toISOString().slice(0, 10), signups: draw(2.5), builders_active: builders, builder_messages: builders * (3 + draw(6)),
       active_users: builders + draw(5), bots_created: draw(1.6), bots_first_live: draw(1.1), versions_published: draw(4), bots_active: draw(5),
-      events, failed_events: Math.floor(events * growth() * 0.05), people_reached: Math.floor(events / (4 + growth() * 6)),
-    });
+      events, failed_events: Math.floor(events * growth() * 0.05), people_reached: Math.floor(events / (4 + growth() * 6)), heard: events * 3, ai: Math.floor(events / 20),
+    };
+    const seen = hourly.get(row.day);
+    days.push(seen ? { ...row, events: seen.events, failed_events: seen.failed, people_reached: Math.floor(seen.events / 5), heard: seen.heard, ai: seen.ai } : row);
   }
 
   const findings: OpsFinding[] = [

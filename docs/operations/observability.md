@@ -211,7 +211,7 @@ Every tool answers `{ rows: [...] }` (`health` adds a `summary`), and is annotat
 | `events_hourly` | `by` (`hour`, the default, or `day`); `hours` (by hour: 1 to 168, default 72); `days` (by day: 1 to 90 UTC days, today's included, default 30) | UTC hour (or day) and event kind: `hour` (the hour's or the day's start), `kind, team, ok, failed, used, ai, heard, untracked` |
 | `findings` | `days` (1 to 30, default 7) | finding, open first: `id, check, severity, summary, state, opened_at, last_seen_at, resolved_at, emailed` |
 | `health` | none | node seen in the last hour: `node, live, bots, sha, started_at, gateway`; `summary`: open findings, camelRun spend and cap, guilds, gateway closes/stalls/fatal in 24 h, last deploy |
-| `daily` | `days` (1 to 365, default 90) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, signups, builders_active, builder_messages, active_users, bots_created, bots_first_live, versions_published, bots_active, events, failed_events, people_reached` |
+| `daily` | `days` (1 to 365, default 90) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, signups, builders_active, builder_messages, active_users, bots_created, bots_first_live, versions_published, bots_active, events, failed_events, people_reached, heard, ai` |
 | `servers` | none | Discord server our apps are in (one row per server, never one twice), biggest first: `guild, name, apps` (each of our apps in it, as `bots`' `runs_on`; own apps that are ready), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at` (our first app's), `counted_at, owner_is_builder, bots, events_7d, people_reached_7d, team`. See "The servers bots are in" |
 
 `team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). The 7-day
@@ -224,8 +224,8 @@ answer counts, names and times only: no message text, tokens, secrets, sessions,
 token audiences, the schemas and this redaction.
 
 In `servers`, a server's apps' rows are merged: its name and details are the freshest that has them, its counts the
-latest counted; `bots` are all of its apps' bots, and `events_7d` and `people_reached_7d` theirs, a person once however many of them they used, and the bots'
-everywhere (bot_events has no server, so a bot in two servers counts in both). `owner_is_builder` is whether the
+latest counted; `bots` are all of its apps' bots, and `events_7d` and `people_reached_7d` theirs (used events, as in
+`bots`), a person once however many of them they used, and the bots' everywhere (bot_events has no server, so a bot in two servers counts in both). `owner_is_builder` is whether the
 server's owner made one of those bots (null until Discord said the owner), and `team` means every bot in it is the
 team's. `bots`' `servers` counts distinct servers (a bot in five channels of one server is in one).
 
@@ -236,8 +236,10 @@ days with today, `builder_turns_14d` the last 14 (kept for the dashboard page), 
 
 `daily` is the growth series. `builders_active` and `builder_messages` are `builder_daily`'s, `active_users` is
 `user_days`', `bots_first_live` counts bots whose first version was published that day and `versions_published` every
-version (both from `bot_versions`, so a deleted bot's go with it), and `bots_active`, `events`, `failed_events` and
-`people_reached` (distinct Discord users; a schedule's event has none) are that day's `bot_events`; an event of a bot
+version (both from `bot_versions`, so a deleted bot's go with it), and `bots_active`, `events`, `failed_events`,
+`people_reached` (distinct Discord users; a schedule's event has none), `heard` and `ai` are that day's `bot_events`,
+sorted as `events_hourly` by day sorts them ([what "used" means](#what-used-means)): `events` the used ones,
+`bots_active` and `people_reached` the bots and people with one, so the growth series and Bot activity agree; an event of a bot
 since deleted counts as outside the team, as in `events_hourly`. It reads `bot_events` one day at a time through
 `bot_events_at`, so a year is 365 index ranges and never one sort of the whole year: about 1.5 s for 4 million events
 on a laptop. It grows with the events; past that, roll closed days up into a table.

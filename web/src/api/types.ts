@@ -63,6 +63,8 @@ export const opsDaySchema = z.object({
   day: z.string(), signups: z.number(), builders_active: z.number(), builder_messages: z.number(), active_users: z.number(),
   bots_created: z.number(), bots_first_live: z.number(), versions_published: z.number(),
   bots_active: z.number(), events: z.number(), failed_events: z.number(), people_reached: z.number(),
+  /** Bot events sorted as events_hourly's (used ones in events): ones bots only heard, and AI work. Optional: an older node's rows have neither. */
+  heard: z.number().optional(), ai: z.number().optional(),
 });
 export type OpsDay = z.infer<typeof opsDaySchema>;
 /** Which events_hourly rows: per UTC hour over the last `hours` (1 to 168), or per UTC day over the last `days` (1 to 90). */
