@@ -97,6 +97,7 @@ a log line before is now also an `ops_events` row, kept 14 days:
 | `builder_tool_error` | a camel-builder tool that threw (not counting a question to the person) | owner, error |
 | `builder_turn_error` | the watcher, from the history of anyone who messaged camel-builder in the last 15 min | error, refusal (the provider's safety filter blocked it) |
 | `bot_bound` | a bot put in a channel (`Bots.bind`) | owner, guild |
+| `bot_profile_set` | a bot's per-server profile set or cleared (`Bots.saveServerProfile`) | by, fields (names only, or "cleared") |
 | `ops_content_read` | `builder --content` | reason |
 | `ai_budget_set` | `budget <user> <usd\|default>` | usd (null: everyone's), before, author |
 | `builder_backfill` | the backfill below, once, when it is done | users, days, messages, pages, truncated, gaveUp (counts only) |
