@@ -279,8 +279,17 @@ test("acted: set by a send, a reply or a reaction once Discord took it; not by a
   await replier.reply(event, "hi");
   assert.equal(replier.acted, true);
   const sender = make();
-  await sender.send(BOUND, "hello");
+  const { id: sent } = await sender.send(BOUND, "hello");
   assert.equal(sender.acted, true);
+  // A delete of what is already gone is no doing of this run's.
+  fake.handler = () => ({ status: 404, body: { code: 10008, message: "Unknown Message" } });
+  const late = make();
+  await late.delete(BOUND, sent);
+  assert.equal(late.acted, false);
+  fake.handler = () => undefined;
+  const deleter = make();
+  await deleter.delete(BOUND, sent);
+  assert.equal(deleter.acted, true);
   const reactor = make();
   await reactor.react(BOUND, event.message.id, "👍");
   assert.equal(reactor.acted, true);

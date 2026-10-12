@@ -33,9 +33,9 @@ const CORS = {
 };
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 /** What a "used" event is, as the descriptions say it (src/ops/queries.ts USAGE_SQL). */
-const USED = "an event in which the bot was used and that ran ok: a command, button, menu or form, an agent turn's end or a tool call by its agent, or a message, reaction, member join or leave, or schedule in which the bot did something people see in Discord (replied, posted, reacted, moderated, started an agent turn)";
+const USED = "an event in which the bot was used and that ran ok: a command, button, menu or form, or a message, reaction, member join or leave, or schedule in which the bot did something people see in Discord (replied, posted, reacted, moderated, started an agent turn)";
 /** The users and bots tools' 7-day counts. */
-const WEEK = `events_7d (used events: ${USED}), failed_7d (every failed event, whatever it was), heard_7d (messages, reactions, member joins and schedules a bot ran on and did nothing visible for; in no other count) and people_reached_7d (distinct Discord users with a used event)`;
+const WEEK = `events_7d (used events: ${USED}), failed_7d (every failed event, whatever it was), heard_7d (messages, reactions, member joins and schedules a bot ran on and did nothing visible for; in no other count), untracked_7d (those recorded before what bots did was: in no other count, gone a week after that release) and people_reached_7d (distinct Discord users with a used event). An agent's turns and tool calls are in none of them: the event that started them counted`;
 
 export interface OpsTool<S extends z.ZodType = z.ZodType> {
   name: (typeof OPS_TOOL_NAMES)[number]; title: string; description: string; input: S;
@@ -73,8 +73,8 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
 
   define({
     name: "events_hourly", title: "Bot events by hour or day",
-    description: "Bot events by kind (command, interaction, message, reaction, member, schedule, agent, tool) per UTC hour over the last hours, or with by \"day\" per UTC day over the last days (today's so far included): rows of hour (ISO: the hour's start, or the day's), kind, team (whether the bot is the team's), ok and failed (every event, by whether its handler succeeded), and used, heard and untracked, which split the ok ones (used + heard + untracked = ok): " +
-      `used: ${USED}; heard: a message, reaction, member join or schedule the bot ran on and did nothing visible for; untracked: one of those recorded before what the bot did was (in no figure, gone from the last 7 days a week after that release). A failed event is in failed only. Hours or days with none have no rows.`,
+    description: "Bot events by kind (command, interaction, message, reaction, member, schedule, agent, tool) per UTC hour over the last hours, or with by \"day\" per UTC day over the last days (today's so far included): rows of hour (ISO: the hour's start, or the day's), kind, team (whether the bot is the team's), ok and failed (every event, by whether its handler succeeded), and used, ai, heard and untracked, which split the ok ones (used + ai + heard + untracked = ok): " +
+      `used: ${USED}; ai: an agent's turn ending or its call of the bot's tools (the event that started it is used already); heard: a message, reaction, member join or schedule the bot ran on and did nothing visible for; untracked: one of those recorded before what the bot did was (in no figure, gone from the last 7 days a week after that release). A failed event is in failed only. Hours or days with none have no rows.`,
     input: z.object({
       by: z.enum(["hour", "day"]).default("hour").describe("Rows per UTC hour (the default) or per UTC day"),
       hours: z.number().int().min(1).max(168).default(72).describe("By hour: how many hours back (1 to 168; 72 by default)"),

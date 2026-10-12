@@ -11,6 +11,9 @@ const DAY = 24 * HOUR;
 
 export const outside = <T extends { team: boolean }>(rows: T[]): T[] => rows.filter((row) => !row.team);
 
+/** Outside bots' events of the last 7 days from before what bots did was recorded: in no usage figure (0 from an older node). */
+export const untracked7d = (bots: OpsBot[]) => outside(bots).reduce((sum, bot) => sum + (bot.untracked_7d ?? 0), 0);
+
 export interface Kpis {
   /** Outside accounts. */
   signups: number;
@@ -86,13 +89,13 @@ export type ActivityRangeKey = (typeof ACTIVITY_RANGES)[number]["key"];
 
 /**
  * What the chart stacks: used events (events_hourly's `used`, src/ops/queries.ts USAGE_SQL) by what the bot did, in
- * this order from the bottom. A kind not named here is "other".
+ * this order from the bottom. A kind not named here is "other". An agent's turns and tool calls are AI work, a layer of
+ * their own: the event that started them is here already.
  */
 export const ACTIVITY_GROUPS = [
   { key: "commands", label: "Commands and buttons", kinds: ["command", "interaction"] },
-  { key: "replies", label: "Replies to messages", kinds: ["message", "reaction"] },
+  { key: "messages", label: "Responded to messages", kinds: ["message", "reaction"] },
   { key: "schedules", label: "Scheduled posts", kinds: ["schedule"] },
-  { key: "ai", label: "AI answers", kinds: ["agent", "tool"] },
   { key: "members", label: "Joins and leaves", kinds: ["member"] },
   { key: "other", label: "Other", kinds: [] },
 ] as const;
@@ -104,6 +107,8 @@ export interface ActivityBar {
   at: number;
   /** Used events that ran ok, by group. */
   used: Record<ActivityGroup, number>;
+  /** Agents' turns and tool calls: in no usage figure. */
+  ai: number;
   /** Every failed event, whatever it was. */
   failed: number;
   /** Events the bot ran on and did nothing visible for. */
@@ -114,15 +119,16 @@ export interface Activity {
   bars: ActivityBar[];
   /** The groups with any used event in the range, in ACTIVITY_GROUPS' order: the legend's. */
   groups: ActivityGroup[];
-  /** Events in the range from before what bots did was recorded: in no bar. */
+  /** Events in the range from before what bots did was recorded (or from an older node, which doesn't say): in no bar. */
   untracked: number;
 }
 
-const emptyBar = (at: number): ActivityBar => ({ at, used: Object.fromEntries(ACTIVITY_GROUPS.map((group) => [group.key, 0])) as Record<ActivityGroup, number>, failed: 0, heard: 0 });
+const emptyBar = (at: number): ActivityBar => ({ at, used: Object.fromEntries(ACTIVITY_GROUPS.map((group) => [group.key, 0])) as Record<ActivityGroup, number>, ai: 0, failed: 0, heard: 0 });
 
 /**
  * Outside bots' events over `range`, oldest first, one bar per UTC hour (or UTC day), the current one last and ones
- * with none 0: used events by group, failures, and what bots only heard.
+ * with none 0: used events by group, AI work, failures, and what bots only heard. A row without `used` (an older node's)
+ * is untracked, and by day a row not at a UTC midnight (an older node answers hours whatever it is asked) is left out.
  */
 export function activity(rows: OpsHour[], range: OpsRange, now = Date.now()): Activity {
   const step = range.by === "day" ? DAY : HOUR;
@@ -134,15 +140,20 @@ export function activity(rows: OpsHour[], range: OpsRange, now = Date.now()): Ac
   const first = last - (length - 1) * step;
   for (const row of rows) {
     const at = Date.parse(row.hour);
-    if (row.team || at < first || at > last) continue;
+    if (row.team || at < first || at > last || at % step !== 0) continue;
     const bar = by.get(at) ?? emptyBar(at);
+    bar.failed += row.failed;
+    by.set(at, bar);
+    if (row.used === undefined) {
+      untracked += row.ok;
+      continue;
+    }
     const group = groupOf(row.kind);
     bar.used[group] += row.used;
     if (row.used) seen.add(group);
-    bar.failed += row.failed;
-    bar.heard += row.heard;
-    untracked += row.untracked;
-    by.set(at, bar);
+    bar.ai += row.ai ?? 0;
+    bar.heard += row.heard ?? 0;
+    untracked += row.untracked ?? 0;
   }
   return {
     bars: Array.from({ length }, (_, index) => by.get(first + index * step) ?? emptyBar(first + index * step)),

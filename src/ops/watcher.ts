@@ -501,7 +501,9 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
         (select count(*)::int from bot_events where at > now() - interval '24 hours' and not ok) as failed,
         -- Use and chatter apart (Q.USAGE_SQL): the failure rate stays over every event.
         (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'used') as used,
+        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'ai') as ai,
         (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'heard') as heard,
+        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'untracked') as untracked,
         (select count(*)::int from ops_events where kind = 'builder_send' and at > now() - interval '24 hours') as builder_sends`),
     db.query(`
       select d.bot, d.name, count(*) filter (where not e.ok)::int as failed, count(*)::int as n from bot_events e join discord_bots d using (bot)
@@ -521,7 +523,7 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
     `camel-bots, the last 24 hours (${new Date().toISOString().slice(0, 16)}Z)`,
     "",
     `Users: ${t.users} in all, ${t.active} seen, ${signups.funnel.signups} new. Live bots: ${t.live_bots}. Builder messages: ${t.builder_sends}.`,
-    `Bot events: ${t.events}, ${t.failed} failed${t.events ? ` (${Math.round((100 * t.failed) / t.events)}%)` : ""}. Used: ${t.used} (a command or button, an agent's turn, or a message, reaction, join or schedule a bot did something people see for); only heard: ${t.heard} (ones it ran on and did nothing visible for).`,
+    `Bot events: ${t.events}, ${t.failed} failed${t.events ? ` (${Math.round((100 * t.failed) / t.events)}%)` : ""}. Of the rest, used: ${t.used} (a command or button, or a message, reaction, join or schedule a bot did something people see for); AI working: ${t.ai} (agents' turns and tool calls); only heard: ${t.heard}; not tracked yet: ${t.untracked} (from before what bots did was recorded).`,
     `camelRun spend ${spend ? `${spend.month}: $${spend.spentUsd.toFixed(2)} of the $${spend.capUsd} cap` : "not read"}. camel app servers: ${servers ? `${servers.count} of ${THRESHOLDS.guilds.cap} (unverified)` : "not read"}.`,
     "",
     `Funnel (new users): ${funnel.signups} signed up, ${funnel.builder} used the builder, ${funnel.published} published, ${funnel.installed} installed.`,

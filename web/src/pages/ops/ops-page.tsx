@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
-  ACTIVITY_RANGES, activity, count, filterBots, filterUsers, funnel, kpis, nextSort, shortAgo, signupsByDay, sortRows, spend, takeaway, userRows, when,
+  ACTIVITY_RANGES, activity, count, filterBots, filterUsers, funnel, kpis, nextSort, shortAgo, signupsByDay, sortRows, spend, takeaway, untracked7d, userRows, when,
   type ActivityRangeKey, type Sort, type UserRow,
 } from "@/lib/ops";
 import { useTabIdentity, type TabIdentity } from "@/lib/use-tab-identity";
@@ -37,7 +37,7 @@ export function OpsPage() {
   const client = useQueryClient();
   const [signupDays, setSignupDays] = useState<number>(30);
   const [activityRange, setActivityRange] = useState<ActivityRangeKey>("7d");
-  // What bots only saw (messages they didn't answer, schedules that posted nothing): hidden unless asked for.
+  // What bots saw but didn't act on (messages they didn't answer, schedules that posted nothing): hidden unless asked for.
   const [showHeard, setShowHeard] = useState(false);
   const { range } = ACTIVITY_RANGES.find((entry) => entry.key === activityRange)!;
   const [users, bots, health, findings] = useQueries({
@@ -61,6 +61,7 @@ export function OpsPage() {
 
   const figures = users.data && bots.data ? kpis(users.data, bots.data) : null;
   const used = events.data ? activity(events.data, range) : null;
+  const untracked = bots.data ? untracked7d(bots.data) : 0;
   return (
     <main className="mx-auto grid w-full max-w-6xl gap-4 px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
@@ -96,11 +97,17 @@ export function OpsPage() {
           </Stat>
         ))}
       </section>
+      {untracked ? (
+        <p className="-mt-2 text-xs text-muted-foreground">
+          This week's usage leaves out {count(untracked)} older events: they came before we kept track of whether bots acted on them. They drop out of
+          the count within a week.
+        </p>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card
           title="Where outside users drop off"
-          note={`Each step counts users who reached it. "Bot in use" means one of their bots did something in the last 7 days: answered a command or button, replied, or posted on schedule.`}
+          note={`Each step counts users who reached it. "Bot in use" means one of their bots did something in the last 7 days: answered a command or button, responded to a message, or posted on schedule.`}
           query={users}
         >
           {users.data ? <FunnelChart steps={funnel(users.data)} /> : null}
@@ -117,13 +124,13 @@ export function OpsPage() {
 
       <Card
         title="Bot activity"
-        note={`Events where outside users' bots did something, per ${range.by === "day" ? "day (UTC days)" : "hour (your time)"}: answered a command or button, replied, or posted on schedule. Failed events on top, in red. Messages bots saw without responding are hidden unless you turn them on.`}
+        note={`Events where outside users' bots did something, per ${range.by === "day" ? "day (UTC days)" : "hour (your time)"}: answered a command or button, responded to a message, or posted on schedule. Failed events on top, in red. Events bots saw but didn't act on are hidden unless you turn them on.`}
         query={events}
         tools={
           <div className="flex flex-wrap items-center gap-3">
             <label htmlFor="activity-heard" className="flex items-center gap-2 text-xs text-muted-foreground">
               <Switch id="activity-heard" checked={showHeard} onCheckedChange={setShowHeard} />
-              Show messages bots only saw
+              Show events bots saw but didn't act on
             </label>
             <Choice label="Activity range" options={ACTIVITY_RANGES.map((entry) => ({ value: entry.key, label: entry.label }))} value={activityRange} onChange={setActivityRange} />
           </div>
@@ -134,7 +141,7 @@ export function OpsPage() {
             <ActivityChart data={used} by={range.by} heard={showHeard} />
             {used.untracked ? (
               <p className="mt-1 text-xs text-muted-foreground">
-                {count(used.untracked)} older messages and scheduled runs aren't shown: they came before we kept track of whether bots answered them.
+                {count(used.untracked)} older events aren't shown: they came before we tracked whether bots acted on them.
               </p>
             ) : null}
           </>

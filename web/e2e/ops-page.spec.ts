@@ -12,6 +12,8 @@ test("the team: figures, charts, findings, health and the tables, with search, t
   await expect(figures.getByText("Outside sign-ups")).toBeVisible();
   await expect(page.getByText(/^18 outside people have signed up;/)).toBeVisible();
   await expect(figures.getByText("Own apps needing a token").locator("..")).toContainText("2");
+  // The mock is days after acted was first recorded: the week's figures say what they leave out.
+  await expect(page.getByText(/^This week's usage leaves out [\d,]+ older events/)).toBeVisible();
 
   // The funnel: four steps, the biggest drop marked.
   const funnel = card(page, "Where outside users drop off").getByRole("list", { name: "Outside users at each step" });
@@ -29,18 +31,20 @@ test("the team: figures, charts, findings, health and the tables, with search, t
   await signups.getByText("Table view").click();
   await expect(signups.getByRole("columnheader", { name: "Total" })).toBeVisible();
 
-  // Activity: 7 days of hourly columns by default, of times bots were used; what they only saw on a switch; days past a week.
+  // Activity: 7 days of hourly columns by default, of times bots were used, their AI's work apart; what they saw but
+  // didn't act on, on a switch; days past a week.
   const activity = card(page, "Bot activity");
   await expect(activity.getByRole("button", { name: "7 days" })).toHaveAttribute("aria-pressed", "true");
   await expect(activity.getByRole("img", { name: /per hour: [\d,]+ times used, [\d,]+ failed$/ })).toBeVisible();
   await expect(activity.getByText(/hour \(your time\)/)).toBeVisible();
   await expect(activity.getByRole("list", { name: "Legend" })).toContainText("Commands and buttons");
-  await activity.getByText("Show messages bots only saw").click();
-  await expect(activity.getByRole("img", { name: /failed, [\d,]+ only saw$/ })).toBeVisible();
+  await expect(activity.getByRole("list", { name: "Legend" })).toContainText("AI working");
+  await activity.getByText("Show events bots saw but didn't act on").click();
+  await expect(activity.getByRole("img", { name: /failed, [\d,]+ saw but didn't act$/ })).toBeVisible();
   await activity.getByRole("button", { name: "90 days" }).click();
-  await expect(activity.getByRole("img", { name: /per day: .* only saw$/ })).toBeVisible();
+  await expect(activity.getByRole("img", { name: /per day: .* saw but didn't act$/ })).toBeVisible();
   await expect(activity.getByText(/day \(UTC days\)/)).toBeVisible();
-  await expect(activity.getByText(/older messages and scheduled runs aren't shown/)).toBeVisible();
+  await expect(activity.getByText(/older events aren't shown/)).toBeVisible();
 
   // Health: findings (open first), nodes, spend against the cap, the last deploy.
   const findings = card(page, "Watcher findings");

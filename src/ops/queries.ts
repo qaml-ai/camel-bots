@@ -20,13 +20,37 @@ export function sinceSeconds(value: string | null, fallback: string): number {
 export const ERROR_KIND_SQL = (column: string) =>
   `left(regexp_replace(regexp_replace(split_part(coalesce(${column}, ''), E'\\n', 1), '[0-9a-f]{8,}', 'X', 'gi'), '[0-9]+', 'N', 'g'), 100)`;
 
+/**
+ * What a bot event (bot_events `e`) was, for the usage figures: the one definition the operator API, the team's tools
+ * and dashboard page, and the watcher's digest read. Each event is one of:
+ *  - 'failed': its handler failed, whatever the event was. Failures are counted apart (failed_7d, the charts' red),
+ *    never as use nor as chatter.
+ *  - 'used': a command, or a button, menu or form (interaction): a person chose to use the bot. Any other event in
+ *    which the bot did something people see in Discord (bot_events.acted: it replied, posted, reacted, moderated, or
+ *    started an agent turn).
+ *  - 'ai': an agent turn's end (agent) or a call of the bot's tools by its agent (tool): the bot's AI at work on what
+ *    an event that counted already asked (the command, or the message that started the turn, acted), so one question
+ *    counts once. Its own layer on the chart, in no usage figure.
+ *  - 'heard': a message, reaction, member join or leave, or schedule (or a kind not named here) that the bot ran on
+ *    and did nothing visible for: how chatty its servers are, which no usage figure counts.
+ *  - 'untracked': one of those from before acted was recorded (migrations/063): in no figure, and said apart
+ *    (untracked_7d). They age out of the 7-day windows a week after the release that records it; nothing guesses what
+ *    they did.
+ */
+export const USAGE_SQL = (e: string) => `(case when not ${e}.ok then 'failed'
+  when ${e}.kind in ('agent', 'tool') then 'ai'
+  when ${e}.kind in ('command', 'interaction') or ${e}.acted then 'used'
+  when ${e}.acted is null then 'untracked' else 'heard' end)`;
+
 const iso = (value: Date | null | undefined) => value ? value.toISOString() : null;
 
+/** Every user, last seen first, with their bots' last 24 hours (used, heard and failed events: USAGE_SQL). */
 export async function users(db: Db, limit = 100) {
   const { rows } = await db.query(`
     with events as (
-      select bot, count(*)::int as n, count(*) filter (where not ok)::int as failed
-      from bot_events where at > now() - interval '24 hours' group by bot
+      select e.bot, count(*) filter (where u.usage = 'used')::int as n, count(*) filter (where u.usage = 'failed')::int as failed,
+        count(*) filter (where u.usage = 'heard')::int as heard
+      from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u where e.at > now() - interval '24 hours' group by e.bot
     ),
     -- Every message to camel-builder, for good (builder_daily; ops_events' builder_send is kept 14 days).
     sends as (select owner, sum(messages)::int as n from builder_daily group by owner)
@@ -34,8 +58,9 @@ export async function users(db: Db, limit = 100) {
       coalesce(s.n, 0) as builder_messages,
       (select count(*)::int from app_bots b where b.owner = u.id) as bots,
       (select count(*)::int from app_bots b join bot_releases r using (bot) where b.owner = u.id) as live,
-      (select coalesce(sum(e.n), 0)::int from app_bots b join events e using (bot) where b.owner = u.id) as events_24h,
+      (select coalesce(sum(e.n), 0)::int from app_bots b join events e using (bot) where b.owner = u.id) as used_24h,
       (select coalesce(sum(e.failed), 0)::int from app_bots b join events e using (bot) where b.owner = u.id) as failed_24h,
+      (select coalesce(sum(e.heard), 0)::int from app_bots b join events e using (bot) where b.owner = u.id) as heard_24h,
       (select coalesce(json_agg(json_build_object('id', a.application_id, 'name', a.name, 'status', a.status, 'gateway', a.gateway_state) order by a.created_at), '[]')
         from discord_apps a where a.owner = u.id) as apps
     from users u left join sends s on s.owner = u.id
@@ -44,7 +69,7 @@ export async function users(db: Db, limit = 100) {
   return rows.map(row => ({
     id: row.id as string, name: row.name as string, signedUpAt: iso(row.created_at), ref: row.signup_ref as string | null, lastSeenAt: iso(row.last_seen_at),
     builderMessages: row.builder_messages as number, bots: row.bots as number, live: row.live as number, drafts: (row.bots - row.live) as number,
-    events24h: row.events_24h as number, failed24h: row.failed_24h as number,
+    used24h: row.used_24h as number, failed24h: row.failed_24h as number, heard24h: row.heard_24h as number,
     apps: row.apps as Array<{ id: string; name: string; status: string; gateway: string | null }>,
   }));
 }
@@ -80,8 +105,9 @@ export async function bot(db: Db, id: string) {
         (select coalesce(json_agg(coalesce(c.name, ch)), '[]') from unnest(g.channels) ch left join bot_channels c on c.channel = ch) as channel_names
       from discord_bindings g left join discord_guilds dg using (guild) where g.bot = $1`, [id]),
     db.query("select id, version, kind, name, ok, reason, error, wall_ms, cpu_ms, node, at from bot_events where bot = $1 order by id desc limit 25", [id]),
-    db.query(`select count(*)::int as n, count(*) filter (where not ok)::int as failed, max(at) as last_at
-      from bot_events where bot = $1 and at > now() - interval '24 hours'`, [id]),
+    db.query(`select count(*) filter (where u.usage = 'used')::int as used, count(*) filter (where u.usage = 'failed')::int as failed,
+        count(*) filter (where u.usage = 'heard')::int as heard
+      from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u where e.bot = $1 and e.at > now() - interval '24 hours'`, [id]),
     db.query("select version, created_at, source_hash is not null as from_draft from bot_versions where bot = $1 order by version desc limit 5", [id]),
     row.app ? db.query("select detail, at from ops_events where kind = 'app_gateway' and subject = $1 order by id desc limit 5", [row.app]) : Promise.resolve({ rows: [] }),
   ]);
@@ -96,7 +122,7 @@ export async function bot(db: Db, id: string) {
       recentGateway: appEvents.rows.map(event => ({ ...(event.detail as object), at: iso(event.at) })),
     } : null,
     bindings: bindings.rows.map(binding => ({ guild: binding.guild as string, guildName: binding.guild_name as string, channels: binding.channel_names as string[] })),
-    last24h: { events: counts.rows[0].n as number, failed: counts.rows[0].failed as number },
+    last24h: { used: counts.rows[0].used as number, failed: counts.rows[0].failed as number, heard: counts.rows[0].heard as number },
     lastEventAt: iso(lastEvent?.at),
     events: events.rows.map(event => ({
       id: Number(event.id), version: event.version as number, kind: event.kind as string, name: event.name as string | null, ok: event.ok as boolean,
@@ -344,34 +370,16 @@ export const TEAM_SQL = (column: string) => `(${column} = any($1::text[]) or ${c
 const UTC_TODAY = "(now() at time zone 'utc')::date";
 
 /**
- * What a bot event (bot_events `e`) was, for the usage figures: the one definition the tools below, the dashboard page
- * and the watcher's digest read. Each event is one of:
- *  - 'failed': its handler failed, whatever the event was. Failures are counted apart (failed_7d, the charts' red),
- *    never as use nor as chatter.
- *  - 'used': a command, or a button, menu or form (interaction): a person chose to use the bot. An agent turn's end
- *    (agent) or a call of the bot's tools by its agent (tool): the bot's AI at work for someone, its answer usually
- *    the bot's reply. Any other event in which the bot did something people see in Discord (bot_events.acted: it
- *    replied, posted, reacted, moderated, or started an agent turn).
- *  - 'heard': a message, reaction, member join or leave, or schedule (or a kind not named here) that the bot ran on
- *    and did nothing visible for: how chatty its servers are, which no usage figure counts.
- *  - 'untracked': one of those from before acted was recorded (migrations/063): in no figure. They age out of the
- *    7-day windows a week after the release that records it; nothing guesses what they did.
- */
-export const USAGE_SQL = (e: string) => `(case when not ${e}.ok then 'failed'
-  when ${e}.kind in ('command', 'interaction', 'agent', 'tool') or ${e}.acted then 'used'
-  when ${e}.acted is null then 'untracked' else 'heard' end)`;
-
-/**
- * One row per account: when they joined and from where, their bots and those bots' last 7 days (used, failed and heard
- * events, USAGE_SQL; people reached by a used one), their own apps, and their camel-builder messages (builder_daily,
- * kept for good) and active days (user_days). "The last N days" of builder_daily and user_days are N UTC days, today
- * included.
+ * One row per account: when they joined and from where, their bots and those bots' last 7 days (used, failed, heard and
+ * untracked events, USAGE_SQL; people reached by a used one), their own apps, and their camel-builder messages
+ * (builder_daily, kept for good) and active days (user_days). "The last N days" of builder_daily and user_days are N
+ * UTC days, today included.
  */
 export async function dashboardUsers(db: Db, team: string[]) {
   const { rows } = await db.query(`
     with week as (
       select e.bot, count(*) filter (where u.usage = 'used')::int as n, count(*) filter (where u.usage = 'failed')::int as failed,
-        count(*) filter (where u.usage = 'heard')::int as heard
+        count(*) filter (where u.usage = 'heard')::int as heard, count(*) filter (where u.usage = 'untracked')::int as untracked
       from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
       where e.at > now() - interval '7 days' group by e.bot
     ),
@@ -396,6 +404,7 @@ export async function dashboardUsers(db: Db, team: string[]) {
       (select coalesce(sum(w.n), 0)::int from app_bots b join week w using (bot) where b.owner = u.id) as events_7d,
       (select coalesce(sum(w.failed), 0)::int from app_bots b join week w using (bot) where b.owner = u.id) as failed_7d,
       (select coalesce(sum(w.heard), 0)::int from app_bots b join week w using (bot) where b.owner = u.id) as heard_7d,
+      (select coalesce(sum(w.untracked), 0)::int from app_bots b join week w using (bot) where b.owner = u.id) as untracked_7d,
       coalesce(p.people, 0) as people_reached_7d,
       (select max(last.at) from app_bots b cross join lateral (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) last where b.owner = u.id) as last_bot_event,
       (select coalesce(json_agg(json_build_object('name', a.name, 'status', a.status) order by a.created_at), '[]') from discord_apps a where a.owner = u.id) as own_apps,
@@ -409,7 +418,7 @@ export async function dashboardUsers(db: Db, team: string[]) {
     id: row.id as string, name: row.name as string, joined: iso(row.created_at), ref: row.signup_ref as string | null, team: row.team as boolean,
     last_signin: iso(row.last_signin), last_seen: iso(row.last_seen_at),
     bots: row.bots as number, live_bots: row.live_bots as number, events_7d: row.events_7d as number, failed_7d: row.failed_7d as number,
-    heard_7d: row.heard_7d as number, people_reached_7d: row.people_reached_7d as number, last_bot_event: iso(row.last_bot_event),
+    heard_7d: row.heard_7d as number, untracked_7d: row.untracked_7d as number, people_reached_7d: row.people_reached_7d as number, last_bot_event: iso(row.last_bot_event),
     own_apps: row.own_apps as Array<{ name: string; status: string }>, dm_turns: row.dm_turns as number, builder_turns_14d: row.builder_turns_14d as number,
     builder_messages_total: row.builder_messages_total as number, builder_messages_7d: row.builder_messages_7d as number,
     builder_messages_30d: row.builder_messages_30d as number, first_builder_message_day: row.first_builder_message_day as string | null,
@@ -422,14 +431,16 @@ export async function dashboardBots(db: Db, team: string[]) {
   const { rows } = await db.query(`
     with week as (
       select e.bot, count(*) filter (where u.usage = 'used')::int as n, count(*) filter (where u.usage = 'failed')::int as failed,
-        count(*) filter (where u.usage = 'heard')::int as heard, count(distinct e.user_id) filter (where u.usage = 'used')::int as people
+        count(*) filter (where u.usage = 'heard')::int as heard, count(*) filter (where u.usage = 'untracked')::int as untracked,
+        count(distinct e.user_id) filter (where u.usage = 'used')::int as people
       from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
       where e.at > now() - interval '7 days' group by e.bot
     )
     select b.bot, d.name, b.owner, u.name as owner_name, ${TEAM_SQL("b.owner")} as team, b.created_at, b.paused,
       r.version as live_version, r.released_at, a.name as app_name,
       (select count(*)::int from discord_bindings g where g.bot = b.bot) as servers,
-      coalesce(w.n, 0) as events_7d, coalesce(w.failed, 0) as failed_7d, coalesce(w.heard, 0) as heard_7d, coalesce(w.people, 0) as people_reached_7d,
+      coalesce(w.n, 0) as events_7d, coalesce(w.failed, 0) as failed_7d, coalesce(w.heard, 0) as heard_7d, coalesce(w.untracked, 0) as untracked_7d,
+      coalesce(w.people, 0) as people_reached_7d,
       (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_event
     from app_bots b left join discord_bots d using (bot) left join users u on u.id = b.owner left join bot_releases r using (bot)
       left join discord_apps a on a.application_id = d.app left join week w using (bot)
@@ -438,8 +449,8 @@ export async function dashboardBots(db: Db, team: string[]) {
     id: row.bot as string, name: row.name as string | null, owner: row.owner_name as string | null, owner_id: row.owner as string, team: row.team as boolean,
     created: iso(row.created_at), live_version: row.live_version as number | null, published: iso(row.released_at),
     runs_on: row.app_name ? `own app: ${row.app_name as string}` : "shared camel app", servers: row.servers as number,
-    events_7d: row.events_7d as number, failed_7d: row.failed_7d as number, heard_7d: row.heard_7d as number, people_reached_7d: row.people_reached_7d as number,
-    last_event: iso(row.last_event), paused: Boolean(row.paused),
+    events_7d: row.events_7d as number, failed_7d: row.failed_7d as number, heard_7d: row.heard_7d as number, untracked_7d: row.untracked_7d as number,
+    people_reached_7d: row.people_reached_7d as number, last_event: iso(row.last_event), paused: Boolean(row.paused),
   }));
 }
 
@@ -454,24 +465,25 @@ export async function signupsDaily(db: Db, team: string[], days: number) {
 
 /**
  * Bot events by kind per UTC hour over the last `count` hours, or (`by` "day") per UTC day over the last `count` days,
- * today's so far included: how many succeeded and failed, and how many of the ones that succeeded were used, heard and
- * untracked (USAGE_SQL: used + heard + untracked = ok), the team's and others'. `hour` is the hour's or the day's
- * start. By day it reads up to 90 days of bot_events: a scan of the range (bot_events_at once the table holds much
+ * today's so far included: how many succeeded and failed, and how many of the ones that succeeded were used, AI work,
+ * heard and untracked (USAGE_SQL: used + ai + heard + untracked = ok), the team's and others'. `hour` is the hour's or
+ * the day's start (UTC midnight, whatever the session's time zone). By day it reads up to 90 days of bot_events: a scan of the range (bot_events_at once the table holds much
  * more than that), about 0.6 s for 1.5 million events in it.
  */
 export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", count: number) {
-  const since = by === "day" ? "date_trunc('day', now(), 'UTC') - make_interval(days => $2 - 1)" : "now() - make_interval(hours => $2)";
+  // Days back in hours: a timestamptz's day arithmetic follows the session's time zone (DST), and UTC days have 24.
+  const since = by === "day" ? "date_trunc('day', now(), 'UTC') - make_interval(hours => 24 * ($2 - 1))" : "now() - make_interval(hours => $2)";
   const { rows } = await db.query(`
     select date_trunc('${by === "day" ? "day" : "hour"}', e.at, 'UTC') as hour, e.kind, coalesce(${TEAM_SQL("b.owner")}, false) as team,
       count(*) filter (where e.ok)::int as ok, count(*) filter (where not e.ok)::int as failed,
-      count(*) filter (where u.usage = 'used')::int as used, count(*) filter (where u.usage = 'heard')::int as heard,
-      count(*) filter (where u.usage = 'untracked')::int as untracked
+      count(*) filter (where u.usage = 'used')::int as used, count(*) filter (where u.usage = 'ai')::int as ai,
+      count(*) filter (where u.usage = 'heard')::int as heard, count(*) filter (where u.usage = 'untracked')::int as untracked
     from bot_events e left join app_bots b using (bot) cross join lateral (select ${USAGE_SQL("e")} as usage) u
     where e.at >= ${since}
     group by 1, 2, 3 order by 1, 2, 3`, [team, count]);
   return rows.map(row => ({
-    hour: iso(row.hour), kind: row.kind as string, ok: row.ok as number, failed: row.failed as number, used: row.used as number, heard: row.heard as number,
-    untracked: row.untracked as number, team: row.team as boolean,
+    hour: iso(row.hour), kind: row.kind as string, ok: row.ok as number, failed: row.failed as number, used: row.used as number, ai: row.ai as number,
+    heard: row.heard as number, untracked: row.untracked as number, team: row.team as boolean,
   }));
 }
 

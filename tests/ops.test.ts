@@ -126,12 +126,14 @@ test("every command answers metadata, never tokens, secrets, sessions or message
   assert.equal(user.id, ANA.id);
   assert.equal(user.bots, 1);
   assert.equal(user.builderMessages, 1);
-  assert.equal(user.failed24h, 1);
+  // Its one event failed: no use, nothing heard.
+  assert.deepEqual([user.used24h, user.failed24h, user.heard24h], [0, 1, 0]);
   assert.ok(user.lastSeenAt, "signing in counts as being seen");
   assert.deepEqual(user.apps.map((app: any) => app.status), ["needs_token"]);
   const { bot } = bodies["bots/mochi"];
   assert.deepEqual(bot.manifest, { commands: ["roll"], schedules: [], agents: ["helper (fast)"], tools: [] });
   assert.equal(bot.app.status, "needs_token");
+  assert.deepEqual(bot.last24h, { used: 0, failed: 1, heard: 0 });
   assert.match(bot.events[0].error, /TypeError: x is undefined \(with \[token removed\]\)/);
   assert.equal(bodies["errors?since=1h"].handlers[0].count, 1);
   const builder = bodies["builder/Ana"];
@@ -284,10 +286,12 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.ok(!keys.includes("funnel:300000000000000097"), "built in DMs");
   assert.ok(!keys.includes("funnel:300000000000000098"), "built from the ChatGPT app");
 
-  // Use and chatter apart: a reply, two messages only heard, one from before acted was recorded (in neither).
+  // Use and chatter apart: a reply, the agent turn it started, a message and a schedule only heard, one message from
+  // before acted was recorded; with the 7 failures, they add up to every event.
   await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, acted) values
-    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', true), ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', false),
-    ('b0123456789abcdef', 1, 'schedule', true, 5, 'ops-node', false), ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', null)`);
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', true), ('b0123456789abcdef', 1, 'agent', true, 5, 'ops-node', false),
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', false), ('b0123456789abcdef', 1, 'schedule', true, 5, 'ops-node', false),
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', null)`);
 
   sent.length = 0;
   assert.equal(await sendDigest(db, mail, new Date("2026-10-10T16:00:00Z")), true);
@@ -296,7 +300,7 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.equal(sent.length, 1);
   assert.match(sent[0].subject, /daily: .*, 1 used events,/);
   assert.match(sent[0].text, /Funnel/);
-  assert.match(sent[0].text, /Bot events: 11, 7 failed \(64%\)\. Used: 1 \(.*\); only heard: 2 \(/);
+  assert.match(sent[0].text, /Bot events: 12, 7 failed \(58%\)\. Of the rest, used: 1 \(.*\); AI working: 1 \(.*\); only heard: 2; not tracked yet: 1 \(/);
   assert.ok(!sent[0].text.includes(SECRETS.botToken));
 });
 

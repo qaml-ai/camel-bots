@@ -148,8 +148,9 @@ export class DiscordBotHost implements DiscordHost {
    * Whether the handler changed something people see in Discord (bot_events.acted, which the team's usage figures
    * read): a message posted, edited or deleted, a reaction, a thread, channel or role made, changed or deleted, a member
    * added to or taken from one, or a moderation action. Set once such a call has succeeded (a retry's that finds the
-   * first run's done counts too); a refused or failed one leaves it. Reads (fetchMessages, fetchMember, listRoles) don't
-   * count, nor does `finalize` clearing a "thinking…" the handler never answered. An agent turn it started counts as
+   * ledger says its first run did it counts too); a refused or failed one leaves it, and so does a delete of something
+   * already gone. Reads (fetchMessages, fetchMember, listRoles) don't count, nor does `finalize` clearing a "thinking…"
+   * the handler never answered. An agent turn it started counts as
    * well, but that is the dispatcher's to add (its answer comes later, through the turn's stream).
    */
   get acted(): boolean {
@@ -320,11 +321,12 @@ export class DiscordBotHost implements DiscordHost {
     try {
       if (componentMessage) await this.#rest.delete(`${this.#hook()}/messages/@original`, { auth: false });
       else await this.#rest.delete(`/channels/${target}/messages/${messageId}`);
+      this.#acted = true;
     } catch (error) {
-      // Already gone (a retried event's delete, or a moderator's): what was asked is done.
+      // Already gone (a retried event's delete, or a moderator's): what was asked is done, but not by this run, as far
+      // as it can tell (nothing records a delete), so it hasn't acted.
       if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
     }
-    this.#acted = true;
   }
 
   async react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void> {
@@ -786,10 +788,9 @@ export class DiscordBotHost implements DiscordHost {
       await this.#act({ guild: made.guild, action: "deleteRole", target: made.channel, reason: null }, `deleted role ${made.channel} in server ${made.guild}`,
         async () => this.#call("Manage Roles", made.guild, async () => this.#rest.delete(`/guilds/${made.guild}/roles/${made.channel}`, { reason: await this.#reason() }), undefined, DOES.deleteRole), /role isn't in this server/);
     } catch (error) {
-      // Gone already is as good.
+      // Gone already is as good, but someone else's doing: #act counts a retry of this event's own delete (its ledger).
       if (!(error instanceof HostError && /role isn't in this server/.test(error.message))) throw error;
     }
-    this.#acted = true;
     await this.#directory.forgetCreated(this.#bot, made.channel);
   }
 
@@ -834,11 +835,11 @@ export class DiscordBotHost implements DiscordHost {
     const reason = await this.#reason();
     try {
       await this.#call(made.kind === "thread" ? "Manage Threads" : "Manage Channels", made.guild, () => this.#rest.delete(`/channels/${channel}`, { reason }), channel);
+      this.#acted = true;
     } catch (error) {
-      // Gone already is as good.
+      // Gone already is as good, though not this run's doing as far as it can tell (as for delete).
       if (!(error instanceof HostError && /doesn't exist/.test(error.message))) throw error;
     }
-    this.#acted = true;
     await this.#directory.forgetCreated(this.#bot, channel);
   }
 

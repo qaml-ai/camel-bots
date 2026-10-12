@@ -231,8 +231,8 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const eveRow = row(users.structuredContent.rows, "id", EVE.id);
   assert.deepEqual({ ...eveRow, joined: !!eveRow.joined, last_signin: !!eveRow.last_signin, last_seen: !!eveRow.last_seen, last_bot_event: !!eveRow.last_bot_event }, {
     id: EVE.id, name: "Eve", joined: true, ref: "reddit", team: false, last_signin: true, last_seen: true, bots: 1, live_bots: 1,
-    // Used: the command, the message it answered, the agent's turn; reached: reader-one and reader-four.
-    events_7d: 3, failed_7d: 1, heard_7d: 2, people_reached_7d: 2, last_bot_event: true, own_apps: [{ name: "Mochi App", status: "ready" }], dm_turns: 1, builder_turns_14d: 0,
+    // Used: the command and the message it answered (the agent's turn is AI work, in none); reached: reader-one and reader-four.
+    events_7d: 2, failed_7d: 1, heard_7d: 2, untracked_7d: 1, people_reached_7d: 2, last_bot_event: true, own_apps: [{ name: "Mochi App", status: "ready" }], dm_turns: 1, builder_turns_14d: 0,
     // Signing in made today an active day.
     builder_messages_total: 0, builder_messages_7d: 0, builder_messages_30d: 0, first_builder_message_day: null, last_builder_message_day: null, active_days_30d: 1,
   });
@@ -245,7 +245,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const mochi = row(bots, "name", "mochi");
   assert.deepEqual({ ...mochi, created: !!mochi.created, published: !!mochi.published, last_event: !!mochi.last_event }, {
     id: "b00000000000000e1", name: "mochi", owner: "Eve", owner_id: EVE.id, team: false, created: true, live_version: 1, published: true,
-    runs_on: "own app: Mochi App", servers: 1, events_7d: 3, failed_7d: 1, heard_7d: 2, people_reached_7d: 2, last_event: true, paused: false,
+    runs_on: "own app: Mochi App", servers: 1, events_7d: 2, failed_7d: 1, heard_7d: 2, untracked_7d: 1, people_reached_7d: 2, last_event: true, paused: false,
   });
   assert.deepEqual([row(bots, "name", "teambot").team, row(bots, "name", "teambot").runs_on, row(bots, "name", "teambot").live_version], [true, "shared camel app", null]);
 
@@ -255,19 +255,19 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
 
   const hourly = (await call(access_token, "events_hourly", { hours: 24 })).structuredContent.rows;
   assert.equal(hourly.reduce((sum: number, entry: any) => sum + entry.ok + entry.failed, 0), 8);
-  assert.deepEqual(hourly.filter((entry: any) => entry.team).map((entry: any) => [entry.kind, entry.ok, entry.failed, entry.used, entry.heard, entry.untracked]), [["command", 1, 0, 1, 0, 0]]);
+  assert.deepEqual(hourly.filter((entry: any) => entry.team).map((entry: any) => [entry.kind, entry.ok, entry.failed, entry.used, entry.ai, entry.heard, entry.untracked]), [["command", 1, 0, 1, 0, 0, 0]]);
   assert.ok(hourly.every((entry: any) => /^\d{4}-\d\d-\d\dT\d\d:00:00\.000Z$/.test(entry.hour)));
-  // Outside the team, by kind: each ok event used, heard or untracked; the failed one in failed only.
+  // Outside the team, by kind ([ok, failed, used, ai, heard, untracked]): each ok event used, AI work, heard or untracked; the failed one in failed only.
   const byKind = (rows: any[]) => {
     const kinds: Record<string, number[]> = {};
-    for (const entry of rows.filter(entry => !entry.team)) kinds[entry.kind] = [entry.ok, entry.failed, entry.used, entry.heard, entry.untracked].map((value, index) => value + (kinds[entry.kind]?.[index] ?? 0));
+    for (const entry of rows.filter(entry => !entry.team)) kinds[entry.kind] = [entry.ok, entry.failed, entry.used, entry.ai, entry.heard, entry.untracked].map((value, index) => value + (kinds[entry.kind]?.[index] ?? 0));
     return kinds;
   };
-  assert.deepEqual(byKind(hourly), { agent: [1, 0, 1, 0, 0], command: [1, 0, 1, 0, 0], message: [3, 1, 1, 1, 1], schedule: [1, 0, 0, 1, 0] });
+  assert.deepEqual(byKind(hourly), { agent: [1, 0, 0, 1, 0, 0], command: [1, 0, 1, 0, 0, 0], message: [3, 1, 1, 0, 1, 1], schedule: [1, 0, 0, 0, 1, 0] });
   // By UTC day: the same columns, ten days back too.
   const daily = (await call(access_token, "events_hourly", { by: "day", days: 30 })).structuredContent.rows;
   assert.ok(daily.every((entry: any) => /^\d{4}-\d\d-\d\dT00:00:00\.000Z$/.test(entry.hour)));
-  assert.deepEqual(byKind(daily), { agent: [1, 0, 1, 0, 0], command: [1, 0, 1, 0, 0], message: [4, 1, 1, 1, 2], schedule: [1, 0, 0, 1, 0] });
+  assert.deepEqual(byKind(daily), { agent: [1, 0, 0, 1, 0, 0], command: [1, 0, 1, 0, 0, 0], message: [4, 1, 1, 0, 1, 2], schedule: [1, 0, 0, 0, 1, 0] });
   assert.match((await call(access_token, "events_hourly", { by: "day", days: 91 })).content[0].text, /days/);
   assert.equal((await call(access_token, "events_hourly")).structuredContent.rows.length >= hourly.length, true);
   const tooMany = await call(access_token, "events_hourly", { hours: 500 });

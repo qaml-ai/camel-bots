@@ -222,16 +222,19 @@ const utcDay = (at: number) => new Date(at).toLocaleDateString("en-US", { month:
 
 /** Each group's slot (index.css --chart-*, "other" grey); what bots only saw is faint grey, failures the status red. */
 const groupColor = (group: ActivityGroup) => seriesColor(group, ACTIVITY_GROUPS.findIndex((entry) => entry.key === group));
-const HEARD = { label: "Only saw", color: "color-mix(in oklab, var(--chart-other) 35%, transparent)" };
+const HEARD = { label: "Saw, didn't act", color: "color-mix(in oklab, var(--chart-other) 35%, transparent)" };
+const AI = { label: "AI working", color: "var(--chart-5)" };
 const FAILED = { label: "Failed", color: "var(--chart-critical)" };
 const groupLabel = (group: ActivityGroup) => ACTIVITY_GROUPS.find((entry) => entry.key === group)!.label;
 
 /**
- * Outside bots' used events per hour (the viewer's time) or per UTC day, stacked by what the bot did, failed ones on
- * top in the status red; with `heard`, what bots only saw as a faint layer above.
+ * Outside bots' used events per hour (the viewer's time) or per UTC day, stacked by what the bot did, then their AI's
+ * work (never counted as use), failed ones on top in the status red; with `heard`, what bots only saw as a faint layer
+ * above.
  */
 export function ActivityChart({ data, by, heard }: { data: Activity; by: OpsRange["by"]; heard: boolean }) {
   const { bars, groups } = data;
+  const ai = bars.some((bar) => bar.ai > 0);
   const daily = by === "day";
   const title = daily ? utcDay : hourLabel;
   const every = Math.max(1, Math.ceil(bars.length / 6));
@@ -248,6 +251,7 @@ export function ActivityChart({ data, by, heard }: { data: Activity; by: OpsRang
           : date.getHours() === 0 ? date.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : undefined,
       parts: [
         ...groups.map((group) => ({ label: groupLabel(group), value: bar.used[group], color: groupColor(group) })),
+        ...(ai ? [{ ...AI, value: bar.ai }] : []),
         { ...FAILED, value: bar.failed },
         ...(heard ? [{ ...HEARD, value: bar.heard }] : []),
       ],
@@ -255,19 +259,19 @@ export function ActivityChart({ data, by, heard }: { data: Activity; by: OpsRang
   });
   const sum = (value: (bar: ActivityBar) => number) => bars.reduce((total, bar) => total + value(bar), 0);
   const used = sum((bar) => groups.reduce((total, group) => total + bar.used[group], 0)), failed = sum((bar) => bar.failed);
-  const legend = [...groups.map((group) => ({ label: groupLabel(group), color: groupColor(group) })), FAILED, ...(heard ? [HEARD] : [])];
+  const legend = [...groups.map((group) => ({ label: groupLabel(group), color: groupColor(group) })), ...(ai ? [AI] : []), FAILED, ...(heard ? [HEARD] : [])];
   return (
     <>
       <Legend items={legend} />
       <Columns
         columns={columns}
-        label={`Outside bots' use per ${daily ? "day" : "hour"}: ${count(used)} times used, ${count(failed)} failed${heard ? `, ${count(sum((bar) => bar.heard))} only saw` : ""}`}
+        label={`Outside bots' use per ${daily ? "day" : "hour"}: ${count(used)} times used, ${count(failed)} failed${heard ? `, ${count(sum((bar) => bar.heard))} saw but didn't act` : ""}`}
         maxWidth={daily ? 16 : 12}
       />
       <TableView
         head={[daily ? "Day (UTC)" : "Hour", ...legend.map((item) => item.label)]}
         rows={bars
-          .map((bar) => [title(bar.at), ...groups.map((group) => bar.used[group]), bar.failed, ...(heard ? [bar.heard] : [])])
+          .map((bar) => [title(bar.at), ...groups.map((group) => bar.used[group]), ...(ai ? [bar.ai] : []), bar.failed, ...(heard ? [bar.heard] : [])])
           .filter((row) => row.slice(1).some((value) => value !== 0))
           .reverse()}
       />
