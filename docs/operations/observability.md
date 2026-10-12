@@ -135,6 +135,37 @@ who wrote after it has only those messages counted that day. `user_days` before 
 from the sign-ins still on record (`sessions.created_at`) and each user's last-seen day, plus the backfill's days: older
 retention is sign-ins and camel-builder use only.
 
+### The servers bots are in
+
+What the Discord servers our bots are in look like (big communities or small personal servers, in what language), for
+the `servers` tool. One row per app and server: `discord_guilds` for the shared camel app, `app_guilds` for each own
+app (migrations/049_guild_details.sql). Counts, settings and times only:
+
+| column | from |
+|---|---|
+| `name`, `installed` | the gateways' GUILD_CREATE, GUILD_UPDATE and GUILD_DELETE (a GUILD_DELETE with `unavailable` is an outage, not a removal), and the refresh |
+| `member_count` | GUILD_CREATE (exact), then the refresh (Discord's approximate count) |
+| `online_count`, `counted_at` | the refresh: approximate online members, and when it read the counts |
+| `locale` (preferred_locale), `boost_tier` (premium_tier), `owner_id` | GUILD_CREATE and GUILD_UPDATE; for a server neither has come for yet, the refresh reads it once (GET /guilds/{id}) |
+| `features` (COMMUNITY, VERIFIED, PARTNERED, ...) | GUILD_CREATE, GUILD_UPDATE and the refresh |
+| `joined_at` (when the app joined it) | GUILD_CREATE only |
+
+`owner_id` is only compared with our bots' owners (`owner_is_builder`); no tool shows it. A field an event leaves out
+keeps what was stored. Recording is cheap and can't hurt the gateways: the few fields are copied out of the payload at
+once (a big server's GUILD_CREATE carries its channels, roles and members), and a failed write is logged and changes
+nothing else (src/discord/guilds.ts).
+
+**The refresh** (src/ops/servers.ts) runs every 6 hours on the watcher's node, as the first round after it is due
+(kept as `servers_refresh` in `ops_state`; a failed refresh is tried again next round). It lists each app's servers
+with `GET /users/@me/guilds?with_counts=true`, 200 a page: the shared app's with its token, then each own app that is
+`ready` (not `needs_token` or `disabled`) with its own, one after another, a second apart, through the usual REST
+clients (their rate limits; a 401 marks an own app `needs_token`, as anywhere). It adds servers the gateway never told us
+of, so servers joined before this existed are there without a reconnect; a session resumed on a deploy gets no
+GUILD_CREATE again. It marks servers no longer listed `installed = false`, but only from a complete listing, and never
+a row the gateway wrote while it ran. Up to 100 servers per app a refresh with no owner known yet are read one by one
+for their owner, locale and boost level. It logs `ops_servers_refresh_failed` (an app, the error, clipped) and a
+`metric` line `ops_servers_refresh` with its totals, never a token.
+
 ## The ops MCP connector (claude.ai dashboards)
 
 `https://bots.camelai.com/ops/mcp` is a read-only MCP server for the team. A claude.ai Dashboard artifact calls its
@@ -163,9 +194,12 @@ Every tool answers `{ rows: [...] }` (`health` adds a `summary`), and is annotat
 | `findings` | `days` (1 to 30, default 7) | finding, open first: `id, check, severity, summary, state, opened_at, last_seen_at, resolved_at, emailed` |
 | `health` | none | node seen in the last hour: `node, live, bots, sha, started_at, gateway`; `summary`: open findings, camelRun spend and cap, guilds, gateway closes/stalls/fatal in 24 h, last deploy |
 | `daily` | `days` (1 to 365, default 90) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, signups, builders_active, builder_messages, active_users, bots_created, bots_first_live, versions_published, bots_active, events, failed_events, people_reached` |
+| `servers` | none | installed app and Discord server, biggest first: `guild, name, app` (as `bots`' `runs_on`), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at, counted_at, owner_is_builder, bots, events_7d, people_reached_7d, team`. See "The servers bots are in" |
 
 `team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). `people_reached_7d`
-counts the distinct Discord users the bots answered; it never names them.
+counts the distinct Discord users the bots answered; it never names them. In `servers`, `events_7d` and
+`people_reached_7d` are the bots' everywhere (bot_events has no server, so a bot in two servers counts in both),
+`owner_is_builder` is null until Discord said the owner, and `team` means every bot in it is the team's.
 
 In `users`, the camel-builder figures are `builder_daily`'s, so they go back past `ops_events`' 14 days:
 `builder_messages_total` is every message ever (the backfill's days included), `_7d` and `_30d` the last 7 and 30 UTC
@@ -180,9 +214,9 @@ since deleted counts as outside the team, as in `events_hourly`. It reads `bot_e
 `bot_events_at`, so a year is 365 index ranges and never one sort of the whole year: about 1.5 s for 4 million events
 on a laptop. It grows with the events; past that, roll closed days up into a table.
 
-The tools answer counts, names and times only: no message text, tokens, secrets, sessions, bots' end users, or
-findings' details (which can quote an error), and there is nothing like `--content`. tests/ops-mcp.test.ts checks the
-allowlist, the token audiences, the schemas and this redaction.
+The tools answer counts, names and times only: no message text, tokens, secrets, sessions, bots' end users, servers'
+owners, or findings' details (which can quote an error), and there is nothing like `--content`. tests/ops-mcp.test.ts
+checks the allowlist, the token audiences, the schemas and this redaction.
 
 ## The team's dashboard page (/ops)
 
@@ -196,8 +230,9 @@ findings, nodes, camelRun spend against the cap, the last deploy and the shared 
   Discord comes back to `/ops`. It is in no navigation: its address, or **Team dashboard** in the account menu, which
   only the team sees (`/api/me` says `ops: true` for them).
 - **Endpoints**: `GET /api/ops/:tool`, one per tool above (`users`, `bots`, `signups_daily?days=`,
-  `events_hourly?hours=`, `findings?days=`, `health`, `daily?days=`), with the web session cookie: signed out 401, off the list 403
-  (`not_team`), a bad argument 400. Same-origin only (no CORS headers), read-only (GET), `cache-control: no-store`.
+  `events_hourly?hours=`, `findings?days=`, `health`, `daily?days=`, `servers`; the page doesn't show `servers` yet),
+  with the web session cookie: signed out 401, off the list 403 (`not_team`), a bad argument 400. Same-origin only (no
+  CORS headers), read-only (GET), `cache-control: no-store`.
 - **One source of truth**: the routes call the very tools `/ops/mcp` serves (`opsTools` in src/ops/mcp.ts), so the
   queries (src/ops/queries.ts), the input limits and the redaction are shared; tests/ops-mcp.test.ts checks that both
   answer the same rows. `/ops/mcp` itself is unchanged, for Claude's one-off questions.

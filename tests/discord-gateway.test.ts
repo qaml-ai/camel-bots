@@ -224,6 +224,48 @@ test("the dispatch handler routes messages to bots and tracks installs", async (
   assert.ok(!directory.installed.has("100000000000000001"));
 });
 
+test("GUILD_CREATE and GUILD_UPDATE keep a server's details for the team; failing to record one fails nothing else", async () => {
+  const directory = new MemoryBotDirectory();
+  const handle = gatewayHandler({ directory, dispatch: () => {} });
+  const GUILD = "100000000000000001";
+  // A big server's payload: its channels, roles and members come along, and only the details are kept.
+  await handle("GUILD_CREATE", {
+    id: GUILD, name: "Cafe", member_count: 1234, preferred_locale: "pt-BR", features: ["COMMUNITY", "NEWS", 7, "bad feature"], premium_tier: 2,
+    owner_id: "300000000000000009", joined_at: "2026-10-01T12:00:00.000000+00:00", channels: [], roles: [], members: [{ user: { id: "1" } }], large: true,
+  });
+  assert.equal(directory.installed.get(GUILD), "Cafe");
+  assert.deepEqual(directory.guildDetails.get(GUILD), {
+    memberCount: 1234, locale: "pt-BR", features: ["COMMUNITY", "NEWS"], boostTier: 2, ownerId: "300000000000000009", joinedAt: new Date("2026-10-01T12:00:00Z"),
+  });
+  // GUILD_UPDATE: renamed, a new owner, language and boost level; no member count nor joined_at, so those stay.
+  await handle("GUILD_UPDATE", { id: GUILD, name: "Café", preferred_locale: "en-US", features: [], premium_tier: 0, owner_id: "300000000000000010" });
+  assert.equal(directory.installed.get(GUILD), "Café");
+  assert.deepEqual(directory.guildDetails.get(GUILD), {
+    memberCount: 1234, locale: "en-US", features: [], boostTier: 0, ownerId: "300000000000000010", joinedAt: new Date("2026-10-01T12:00:00Z"),
+  });
+  // Nonsense is left out, not stored; an unavailable server (an outage) isn't touched.
+  await handle("GUILD_UPDATE", { id: GUILD, name: "Café", preferred_locale: "x".repeat(40), premium_tier: -1, owner_id: "nobody", member_count: 1.5 });
+  assert.deepEqual(directory.guildDetails.get(GUILD)?.locale, "en-US");
+  assert.equal(directory.guildDetails.get(GUILD)?.ownerId, "300000000000000010");
+  await handle("GUILD_CREATE", { id: "100000000000000002", unavailable: true });
+  assert.ok(!directory.installed.has("100000000000000002"));
+
+  // A directory that can't record: the error goes to onError, and messages still route.
+  const failing = new MemoryBotDirectory();
+  await failing.upsertBot({ id: "mochi1", name: "mochi" });
+  await failing.bind("mochi1", GUILD, ["200000000000000001"]);
+  failing.guildInstalled = async () => { throw new Error("database down"); };
+  const errors: unknown[] = [];
+  const events: MessageEvent[] = [];
+  const handled = gatewayHandler({ directory: failing, dispatch: (e) => void events.push(e as MessageEvent), onError: (error) => errors.push(error) });
+  await handled("READY", { user: { id: "999000000000000001" } });
+  await handled("GUILD_CREATE", { id: GUILD, name: "Cafe", member_count: 3 });
+  await handled("GUILD_UPDATE", null);
+  assert.deepEqual(errors.map((error) => (error as Error).message), ["database down", "database down"]);
+  await handled("MESSAGE_CREATE", { id: snowflake(), channel_id: "200000000000000001", guild_id: GUILD, author: { id: "300000000000000001", username: "ana" }, content: "hello" });
+  assert.deepEqual(events.map((e) => e.bot), ["mochi1"]);
+});
+
 test("end to end: a gateway MESSAGE_CREATE becomes a bot's MessageEvent", async () => {
   const directory = new MemoryBotDirectory();
   await directory.upsertBot({ id: "mochi1", name: "mochi" });

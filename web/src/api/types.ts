@@ -70,6 +70,13 @@ export const opsHealthSchema = z.object({
   }),
 });
 export type OpsHealth = z.infer<typeof opsHealthSchema>;
+/** A Discord server an app of ours is in (one row per app and server). A detail Discord hasn't said yet is null. */
+export const opsServerSchema = z.object({
+  guild: z.string(), name: z.string(), app: z.string(), members: z.number().nullable(), online: z.number().nullable(), locale: z.string().nullable(),
+  community: z.boolean().nullable(), verified_or_partnered: z.boolean().nullable(), boost_tier: z.number().nullable(), created: at, joined_at: at,
+  counted_at: at, owner_is_builder: z.boolean().nullable(), bots: z.array(z.string()), events_7d: z.number(), people_reached_7d: z.number(), team: z.boolean(),
+});
+export type OpsServer = z.infer<typeof opsServerSchema>;
 
 export const guildSchema = z.object({
   id: z.string(),

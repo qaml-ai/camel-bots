@@ -6,6 +6,7 @@ import { providerRefusal } from "../app/refusal.ts";
 import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
 import { backfillBuilderHistory } from "./activity.ts";
 import * as Q from "./queries.ts";
+import { SERVERS_REFRESH_MS } from "./servers.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -51,11 +52,16 @@ export const THRESHOLDS = Object.freeze({
 
 /**
  * What the watcher reads outside Postgres, kept in ops_state for the checks, `health` and the digest: camelRun's spend
- * this month (every round), and the shared app's server count (once a day).
+ * this month (every round), and the shared app's server count (once a day). And the servers' counts, every 6 hours.
  */
 export interface ExternalReads {
   monthSpend?: () => Promise<number>;
   guildCount?: () => Promise<number>;
+  /**
+   * Every app's servers and their counts (src/ops/servers.ts `refreshServers`), every SERVERS_REFRESH_MS; what it did is
+   * kept as 'servers_refresh'. It writes the servers itself.
+   */
+  servers?: () => Promise<object>;
   /** The tenant's monthly cap in USD (THRESHOLDS.camelRunSpend.capUsd by default). */
   capUsd?: number;
 }
@@ -74,6 +80,13 @@ export async function refreshExternal(db: Db, reads: ExternalReads, now = new Da
     if (!last || now.getTime() - (last.updated_at as Date).getTime() >= 24 * 3600_000 - 60_000) {
       try { await save("guild_count", { count: await reads.guildCount(), at: now.toISOString() }); }
       catch (error) { console.error(JSON.stringify({ type: "ops_guild_count_failed", error: (error as Error).message })); }
+    }
+  }
+  if (reads.servers) {
+    const { rows: [last] } = await db.query("select updated_at from ops_state where key = 'servers_refresh'");
+    if (!last || now.getTime() - (last.updated_at as Date).getTime() >= SERVERS_REFRESH_MS - 60_000) {
+      try { await save("servers_refresh", { ...(await reads.servers()), at: now.toISOString() }); }
+      catch (error) { console.error(JSON.stringify({ type: "ops_servers_refresh_failed", error: clip(error, 200) })); }
     }
   }
 }
@@ -530,7 +543,7 @@ export interface WatcherOptions {
   node?: string;
   /** How often it checks (5 minutes). */
   intervalMs?: number;
-  /** camelRun's spend and the shared app's server count. */
+  /** camelRun's spend, the shared app's server count, and every app's servers. */
   external?: ExternalReads;
 }
 

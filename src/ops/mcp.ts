@@ -3,6 +3,7 @@ import type { Db } from "../db.ts";
 import type { OAuth } from "../api/oauth.ts";
 import { clip } from "./events.ts";
 import * as Q from "./queries.ts";
+import { dashboardServers } from "./servers.ts";
 
 /**
  * The team's read-only operations MCP endpoint at /ops/mcp (docs/operations/observability.md), for a claude.ai custom
@@ -23,7 +24,7 @@ export interface OpsMcpConfig {
 /** Miguel and Illiana, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "health", "daily"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "health", "daily", "servers"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -110,6 +111,13 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
     description: "Growth outside the team by UTC day, one row per day (today the last; a day with nothing is a row of zeros): day (YYYY-MM-DD), signups, builders_active (people who messaged camel-builder) and builder_messages, active_users (signed in or messaged camel-builder; days from before it was recorded count only the sign-ins still on record, last-seen days and camel-builder messages rebuilt from its history), bots_created, bots_first_live (bots whose first version was published that day) and versions_published (a deleted bot's go with it), and that day's bot events: bots_active (bots with any), events, failed_events and people_reached (distinct Discord users their bots answered; schedules have none).",
     input: z.object({ days: z.number().int().min(1).max(365).default(90).describe("How many days back, today included (1 to 365; 90 by default)") }),
     async run(args) { return { rows: await Q.daily(db, team, args.days) }; },
+  });
+
+  define({
+    name: "servers", title: "Servers",
+    description: "One row per Discord server a bot of ours is in, per app (a server with the shared camel app and an own app is two rows), biggest first: guild (its id), name, app (shared camel app, or own app: <name>, as bots' runs_on), members and online (Discord's approximate counts, read every 6 hours), locale (its preferred language, like en-US), community (a Community server), verified_or_partnered, boost_tier (0 to 3), created (from its id), joined_at (when the app joined it), counted_at (when the counts were read), owner_is_builder (its owner made a bot in it: likely their own server), bots (our bots in it), events_7d and people_reached_7d (of those bots over the last 7 days, in every server they're in: events aren't recorded by server) and team (every bot in it is the team's). A detail Discord hasn't told us yet is null.",
+    input: z.object({}),
+    async run() { return { rows: await dashboardServers(db, team) }; },
   });
 
   if (tools.map(tool => tool.name).join() !== OPS_TOOL_NAMES.join()) throw new Error("OPS_TOOL_NAMES is out of date");

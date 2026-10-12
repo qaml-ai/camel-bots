@@ -42,6 +42,7 @@ import { opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
 import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
 import { OpsWatcher } from "../ops/watcher.ts";
+import { refreshServers } from "../ops/servers.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
 
 /** The route that takes a test channel's file uploads (src/api/api.ts). */
@@ -514,6 +515,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         if (typeof app.approximate_guild_count !== "number") throw new Error("Discord's application has no approximate_guild_count");
         return app.approximate_guild_count;
       },
+      servers: () => refreshServers(db, { shared: rest, ...(apps ? { apps } : {}) }),
       ...(config.ops?.camelRunCapUsd ? { capUsd: config.ops.camelRunCapUsd } : {}),
     },
   });

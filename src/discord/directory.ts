@@ -7,6 +7,7 @@
 
 import type { BotManifest, Snowflake } from "../types.ts";
 import { Limits, isSnowflake } from "./api.ts";
+import type { GuildDetails } from "./guilds.ts";
 import { BOT_ID } from "./validate.ts";
 
 export interface BotProfile {
@@ -74,8 +75,11 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   /** The bot a user's DMs go to: the last bot whose command or component they used. */
   setDmBot(user: Snowflake, bot: string): Promise<void>;
   dmBot(user: Snowflake): Promise<string | null>;
-  /** Install tracking from the gateway (GUILD_CREATE / GUILD_DELETE). */
-  guildInstalled(guild: Snowflake, name: string): Promise<void>;
+  /**
+   * Install tracking from the gateway (GUILD_CREATE / GUILD_DELETE), and the server's details for the team when an event
+   * gives them (GUILD_CREATE, GUILD_UPDATE: guilds.ts); a detail left out keeps what was stored.
+   */
+  guildInstalled(guild: Snowflake, name: string, details?: GuildDetails): Promise<void>;
   guildRemoved(guild: Snowflake): Promise<void>;
 }
 
@@ -188,6 +192,8 @@ export class MemoryBotDirectory implements BotDirectory {
   readonly #sent = new Map<string, string>();
   readonly #dm = new Map<Snowflake, string>();
   readonly installed = new Map<Snowflake, string>();
+  /** Each server's details, as the events gave them (`guildInstalled`). */
+  readonly guildDetails = new Map<Snowflake, GuildDetails>();
   /** bot → key → what it made */
   readonly #created = new Map<string, Map<string, CreatedChannel & { deleted?: true }>>();
   /** bot → key → action taken */
@@ -308,8 +314,11 @@ export class MemoryBotDirectory implements BotDirectory {
     return this.#dm.get(user) ?? null;
   }
 
-  async guildInstalled(guild: Snowflake, name: string) {
+  async guildInstalled(guild: Snowflake, name: string, details: GuildDetails = {}) {
     this.installed.set(guild, name);
+    const kept = { ...this.guildDetails.get(guild) };
+    for (const [key, value] of Object.entries(details)) if (value !== undefined) (kept as Record<string, unknown>)[key] = value;
+    this.guildDetails.set(guild, kept);
   }
 
   async startCreate(bot: string, key: string, entry: Omit<CreatedChannel, "channel" | "at">) {

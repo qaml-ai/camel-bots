@@ -28,6 +28,7 @@ const SECRETS = {
   clientSecret: "CLIENT-SECRET-VALUE",
   instructions: "SECRET INSTRUCTIONS",
   findingExample: "FINDING-EXAMPLE-ERROR-TEXT",
+  guildOwner: "800000000000000123",
 };
 
 const discord = await new FakeRest().start();
@@ -79,6 +80,9 @@ await db.query("update discord_bots set app = '600000000000000001' where bot = '
 await db.query("insert into bot_versions (bot, version, script, manifest) values ('b00000000000000e1', 1, '', '{}')");
 await db.query("insert into bot_releases (bot, version) values ('b00000000000000e1', 1)");
 await db.query("insert into discord_bindings (guild, bot, channels) values ('100000000000000001', 'b00000000000000e1', '{200000000000000001}')");
+// Her app's bot is in her own server; the camel app is in someone else's community, with no bot of ours bound there.
+await db.query("insert into app_guilds (app, guild, name, installed, member_count, locale, owner_id) values ('600000000000000001', '100000000000000001', 'Eve''s place', true, 12, 'en-GB', $1)", [EVE.id]);
+await db.query("insert into discord_guilds (guild, name, installed, member_count, features, owner_id) values ('100000000000000002', 'Big community', true, 5000, '{COMMUNITY}', $1)", [SECRETS.guildOwner]);
 await db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node, user_id, user_name, at) values
   ('b00000000000000e1', 1, 'command', true, null, 5, 'n', '400000000000000001', 'reader-one', now() - interval '2 hours'),
   ('b00000000000000e1', 1, 'message', false, $1, 5, 'n', '400000000000000002', 'reader-two', now() - interval '1 hour'),
@@ -252,6 +256,13 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const health = (await call(access_token, "health")).structuredContent;
   assert.equal(health.rows[0].node, "ops-mcp-node");
   assert.equal(health.summary.open_findings, 1);
+  // Servers, biggest first: the community the camel app is in (no bot of ours there yet), and Eve's own server.
+  const servers = (await call(access_token, "servers")).structuredContent.rows;
+  assert.deepEqual(servers.map((entry: any) => [entry.name, entry.app, entry.members, entry.community, entry.owner_is_builder, entry.bots, entry.events_7d, entry.people_reached_7d, entry.team]), [
+    ["Big community", "shared camel app", 5000, true, false, [], 0, 0, false],
+    ["Eve's place", "own app: Mochi App", 12, null, true, ["mochi"], 2, 2, false],
+  ]);
+  assert.deepEqual(Object.keys(servers[0]), ["guild", "name", "app", "members", "online", "locale", "community", "verified_or_partnered", "boost_tier", "created", "joined_at", "counted_at", "owner_is_builder", "bots", "events_7d", "people_reached_7d", "team"]);
   assert.equal((await call(access_token, "nope")).isError, true);
 });
 
@@ -301,7 +312,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
   const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
   const asked: Array<[string, Record<string, number>]> = [
     ["users", {}], ["bots", {}], ["signups_daily", {}], ["signups_daily", { days: 30 }], ["events_hourly", {}], ["events_hourly", { hours: 24 }],
-    ["findings", {}], ["findings", { days: 30 }], ["health", {}], ["daily", {}], ["daily", { days: 365 }],
+    ["findings", {}], ["findings", { days: 30 }], ["health", {}], ["daily", {}], ["daily", { days: 365 }], ["servers", {}],
   ];
   for (const [name, args] of asked) {
     const query = new URLSearchParams(Object.entries(args).map(([key, value]) => [key, String(value)]));

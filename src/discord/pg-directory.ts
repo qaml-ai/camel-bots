@@ -8,6 +8,7 @@ import type { Db, Sql } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { BotManifest, Snowflake } from "../types.ts";
 import { BindingConflict, checkCollision, validateChannels, validateProfile, type BotDirectory, type BotProfile, type CreatedChannel, type GuildBot, type ModerationAction } from "./directory.ts";
+import { DETAIL_COLUMNS, detailUpdates, detailValues, type GuildDetails } from "./guilds.ts";
 
 interface BotRow {
   bot: string;
@@ -209,10 +210,12 @@ export class PgBotDirectory implements BotDirectory {
     return rows[0]?.bot ?? null;
   }
 
-  async guildInstalled(guild: Snowflake, name: string): Promise<void> {
+  async guildInstalled(guild: Snowflake, name: string, details?: GuildDetails): Promise<void> {
+    // One write, as before the details: they are checked (guilds.ts), so they can't fail it.
     await this.#db.query(
-      "insert into discord_guilds (guild, name, installed) values ($1, $2, true) on conflict (guild) do update set name = excluded.name, installed = true, updated_at = now()",
-      [guild, name],
+      `insert into discord_guilds (guild, name, installed, ${DETAIL_COLUMNS}) values ($1, $2, true, $3, $4, $5, $6, $7, $8)
+       on conflict (guild) do update set name = excluded.name, installed = true, updated_at = now(), ${detailUpdates("discord_guilds")}`,
+      [guild, name, ...detailValues(details)],
     );
   }
 
