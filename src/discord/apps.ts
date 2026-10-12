@@ -15,7 +15,7 @@
 import type { Db } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
-import { EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
+import { CommandType, EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
 import type { TokenVault } from "./vault.ts";
@@ -110,6 +110,8 @@ export interface AppRecord {
   hasClientSecret: boolean;
   /** Why its slash commands and buttons don't reach its bot, as its gateway holder last checked; null when they do. */
   commandsProblem: CommandsProblem | null;
+  /** The name of its Discord Activity entry point command (Discord's, kept by every sync), as last seen; null: none. */
+  entryPoint: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -324,7 +326,7 @@ export function checkImage(dataUri: string, field: string): string {
 
 const COLUMNS = `a.application_id, a.owner, a.bot_user_id, a.name, a.avatar, a.banner, a.description, a.public_key, a.flags, a.token_generation,
   a.status, a.status_detail, a.activity, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot,
-  a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since, a.commands_problem_kind, a.commands_problem`;
+  a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since, a.commands_problem_kind, a.commands_problem, a.entry_point_command`;
 
 function record(row: Record<string, any>): AppRecord {
   return {
@@ -333,6 +335,7 @@ function record(row: Record<string, any>): AppRecord {
     statusDetail: row.status_detail, activity: row.activity, bot: row.bot ?? null, hasClientSecret: row.has_client_secret === true,
     gateway: row.gateway_state ? { state: row.gateway_state, detail: row.gateway_detail ?? null, since: row.gateway_since } : null,
     commandsProblem: row.commands_problem_kind ? { kind: row.commands_problem_kind, detail: row.commands_problem ?? "" } : null,
+    entryPoint: row.entry_point_command ?? null,
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
@@ -708,6 +711,11 @@ export class DiscordApps {
     if (rowCount) console.log(JSON.stringify({ type: "app_commands_problem", app: applicationId, kind: detail === null ? null : "registration" }));
   }
 
+  /** Record the name of the app's Activity entry point command as a sync found it (null: none). */
+  async setEntryPoint(applicationId: Snowflake, name: string | null): Promise<void> {
+    await this.#options.db.query("update discord_apps set entry_point_command = $2 where application_id = $1 and entry_point_command is distinct from $2", [applicationId, name]);
+  }
+
   /** Record what Discord said of the app's flags (the gateway learns them again after a 4014). */
   async setFlags(applicationId: Snowflake, flags: number): Promise<void> {
     await this.#options.db.query("update discord_apps set flags = $2, updated_at = now() where application_id = $1", [applicationId, flags]);
@@ -724,7 +732,9 @@ export class DiscordApps {
     if (app.status === "ready") {
       try {
         const { rest } = await this.client(applicationId);
-        await rest.put(`/applications/${applicationId}/commands`, { body: [] });
+        // Its Activity entry point stays: Discord's, and refused in a bulk overwrite without it (50240).
+        const commands = (await rest.get<Array<{ type?: number }>>(`/applications/${applicationId}/commands`)) ?? [];
+        await rest.put(`/applications/${applicationId}/commands`, { body: commands.filter((command) => command.type === CommandType.PRIMARY_ENTRY_POINT) });
         await rest.patch("/applications/@me", { body: { interactions_endpoint_url: null } });
       } catch (error) {
         console.error(JSON.stringify({ type: "app_cleanup_failed", app: applicationId, error: error instanceof Error ? error.message : String(error) }));

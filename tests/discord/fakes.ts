@@ -330,6 +330,11 @@ export class FakeApps {
     if (commands && commands[1] === app.id) {
       if (req.method === "GET") return { body: app.commands };
       if (req.method === "PUT") {
+        // Discord's Activity entry point (type 4) can't be dropped in a bulk overwrite.
+        const entry = app.commands.find((c) => c.type === 4);
+        if (entry && !(req.body as any[]).some((c) => c.type === 4 && (c.id === entry.id || c.name === entry.name))) {
+          return { status: 400, body: { code: 50240, message: "You cannot remove this app's Entry Point command in a bulk update operation. Please include the Entry Point command in your update request or delete it separately." } };
+        }
         app.commands = (req.body as any[]).map((command) => ({ id: app.commands.find((c) => c.name === command.name)?.id ?? snowflake(), application_id: app.id, ...command }));
         return { body: app.commands };
       }

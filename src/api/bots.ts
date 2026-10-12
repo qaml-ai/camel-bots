@@ -206,7 +206,7 @@ export class Bots {
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
         case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes,
-        a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem
+        a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
@@ -229,6 +229,7 @@ export class Bots {
       notAddedChannels: notAdded.get(row.bot) ?? [],
       app: row.app_id ? {
         id: row.app_id, name: row.app_name, avatarUrl: avatarUrl(row.app_user, row.app_avatar), status: row.app_status, oneScreenInstall: row.app_secret === true,
+        ...(row.app_entry_point ? { entryPoint: row.app_entry_point } : {}),
         ...(typeof row.app_token_minutes === "number" ? { tokenLastedMinutes: row.app_token_minutes } : {}),
         ...appHealth({
           applicationId: row.app_id, name: row.app_name, status: row.app_status, statusDetail: row.app_status_detail,

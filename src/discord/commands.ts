@@ -11,7 +11,7 @@
 
 import type { BotManifest, BotModal, CommandEvent, CommandPermission, Resolved, Snowflake } from "../types.ts";
 import {
-  ComponentType, Limits, OptionType, Permissions, ResponseType, displayName,
+  CommandType, ComponentType, Limits, OptionType, Permissions, ResponseType, displayName,
   type RawApplicationCommand, type RawCommandOptionDef, type RawMember, type RawResolved,
 } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
@@ -300,17 +300,23 @@ export interface AppCommandDef extends CommandDef {
 
 /**
  * Make a bring-your-own app's global commands match its bot's released manifest (null: none). Nothing is sent when they
- * already match; otherwise one bulk overwrite, which keeps the ids of commands that stay.
+ * already match; otherwise one bulk overwrite, which keeps the ids of commands that stay. The app's Activity entry point
+ * (`PRIMARY_ENTRY_POINT`), which Discord makes when Activities are switched on in the portal and refuses to drop in a
+ * bulk overwrite (50240), isn't the bot's: it goes back in the overwrite as Discord gave it, and is never compared,
+ * changed or removed. `entryPoint`: its name, or null when the app has none.
  */
-export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflake, profile: BotProfile, manifest: BotManifest | null): Promise<{ changed: boolean }> {
+export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflake, profile: BotProfile, manifest: BotManifest | null): Promise<{ changed: boolean; entryPoint: string | null }> {
   const desired = manifest ? appCommands(profile, manifest) : [];
   const path = `/applications/${applicationId}/commands`;
-  const existing = (await rest.get<RawApplicationCommand[]>(path)) ?? [];
+  const all = (await rest.get<RawApplicationCommand[]>(path)) ?? [];
+  const kept = all.filter((command) => command.type === CommandType.PRIMARY_ENTRY_POINT);
+  const existing = all.filter((command) => command.type !== CommandType.PRIMARY_ENTRY_POINT);
+  const entryPoint = kept[0]?.name ?? null;
   const key = (defs: Array<{ name: string; description: string; options?: RawCommandOptionDef[]; type?: number; contexts?: number[] | null; default_member_permissions?: string | null }>) =>
     JSON.stringify(defs.map((d) => [d.type ?? 1, JSON.stringify(d.contexts ?? null), canonical(d)]).sort());
-  if (key(existing) === key(desired)) return { changed: false };
-  await rest.put(path, { body: desired });
-  return { changed: true };
+  if (key(existing) === key(desired)) return { changed: false, entryPoint };
+  await rest.put(path, { body: [...desired, ...kept] });
+  return { changed: true, entryPoint };
 }
 
 /**
@@ -345,7 +351,9 @@ function optionValue(o: { type: number; value?: unknown }, resolved: RawResolved
  * all or nothing, so Discord refusing one command leaves the commands registered before, all of them.
  */
 export function registrationDetail(bot: string, error: unknown, app?: Snowflake): string {
-  const why = error instanceof ManifestError ? error.message : discordFailure("Discord refused them", error, app);
+  const why = error instanceof ManifestError ? error.message
+    : error instanceof DiscordApiError && error.code === 50240 ? "Discord wants the app's Discord Activity entry point command kept in every update, and this one left it out"
+    : discordFailure("Discord refused them", error, app);
   return `Discord didn't take ${bot}'s slash commands (${why}), so Discord still shows the ones it had before, and new ones are missing. camel tries again every 5 minutes; publishing the bot again tries now.`;
 }
 

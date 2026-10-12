@@ -34,7 +34,8 @@ async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotMa
   }
   const app = profile.app;
   try {
-    await syncAppCommands(client.rest, app, profile, manifest);
+    const { entryPoint } = await syncAppCommands(client.rest, app, profile, manifest);
+    await admin.apps.setEntryPoint(app, entryPoint);
   } catch (error) {
     if (!(error instanceof DiscordTimeoutError)) {
       await admin.apps.setRegistrationProblem(app, client.generation, registrationDetail(profile.name, error, app))

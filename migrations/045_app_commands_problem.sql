@@ -5,3 +5,6 @@
 --   commands_problem: what is wrong and what to do, in words.
 alter table discord_apps add column commands_problem_kind text check (commands_problem_kind in ('endpoint', 'registration'));
 alter table discord_apps add column commands_problem text;
+-- The name of the app's Discord Activity entry point command (type PRIMARY_ENTRY_POINT, which Discord makes when the
+-- app's Activities are on and every bulk overwrite must keep), as the last command sync saw it; null when it has none.
+alter table discord_apps add column entry_point_command text;

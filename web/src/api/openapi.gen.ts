@@ -866,6 +866,8 @@ export interface components {
             commandsProblem?: string;
             /** @description With commandsProblem, when the fix is its owner's: the app's page in Discord's Developer Portal */
             commandsFixUrl?: string;
+            /** @description The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none) */
+            entryPoint?: string;
         };
         Bot: {
             id: string;

@@ -419,7 +419,9 @@ export class AppGateways {
       const bot = await directory.appBot(connection.app);
       if (bot) {
         try {
-          if ((await syncAppCommands(rest, connection.app, bot, await directory.manifest(bot.id))).changed) log("app_commands_restored", { ...fields, bot: bot.id });
+          const { changed, entryPoint } = await syncAppCommands(rest, connection.app, bot, await directory.manifest(bot.id));
+          if (changed) log("app_commands_restored", { ...fields, bot: bot.id });
+          await apps.setEntryPoint(connection.app, entryPoint);
         } catch (error) {
           if (error instanceof DiscordTimeoutError) throw error;
           problem = { kind: "registration", detail: registrationDetail(bot.name, error, connection.app) };

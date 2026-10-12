@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import {
   APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, MemoryBotDirectory, NOT_AVAILABLE, NOT_OURS, PgBotDirectory,
-  DiscordTimeoutError, MoveIncomplete, RateLimitedError, appCommands, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
+  DiscordApiError, DiscordTimeoutError, MoveIncomplete, RateLimitedError, appCommands, registrationDetail, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
 } from "../src/discord/index.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -65,10 +65,10 @@ test("syncing an app's commands overwrites them only when they differ", async ()
   const app = fakes.add();
   const appRest = new DiscordRest({ token: app.token, baseUrl: rest.url });
   const profile: BotProfile = { id: "mochi", name: "mochi", app: app.id };
-  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: true });
+  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: true, entryPoint: null });
   assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback"]);
   const ids = app.commands.map(c => c.id);
-  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: false });
+  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: false, entryPoint: null });
   assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 1);
   await syncAppCommands(appRest, app.id, profile, { commands: [manifest.commands[0]!, { name: "hello", description: "Hi" }] });
   assert.deepEqual(app.commands.map(c => c.name), ["roll", "hello"]);
@@ -176,6 +176,63 @@ test("Discord refusing a release's commands (one bad command fails the whole ove
   await apps.setCommandsProblem(app.id, (await apps.find(app.id))!.generation, { kind: "endpoint", detail: "elsewhere" });
   await releaseBot(admin, "mochi", manifest);
   assert.equal((await apps.find(app.id))!.commandsProblem?.kind, "endpoint");
+});
+
+/** The Activity entry point Discord makes for an app when Activities are switched on, as its GET of commands shows it. */
+const entryPoint = (app: { id: string }) => ({
+  id: "1400000000000000001", application_id: app.id, version: "1400000000000000002", type: 4, name: "launch", description: "",
+  handler: 2, integration_types: [0, 1], contexts: [0, 1, 2], dm_permission: true, nsfw: false, default_member_permissions: null,
+});
+
+test("an app's Activity entry point is kept, as Discord gave it, in every overwrite; it is never compared or removed", async () => {
+  const app = fakes.add();
+  const appRest = new DiscordRest({ token: app.token, baseUrl: rest.url });
+  const profile: BotProfile = { id: "mochi", name: "mochi", app: app.id };
+  const entry = entryPoint(app);
+  app.commands = [structuredClone(entry)];
+  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: true, entryPoint: "launch" });
+  const [put] = rest.find("PUT", `/applications/${app.id}/commands`);
+  assert.deepEqual(put!.body.map((c: any) => c.name), ["roll", "feedback", "launch"]);
+  assert.deepEqual(put!.body[2], entry, "the entry point goes back unchanged");
+  assert.deepEqual(app.commands.find(c => c.type === 4), entry);
+  // Only the bot's commands are compared: nothing to send while they match.
+  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: false, entryPoint: "launch" });
+  assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 1);
+  // The bot's commands gone (a move back to the camel app, a delete): the entry point stays.
+  await syncAppCommands(appRest, app.id, profile, null);
+  assert.deepEqual(app.commands, [entry]);
+});
+
+test("a release under an app with an Activity entry point goes through and keeps it; the bot page names it", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: SHARED, apiBase: rest.url });
+  const admin = { directory, registrar: new CommandRegistrar({ rest: new DiscordRest({ token: "shared-token", baseUrl: rest.url }), applicationId: SHARED, directory }), apps };
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  app.commands = [entryPoint(app)];
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await releaseBot(admin, "mochi", manifest);
+  assert.deepEqual(app.commands.map(c => [c.name, c.type ?? 1]), [["roll", 1], ["feedback", 1], ["launch", 4]]);
+  const found = (await apps.find(app.id))!;
+  assert.deepEqual([found.entryPoint, found.commandsProblem], ["launch", null]);
+  // Without one (switched off in the portal), as before.
+  app.commands = app.commands.filter(c => c.type !== 4);
+  await releaseBot(admin, "mochi", { commands: [{ name: "hello", description: "Hi" }] });
+  assert.deepEqual(app.commands.map(c => c.name), ["hello"]);
+  assert.equal((await apps.find(app.id))!.entryPoint, null);
+  // Removing the app (its bot moved away first) clears the bot's commands and keeps an entry point.
+  app.commands.push(entryPoint(app));
+  await moveBot(admin, "mochi", null);
+  assert.deepEqual(app.commands.map(c => c.name), ["launch"]);
+  await apps.remove(ANA, app.id);
+  assert.deepEqual(app.commands.map(c => c.name), ["launch"]);
+});
+
+test("Discord's 50240 (an overwrite without the entry point) is said plainly", () => {
+  const refused = new DiscordApiError("PUT", "PUT /applications/:id/commands", 400, { code: 50240, message: "You cannot remove this app's Entry Point command in a bulk update operation." });
+  assert.equal(registrationDetail("protect-bot", refused),
+    "Discord didn't take protect-bot's slash commands (Discord wants the app's Discord Activity entry point command kept in every update, and this one left it out), so Discord still shows the ones it had before, and new ones are missing. camel tries again every 5 minutes; publishing the bot again tries now.");
 });
 
 test("moving a bot to its own app and back moves its commands, and releases go where it is", { skip }, async () => {

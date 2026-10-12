@@ -156,6 +156,8 @@ export const botAppSchema = z.object({
   commandsProblem: z.string().optional(),
   /** With `commandsProblem`, when the fix is its owner's: the app's page in Discord's Developer Portal. */
   commandsFixUrl: z.string().optional(),
+  /** Its app's Discord Activity entry point command, which camel keeps beside the bot's commands (absent: none). */
+  entryPoint: z.string().optional(),
 });
 export type BotApp = z.infer<typeof botAppSchema>;
 
