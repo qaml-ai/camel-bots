@@ -34,7 +34,7 @@ import { OAuth } from "../api/oauth.ts";
 import { Auth } from "../api/auth.ts";
 import { Bots } from "../api/bots.ts";
 import { Agents } from "@camelai/run";
-import { BUILDER_LIMITS, Builder, draftKey, type BuilderLimits } from "../api/builder.ts";
+import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, type BuilderLimits } from "../api/builder.ts";
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer } from "../api/issue-reports.ts";
 import { publishAssets, serveWeb } from "./static.ts";
@@ -312,7 +312,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
   if (config.web) {
     const staticDir = config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname;
-    web = serveWeb(staticDir, { objects: config.objects });
+    // Any node but production's (a dev node behind a tunnel, a local run) shows the blue icons.
+    web = serveWeb(staticDir, { objects: config.objects, staging: new URL(config.web.publicUrl).origin !== PRODUCTION_URL });
     // This build's code files beside earlier builds', for pages of either during and after a deploy.
     void publishAssets(staticDir, config.objects)
       .then(result => console.log(JSON.stringify({ type: "web_assets_published", ...result })))

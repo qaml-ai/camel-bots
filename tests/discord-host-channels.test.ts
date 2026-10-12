@@ -225,6 +225,51 @@ test("a private channel: hidden from @everyone, open to the app, its members and
   assert.equal(fake.find("POST", `/guilds/${GUILD}/channels`).length, 2);
 });
 
+test("a ticket channel's own permissions as it is made: on top of its members and roles, only what a bot may set, in its server", async () => {
+  const h = host();
+  const { id } = await h.createChannel({
+    name: "ticket-10", members: [ANA], roles: [STAFF],
+    permissions: [{ user: ANA, allow: ["attach", "embed"], deny: ["history"] }, { role: STAFF, allow: ["manageThreads"] }, { user: BO, allow: ["view", "history"], deny: ["send"] }],
+  });
+  const bit = (n: bigint) => 1n << n;
+  const ATTACH = bit(15n), EMBED = bit(14n), HISTORY = bit(16n), SEND = bit(11n), MANAGE_THREADS = bit(34n);
+  assert.deepEqual(fake.find("POST", `/guilds/${GUILD}/channels`)[0]!.body.permission_overwrites, [
+    { id: GUILD, type: 0, allow: "0", deny: String(VIEW) },
+    { id: ME, type: 1, allow: String(SELF_ALLOW), deny: "0" },
+    { id: ANA, type: 1, allow: String((MEMBER_ALLOW | ATTACH | EMBED) & ~HISTORY), deny: String(HISTORY) },
+    { id: STAFF, type: 0, allow: String(MEMBER_ALLOW | MANAGE_THREADS), deny: "0" },
+    { id: BO, type: 1, allow: String(VIEW | HISTORY), deny: String(SEND) },
+  ]);
+  assert.equal((await directory.createdChannel("ticket1", id))?.kind, "channel");
+  const posted = () => fake.find("POST", `/guilds/${GUILD}/channels`).length;
+  // Never @everyone, a bot's role, the app itself, another server's role, or a server-wide or dangerous permission.
+  await assert.rejects(h.createChannel({ name: "x", permissions: [{ role: GUILD, deny: ["send"] }] }), refused(/@everyone/));
+  await assert.rejects(h.createChannel({ name: "x", permissions: [{ role: BOT_ROLE, allow: ["view"] }] }), refused(/belongs to a bot or an integration/));
+  await assert.rejects(h.createChannel({ name: "x", permissions: [{ user: ME, deny: ["send"] }] }), refused(/its app's own permissions/));
+  override = (req) => (req.method === "GET" && req.path.startsWith(`/guilds/${GUILD}/roles/`) ? { status: 404, body: { code: 10011, message: "Unknown Role" } } : undefined);
+  await assert.rejects(h.createChannel({ name: "x", permissions: [{ role: "400000000000000077", allow: ["view"] }] }), refused(/that role isn't in this server/));
+  override = null;
+  for (const name of ["administrator", "manageGuild", "manageWebhooks", "manageRoles", "ban"]) {
+    await assert.rejects(h.createChannel({ name: "x", permissions: [{ user: BO, allow: [name as "view"] }] }), refused(/permissions\[0\] |allow must be a list of view/));
+  }
+  await assert.rejects(h.createChannel({ name: "x", permissions: [{ user: BO, allow: ["send"], deny: ["send"] }] }), refused(/both allowed and denied/));
+  await assert.rejects(h.createChannel({ name: "x", permissions: [{ user: BO, role: STAFF } as never] }), refused(/permissions\[0\] is \{ user \} or \{ role \}/));
+  await assert.rejects(h.createChannel({ name: "x", permissions: [{ user: BO, allow: ["view"] }, { user: BO, deny: ["send"] }] }), refused(/once at most/));
+  await assert.rejects(h.createChannel({ name: "x", permissions: [{ user: BO, everything: true } as never] }), refused(/not everything/));
+  await assert.rejects(h.createChannel({ name: "x", permissions: { user: BO } as never }), refused(/permissions must be a list/));
+  await assert.rejects(h.createChannel({ name: "x", members: Array.from({ length: 20 }, () => snowflake()), permissions: Array.from({ length: 6 }, () => ({ user: snowflake(), allow: ["view" as const] })) }),
+    refused(/members, roles and permissions take 25 at most together/));
+  assert.equal(posted(), 1);
+  // Discord lets the app give only what it has itself: said, with the grant link.
+  override = (req) => (req.method === "POST" && req.path === `/guilds/${GUILD}/channels` ? { status: 403, body: { code: 50013, message: "Missing Permissions" } } : undefined);
+  await assert.rejects(h.createChannel({ name: "x", permissions: [{ role: STAFF, allow: ["manageMessages"] }] }), (e: unknown) => e instanceof HostError
+    && /won't let the bot make that channel with those permissions: its app needs the Manage Channels permission in this server, and can allow or deny only the permissions it has itself/.test(e.message)
+    && e.message.includes(`permissions=${BOT_PERMISSIONS | CHANNEL_PERMISSIONS}`));
+  override = null;
+  // Without `channels`, nothing.
+  await assert.rejects(host(messageEvent(), { capabilities: {} }).createChannel({ name: "x", permissions: [{ user: BO, allow: ["view"] }] }), refused(/channels: true/));
+});
+
 test("a made channel's members are fixed as it is made (no overwrite is ever changed after, so no Manage Roles); then deleted", async () => {
   const h = host();
   const { id } = await h.createChannel({ name: "ticket-6", members: [ANA] });
@@ -285,9 +330,17 @@ test("rates: creates per minute per bot, live channels per server (less those de
   await directory.upsertBot({ id: "many1", name: "many" });
   await directory.bind("many1", GUILD, [BOUND]);
   const event = messageEvent({ bot: "many1" });
+  // A ticket bot's open tickets: all but the last made straight into the ledger and the fake server.
   const made: string[] = [];
-  for (let i = 0; i < MANAGE_LIMITS.liveChannels; i++) made.push((await host(event).createChannel({ name: `t-${i}` })).id);
-  await assert.rejects(host(event).createChannel({ name: "one-more" }), refused(/at most 50 channels it made in a server/));
+  for (let i = 0; i < MANAGE_LIMITS.liveChannels - 1; i++) {
+    const id = snowflake();
+    channels.set(id, { id, type: 0, guild_id: GUILD, parent_id: null, name: `t-${i}` });
+    await directory.startCreate("many1", `seed-${i}`, { guild: GUILD, parent: null, kind: "channel", name: `t-${i}` });
+    await directory.finishCreate("many1", `seed-${i}`, id);
+    made.push(id);
+  }
+  made.push((await host(event).createChannel({ name: "t-last" })).id);
+  await assert.rejects(host(event).createChannel({ name: "one-more" }), refused(/at most 200 channels it made in a server/));
   // Someone deleted one in Discord: it no longer counts.
   channels.delete(made[0]!);
   await host(event).createChannel({ name: "one-more" });
