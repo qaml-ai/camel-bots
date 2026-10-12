@@ -179,7 +179,7 @@ function seedActivity(bot: string, commands: string[], now: number, count: numbe
 function withIgnored(entry: MockBot, now: number, channelName: string): MockBot {
   const [kit, ozzie, marlowe] = [{ id: "300000000000000001", name: "kit" }, { id: "300000000000000002", name: "ozzie" }, { id: "300000000000000003", name: "marlowe" }];
   const seen = (index: number, at: number, kind: string, user: { id: string; name: string }, name: string | null = null): Activity => ({
-    id: `${entry.bot.id}-seen-${index}`, at, version: entry.bot.releasedVersion, kind, name, user, channelName: kind === "member" ? null : channelName, ok: true, wallMs: 3, ignored: true,
+    id: `${entry.bot.id}-seen-${index}`, at, version: entry.bot.releasedVersion, kind, name, user, channelName: kind === "member" ? null : channelName, ok: true, wallMs: 3, ignored: true, used: false,
   });
   const ignored = [seen(0, now - 2 * MIN, "message", ozzie), seen(1, now - 4 * MIN, "message", marlowe), seen(2, now - 11 * MIN, "reaction", kit, "add 🎲"), seen(3, now - 25 * MIN, "member", marlowe, "join")];
   entry.events = [...entry.events, ...ignored].sort((a, b) => b.at - a.at);

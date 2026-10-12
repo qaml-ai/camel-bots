@@ -1262,8 +1262,13 @@ test("a bot's Last used counts real use: not what it ignored, nor a failed messa
 
   // Activity has every event, each saying whether the bot ignored it, for the page to hide them unless asked: only
   // what it ran on and let be, never a failure, which shows as a problem.
-  const events: Array<{ kind: string; ok: boolean; ignored: boolean }> = (await call(ana, "GET", `/api/bots/${bot}/events`)).body.items;
+  const events: Array<{ kind: string; ok: boolean; ignored: boolean; used: boolean; at: string }> = (await call(ana, "GET", `/api/bots/${bot}/events`)).body.items;
   assert.equal(events.length, 21);
   assert.deepEqual(events.filter(event => event.ignored).map(event => [event.kind, event.ok]), [["message", true], ["schedule", true], ["member", true], ["reaction", true], ["message", true]]);
   assert.deepEqual(events.filter(event => !event.ok).map(event => event.ignored), Array(10).fill(false));
+  // And whether each was a use, by the rule Last used reads, for the page's uses card: its newest use is Last used; of
+  // the failures, only the command, the interaction and the one from before acted was.
+  assert.equal(events.find(event => event.used)?.at, minutesAgo(10).toISOString());
+  assert.deepEqual(events.filter(event => !event.ok && event.used).map(event => event.kind), ["message", "interaction", "command"]);
+  assert.equal(events.filter(event => event.used).length, 21 - 5 - 7);
 });

@@ -221,6 +221,7 @@ export const BotEventRow = z.object({
   user: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who did it; null for schedules"),
   channelName: z.string().nullable().describe("Where, when it is a channel the bot is in"),
   ignored: z.boolean().describe("The bot ran on it and did nothing people see in Discord: a message, reaction, member join or leave, or schedule it didn't reply to, post, react or start its AI for. Never a command, button or form, its AI's turns and tool calls, a failure, or an event recorded before this was"),
+  used: z.boolean().describe("It was a use of the bot, as its lastActivityAt counts them: not ignored, and when it failed, only a command or interaction, or an event recorded before `ignored` was"),
 }).meta({ id: "BotEvent" });
 export const BotLogRow = z.object({ id: z.string(), eventId: z.string(), level: z.string(), message: z.string(), at: z.string() }).meta({ id: "BotLog" });
 const page = <T extends z.ZodType>(item: T, id: string) => z.object({

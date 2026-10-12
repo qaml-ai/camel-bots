@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Activity, BotApp } from "@/api/types";
-import { arrivalText, eventLine, eventSubject, eventText, fixAsk, fixRequest, MAX_RUN_MS, problemsLabel, reachesBefore, shownEvents, usesInLastDay, wasIgnored } from "./activity";
+import { arrivalText, eventLine, eventSubject, eventText, fixAsk, fixRequest, MAX_RUN_MS, problemsLabel, reachesBefore, shownEvents, usesInLastDay, wasIgnored, wasUse } from "./activity";
 
 const mochi = { name: "mochi", app: null };
 const pebble: BotApp = { id: "1300000000000000077", name: "Pebble", avatarUrl: null, status: "ready" };
@@ -102,6 +102,15 @@ describe("usesInLastDay", () => {
   it("leaves out what it saw and ignored; an event that doesn't say counts, as before", () => {
     const now = Date.parse("2026-10-08T12:00:00Z");
     expect(usesInLastDay([{ at: now, ignored: true }, { at: now, ignored: false }, { at: now }], now)).toBe(2);
+  });
+  it("counts what the API says is a use, as Last used does: a failed command, not a message it failed on", () => {
+    const now = Date.parse("2026-10-08T12:00:00Z");
+    const failedCommand = { at: now, ignored: false, used: true };
+    const failedMessage = { at: now, ignored: false, used: false };
+    expect(usesInLastDay([failedCommand, failedMessage, { at: now, ignored: true, used: false }], now)).toBe(1);
+    expect([wasUse(failedCommand), wasUse(failedMessage)]).toEqual([true, false]);
+    // From an older API: what it didn't ignore, as before.
+    expect([wasUse({}), wasUse({ ignored: true }), wasUse({ ignored: false })]).toEqual([true, false, true]);
   });
 });
 

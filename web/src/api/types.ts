@@ -596,6 +596,11 @@ export const activitySchema = z.object({
    * from an API older than it (a deploy halfway done): unknown, shown as any other event (`wasIgnored`).
    */
   ignored: z.boolean().optional(),
+  /**
+   * It was a use of the bot, as its "Last used" counts them (the API's one rule): not ignored, and when it failed, only
+   * a command or a button. Missing from an older API: counted as before (`wasUse`).
+   */
+  used: z.boolean().optional(),
 });
 export type Activity = z.output<typeof activitySchema>;
 

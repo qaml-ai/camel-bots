@@ -1508,21 +1508,23 @@ export const previewStore = (bot: string, generation: number) => `${bot}--previe
 const IGNORED_SQL = (e: string) => `(${USAGE_SQL(e)} = 'heard')`;
 
 /**
- * Whether a bot event moves its owner's "Last used": not one it ignored (IGNORED_SQL), and when it failed, only a command
- * or interaction (someone chose to use the bot) or one recorded before acted was (as it always did). A message,
- * reaction, member join or leave, schedule, or its AI's turn or tool call that failed doesn't, so a bot that crashes on
- * every message doesn't look used; the message or command that started an AI turn counted already.
+ * Whether a bot event is a use, for its owner's page: what moves "Last used" (the bot's lastActivityAt) and what its
+ * "Last 24 hours" card counts (an event's `used`), the one rule both read. Not one it ignored (IGNORED_SQL), and when
+ * it failed, only a command or interaction (someone chose to use the bot) or one recorded before acted was (as it always
+ * did). A message, reaction, member join or leave, schedule, or its AI's turn or tool call that failed isn't, so a bot
+ * that crashes on every message doesn't look used; the message or command that started an AI turn counted already.
  */
 const LAST_USED_SQL = (e: string) => `(not ${IGNORED_SQL(e)} and (${e}.ok or ${e}.kind in ('command', 'interaction') or ${e}.acted is null))`;
 
 const EVENT_COLUMNS = `e.id, e.version, e.kind, e.ok, e.reason, e.error, e.wall_ms, e.cpu_ms, e.at, e.name, e.user_id, e.user_name, c.name as channel_name,
-  ${IGNORED_SQL("e")} as ignored`;
+  ${IGNORED_SQL("e")} as ignored, ${LAST_USED_SQL("e")} as used`;
 
 /** An event as the API shows it: what it was for (a command's name, a component's customId), who did it, and where. */
 function eventView(row: Record<string, any>) {
   return {
     id: String(row.id), version: row.version, kind: row.kind, ok: row.ok, reason: row.reason, error: row.error, wallMs: row.wall_ms, cpuMs: row.cpu_ms, at: iso(row.at),
     name: row.name, user: row.user_id ? { id: row.user_id, name: row.user_name } : null, channelName: row.channel_name ?? null, ignored: row.ignored === true,
+    used: row.used === true,
   };
 }
 

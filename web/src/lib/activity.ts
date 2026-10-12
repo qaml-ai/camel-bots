@@ -119,11 +119,19 @@ export function fixAsk(bot: ActivityBot, event: Pick<Activity, "kind" | "name">)
 }
 
 /**
- * Uses in the 24 hours before `now`, failed ones included: each is someone using the bot. What it saw and ignored isn't
- * one (`wasIgnored`), as for its "Last used".
+ * Uses in the 24 hours before `now`: exactly what its "Last used" counts (`wasUse`). A failed command or button is
+ * one; what it ignored, or a message it failed on, isn't.
  */
-export function usesInLastDay(events: readonly Pick<Activity, "at" | "ignored">[], now = Date.now()): number {
-  return events.filter((event) => event.at > now - 86_400_000 && !wasIgnored(event)).length;
+export function usesInLastDay(events: readonly Pick<Activity, "at" | "ignored" | "used">[], now = Date.now()): number {
+  return events.filter((event) => event.at > now - 86_400_000 && wasUse(event)).length;
+}
+
+/**
+ * Whether an event was a use of the bot, as its "Last used" counts them: the API's `used`, its one rule (not what it
+ * ignored; of failures, only a command or a button). From an API without it, everything it didn't ignore, as before.
+ */
+export function wasUse(event: Pick<Activity, "ignored" | "used">): boolean {
+  return event.used ?? !wasIgnored(event);
 }
 
 /** "2 problems", or "Showing 2 problems" while they're the only rows shown. */
