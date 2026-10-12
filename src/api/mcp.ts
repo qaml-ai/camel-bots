@@ -5,6 +5,7 @@ import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { resumeId } from "../app/builder-dm.ts";
+import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
 import { MAX_MESSAGE, led, type Builder } from "./builder.ts";
 import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages.ts";
 import type { Bots } from "./bots.ts";
@@ -162,6 +163,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         return { requestId, status: "done", ...(reply ? { reply } : {}), note: "What camel-builder asked was closed unanswered." };
       }
       const failed = record.status === "failed" || record.outcome?.error || record.outcome?.result?.error;
+      if (failed && providerRefusal(record.outcome?.result?.error)) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: REFUSAL_MESSAGE };
       if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed") };
       return { requestId, status: "done", reply: reply ?? "" };
     }

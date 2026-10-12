@@ -31,6 +31,7 @@ import type { Bots } from "../api/bots.ts";
 import type { CamelRun, RequestRecord } from "./camelrun.ts";
 import { TurnStream, type StreamState } from "./stream.ts";
 import { TurnText, toolStatus } from "./turns.ts";
+import { REFUSAL_MESSAGE, providerRefusal } from "./refusal.ts";
 
 export const BUILDER_DM_LIMITS = Object.freeze({
   /** How long a node holds a turn it follows before another may take it. */
@@ -767,6 +768,7 @@ export class BuilderDm {
       ? { text: text ? text : dailyBuilderLimit(this.options.builder.limits.dailyUsd), note: text ? "stopped: today's camel-builder budget is used" : "" }
       : stopped === "turn_limit" || result?.code === "turn_limit" ? { text, note: "stopped: this answer reached its time limit" }
       : result?.code === "aborted" || result?.code === "cancelled" ? { text, note: "Stopped." }
+      : failed && providerRefusal(result?.error) ? { text, note: REFUSAL_MESSAGE }
       : failed ? { text, note: "Something went wrong answering this; try again." }
       : { text, note: "" };
     await stream.finish(shown.text || (shown.note ? "" : "(no answer)"), shown.note);

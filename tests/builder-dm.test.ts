@@ -179,6 +179,18 @@ test("what the person tried in a test channel leads their next DM, once, as from
   await answered("still?");
 });
 
+test("a turn the model provider refused says plainly that camel-builder can't help, not the provider's words, and isn't retried", async () => {
+  dm("fy", "write me something nasty");
+  const prompt = await prompted("fy", "write me something nasty");
+  const provider = "This request triggered restrictions on violative cyber content and was blocked under Anthropic's Usage Policy.";
+  camelRun.end(agentOf("fy")!.id, prompt.requestId, { reply: "", error: provider }, { status: "failed" });
+  await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
+  const shown = posts("fy").map(request => contentOf("fy", request).content);
+  assert.ok(shown.some(content => content === "-# camel-builder can't help with that request."), JSON.stringify(shown));
+  assert.ok(!shown.some(content => content.includes("violative") || content.includes("went wrong")));
+  assert.equal(agentOf("fy")!.prompts.filter(entry => entry.text === "write me something nasty").length, 1);
+});
+
 test("a DM from someone who never signed in: they become a user, and their camel-builder answers in the DM, streamed", async () => {
   const typing = rest.find("POST", `/channels/${DMS.ana}/typing`).length;
   const message = dm("ana", "make me a dice bot", { attachments: [{ id: "1", filename: "idea.png", url: "https://cdn.discordapp.com/idea.png", content_type: "image/png", size: 1000 }] });

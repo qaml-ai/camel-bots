@@ -6,7 +6,7 @@ import { api, type Bot } from "@/api";
 import { keys, useApp, useUpdateBot } from "@/api/queries";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
-import { botProblem, notAddedNames } from "@/lib/bot-problem";
+import { botProblem, notAddedNames, tokenResetSoon } from "@/lib/bot-problem";
 import { useNewToken } from "./use-token";
 
 /** A notice's small button, like the prototype's. */
@@ -147,16 +147,29 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
 
 /** Discord stopped accepting its app's token: a new one, pasted into the private token field right here. */
 function TokenNotice({ bot, appId, app, open, onSaved, ref }: { bot: Bot; appId: string; app: string; open: boolean; onSaved: () => void; ref: RefObject<HTMLDivElement | null> }) {
-  const [pasting, setPasting] = useState(open);
+  // Refused soon after it was added: say why and how, with the field open, since that's the one thing to do.
+  const soon = tokenResetSoon(app, bot.app?.tokenLastedMinutes);
+  const [pasting, setPasting] = useState(open || !!soon);
   const newToken = useNewToken(appId, app);
   const save = async (token: string) => {
     await newToken(token);
     onSaved();
     setPasting(false);
-    toast.success(bot.status === "paused" ? `New token saved. ${bot.name} stays paused until you resume it.` : `New token saved. ${bot.name} is answering again.`);
+    toast.success(
+      `${bot.status === "paused" ? `New token saved. ${bot.name} stays paused until you resume it.` : `New token saved. ${bot.name} is answering again.`} Keep it private: don't reset it again.`,
+    );
   };
   return (
-    <Notice ref={ref} text={`Discord stopped accepting ${app}'s token, so it isn't answering. It keeps its channels.`}>
+    <Notice ref={ref} text={soon ?? `Discord stopped accepting ${app}'s token, so it isn't answering. It keeps its channels.`}>
+      {soon ? (
+        <Button asChild variant="grey" className={small}>
+          <a href={`https://discord.com/developers/applications/${appId}/bot`} target="_blank" rel="noreferrer">
+            Open its Bot page
+            <ExternalLink aria-hidden className="size-3.5" />
+            <NewTab />
+          </a>
+        </Button>
+      ) : null}
       {pasting ? (
         <TokenField className="basis-full" appId={appId} submitLabel="Save" autoFocus onToken={save} onCancel={() => setPasting(false)} />
       ) : (

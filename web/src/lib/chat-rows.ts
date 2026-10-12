@@ -1,5 +1,6 @@
 import type { ChatMessage, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { type BotRef, partBot } from "./current-bot";
+import { REFUSAL_MESSAGE, providerRefusal } from "./refusal";
 import { toolName } from "./steps";
 import { isWorkerCall, workerAgent } from "./workers";
 
@@ -147,6 +148,8 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
       work.parts.push(part);
       work.bot = nameOf(current);
     }
+    // The model provider's safety filter declined it: said plainly, not in the provider's words (nor not at all).
+    if (message.stopReason === "error" && providerRefusal(message.error)) builder().blocks.push({ kind: "text", key: `${message.id}-refused`, text: REFUSAL_MESSAGE, streaming: false });
     // Still going: its last run of steps is live until something comes after it.
     const last = rows.at(-1);
     if (newest && last?.kind === "work") last.live = true;

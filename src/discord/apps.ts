@@ -391,11 +391,11 @@ export class DiscordApps {
       if (!existing && rows[0]!.n >= MAX_APPS_PER_OWNER) throw new AppError("limit", 409, `You can connect at most ${MAX_APPS_PER_OWNER} Discord applications.`);
       if (existing && existing.owner !== owner) throw new AppError("taken", 409, "Another camel account has connected this application.");
       await sql.query(
-        `insert into discord_apps (application_id, owner, bot_user_id, name, avatar, banner, description, public_key, flags, token, status)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ready')
+        `insert into discord_apps (application_id, owner, bot_user_id, name, avatar, banner, description, public_key, flags, token, status, token_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ready', now())
          on conflict (application_id) do update set bot_user_id = excluded.bot_user_id, name = excluded.name, avatar = excluded.avatar,
            banner = excluded.banner, description = excluded.description, public_key = excluded.public_key, flags = excluded.flags,
-           token = excluded.token, token_generation = discord_apps.token_generation + 1, status = 'ready', status_detail = null,
+           token = excluded.token, token_generation = discord_apps.token_generation + 1, token_at = now(), token_refused_at = null, status = 'ready', status_detail = null,
            gateway_state = null, gateway_detail = null, gateway_since = now(), updated_at = now()`,
         [found.applicationId, owner, found.botUserId, found.name, found.avatar, found.banner, found.description, found.publicKey, found.flags, sealed],
       );
@@ -483,7 +483,7 @@ export class DiscordApps {
   /** The token of `generation` stopped working. A newer token (a later generation) is left alone. */
   async markNeedsToken(applicationId: Snowflake, generation: number, detail: string): Promise<boolean> {
     const { rowCount } = await this.#options.db.query(
-      "update discord_apps set status = 'needs_token', status_detail = $3, updated_at = now() where application_id = $1 and token_generation = $2 and status = 'ready'",
+      "update discord_apps set status = 'needs_token', status_detail = $3, token_refused_at = now(), updated_at = now() where application_id = $1 and token_generation = $2 and status = 'ready'",
       [applicationId, generation, detail],
     );
     if (rowCount) {

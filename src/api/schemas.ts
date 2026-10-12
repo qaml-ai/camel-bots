@@ -44,6 +44,7 @@ export const BotApp = z.object({
   oneScreenInstall: z.boolean().describe("The app has a client secret: Add to Discord picks the server and channel on Discord's screen"),
   messages: z.enum(["arriving", "connecting", "not arriving"]).describe("Whether the bot hears messages now (its app's gateway connection)"),
   problem: z.string().optional().describe("When messages aren't arriving: what is wrong and what to do"),
+  tokenLastedMinutes: z.number().int().optional().describe("needs_token: how many minutes its last token worked before Discord stopped taking it (when known). Under an hour usually means Reset Token was clicked again, or the token was posted somewhere public"),
 }).meta({ id: "BotApp" });
 
 export const Bot = z.object({

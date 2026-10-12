@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Binding, BotApp } from "@/api/types";
-import { botProblem, notAddedNames, stillWaiting, WAIT_MS } from "./bot-problem";
+import { botProblem, notAddedNames, stillWaiting, tokenResetSoon, WAIT_MS } from "./bot-problem";
 
 const channel = (guildId: string, guildName: string, channelName = "general"): Binding => ({ guildId, guildName, channelId: `${guildId}-${channelName}`, channelName, camelInstalled: true });
 const app = (status: BotApp["status"]): BotApp => ({ id: "1300000000000000077", name: "Pebble", avatarUrl: null, status });
@@ -64,5 +64,16 @@ describe("stillWaiting", () => {
   it("gives up after a few minutes", () => {
     expect(stillWaiting(wait, [], since + WAIT_MS - 1)).toEqual(["dice-goblins", "study-hall"]);
     expect(stillWaiting(wait, [], since + WAIT_MS)).toEqual([]);
+  });
+});
+
+describe("tokenResetSoon", () => {
+  it("explains a token refused within the hour, with the steps, and says nothing otherwise", () => {
+    expect(tokenResetSoon("Pebble", 4)).toMatch(/^Discord stopped accepting Pebble's token 4 minutes after you added it\. That happens when Reset Token is clicked again/);
+    expect(tokenResetSoon("Pebble", 0)).toMatch(/token right after you added it/);
+    expect(tokenResetSoon("Pebble", 1)).toMatch(/a minute after/);
+    expect(tokenResetSoon("Pebble", 60)).toMatch(/Click Reset Token once|click Reset Token once/);
+    expect(tokenResetSoon("Pebble", 61)).toBeNull();
+    expect(tokenResetSoon("Pebble", undefined)).toBeNull();
   });
 });

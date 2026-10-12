@@ -132,7 +132,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     console.log(`Errors in the last ${since || "1h"}`);
     table("handler failures", body.handlers.map((row: any) => ({ n: row.count, bot: row.name ?? row.bot, kind: row.kind, reason: row.reason, error: row.errorKind, last: ago(row.lastAt) })), 70);
     table("camel-builder tool errors", body.builderTools.map((row: any) => ({ n: row.count, users: row.users, tool: row.tool, error: row.errorKind, last: ago(row.lastAt) })), 70);
-    table("camel-builder failed turns", body.builderTurns.map((row: any) => ({ at: ago(row.at), user: row.owner, error: row.error })), 80);
+    table("camel-builder failed turns", body.builderTurns.map((row: any) => ({ at: ago(row.at), user: row.owner, error: row.refused ? "blocked by provider" : row.error })), 80);
     table("API 5xx", body.http5xx.map((row: any) => ({ n: row.count, status: row.status, method: row.method, route: row.route, last: ago(row.lastAt) })), 70);
     table("shared gateway", body.gateway.map((row: any) => ({ n: row.count, kind: row.kind, node: row.node, shard: row.shard, code: row.code, last: ago(row.lastAt) })));
     table("own apps' gateways", body.appGateways.map((row: any) => ({ n: row.count, app: row.name ?? row.app, state: row.state, detail: row.detail, last: ago(row.lastAt) })), 60);

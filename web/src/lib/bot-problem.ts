@@ -40,6 +40,16 @@ export function notAddedNames(channels: Array<{ name: string | null }>): string 
   return named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0]!;
 }
 
+/** A token Discord stopped taking within this many minutes of being added: reset again, or posted somewhere public. */
+export const SOON_MINUTES = 60;
+
+/** What to say about a token Discord stopped taking `minutes` after it was added, when that was soon: why, and the steps. */
+export function tokenResetSoon(app: string, minutes: number | undefined): string | null {
+  if (minutes === undefined || minutes > SOON_MINUTES) return null;
+  const when = minutes < 1 ? "right after" : minutes === 1 ? "a minute after" : `${minutes} minutes after`;
+  return `Discord stopped accepting ${app}'s token ${when} you added it. That happens when Reset Token is clicked again, or the token is pasted somewhere Discord scans (a Discord message, GitHub). On its Bot page, click Reset Token once, copy the token, and paste it here. Then keep it private.`;
+}
+
 /** How long to keep asking Discord for a server after its add page was opened: it may have been closed or cancelled. */
 export const WAIT_MS = 5 * 60_000;
 

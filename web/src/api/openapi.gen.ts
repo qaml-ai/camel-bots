@@ -843,6 +843,8 @@ export interface components {
             messages: "arriving" | "connecting" | "not arriving";
             /** @description When messages aren't arriving: what is wrong and what to do */
             problem?: string;
+            /** @description needs_token: how many minutes its last token worked before Discord stopped taking it (when known). Under an hour usually means Reset Token was clicked again, or the token was posted somewhere public */
+            tokenLastedMinutes?: number;
         };
         Bot: {
             id: string;

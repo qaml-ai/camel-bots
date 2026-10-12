@@ -49,6 +49,22 @@ test("the header: who it is, how it's doing, Build, and Publish changes once the
   await expect(page.getByRole("button", { name: "Publish changes" })).toHaveCount(0);
 });
 
+test("published but in no channel: the page says nobody can use it yet, with Add to Discord right there", async ({ page }) => {
+  await page.goto("/bots/bot_penny?mock=not-installed&fast");
+  const banner = page.getByRole("status").filter({ hasText: "penny is published, but it isn't in a Discord channel yet" });
+  await expect(banner).toBeVisible();
+  // Discord's own screen (pretend, in mock mode), as the header's button.
+  await banner.getByRole("button", { name: "Add to Discord" }).click();
+  await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_penny$/);
+  // In a channel already, or never published: nothing to say.
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await expect(page.getByRole("heading", { level: 2, name: "mochi" })).toBeVisible();
+  await expect(page.getByText(/isn't in a Discord channel yet/)).toHaveCount(0);
+  await page.goto("/bots/bot_penny?mock=seeded&fast");
+  await expect(page.getByRole("heading", { level: 2, name: "penny" })).toBeVisible();
+  await expect(page.getByText(/isn't in a Discord channel yet/)).toHaveCount(0);
+});
+
 test("Add to Discord, always in the header, picks the server and the channel on Discord's own screen", async ({ page }) => {
   // A live bot has it too: for another channel, or another server.
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
@@ -87,6 +103,15 @@ test("Add to Discord, always in the header, picks the server and the channel on 
   await page.getByRole("option", { name: /Cozy Corner/ }).click();
   await expect(dialog.getByRole("combobox", { name: "Channel" })).toContainText("general");
   await expect(dialog.getByRole("button", { name: "Add penny to #general" })).toBeEnabled();
+});
+
+test("a token refused soon after it was added: the notice says why and how, with the field open", async ({ page }) => {
+  await page.goto("/bots/bot_pebble?mock=token-soon&fast");
+  await expect(notice(page, /^Discord stopped accepting Pebble's token 4 minutes after you added it\. That happens when Reset Token is clicked again/)).toBeVisible();
+  await expect(page.getByLabel("Bot token")).toBeFocused();
+  await expect(page.getByRole("link", { name: /Open its Bot page/ })).toHaveAttribute("href", `https://discord.com/developers/applications/${PEBBLE}/bot`);
+  await page.getByLabel("Bot token").fill(token(PEBBLE));
+  await expect(page.getByText("Keep it private: don't reset it again.")).toBeVisible();
 });
 
 test("a token Discord stopped accepting: paste a new one right in the notice", async ({ page, context }) => {
