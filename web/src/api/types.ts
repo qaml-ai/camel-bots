@@ -407,6 +407,16 @@ export const botChangesSchema = z.object({
 });
 export type BotChanges = z.output<typeof botChangesSchema>;
 
+/**
+ * Where messages can't reach a bot under its own app (GET /api/bots/:id/reach): its channels its app's role lacks
+ * View Channel, Send Messages or Read Message History in, and channels its owner wrote in today that it isn't added to.
+ */
+export const botReachSchema = z.object({
+  blocked: z.array(z.object({ guildId: z.string(), channelId: z.string(), channelName: z.string().nullable(), missing: z.array(z.string()) })),
+  unheard: z.array(z.object({ guildId: z.string(), channelId: z.string(), channelName: z.string().nullable(), lastAt: z.string() })),
+});
+export type BotReach = z.output<typeof botReachSchema>;
+
 /** An event the bot handled. */
 export const activitySchema = z.object({
   id: z.string(),

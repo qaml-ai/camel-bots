@@ -7,6 +7,7 @@ import type { MessageEvent } from "../src/types.ts";
 import { AppGateways, DiscordApps, appIntents, Intents, LocalTokenVault, MemoryBotDirectory, MemoryGatewayState, PgBotDirectory, routeAppMessage } from "../src/discord/index.ts";
 import { FakeApps, FakeGateway, FakeRest, snowflake, until } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
+import { recordUnheard } from "../src/discord/reach.ts";
 
 const ANA = "300000000000000001";
 const GUILD = "100000000000000001";
@@ -182,6 +183,46 @@ test("one connection per ready app serving a bot, following its token, intents, 
   await directory.setApp("rex", null);
   await gateways.reconcile();
   assert.deepEqual(gateways.connected, []);
+});
+
+test("its owner's messages where its bot isn't added are recorded as unheard: ids and a time, never the message", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  const events: MessageEvent[] = [];
+  const unheard: string[][] = [];
+  const gateways = new AppGateways({
+    apps, directory, dispatch: event => { events.push(event as MessageEvent); },
+    unheard: async (bot, guild, channel) => { unheard.push([bot, guild, channel]); await recordUnheard(pg!.db, bot, guild, channel); },
+    intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {},
+  });
+  after(() => gateways.stop());
+  await gateways.reconcile();
+  await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 2 && p.d.token === app.token)));
+  const conn = gateway.connections.find(c => c.received.some(p => p.op === 2 && p.d.token === app.token))!;
+  const send = (fields: object) => gateway.dispatch(conn, gateway.sessionOf(conn)!, "MESSAGE_CREATE", { id: snowflake(), guild_id: GUILD, content: "secret words", ...fields });
+  const OWNER = { id: ANA, username: "ana" };
+
+  send({ channel_id: OTHER, author: USER });
+  send({ channel_id: OTHER, author: { ...OWNER, bot: true } });
+  send({ channel_id: OTHER, author: OWNER, webhook_id: "1" });
+  send({ channel_id: CHANNEL, author: OWNER });
+  await until(() => events.length === 1);
+  send({ channel_id: OTHER, author: OWNER, content: `<@${app.botUserId}> hi` });
+  await until(() => events.length === 2);
+  assert.deepEqual(unheard, [], "someone else's, a bot's, a webhook's, its own channel's and a mention aren't");
+  send({ channel_id: OTHER, author: OWNER });
+  send({ channel_id: "200000000000000077", guild_id: "100000000000000077", author: OWNER });
+  await until(() => unheard.length === 2);
+  // Each message is handled as it comes, so the two may finish in either order.
+  assert.deepEqual(unheard.sort(), [["mochi", GUILD, OTHER], ["mochi", "100000000000000077", "200000000000000077"]].sort());
+  const { rows } = await pg!.db.query("select * from bot_unheard_channels where bot = 'mochi' order by channel");
+  assert.deepEqual(rows.map(row => [row.guild, row.channel]), [[GUILD, OTHER], ["100000000000000077", "200000000000000077"]]);
+  assert.ok(!JSON.stringify(rows).includes("secret"));
 });
 
 test("a drain hands each app's session off and the next holder resumes it; a token reset without a close goes needs_token", { skip, timeout: 60_000 }, async () => {

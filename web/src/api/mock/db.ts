@@ -1,4 +1,4 @@
-import type { Activity, Binding, Bot, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
+import type { Activity, Binding, Bot, BotReach, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
@@ -17,6 +17,8 @@ export interface MockBot {
   testData: Record<string, number | string>;
   events: Activity[];
   logs: LogLine[];
+  /** Where messages can't reach it (`?mock=reach`, `?mock=unheard`). */
+  reach?: BotReach;
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */
   turns: Array<{ user: string; steps: Array<{ name: string; args: Record<string, unknown>; result: string }>; reply: string; at: number }>;
 }
@@ -290,8 +292,10 @@ const seedPebble = (now: number) =>
 
 /**
  * `?mock=seeded`: mochi (live, with a failed event), quizzy (paused) and penny (a draft). `?mock=needs-token` adds
- * pebble (above); `?mock=token-soon` too, its token refused 4 minutes after it was added. `?mock=problems` adds pebble, nimbus, whose own app isn't in its server yet, and juniper, whose own
- * app is turned off. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
+ * pebble (above); `?mock=token-soon` too, its token refused 4 minutes after it was added. `?mock=problems` adds pebble,
+ * nimbus, whose own app isn't in its server yet, and juniper, whose own app is turned off. `?mock=reach` and
+ * `?mock=unheard` add nimbus answering on its own app, with a channel it can't see or one its owner wrote in that it
+ * isn't added to. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
  * needing a new token, Biscuit, Waffles turned off): five, the most one account can have. `?mock=book-club` is `apps`
  * with mochi and juniper also in Book Club's #reading, a server Rowan doesn't manage, and juniper in Study Hall's
  * #general, where camel isn't.
@@ -343,6 +347,21 @@ export function seedState(scenario: string | null): MockState {
       { id: "1300000000000000099", name: "Juniper", picture: "/mock-avatars/juniper.png", status: "disabled", statusDetail: "Discord turned this application off." },
       { guild: GUILDS[0], channelId: "910000000000000003", channelName: "memes" },
     ));
+  }
+  // nimbus on its own app, answering in Dice Goblins' #tavern: its role can't see #tavern (`reach`), or its owner wrote
+  // in #off-topic, where it isn't added (`unheard`).
+  if (scenario === "reach" || scenario === "unheard") {
+    const nimbus = seedOwnApp(
+      now,
+      { id: "bot_nimbus", name: "nimbus", emoji: "☁️", description: "Says hello and answers pings in the tavern.", kind: "general" },
+      { id: "1300000000000000088", name: "Nimbus", picture: null, status: "ready" },
+      { guild: GUILDS[1], channelId: "920000000000000001", channelName: "tavern" },
+      true,
+    );
+    nimbus.bot.reach = scenario === "reach"
+      ? { blocked: [{ guildId: GUILDS[1].id, channelId: "920000000000000001", channelName: "tavern", missing: ["View Channel", "Send Messages", "Read Message History"] }], unheard: [] }
+      : { blocked: [], unheard: [{ guildId: GUILDS[1].id, channelId: "920000000000000003", channelName: "off-topic", lastAt: new Date(now - 5 * MIN).toISOString() }] };
+    add(nimbus);
   }
   if (scenario === "apps" || scenario === "book-club") {
     add(seedOwnApp(

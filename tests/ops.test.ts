@@ -276,6 +276,24 @@ test("a bot's mass moderation (50 bans, kicks and timeouts in 10 minutes) is fou
   await db.query("delete from discord_actions");
 });
 
+test("a bot's sends refused for Missing Permissions are found: its role can't post, or see, a channel", async () => {
+  const BOT = "b0123456789abcdef";
+  const found = async () => (await detect(db)).filter(finding => finding.check === "missing_permissions");
+  const refused = (n: number, minutesAgo = 1) => db.query(`
+    insert into bot_events (bot, version, kind, ok, error, wall_ms, node, channel, at)
+    select $1, 1, 'message', false, 'Error: Discord POST POST /channels/X/messages failed: 403 (50013) Missing Permissions', 5, 'ops-node', '200000000000000003', now() - make_interval(mins => $2)
+    from generate_series(1, $3)`, [BOT, minutesAgo, n]);
+  // Two in the last hour, and old ones, aren't enough.
+  await refused(2);
+  await refused(5, 90);
+  assert.deepEqual(await found(), []);
+  await refused(1);
+  assert.deepEqual((await found()).map(finding => [finding.key, finding.summary]), [
+    [`missing_permissions:${BOT}`, "@mochi: 3 sends refused for Missing Permissions in 1 channel (in 60 min)"],
+  ]);
+  await db.query("delete from bot_events where error like '%(50013)%'");
+});
+
 test("camelRun's monthly spend opens a finding at 50% and at 80% of the cap, with its pace and the day it would hit the cap", async () => {
   const now = new Date("2026-10-10T12:00:00Z");
   let spent = 400;

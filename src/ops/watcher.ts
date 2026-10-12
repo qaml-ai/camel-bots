@@ -38,6 +38,8 @@ export const THRESHOLDS = Object.freeze({
   funnel: { afterMin: 30, untilMin: 90 },
   /** A bot's mass moderation: `actions` bans, kicks and timeouts in `windowMin` (told, never stopped). */
   massModeration: { windowMin: 10, actions: 50 },
+  /** A bot's sends refused for Missing Permissions (50013): `failures` in `windowMin`. */
+  missingPermissions: { windowMin: 60, failures: 3 },
   /** A drain that took longer than this. */
   drainMs: 90_000,
   /** camelRun's spend this UTC month against the tenant's cap (maxMonthlyCost): warn at `warn`, critical at `critical`. */
@@ -101,7 +103,7 @@ export interface Finding {
 export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date } = {}): Promise<Finding[]> {
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db), massModeration(db), camelRunSpend(db, options.now ?? new Date()), guilds(db)]);
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, options.now ?? new Date()), guilds(db)]);
   return results.flat();
 }
 
@@ -132,6 +134,24 @@ async function massModeration(db: Db): Promise<Finding[]> {
     key: `mass_moderation:${row.bot}`, check: "mass_moderation", severity: "warn",
     summary: `@${row.name ?? row.bot}: ${row.n} bans, kicks and timeouts in ${windowMin} min (${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
     detail: { bot: row.bot, actions: row.actions, guilds: row.guilds },
+  }));
+}
+
+/**
+ * Bots whose sends Discord refused for permissions (50013): their app's role lacks Send Messages, or View Channel, in a
+ * channel, and a channel it can't view sends it no messages either, while slash commands work. An own-app bot's page
+ * names the channel and what to allow (src/discord/reach.ts).
+ */
+async function missingPermissions(db: Db): Promise<Finding[]> {
+  const { windowMin, failures } = THRESHOLDS.missingPermissions;
+  const { rows } = await db.query(`
+    select e.bot, d.name, count(*)::int as n, count(distinct e.channel)::int as channels from bot_events e join discord_bots d using (bot)
+    where e.at > now() - make_interval(mins => $1) and not e.ok and e.error like '%(50013) Missing Permissions%'
+    group by 1, 2 having count(*) >= $2`, [windowMin, failures]);
+  return rows.map(row => ({
+    key: `missing_permissions:${row.bot}`, check: "missing_permissions", severity: "warn" as const,
+    summary: `@${row.name}: ${row.n} sends refused for Missing Permissions in ${row.channels} channel${row.channels === 1 ? "" : "s"} (in ${windowMin} min)`,
+    detail: { bot: row.bot, refused: row.n, channels: row.channels },
   }));
 }
 

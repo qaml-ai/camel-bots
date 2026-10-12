@@ -7,6 +7,7 @@ import { keys, useApp, useUpdateBot } from "@/api/queries";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { botProblem, notAddedNames, tokenResetSoon } from "@/lib/bot-problem";
+import { ReachNotice } from "./reach";
 import { useNewToken } from "./use-token";
 
 /** A notice's small button, like the prototype's. */
@@ -15,7 +16,7 @@ export const small = "h-7 gap-1.5 px-2.5 text-[13px]";
 /** Said to screen readers after a link that opens a new tab. */
 const NewTab = () => <span className="sr-only"> (opens in a new tab)</span>;
 
-function Notice({ icon = "warn", text, children, ref }: { icon?: "warn" | "info"; text: string; children: ReactNode; ref?: RefObject<HTMLDivElement | null> }) {
+export function Notice({ icon = "warn", text, children, ref }: { icon?: "warn" | "info"; text: string; children: ReactNode; ref?: RefObject<HTMLDivElement | null> }) {
   const Icon = icon === "warn" ? TriangleAlert : Info;
   return (
     // Focusable from script only, for when a fix replaces what had focus.
@@ -33,7 +34,8 @@ function Notice({ icon = "warn", text, children, ref }: { icon?: "warn" | "info"
  * Discord page was opened (`useAppServers`). Once a fix makes the notice go, focus moves to the next notice, or to
  * `onFixed`'s choice when there's none. The same goes when what had the focus in it goes by itself (its "Waiting for
  * Discord…" once the app joins, say), so the focus never falls to the page. `openToken` (a link's `fix=token`: the
- * offline notices') opens the token card's field at once.
+ * offline notices') opens the token card's field at once. With none of these, `ReachNotice` says why messages may not
+ * reach it (a channel it can't see, one its owner wrote in that it isn't added to, Message Content off).
  */
 export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixed, openToken = false }: {
   bot: Bot;
@@ -67,7 +69,8 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
     if (document.activeElement && document.activeElement !== document.body) return;
     toNext();
   });
-  if (!problem) return null;
+  // Nothing stops it answering: whether messages reach it where they should.
+  if (!problem) return <ReachNotice bot={bot} />;
 
   let shown: ReactNode;
   if (problem.kind === "token")

@@ -508,6 +508,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/reach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to */
+        get: operations["getApiBotsBy_idReach"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/changes": {
         parameters: {
             query?: never;
@@ -1348,6 +1365,26 @@ export interface components {
                 name: "channels" | "history" | "moderation" | "roles" | "reactions" | "members";
                 /** @description Not in the live version */
                 added: boolean;
+            }[];
+        };
+        /** @description Where messages can't reach a bot under its own app; empty for one on the camel app, or while its app isn't ready */
+        BotReach: {
+            /** @description Channels it's added to where its own app's role lacks what it needs, as Discord says now */
+            blocked: {
+                guildId: string;
+                channelId: string;
+                channelName: string | null;
+                /** @description What its app's role lacks there, as Discord's channel settings name it: View Channel (it hears nothing there), Send Messages, Read Message History */
+                missing: string[];
+            }[];
+            /** @description Channels where its owner wrote in the last day though it isn't added there, so it heard nothing there but mentions (5 at most) */
+            unheard: {
+                guildId: string;
+                channelId: string;
+                /** @description When the app sees it */
+                channelName: string | null;
+                /** @description ISO 8601: its owner's latest message there */
+                lastAt: string;
             }[];
         };
         AppClientSecret: {
@@ -2705,6 +2742,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstallLink"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idReach: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotReach"];
                 };
             };
             /** @description An error */
