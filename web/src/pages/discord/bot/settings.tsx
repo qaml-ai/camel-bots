@@ -292,6 +292,7 @@ function NameRow({ bot }: { bot: Bot }) {
           value={typed}
           maxLength={32}
           autoComplete="off"
+          autoCapitalize="none"
           spellCheck={false}
           onChange={(event) => {
             setTyped(event.target.value);
