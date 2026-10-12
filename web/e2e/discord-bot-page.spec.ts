@@ -416,7 +416,7 @@ test("Versions (from the second), Channels and Settings", async ({ page }) => {
   await page.getByRole("tab", { name: "Channels" }).click();
   await expect(page.getByRole("tabpanel")).toContainText("bot-playground");
   await page.getByRole("tab", { name: "Settings" }).click();
-  await expect(page.getByRole("tabpanel").getByLabel("Name")).toHaveValue("quizzy");
+  await expect(page.getByRole("tabpanel").getByLabel("Name", { exact: true })).toHaveValue("quizzy");
   // A single version: no Versions tab.
   await page.goto("/bots/bot_penny?fast");
   await expect(page.getByRole("tab")).toHaveText(["Activity", "Channels", "Settings"]);
