@@ -90,9 +90,6 @@ export function commitReason(error: unknown): "code" | "host" {
   return typeof code === "string" && code.startsWith("ERR_SQLITE") ? "code" : "host";
 }
 
-/** The table in each bot's database of the events (inbox keys, agent turns) delivered to it. */
-const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
-
 /** A tool event's limits: its tool's `timeoutMs` (30 s by default) and `cpuMs`, within an event's maximums. */
 function toolLimits(version: BotVersion, name: string) {
   const tool = version.manifest.tools?.find(entry => entry.name === name);
@@ -284,15 +281,13 @@ export class Dispatcher {
       log: () => {},
     };
     await database.beginEvent();
-    // A delivery (an inbox key, an agent turn's) runs its handler once: its id goes into the bot's database with the
-    // handler's writes, and events of a bot run one at a time, so a retry finds it there once the first has committed.
+    // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event
+    // commits (BotDatabase.commitEvent), and events of a bot run one at a time, so a retry finds it once the first has.
     const delivery = event.kind === "tool" ? undefined : event.delivery;
     if (delivery) {
       let seen: boolean;
-      try {
-        await database.sql.exec(DELIVERIES_TABLE, []);
-        seen = (await database.sql.query("select 1 from _camel_deliveries where id = ?", [delivery])).length > 0;
-      } catch (error) {
+      try { seen = await database.delivered(delivery); }
+      catch (error) {
         database.abortEvent();
         throw error;
       }
@@ -302,12 +297,6 @@ export class Dispatcher {
         return { ran: false, reason: "the event was delivered already" };
       }
     }
-    const delivered = async () => {
-      // (Again: a failed handler's rollback took the table with it, when this event made it.)
-      await database.sql.exec(DELIVERIES_TABLE, []);
-      await database.sql.exec("insert into _camel_deliveries (id, at) values (?, ?)", [delivery!, Date.now()]);
-      await database.sql.exec("delete from _camel_deliveries where at < ?", [Date.now() - 30 * 24 * 3600_000]);
-    };
     let outcome: EventOutcome;
     try {
       outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version, event.name) } : {}) });
@@ -316,20 +305,19 @@ export class Dispatcher {
       throw error;
     }
     if (outcome.ok) {
-      try {
-        if (delivery) await delivered();
-        await database.commitEvent();
-      } catch (error) {
+      // It ends the event, saved or not.
+      try { await database.commitEvent(delivery ? { delivery } : {}); }
+      catch (error) {
         outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` };
       }
-    } else {
-      database.abortEvent();
-      // The handler failed: its writes are gone, and its delivery is recorded alone, so it is not run again.
-      if (delivery) {
+    } else database.abortEvent();
+    // The handler failed, or its writes were not saved: they are gone, and its delivery is recorded alone, so it is not
+    // run again.
+    if (!outcome.ok && delivery) {
+      try {
         await database.beginEvent();
-        try { await delivered(); await database.commitEvent(); }
-        catch (error) { database.abortEvent(); console.error(JSON.stringify({ type: "delivery_record_failed", bot: event.bot, error: (error as Error).message })); }
-      }
+        await database.commitEvent({ delivery });
+      } catch (error) { console.error(JSON.stringify({ type: "delivery_record_failed", bot: event.bot, error: (error as Error).message })); }
     }
     if (hostLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...hostLogs].sort((a, b) => a.at - b.at) };
     await done();

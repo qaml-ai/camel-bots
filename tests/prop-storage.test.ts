@@ -6,10 +6,11 @@ import { BotStore, LostClaim, MemoryObjectStore, Ownership, SqliteWorkers, type 
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 /**
- * Random interleavings of events (committed, aborted, or cut off by their owner's death), bot transactions kept or
- * rolled back, schema changes, compactions (between events and while one is open, and by themselves every few
- * commits), crashes, takeovers, releases, and commits by an owner already taken for dead. After every takeover and at
- * the end, the restored database must equal a reference model that applies exactly the committed events.
+ * Random interleavings of events (committed, aborted, or cut off by their owner's death), some under a delivery id
+ * (read as the event begins, recorded as it commits), bot transactions kept, rolled back or left open at the event's
+ * end, schema changes, compactions (between events and while one is open, and by themselves every few commits),
+ * crashes, takeovers, releases, and commits by an owner already taken for dead. After every takeover and at the end,
+ * the restored database must equal a reference model that applies exactly the committed events.
  *
  * PROP_RUNS sets the number of runs (default 25); fast-check prints the seed and path to replay a failure.
  */
@@ -23,15 +24,16 @@ type Write =
   | { op: "drop"; n: number };
 
 type Op =
-  | { type: "event"; writes: Write[]; inner: { writes: Write[]; keep: boolean } | null; end: "commit" | "abort" | "crash"; compactMidway: boolean }
+  | { type: "event"; delivery: string | null; writes: Write[]; inner: { writes: Write[]; end: "commit" | "rollback" | "open" } | null; end: "commit" | "abort" | "crash"; compactMidway: boolean }
   | { type: "compact" }
   | { type: "crash" }
   | { type: "release" }
   | { type: "stale" };
 
-interface Model { kv: Map<string, number>; items: Map<number, string>; counter: number; tables: Map<number, number> }
+interface Model { kv: Map<string, number>; items: Map<number, string>; counter: number; tables: Map<number, number>; deliveries: Set<string> }
 
 const keys = fc.constantFrom("a", "b", "c", "d");
+const DELIVERIES = ["d1", "d2", "d3"];
 const table = fc.integer({ min: 0, max: 2 });
 const write: fc.Arbitrary<Write> = fc.oneof(
   { weight: 4, arbitrary: fc.record({ op: fc.constant("set" as const), k: keys, v: fc.integer({ min: 0, max: 99 }) }) },
@@ -46,8 +48,9 @@ const op: fc.Arbitrary<Op> = fc.oneof(
     weight: 8,
     arbitrary: fc.record({
       type: fc.constant("event" as const),
+      delivery: fc.option(fc.constantFrom(...DELIVERIES)),
       writes: fc.array(write, { maxLength: 5 }),
-      inner: fc.option(fc.record({ writes: fc.array(write, { minLength: 1, maxLength: 3 }), keep: fc.boolean() })),
+      inner: fc.option(fc.record({ writes: fc.array(write, { minLength: 1, maxLength: 3 }), end: fc.constantFrom("commit" as const, "rollback" as const, "open" as const) })),
       end: fc.constantFrom("commit" as const, "commit" as const, "commit" as const, "abort" as const, "crash" as const),
       compactMidway: fc.boolean(),
     }),
@@ -58,7 +61,7 @@ const op: fc.Arbitrary<Op> = fc.oneof(
   { weight: 1, arbitrary: fc.constant({ type: "stale" as const }) },
 );
 
-const clone = (model: Model): Model => ({ kv: new Map(model.kv), items: new Map(model.items), counter: model.counter, tables: new Map(model.tables) });
+const clone = (model: Model): Model => ({ kv: new Map(model.kv), items: new Map(model.items), counter: model.counter, tables: new Map(model.tables), deliveries: new Set(model.deliveries) });
 
 async function apply(db: BotDatabase, model: Model, change: Write) {
   switch (change.op) {
@@ -102,6 +105,7 @@ async function verify(db: BotDatabase, model: Model) {
     const tables = await db.query("select name from sqlite_schema where name like 'x\\_%' escape '\\' order by name", []);
     assert.deepEqual(tables.map(row => row.name), [...model.tables.keys()].sort().map(n => `x_${n}`));
     for (const [n, count] of model.tables) assert.deepEqual(await db.query(`select count(*) as n from x_${n}`, []), [{ n: count }]);
+    for (const delivery of DELIVERIES) assert.equal(await db.delivered(delivery), model.deliveries.has(delivery), delivery);
   } finally { db.abortEvent(); }
 }
 
@@ -128,7 +132,7 @@ test("storage: restored databases equal the reference model over random events, 
         nodes.push(created);
         return created;
       };
-      let model: Model = { kv: new Map(), items: new Map(), counter: 0, tables: new Map() };
+      let model: Model = { kv: new Map(), items: new Map(), counter: 0, tables: new Map(), deliveries: new Set() };
       let owner: { node: Node; db: BotDatabase } | undefined;
       let ready = false;
       /** The last owner that died with its process still running, and whether it has an event open. */
@@ -164,16 +168,22 @@ test("storage: restored databases equal the reference model over random events, 
             const db = await current();
             const next = clone(model);
             await db.beginEvent();
+            if (step.delivery) assert.equal(await db.delivered(step.delivery), model.deliveries.has(step.delivery));
             for (const change of step.writes) await apply(db, next, change);
             if (step.compactMidway) await db.compact();
             if (step.inner) {
               await db.begin();
               const inside = clone(next);
               for (const change of step.inner.writes) await apply(db, inside, change);
-              if (step.inner.keep) { await db.commit(); Object.assign(next, inside); }
-              else await db.rollback();
+              if (step.inner.end === "commit") { await db.commit(); Object.assign(next, inside); }
+              else if (step.inner.end === "rollback") await db.rollback();
+              // Left open: the event's end rolls it back.
             }
-            if (step.end === "commit") { await db.commitEvent(); model = next; }
+            if (step.end === "commit") {
+              await db.commitEvent(step.delivery ? { delivery: step.delivery } : {});
+              if (step.delivery) next.deliveries.add(step.delivery);
+              model = next;
+            }
             else if (step.end === "abort") db.abortEvent();
             else await crash(true);
           } else if (step.type === "compact") {

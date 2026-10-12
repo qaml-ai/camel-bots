@@ -242,7 +242,8 @@ When the outcome is in, one transaction (fenced by the lease) marks the turn `en
 cost (`usage.costUsd + subagentCostUsd`) to `bot_ai_spend`. Then the `agent` event is dispatched to the bot's owner
 node as any event is, with a **delivery id** (the turn's id). On the owner the dispatcher checks the id against a
 table in the bot's own SQLite (`_camel_deliveries`), runs the handler, and writes the id in the same commit as the
-handler's writes (or alone, when the handler failed). Then the turn is marked `delivered`.
+handler's writes, after rolling back any transaction the handler left open (or alone, when the handler failed or its
+writes could not be saved). Then the turn is marked `delivered`.
 
 Postgres makes delivery at least once (a turn `ended` but not `delivered` whose lease ran out is claimed and sent
 again, through deploys and dead nodes); the bot's database makes the handler's commit happen once. As everywhere,

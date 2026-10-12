@@ -477,8 +477,8 @@ export type StorageErrorCode = "quota" | "timeout" | "refused" | "lost_claim";
 export interface BotStorage {
   sql: BotHost["sql"];
   beginEvent(): Promise<void>;
-  /** The record's position in the bot's log, or null when the event wrote nothing. */
-  commitEvent(): Promise<{ seq: number | null }>;
+  /** The record's position in the bot's log, or null when the event wrote nothing; `delivery` is recorded with it. */
+  commitEvent(options?: { delivery?: string }): Promise<{ seq: number | null }>;
   abortEvent(): void;
 }
 
