@@ -685,7 +685,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "POST", path: "/api/bots/{id}/preview/files", status: 201, response: S.PreviewFile,
-    summary: "A file for the bot's test channel (the request's body, 10 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
+    summary: "A file for the bot's test channel (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
   },
   { method: "GET", path: "/api/bots/{id}/preview/data", summary: "The bot's test data: its tables, their columns and how many rows", response: S.PreviewTables },
   { method: "POST", path: "/api/bots/{id}/preview/data", summary: "Read the bot's test data: one SELECT statement, run and rolled back (nothing it does is kept)", body: S.PreviewQuery, response: S.PreviewQueryResult },

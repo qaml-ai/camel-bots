@@ -176,7 +176,7 @@ declare module "camel-bots" {
     /** Only the user sees it: replies to commands and components only. */
     ephemeral?: boolean;
     /**
-     * Attached: 10 at most, 10 MiB each and 24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav
+     * Attached: 10 at most, 20 MiB each and 24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav
      * or mp4, by the name's extension. An embed shows one as `image: { url: "attachment://<name>" }`. An edit's replace
      * the message's files.
      */
@@ -565,6 +565,8 @@ declare module "camel-bots" {
     type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment";
     required?: boolean;
     choices?: Array<{ name: string; value: string | number }>;
+    /** attachment: which files the picker offers, 10 at most: "image", "video", "audio" or extensions such as ".pdf". */
+    fileTypes?: string[];
   }
   export interface Modal {
     title: string;

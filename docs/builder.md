@@ -190,9 +190,10 @@ Every handler is optional and async. Every event has `bot`, `guild`, `channel`, 
 `scheduledAt`, `firedAt`, `data` and, for an alarm, `once: true`. Up to 25 commands, 25 options each, 25 choices each.
 Command and option names are 1-32 lowercase letters, digits, `-` or `_`; descriptions 1-100 characters. An
 `attachment` option asks for a file: `{ id, name, url, contentType, size }`, which `ctx.fetch`, `ctx.transcribe` and
-`ctx.images` take within their limits. `user`, `channel`, `role` and `mentionable` options give ids, which
-`event.resolved` names (`users`, `roles`, `channels`: `{ id, name }`). A command's `requires: ["manageMessages"]` (role
-permission names, `manageServer`, `administrator`) keeps it to members who have them.
+`ctx.images` take within their limits; `fileTypes: ["image", ".pdf"]` (groups image, video, audio, or extensions; 10
+at most) limits the picker by extension only, so check `contentType`. `user`, `channel`, `role` and `mentionable`
+options give ids, which `event.resolved` names (`users`, `roles`, `channels`: `{ id, name }`). A command's
+`requires: ["manageMessages"]` (role permission names, `manageServer`, `administrator`) keeps it to members who have them.
 
 Each event runs on its own in a fresh sandbox: nothing in memory survives between events. Keep state in `ctx.sql` or
 `ctx.kv`. A handler gets 2 s of CPU and 30 s in all.
@@ -217,7 +218,7 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   `{ type: "text", content }` (markdown: `##`, `-#`), `{ type: "gallery", items: [{ url }] }`,
   `{ type: "file", url: "attachment://<name>" }`, `{ type: "separator" }` and rows. No content or embeds beside it;
   40 components (nested count) and 4000 characters of text in all; every file shown by one; edited only with a layout.
-- `files: [{ name, data, contentType? }]` attaches files (`data` a Uint8Array or base64; 10 at most, 10 MiB each,
+- `files: [{ name, data, contentType? }]` attaches files (`data` a Uint8Array or base64; 10 at most, 20 MiB each,
   24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav, mp4 by extension). An embed shows one
   with `image: { url: "attachment://<name>" }`. An edit's files replace the message's.
 - `ctx.sql` and `ctx.kv`: the bot's own SQLite database (below).

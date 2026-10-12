@@ -230,7 +230,10 @@ test("a preview's schedules and alarms: its test data's own, listed, fired by ha
 const FILES = `
   import type { Attachment, Bot, Manifest } from "camel-bots";
   export const manifest = {
-    commands: [{ name: "upload", description: "Upload", options: [{ name: "file", description: "A file", type: "attachment", required: true }] }],
+    commands: [
+      { name: "upload", description: "Upload", options: [{ name: "file", description: "A file", type: "attachment", required: true }] },
+      { name: "doc", description: "A document", options: [{ name: "file", description: "A PDF or text", type: "attachment", fileTypes: [".PDF", ".txt", "audio"] }] },
+    ],
   } satisfies Manifest;
   export default {
     async command(event, ctx) {
@@ -256,6 +259,7 @@ test("files in previews: uploads attached to a message (a voice message too), th
   const volume = camelRun.volumes.get(volumeId)!;
   volume.files.set("/bot.ts", { content: Buffer.from(FILES), version: ++volume.seq });
   volume.files.set("/cat.png", { content: Buffer.from([137, 80, 78, 71]), version: ++volume.seq });
+  volume.files.set("/notes.txt", { content: Buffer.from("hi"), version: ++volume.seq });
 
   // The person's uploads: raw bytes, named, typed; a voice message has its length.
   const upload = async (bytes: Uint8Array<ArrayBuffer>, name: string, type: string, extra: Record<string, string> = {}) => {
@@ -278,7 +282,7 @@ test("files in previews: uploads attached to a message (a voice message too), th
   assert.deepEqual([html.headers.get("content-type"), html.headers.get("content-disposition")?.split(";")[0], html.headers.get("x-content-type-options")], ["application/octet-stream", "attachment", "nosniff"]);
   assert.equal((await fetch(`${node.url}/preview-files/pf_${"0".repeat(32)}`)).status, 404);
   // Too large for Discord: refused.
-  assert.equal((await upload(new Uint8Array(10 * 1024 * 1024 + 1), "big.bin", "application/octet-stream")).status, 413);
+  assert.equal((await upload(new Uint8Array(20 * 1024 * 1024 + 1), "big.bin", "application/octet-stream")).status, 413);
 
   // Sent with a message: the bot gets them as attachments; what it attaches is kept and served too.
   const sent = (await call("POST", `/api/bots/${bot.id}/preview`, { kind: "message", content: "filer, look", attachments: [image.body.id, voice.body.id] })).body;
@@ -309,6 +313,9 @@ test("files in previews: uploads attached to a message (a voice message too), th
   assert.match((await tool("preview_transcript", { bot: "filer", limit: 1 })).runs, /used \/upload with cat\.png \(image\/png\)/);
   assert.match(await tool("preview", { bot: "filer", kind: "command", command: "upload", options: { file: "cat.png" } }), /file is a file: attach one/);
   assert.match(await tool("preview", { bot: "filer", kind: "command", command: "upload", attachments: [{ path: "/bot/cat.png" }, { path: "/bot/cat.png" }] }), /takes 1 file \(its attachment options\), not 2/);
+  // An option's fileTypes: only those files, as Discord's picker offers them.
+  assert.match(await tool("preview", { bot: "filer", kind: "command", command: "doc", attachments: [{ path: "/bot/cat.png" }] }), /file takes \.PDF, \.txt, audio files, not cat\.png/);
+  assert.equal((await tool("preview", { bot: "filer", kind: "command", command: "doc", attachments: [{ path: "/bot/notes.txt" }] })).actions[0].message.content, "upload notes.txt:text/plain:2:true");
 
   // A reset drops the test data's files.
   assert.equal((await call("DELETE", `/api/bots/${bot.id}/preview`)).status, 204);

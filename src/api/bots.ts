@@ -22,7 +22,7 @@ import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 import { notAddedChannel } from "../discord/manage.ts";
-import { missingPermissions } from "../discord/commands.ts";
+import { fileTypeFits, missingPermissions } from "../discord/commands.ts";
 import { channelPermissions, missingIn, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { Permissions, isObfuscated } from "../discord/api.ts";
 import type { AppClient } from "../discord/apps.ts";
@@ -676,6 +676,9 @@ export class Bots {
         const typed = pickers.find(option => option.name in values);
         if (typed) throw badRequest(`${typed.name} is a file: attach one (attachments) instead of giving a value`);
         if (files.length > pickers.length) throw badRequest(`/${command} takes ${pickers.length} file${pickers.length === 1 ? "" : "s"} (its attachment options), not ${files.length}`);
+        // Discord's picker offers only the files an option's fileTypes allow.
+        const misfit = files.findIndex((file, index) => !fileTypeFits(pickers[index]!.fileTypes, file));
+        if (misfit >= 0) throw badRequest(`${pickers[misfit]!.name} takes ${pickers[misfit]!.fileTypes!.join(", ")} files, not ${files[misfit]!.name}`);
         // Alex and Sam are members without any permission; the person is the test server's owner.
         const missing = person && spec ? missingPermissions(spec, { permissions: "0" }) : [];
         if (missing.length) throw badRequest(`${person!.name} can't use /${command}: it needs ${missing.join(" and ")}. Try it as yourself (the server's owner)`);

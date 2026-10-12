@@ -146,6 +146,12 @@ export function manifestProblems(manifest: BotManifest): string[] {
           if (!ok) problems.push(`${cat}: the value must be of type ${option.type}${option.type === "string" ? ` of 1-${Limits.choiceValue} characters` : ""}`);
         }
       }
+      if (option?.fileTypes !== undefined) {
+        if (option.type !== "attachment") problems.push(`${oat}: only attachment options have fileTypes`);
+        else if (!Array.isArray(option.fileTypes) || option.fileTypes.length < 1 || option.fileTypes.length > Limits.fileTypes || option.fileTypes.some((type) => typeof type !== "string" || !FILE_TYPE.test(type))) {
+          problems.push(`${oat}: fileTypes must be 1-${Limits.fileTypes} of image, video, audio or extensions such as .pdf`);
+        }
+      }
     }
     if (command?.ephemeral !== undefined && typeof command.ephemeral !== "boolean") problems.push(`${at}: ephemeral must be a boolean`);
     if (command?.requires !== undefined) {
@@ -228,7 +234,25 @@ function optionDef(option: ManifestOption): RawCommandOptionDef {
     description: option.description,
     ...(option.required ? { required: true } : {}),
     ...(option.choices ? { choices: option.choices.map((c) => ({ name: c.name, value: c.value })) } : {}),
+    ...(option.fileTypes ? { file_types: fileTypes(option.fileTypes) } : {}),
   };
+}
+
+/** An attachment option's file types as Discord keeps them: extensions in lowercase, each once. */
+const fileTypes = (types: string[]) => [...new Set(types.map((type) => type.toLowerCase()))];
+
+/** Discord's file groups, or a dot-prefixed extension: what an attachment option's `fileTypes` lists. */
+const FILE_TYPE = /^(image|video|audio|\.[A-Za-z0-9]{1,16})$/;
+
+/**
+ * Whether a file fits an attachment option's `fileTypes` (none: any file), as Discord's picker tells: an extension by
+ * the name's, a group by the type the file was given (Discord's own lists of each group's extensions change).
+ */
+export function fileTypeFits(types: string[] | undefined, file: { name: string; contentType: string | null }): boolean {
+  if (!types?.length) return true;
+  const extension = /\.[^.]+$/.exec(file.name)?.[0]?.toLowerCase();
+  const group = file.contentType?.split("/")[0];
+  return fileTypes(types).some((type) => (type.startsWith(".") ? type === extension : type === group));
 }
 
 function characters(def: { name: string; description: string; options?: RawCommandOptionDef[]; choices?: Array<{ name: string; value: string | number }> }): number {
@@ -380,6 +404,7 @@ export function canonical(def: { name: string; description: string; options?: Ra
           required: o.type === OptionType.SUB_COMMAND || o.type === OptionType.SUB_COMMAND_GROUP ? undefined : !!o.required,
           choices: o.choices?.length ? o.choices.map((c) => ({ name: c.name, value: c.value })) : undefined,
           autocomplete: o.autocomplete || undefined,
+          file_types: o.file_types?.length ? o.file_types : undefined,
           options: options(o.options),
         }))
       : undefined;
