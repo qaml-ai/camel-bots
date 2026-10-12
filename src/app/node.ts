@@ -403,7 +403,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ...(mailer && from ? { mail: { mailer, from } } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
   }) : undefined;
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(ownerNotices ? { ownerNotices } : {}) });
+  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, aiDailyUsd: dailyUsd, ...(ownerNotices ? { ownerNotices } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);

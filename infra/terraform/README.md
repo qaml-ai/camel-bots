@@ -187,6 +187,7 @@ unset op
   tells it from a bot's daily budget by what the run spent). The builder stops answering. Everything else goes on: bot code without `ctx.ai`, slash commands, buttons, schedules, saving and
   releasing. Raising the cap lets it resume.
 - **Each bot's own daily AI budget**: `AI_DAILY_USD` (`var.app_env`, default $1), per bot per UTC day, enforced here.
+  One person's bots can have their own instead: `scripts/ops.ts budget <user> <usd>` (`users.ai_daily_usd`).
 - **The bots' model**: `BOT_MODEL` (`var.app_env`), a camelRun model id: what every bot's `ctx.ai` and agents run on,
   live and in previews. Bots can't choose one, and camel-builder isn't told it. Unset, camelRun's default. Changing it
   takes a deploy: `ctx.ai` uses it at once, and each bot's agents move to it at their next turn (docs/agents.md).

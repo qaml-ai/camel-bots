@@ -4,7 +4,7 @@ import { AgentRuntime, type Builtin, type DefinitionInput } from "@camelai/run";
 import { transaction } from "../db.ts";
 import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
-import { previewBudgetUsed, withTranscripts } from "./ai.ts";
+import { botDailyUsd, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
@@ -53,7 +53,7 @@ export interface AgentsOptions {
   camelRun: CamelRunConfig;
   versions: Versions;
   node: string;
-  /** Each bot's AI spend per UTC day, shared with ctx.ai (bot_ai_spend). */
+  /** Each bot's AI spend per UTC day, shared with ctx.ai (bot_ai_spend), but for an owner the team gave their own (botDailyUsd). */
   dailyUsd: number;
   /** Where camelRun reaches bots' tools (`<publicUrl>/agents/mcp/<bot>`); without it agents get no bot tools. */
   publicUrl?: string;
@@ -253,10 +253,11 @@ export class BotAgents {
     }
   }
 
-  /** What is left of the bot's day, in USD (ctx.ai and agents share it). */
-  async budgetLeft(bot: string): Promise<number> {
+  /** The bot's day in USD (ctx.ai and agents share it): its budget (botDailyUsd), and what is left of it. */
+  async today(bot: string): Promise<{ dailyUsd: number; left: number }> {
+    const dailyUsd = await botDailyUsd(this.options.db, bot, this.options.dailyUsd);
     const { rows } = await this.options.db.query("select usd from bot_ai_spend where bot = $1 and day = (now() at time zone 'utc')::date", [bot]);
-    return this.options.dailyUsd - Number(rows[0]?.usd ?? 0);
+    return { dailyUsd, left: dailyUsd - Number(rows[0]?.usd ?? 0) };
   }
 
   /** The manifest agent `name` names (its only one, when null) and its configuration in the released version. */
@@ -393,9 +394,9 @@ export class BotAgents {
     const { bot, event, key, options } = request;
     this.checkSend(request);
     const { name, config, manifest } = await this.declared(bot, request.name);
-    const left = await this.budgetLeft(bot);
-    if (left <= 0) throw new HostError(dailyLimit(this.options.dailyUsd));
-    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? this.options.dailyUsd * TURN_LIMITS.defaultBudgetShare, config.limits?.maxUsd ?? Infinity, left);
+    const { dailyUsd, left } = await this.today(bot);
+    if (left <= 0) throw new HostError(dailyLimit(dailyUsd));
+    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? dailyUsd * TURN_LIMITS.defaultBudgetShare, config.limits?.maxUsd ?? Infinity, left);
     const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
     const { target, interaction } = await this.streamTarget(event, options, request.stream);
     await this.followModel(bot, manifest);

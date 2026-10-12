@@ -2,10 +2,11 @@
 
 For operators, and for agents debugging production from a Claude Code chat. Three parts:
 
-- **`scripts/ops.ts`**: a read-only view of production, but for `reply`. It calls bots.camelai.com's `/ops/` API with
-  the operator token and prints compact tables. Allow agents exactly this one command; it needs no ECS Exec, no database
-  access, and no secrets in the chat. `reply` is the one that writes, and reaches a user: an agent runs it only with
-  the operator's words, as the operator asked.
+- **`scripts/ops.ts`**: a read-only view of production, but for `reply` and `budget <user> <usd>`. It calls
+  bots.camelai.com's `/ops/` API with the operator token and prints compact tables. Allow agents exactly this one
+  command; it needs no ECS Exec, no database access, and no secrets in the chat. `reply` writes and reaches a user: an
+  agent runs it only with the operator's words, as the operator asked. `budget` with an amount changes what a user's
+  bots may spend: an agent runs it only as the operator asked.
 - **The watcher** (src/ops/watcher.ts): checks production every 5 minutes and emails support@camelai.com when something
   breaks, and again when it recovers. It also sends a daily digest.
 - **`/ops/mcp`** (src/ops/mcp.ts): the same production data as rows, over MCP, for the team's claude.ai dashboards
@@ -62,6 +63,7 @@ Every command takes `--json` for the raw answer.
 | `health` | Nodes: live or not, bots held, the release they run (sha) and their gateway shards. Then the last deploys (each sha's first node start), the shared gateway's closes and stalls in 24 h, saved gateway sessions, recent drains with their duration, camelRun's spend this month against its cap, the camel app's server count, and how many findings are open. |
 | `findings` | The watcher's findings: open ones, and ones resolved in the last 7 days, with when each was opened, last seen and resolved, and whether it was emailed. |
 | `reports [--since 7d]` | Bug reports and feedback camel-builder sent for its people (`report_issue`, also emailed to support@camelai.com), newest first: the report id, when, kind, the user (name and id), the summary, and our replies to it (pending, seen, or delivered to camel-builder). |
+| `budget <user> [<usd>\|default] [--as <name>]` | A user's daily AI budget for each of their bots, and what each bot spent today (UTC). Everyone's is `AI_DAILY_USD` ($1). With an amount (more than 0, $50 at most), they get their own (`POST /ops/budget`; `users.ai_daily_usd`): each of their bots may spend that a day, `ctx.ai` and agents alike, from its next AI call, today's spend counting against it. `default` gives them everyone's again. For someone who asked for more. Recorded as `ai_budget_set`, with who set it (`--as`, default git `user.name`). |
 | `reply <report id\|user> "<text>" [--as <name>]` | A reply from the camel team to a user, by a report's id (its sender, and the reply says which report) or their user id or name (`POST /ops/reply`; src/api/team-messages.ts). It is only stored: no turn runs, no AI is spent, nothing is sent now. The user sees it as the camel team's (never camel-builder's) the next time they open camel-builder: the web chat shows it when it loads, and a DM posts it just before camel-builder's reply to their next message (camel never DMs first). It goes to camel-builder with their next message, once, quoted as data in a `<team-message>` block, so camel-builder knows and doesn't repeat it. `--as` records who wrote it (default: git `user.name`); users never see it. At most 4,000 characters, plain text. |
 | `notices` | Owner notices (docs/operations/owner-notices.md), as a dry run: every own app down now, its owner, whether it's due (down 10 minutes), and per channel what would happen: a DM (and whether camel can likely DM them, and why) and an email (masked). Then the message text. Sends nothing, writes nothing. |
 
@@ -83,6 +85,7 @@ Most of it is the product's own tables: `users`, `app_bots`, `discord_bots`, `di
 | `builder_turn_error` | the watcher, from the history of anyone who messaged camel-builder in the last 15 min | error, refusal (the provider's safety filter blocked it) |
 | `bot_bound` | a bot put in a channel (`Bots.bind`) | owner, guild |
 | `ops_content_read` | `builder --content` | reason |
+| `ai_budget_set` | `budget <user> <usd\|default>` | usd (null: everyone's), before, author |
 
 Writes never fail the request, and each node writes at most 120 a minute (more are dropped).
 

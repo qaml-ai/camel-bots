@@ -395,6 +395,15 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
   assert.equal(await failure("x"), null);
   const prompts = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");
   assert.ok(Math.abs(prompts.at(-1)!.body.spendLimit.usd - 0.1) < 1e-9, JSON.stringify(prompts.at(-1)!.body.spendLimit));
+  // An owner we gave their own budget (users.ai_daily_usd): their bot's day is that, and a turn's default a quarter of it.
+  await a.db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 2)");
+  await a.db.query("insert into app_bots (bot, owner) values ($1, 'rich') on conflict (bot) do update set owner = excluded.owner", [BOT]);
+  await a.db.query("update bot_ai_spend set usd = 1 where bot = $1", [BOT]);
+  assert.equal(await failure("x"), null);
+  const owned = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");
+  assert.equal(owned.at(-1)!.body.spendLimit.usd, 0.5);
+  await a.db.query("update bot_ai_spend set usd = 2 where bot = $1", [BOT]);
+  assert.match((await failure("x"))!, /This bot has used today's AI budget \(\$2\)/);
 });
 
 test("the tool endpoint: only this bot's agents, in this tenant, for its owner, its released tools, while not paused", { skip, timeout: 120_000 }, async () => {

@@ -143,6 +143,37 @@ test("every command answers metadata, never tokens, secrets, sessions or message
   assert.equal((await ops("errors?since=forever")).status, 400);
 });
 
+test("budget: a person's daily AI budget for each bot, everyone's or their own, set by POST and recorded", async () => {
+  const post = (body: unknown) => ops("budget", TOKEN, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const read = async () => (await ops(`budget/${ANA.id}`)).json();
+  let body = await read();
+  assert.deepEqual({ ownUsd: body.ownUsd, defaultUsd: body.defaultUsd, dailyUsd: body.dailyUsd }, { ownUsd: null, defaultUsd: 1, dailyUsd: 1 });
+  assert.deepEqual(body.bots, [{ id: "b0123456789abcdef", name: "mochi", spentTodayUsd: 0 }]);
+
+  const set = await post({ user: "Ana", usd: 2, author: "illiana" });
+  assert.equal(set.status, 200);
+  body = await set.json();
+  assert.deepEqual({ user: body.user.id, ownUsd: body.ownUsd, dailyUsd: body.dailyUsd }, { user: ANA.id, ownUsd: 2, dailyUsd: 2 });
+  assert.equal(Number((await db.query("select ai_daily_usd from users where id = $1", [ANA.id])).rows[0].ai_daily_usd), 2);
+  const { rows: [event] } = await db.query("select detail from ops_events where kind = 'ai_budget_set' and subject = $1 order by id desc limit 1", [ANA.id]);
+  assert.deepEqual(event.detail, { usd: 2, before: null, author: "illiana" });
+
+  // Back to everyone's.
+  body = await (await post({ user: ANA.id, usd: null, author: "illiana" })).json();
+  assert.deepEqual({ ownUsd: body.ownUsd, dailyUsd: body.dailyUsd }, { ownUsd: null, dailyUsd: 1 });
+  const { rows: [cleared] } = await db.query("select detail from ops_events where kind = 'ai_budget_set' and subject = $1 order by id desc limit 1", [ANA.id]);
+  assert.deepEqual(cleared.detail, { usd: null, before: 2, author: "illiana" });
+
+  // Refused: not a number, nothing or too much, nobody, no author; and only with the operator's token.
+  for (const bad of [{ user: "Ana", usd: "2", author: "x" }, { user: "Ana", usd: 0, author: "x" }, { user: "Ana", usd: 51, author: "x" }, { user: "Ana", usd: 2 }]) {
+    assert.equal((await post(bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await post({ user: "nobody", usd: 2, author: "x" })).status, 404);
+  assert.equal((await ops("budget", "wrong", { method: "POST", body: JSON.stringify({ user: "Ana", usd: 2, author: "x" }) })).status, 401);
+  assert.equal((await ops("budget/nobody")).status, 404);
+  assert.equal((await db.query("select ai_daily_usd from users where id = $1", [ANA.id])).rows[0].ai_daily_usd, null);
+});
+
 test("the builder's messages come only with content=1, and each such read is recorded", async () => {
   const before = (await db.query("select count(*)::int as n from ops_events where kind = 'ops_content_read'")).rows[0].n;
   const body = await (await ops(`builder/${ANA.id}?content=1&reason=${encodeURIComponent("her bug report")}`)).json() as any;

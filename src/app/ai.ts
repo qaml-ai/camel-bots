@@ -64,7 +64,7 @@ export interface AiOptions {
   url: string;
   apiKey: string;
   db: pg.Pool;
-  /** Each bot's camelRun spend per UTC day. */
+  /** Each bot's camelRun spend per UTC day, but for an owner the team gave their own (botDailyUsd). */
   dailyUsd: number;
   /** Each person's camel-builder budget per UTC day, as previews' AI tells them it is used (BUILDER_LIMITS by default). */
   previewDailyUsd?: number;
@@ -94,7 +94,7 @@ export class CamelRunAi implements Ai {
   }
 
   /** The budget a payer's calls come out of, the bot's or (a preview's) its owner's camel-builder's. */
-  private wallet(payer: AiPayer): Wallet {
+  private async wallet(payer: AiPayer): Promise<Wallet> {
     const { db, dailyUsd } = this.options;
     const { bot, preview, spent } = typeof payer === "string" ? { bot: payer, preview: undefined, spent: undefined } : payer;
     if (preview) {
@@ -112,9 +112,10 @@ export class CamelRunAi implements Ai {
         used: previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd),
       };
     }
+    const daily = await botDailyUsd(db, bot, dailyUsd);
     return {
       bot,
-      left: async () => dailyUsd - await this.spent(bot),
+      left: async () => daily - await this.spent(bot),
       record: async usd => {
         if (!(usd > 0)) return;
         spent?.(usd);
@@ -123,7 +124,7 @@ export class CamelRunAi implements Ai {
           on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, usd]);
       },
       name: "today's AI budget",
-      used: `This bot has used today's AI budget ($${dailyUsd}); it resets at midnight UTC`,
+      used: `This bot has used today's AI budget ($${daily}); it resets at midnight UTC`,
     };
   }
 
@@ -132,7 +133,7 @@ export class CamelRunAi implements Ai {
    * whose length is known is refused first when the budget left can't pay for it.
    */
   async transcribe(payer: AiPayer, audio: AudioInput, options: TranscribeOptions = {}): Promise<Transcript> {
-    const wallet = this.wallet(payer);
+    const wallet = await this.wallet(payer);
     const { bot } = wallet;
     const left = await wallet.left();
     if (left <= 0) throw new HostError(wallet.used);
@@ -162,7 +163,7 @@ export class CamelRunAi implements Ai {
    * cost added to the bot's day. A request whose most it can cost is more than the budget left is refused first.
    */
   async image(payer: AiPayer, request: ImageRequest): Promise<GeneratedImage> {
-    const wallet = this.wallet(payer);
+    const wallet = await this.wallet(payer);
     const { bot } = wallet;
     const left = await wallet.left();
     if (left <= 0) throw new HostError(wallet.used);
@@ -202,7 +203,7 @@ export class CamelRunAi implements Ai {
   }
 
   async run(payer: AiPayer, request: AiRequest): Promise<{ text: string; json?: unknown }> {
-    const wallet = this.wallet(payer);
+    const wallet = await this.wallet(payer);
     const { bot } = wallet;
     const heard = [];
     for (const audio of request.audio ?? []) heard.push({ audio, transcript: await this.transcribe(payer, audio) });
@@ -242,6 +243,16 @@ export class CamelRunAi implements Ai {
     if (run.error) throw new HostError(`The AI run failed: ${run.error.message || run.error.code}`);
     return { text: run.text ?? "", ...(request.json ? { json: run.output } : {}) };
   }
+}
+
+/**
+ * A bot's AI budget per UTC day: its owner's own when the team set one (users.ai_daily_usd, scripts/ops.ts budget),
+ * else everyone's (`fallback`, AI_DAILY_USD).
+ */
+export async function botDailyUsd(db: pg.Pool, bot: string, fallback: number): Promise<number> {
+  const { rows } = await db.query("select u.ai_daily_usd from app_bots b join users u on u.id = b.owner where b.bot = $1", [bot]);
+  const own = rows[0]?.ai_daily_usd;
+  return own === null || own === undefined ? fallback : Number(own);
 }
 
 /** What a person's previews spent on AI today, against their camel-builder budget. */

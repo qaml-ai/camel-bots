@@ -11,17 +11,23 @@ import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
  * `Authorization: Bearer <OPS_TOKEN>`; without OPS_TOKEN configured, /ops/ is not served at all (404). What it
  * answers is metadata: never tokens, client secrets, sessions or people's messages, except the builder's messages with
  * `content=1`, and every such read is recorded (ops_events `ops_content_read`). It reads only, except `POST
- * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent.
+ * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent;
+ * and `POST /ops/budget`, which sets a person's own daily AI budget for their bots (users.ai_daily_usd).
  */
 export interface OpsApiConfig {
   db: Db;
   token?: string;
+  /** For `budget`: everyone's daily AI budget per bot (AI_DAILY_USD), what a person has without their own. */
+  aiDailyUsd?: number;
   /** For `builder`: camel-builder's history in camelRun. */
   camelRun?: CamelRun;
   node?: string;
   /** For `notices`: who would be told their app's bot is offline (a dry run: nothing is sent). */
   ownerNotices?: OwnerNotices;
 }
+
+/** The most a person's own daily AI budget may be, per bot: a guard against a typo ($200 for $20), not a policy. */
+export const OWN_BUDGET_MAX_USD = 50;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -42,7 +48,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
     const [, , command, ...rest] = url.pathname.split("/");
     if (command === "reply") return request.method === "POST" ? await reply(request) : json({ error: "POST /ops/reply" }, 405);
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply" }, 405);
+    if (command === "budget" && request.method === "POST") return await setBudget(request);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply and /ops/budget" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
@@ -62,9 +69,10 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "health": return json(await Q.health(db));
         case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30)) });
         case "builder": return await builder(arg, query);
+        case "budget": return await budget(arg);
         case "reports": return json({ reports: await recentReports(db, Q.sinceSeconds(query.get("since"), "7d")) });
         case "notices": return config.ownerNotices ? json(await config.ownerNotices.plan()) : json({ error: "own apps are off on this node" }, 404);
-        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "inbox", "health", "findings", "notices", "reports", "POST reply"] }, 404);
+        default: return json({ error: "unknown command", commands: ["users", "bots/<bot>", "errors", "apps", "signups", "builder/<user>", "budget/<user>", "inbox", "health", "findings", "notices", "reports", "POST reply", "POST budget"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -90,6 +98,58 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       console.error(JSON.stringify({ type: "ops_api_failed", command: "reply", error: (error as Error).message }));
       return json({ error: clip(error) }, 500);
     }
+  }
+
+  /** GET /ops/budget/<user>: their daily AI budget for each bot (their own, or everyone's), and what each spent today. */
+  async function budget(user: string): Promise<Response> {
+    if (!user) return json({ error: "whose budget: /ops/budget/<user id or name>" }, 400);
+    const person = await onePerson(user);
+    return person instanceof Response ? person : json(await budgetOf(person));
+  }
+
+  /**
+   * POST /ops/budget {user, usd, author}: a person's own daily AI budget, for each of their bots, from their next AI
+   * call; `usd: null` gives them everyone's again. Recorded (ops_events `ai_budget_set`).
+   */
+  async function setBudget(request: Request): Promise<Response> {
+    const body = await request.json().catch(() => null) as { user?: unknown; usd?: unknown; author?: unknown } | null;
+    const usd = body?.usd;
+    if (!body || typeof body.user !== "string" || typeof body.author !== "string" || !(usd === null || (typeof usd === "number" && Number.isFinite(usd)))) {
+      return json({ error: "a JSON body: {\"user\": \"<user id or name>\", \"usd\": <dollars a day for each bot, or null for everyone's>, \"author\": \"<who>\"}" }, 400);
+    }
+    if (usd !== null && (usd <= 0 || usd > OWN_BUDGET_MAX_USD)) return json({ error: `usd: more than 0 and at most ${OWN_BUDGET_MAX_USD}` }, 400);
+    try {
+      const person = await onePerson(body.user);
+      if (person instanceof Response) return person;
+      const { rows: [before] } = await db.query("update users u set ai_daily_usd = $2 from users old where u.id = $1 and old.id = u.id returning old.ai_daily_usd", [person.id, usd]);
+      await opsEvent(db, "ai_budget_set", person.id, { usd, before: before.ai_daily_usd === null ? null : Number(before.ai_daily_usd), author: body.author.slice(0, 100) }, config.node ?? null);
+      return json(await budgetOf(person));
+    } catch (error) {
+      console.error(JSON.stringify({ type: "ops_api_failed", command: "budget", error: (error as Error).message }));
+      return json({ error: clip(error) }, 500);
+    }
+  }
+
+  async function budgetOf(person: { id: string; name: string }) {
+    const { rows: [own] } = await db.query("select ai_daily_usd from users where id = $1", [person.id]);
+    const { rows: bots } = await db.query(`
+      select b.bot, d.name, coalesce(s.usd, 0) as spent from app_bots b
+      left join discord_bots d on d.bot = b.bot
+      left join bot_ai_spend s on s.bot = b.bot and s.day = (now() at time zone 'utc')::date
+      where b.owner = $1 order by b.created_at`, [person.id]);
+    const ownUsd = own.ai_daily_usd === null ? null : Number(own.ai_daily_usd);
+    return {
+      user: person, ownUsd, defaultUsd: config.aiDailyUsd ?? null, dailyUsd: ownUsd ?? config.aiDailyUsd ?? null,
+      bots: bots.map(row => ({ id: row.bot as string, name: row.name as string | null, spentTodayUsd: Math.round(Number(row.spent) * 1e4) / 1e4 })),
+    };
+  }
+
+  /** The one user `user` (an id or a name) is, or the answer that says there is none, or more than one. */
+  async function onePerson(user: string): Promise<{ id: string; name: string } | Response> {
+    const found = await Q.findUsers(db, user);
+    if (!found.length) return json({ error: `no user ${user}` }, 404);
+    if (found.length > 1) return json({ error: `${found.length} users are named ${user}: ask by id`, matches: found }, 409);
+    return found[0];
   }
 
   async function builder(user: string, query: URLSearchParams): Promise<Response> {
