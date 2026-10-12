@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HANDLERS, type BotManifest, type BotToolSpec, type HandlerName } from "../types.ts";
+import { COMMAND_PERMISSIONS, HANDLERS, type BotManifest, type BotToolSpec, type HandlerName } from "../types.ts";
 import { type CodeExecutor } from "./codemode.ts";
 import { errorText } from "./rpc.ts";
 import { BUNDLE_LIMITS, BundleError, builds as processBuilds, problem, type Builds } from "./build.ts";
@@ -25,11 +25,12 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
     options: z.array(z.strictObject({
       name,
       description,
-      type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "attachment"]),
+      type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "role", "mentionable", "attachment"]),
       required: z.boolean().optional(),
       choices: z.array(z.strictObject({ name: z.string().min(1).max(100), value: z.union([z.string().max(100), z.number()]) })).max(25).optional(),
     })).max(25).optional(),
     ephemeral: z.boolean().optional(),
+    requires: z.array(z.enum(COMMAND_PERMISSIONS)).min(1).refine(list => new Set(list).size === list.length, "permissions must be unique").optional(),
     modal: z.strictObject({
       title: z.string().min(1).max(45),
       fields: z.array(z.strictObject({

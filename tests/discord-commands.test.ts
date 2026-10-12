@@ -1,7 +1,9 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import type { BotManifest } from "../src/types.ts";
-import { CommandRegistrar, ManifestError, botCommand, manifestProblems, readTopLevel } from "../src/discord/commands.ts";
+import { COMMAND_PERMISSIONS, type BotManifest } from "../src/types.ts";
+import {
+  COMMAND_PERMISSION_BITS, CommandRegistrar, ManifestError, appCommands, botCommand, deniedCommand, manifestProblems, readResolved, readSubcommand, readTopLevel,
+} from "../src/discord/commands.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { bindBot, releaseBot, removeBot, saveBotProfile, unbindBot } from "../src/discord/admin.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
@@ -22,7 +24,7 @@ beforeEach(() => {
     const base = `/applications/${APP}/guilds/${GUILD}/commands`;
     if (r.method === "GET" && r.path === base) return { body: [...registered.values()] };
     if (r.method === "POST" && r.path === base) {
-      const command = { ...r.body, id: fake.nextId(), application_id: APP, version: "1", default_member_permissions: null, nsfw: false, contexts: null };
+      const command = { default_member_permissions: null, ...r.body, id: fake.nextId(), application_id: APP, version: "1", nsfw: false, contexts: null };
       registered.set(command.id, command);
       return { status: 201, body: command };
     }
@@ -79,7 +81,7 @@ test("manifests are checked against Discord's limits", () => {
   assert.match(manifestProblems({ commands: [{ name: "c", description: "d", options: [{ name: "b", description: "d", type: "boolean", choices: [{ name: "x", value: "y" }] }] }] }).join(), /only string, integer and number/);
   assert.match(manifestProblems({ commands: [{ name: "c", description: "d", options: [{ name: "n", description: "d", type: "integer", choices: [{ name: "x", value: 1.5 }] }] }] }).join(), /must be of type integer/);
   assert.match(manifestProblems({ commands: [{ name: "c", description: "d", options: [{ name: "n", description: "d", type: "string", choices: Array.from({ length: 26 }, (_, i) => ({ name: `${i}`, value: `${i}` })) }] }] }).join(), /1-25 choices/);
-  assert.match(manifestProblems({ commands: [{ name: "c", description: "d", options: [{ name: "n", description: "d", type: "role" as never }] }] }).join(), /type must be/);
+  assert.match(manifestProblems({ commands: [{ name: "c", description: "d", options: [{ name: "n", description: "d", type: "emoji" as never }] }] }).join(), /type must be/);
 });
 
 test("the 8000-character total is enforced across subcommands, options and choices", () => {
@@ -117,6 +119,15 @@ test("registration creates, then is a no-op, then patches, then deletes", async 
   const changed = await registrar.registerBot("mochi1");
   assert.deepEqual(changed[0]!.updated, ["mochi"]);
   assert.deepEqual(changed[0]!.unchanged, ["rex"]);
+
+  // Requiring a permission (or no longer) is a change Discord must hear of.
+  await d.setManifest("mochi1", { commands: [{ name: "roll", description: "Roll two dice", requires: ["manageServer"] }] });
+  assert.deepEqual((await registrar.syncGuild(GUILD)).updated, ["mochi"]);
+  assert.equal([...registered.values()].find((c) => c.name === "mochi").default_member_permissions, String(1n << 5n));
+  assert.deepEqual((await registrar.syncGuild(GUILD)).unchanged.sort(), ["mochi", "rex"]);
+  await d.setManifest("mochi1", { commands: [{ name: "roll", description: "Roll two dice" }] });
+  assert.deepEqual((await registrar.syncGuild(GUILD)).updated, ["mochi"]);
+  assert.equal([...registered.values()].find((c) => c.name === "mochi").default_member_permissions, null);
 
   await d.unbind("rex1", GUILD);
   const removed = await registrar.syncGuild(GUILD);
@@ -179,6 +190,62 @@ test("an attachment option registers as Discord's type 11, without choices, in t
   assert.deepEqual(readTopLevel("upload", [{ name: "file", type: 11, value: file.id }], { attachments: { [file.id]: file } }), {
     name: "upload", options: { file: { id: file.id, name: "a.txt", url: file.url, contentType: null, size: 2 } },
   });
+});
+
+test("role and mentionable options register as Discord's types 8 and 9, without choices; their ids resolve to names", () => {
+  const give: BotManifest = { commands: [{ name: "give", description: "d", options: [
+    { name: "role", description: "Which role", type: "role", required: true }, { name: "who", description: "Whom to ping", type: "mentionable" },
+  ] }] };
+  assert.deepEqual(manifestProblems(give), []);
+  assert.equal(BotManifestSchema.safeParse(give).success, true);
+  assert.deepEqual(botCommand({ id: "mochi1", name: "mochi" }, give)!.options[0]!.options!.map((o) => o.type), [8, 9]);
+  const choosy = { commands: [{ name: "c", description: "d", options: [{ name: "r", description: "d", type: "role" as const, choices: [{ name: "x", value: "y" }] }] }] };
+  assert.match(manifestProblems(choosy).join(), /only string, integer and number options have choices/);
+
+  // Values stay ids; `resolved` names them: a member's display name, a role's and a channel's name, nothing more.
+  const raw = {
+    users: { "300000000000000002": { id: "300000000000000002", username: "bo", global_name: "Bo", avatar: "abc" }, "300000000000000003": { id: "300000000000000003", username: "helper", bot: true } },
+    members: { "300000000000000002": { nick: "Bobby", permissions: "8" } },
+    roles: { "400000000000000001": { id: "400000000000000001", name: "Moderator", color: 1, permissions: "8" } },
+    channels: { "200000000000000009": { id: "200000000000000009", name: "logs", type: 0, permissions: "1" } },
+  };
+  assert.deepEqual(readSubcommand([{ name: "give", type: 1, options: [{ name: "role", type: 8, value: "400000000000000001" }, { name: "who", type: 9, value: "300000000000000002" }] }], raw)!.options,
+    { role: "400000000000000001", who: "300000000000000002" });
+  assert.deepEqual(readResolved(raw), {
+    users: { "300000000000000002": { id: "300000000000000002", name: "Bobby" }, "300000000000000003": { id: "300000000000000003", name: "helper", bot: true } },
+    roles: { "400000000000000001": { id: "400000000000000001", name: "Moderator" } },
+    channels: { "200000000000000009": { id: "200000000000000009", name: "logs" } },
+  });
+  assert.equal(readResolved({}), undefined);
+  assert.equal(readResolved(undefined), undefined);
+});
+
+test("requires: checked, set on Discord's commands (the shared app's only for what all its subcommands need), and enforced", () => {
+  assert.deepEqual([...COMMAND_PERMISSIONS].sort(), Object.keys(COMMAND_PERMISSION_BITS).sort(), "the schema's names are the bits'");
+  const mod: BotManifest = { commands: [
+    { name: "purge", description: "d", requires: ["manageMessages"] },
+    { name: "ban", description: "d", requires: ["manageMessages", "ban"] },
+  ] };
+  assert.deepEqual(manifestProblems(mod), []);
+  assert.equal(BotManifestSchema.safeParse(mod).success, true);
+  for (const requires of [[], ["owner"], ["ban", "ban"]] as never[]) {
+    const bad = { commands: [{ name: "x", description: "d", requires }] };
+    assert.match(manifestProblems(bad).join(), /requires/, JSON.stringify(requires));
+    assert.equal(BotManifestSchema.safeParse(bad).success, false, JSON.stringify(requires));
+  }
+  // Own app: each command its own. Shared app: the top-level command needs what every subcommand needs (Manage
+  // Messages, 1 << 13), and nothing when one subcommand needs nothing.
+  assert.deepEqual(appCommands({ id: "m", name: "m" }, mod).map((c) => c.default_member_permissions), [String(1n << 13n), String((1n << 13n) | (1n << 2n))]);
+  assert.equal(botCommand({ id: "m", name: "m" }, mod)!.default_member_permissions, String(1n << 13n));
+  assert.equal(botCommand({ id: "m", name: "m" }, { commands: [...mod.commands!, { name: "help", description: "d" }] })!.default_member_permissions, null);
+  assert.equal(botCommand({ id: "m", name: "m" }, { commands: [{ name: "a", description: "d", requires: ["kick"] }, { name: "b", description: "d", requires: ["ban"] }] })!.default_member_permissions, null, "never \"0\" (admins only) when they share nothing");
+
+  const ban = mod.commands![1]!;
+  assert.equal(deniedCommand(ban, { permissions: String((1n << 13n) | (1n << 2n)) }), null);
+  assert.equal(deniedCommand(ban, { permissions: "8" }), null, "Administrator has every permission");
+  assert.equal(deniedCommand(ban, { permissions: String(1n << 13n) }), "You need Ban Members to use this command.");
+  assert.equal(deniedCommand(ban, undefined), "You need Manage Messages and Ban Members to use this command.");
+  assert.equal(deniedCommand({ name: "help", description: "d" } as never, undefined), null);
 });
 
 test("the runtime's manifest schema takes the same ephemeral and modal shapes", () => {

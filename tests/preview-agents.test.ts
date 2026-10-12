@@ -318,9 +318,15 @@ test("files in previews: uploads attached to a message (a voice message too), th
 const PEOPLE = `
   import type { Bot, Manifest } from "camel-bots";
   export const manifest = {
-    commands: [{ name: "apply", description: "Apply", ephemeral: true, modal: { title: "Apply", fields: [{ id: "why", label: "Why", style: "paragraph" }] } }],
+    commands: [
+      { name: "apply", description: "Apply", ephemeral: true, modal: { title: "Apply", fields: [{ id: "why", label: "Why", style: "paragraph" }] } },
+      { name: "give", description: "Give", requires: ["manageRoles"], options: [{ name: "role", description: "Role", type: "role" }, { name: "who", description: "Who", type: "mentionable" }, { name: "where", description: "Where", type: "channel" }] },
+    ],
   } satisfies Manifest;
   export default {
+    async command(event, ctx) {
+      await ctx.reply(JSON.stringify({ options: event.options, resolved: event.resolved ?? null }));
+    },
     async message(event, ctx) {
       await ctx.reply(event.user.name + " in " + event.channel + " mentions=" + event.message.mentionsBot + " reply=" + (event.message.replyTo ?? "-") + " text=" + JSON.stringify(event.message.content));
     },
@@ -360,6 +366,18 @@ test("who and where: others in the server, the other channel, replies to the bot
   const form = await tool("preview", { bot: "people", kind: "interaction", customId: "apply", fields: { why: "because" } });
   assert.deepEqual(form.actions[0].message, { content: `form {"why":"because"}`, ephemeral: true });
   assert.match(await tool("preview", { bot: "people", kind: "interaction", customId: "apply", fields: {} }), /The form needs Why/);
+
+  // Role, mentionable and channel options by name, mention or id: the bot gets ids, and resolved names them.
+  const gave = await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "moderator", who: "<@&100000000000000012>", where: "#general" } });
+  assert.deepEqual(JSON.parse(gave.actions[0].message.content), {
+    options: { role: "100000000000000011", who: "100000000000000012", where: "100000000000000002" },
+    resolved: { roles: { "100000000000000011": { id: "100000000000000011", name: "Moderator" }, "100000000000000012": { id: "100000000000000012", name: "Member" } }, channels: { "100000000000000002": { id: "100000000000000002", name: "general" } } },
+  });
+  const pinged = await tool("preview", { bot: "people", kind: "command", command: "give", options: { who: "@sam", role: "123456789012345678" } });
+  assert.deepEqual(JSON.parse(pinged.actions[0].message.content), { options: { who: "200000000000000102", role: "123456789012345678" }, resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam" } } } });
+  assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "admins" } }), /role: one of the test server's \(Moderator or Member\), or a Discord id/);
+  // Alex has no permissions in the test server: a command that requires some is refused, as Discord would.
+  assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", as: "alex" }), /Alex can't use \/give: it needs Manage Roles/);
 
   // Under its own app without Message Content, Discord blanks a message that doesn't mention the bot; a mention gets through.
   await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, flags) values ('900000000000000001', $1, '900000000000000002', 'Pebble', 'k', 't', 'ready', 0)`, [ANA.id]);

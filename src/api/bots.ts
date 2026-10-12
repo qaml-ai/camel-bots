@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db, type Sql } from "../db.ts";
-import type { AgentEvent, BotEvent, BotManifest, CommandEvent, EventOutcome, HandlerName, ToolEvent } from "../types.ts";
+import type { AgentEvent, BotEvent, BotManifest, CommandEvent, EventOutcome, HandlerName, Resolved, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
   DiscordTimeoutError, RateLimitedError, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
@@ -11,7 +11,7 @@ import {
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import type { PreviewTurn } from "../app/agents.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
-import { messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
+import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
@@ -22,6 +22,7 @@ import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 import { notAddedChannel } from "../discord/manage.ts";
+import { missingPermissions } from "../discord/commands.ts";
 import { channelPermissions, missingIn, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
@@ -140,6 +141,40 @@ const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 
 /** A draft's code: its files but its notes. */
 const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+
+/**
+ * A preview command's user, role, mentionable and channel options, as Discord gives them: ids, and who and what they
+ * name (`resolved`). Each may be given as an id, a mention (`<@id>`, `<@&id>`, `<#id>`) or a name of the test server's
+ * (you, alex, sam; its roles; try, general). An id it doesn't know is passed on unresolved.
+ */
+export function previewMentions(
+  spec: NonNullable<BotManifest["commands"]>[number] | undefined, values: Record<string, unknown>, owner: { id: string; name: string },
+): { options: Record<string, unknown>; resolved?: Resolved } {
+  const people = [{ ...owner, keys: ["me", "you", owner.name.toLowerCase()] }, ...Object.entries(PREVIEW_PEOPLE).map(([key, person]) => ({ ...person, keys: [key] }))];
+  const channels = Object.entries(PREVIEW_CHANNELS).map(([name, id]) => ({ id, name }));
+  const options = { ...values };
+  const resolved: Required<Resolved> = { users: {}, roles: {}, channels: {} };
+  for (const option of spec?.options ?? []) {
+    const raw = values[option.name];
+    if (raw === undefined || !["user", "role", "mentionable", "channel"].includes(option.type)) continue;
+    const text = String(raw).trim();
+    const id = /^<(?:@[!&]?|#)(\d{15,21})>$/.exec(text)?.[1] ?? text.replace(/^[@#]/, "");
+    const key = id.toLowerCase();
+    const person = option.type === "user" || option.type === "mentionable" ? people.find(p => p.id === id || p.keys.includes(key)) : undefined;
+    const role = option.type === "role" || option.type === "mentionable" ? PREVIEW_ROLES.find(r => r.id === id || r.name.toLowerCase() === key) : undefined;
+    const channel = option.type === "channel" ? channels.find(c => c.id === id || c.name === key) : undefined;
+    if (person) resolved.users[person.id] = { id: person.id, name: person.name };
+    else if (role) resolved.roles[role.id] = { id: role.id, name: role.name };
+    else if (channel) resolved.channels[channel.id] = { id: channel.id, name: channel.name };
+    else if (!/^\d{15,21}$/.test(id)) {
+      const known = { user: "you, alex or sam", role: PREVIEW_ROLES.map(r => r.name).join(" or "), mentionable: `you, alex, sam, ${PREVIEW_ROLES.map(r => r.name).join(" or ")}`, channel: "try or general" }[option.type as "user"];
+      throw badRequest(`${option.name}: one of the test server's (${known}), or a Discord id`);
+    }
+    options[option.name] = person?.id ?? role?.id ?? channel?.id ?? id;
+  }
+  const found = Object.fromEntries(Object.entries(resolved).filter(([, entries]) => Object.keys(entries).length)) as Resolved;
+  return { options, ...(Object.keys(found).length ? { resolved: found } : {}) };
+}
 
 /** Every bot operation of the web API and the builder's tools, always for the bot's owner. */
 export class Bots {
@@ -588,8 +623,15 @@ export class Bots {
         const typed = pickers.find(option => option.name in values);
         if (typed) throw badRequest(`${typed.name} is a file: attach one (attachments) instead of giving a value`);
         if (files.length > pickers.length) throw badRequest(`/${command} takes ${pickers.length} file${pickers.length === 1 ? "" : "s"} (its attachment options), not ${files.length}`);
-        const options: CommandEvent["options"] = { ...values, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) };
-        return { ...base, kind: "command", name: command, options, interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) } };
+        // Alex and Sam are members without any permission; the person is the test server's owner.
+        const missing = person && spec ? missingPermissions(spec, { permissions: "0" }) : [];
+        if (missing.length) throw badRequest(`${person!.name} can't use /${command}: it needs ${missing.join(" and ")}. Try it as yourself (the server's owner)`);
+        const named = previewMentions(spec, values, base.user);
+        const options = { ...named.options, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) } as CommandEvent["options"];
+        return {
+          ...base, kind: "command", name: command, options, ...(named.resolved ? { resolved: named.resolved } : {}),
+          interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
+        };
       };
     } else if (input.kind === "schedule") {
       const name = input.schedule;

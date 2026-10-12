@@ -48,7 +48,16 @@ declare module "camel-bots" {
     name: string;
     /** By name; an `attachment` option's is the file picked (metadata and its `url`; ctx.fetch, ctx.transcribe and ctx.images take it as any attachment). */
     options: Record<string, string | number | boolean | Attachment>;
+    /** Who and what its user, role, mentionable and channel options name (their values are ids); a mentionable's id is in `users` or `roles`. */
+    resolved?: Resolved;
     interaction: { id: Snowflake };
+  }
+
+  /** Users (display names; `bot` for an app), roles and channels by id, as Discord resolved them. */
+  export interface Resolved {
+    users?: Record<Snowflake, { id: Snowflake; name: string; bot?: boolean }>;
+    roles?: Record<Snowflake, { id: Snowflake; name: string }>;
+    channels?: Record<Snowflake, { id: Snowflake; name: string }>;
   }
 
   /** A button, select or modal of the bot's own. */
@@ -359,6 +368,8 @@ declare module "camel-bots" {
     | "view" | "send" | "history" | "react" | "attach" | "embed" | "threads" | "createThreads" | "externalEmojis" | "useCommands"
     | "connect" | "speak" | "mentionEveryone" | "manageMessages" | "manageThreads" | "manageChannels" | "manageRoles"
     | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout";
+  /** What a command may require: a role's permissions, or Manage Server or Administrator. */
+  export type CommandPermission = RolePermission | "manageServer" | "administrator";
   /** What a channel overwrite allows or denies (a channel's own permissions). */
   export type ChannelPermission = Exclude<RolePermission, "manageChannels" | "manageRoles" | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout">;
   export interface ChannelPermissions { allow?: ChannelPermission[]; deny?: ChannelPermission[] }
@@ -505,7 +516,8 @@ declare module "camel-bots" {
   export interface CommandOption {
     name: string;
     description: string;
-    type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "attachment";
+    /** user, channel, role and mentionable (a user or a role) give ids; attachment, the file. */
+    type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment";
     required?: boolean;
     choices?: Array<{ name: string; value: string | number }>;
   }
@@ -521,6 +533,8 @@ declare module "camel-bots" {
     options?: CommandOption[];
     /** Answer privately: only the user who ran it sees the replies. */
     ephemeral?: boolean;
+    /** Only members with all of these (in the channel) may use it, as `requires: ["manageMessages"]`; others don't see it. */
+    requires?: CommandPermission[];
     /** Open this form instead (no options then); its submit is an interaction with customId the command's name. */
     modal?: Modal;
   }
