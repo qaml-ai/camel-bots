@@ -109,8 +109,9 @@ test("a preview's send, edit or react in a channel the live bot isn't added to c
   await host.send(LOGS, "log");
   await host.edit(LOGS, "900000000000000002", "log, edited");
   await host.react(LOGS, "900000000000000002", "👍");
+  await host.delete(LOGS, "900000000000000002");
   const warned = host.actions.filter(action => "warning" in action && action.warning);
-  assert.deepEqual(warned.map(action => action.type), ["send", "edit", "react"]);
+  assert.deepEqual(warned.map(action => action.type), ["send", "edit", "react", "delete"]);
   assert.ok(warned.every(action => "channel" in action && action.channel === LOGS && /live bot isn't added to channel 200000000000000202/.test((action as { warning: string }).warning)));
   // Without the live check (no bot to ask), nothing is warned.
   const plain = new RecordingDiscordHost(event, { labels });

@@ -288,6 +288,23 @@ export class DiscordBotHost implements DiscordHost {
     await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body: payload, ...uploading(files) });
   }
 
+  async delete(channel: Snowflake, messageId: Snowflake): Promise<void> {
+    const target = await this.#checkChannel(channel);
+    if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
+    const e = this.#event;
+    // As for edit: a component's message is the bot's own, and any other must be in the ledger as its.
+    const componentMessage = e.kind === "interaction" && e.message?.id === messageId && target === e.channel;
+    if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only delete its own messages");
+    this.#take();
+    try {
+      if (componentMessage) await this.#rest.delete(`${this.#hook()}/messages/@original`, { auth: false });
+      else await this.#rest.delete(`/channels/${target}/messages/${messageId}`);
+    } catch (error) {
+      // Already gone (a retried event's delete, or a moderator's): what was asked is done.
+      if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
+    }
+  }
+
   async react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void> {
     const target = await this.#checkChannel(channel);
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");

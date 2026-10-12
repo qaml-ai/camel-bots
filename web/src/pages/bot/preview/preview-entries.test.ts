@@ -40,6 +40,14 @@ it("edits and reactions land on the message they name, in any earlier run; a cli
   expect(previewEntries([first, failed], [], words).at(-1)).toMatchObject({ trigger: "clicked “Roll again”", failedOn: "“Roll again”", byBuilder: true });
 });
 
+it("a delete removes the message it names, and says so", () => {
+  const posted = run({ request: { kind: "command", command: "post" }, actions: [{ type: "reply", id: "51", message: { content: "post", components: [{ type: "row", components: [{ type: "button", customId: "remove", label: "Remove" }] }] } }] });
+  const removed = run({ request: { kind: "interaction", customId: "remove", messageId: "51" }, actions: [{ type: "delete", channel: "1", messageId: "51" }] });
+  const entries = previewEntries([posted, removed], [], words);
+  expect(entries.find((entry) => entry.messageId === "51")).toBeUndefined();
+  expect(entries.at(-1)).toMatchObject({ author: "system", message: { content: "The bot deleted its message." } });
+});
+
 it("says why a message got no reply, shows runs still going as thinking, and resets", () => {
   const unaddressed = run({ request: { kind: "message", content: "hi", messageId: "30", mentionsBot: false } });
   const running = run({ actor: "builder", code: "draft", request: { kind: "command", command: "roll" }, outcome: null, actions: null });
