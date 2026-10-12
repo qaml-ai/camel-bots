@@ -116,7 +116,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (asJson) return void console.log(JSON.stringify(users, null, 2));
     table(`${users.length} users (latest seen first)`, users.map((user: any) => ({
       user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, seen: ago(user.lastSeenAt), "builder msgs": user.builderMessages,
-      "live/draft": `${user.live}/${user.drafts}`, "events 24h": user.events24h, failed: user.failed24h,
+      "live/draft": `${user.live}/${user.drafts}`, "used 24h": user.used24h, failed: user.failed24h, "heard 24h": user.heard24h,
       apps: user.apps.map((app: any) => `${app.name}:${app.status}${app.gateway && app.gateway !== "connected" ? `/${app.gateway}` : ""}`).join(", "),
     })), 40);
   },
@@ -127,7 +127,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     kv({
       bot: `@${bot.name} (${bot.id})`, owner: bot.owner ? `${bot.owner.name} (${bot.owner.id})` : null, paused: bot.paused,
       released: bot.released ? `v${bot.released}, ${ago(bot.releasedAt)}` : "never", "served by": bot.servedBy, "last event": ago(bot.lastEventAt),
-      "24h": `${bot.last24h.events} events, ${bot.last24h.failed} failed`,
+      "24h": `used ${bot.last24h.used}, failed ${bot.last24h.failed}, heard ${bot.last24h.heard}`,
       commands: bot.manifest?.commands.join(", "), schedules: bot.manifest?.schedules.join(", "), agents: bot.manifest?.agents.join(", "), tools: bot.manifest?.tools.join(", "),
       app: bot.app ? `${bot.app.name} (${bot.app.id}): ${bot.app.status}${bot.app.statusDetail ? ` (${bot.app.statusDetail})` : ""}; gateway ${bot.app.gateway ?? "-"}${bot.app.gatewayDetail ? ` (${bot.app.gatewayDetail})` : ""} since ${ago(bot.app.gatewaySince)}` : "camel app",
     });
@@ -228,7 +228,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { findings } = await get("findings");
     if (asJson) return void console.log(JSON.stringify(findings, null, 2));
     table(`${findings.filter((finding: any) => !finding.resolvedAt).length} open, ${findings.filter((finding: any) => finding.resolvedAt).length} resolved in 7 days`, findings.map((finding: any) => ({
-      state: finding.resolvedAt ? "resolved" : "OPEN", severity: finding.severity, check: finding.check, summary: finding.summary,
+      state: finding.resolvedAt ? "resolved" : "OPEN", class: finding.class, severity: finding.severity, check: finding.check, summary: finding.summary,
       opened: ago(finding.openedAt), seen: ago(finding.lastSeenAt), resolved: ago(finding.resolvedAt), emailed: finding.emailed,
     })), 90);
   },

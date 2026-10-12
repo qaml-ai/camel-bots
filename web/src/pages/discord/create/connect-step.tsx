@@ -49,7 +49,8 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
 }) {
   const client = useQueryClient();
   const free = apps?.filter((candidate) => candidate.status === "ready" && !candidate.botId) ?? [];
-  const full = (apps?.length ?? 0) >= MAX_APPS;
+  // Apps deleted on Discord don't count toward the limit.
+  const full = (apps?.filter((candidate) => candidate.status !== "deleted").length ?? 0) >= MAX_APPS;
   // An app whose Interactions Endpoint URL points somewhere else: connecting would point it at Camel, so it waits for
   // "Connect anyway" and the token pasted again (the token is never kept). Only the app's id is remembered.
   const [elsewhere, setElsewhere] = useState<{ id: string; name: string; url: string; confirmed: boolean } | null>(null);

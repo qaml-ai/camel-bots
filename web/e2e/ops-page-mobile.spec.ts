@@ -8,10 +8,12 @@ test("phone: no sideways page scroll, charts and tables fit, the narrow columns 
   await page.goto("/ops?mock=seeded&fast&mockOps=team");
   const bots = page.getByRole("table", { name: "Bots" });
   await expect(bots.getByRole("row").nth(1)).toBeVisible();
-  await page.getByRole("button", { name: "90 days" }).click();
+  await page.getByRole("region", { name: "Sign-ups by day" }).getByRole("button", { name: "90 days" }).click();
   await expect(page.getByRole("img", { name: /in 90 days$/ })).toBeVisible();
+  // The activity card's switch and four ranges wrap under its title.
+  await page.getByRole("region", { name: "Bot activity" }).getByText("Show events bots saw but didn't act on").click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  for (const name of [/sign-ups per day/, /events per hour/]) {
+  for (const name of [/sign-ups per day/, /use per hour/]) {
     const box = (await page.getByRole("img", { name }).boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(375);
   }

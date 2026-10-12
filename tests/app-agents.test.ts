@@ -215,8 +215,9 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   assert.equal(sent.rows[0].n, 2);
 
   // The agent handler ran once, for the delivered turn, and saw how it ended.
-  const recorded = await a.db.query("select kind, ok, name from bot_events where bot = $1 order by id", [BOT]);
-  assert.deepEqual(recorded.rows.map(row => [row.kind, row.ok, row.name]), [["message", true, null], ["tool", true, "lookup_order"], ["agent", true, "support"]]);
+  // The message acted (it started the turn, whose answer streamed later); the tool and the agent handler only wrote SQL.
+  const recorded = await a.db.query("select kind, ok, name, acted from bot_events where bot = $1 order by id", [BOT]);
+  assert.deepEqual(recorded.rows.map(row => [row.kind, row.ok, row.name, row.acted]), [["message", true, null, true], ["tool", true, "lookup_order", false], ["agent", true, "support", false]]);
   // Its cost counts against the bot's day, with ctx.ai's.
   assert.equal(Number((await a.db.query("select usd from bot_ai_spend where bot = $1", [BOT])).rows[0].usd), 0.0123);
 });

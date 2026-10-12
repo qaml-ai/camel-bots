@@ -52,9 +52,21 @@ export interface CommandEvent extends EventBase {
   name: string;
   /** By option name; an `attachment` option's is the file (its URL on Discord's CDN, signed for about a day; in a preview, on our origin). */
   options: Record<string, string | number | boolean | Attachment>;
+  /** Who and what its user, role, mentionable and channel options name (their values are ids). */
+  resolved?: Resolved;
   /** The interaction this answers (the edge acknowledges it; `ctx.reply` completes it). */
   /** `ephemeral`: the edge deferred privately (the command is `ephemeral` in the manifest), so replies are private. */
   interaction: { id: Snowflake; token: string; ephemeral?: boolean };
+}
+
+/**
+ * The users, roles and channels an event's ids name, as Discord resolved them: a user's display name (and whether it
+ * is an app), a role's and a channel's name. A mentionable's id is in `users` or `roles`, which tells which it is.
+ */
+export interface Resolved {
+  users?: Record<Snowflake, { id: Snowflake; name: string; bot?: boolean }>;
+  roles?: Record<Snowflake, { id: Snowflake; name: string }>;
+  channels?: Record<Snowflake, { id: Snowflake; name: string }>;
 }
 
 export interface InteractionEvent extends EventBase {
@@ -299,6 +311,13 @@ export type RolePermission =
   | "view" | "send" | "history" | "react" | "attach" | "embed" | "threads" | "createThreads" | "externalEmojis" | "useCommands"
   | "connect" | "speak" | "mentionEveryone" | "manageMessages" | "manageThreads" | "manageChannels" | "manageRoles"
   | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout";
+/** What a command may require of whoever uses it: a role's permissions, or Manage Server or Administrator. */
+export type CommandPermission = RolePermission | "manageServer" | "administrator";
+export const COMMAND_PERMISSIONS = Object.freeze([
+  "view", "send", "history", "react", "attach", "embed", "threads", "createThreads", "externalEmojis", "useCommands", "connect", "speak",
+  "mentionEveryone", "manageMessages", "manageThreads", "manageChannels", "manageRoles", "manageNicknames", "changeNickname", "kick", "ban",
+  "timeout", "manageServer", "administrator",
+] as const satisfies readonly CommandPermission[]);
 /** What a channel overwrite may allow or deny: the channel's own permissions among RolePermission. */
 export type ChannelPermission = Exclude<RolePermission, "manageChannels" | "manageRoles" | "manageNicknames" | "changeNickname" | "kick" | "ban" | "timeout">;
 export interface ChannelPermissions { allow?: ChannelPermission[]; deny?: ChannelPermission[] }
@@ -410,9 +429,14 @@ export interface BotManifest {
   commands?: Array<{
     name: string;
     description: string;
-    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }> }>;
+    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }> }>;
     /** Answer privately: only the user who ran the command sees the replies. */
     ephemeral?: boolean;
+    /**
+     * Only members with all of these permissions (in the channel) may use it; Discord hides it from the rest. The
+     * edge checks it too, before the bot runs.
+     */
+    requires?: CommandPermission[];
     /**
      * Open this form instead of running the bot (a command with a modal has no options). Its submit is an
      * `InteractionEvent` with `customId` the command's name and `fields` by field id.
@@ -488,6 +512,11 @@ export interface BotVersion {
    */
   script: string;
   manifest: BotManifest;
+  /**
+   * Which of the runtime's handlers its code has (`loadScript`): left out for a version made before they were kept, until
+   * its first message works them out (bot_versions.handlers).
+   */
+  handlers?: HandlerName[];
   createdAt: number;
 }
 

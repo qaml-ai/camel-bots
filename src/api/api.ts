@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { AppError, InstallExchangeError, Permissions, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
-import type { Auth, Session } from "./auth.ts";
+import { SigninError, type Auth, type Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
@@ -13,6 +13,7 @@ import type { Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
 import type { OAuth } from "./oauth.ts";
 import { opsTools } from "../ops/mcp.ts";
+import type { OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import * as S from "./schemas.ts";
 
@@ -34,9 +35,10 @@ export interface ApiConfig {
   mcp?: { db: Db; oauth: OAuth; camelRun: CamelRun; turnWaitMs?: number };
   /**
    * The team's dashboard (GET /api/ops/:tool, the /ops page): /ops/mcp's tools (src/ops/mcp.ts) for a signed-in member
-   * of `team` (OPS_MCP_USERS). Absent: those routes answer 404.
+   * of `team` (OPS_MCP_USERS), or a request bearing one of `readTokens` (OPS_READ_TOKEN, src/ops/read-tokens.ts), which
+   * opens those routes and nothing else. Absent: those routes answer 404.
    */
-  ops?: { db: Db; team: string[] };
+  ops?: { db: Db; team: string[]; readTokens?: OpsReadTokens | null };
 }
 
 /**
@@ -135,16 +137,22 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   // Sign-in.
   route("GET", "/auth/discord", async request => new Response(null, { status: 302, headers: { location: await auth.start(new URL(request.url).searchParams.get("next") ?? undefined) } }));
+  // Every outcome is logged and recorded (signin_completed, with whether it made the account; or signin_failed, with the
+  // step it failed at), so a drop in sign-ups can be told from sign-ins failing.
   route("GET", "/auth/discord/callback", async request => {
+    let ref: string | null = null;
     try {
-      const { cookie, user, next, idea } = await auth.finish(new URL(request.url));
+      const { cookie, user, isNew, ref: from, next, idea } = await auth.finish(new URL(request.url));
+      ref = from;
       // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
       const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : next ?? "/";
+      auth.signinCompleted(user.id, isNew, ref);
       return new Response(null, { status: 302, headers: { location, "set-cookie": cookie } });
     } catch (error) {
-      const code = error instanceof ApiError ? error.code : "signin_failed";
-      if (!(error instanceof ApiError)) console.error(JSON.stringify({ type: "signin_failed", error: (error as Error).message }));
-      return new Response(null, { status: 302, headers: { location: `/?signinError=${encodeURIComponent(code)}` } });
+      // What fails after finish (the idea's bot) is its save step's.
+      const failure = SigninError.of(error, "save", ref);
+      auth.signinFailed(failure);
+      return new Response(null, { status: 302, headers: { location: `/?signinError=${encodeURIComponent(failure.code)}` } });
     }
   });
   route("POST", "/auth/logout", async request => new Response(null, { status: 204, headers: { "set-cookie": await auth.logout(request) } }));
@@ -339,9 +347,36 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)), ops: team.has(user.id) });
   });
 
-  // The team's dashboard: one of /ops/mcp's tools, its arguments from the query (`?days=30`), its answer as is.
+  // The team's dashboard: one of /ops/mcp's tools, its arguments from the query (`?days=30`), its answer as is. For a
+  // signed-in member of the team, or a request bearing an OPS_READ_TOKEN (checked here only: no other route reads it).
   route("GET", "/api/ops/:tool", async (request, params, context) => {
-    teamMember(context);
+    const readTokens = config.ops?.readTokens;
+    const authorization = request.headers.get("authorization");
+    if (!readTokens || authorization === null) {
+      teamMember(context);
+      return await opsTool(request, params);
+    }
+    const started = Date.now();
+    const reader = readTokens.reader(authorization);
+    const log = (status: number) => console.log(JSON.stringify({ type: "ops_read_token", token: reader, route: `/api/ops/${params.tool.slice(0, 40)}`, status, ms: Date.now() - started }));
+    if (!reader) { log(401); throw new ApiError(401, "invalid_token", "That token isn't an OPS_READ_TOKEN"); }
+    if (!readTokens.take(reader)) {
+      log(429);
+      return json({ error: { code: "rate_limited", message: `At most ${readTokens.perMinute} requests a minute per token` } }, 429, { "retry-after": String(60 - new Date().getUTCSeconds()) });
+    }
+    let status = 500;
+    try {
+      const response = await opsTool(request, params);
+      status = response.status;
+      return response;
+    } catch (error) {
+      if (error instanceof ApiError) status = error.status;
+      throw error;
+    } finally {
+      log(status);
+    }
+  });
+  const opsTool = async (request: Request, params: Params) => {
     const tool = tools.find(entry => entry.name === params.tool);
     if (!tool) throw notFound(`No ${params.tool}`);
     const args = Object.fromEntries([...new URL(request.url).searchParams].map(([key, value]) => [key, /^-?\d+$/.test(value) ? Number(value) : value]));
@@ -351,7 +386,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       throw badRequest(`${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`);
     }
     return json(await tool.run(parsed.data));
-  });
+  };
   route("GET", "/api/guilds", async (_request, _params, context) => {
     const guilds = await managed(signedIn(context));
     const result = [];
@@ -396,7 +431,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await appsOn().enableMessageContent(signedIn(context).user.id, params.app)));
   route("GET", "/api/apps/:app/guilds", async (_request, params, context) => json(await appsOn().botGuilds(signedIn(context).user.id, params.app)));
   route("DELETE", "/api/apps/:app", async (_request, params, context) => {
-    await appsOn().remove(signedIn(context).user.id, params.app);
+    await bots.removeApp(signedIn(context).user.id, params.app);
     return new Response(null, { status: 204 });
   });
 
@@ -598,14 +633,17 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query",
-    query: { days: "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default)", hours: "events_hourly: 1 to 168 (72 by default)" },
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors), with its arguments from the query",
+    query: {
+      days: "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
+      hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
+    },
   },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },
   { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
   { method: "GET", path: "/api/apps", summary: "The user's own Discord apps", response: S.DiscordApp.array() },
   { method: "POST", path: "/api/apps/check", summary: "What a bot token belongs to, and what connecting it would change (nothing is saved)", body: S.AppToken, response: S.AppCheck },
-  { method: "POST", path: "/api/apps", summary: "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5). Connected again, its name is read from Discord, and the bot it runs follows it", body: S.AppToken, response: S.DiscordApp },
+  { method: "POST", path: "/api/apps", summary: "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it", body: S.AppToken, response: S.DiscordApp },
   { method: "GET", path: "/api/apps/{appId}", summary: "One app", response: S.DiscordApp },
   { method: "PATCH", path: "/api/apps/{appId}", summary: "Change its bot's name, avatar, banner, description or custom status on Discord; the bot it runs follows a new name", body: S.UpdateApp, response: S.DiscordApp },
   { method: "PUT", path: "/api/apps/{appId}/token", summary: "Give the app a new bot token (after a reset in the developer portal); the bot it runs follows its name", body: S.AppToken, response: S.DiscordApp },
@@ -614,7 +652,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/apps/{appId}/refresh", summary: "Read the app's profile and intents from Discord again; the bot it runs follows its name", response: S.DiscordApp },
   { method: "POST", path: "/api/apps/{appId}/message-content", summary: "Switch the Message Content intent on (apps in fewer than 100 servers)", response: S.DiscordApp },
   { method: "GET", path: "/api/apps/{appId}/guilds", summary: "The servers the app's bot is in", response: S.AppGuild.array() },
-  { method: "DELETE", path: "/api/apps/{appId}", summary: "Disconnect an app that runs no bot (its commands and endpoint are cleared)", status: 204 },
+  { method: "DELETE", path: "/api/apps/{appId}", summary: "Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history", status: 204 },
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
   { method: "POST", path: "/api/bots", summary: "Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off)", body: S.CreateBot, response: S.Bot, status: 201 },
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },

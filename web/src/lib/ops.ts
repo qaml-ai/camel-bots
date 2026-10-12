@@ -1,14 +1,18 @@
-import type { OpsBot, OpsHour, OpsSignup, OpsUser } from "@/api";
+import type { OpsBot, OpsHour, OpsRange, OpsSignup, OpsUser } from "@/api";
 
 /**
  * The team's dashboard's figures (`/ops`), from /ops/mcp's rows: the same definitions as the claude.ai dashboard it
  * replaces. "Outside" is everyone but the team's accounts (OPS_MCP_USERS and operator-made ones, `team` in the rows).
+ * "Used" is the tools' (src/ops/queries.ts USAGE_SQL): events in which a bot did something, never messages it only saw.
  */
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 export const outside = <T extends { team: boolean }>(rows: T[]): T[] => rows.filter((row) => !row.team);
+
+/** Outside bots' events of the last 7 days from before what bots did was recorded: in no usage figure (0 from an older node). */
+export const untracked7d = (bots: OpsBot[]) => outside(bots).reduce((sum, bot) => sum + (bot.untracked_7d ?? 0), 0);
 
 export interface Kpis {
   /** Outside accounts. */
@@ -17,7 +21,7 @@ export interface Kpis {
   built: number;
   /** Of them, with a published (live) bot. */
   published: number;
-  /** Outside bots that handled an event in the last 7 days, and how many events. */
+  /** Outside bots used in the last 7 days (events_7d: used events), and how many times. */
   activeBots: number;
   events: number;
   /** Outside accounts' own Discord apps, and how many of those need a new token. */
@@ -44,7 +48,7 @@ export const count = (value: number) => value.toLocaleString("en-US");
 /** The page's one-line summary. */
 export function takeaway(k: Kpis): string {
   const tokens = k.needsToken ? ` ${count(k.needsToken)} of ${count(k.ownApps)} own Discord apps need a new token.` : "";
-  return `${count(k.signups)} outside people have signed up; ${count(k.published)} published a bot and ${count(k.activeBots)} of their bots handled ${count(k.events)} events this week.${tokens}`;
+  return `${count(k.signups)} outside people have signed up; ${count(k.published)} published a bot and ${count(k.activeBots)} of their bots were used ${count(k.events)} times this week.${tokens}`;
 }
 
 export interface FunnelStep {
@@ -56,7 +60,7 @@ export interface FunnelStep {
   worst: boolean;
 }
 
-/** Outside accounts at each step: signed up, made a bot, published one, a bot in use in the last 7 days. */
+/** Outside accounts at each step: signed up, made a bot, published one, a bot used in the last 7 days (events_7d). */
 export function funnel(users: OpsUser[]): FunnelStep[] {
   const people = outside(users);
   const steps = [
@@ -74,32 +78,88 @@ export function funnel(users: OpsUser[]): FunnelStep[] {
   }));
 }
 
-export interface HourBar {
-  /** The hour's start, ms. */
-  at: number;
-  ok: number;
-  failed: number;
-}
+/** The Bot activity chart's ranges: hourly bars for a day or a week (its time-of-day rhythm), daily bars past that. */
+export const ACTIVITY_RANGES = [
+  { key: "24h", label: "24 hours", range: { by: "hour", hours: 24 } },
+  { key: "7d", label: "7 days", range: { by: "hour", hours: 168 } },
+  { key: "30d", label: "30 days", range: { by: "day", days: 30 } },
+  { key: "90d", label: "90 days", range: { by: "day", days: 90 } },
+] as const satisfies ReadonlyArray<{ key: string; label: string; range: OpsRange }>;
+export type ActivityRangeKey = (typeof ACTIVITY_RANGES)[number]["key"];
 
 /**
- * Outside bots' events per UTC hour over the last `hours` (every kind summed), oldest first, one bar per hour: hours
- * with none are 0, the current hour last.
+ * What the chart stacks: used events (events_hourly's `used`, src/ops/queries.ts USAGE_SQL) by what the bot did, in
+ * this order from the bottom. A kind not named here is "other". An agent's turns and tool calls are AI work, a layer of
+ * their own: the event that started them is here already.
  */
-export function activityByHour(rows: OpsHour[], hours: number, now = Date.now()): HourBar[] {
-  const by = new Map<number, HourBar>();
+export const ACTIVITY_GROUPS = [
+  { key: "commands", label: "Commands and buttons", kinds: ["command", "interaction"] },
+  { key: "messages", label: "Responded to messages", kinds: ["message", "reaction"] },
+  { key: "schedules", label: "Scheduled posts", kinds: ["schedule"] },
+  { key: "members", label: "Joins and leaves", kinds: ["member"] },
+  { key: "other", label: "Other", kinds: [] },
+] as const;
+export type ActivityGroup = (typeof ACTIVITY_GROUPS)[number]["key"];
+const groupOf = (kind: string): ActivityGroup => ACTIVITY_GROUPS.find((group) => (group.kinds as readonly string[]).includes(kind))?.key ?? "other";
+
+export interface ActivityBar {
+  /** The hour's or the UTC day's start, ms. */
+  at: number;
+  /** Used events that ran ok, by group. */
+  used: Record<ActivityGroup, number>;
+  /** Agents' turns and tool calls: in no usage figure. */
+  ai: number;
+  /** Every failed event, whatever it was. */
+  failed: number;
+  /** Events the bot ran on and did nothing visible for. */
+  heard: number;
+}
+
+export interface Activity {
+  bars: ActivityBar[];
+  /** The groups with any used event in the range, in ACTIVITY_GROUPS' order: the legend's. */
+  groups: ActivityGroup[];
+  /** Events in the range from before what bots did was recorded (or from an older node, which doesn't say): in no bar. */
+  untracked: number;
+}
+
+const emptyBar = (at: number): ActivityBar => ({ at, used: Object.fromEntries(ACTIVITY_GROUPS.map((group) => [group.key, 0])) as Record<ActivityGroup, number>, ai: 0, failed: 0, heard: 0 });
+
+/**
+ * Outside bots' events over `range`, oldest first, one bar per UTC hour (or UTC day), the current one last and ones
+ * with none 0: used events by group, AI work, failures, and what bots only heard. A row without `used` (an older node's)
+ * is untracked, and by day a row not at a UTC midnight (an older node answers hours whatever it is asked) is left out.
+ */
+export function activity(rows: OpsHour[], range: OpsRange, now = Date.now()): Activity {
+  const step = range.by === "day" ? DAY : HOUR;
+  const length = range.by === "day" ? range.days : range.hours;
+  const by = new Map<number, ActivityBar>();
+  const seen = new Set<ActivityGroup>();
+  let untracked = 0;
+  const last = Math.floor(now / step) * step;
+  const first = last - (length - 1) * step;
   for (const row of rows) {
-    if (row.team) continue;
     const at = Date.parse(row.hour);
-    const bar = by.get(at) ?? { at, ok: 0, failed: 0 };
-    bar.ok += row.ok;
+    if (row.team || at < first || at > last || at % step !== 0) continue;
+    const bar = by.get(at) ?? emptyBar(at);
     bar.failed += row.failed;
     by.set(at, bar);
+    if (row.used === undefined) {
+      untracked += row.ok;
+      continue;
+    }
+    const group = groupOf(row.kind);
+    bar.used[group] += row.used;
+    if (row.used) seen.add(group);
+    bar.ai += row.ai ?? 0;
+    bar.heard += row.heard ?? 0;
+    untracked += row.untracked ?? 0;
   }
-  const last = Math.floor(now / HOUR) * HOUR;
-  return Array.from({ length: hours }, (_, index) => {
-    const at = last - (hours - 1 - index) * HOUR;
-    return by.get(at) ?? { at, ok: 0, failed: 0 };
-  });
+  return {
+    bars: Array.from({ length }, (_, index) => by.get(first + index * step) ?? emptyBar(first + index * step)),
+    groups: ACTIVITY_GROUPS.map((group) => group.key).filter((key) => seen.has(key)),
+    untracked,
+  };
 }
 
 export interface SignupDays {

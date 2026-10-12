@@ -7,7 +7,8 @@ import { toolName } from "./steps";
  * `detail.tool` and `detail.arguments`), never from the input's message ("Allow bot__publish_bot to run?") or the
  * model's: "Publish mochi's changes?", with what it does in plain words and the button that does it. The tools
  * (src/api/builder.ts): `publish_bot {bot, version?, summary?}`, `rollback_bot {bot, version}`, `delete_bot {bot}`
- * (which answers `{deleted: {id, name}}`); any other tool that asks gets a plain "Allow …?".
+ * (which answers `{deleted: {id, name}}`), `remove_app {app}` (its bot, when it runs one, is the card's bot; it answers
+ * `{removed: {id, name}, bot?}`); any other tool that asks gets a plain "Allow …?".
  */
 export interface ApprovalWords {
   title: string;
@@ -27,7 +28,7 @@ export interface ApprovalWords {
   note?: string;
 }
 
-type CardBot = Pick<Bot, "name" | "status" | "bindings" | "releasedVersion">;
+type CardBot = Pick<Bot, "name" | "status" | "bindings" | "releasedVersion"> & Partial<Pick<Bot, "app">>;
 
 /** The bot a result names: `bot: {name}` first in camel-builder's results, or `deleted: {name}` for a bot it deleted. */
 function resultName(result: Record<string, unknown> | undefined): string | null {
@@ -132,6 +133,24 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         done: `You turned on Server Members for ${which}`,
         declined: "Left it off",
         failed: "Didn't turn it on",
+      };
+    }
+    case "remove_app": {
+      // The app by its name: its bot's while it runs one, the result's once removed.
+      const removed = (result?.removed as { name?: unknown } | undefined)?.name;
+      const app = typeof removed === "string" ? removed : bot?.app?.name ?? "this Discord app";
+      const deleted = bot?.app?.status === "deleted";
+      return {
+        title: `Remove ${app} from Camel?`,
+        detail: bot
+          ? `${deleted ? `${app} was deleted on Discord. ` : ""}${name} moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. ${app} stops counting toward your 5 apps.`
+          : `${app} stops counting toward your 5 apps. Its commands are cleared; you can connect it again with its token if it still exists on Discord.`,
+        confirm: "Remove it",
+        tone: "danger",
+        busy: "Removing…",
+        done: `You removed ${app}`,
+        declined: `Kept ${app}`,
+        failed: "Didn't remove it",
       };
     }
     case "delete_bot":

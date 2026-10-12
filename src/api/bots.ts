@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db, type Sql } from "../db.ts";
-import type { AgentEvent, BotEvent, BotManifest, CommandEvent, EventOutcome, HandlerName, ToolEvent } from "../types.ts";
+import type { AgentEvent, BotEvent, BotManifest, CommandEvent, EventOutcome, HandlerName, Resolved, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
   DiscordTimeoutError, RateLimitedError, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
@@ -11,7 +11,7 @@ import {
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import type { PreviewTurn } from "../app/agents.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
-import { messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
+import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
@@ -22,7 +22,9 @@ import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 import { notAddedChannel } from "../discord/manage.ts";
+import { missingPermissions } from "../discord/commands.ts";
 import { channelPermissions, missingIn, type RawOverwrite, type RawRole } from "../discord/reach.ts";
+import { Permissions, isObfuscated } from "../discord/api.ts";
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
 
@@ -136,10 +138,44 @@ export function sourceHash(sources: Record<string, string>): string {
 }
 
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
-const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
+export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 
 /** A draft's code: its files but its notes. */
 const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+
+/**
+ * A preview command's user, role, mentionable and channel options, as Discord gives them: ids, and who and what they
+ * name (`resolved`). Each may be given as an id, a mention (`<@id>`, `<@&id>`, `<#id>`) or a name of the test server's
+ * (you, alex, sam; its roles; try, general). An id it doesn't know is passed on unresolved.
+ */
+export function previewMentions(
+  spec: NonNullable<BotManifest["commands"]>[number] | undefined, values: Record<string, unknown>, owner: { id: string; name: string },
+): { options: Record<string, unknown>; resolved?: Resolved } {
+  const people = [{ ...owner, keys: ["me", "you", owner.name.toLowerCase()] }, ...Object.entries(PREVIEW_PEOPLE).map(([key, person]) => ({ ...person, keys: [key] }))];
+  const channels = Object.entries(PREVIEW_CHANNELS).map(([name, id]) => ({ id, name }));
+  const options = { ...values };
+  const resolved: Required<Resolved> = { users: {}, roles: {}, channels: {} };
+  for (const option of spec?.options ?? []) {
+    const raw = values[option.name];
+    if (raw === undefined || !["user", "role", "mentionable", "channel"].includes(option.type)) continue;
+    const text = String(raw).trim();
+    const id = /^<(?:@[!&]?|#)(\d{15,21})>$/.exec(text)?.[1] ?? text.replace(/^[@#]/, "");
+    const key = id.toLowerCase();
+    const person = option.type === "user" || option.type === "mentionable" ? people.find(p => p.id === id || p.keys.includes(key)) : undefined;
+    const role = option.type === "role" || option.type === "mentionable" ? PREVIEW_ROLES.find(r => r.id === id || r.name.toLowerCase() === key) : undefined;
+    const channel = option.type === "channel" ? channels.find(c => c.id === id || c.name === key) : undefined;
+    if (person) resolved.users[person.id] = { id: person.id, name: person.name };
+    else if (role) resolved.roles[role.id] = { id: role.id, name: role.name };
+    else if (channel) resolved.channels[channel.id] = { id: channel.id, name: channel.name };
+    else if (!/^\d{15,21}$/.test(id)) {
+      const known = { user: "you, alex or sam", role: PREVIEW_ROLES.map(r => r.name).join(" or "), mentionable: `you, alex, sam, ${PREVIEW_ROLES.map(r => r.name).join(" or ")}`, channel: "try or general" }[option.type as "user"];
+      throw badRequest(`${option.name}: one of the test server's (${known}), or a Discord id`);
+    }
+    options[option.name] = person?.id ?? role?.id ?? channel?.id ?? id;
+  }
+  const found = Object.fromEntries(Object.entries(resolved).filter(([, entries]) => Object.keys(entries).length)) as Resolved;
+  return { options, ...(Object.keys(found).length ? { resolved: found } : {}) };
+}
 
 /** Every bot operation of the web API and the builder's tools, always for the bot's owner. */
 export class Bots {
@@ -170,7 +206,8 @@ export class Bots {
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
-        case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes
+        case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes,
+        a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
       where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
@@ -193,10 +230,12 @@ export class Bots {
       notAddedChannels: notAdded.get(row.bot) ?? [],
       app: row.app_id ? {
         id: row.app_id, name: row.app_name, avatarUrl: avatarUrl(row.app_user, row.app_avatar), status: row.app_status, oneScreenInstall: row.app_secret === true,
+        ...(row.app_entry_point ? { entryPoint: row.app_entry_point } : {}),
         ...(typeof row.app_token_minutes === "number" ? { tokenLastedMinutes: row.app_token_minutes } : {}),
         ...appHealth({
           applicationId: row.app_id, name: row.app_name, status: row.app_status, statusDetail: row.app_status_detail,
           gateway: row.app_gateway_state ? { state: row.app_gateway_state, detail: row.app_gateway_detail, since: row.app_gateway_since } : null,
+          commandsProblem: row.app_commands_problem_kind ? { kind: row.app_commands_problem_kind, detail: row.app_commands_problem ?? "" } : null,
         }),
       } : null,
       updatedAt: iso(row.updated_at),
@@ -425,6 +464,27 @@ export class Bots {
     return this.appNamed(user, record);
   }
 
+  /**
+   * Remove one of the owner's own apps: one deleted on Discord, or one they no longer want. A bot it runs leaves it
+   * first, back on the camel app in no server (its channels were the app's servers), keeping its code, versions, data
+   * and history; then the app goes (its commands and endpoint cleared while its token still works), which frees its
+   * place among the owner's apps. Its gateway closes at the next reconcile. Returns the bot that left it, if any.
+   */
+  async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string } | null }> {
+    const apps = this.apps();
+    const record = await apps.owned(user, app);
+    let bot: { id: string; name: string } | null = null;
+    if (record.bot) {
+      const profile = await this.deps.admin.directory.bot(record.bot);
+      await this.deps.admin.directory.leaveApp(record.bot);
+      await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [record.bot]);
+      bot = { id: record.bot, name: profile?.name ?? record.bot };
+    }
+    await apps.remove(user, app);
+    console.log(JSON.stringify({ type: "app_removed", app, status: record.status, bot: bot?.id ?? null }));
+    return { bot };
+  }
+
   /** Read the app's profile and intents from Discord again. */
   async refreshApp(user: string, app: string) {
     return this.appNamed(user, await this.apps().refresh(user, app));
@@ -588,8 +648,15 @@ export class Bots {
         const typed = pickers.find(option => option.name in values);
         if (typed) throw badRequest(`${typed.name} is a file: attach one (attachments) instead of giving a value`);
         if (files.length > pickers.length) throw badRequest(`/${command} takes ${pickers.length} file${pickers.length === 1 ? "" : "s"} (its attachment options), not ${files.length}`);
-        const options: CommandEvent["options"] = { ...values, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) };
-        return { ...base, kind: "command", name: command, options, interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) } };
+        // Alex and Sam are members without any permission; the person is the test server's owner.
+        const missing = person && spec ? missingPermissions(spec, { permissions: "0" }) : [];
+        if (missing.length) throw badRequest(`${person!.name} can't use /${command}: it needs ${missing.join(" and ")}. Try it as yourself (the server's owner)`);
+        const named = previewMentions(spec, values, base.user);
+        const options = { ...named.options, ...Object.fromEntries(files.map((file, index) => [pickers[index]!.name, file])) } as CommandEvent["options"];
+        return {
+          ...base, kind: "command", name: command, options, ...(named.resolved ? { resolved: named.resolved } : {}),
+          interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
+        };
       };
     } else if (input.kind === "schedule") {
       const name = input.schedule;
@@ -850,7 +917,7 @@ export class Bots {
       // likely to get: a label only).
       const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
       const snapshot = await this.deps.drafts.pinRelease(bot, next, saved);
-      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, ...(user ? { releasedBy: user } : {}) })).version;
+      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers, ...(user ? { releasedBy: user } : {}) })).version;
     } else if (!(await this.deps.versions.get(bot, number))) throw notFound(`No version ${number}`);
     await this.publish(bot, number);
     return (await this.listVersions(bot)).find(entry => entry.version === number)!;
@@ -875,10 +942,13 @@ export class Bots {
     if (!target) throw notFound(`No version ${version}`);
     if (!recorded.snapshot) throw new ApiError(409, "source_not_recorded", `Version ${version}'s source was not recorded, so it can't be rolled back to`);
     // Its script as built then, on the runtime as it is now (whose host API is meant to stay backward compatible): it
-    // must still load, with the manifest it was released with, or nothing is released.
+    // must still load, with the manifest it was released with, or nothing is released. The copy keeps the handlers it
+    // has on this runtime.
+    let handlers: HandlerName[];
     try {
-      const { manifest } = await loadScript(target.script, this.deps.pool ? { pool: this.deps.pool } : {});
-      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
+      const loaded = await loadScript(target.script, this.deps.pool ? { pool: this.deps.pool } : {});
+      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(loaded.manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
+      handlers = loaded.handlers;
     } catch (error) {
       if (!(error instanceof BundleError)) throw error;
       // Its code goes into the builder's draft instead (the saved code stays), so camel-builder can fix it.
@@ -891,7 +961,7 @@ export class Bots {
         : "Ask the builder to bring its code back instead, then publish.";
       throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). ${next}`, error.problems);
     }
-    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version });
+    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers });
     await this.publish(bot, copy.version);
     // Its snapshot is the saved code now, and the draft is restored to it; failing that, the rollback still stands (and
     // the builder's next save would replace it).
@@ -1004,15 +1074,27 @@ export class Bots {
     else await unbindBot(this.deps.admin, bot, guild);
   }
 
-  /** The guild's text channels, as the app sees them: the bot's own app when it has one (`bot`), else the shared one. */
+  /**
+   * The guild's text channels the app can view, as it sees them: the bot's own app when it has one (`bot`), else the
+   * shared one. Private channels it can't view are left out (`guildChannels`): picking one would add the bot where it
+   * hears nothing.
+   */
   async channels(guild: string, bot?: string): Promise<Array<{ id: string; name: string; category: string | null }>> {
+    return (await this.guildChannels(guild, bot)).channels;
+  }
+
+  /**
+   * `channels`, the ids of the text channels left out because the app can't view them (only while Discord still lists
+   * them: from 2026-11-16 GET /guilds/{id}/channels omits them itself), and the REST client and own app used.
+   */
+  private async guildChannels(guild: string, bot?: string) {
     const app = bot ? (await this.deps.admin.directory.bot(bot))?.app : undefined;
-    let rest = this.deps.rest;
+    let rest = this.deps.rest, client: AppClient | undefined;
     if (app) {
-      try { rest = (await this.deps.admin.apps!.client(app)).rest; }
+      try { client = await this.deps.admin.apps!.client(app); rest = client.rest; }
       catch (error) { throw this.conflict(error); }
     }
-    let channels: Array<{ id: string; name: string; type: number; position?: number; parent_id?: string | null }>;
+    let channels: RawGuildChannel[];
     try { channels = await rest.get(`/guilds/${guild}/channels`); }
     catch (error) {
       const failure = channelsError(error, !!app);
@@ -1026,11 +1108,16 @@ export class Bots {
       throw failure;
     }
     const categories = new Map(channels.filter(channel => channel.type === 4).map(channel => [channel.id, channel]));
+    const text = channels.filter(channel => channel.type === 0 || channel.type === 5);
+    const hidden = await unviewable(guild, rest, client?.botUserId, text);
     // Text and announcement channels, under their categories in Discord's order (uncategorized ones first).
     const order = (channel: { position?: number; parent_id?: string | null }) => [channel.parent_id ? (categories.get(channel.parent_id)?.position ?? 0) + 1 : 0, channel.position ?? 0];
-    return channels.filter(channel => channel.type === 0 || channel.type === 5)
-      .sort((a, b) => { const [x, y] = [order(a), order(b)]; return x[0] - y[0] || x[1] - y[1]; })
-      .map(channel => ({ id: channel.id, name: channel.name, category: (channel.parent_id && categories.get(channel.parent_id)?.name) || null }));
+    return {
+      channels: text.filter(channel => !hidden.has(channel.id))
+        .sort((a, b) => { const [x, y] = [order(a), order(b)]; return x[0] - y[0] || x[1] - y[1]; })
+        .map(channel => ({ id: channel.id, name: channel.name, category: (channel.parent_id && !isObfuscated(categories.get(channel.parent_id)) && categories.get(channel.parent_id)?.name) || null })),
+      hidden, rest, app: app ?? null,
+    };
   }
 
   /**
@@ -1065,7 +1152,11 @@ export class Bots {
         for (const binding of listed.bindings.filter(entry => entry.guildId === guild)) {
           // A thread, or a channel since deleted: not one to check here.
           const channel = channels.find(entry => entry.id === binding.channelId);
-          if (!channel) continue;
+          if (!channel) {
+            // Not listed: deleted, a thread, or (from 2026-11-16, when Discord leaves those out) private to the app.
+            if (await hiddenFrom(client.rest, binding.channelId)) blocked.push({ guildId: guild, channelId: binding.channelId, channelName: binding.channelName, missing: missingIn(0n) });
+            continue;
+          }
           const missing = missingIn(channelPermissions(guild, roles, { id: client.botUserId, roles: member.roles }, channel.permission_overwrites ?? []));
           if (missing.length) blocked.push({ guildId: guild, channelId: channel.id, channelName: channel.name, missing });
         }
@@ -1081,9 +1172,14 @@ export class Bots {
   }
 
   private async channel(guild: string, channel: string, bot: string) {
-    const found = (await this.channels(guild, bot)).find(entry => entry.id === channel);
-    if (!found) throw badRequest("That channel is not a text channel of that server");
-    return found;
+    const { channels, hidden, rest, app } = await this.guildChannels(guild, bot);
+    const found = channels.find(entry => entry.id === channel);
+    if (found) return found;
+    if (hidden.has(channel) || await hiddenFrom(rest, channel)) {
+      const named = app ? (await this.deps.db.query("select name from discord_apps where application_id = $1", [app])).rows[0]?.name as string | undefined : undefined;
+      throw hiddenChannelError(named ?? null);
+    }
+    throw badRequest("That channel is not a text channel of that server");
   }
 
   // Activity.
@@ -1130,6 +1226,51 @@ export class Bots {
  * Why Discord didn't list a guild's channels: the app isn't in it (403 Missing Access or 404 Unknown Guild: 409
  * app_not_installed), a rate limit (429), no answer (503), or anything else Discord said (502). `own`: the bot's own app.
  */
+interface RawGuildChannel {
+  id: string;
+  name: string;
+  type: number;
+  position?: number;
+  parent_id?: string | null;
+  flags?: number;
+  permission_overwrites?: RawOverwrite[];
+}
+
+/**
+ * Which of a guild's text `channels` the app can't view. Until 2026-11-16 Discord lists them over REST with their real
+ * overwrites, so they are worked out from those (the app's roles only when some channel denies View Channel); from then
+ * on it leaves them out of the list, and none are left to find. A channel sent obfuscated counts too. When the roles
+ * can't be read, nothing is left out (as Discord listed them).
+ */
+async function unviewable(guild: string, rest: DiscordRest, botUserId: string | undefined, channels: RawGuildChannel[]): Promise<Set<string>> {
+  const hidden = new Set(channels.filter(isObfuscated).map(channel => channel.id));
+  const closed = channels.filter(channel => !hidden.has(channel.id) && (channel.permission_overwrites ?? []).some(entry => BigInt(entry.deny) & Permissions.VIEW_CHANNEL));
+  if (!closed.length) return hidden;
+  try {
+    const self = botUserId ?? (await rest.get<{ id: string }>("/users/@me")).id;
+    const [roles, member] = await Promise.all([rest.get<RawRole[]>(`/guilds/${guild}/roles`), rest.get<{ roles: string[] }>(`/guilds/${guild}/members/${self}`)]);
+    for (const channel of closed) {
+      if (!(channelPermissions(guild, roles, { id: self, roles: member.roles }, channel.permission_overwrites ?? []) & Permissions.VIEW_CHANNEL)) hidden.add(channel.id);
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ type: "channels_view_check_failed", guild, error: error instanceof DiscordApiError ? `${error.status} ${error.code ?? ""}`.trim() : (error as Error).name }));
+  }
+  return hidden;
+}
+
+/** Discord refuses the app this channel because it can't view it (403 Missing Access), as opposed to its being gone. */
+export async function hiddenFrom(rest: DiscordRest, channel: string): Promise<boolean> {
+  try { await rest.get(`/channels/${channel}`); return false; }
+  catch (error) { return error instanceof DiscordApiError && error.status === 403 && (error.code === 50001 || error.code === undefined); }
+}
+
+/** Adding a bot to a private channel its app can't view: what to change in Discord. */
+export function hiddenChannelError(appName: string | null): ApiError {
+  const who = appName ?? "the camel bots app";
+  return new ApiError(400, "channel_hidden",
+    `${who} can't see that channel: it's private. In Discord, open the channel's settings, then Permissions, add ${who} and allow View Channel (and Send Messages), then add it again.`);
+}
+
 export function channelsError(error: unknown, own: boolean): ApiError {
   if (error instanceof DiscordApiError && (error.status === 404 || (error.status === 403 && (error.code === 50001 || error.code === undefined)))) {
     return new ApiError(409, "app_not_installed", own ? "The bot's Discord app is not in that server: add it first" : "camel bots is not in that server anymore: install it again");

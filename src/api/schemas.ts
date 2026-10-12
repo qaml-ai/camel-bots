@@ -19,7 +19,7 @@ export const Me = z.object({
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
-  rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding or node: counts, names and times only"),
+  rows: z.array(z.record(z.string(), z.unknown())).describe("One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times and error text with secrets removed"),
   summary: z.record(z.string(), z.unknown()).optional().describe("health only: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
@@ -38,13 +38,16 @@ export const Binding = z.object({
 
 export const BotStatus = z.enum(["draft", "live", "paused", "error"]);
 
-export const AppStatus = z.enum(["ready", "needs_token", "disabled"]);
+export const AppStatus = z.enum(["ready", "needs_token", "disabled", "deleted"]);
 export const BotApp = z.object({
   id: snowflake, name: z.string(), avatarUrl: z.string().nullable(), status: AppStatus,
   oneScreenInstall: z.boolean().describe("The app has a client secret: Add to Discord picks the server and channel on Discord's screen"),
   messages: z.enum(["arriving", "connecting", "not arriving"]).describe("Whether the bot hears messages now (its app's gateway connection)"),
   problem: z.string().optional().describe("When messages aren't arriving: what is wrong and what to do"),
   tokenLastedMinutes: z.number().int().optional().describe("needs_token: how many minutes its last token worked before Discord stopped taking it (when known). Under an hour usually means Reset Token was clicked again, or the token was posted somewhere public"),
+  commandsProblem: z.string().optional().describe("When its slash commands and buttons don't reach it: what is wrong and what to do"),
+  commandsFixUrl: z.string().optional().describe("With commandsProblem, when the fix is its owner's: the app's page in Discord's Developer Portal"),
+  entryPoint: z.string().optional().describe("The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)"),
 }).meta({ id: "BotApp" });
 
 export const Bot = z.object({
@@ -248,7 +251,7 @@ export const DiscordApp = z.object({
   name: z.string().describe("The bot user's name on Discord"), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
   description: z.string().describe("The application's description (its About me)"),
   activity: z.string().nullable().describe("Its custom status on Discord"),
-  status: AppStatus.describe("needs_token: Discord stopped accepting its token; paste a new one"),
+  status: AppStatus.describe("needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it"),
   statusDetail: z.string().nullable(),
   botId: z.string().nullable().describe("The bot it serves"),
   messageContent: z.boolean().describe("Whether the Message Content intent is on"),

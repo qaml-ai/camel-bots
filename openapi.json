@@ -72,7 +72,7 @@
     },
     "/api/ops/{tool}": {
       "get": {
-        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query",
+        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors), with its arguments from the query",
         "operationId": "getApiOpsBy_tool",
         "parameters": [
           {
@@ -90,7 +90,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default)"
+            "description": "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)"
           },
           {
             "name": "hours",
@@ -99,7 +99,16 @@
             "schema": {
               "type": "string"
             },
-            "description": "events_hourly: 1 to 168 (72 by default)"
+            "description": "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)"
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)"
           }
         ],
         "responses": {
@@ -238,7 +247,7 @@
         }
       },
       "post": {
-        "summary": "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5). Connected again, its name is read from Discord, and the bot it runs follows it",
+        "summary": "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it",
         "operationId": "postApiApps",
         "requestBody": {
           "required": true,
@@ -396,7 +405,7 @@
         }
       },
       "delete": {
-        "summary": "Disconnect an app that runs no bot (its commands and endpoint are cleared)",
+        "summary": "Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history",
         "operationId": "deleteApiAppsBy_appId",
         "parameters": [
           {
@@ -2461,7 +2470,7 @@
               "type": "object",
               "additionalProperties": {}
             },
-            "description": "One per account, bot, day, hour, finding or node: counts, names and times only"
+            "description": "One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times and error text with secrets removed"
           },
           "summary": {
             "description": "health only: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy",
@@ -2584,7 +2593,8 @@
             "enum": [
               "ready",
               "needs_token",
-              "disabled"
+              "disabled",
+              "deleted"
             ]
           },
           "oneScreenInstall": {
@@ -2609,6 +2619,18 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "commandsProblem": {
+            "description": "When its slash commands and buttons don't reach it: what is wrong and what to do",
+            "type": "string"
+          },
+          "commandsFixUrl": {
+            "description": "With commandsProblem, when the fix is its owner's: the app's page in Discord's Developer Portal",
+            "type": "string"
+          },
+          "entryPoint": {
+            "description": "The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)",
+            "type": "string"
           }
         },
         "required": [
@@ -4085,9 +4107,10 @@
             "enum": [
               "ready",
               "needs_token",
-              "disabled"
+              "disabled",
+              "deleted"
             ],
-            "description": "needs_token: Discord stopped accepting its token; paste a new one"
+            "description": "needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it"
           },
           "statusDetail": {
             "nullable": true,
@@ -4508,7 +4531,8 @@
                 "enum": [
                   "ready",
                   "needs_token",
-                  "disabled"
+                  "disabled",
+                  "deleted"
                 ]
               }
             },

@@ -30,15 +30,40 @@ export function appView(app: AppRecord, interactionsUrl: string, permissions?: b
 /** How long a connection may be reconnecting before it counts as a problem (its own retries usually take seconds). */
 const RECONNECT_GRACE_MS = 2 * 60_000;
 
+export interface AppHealth {
+  messages: "arriving" | "connecting" | "not arriving";
+  problem?: string;
+  commandsProblem?: string;
+  commandsFixUrl?: string;
+}
+
 /**
  * Whether an app's bot hears messages now, for its owner and camel-builder: `messages` (arriving, connecting or not
  * arriving) and, when they aren't arriving, `problem`, what is wrong and what to do, in words. Nothing once it recovers.
+ * Then, apart, `commandsProblem` when its slash commands and buttons don't reach it (`AppRecord.commandsProblem`), with
+ * `commandsFixUrl`, the Developer Portal page where its owner puts it right, when that is theirs to do.
  */
-export function appHealth(app: Pick<AppRecord, "applicationId" | "name" | "status" | "statusDetail" | "gateway">, now = Date.now()) {
+export function appHealth(app: Pick<AppRecord, "applicationId" | "name" | "status" | "statusDetail" | "gateway"> & Partial<Pick<AppRecord, "commandsProblem">>, now = Date.now()): AppHealth {
+  const commands = app.status === "ready" && app.commandsProblem
+    ? {
+        commandsProblem: app.commandsProblem.detail,
+        ...(app.commandsProblem.kind === "endpoint" ? { commandsFixUrl: `https://discord.com/developers/applications/${app.applicationId}/information` } : {}),
+      }
+    : {};
+  return { ...messagesHealth(app, now), ...commands };
+}
+
+function messagesHealth(app: Pick<AppRecord, "applicationId" | "name" | "status" | "statusDetail" | "gateway">, now: number) {
   if (app.status === "needs_token") {
     return {
       messages: "not arriving" as const,
       problem: `Discord stopped accepting ${app.name}'s bot token (reset in the developer portal, or posted somewhere public), so the bot hears no messages and can't post; its slash commands still reach it. The person pastes a new token: request_bot_token with app ${app.applicationId}.`,
+    };
+  }
+  if (app.status === "deleted") {
+    return {
+      messages: "not arriving" as const,
+      problem: `${app.name} was deleted on Discord (in the Developer Portal), so its bot is offline and can't come back under it. The person removes it (remove_app, or Remove app on the bot's page), which frees its place among their apps; a bot it ran keeps its code and history and can move to the camel app or another of their apps (switch_app).`,
     };
   }
   if (app.status === "disabled") return { messages: "not arriving" as const, problem: `${app.name} is disabled${app.statusDetail ? `: ${app.statusDetail}` : ""}.` };

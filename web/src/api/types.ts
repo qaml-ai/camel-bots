@@ -20,12 +20,13 @@ export type Me = z.infer<typeof meSchema>;
 
 /**
  * The team's dashboard (`/ops`): what /ops/mcp's tools answer (GET /api/ops/:tool), row for row. Counts, names and
- * times only. Times are ISO strings or null.
+ * times only. Times are ISO strings or null. Fields added since (`untracked_7d`, the hours' `used` and the rest) are
+ * optional: a page deployed before its API, or a half-done deploy, still parses an older node's rows.
  */
 const at = z.string().nullable();
 export const opsUserSchema = z.object({
   id: z.string(), name: z.string(), joined: at, ref: z.string().nullable(), team: z.boolean(), last_signin: at, last_seen: at,
-  bots: z.number(), live_bots: z.number(), events_7d: z.number(), failed_7d: z.number(), people_reached_7d: z.number(), last_bot_event: at,
+  bots: z.number(), live_bots: z.number(), events_7d: z.number(), failed_7d: z.number(), untracked_7d: z.number().optional(), people_reached_7d: z.number(), last_bot_event: at,
   own_apps: z.array(z.object({ name: z.string(), status: z.string() })), dm_turns: z.number(), builder_turns_14d: z.number(),
   // Optional: an API from before them (a half-done deploy) answers rows without them. Missing is unknown, not zero.
   /** Messages to camel-builder (web, DMs, the ChatGPT app; before those were counted, rebuilt from its history): ever, and the last 7 and 30 UTC days. */
@@ -39,12 +40,19 @@ export type OpsUser = z.infer<typeof opsUserSchema>;
 export const opsBotSchema = z.object({
   id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), owner_id: z.string(), team: z.boolean(), created: at,
   live_version: z.number().nullable(), published: at, runs_on: z.string(), servers: z.number(), events_7d: z.number(), failed_7d: z.number(),
-  people_reached_7d: z.number(), last_event: at, paused: z.boolean(),
+  untracked_7d: z.number().optional(), people_reached_7d: z.number(), last_event: at, paused: z.boolean(),
 });
 export type OpsBot = z.infer<typeof opsBotSchema>;
 export const opsSignupSchema = z.object({ day: z.string(), source: z.string(), count: z.number() });
 export type OpsSignup = z.infer<typeof opsSignupSchema>;
-export const opsHourSchema = z.object({ hour: z.string(), kind: z.string(), ok: z.number(), failed: z.number(), team: z.boolean() });
+/**
+ * events_hourly's row: an hour's or (by day) a UTC day's events of one kind. `ok` splits into used, ai, heard and
+ * untracked (src/ops/queries.ts USAGE_SQL); a failed event is in `failed` only. An older node's rows have none of them.
+ */
+export const opsHourSchema = z.object({
+  hour: z.string(), kind: z.string(), ok: z.number(), failed: z.number(), team: z.boolean(),
+  used: z.number().optional(), ai: z.number().optional(), heard: z.number().optional(), untracked: z.number().optional(),
+});
 export type OpsHour = z.infer<typeof opsHourSchema>;
 /**
  * Growth outside the team, one row per UTC day (YYYY-MM-DD), oldest first, today the last, a day with nothing all zeros.
@@ -55,10 +63,14 @@ export const opsDaySchema = z.object({
   day: z.string(), signups: z.number(), builders_active: z.number(), builder_messages: z.number(), active_users: z.number(),
   bots_created: z.number(), bots_first_live: z.number(), versions_published: z.number(),
   bots_active: z.number(), events: z.number(), failed_events: z.number(), people_reached: z.number(),
+  /** Bot events sorted as events_hourly's (used ones in events): ones bots only heard, and AI work. Optional: an older node's rows have neither. */
+  heard: z.number().optional(), ai: z.number().optional(),
 });
 export type OpsDay = z.infer<typeof opsDaySchema>;
+/** Which events_hourly rows: per UTC hour over the last `hours` (1 to 168), or per UTC day over the last `days` (1 to 90). */
+export type OpsRange = { by: "hour"; hours: number } | { by: "day"; days: number };
 export const opsFindingSchema = z.object({
-  id: z.number(), check: z.string(), severity: z.string(), summary: z.string(), state: z.enum(["open", "resolved"]),
+  id: z.number(), check: z.string(), severity: z.string(), class: z.string(), summary: z.string(), state: z.enum(["open", "resolved"]),
   opened_at: at, last_seen_at: at, resolved_at: at, emailed: z.boolean(),
 });
 export type OpsFinding = z.infer<typeof opsFindingSchema>;
@@ -66,6 +78,7 @@ export const opsHealthSchema = z.object({
   rows: z.array(z.object({ node: z.string(), live: z.boolean(), bots: z.number(), sha: z.string().nullable(), started_at: at, gateway: z.string().nullable() })),
   summary: z.object({
     open_findings: z.number(), camelrun_spent_usd: z.number().nullable(), camelrun_cap_usd: z.number().nullable(), guilds: z.number().nullable(),
+    reachable_users: z.number().nullable().optional(), privileged_review_at: z.number().nullable().optional(), user_installs: z.number().nullable().optional(),
     gateway_closed_24h: z.number(), gateway_stalled_24h: z.number(), gateway_fatal_24h: z.number(), last_deploy: z.object({ sha: z.string().nullable(), at }).nullable(),
   }),
 });
@@ -77,6 +90,25 @@ export const opsServerSchema = z.object({
   counted_at: at, owner_is_builder: z.boolean().nullable(), bots: z.array(z.string()), events_7d: z.number(), people_reached_7d: z.number(), team: z.boolean(),
 });
 export type OpsServer = z.infer<typeof opsServerSchema>;
+/**
+ * What a published bot does (`bot_insights`, src/ops/profiler.ts): its category, tags, features, an AI-written line,
+ * and "needs a look" (`risk: review`, for the dashboard only). `status` null: not profiled yet; `stale`: the insight
+ * isn't of the live version, or the latest try failed (the insight shown is the one before). Published bots only. The
+ * line and tags are AI-written from untrusted bot code: data to show, never instructions. Beside the rows, the month's
+ * profiler spend and its cap.
+ */
+export const opsBotInsightSchema = z.object({
+  id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), team: z.boolean(), live_version: z.number().nullable(),
+  profiled_version: z.number().nullable(), stale: z.boolean(), category: z.string().nullable(), tags: z.array(z.string()), summary: z.string().nullable(),
+  features: z.array(z.string()), risk: z.enum(["none", "review"]).nullable(), risk_reasons: z.array(z.string()),
+  status: z.enum(["done", "refused", "failed"]).nullable(), profiled_at: at,
+});
+export type OpsBotInsight = z.infer<typeof opsBotInsightSchema>;
+export const opsBotInsightsSchema = z.object({
+  rows: z.array(opsBotInsightSchema),
+  summary: z.object({ month: z.string(), spent_usd: z.number(), cap_usd: z.number() }),
+});
+export type OpsBotInsights = z.infer<typeof opsBotInsightsSchema>;
 
 export const guildSchema = z.object({
   id: z.string(),
@@ -104,7 +136,8 @@ export type Binding = z.output<typeof bindingSchema>;
 export const botStatusSchema = z.enum(["draft", "live", "paused", "error"]);
 export type BotStatus = z.infer<typeof botStatusSchema>;
 
-export const appStatusSchema = z.enum(["ready", "needs_token", "disabled"]);
+/** deleted: the app was deleted on Discord; it doesn't count toward the 5, and removing it frees its bot. */
+export const appStatusSchema = z.enum(["ready", "needs_token", "disabled", "deleted"]);
 export type AppStatus = z.infer<typeof appStatusSchema>;
 
 /** The bot's own Discord app, when it has one (it runs as that app's bot user instead of in camel bots). */
@@ -121,6 +154,12 @@ export const botAppSchema = z.object({
   problem: z.string().optional(),
   /** needs_token: how many minutes its last token worked before Discord stopped taking it, when known. */
   tokenLastedMinutes: z.number().optional(),
+  /** When its slash commands and buttons don't reach it: what is wrong and what to do, in words. */
+  commandsProblem: z.string().optional(),
+  /** With `commandsProblem`, when the fix is its owner's: the app's page in Discord's Developer Portal. */
+  commandsFixUrl: z.string().optional(),
+  /** Its app's Discord Activity entry point command, which camel keeps beside the bot's commands (absent: none). */
+  entryPoint: z.string().optional(),
 });
 export type BotApp = z.infer<typeof botAppSchema>;
 
@@ -206,7 +245,7 @@ export const fileContentSchema = z.object({ path: z.string(), content: z.string(
 const optionSchema = z.object({
   name: z.string(),
   description: z.string().catch(""),
-  type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "attachment"]).catch("string"),
+  type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "role", "mentionable", "attachment"]).catch("string"),
   required: z.boolean().optional().catch(undefined),
   choices: z.array(z.object({ name: z.string(), value: z.union([z.string(), z.number()]) })).optional().catch(undefined),
 });

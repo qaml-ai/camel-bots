@@ -38,7 +38,7 @@ async function expectStep(page: Page, at: number, of: number) {
   await expect(dots(page).getByRole("button", { name: new RegExp(`^Step ${at}:`) })).toHaveAttribute("aria-current", "step");
 }
 
-test("a brand-new user lands in the flow, and Create opens the chat with the bot's build started", async ({ page }) => {
+test("a brand-new user lands in the flow, and Create opens the chat with the bot's build started", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=new&fast");
   await page.getByRole("button", { name: "Sign in with Discord" }).click();
 
@@ -174,10 +174,24 @@ test("a name's rules show only when it breaks one, with a one-click fix; picture
   await expect(name(page)).toHaveValue("clatter");
   await expect(page.getByRole("radio", { name: "Picture 💡" })).toBeChecked();
   for (const emoji of ["🎲", "🧠", "👋"]) await expect(page.getByRole("radio", { name: `Picture ${emoji}` })).toHaveCount(0);
-  await expect(page.getByText(/lowercase|saved for Camel|already have/)).toHaveCount(0);
+  await expect(page.getByText(/Use letters|saved for Camel|already have/)).toHaveCount(0);
+
+  // Capitals and spaces aren't a problem: as they're typed, capitals become lowercase (a phone capitalizes the first
+  // letter) and spaces dashes.
+  await name(page).fill("");
+  await name(page).pressSequentially("Brainy Bot");
+  await expect(name(page)).toHaveValue("brainy-bot");
+  await expect(name(page)).toHaveAttribute("aria-invalid", "false");
+  // Typed in the middle, the caret stays where it was.
+  await name(page).press("Home");
+  await name(page).press("ArrowRight");
+  await name(page).pressSequentially("O k");
+  await expect(name(page)).toHaveValue("bo-krainy-bot");
+  await expect(button(page, "Create bo-krainy-bot")).toBeEnabled();
 
   const cases: Array<[string, RegExp, string]> = [
-    ["Mochi", /Use lowercase letters, numbers, - or _/, "mochi-2"],
+    ["dice bot!", /Use letters, numbers, - or _/, "dice-bot"],
+    ["Mochi", /You already have a bot called mochi\./, "mochi-2"],
     ["quizzy", /You already have a bot called quizzy\./, "quizzy-2"],
     ["camel", /saved for Camel itself/, "camel-bot"],
   ];

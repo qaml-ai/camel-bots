@@ -29,7 +29,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors), with its arguments from the query */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -83,7 +83,7 @@ export interface paths {
         /** The user's own Discord apps */
         get: operations["getApiApps"];
         put?: never;
-        /** Connect an app with its bot token: camel becomes its interactions endpoint (at most 5). Connected again, its name is read from Discord, and the bot it runs follows it */
+        /** Connect an app with its bot token: camel becomes its interactions endpoint (at most 5, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it */
         post: operations["postApiApps"];
         delete?: never;
         options?: never;
@@ -119,7 +119,7 @@ export interface paths {
         get: operations["getApiAppsBy_appId"];
         put?: never;
         post?: never;
-        /** Disconnect an app that runs no bot (its commands and endpoint are cleared) */
+        /** Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history */
         delete: operations["deleteApiAppsBy_appId"];
         options?: never;
         head?: never;
@@ -811,7 +811,7 @@ export interface components {
             ops: boolean;
         };
         OpsRows: {
-            /** @description One per account, bot, day, hour, finding or node: counts, names and times only */
+            /** @description One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times and error text with secrets removed */
             rows: {
                 [key: string]: unknown;
             }[];
@@ -850,7 +850,7 @@ export interface components {
             name: string;
             avatarUrl: string | null;
             /** @enum {string} */
-            status: "ready" | "needs_token" | "disabled";
+            status: "ready" | "needs_token" | "disabled" | "deleted";
             /** @description The app has a client secret: Add to Discord picks the server and channel on Discord's screen */
             oneScreenInstall: boolean;
             /**
@@ -862,6 +862,12 @@ export interface components {
             problem?: string;
             /** @description needs_token: how many minutes its last token worked before Discord stopped taking it (when known). Under an hour usually means Reset Token was clicked again, or the token was posted somewhere public */
             tokenLastedMinutes?: number;
+            /** @description When its slash commands and buttons don't reach it: what is wrong and what to do */
+            commandsProblem?: string;
+            /** @description With commandsProblem, when the fix is its owner's: the app's page in Discord's Developer Portal */
+            commandsFixUrl?: string;
+            /** @description The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none) */
+            entryPoint?: string;
         };
         Bot: {
             id: string;
@@ -1303,10 +1309,10 @@ export interface components {
             /** @description Its custom status on Discord */
             activity: string | null;
             /**
-             * @description needs_token: Discord stopped accepting its token; paste a new one
+             * @description needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it
              * @enum {string}
              */
-            status: "ready" | "needs_token" | "disabled";
+            status: "ready" | "needs_token" | "disabled" | "deleted";
             statusDetail: string | null;
             /** @description The bot it serves */
             botId: string | null;
@@ -1424,7 +1430,7 @@ export interface components {
                 id: string;
                 name: string;
                 /** @enum {string} */
-                status: "ready" | "needs_token" | "disabled";
+                status: "ready" | "needs_token" | "disabled" | "deleted";
             } | null;
             /**
              * @description done: a token was added; a pending one can still be closed in the chat (a newer message closes it)
@@ -1532,10 +1538,12 @@ export interface operations {
     getApiOpsBy_tool: {
         parameters: {
             query?: {
-                /** @description signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default) */
+                /** @description signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default) */
                 days?: string;
-                /** @description events_hourly: 1 to 168 (72 by default) */
+                /** @description events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default) */
                 hours?: string;
+                /** @description events_hourly: hour (rows per UTC hour, the default) or day (per UTC day) */
+                by?: string;
             };
             header?: never;
             path: {

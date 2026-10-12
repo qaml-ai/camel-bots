@@ -47,8 +47,8 @@ export function picksHere(error: unknown): boolean {
   return error instanceof ApiError && (error.code === "needs_client_secret" || error.code === "needs_redirect");
 }
 
-/** What a failed Discord sign-in (`/?signinError=<code>`) means. */
+/** What a failed Discord sign-in (`/?signinError=<code>`, the server's error code: src/api/api.ts) means. */
 export function signinErrorText(code: string): string {
-  if (code === "access_denied") return "You cancelled on Discord. Sign in whenever you're ready.";
+  if (code === "signin_cancelled") return "You cancelled on Discord. Sign in whenever you're ready.";
   return "Signing in with Discord didn't finish. Try again.";
 }

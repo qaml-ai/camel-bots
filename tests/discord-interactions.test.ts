@@ -30,6 +30,9 @@ await directory.setManifest("mochi1", {
     { name: "whisper", description: "Private", ephemeral: true },
     { name: "feedback", description: "Tell us", modal: { title: "Feedback", fields: [{ id: "text", label: "What's up?", style: "paragraph", max: 500 }, { id: "mood", label: "Mood", required: false, placeholder: "happy" }] } },
     { name: "secretform", description: "Private form", ephemeral: true, modal: { title: "Secret", fields: [{ id: "x", label: "X" }] } },
+    { name: "give", description: "Give a role", options: [{ name: "role", description: "Role", type: "role" }, { name: "who", description: "Whom", type: "mentionable" }] },
+    { name: "purge", description: "Mods only", requires: ["manageMessages"] },
+    { name: "report", description: "Mods' form", requires: ["kick"], modal: { title: "Report", fields: [{ id: "x", label: "X" }] } },
   ],
 });
 
@@ -171,6 +174,37 @@ test("an attachment option comes as its file: metadata and the CDN url Discord r
     pic: { id: file.id, name: "cat.png", url: file.url, contentType: "image/png", size: 1234 },
   });
   assert.equal(fake.requests.length, 0);
+});
+
+test("role and mentionable options are ids, and the event's resolved names them", async () => {
+  const interaction = command("mochi", "give", [{ name: "role", type: 8, value: "400000000000000001" }, { name: "who", type: 9, value: "300000000000000002" }]);
+  (interaction.data as Record<string, unknown>).resolved = {
+    roles: { "400000000000000001": { id: "400000000000000001", name: "Moderator", permissions: "0" } },
+    users: { "300000000000000002": { id: "300000000000000002", username: "bo", global_name: "Bo" } },
+  };
+  await post(interaction);
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as CommandEvent;
+  assert.deepEqual(event.options, { role: "400000000000000001", who: "300000000000000002" });
+  assert.deepEqual(event.resolved, { roles: { "400000000000000001": { id: "400000000000000001", name: "Moderator" } }, users: { "300000000000000002": { id: "300000000000000002", name: "Bo" } } });
+  await post(command("mochi", "roll"));
+  await until(() => dispatched.length === 2);
+  assert.equal("resolved" in dispatched[1]!, false, "none when nothing was resolved");
+});
+
+test("a command's requires: members without them are told what they lack, and the bot never runs", async () => {
+  const as = (permissions: bigint) => ({ member: { user: USER, nick: null, permissions: permissions.toString() } });
+  const refused = await post(command("mochi", "purge", [], as(1n << 11n)));
+  assert.deepEqual(refused.body, { type: 4, data: { content: "You need Manage Messages to use this command.", flags: 64 } });
+  // Its form isn't opened for them, nor is a submit of it (made up, or opened before they lost the permission) run.
+  assert.equal((await post(command("mochi", "report", [], as(0n)))).body.data.content, "You need Kick Members to use this command.");
+  const submit = { ...command("mochi", "report", [], as(0n)), type: 5, data: { custom_id: "m:mochi1:report", components: [{ type: 18, component: { type: 4, custom_id: "x", value: "y" } }] } };
+  assert.equal((await post(submit)).body.data.content, "You need Kick Members to use this command.");
+  assert.equal(dispatched.length, 0);
+  assert.deepEqual((await post(command("mochi", "purge", [], as(1n << 13n)))).body, { type: 5 });
+  assert.equal((await post(command("mochi", "report", [], as(1n << 3n)))).body.type, 9, "Administrator may");
+  await until(() => dispatched.length === 1);
+  assert.equal((dispatched[0] as CommandEvent).name, "purge");
 });
 
 test("an ephemeral first reply replaces the public 'thinking…' with an ephemeral follow-up", async () => {

@@ -19,7 +19,7 @@ const APP = "500000000000000001";
 const USERS = {
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null },
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
-  cy: { id: "300000000000000003", username: "cy", global_name: null, avatar: null },
+  cy: { id: "300000000000000003", username: "cy", global_name: null, avatar: null, email: "cy@example.com", verified: true },
 };
 
 test("an idea from a link is plain text, cut to 2,000 characters; a ref is a short name", () => {
@@ -71,12 +71,25 @@ test("/new?prompt= through sign-in to one new bot, and /add", { skip, timeout: 1
   const base = node.url;
 
   const open = (path: string, cookie?: string) => fetch(`${base}${path}`, { redirect: "manual", ...(cookie ? { headers: { cookie } } : {}) });
-  /** Discord's authorize page sends `user` back to the callback: the session cookie, and where it lands. */
+  /**
+   * Discord's authorize page sends `user` back to the callback: the session cookie, where it lands, and its ops event
+   * (signin_completed, written after the redirect): whether it made the account, and the link it came from.
+   */
+  let signins = 0;
   const back = async (authorize: string, user: keyof typeof USERS) => {
     const state = new URL(authorize).searchParams.get("state")!;
     const callback = await open(`/auth/discord/callback?code=${user}:${state}&state=${state}`);
     assert.equal(callback.status, 302);
-    return { cookie: callback.headers.get("set-cookie")!.split(";")[0]!, location: callback.headers.get("location")! };
+    signins++;
+    let events: Array<{ kind: string; subject: string; detail: unknown }> = [];
+    for (let tries = 0; events.length < signins && tries < 250; tries++) {
+      if (tries) await new Promise(resolve => setTimeout(resolve, 20));
+      events = (await db.query("select kind, subject, detail from ops_events where kind in ('signin_completed', 'signin_failed') order by id")).rows;
+    }
+    assert.equal(events.length, signins, "one event a sign-in");
+    assert.equal(events[signins - 1].kind, "signin_completed");
+    assert.equal(events[signins - 1].subject, USERS[user].id);
+    return { cookie: callback.headers.get("set-cookie")!.split(";")[0]!, location: callback.headers.get("location")!, signin: events[signins - 1].detail };
   };
   const call = async (cookie: string, method: string, path: string, json?: unknown) => {
     const response = await fetch(`${base}${path}`, {
@@ -111,7 +124,8 @@ test("/new?prompt= through sign-in to one new bot, and /add", { skip, timeout: 1
   assert.equal(waiting.idea_ref, "discord-landing");
 
   // Back from Discord: signed in, on /new?idea=<id>. Still no bot.
-  const { cookie: ana, location } = await back(authorize, "ana");
+  const { cookie: ana, location, signin } = await back(authorize, "ana");
+  assert.deepEqual(signin, { isNew: true, ref: "discord-landing" });
   const id = /^\/new\?idea=([A-Za-z0-9_-]{32})$/.exec(location)?.[1];
   assert.ok(id, location);
   assert.equal(await count("app_bots"), 0);
@@ -119,7 +133,8 @@ test("/new?prompt= through sign-in to one new bot, and /add", { skip, timeout: 1
 
   // The web app reads it: the idea as plain text. Only its person can.
   assert.deepEqual((await call(ana, "GET", `/api/ideas/${id}`)).body, { prompt: cleanIdea(idea), botId: null });
-  const { cookie: bo } = await back((await open("/auth/discord")).headers.get("location")!, "bo");
+  const { cookie: bo, signin: boSignin } = await back((await open("/auth/discord")).headers.get("location")!, "bo");
+  assert.deepEqual(boSignin, { isNew: true, ref: null });
   assert.equal((await call(bo, "GET", `/api/ideas/${id}`)).status, 404);
   assert.equal((await call(bo, "POST", `/api/ideas/${id}/start`, { name: "quizzy", description: "Trivia" })).status, 404);
   assert.equal((await call("", "GET", `/api/ideas/${id}`)).status, 401);
@@ -163,12 +178,20 @@ test("/new?prompt= through sign-in to one new bot, and /add", { skip, timeout: 1
   assert.equal((await open("/new?prompt=%20%20&ref=x", ana)).headers.get("location"), "/new");
   const ideas = await count("bot_ideas");
   const plain = await open("/new?ref=discord-landing");
-  assert.equal((await back(plain.headers.get("location")!, "bo")).location, "/new");
+  const boAgain = await back(plain.headers.get("location")!, "bo");
+  assert.equal(boAgain.location, "/new");
   assert.equal(await count("bot_ideas"), ideas);
+  // Bo's second sign-in made no account: recorded with the link it came from all the same.
+  assert.deepEqual(boAgain.signin, { isNew: false, ref: "discord-landing" });
   // The source is the account's signup_ref only when the link's sign-in made the account: bo had one already.
-  assert.equal((await back((await open("/new?ref=Sales-Hero")).headers.get("location")!, "cy")).location, "/new");
+  const cy = await back((await open("/new?ref=Sales-Hero")).headers.get("location")!, "cy");
+  assert.equal(cy.location, "/new");
+  assert.deepEqual(cy.signin, { isNew: true, ref: "sales-hero" });
   const refs = Object.fromEntries((await db.query("select id, signup_ref from users")).rows.map(row => [row.id, row.signup_ref]));
   assert.deepEqual(refs, { [USERS.ana.id]: "discord-landing", [USERS.bo.id]: null, [USERS.cy.id]: "sales-hero" });
+  // Cy's verified email is kept for owner notices, never in a sign-in's event.
+  assert.equal((await db.query("select email from users where id = $1", [USERS.cy.id])).rows[0].email, "cy@example.com");
+  assert.ok(!JSON.stringify((await db.query("select subject, detail from ops_events")).rows).includes("cy@example.com"));
   // Plain /new is the web app's page, not answered here.
   assert.notEqual((await open("/new")).status, 302);
 });

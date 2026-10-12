@@ -74,8 +74,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // The user's guild list answers 429 this many times first.
   let guildsLimited = 0;
   // #general's overwrites, as own apps see them (src/discord/reach.ts): @everyone can't view or read history there, and
-  // the app's role is allowed to view it (`role`) or not.
-  let general: "open" | "hidden" | "role" = "open";
+  // the app's role is allowed to view it (`role`) or not; or, as Discord answers from 2026-11-16 (channel obfuscation),
+  // left out of the list and 403 on its own (`omitted`).
+  let general: "open" | "hidden" | "role" | "omitted" = "open";
   discord.handler = async req => {
     if (channelsFail && req.path === `/guilds/${GUILD}/channels` && req.headers.authorization === "Bot bot-token") {
       const fail = channelsFail;
@@ -97,7 +98,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
       }
       const [user, challengeKey] = form.get("code")!.split(":");
       verifiers.set(challengeKey, form.get("code_verifier") ?? "");
+      // How Discord refuses a wrong client secret.
+      if (user === "refused") return { status: 401, body: { error: "invalid_client", error_description: "Invalid \"client_secret\" in request." } };
       return { body: { access_token: `token-${user}`, refresh_token: `refresh-${user}`, expires_in: 3600 } };
+    }
+    if (req.path === "/users/@me" && req.headers.authorization === "Bearer token-limited") {
+      return { status: 429, body: { message: "You are being rate limited.", retry_after: 30, global: false } };
     }
     const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
@@ -119,8 +125,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
           ],
         },
         { id: "200000000000000009", name: "Voice", type: 2 },
-      ] };
+      ].filter(channel => general !== "omitted" || channel.id !== CHANNEL) };
     }
+    if (req.path === `/channels/${CHANNEL}` && general === "omitted") return { status: 403, body: { message: "Missing Access", code: 50001 } };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     if (req.path === `/guilds/${GUILD}/roles`) return { body: [{ id: GUILD, permissions: String((1 << 10) | (1 << 11) | (1 << 16)) }, { id: "800000000000000001", permissions: "0" }] };
     if (req.path.startsWith(`/guilds/${GUILD}/members/`)) return { body: { roles: ["800000000000000001"] } };
@@ -146,6 +153,21 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     assert.equal(missing.headers.get("cache-control"), "no-store");
   }
 
+  // Each sign-in's outcome is an ops event, written after the redirect: the next one, once it is there.
+  let signins = 0;
+  const signinEvent = async () => {
+    signins++;
+    for (let tries = 0; tries < 250; tries++) {
+      const { rows } = await db.query("select kind, subject, detail from ops_events where kind in ('signin_completed', 'signin_failed') order by id");
+      if (rows.length >= signins) {
+        assert.equal(rows.length, signins, "one event a sign-in");
+        return rows[signins - 1];
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.fail(`sign-in event ${signins} wasn't recorded`);
+  };
+
   // Sign in: the redirect carries a state and a PKCE challenge, the callback exchanges the code with its verifier.
   const signIn = async (user: keyof typeof USERS) => {
     const start = await fetch(`${base}/auth/discord`, { redirect: "manual" });
@@ -161,13 +183,54 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     const cookie = callback.headers.get("set-cookie")!;
     assert.match(cookie, /HttpOnly; Secure; SameSite=Lax; Max-Age=2592000/);
     assert.equal(createHash("sha256").update(verifiers.get(state)!).digest("base64url"), challenges.get(state));
+    // Their first: it made the account. No link's ref.
+    assert.deepEqual(await signinEvent(), { kind: "signin_completed", subject: USERS[user].id, detail: { isNew: true, ref: null } });
     // The state is used up.
     const again = await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
     assert.match(again.headers.get("location")!, /signinError=signin_expired/);
+    assert.deepEqual(await signinEvent(), { kind: "signin_failed", subject: "signin_expired", detail: { stage: "state" } });
     return cookie.split(";")[0];
   };
   const ana = await signIn("ana");
   const bo = await signIn("bo");
+
+  // A sign-in that fails sends the person back with its code, as ever, and is logged and recorded with the step it
+  // failed at and what Discord said: never the code, state, verifier, tokens, client secret or the rest of its answer.
+  const started = async () => new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
+  const failing = async (query: string) => {
+    const callback = await fetch(`${base}/auth/discord/callback?${query}`, { redirect: "manual" });
+    assert.equal(callback.status, 302);
+    assert.equal(callback.headers.get("set-cookie"), null);
+    const { kind, subject, detail } = await signinEvent();
+    assert.equal(kind, "signin_failed");
+    return { location: callback.headers.get("location"), subject, detail };
+  };
+  const refusedState = await started();
+  const signinLines: string[] = [];
+  const logError = console.error;
+  console.error = (...args: unknown[]) => void signinLines.push(args.join(" "));
+  let badSecret: Awaited<ReturnType<typeof failing>>;
+  try { badSecret = await failing(`code=refused:${refusedState}&state=${refusedState}`); }
+  finally { console.error = logError; }
+  // A wrong client secret, told apart from a bad code by Discord's OAuth error.
+  assert.deepEqual(badSecret, { location: "/?signinError=discord_refused", subject: "discord_refused", detail: { stage: "token", status: 401, discordError: "invalid_client" } });
+  assert.deepEqual(signinLines.filter(line => line.startsWith('{"type":"signin_failed"')).map(line => JSON.parse(line)),
+    [{ type: "signin_failed", code: "discord_refused", stage: "token", status: 401, discordError: "invalid_client", ref: null }]);
+  const limitedState = await started();
+  assert.deepEqual(await failing(`code=limited:${limitedState}&state=${limitedState}`),
+    { location: "/?signinError=rate_limited", subject: "rate_limited", detail: { stage: "me", status: 429 } });
+  assert.deepEqual(await failing(`error=access_denied&error_description=The+resource+owner+or+authorization+server+denied+the+request&state=${await started()}`),
+    { location: "/?signinError=signin_cancelled", subject: "signin_cancelled", detail: { stage: "callback", discordError: "access_denied" } });
+  assert.deepEqual(await failing("state=no-code"), { location: "/?signinError=invalid_callback", subject: "invalid_callback", detail: { stage: "callback" } });
+  assert.deepEqual(await failing("code=ana:never&state=never-started"), { location: "/?signinError=signin_expired", subject: "signin_expired", detail: { stage: "state" } });
+  // Older than 10 minutes: expired too.
+  const oldState = await started();
+  await db.query("update oauth_states set created_at = now() - interval '11 minutes' where state = $1", [oldState]);
+  assert.deepEqual(await failing(`code=ana:${oldState}&state=${oldState}`), { location: "/?signinError=signin_expired", subject: "signin_expired", detail: { stage: "state" } });
+  const recorded = JSON.stringify((await db.query("select subject, detail from ops_events where kind like 'signin_%'")).rows);
+  for (const secret of ["client-secret", "token-", "refresh-", "Invalid", "resource owner", refusedState, limitedState, oldState, ...[...verifiers.values()].filter(Boolean)]) {
+    assert.ok(!recorded.includes(secret), `ops_events has ${secret}`);
+  }
 
   const call = async (cookie: string | null, method: string, path: string, json?: unknown, headers: Record<string, string> = {}) => {
     const response = await fetch(`${base}${path}`, {
@@ -202,7 +265,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, bindings: [], notAddedChannels: [], app: null, updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
-  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always" } } }]);
+  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always" } } }]);
   assert.equal(definition.applyOnUpdate, true);
   assert.equal(definition.fileTools, true);
   assert.match(definition.systemPrompt, /^# You are camel-builder/);
@@ -327,6 +390,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: null,
   });
   await remove("NOTES.md");
+  // Its handlers are kept with it: routing reads the released version's.
+  const handlersOf = async (version: number) => (await db.query("select handlers from bot_versions where bot = $1 and version = $2", [bot.id, version])).rows[0].handlers;
+  assert.deepEqual(await handlersOf(1), ["command"]);
   // Its sources are kept in camelRun, as a pinned snapshot of the bot's project (notes included), as they were released.
   const v1Snapshot = (await db.query("select snapshot from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].snapshot;
   assert.deepEqual([volume.snapshots.get(v1Snapshot)?.pinned, volume.snapshots.get(v1Snapshot)?.labels], [true, { release: "v1" }]);
@@ -456,8 +522,11 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // draft become its files.
   await write("bot.ts", `${source}\n// unreleased work`);
   volume.files.set("/scratch.ts", { content: Buffer.from("unsaved"), version: ++volume.seq });
+  // As if v1 were made before handlers were kept: the rollback's check of its script finds them again.
+  await db.query("update bot_versions set handlers = null where bot = $1 and version = 1", [bot.id]);
   const rolledBack = await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`);
   assert.equal(rolledBack.status, 200, JSON.stringify(rolledBack.body));
+  assert.deepEqual(await handlersOf(3), ["command"]);
   assert.deepEqual({ ...rolledBack.body, createdAt: undefined }, {
     version: 3, createdAt: undefined, released: true, manifest: { commands: ["add"], schedules: [] },
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: 1,
@@ -726,6 +795,20 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   ]);
   general = "role";
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/reach`)).body.blocked.map((entry: { missing: string[] }) => entry.missing), [["Read Message History"]]);
+  // Private channels its app can't view: not offered (until 2026-11-16 Discord lists them, and their overwrites say so;
+  // from then on it leaves them out, and says 403 of the channel itself); adding one says what to allow; and one it's
+  // added to still shows as blocked, by the name it had when it was added.
+  for (const mode of ["hidden", "omitted"] as const) {
+    general = mode;
+    assert.deepEqual((await call(ana, "GET", `/api/guilds/${GUILD}/channels?bot=${bot.id}`)).body.map((channel: { id: string }) => channel.id), ["200000000000000011"], mode);
+    const refused = await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL });
+    assert.equal(refused.status, 400, mode);
+    assert.equal(refused.body.error.code, "channel_hidden");
+    assert.match(refused.body.error.message, /Counter Deluxe can't see that channel: it's private\. .*allow View Channel/);
+    assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/reach`)).body.blocked, [
+      { guildId: GUILD, channelId: CHANNEL, channelName: "general", missing: ["View Channel", "Send Messages", "Read Message History"] },
+    ], mode);
+  }
   general = "open";
   await db.query(`insert into bot_unheard_channels (bot, guild, channel, last_at) values
     ($1, $2, '200000000000000011', now() - interval '5 minutes'), ($1, $2, $3, now()), ($1, $2, '200000000000000012', now() - interval '2 days')`, [bot.id, GUILD, CHANNEL]);
@@ -764,8 +847,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.app.tokenLastedMinutes, undefined);
   assert.deepEqual((await db.query("select token_at > now() - interval '1 minute' as fresh, token_refused_at from discord_apps where application_id = $1", [own.id])).rows[0], { fresh: true, token_refused_at: null });
 
-  // It runs a bot, so it can't be disconnected; move the bot back first.
-  assert.equal((await call(ana, "DELETE", `/api/apps/${own.id}`)).body.error.code, "attached");
+  // Moved back to the camel app, its commands leave the app; then the app is disconnected (one that runs a bot can be
+  // too: the test below).
   const movedBack = await call(ana, "PUT", `/api/bots/${bot.id}/app`, { appId: null });
   assert.equal(movedBack.body.app, null);
   assert.deepEqual(own.commands, []);
@@ -849,6 +932,50 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
 
 /** An API answer's status and error code. */
 const code = (answer: { status: number; body: any }) => [answer.status, answer.body?.error?.code];
+
+test("an app deleted on Discord: found when the owner is at the limit, not counted, and removing it frees its bot, code kept", { timeout: 60_000 }, async t => {
+  const { node, apps, db, call, create, ana, bo } = await appsNode(t);
+  const gone = apps.add({ username: "Admin Abuse" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: gone.token })).status, 200);
+  const bot = await create(ana, "abuse");
+  assert.equal((await call(ana, "PUT", `/api/bots/${bot}/app`, { appId: gone.id })).status, 200);
+  await node.directory.setManifest(bot, { commands: [{ name: "ping", description: "Ping" }] });
+  assert.equal((await call(ana, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
+  for (let i = 1; i < 5; i++) assert.equal((await call(ana, "POST", "/api/apps", { token: apps.add({ username: `Spare ${i}` }).token })).status, 200);
+  assert.deepEqual(code(await call(ana, "POST", "/api/apps", { token: apps.add({ username: "Sixth" }).token })), [409, "limit"]);
+
+  // Deleted in the developer portal. Nothing has noticed yet, but connecting another app at the limit asks Discord
+  // about the owner's apps first: this one is gone, so it no longer counts, and the new one connects.
+  apps.deleteApp(gone);
+  const sixth = apps.add({ username: "Sixth" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: sixth.token })).status, 200);
+  const listed = (await call(ana, "GET", "/api/apps")).body as Array<{ id: string; status: string; botId: string | null }>;
+  assert.deepEqual([listed.length, listed.filter(app => app.status !== "deleted").length], [6, 5]);
+  assert.deepEqual(listed.find(app => app.id === gone.id), { ...listed.find(app => app.id === gone.id)!, status: "deleted", botId: bot });
+  // Its bot's page says so, with what to do.
+  const before = (await call(ana, "GET", `/api/bots/${bot}`)).body;
+  assert.deepEqual([before.app.status, before.app.messages], ["deleted", "not arriving"]);
+  assert.match(before.app.problem, /deleted on Discord.*remove_app/);
+  // Only its owner removes it.
+  assert.equal((await call(bo, "DELETE", `/api/apps/${gone.id}`)).status, 404);
+
+  // Removed: the bot moves to the camel app, in no server, with its name, profile, release and code; the app is gone.
+  const files = (await call(ana, "GET", `/api/bots/${bot}/files`)).body;
+  assert.equal((await call(ana, "DELETE", `/api/apps/${gone.id}`)).status, 204);
+  const after = (await call(ana, "GET", `/api/bots/${bot}`)).body;
+  assert.deepEqual([after.name, after.app, after.bindings], [before.name, null, []]);
+  assert.deepEqual(await node.directory.manifest(bot), { commands: [{ name: "ping", description: "Ping" }] });
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot}/files`)).body, files);
+  assert.equal((await db.query("select count(*)::int as n from discord_apps where application_id = $1", [gone.id])).rows[0].n, 0);
+  assert.deepEqual((await call(ana, "GET", "/api/apps")).body.map((app: { id: string }) => app.id).sort(), listed.filter(app => app.id !== gone.id).map(app => app.id).sort());
+  // Still five that count: a seventh is refused until one of them goes.
+  assert.deepEqual(code(await call(ana, "POST", "/api/apps", { token: apps.add({ username: "Seventh" }).token })), [409, "limit"]);
+  // A working app that runs a bot can be removed the same way: the bot leaves it, its commands are cleared.
+  assert.equal((await call(ana, "PUT", `/api/bots/${bot}/app`, { appId: sixth.id })).status, 200);
+  assert.deepEqual(sixth.commands.map(command => command.name), ["ping"]);
+  assert.equal((await call(ana, "DELETE", `/api/apps/${sixth.id}`)).status, 204);
+  assert.deepEqual([(await call(ana, "GET", `/api/bots/${bot}`)).body.app, sixth.commands, sixth.endpoint], [null, [], null]);
+});
 
 test("bot names: unique among an owner's bots; under its own app a bot takes the app's name and follows it", { timeout: 60_000 }, async t => {
   const { apps, discord, call, create, ana, bo } = await appsNode(t);

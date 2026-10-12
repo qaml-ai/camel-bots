@@ -103,7 +103,7 @@ test("check typechecks a bot against the SDK, quickly, with no DOM and no Node",
     .replace(`type: "integer"`, `type: "float"`);
   const problems = await typecheck({ "bot.ts": broken, ...lib });
   assert.deepEqual(problems.map(problem => [problem.line, problem.message.split("\n")[0].replace(/\. (Do|Try) .*/, "")]), [
-    [4, `Type '"float"' is not assignable to type '"string" | "number" | "boolean" | "integer" | "user" | "channel" | "attachment"'.`],
+    [4, `Type '"float"' is not assignable to type '"string" | "number" | "boolean" | "integer" | "user" | "channel" | "role" | "mentionable" | "attachment"'.`],
     [8, "Cannot find name 'setTimeout'."],
     [8, "Cannot find name 'process'"],
     [8, "Cannot find name 'document'"],

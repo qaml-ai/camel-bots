@@ -8,6 +8,10 @@
  * PINGs it right then, so the row, with its public key, exists first). A new token bumps the generation; a 401 at
  * runtime marks that generation `needs_token`, and the owner pastes a new one.
  *
+ * An app deleted in the developer portal looks the same from its token (Discord refuses it: 401), so `checkGone` asks
+ * Discord's public application lookup too: Unknown Application (10002) there, with the token refused, marks it
+ * `deleted`. It then doesn't count toward the owner's MAX_APPS_PER_OWNER, and its owner removes it (`remove`).
+ *
  * `client(app)` hands out the app's REST client, one per app and token generation, so each token keeps its own rate
  * limits. The row is read on every call: a replaced or revoked token is never used once the row says so.
  */
@@ -15,7 +19,7 @@
 import type { Db } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
-import { EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
+import { CommandType, EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
 import type { TokenVault } from "./vault.ts";
@@ -58,7 +62,7 @@ export function appInstallUrl(applicationId: Snowflake, guildId?: Snowflake, per
   return grantUrl(applicationId, guildId, permissions);
 }
 
-export type AppStatus = "ready" | "needs_token" | "disabled";
+export type AppStatus = "ready" | "needs_token" | "disabled" | "deleted";
 
 /** How an app's gateway connection is doing: messages reach its bot only while `connected`. */
 export interface AppGateway {
@@ -108,8 +112,21 @@ export interface AppRecord {
   gateway: AppGateway | null;
   /** Whether its OAuth2 client secret is set (Add to Discord is then one Discord screen for it too). */
   hasClientSecret: boolean;
+  /** Why its slash commands and buttons don't reach its bot, as its gateway holder last checked; null when they do. */
+  commandsProblem: CommandsProblem | null;
+  /** The name of its Discord Activity entry point command (Discord's, kept by every sync), as last seen; null: none. */
+  entryPoint: string | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/**
+ * Why an app's slash commands and buttons don't reach its bot: its Interactions Endpoint URL isn't camel's (`endpoint`:
+ * Discord sends them elsewhere), or Discord didn't take the bot's commands (`registration`). `detail` says it in words.
+ */
+export interface CommandsProblem {
+  kind: "endpoint" | "registration";
+  detail: string;
 }
 
 /** What a token says about its application, before anything is saved. */
@@ -136,7 +153,7 @@ export interface AppInspection {
   guildCount: number | null;
 }
 
-export type AppErrorCode = "invalid_secret" | "invalid_token" | "not_owner" | "reserved" | "taken" | "limit" | "attached" | "endpoint" | "invalid_image" | "rate_limited" | "discord" | "not_found" | "token_in_text";
+export type AppErrorCode = "invalid_secret" | "invalid_token" | "not_owner" | "reserved" | "taken" | "limit" | "attached" | "endpoint" | "invalid_image" | "rate_limited" | "discord" | "not_found" | "token_in_text" | "app_deleted";
 
 /** A problem to show the app's owner, with its API status. */
 export class AppError extends Error {
@@ -153,7 +170,8 @@ export class AppError extends Error {
 /** The app can't be used now (no token that works, or disabled); its owner sees `statusDetail`. */
 export class AppUnavailable extends Error {
   constructor(applicationId: Snowflake, status: AppStatus) {
-    super(status === "needs_token" ? `the Discord app ${applicationId} needs a new bot token` : `the Discord app ${applicationId} is ${status.replace("_", " ")}`);
+    super(status === "needs_token" ? `the Discord app ${applicationId} needs a new bot token`
+      : status === "deleted" ? `the Discord app ${applicationId} was deleted on Discord` : `the Discord app ${applicationId} is ${status.replace("_", " ")}`);
     this.name = "AppUnavailable";
   }
 }
@@ -199,6 +217,29 @@ export const TOKEN_IN_MESSAGE = "That looks like a Discord bot token, so it wasn
  * what likely happened, and what to do. We never identify often enough to cause it (AppGateways' identify budget).
  */
 export const TOKEN_RESET_DETAIL = "Discord stopped accepting this app's bot token, so its bot is offline. Discord resets a token when it shows up somewhere public (a Discord message, a public GitHub repo, a paste site), or when someone clicks Reset Token in the Developer Portal. Reset it on the app's Bot page and paste the new token into camel's token card or the app's settings, never into a chat message.";
+
+/** An app's status detail once it was deleted on Discord (`checkGone`), for its owner and camel-builder. */
+export const APP_DELETED_DETAIL = "This Discord app was deleted on Discord (in the Developer Portal), so its bot can't come back under it. Remove it from camel bots: that frees its place among your apps, and a bot it ran keeps its code and history and can move to Camel's app or another of your apps.";
+
+/** What Discord's public application lookup says of an app: it's there, Unknown Application (10002), or no clear answer. */
+export type AppLookup = "exists" | "unknown" | "unsure";
+
+/**
+ * Ask Discord whether an application exists, without a token: GET /applications/<id>/rpc answers any app's public
+ * profile, and 404 with code 10002 (Unknown Application) for one that doesn't exist (deleted). Anything else (no
+ * answer, a rate limit, a 5xx, a 404 without that code) is `unsure`.
+ */
+export async function lookupApplication(applicationId: Snowflake, apiBase = "https://discord.com/api/v10"): Promise<AppLookup> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBase.replace(/\/$/, "")}/applications/${applicationId}/rpc`, { signal: AbortSignal.timeout(10_000) });
+  } catch {
+    return "unsure";
+  }
+  const body = (await response.json().catch(() => null)) as { id?: string; code?: number } | null;
+  if (response.ok) return body?.id === applicationId ? "exists" : "unsure";
+  return response.status === 404 && body?.code === 10002 ? "unknown" : "unsure";
+}
 
 /** Why public text (a description, a status) holding a bot token was refused. */
 export const TOKEN_IN_PUBLIC_TEXT = "That looks like a Discord bot token. This text is public on Discord, so it wasn't saved. If the token is real, reset it on your app's Bot page in the Developer Portal.";
@@ -313,7 +354,7 @@ export function checkImage(dataUri: string, field: string): string {
 
 const COLUMNS = `a.application_id, a.owner, a.bot_user_id, a.name, a.avatar, a.banner, a.description, a.public_key, a.flags, a.token_generation,
   a.status, a.status_detail, a.activity, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot,
-  a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since`;
+  a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since, a.commands_problem_kind, a.commands_problem, a.entry_point_command`;
 
 function record(row: Record<string, any>): AppRecord {
   return {
@@ -321,6 +362,8 @@ function record(row: Record<string, any>): AppRecord {
     description: row.description, publicKey: row.public_key, flags: Number(row.flags), generation: row.token_generation, status: row.status,
     statusDetail: row.status_detail, activity: row.activity, bot: row.bot ?? null, hasClientSecret: row.has_client_secret === true,
     gateway: row.gateway_state ? { state: row.gateway_state, detail: row.gateway_detail ?? null, since: row.gateway_since } : null,
+    commandsProblem: row.commands_problem_kind ? { kind: row.commands_problem_kind, detail: row.commands_problem ?? "" } : null,
+    entryPoint: row.entry_point_command ?? null,
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
@@ -383,12 +426,16 @@ export class DiscordApps {
     if (expect && found.applicationId !== expect) throw new AppError("invalid_token", 400, "This token belongs to a different application.");
     const clean = normalizeToken(token)!;
     const sealed = await this.#options.vault.seal(found.applicationId, clean);
+    // At the limit: one of the owner's apps may have been deleted on Discord since it was last checked.
+    if (!expect && (await this.counted(owner, found.applicationId)) >= MAX_APPS_PER_OWNER) await this.checkOwner(owner);
     const created = await transaction(this.#options.db, async (sql) => {
       // One connect per owner at a time, so two can't both pass the limit.
       await sql.query("select pg_advisory_xact_lock(hashtext('camel-bots-apps:' || $1))", [owner]);
-      const { rows } = await sql.query<{ n: number }>("select count(*)::int as n from discord_apps where owner = $1 and application_id <> $2", [owner, found.applicationId]);
+      const { rows } = await sql.query<{ n: number }>("select count(*)::int as n from discord_apps where owner = $1 and application_id <> $2 and status <> 'deleted'", [owner, found.applicationId]);
       const existing = (await sql.query("select owner from discord_apps where application_id = $1 for update", [found.applicationId])).rows[0];
-      if (!existing && rows[0]!.n >= MAX_APPS_PER_OWNER) throw new AppError("limit", 409, `You can connect at most ${MAX_APPS_PER_OWNER} Discord applications.`);
+      if (!existing && rows[0]!.n >= MAX_APPS_PER_OWNER) {
+        throw new AppError("limit", 409, `You can connect at most ${MAX_APPS_PER_OWNER} Discord applications. Remove one you don't use first (an app deleted on Discord doesn't count).`);
+      }
       if (existing && existing.owner !== owner) throw new AppError("taken", 409, "Another camel account has connected this application.");
       await sql.query(
         `insert into discord_apps (application_id, owner, bot_user_id, name, avatar, banner, description, public_key, flags, token, status, token_at)
@@ -396,7 +443,7 @@ export class DiscordApps {
          on conflict (application_id) do update set bot_user_id = excluded.bot_user_id, name = excluded.name, avatar = excluded.avatar,
            banner = excluded.banner, description = excluded.description, public_key = excluded.public_key, flags = excluded.flags,
            token = excluded.token, token_generation = discord_apps.token_generation + 1, token_at = now(), token_refused_at = null, status = 'ready', status_detail = null,
-           gateway_state = null, gateway_detail = null, gateway_since = now(), updated_at = now()`,
+           gateway_state = null, gateway_detail = null, gateway_since = now(), commands_problem_kind = null, commands_problem = null, gone_checked_at = null, updated_at = now()`,
         [found.applicationId, owner, found.botUserId, found.name, found.avatar, found.banner, found.description, found.publicKey, found.flags, sealed],
       );
       return !existing;
@@ -412,6 +459,13 @@ export class DiscordApps {
       }
     }
     return (await this.get(owner, found.applicationId))!;
+  }
+
+  /** How many of the owner's apps count toward MAX_APPS_PER_OWNER: all but those deleted on Discord (and `except`). */
+  async counted(owner: string, except?: Snowflake): Promise<number> {
+    const { rows } = await this.#options.db.query<{ n: number }>(
+      "select count(*)::int as n from discord_apps where owner = $1 and application_id is distinct from $2 and status <> 'deleted'", [owner, except ?? null]);
+    return rows[0]!.n;
   }
 
   /** The owner's apps, newest first. */
@@ -483,7 +537,7 @@ export class DiscordApps {
   /** The token of `generation` stopped working. A newer token (a later generation) is left alone. */
   async markNeedsToken(applicationId: Snowflake, generation: number, detail: string): Promise<boolean> {
     const { rowCount } = await this.#options.db.query(
-      "update discord_apps set status = 'needs_token', status_detail = $3, token_refused_at = now(), updated_at = now() where application_id = $1 and token_generation = $2 and status = 'ready'",
+      "update discord_apps set status = 'needs_token', status_detail = $3, token_refused_at = now(), gone_checked_at = null, updated_at = now() where application_id = $1 and token_generation = $2 and status = 'ready'",
       [applicationId, generation, detail],
     );
     if (rowCount) {
@@ -491,6 +545,79 @@ export class DiscordApps {
       console.error(JSON.stringify({ type: "app_needs_token", app: applicationId, generation }));
     }
     return !!rowCount;
+  }
+
+  /**
+   * Whether the app was deleted on Discord, marking it so. Deleted takes both: Discord refuses its bot token (it is
+   * needs_token, or a 401 now) and its public lookup answers Unknown Application (10002). A token reset leaves the app
+   * found, so it stays needs_token. Anything less clear (no answer, a 5xx or rate limit, a 404 without 10002, a lookup
+   * that says unknown while the token still works) changes nothing: it's `unsure`, and checked again later. Nothing is
+   * ever removed here; and a deleted app the lookup finds again goes back to needs_token.
+   */
+  async checkGone(applicationId: Snowflake): Promise<"deleted" | "exists" | "unsure"> {
+    const { db } = this.#options;
+    const { rows: [row] } = await db.query<{ status: AppStatus; token_generation: number }>("select status, token_generation from discord_apps where application_id = $1", [applicationId]);
+    if (!row || row.status === "disabled") return "unsure";
+    const lookup = await lookupApplication(applicationId, this.#options.apiBase);
+    await db.query("update discord_apps set gone_checked_at = now() where application_id = $1", [applicationId]);
+    if (lookup === "exists") {
+      if (row.status === "deleted") {
+        const { rowCount } = await db.query("update discord_apps set status = 'needs_token', status_detail = $3, updated_at = now() where application_id = $1 and token_generation = $2 and status = 'deleted'",
+          [applicationId, row.token_generation, TOKEN_RESET_DETAIL]);
+        if (rowCount) console.error(JSON.stringify({ type: "app_found_again", app: applicationId }));
+      }
+      return "exists";
+    }
+    if (lookup === "unsure" || row.status === "deleted") return lookup === "unsure" ? "unsure" : "deleted";
+    if (row.status === "ready" && (await this.#tokenRefused(applicationId)) !== true) {
+      console.error(JSON.stringify({ type: "app_lookup_unsure", app: applicationId, detail: "Unknown Application, but its token wasn't refused" }));
+      return "unsure";
+    }
+    const { rowCount } = await db.query(
+      "update discord_apps set status = 'deleted', status_detail = $3, gone_checked_at = now(), updated_at = now() where application_id = $1 and token_generation = $2 and status in ('ready', 'needs_token')",
+      [applicationId, row.token_generation, APP_DELETED_DETAIL]);
+    if (!rowCount) return "unsure";
+    this.#clients.delete(applicationId);
+    console.error(JSON.stringify({ type: "app_deleted", app: applicationId }));
+    return "deleted";
+  }
+
+  /**
+   * Check the apps `checkGone` looks at, due once every `everyMs`, `limit` at a time, oldest check first: those whose
+   * token Discord refused, deleted ones (found again?), and ready ones that run no bot (no gateway checks their
+   * token). A ready app that runs a bot has its token checked by its gateway: refused, it is due at once.
+   */
+  async checkDue({ everyMs, limit }: { everyMs: number; limit: number }): Promise<number> {
+    const { rows } = await this.#options.db.query<{ application_id: string }>(`
+      select a.application_id from discord_apps a
+      where a.status <> 'disabled' and (a.status <> 'ready' or not exists (select 1 from discord_bots b where b.app = a.application_id))
+        and (a.gone_checked_at is null or a.gone_checked_at < now() - make_interval(secs => $1))
+      order by a.gone_checked_at nulls first, a.application_id limit $2`, [everyMs / 1000, limit]);
+    for (const row of rows) await this.checkGone(row.application_id);
+    return rows.length;
+  }
+
+  /** Check each of the owner's apps that counts toward the limit (`checkGone`), at once. */
+  async checkOwner(owner: string): Promise<void> {
+    const { rows } = await this.#options.db.query<{ application_id: string }>("select application_id from discord_apps where owner = $1 and status in ('ready', 'needs_token')", [owner]);
+    await Promise.all(rows.map((row) => this.checkGone(row.application_id).catch((error) =>
+      console.error(JSON.stringify({ type: "app_gone_check_failed", app: row.application_id, error: (error as Error).message })))));
+  }
+
+  /** Whether Discord refuses the app's current token now: true on a 401 (which marks it needs_token), null when unclear. */
+  async #tokenRefused(applicationId: Snowflake): Promise<boolean | null> {
+    let client: AppClient;
+    try {
+      client = await this.client(applicationId);
+    } catch (error) {
+      return error instanceof AppUnavailable ? true : null;
+    }
+    try {
+      await client.rest.get("/users/@me", { retries: 0 });
+      return false;
+    } catch (error) {
+      return error instanceof DiscordApiError && error.status === 401 ? true : null;
+    }
   }
 
   /**
@@ -547,6 +674,7 @@ export class DiscordApps {
   /** A ready app's client for its owner, or an AppError that says what to do. */
   async #ownedClient(owner: string, applicationId: Snowflake): Promise<AppClient> {
     const app = await this.owned(owner, applicationId);
+    if (app.status === "deleted") throw new AppError("app_deleted", 409, "This application was deleted on Discord: remove it from camel bots.");
     if (app.status !== "ready") throw new AppError("invalid_token", 409, "This application needs a new bot token first.");
     return this.client(applicationId);
   }
@@ -668,14 +796,48 @@ export class DiscordApps {
     if (rowCount) await opsEvent(this.#options.db, "app_gateway", applicationId, { state, detail });
   }
 
+  /**
+   * Record why the app's slash commands and buttons don't reach its bot (null: they do), as the token of `generation`
+   * found it (a newer token's check is left alone). Logged when it changes.
+   */
+  async setCommandsProblem(applicationId: Snowflake, generation: number, problem: CommandsProblem | null): Promise<void> {
+    const { rowCount } = await this.#options.db.query(
+      `update discord_apps set commands_problem_kind = $3, commands_problem = $4
+       where application_id = $1 and token_generation = $2 and (commands_problem_kind is distinct from $3 or commands_problem is distinct from $4)`,
+      [applicationId, generation, problem?.kind ?? null, problem?.detail ?? null],
+    );
+    if (rowCount) console.log(JSON.stringify({ type: "app_commands_problem", app: applicationId, kind: problem?.kind ?? null }));
+  }
+
+  /**
+   * Record that Discord refused the app's commands as a release sent them (null: it took them), unless its endpoint is
+   * the problem (that one is the gateway check's to set and clear).
+   */
+  async setRegistrationProblem(applicationId: Snowflake, generation: number, detail: string | null): Promise<void> {
+    const { rowCount } = detail === null
+      ? await this.#options.db.query("update discord_apps set commands_problem_kind = null, commands_problem = null where application_id = $1 and token_generation = $2 and commands_problem_kind = 'registration'", [applicationId, generation])
+      : await this.#options.db.query(
+          `update discord_apps set commands_problem_kind = 'registration', commands_problem = $3
+           where application_id = $1 and token_generation = $2 and commands_problem_kind is distinct from 'endpoint' and commands_problem is distinct from $3`,
+          [applicationId, generation, detail],
+        );
+    if (rowCount) console.log(JSON.stringify({ type: "app_commands_problem", app: applicationId, kind: detail === null ? null : "registration" }));
+  }
+
+  /** Record the name of the app's Activity entry point command as a sync found it (null: none). */
+  async setEntryPoint(applicationId: Snowflake, name: string | null): Promise<void> {
+    await this.#options.db.query("update discord_apps set entry_point_command = $2 where application_id = $1 and entry_point_command is distinct from $2", [applicationId, name]);
+  }
+
   /** Record what Discord said of the app's flags (the gateway learns them again after a 4014). */
   async setFlags(applicationId: Snowflake, flags: number): Promise<void> {
     await this.#options.db.query("update discord_apps set flags = $2, updated_at = now() where application_id = $1", [applicationId, flags]);
   }
 
   /**
-   * Forget an app the owner no longer wants. It must serve no bot. Its interactions endpoint and global commands are
-   * removed when its token still works; the sealed token goes with the row.
+   * Forget an app the owner no longer wants (deleted on Discord, or not). It must serve no bot (Bots.removeApp moves
+   * its bot off first). Its interactions endpoint and global commands are removed when its token still works; the
+   * sealed token goes with the row, and its gateway goes at the next reconcile.
    */
   async remove(owner: string, applicationId: Snowflake): Promise<void> {
     const app = await this.get(owner, applicationId);
@@ -684,7 +846,9 @@ export class DiscordApps {
     if (app.status === "ready") {
       try {
         const { rest } = await this.client(applicationId);
-        await rest.put(`/applications/${applicationId}/commands`, { body: [] });
+        // Its Activity entry point stays: Discord's, and refused in a bulk overwrite without it (50240).
+        const commands = (await rest.get<Array<{ type?: number }>>(`/applications/${applicationId}/commands`)) ?? [];
+        await rest.put(`/applications/${applicationId}/commands`, { body: commands.filter((command) => command.type === CommandType.PRIMARY_ENTRY_POINT) });
         await rest.patch("/applications/@me", { body: { interactions_endpoint_url: null } });
       } catch (error) {
         console.error(JSON.stringify({ type: "app_cleanup_failed", app: applicationId, error: error instanceof Error ? error.message : String(error) }));

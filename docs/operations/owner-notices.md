@@ -12,7 +12,8 @@ Every 2 minutes, on whichever node holds the `ops:owner-notices` lease:
 
 1. Every own app that runs a bot and is down is an **incident** (`app_incidents`, one open per app): `needs_token` (its
    token stopped working), `disabled`, or its gateway `offline` or `reconnecting`. A later reason replaces an earlier one
-   (the gateway's 4004 first, then `needs_token`).
+   (the gateway's 4004 first, then `needs_token`). An app `deleted` on Discord is not down: its owner deleted it, and
+   its bot's page says to remove it; an incident opened while its token was refused closes quietly.
 2. Once an incident has lasted **10 minutes**, its owner is told, once per channel:
    - **A DM from the shared camel app.** Discord allows it only when they share a server with camel, or added camel to
      their apps. A 50007 ("Cannot send messages to this user") is recorded as `unreachable` and not tried again.

@@ -52,8 +52,9 @@ test("phone: a full-screen sheet with Back and Continue docked on every step, an
   await expect(page.getByRole("heading", { name: "Name your bot" })).toBeVisible();
   await docked(page);
   await noSideScroll(page);
-  await page.getByRole("textbox", { name: "Name" }).fill("Trivia Bot For Game Night");
-  await expect(page.getByText(/Use lowercase letters/)).toBeVisible();
+  await page.getByRole("textbox", { name: "Name" }).fill("Trivia Bot For Game Night!");
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("trivia-bot-for-game-night!");
+  await expect(page.getByText(/Use letters, numbers/)).toBeVisible();
   await noSideScroll(page);
   // The longest name there is still fits: the button cuts it short, and so does the command in the preview.
   await page.getByRole("textbox", { name: "Name" }).fill("a-very-long-trivia-bot-name-here");
@@ -160,7 +161,7 @@ test("phone: connecting your own app and naming it fit, with Back and Continue d
   await expect(page.getByRole("button", { name: "Create A Very Long Name For My Trivia B" })).toBeEnabled();
 });
 
-test("phone: a brand-new user goes from the flow to the bot", async ({ page }) => {
+test("phone: a brand-new user goes from the flow to the bot", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=empty&fast");
   await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
   await expect(rail(page)).toBeHidden();

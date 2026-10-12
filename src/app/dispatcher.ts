@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, FetchOptions, FetchedMessage, SqlValue } from "../types.ts";
-import { DiscordBotHost, HostError, isSnowflake, type BotDirectory, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
-import { AGENT_LIMITS, runEvent, type CodeExecutor } from "../runtime/index.ts";
+import { DiscordBotHost, HostError, hearsMessages, isSnowflake, type BotDirectory, type DiscordApps, type DiscordRest, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { AGENT_LIMITS, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { previewSpent, type Ai } from "./ai.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
@@ -48,8 +48,11 @@ export interface DispatcherOptions {
   previewFiles?: PreviewFiles;
 }
 
-/** `retry`: it did not run for a reason that may pass (its owner could not be reached), not one that will stay. */
-export type Dispatched = { ran: false; reason: string; retry?: boolean } | { ran: true; node: string; outcome: EventOutcome };
+/**
+ * `retry`: it did not run for a reason that may pass (its owner could not be reached), not one that will stay.
+ * `skipped`: nothing of the bot's would have run it (a message to a bot without a message handler): not a drop.
+ */
+export type Dispatched = { ran: false; reason: string; retry?: boolean; skipped?: true } | { ran: true; node: string; outcome: EventOutcome };
 
 /**
  * A draft's event run against the bot's preview database (`store`), never its live one. Its AI is paid from `owner`'s
@@ -110,6 +113,12 @@ export class Dispatcher {
   private readonly options: DispatcherOptions;
   /** Events running here, for drain. */
   readonly running = new Set<Promise<unknown>>();
+  /**
+   * Versions whose handlers are being worked out here (`learnHandlers`), and when working them out last failed, for
+   * whatever reason (tried again an hour later, not on every message).
+   */
+  private readonly learning = new Map<string, Promise<void>>();
+  private readonly unlearned = new Map<string, number>();
 
   constructor(options: DispatcherOptions) { this.options = options; }
 
@@ -122,7 +131,11 @@ export class Dispatcher {
 
   private async route(event: BotEvent, hops: number): Promise<Dispatched> {
     const { versions, db } = this.options;
-    if (!(await versions.released(event.bot))) return { ran: false, reason: "the bot has no released version" };
+    const version = await versions.released(event.bot);
+    if (!version) return { ran: false, reason: "the bot has no released version" };
+    // Routing gives a bot without a message handler no messages (src/discord/messages.ts); this catches what it can't
+    // tell: a DM's bot, and a release since. Before its database is opened or its code loaded, and no Activity row.
+    if (event.kind === "message" && !hearsMessages(version)) return { ran: false, reason: "the bot has no message handler", skipped: true };
     const { rows } = await db.query("select paused from app_bots where bot = $1", [event.bot]);
     if (rows[0]?.paused) return { ran: false, reason: "the bot is paused" };
     try {
@@ -235,6 +248,13 @@ export class Dispatcher {
     // Read again here: a release may have landed since routing, and the owner runs what is current.
     const version = await versions.released(event.bot);
     if (!version) return { ran: false, reason: "the bot has no released version" };
+    if (event.kind === "message") {
+      // Released since routing, without a message handler: nothing to run, and no Activity row for it.
+      if (!hearsMessages(version)) return { ran: false, reason: "the bot has no message handler", skipped: true };
+      // A version made before handlers were kept: this message runs as it always did, and its handlers are worked out
+      // beside it (not waited for), so the next is routed by them.
+      if (!version.handlers) void this.learnHandlers(version);
+    }
     const hostLogs: EventOutcome["logs"] = [];
     const discord = await this.discordHost(event, version.manifest, hostLogs);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
@@ -243,6 +263,8 @@ export class Dispatcher {
     const done = async () => {
       if (event.kind === "schedule") await schedules.done(event).catch(error => console.error(JSON.stringify({ type: "alarm_done_failed", bot: event.bot, error: (error as Error).message })));
     };
+    // Whether it started an agent turn: as good as acting (bot_events.acted), though the turn's answer comes later.
+    let startedTurn = false;
     const host: BotHost = {
       discord,
       sql: database.sql,
@@ -255,7 +277,7 @@ export class Dispatcher {
         at: (name, when, data) => schedules.at(event.bot, name, when, data),
         cancel: name => schedules.cancel(event.bot, name),
       },
-      agent: this.agentHost(event, discord),
+      agent: this.agentHost(event, discord, () => { startedTurn = true; }),
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
     };
@@ -310,17 +332,52 @@ export class Dispatcher {
     if (hostLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...hostLogs].sort((a, b) => a.at - b.at) };
     await done();
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
-    await this.record(version, event, outcome).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
+    await this.record(version, event, outcome, discord.acted || startedTurn).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     return { ran: true, node: this.options.node, outcome };
   }
 
-  /** `ctx.agent` for a live event: the bot's agents, streaming through the event's Discord host. */
-  private agentHost(event: BotEvent, discord: DiscordBotHost): BotHost["agent"] {
+  /**
+   * Work out the handlers of a version made before they were kept, as a rollback checks a script (`loadScript`), and
+   * keep them on that version (bot_versions.handlers, only while unknown): routing reads the released version's, so a
+   * bot without a message handler gets no more messages. Once per version at a time here, tracked in `running` for
+   * drain; after a failure (a script that doesn't load, the sandbox or Postgres), not again here for an hour, and its
+   * messages are delivered as before. Never throws.
+   */
+  private learnHandlers(version: BotVersion): Promise<void> {
+    const key = `${version.bot}/${version.version}`;
+    if ((this.unlearned.get(key) ?? 0) > Date.now() - 3600_000) return Promise.resolve();
+    this.unlearned.delete(key);
+    const pending = this.learning.get(key);
+    if (pending) return pending;
+    const { pool, versions } = this.options;
+    const learning: Promise<void> = (async () => {
+      try {
+        const { handlers } = await loadScript(version.script, pool ? { pool } : {});
+        await versions.fillHandlers(version.bot, version.version, handlers);
+      } catch (error) {
+        this.unlearned.set(key, Date.now());
+        console.error(JSON.stringify({ type: "handlers_unknown", bot: version.bot, version: version.version, error: (error as Error).message }));
+      }
+    })().finally(() => {
+      this.learning.delete(key);
+      this.running.delete(learning);
+    });
+    this.learning.set(key, learning);
+    this.running.add(learning);
+    return learning;
+  }
+
+  /** `ctx.agent` for a live event: the bot's agents, streaming through the event's Discord host; `started` once a turn is. */
+  private agentHost(event: BotEvent, discord: DiscordBotHost, started: () => void): BotHost["agent"] {
     const agents = this.options.agents;
     const missing = async (): Promise<never> => { throw new HostError("Agents are not set up on this server"); };
     if (!agents) return { send: missing, stop: missing, reset: missing };
     return {
-      send: (name, key, text, options) => agents.send({ bot: event.bot, event, name, key, text, options, stream: discord }),
+      send: async (name, key, text, options) => {
+        const turn = await agents.send({ bot: event.bot, event, name, key, text, options, stream: discord });
+        started();
+        return turn;
+      },
       stop: (name, key) => agents.stop(event.bot, name, key),
       reset: (name, key) => agents.reset(event.bot, name, key),
     };
@@ -432,14 +489,21 @@ export class Dispatcher {
     );
   }
 
-  private async record(version: BotVersion, event: BotEvent, outcome: EventOutcome) {
+  /**
+   * The event's row in bot_events, with its logs. `acted`: whether its handler did something people see in Discord, or
+   * started an agent turn (DiscordBotHost.acted): the team's usage figures count a message, reaction, member join or
+   * schedule only when it did (src/ops/queries.ts USAGE_SQL). `guild` is the event's own server (null in a DM, for a
+   * schedule, and for an agent's turn or tool call started from neither). A preview's run is never recorded here
+   * (preview_runs).
+   */
+  private async record(version: BotVersion, event: BotEvent, outcome: EventOutcome, acted: boolean) {
     const { db, node } = this.options;
     const { rows } = await db.query(`
-      insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel)
-      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
+      insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel, acted, guild)
+      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning id`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
         event.kind === "command" || event.kind === "tool" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
-          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" ? event.action : null, event.user?.id ?? null, event.user?.name ?? null, event.channel]);
+          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" ? event.action : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;
     await db.query(`

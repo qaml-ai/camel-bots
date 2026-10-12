@@ -27,13 +27,13 @@ for (const entry of await readdir(folder, { recursive: true, withFileTypes: true
   const path = join(entry.parentPath, entry.name);
   if (entry.isFile() && /\.(m?[tj]s|json)$/.test(entry.name) && !path.includes("node_modules")) files[relative(folder, path)] = await readFile(path, "utf8");
 }
-const { script, manifest } = await bundleBot(files, values.entry!);
+const { script, manifest, handlers } = await bundleBot(files, values.entry!);
 v8Exec().close();
 
 const db = new pg.Pool({ connectionString: env.DATABASE_URL });
 await migrate(db);
 // Its source stays in the folder: a bot's recorded sources are its camelRun project's (the builder's), which this has none of.
-const version = await new Versions(db).create(values.bot, script, manifest);
+const version = await new Versions(db).create(values.bot, script, manifest, { handlers });
 await db.end();
 console.log(`stored ${values.bot} v${version.version} (${script.length} bytes, ${manifest.commands?.length ?? 0} commands, ${manifest.schedules?.length ?? 0} schedules)`);
 

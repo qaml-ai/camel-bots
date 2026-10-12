@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import {
   APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, MemoryBotDirectory, NOT_AVAILABLE, NOT_OURS, PgBotDirectory,
-  DiscordTimeoutError, MoveIncomplete, RateLimitedError, appCommands, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
+  DiscordApiError, DiscordTimeoutError, MoveIncomplete, RateLimitedError, appCommands, registrationDetail, bindBot, createAppInteractionHandler, moveBot, releaseBot, removeBot, syncAppCommands, type BotProfile,
 } from "../src/discord/index.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -65,16 +65,174 @@ test("syncing an app's commands overwrites them only when they differ", async ()
   const app = fakes.add();
   const appRest = new DiscordRest({ token: app.token, baseUrl: rest.url });
   const profile: BotProfile = { id: "mochi", name: "mochi", app: app.id };
-  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: true });
+  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: true, entryPoint: null });
   assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback"]);
   const ids = app.commands.map(c => c.id);
-  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: false });
+  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: false, entryPoint: null });
   assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 1);
   await syncAppCommands(appRest, app.id, profile, { commands: [manifest.commands[0]!, { name: "hello", description: "Hi" }] });
   assert.deepEqual(app.commands.map(c => c.name), ["roll", "hello"]);
   assert.equal(app.commands[0].id, ids[0], "a command that stays keeps its id");
   await syncAppCommands(appRest, app.id, profile, null);
   assert.deepEqual(app.commands, []);
+});
+
+/**
+ * Discord's documented rules for a bulk overwrite of global chat-input commands (Application Commands: "Registering a
+ * Command", the limits and the name regex), as a dry run: every problem it would refuse the whole overwrite for.
+ */
+function discordRefuses(defs: Array<Record<string, any>>): string[] {
+  const problems: string[] = [];
+  const NAME = /^[-_\p{L}\p{N}\p{sc=Deva}\p{sc=Thai}]{1,32}$/u;
+  const named = (at: string, def: { name?: unknown; description?: unknown }) => {
+    if (typeof def.name !== "string" || !NAME.test(def.name) || def.name !== def.name.toLowerCase()) problems.push(`${at}: name`);
+    if (typeof def.description !== "string" || [...def.description].length < 1 || [...def.description].length > 100) problems.push(`${at}: description`);
+  };
+  const total = (def: any): number => def.name.length + def.description.length
+    + (def.options ?? []).reduce((n: number, o: any) => n + total(o), 0) + (def.choices ?? []).reduce((n: number, c: any) => n + c.name.length + String(c.value).length, 0);
+  if (defs.length > 100) problems.push("more than 100 global chat-input commands");
+  if (new Set(defs.map(d => d.name)).size !== defs.length) problems.push("two commands share a name");
+  for (const def of defs) {
+    const at = `/${def.name}`;
+    named(at, def);
+    if (def.type !== 1) problems.push(`${at}: type`);
+    if (!def.contexts.every((c: number) => [0, 1, 2].includes(c)) || !def.integration_types.every((t: number) => [0, 1].includes(t))) problems.push(`${at}: contexts`);
+    if ("default_member_permissions" in def && def.default_member_permissions !== null && !/^\d+$/.test(def.default_member_permissions)) problems.push(`${at}: permissions`);
+    if (total(def) > 8000) problems.push(`${at}: over 8000 characters`);
+    const options = def.options ?? [];
+    if (options.length > 25) problems.push(`${at}: more than 25 options`);
+    if (new Set(options.map((o: any) => o.name)).size !== options.length) problems.push(`${at}: two options share a name`);
+    if (options.findIndex((o: any) => !o.required) < options.findLastIndex((o: any) => o.required)) problems.push(`${at}: a required option after an optional one`);
+    for (const option of options) {
+      named(`${at} ${option.name}`, option);
+      if (![3, 4, 5, 6, 7, 8, 9, 10, 11].includes(option.type)) problems.push(`${at} ${option.name}: type`);
+      if (option.choices) {
+        if (![3, 4, 10].includes(option.type) || option.choices.length > 25) problems.push(`${at} ${option.name}: choices`);
+        for (const choice of option.choices) {
+          if ([...choice.name].length < 1 || [...choice.name].length > 100) problems.push(`${at} ${option.name}: a choice's name`);
+          const ok = option.type === 3 ? typeof choice.value === "string" && choice.value.length >= 1 && choice.value.length <= 100
+            : option.type === 4 ? Number.isSafeInteger(choice.value) : typeof choice.value === "number";
+          if (!ok) problems.push(`${at} ${option.name}: a choice's value`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+test("dry run: a moderation bot's 25 commands (moxy-core's shape) are a bulk overwrite Discord takes; moderation changes nothing in it", () => {
+  const user = (name = "user") => ({ name, description: "Who", type: "user" as const, required: true });
+  const reason = { name: "reason", description: "Why (shown in the audit log)", type: "string" as const };
+  const names = ["boosts", "close", "mute", "voteadd", "ban", "kick", "voteremove", "ticketpanel", "votes", "setmembers", "mediapost", "basefind", "review", "rules",
+    "legit", "legitvotes", "welcometest", "eula", "update", "announce", "giveaway", "gcreate", "giveawayremove", "gremove", "embed"];
+  const options: Record<string, any[]> = {
+    ban: [user(), reason, { name: "days", description: "Delete their messages from the last N days", type: "integer", choices: [0, 1, 7].map(n => ({ name: `${n} days`, value: n })) }],
+    kick: [reason, user()],
+    mute: [user(), { name: "minutes", description: "For how long", type: "integer", required: true }, reason],
+    voteadd: [user("member"), { name: "votes", description: "How many", type: "integer" }],
+    voteremove: [user("member"), { name: "votes", description: "How many", type: "integer" }],
+    giveaway: [{ name: "prize", description: "x".repeat(100), type: "string", required: true }, { name: "channel", description: "Where", type: "channel" }, { name: "winners", description: "How many", type: "number" }],
+  };
+  const commands = names.map(name => ({ name, description: `${name}: ${"🎉".repeat(20)}`.slice(0, 100), ...(options[name] ? { options: options[name] } : {}) }));
+  const defs = appCommands({ id: "moxy", name: "moxy-core" }, { commands, moderation: true } as any);
+  assert.equal(defs.length, 25);
+  assert.deepEqual(discordRefuses(defs as any), []);
+  assert.deepEqual(defs, appCommands({ id: "moxy", name: "moxy-core" }, { commands }), "moderation isn't part of what is registered");
+  assert.ok(defs.every(def => def.default_member_permissions === null), "everyone sees them; the server's Integrations settings can hide them");
+  const ban = defs.find(def => def.name === "ban")!;
+  assert.deepEqual(discordRefuses([{ ...ban, name: "softban", options: [{ ...ban.options[1]! }, { ...ban.options[0]! }] }]), ["/softban: a required option after an optional one"], "the dry run does refuse");
+});
+
+test("Discord refusing a release's commands (one bad command fails the whole overwrite) leaves the old ones, and the bot page says so until a release goes through", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: SHARED, apiBase: rest.url });
+  const admin = { directory, registrar: new CommandRegistrar({ rest: new DiscordRest({ token: "shared-token", baseUrl: rest.url }), applicationId: SHARED, directory }), apps };
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await releaseBot(admin, "mochi", manifest);
+  assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback"]);
+
+  const working = rest.handler;
+  // Discord refuses the overwrite as a whole for one command it won't take, and keeps what it had.
+  rest.handler = async req => req.method === "PUT" && req.path === `/applications/${app.id}/commands` && req.body.some((c: any) => c.name === "ban")
+    ? { status: 400, body: { code: 50035, message: "Invalid Form Body", errors: { 2: { description: { _errors: [{ code: "BASE_TYPE_BAD_LENGTH", message: "Must be between 1 and 100 in length." }] } } } } }
+    : working(req);
+  try {
+    await assert.rejects(releaseBot(admin, "mochi", { commands: [...manifest.commands, { name: "ban", description: "Ban someone" }], moderation: true } as any), /50035/);
+  } finally {
+    rest.handler = working;
+  }
+  assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback"], "the old commands stay");
+  assert.deepEqual((await apps.find(app.id))!.commandsProblem, {
+    kind: "registration",
+    detail: "Discord didn't take mochi's slash commands (Discord refused them: Must be between 1 and 100 in length.), so Discord still shows the ones it had before, and new ones are missing. camel tries again every 5 minutes; publishing the bot again tries now.",
+  });
+  // An endpoint problem isn't the release's to clear.
+  await releaseBot(admin, "mochi", { commands: [...manifest.commands, { name: "ban", description: "Ban someone" }] });
+  assert.deepEqual(app.commands.map(c => c.name), ["roll", "feedback", "ban"]);
+  assert.equal((await apps.find(app.id))!.commandsProblem, null, "cleared once a release goes through");
+  await apps.setCommandsProblem(app.id, (await apps.find(app.id))!.generation, { kind: "endpoint", detail: "elsewhere" });
+  await releaseBot(admin, "mochi", manifest);
+  assert.equal((await apps.find(app.id))!.commandsProblem?.kind, "endpoint");
+});
+
+/** The Activity entry point Discord makes for an app when Activities are switched on, as its GET of commands shows it. */
+const entryPoint = (app: { id: string }) => ({
+  id: "1400000000000000001", application_id: app.id, version: "1400000000000000002", type: 4, name: "launch", description: "",
+  handler: 2, integration_types: [0, 1], contexts: [0, 1, 2], dm_permission: true, nsfw: false, default_member_permissions: null,
+});
+
+test("an app's Activity entry point is kept, as Discord gave it, in every overwrite; it is never compared or removed", async () => {
+  const app = fakes.add();
+  const appRest = new DiscordRest({ token: app.token, baseUrl: rest.url });
+  const profile: BotProfile = { id: "mochi", name: "mochi", app: app.id };
+  const entry = entryPoint(app);
+  app.commands = [structuredClone(entry)];
+  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: true, entryPoint: "launch" });
+  const [put] = rest.find("PUT", `/applications/${app.id}/commands`);
+  assert.deepEqual(put!.body.map((c: any) => c.name), ["roll", "feedback", "launch"]);
+  assert.deepEqual(put!.body[2], entry, "the entry point goes back unchanged");
+  assert.deepEqual(app.commands.find(c => c.type === 4), entry);
+  // Only the bot's commands are compared: nothing to send while they match.
+  assert.deepEqual(await syncAppCommands(appRest, app.id, profile, manifest), { changed: false, entryPoint: "launch" });
+  assert.equal(rest.find("PUT", `/applications/${app.id}/commands`).length, 1);
+  // The bot's commands gone (a move back to the camel app, a delete): the entry point stays.
+  await syncAppCommands(appRest, app.id, profile, null);
+  assert.deepEqual(app.commands, [entry]);
+});
+
+test("a release under an app with an Activity entry point goes through and keeps it; the bot page names it", { skip }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: SHARED, apiBase: rest.url });
+  const admin = { directory, registrar: new CommandRegistrar({ rest: new DiscordRest({ token: "shared-token", baseUrl: rest.url }), applicationId: SHARED, directory }), apps };
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  app.commands = [entryPoint(app)];
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await releaseBot(admin, "mochi", manifest);
+  assert.deepEqual(app.commands.map(c => [c.name, c.type ?? 1]), [["roll", 1], ["feedback", 1], ["launch", 4]]);
+  const found = (await apps.find(app.id))!;
+  assert.deepEqual([found.entryPoint, found.commandsProblem], ["launch", null]);
+  // Without one (switched off in the portal), as before.
+  app.commands = app.commands.filter(c => c.type !== 4);
+  await releaseBot(admin, "mochi", { commands: [{ name: "hello", description: "Hi" }] });
+  assert.deepEqual(app.commands.map(c => c.name), ["hello"]);
+  assert.equal((await apps.find(app.id))!.entryPoint, null);
+  // Removing the app (its bot moved away first) clears the bot's commands and keeps an entry point.
+  app.commands.push(entryPoint(app));
+  await moveBot(admin, "mochi", null);
+  assert.deepEqual(app.commands.map(c => c.name), ["launch"]);
+  await apps.remove(ANA, app.id);
+  assert.deepEqual(app.commands.map(c => c.name), ["launch"]);
+});
+
+test("Discord's 50240 (an overwrite without the entry point) is said plainly", () => {
+  const refused = new DiscordApiError("PUT", "PUT /applications/:id/commands", 400, { code: 50240, message: "You cannot remove this app's Entry Point command in a bulk update operation." });
+  assert.equal(registrationDetail("protect-bot", refused),
+    "Discord didn't take protect-bot's slash commands (Discord wants the app's Discord Activity entry point command kept in every update, and this one left it out), so Discord still shows the ones it had before, and new ones are missing. camel tries again every 5 minutes; publishing the bot again tries now.");
 });
 
 test("moving a bot to its own app and back moves its commands, and releases go where it is", { skip }, async () => {
@@ -292,7 +450,7 @@ test("Discord not answering, or limiting all of the bot's requests, stops a bot'
 test("an app's interactions are verified with its own key and go to its one bot", async () => {
   const directory = new MemoryBotDirectory();
   await directory.upsertBot({ id: "mochi", name: "mochi" });
-  await directory.setManifest("mochi", { commands: [...manifest.commands, { name: "secret", description: "Shh", ephemeral: true }] });
+  await directory.setManifest("mochi", { commands: [...manifest.commands, { name: "secret", description: "Shh", ephemeral: true }, { name: "purge", description: "Mods", requires: ["manageMessages"] }] });
   const app = { id: "700000000000000101", keys: ed25519() };
   await directory.setApp("mochi", app.id);
   let ready = true;
@@ -318,6 +476,11 @@ test("an app's interactions are verified with its own key and go to its one bot"
   assert.deepEqual(dispatched.map(e => [e.kind, e.bot, (e as CommandEvent).name, (e as CommandEvent).options]), [["command", "mochi", "roll", { sides: 20 }]]);
   assert.deepEqual((await post({ ...base(), type: 2, data: { id: "1", name: "secret", type: 1 } })).body, { type: 5, data: { flags: 64 } });
   assert.equal((await post({ ...base(), type: 2, data: { id: "1", name: "gone", type: 1 } })).body.data.content, NOT_AVAILABLE);
+  // A command's requires holds whatever Discord's own check let through (a server's Integrations settings, a stale registration).
+  assert.equal((await post({ ...base(), type: 2, member: { user: USER, permissions: "0" }, data: { id: "1", name: "purge", type: 1 } })).body.data.content, "You need Manage Messages to use this command.");
+  // A user option's id is resolved to their name.
+  await post({ ...base(), type: 2, data: { id: "1", name: "roll", type: 1, options: [{ name: "sides", type: 4, value: 6 }], resolved: { users: { [ANA]: USER } } } });
+  assert.deepEqual((dispatched.pop() as CommandEvent).resolved, { users: { [ANA]: { id: ANA, name: "Ana" } } });
   // Its modal command opens the form; the form's submit is the bot's.
   const opened = await post({ ...base(), type: 2, data: { id: "1", name: "feedback", type: 1 } });
   assert.equal(opened.body.type, 9);

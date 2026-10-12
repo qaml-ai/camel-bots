@@ -8,9 +8,13 @@
  * A DM goes to the bot whose message it replies to, or else the bot the user last used a command or component of
  * (`BotDirectory.dmBot`); one that goes to camel-builder (`dmTarget`) is no bot's. Messages by bots and webhooks are
  * ignored, so bots can't loop each other.
+ *
+ * Who a message is for is decided as above whatever their code; then a bot whose released code has no message handler
+ * (`hearsMessages`) gets no event, so a channel's chat costs a bot of slash commands nothing: no inbox row, no run, no
+ * Activity row. A DM's bot is checked when it runs instead (src/app/dispatcher.ts), as its handlers aren't at hand here.
  */
 
-import type { Attachment, MessageEvent, Snowflake } from "../types.ts";
+import type { Attachment, HandlerName, MessageEvent, Snowflake } from "../types.ts";
 import { displayName, snowflakeTime, type RawMessage } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
@@ -47,6 +51,12 @@ export function addressesOwnBot(bot: BotProfile, content: string, appName?: stri
   const names = [bot.name === FALLBACK_HANDLE ? "" : bot.name, appName?.normalize("NFC").trim() ?? ""].filter(Boolean);
   return names.some(name => new RegExp(`^${escape(name)}${SEPARATED}`, "iu").test(text));
 }
+
+/**
+ * Whether a bot's released code answers messages: its handlers have `message`, or they aren't known (a version made
+ * before they were kept), when it gets every message it would have before.
+ */
+export const hearsMessages = (bot: { handlers?: HandlerName[] }) => !bot.handlers || bot.handlers.includes("message");
 
 const IS_VOICE_MESSAGE = 1 << 13;
 
@@ -102,7 +112,8 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   }
 
   const bots = await directory.guildBots(message.guild_id);
-  if (bots.length === 0) return [];
+  // Every bot counts for who is bound or alone (a mention's bot), but only one that answers messages gets an event.
+  if (!bots.some(hearsMessages)) return [];
   const appMentioned =
     (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
   // A message in a thread is in its parent channel too; only look the parent up when a binding could depend on it.
@@ -111,11 +122,12 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   const where = (channels: Snowflake[]) => channels.includes(message.channel_id) || (parent !== null && channels.includes(parent));
   const inChannel = bots.filter((b) => where(b.channels));
   const events: MessageEvent[] = [];
-  for (const { bot, channels } of bots) {
+  for (const guildBot of bots) {
+    const { bot, channels } = guildBot;
     const addressed = repliedBot === bot.id || addresses(bot, message.content);
     const bound = where(channels);
     const mentioned = appMentioned && ((inChannel.length === 1 && bound) || (inChannel.length === 0 && bots.length === 1));
-    if (addressed || bound || mentioned) events.push(event(bot.id, addressed || mentioned));
+    if ((addressed || bound || mentioned) && hearsMessages(guildBot)) events.push(event(bot.id, addressed || mentioned));
   }
   return events;
 }

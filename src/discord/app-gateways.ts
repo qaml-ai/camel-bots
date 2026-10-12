@@ -12,6 +12,19 @@
  * asks Discord who it is; a 401 marks it `needs_token` (the app's REST client does), and the next reconcile takes it
  * offline, so its owner sees it needs a new token within minutes.
  *
+ * The same check sees that the app's slash commands and buttons reach its bot (`#audit`): its Interactions Endpoint URL
+ * must be camel's, and its global commands its bot's released ones. Discord forgets neither by itself, but the URL is a
+ * field of the app's General Information page in the Developer Portal, which a save of that page from a tab opened before
+ * camel set it empties again; Discord then sends interactions over the gateway, where nothing answered them ("The
+ * application did not respond"). An empty URL is set again (at once when an interaction arrives over the gateway, which
+ * is answered with a word to try again); one pointing elsewhere is the owner's to change, and is recorded for them
+ * (`DiscordApps.setCommandsProblem`), like commands Discord didn't take.
+ *
+ * An app deleted on Discord is refused the same way, so every minute the reconcile also has `DiscordApps.checkDue` ask
+ * Discord whether the apps not connected here still exist (those whose token was refused, and ready ones with no
+ * bot), each at most every `goneCheckMs`: one that doesn't is marked `deleted` (`checkGone` says how it is told from a
+ * token reset).
+ *
  * On drain, `handoff()` closes every connection resumably and saves its session under `app:<id>:<generation>:<intents>`
  * (gateway-state.ts); the next node to connect that app with that token resumes it, so what Discord sent in between
  * still reaches the bot. Each connection change is logged (`app_gateway_ready`, `_resumed`, `_closed`, `_stalled`) and
@@ -34,15 +47,18 @@
  */
 
 import type { BotEvent, Snowflake } from "../types.ts";
-import { Intents, type RawMessage } from "./api.ts";
-import { AppFlags, TOKEN_RESET_DETAIL, appIntents, type AppClient, type AppGateway, type AppRecord, type DiscordApps } from "./apps.ts";
+import { Intents, InteractionType, MessageFlags, ResponseType, type RawInteraction, type RawMessage } from "./api.ts";
+import { AppFlags, TOKEN_RESET_DETAIL, appIntents, discordFailure, type AppClient, type AppGateway, type AppRecord, type CommandsProblem, type DiscordApps } from "./apps.ts";
+import { registrationDetail, syncAppCommands } from "./commands.ts";
 import type { BotDirectory } from "./directory.ts";
 import { Gateway, SessionLimitError, dispatchKey, type DispatchMeta, type SessionLimit } from "./gateway.ts";
 import { MEMBER_TYPES, REACTION_TYPES, routeAppMember, routeAppReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
 import type { GatewaySessionStore } from "./gateway-state.ts";
 import { appGuildEvent, appGuildInstalled, appGuildRemoved, type AppGuildEvent } from "./guilds.ts";
-import { routeAppMessage } from "./messages.ts";
+import { hearsMessages, routeAppMessage } from "./messages.ts";
+import { DiscordTimeoutError } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
+import { channelVisibility } from "./visibility.ts";
 
 export interface AppGatewaysOptions {
   apps: DiscordApps;
@@ -62,8 +78,10 @@ export interface AppGatewaysOptions {
    */
   unheard?(bot: string, guild: Snowflake, channel: Snowflake): Promise<unknown>;
   intervalMs?: number;
-  /** How often each connected app's token is checked with Discord (default 5 minutes). */
+  /** How often each connected app's token, interactions endpoint and commands are checked with Discord (default 5 minutes). */
   checkMs?: number;
+  /** How often each app not connected here is asked about on Discord (`DiscordApps.checkDue`; default 15 minutes). */
+  goneCheckMs?: number;
   /** How long a connection may stay down (not READY or RESUMED) before the watchdog connects it afresh (default 2 minutes). */
   staleMs?: number;
   /** After a connection fails for good (a fatal close), how long before it is tried again. */
@@ -94,8 +112,10 @@ interface Connection {
   gateway: Gateway | null;
   /** The app's REST client for this token (null until connected). */
   rest: AppClient["rest"] | null;
-  /** When its token was last checked with Discord. */
+  /** When its token, endpoint and commands were last checked with Discord (0: at the next reconcile). */
   checkedAt: number;
+  /** The check under way, if any. */
+  auditing: Promise<void> | null;
   /** When the watchdog first saw it down (null: up). */
   downSince: number | null;
   /** Its state writes, in order. */
@@ -108,6 +128,9 @@ interface Connection {
 /** A session is resumed only with the token and intents it was made with (a resume keeps the old intents). */
 const sessionKey = (app: Snowflake, generation: number, intents: number) => `app:${app}:${generation}:${intents}`;
 const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
+
+/** The answer to an interaction that came over the gateway, while camel points the app's endpoint back at itself. */
+export const OVER_GATEWAY = "This bot's commands were reconnecting to camel bots. Try that again in a few seconds.";
 
 const DAY_MS = 86_400_000;
 const CONTENT = AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED;
@@ -123,6 +146,9 @@ export class AppGateways {
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<void> | null = null;
   #stopped = false;
+  /** When the last `checkDue` started, and whether it is still going. */
+  #goneCheckedAt = 0;
+  #goneChecking = false;
 
   constructor(options: AppGatewaysOptions) {
     this.#options = options;
@@ -203,16 +229,20 @@ export class AppGateways {
           continue;
         }
       }
-      if (connection?.gateway && connection.rest && Date.now() - connection.checkedAt >= (this.#options.checkMs ?? 300_000)) {
-        // A 401 marks the token generation needs_token (the client's onUnauthorized); the next reconcile drops it.
-        connection.checkedAt = Date.now();
-        void connection.rest.get("/users/@me").catch(() => undefined);
-      }
+      if (connection?.gateway && connection.rest && Date.now() - connection.checkedAt >= (this.#options.checkMs ?? 300_000)) this.#check(connection);
+    }
+    // Deleted on Discord? In the background, at most a minute apart, so slow answers never hold up a reconcile.
+    if (!this.#goneChecking && Date.now() - this.#goneCheckedAt >= Math.min(60_000, this.#options.goneCheckMs ?? 900_000)) {
+      this.#goneChecking = true;
+      this.#goneCheckedAt = Date.now();
+      void this.#options.apps.checkDue({ everyMs: this.#options.goneCheckMs ?? 900_000, limit: 10 })
+        .catch((error) => this.#error(error))
+        .finally(() => (this.#goneChecking = false));
     }
   }
 
   async #connect(app: AppRecord): Promise<void> {
-    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), activity: app.activity, name: app.name, owner: app.owner, gateway: null, rest: null, checkedAt: Date.now(), downSince: null, recorded: Promise.resolve(), retryAt: null };
+    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), activity: app.activity, name: app.name, owner: app.owner, gateway: null, rest: null, checkedAt: 0, auditing: null, downSince: null, recorded: Promise.resolve(), retryAt: null };
     const record = (state: AppGateway["state"], detail: string | null = null) => {
       connection.recorded = connection.recorded
         .then(() => this.#options.apps.setGateway(app.applicationId, app.generation, state, detail))
@@ -250,12 +280,17 @@ export class AppGateways {
       connection.gateway = gateway;
       gateway.on("dispatch", (type: string, data: unknown, _shard: number, meta?: DispatchMeta) => {
         this.#options.threads?.observe(type, data);
+        const visibility = channelVisibility(type, data);
+        if (visibility && this.#options.directory.channelVisibility) {
+          this.#track(this.#options.directory.channelVisibility(app.applicationId, visibility).catch((error) => this.#error(error)));
+        }
         if (type === "GUILD_CREATE" || type === "GUILD_UPDATE" || type === "GUILD_DELETE") {
           // Its fields copied now (appGuildEvent), so a big server's payload isn't held while the row is written.
           const guild = appGuildEvent(type, data);
           if (guild) this.#track(this.#guild(app.applicationId, guild));
           return;
         }
+        if (type === "INTERACTION_CREATE") return this.#overGateway(connection, client.rest, data as RawInteraction);
         if (type !== "MESSAGE_CREATE" && !(type in REACTION_TYPES) && !(type in MEMBER_TYPES)) return;
         const done = (async () => {
           const bot = await this.#options.directory.appBot(app.applicationId);
@@ -274,6 +309,9 @@ export class AppGateways {
             }
             return;
           }
+          // A message it would hear, but its released code has no message handler (when known): nothing would run, so
+          // no inbox row either. Heard all the same (it is added there), so not `unheard`.
+          if (type === "MESSAGE_CREATE" && !hearsMessages(bot)) return;
           const key = `app:${app.applicationId}:${type === "MESSAGE_CREATE" ? `MESSAGE_CREATE:${(data as RawMessage).id}` : dispatchKey(type, meta)}`;
           if (this.#options.inbox) return void (await this.#options.inbox(key, events));
           if (this.#options.claim && !(await this.#options.claim(key))) return;
@@ -344,6 +382,76 @@ export class AppGateways {
   #track(done: Promise<void>): void {
     this.#handling.add(done);
     void done.finally(() => this.#handling.delete(done));
+  }
+
+  /** Check the app now, unless a check is under way. */
+  #check(connection: Connection): void {
+    connection.checkedAt = Date.now();
+    connection.auditing ??= this.#audit(connection)
+      .catch((error) => this.#error(error))
+      .finally(() => (connection.auditing = null));
+  }
+
+  /**
+   * Discord sends an app's interactions over the gateway only while it has no Interactions Endpoint URL: answer this one
+   * (privately: try again), and point the URL back at camel now.
+   */
+  #overGateway(connection: Connection, rest: AppClient["rest"], interaction: RawInteraction): void {
+    log("app_interaction_over_gateway", { app: connection.app, generation: connection.generation });
+    if (interaction.type !== InteractionType.PING && interaction.type !== InteractionType.AUTOCOMPLETE && interaction.id && interaction.token) {
+      void rest.post(`/interactions/${interaction.id}/${interaction.token}/callback`, {
+        auth: false, retries: 0, body: { type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content: OVER_GATEWAY, flags: MessageFlags.EPHEMERAL } },
+      }).catch((error) => this.#error(error));
+    }
+    this.#check(connection);
+  }
+
+  /**
+   * Whether the app's token still works (a 401 marks its generation needs_token: the client's onUnauthorized, and the
+   * next reconcile drops it), and whether its slash commands and buttons reach its bot: its Interactions Endpoint URL
+   * set to camel's when it is empty, and its global commands made its bot's released ones when they differ. What camel
+   * can't put right is recorded for its owner, and cleared once it is fine. Discord not answering in time changes nothing.
+   */
+  async #audit(connection: Connection): Promise<void> {
+    const rest = connection.rest;
+    if (!rest) return;
+    const { apps, directory } = this.#options;
+    const fields = { app: connection.app, generation: connection.generation };
+    const found = await rest.get<{ interactions_endpoint_url?: string | null }>("/applications/@me");
+    const ours = apps.interactionsUrl(connection.app);
+    const url = found.interactions_endpoint_url || null;
+    let problem: CommandsProblem | null = null;
+    if (!url) {
+      try {
+        await rest.patch("/applications/@me", { body: { interactions_endpoint_url: ours }, retries: 0 });
+        log("app_endpoint_restored", fields);
+      } catch (error) {
+        if (error instanceof DiscordTimeoutError) throw error;
+        problem = {
+          kind: "endpoint",
+          detail: `${discordFailure(`Discord didn't take camel's interactions endpoint for ${connection.name}`, error, connection.app)}, so its slash commands and buttons don't reach the bot ("The application did not respond"). camel tries again every 5 minutes.`,
+        };
+      }
+    } else if (url !== ours) {
+      problem = {
+        kind: "endpoint",
+        detail: `${connection.name}'s Interactions Endpoint URL is ${url}, not camel's, so Discord sends its slash commands and buttons there and they never reach the bot ("The application did not respond"). Empty that field on the app's General Information page in the Developer Portal and save: camel sets its own again.`,
+      };
+    }
+    if (!problem) {
+      const bot = await directory.appBot(connection.app);
+      if (bot) {
+        try {
+          const { changed, entryPoint } = await syncAppCommands(rest, connection.app, bot, await directory.manifest(bot.id));
+          if (changed) log("app_commands_restored", { ...fields, bot: bot.id });
+          await apps.setEntryPoint(connection.app, entryPoint);
+        } catch (error) {
+          if (error instanceof DiscordTimeoutError) throw error;
+          problem = { kind: "registration", detail: registrationDetail(bot.name, error, connection.app) };
+        }
+      }
+    }
+    await apps.setCommandsProblem(connection.app, connection.generation, problem);
   }
 
   #error(error: unknown): void {

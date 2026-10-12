@@ -13,6 +13,8 @@ test("the provider's refusals are known by their words or stop reason", () => {
     "Provider stopped with: SAFETY",
     "Provider stopped with: PROHIBITED_CONTENT",
     "Provider finish_reason: content_filter",
+    "Response incomplete: content_filter",
+    "incomplete: content_filter",
     "Output blocked by content filtering policy",
     "400 {\"stop_reason\":\"refusal\"}",
   ]) assert.equal(providerRefusal(error), true, error);
@@ -24,6 +26,7 @@ test("anything else is a failure", () => {
     "529 overloaded_error: Overloaded",
     "Provider stopped with: MAX_TOKENS",
     "Provider stopped with: MALFORMED_FUNCTION_CALL",
+    "Response incomplete: max_output_tokens",
     "fetch failed",
     "TypeError: refusal is not defined",
     "",
