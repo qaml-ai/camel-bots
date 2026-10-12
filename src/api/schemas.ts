@@ -57,7 +57,7 @@ export const Bot = z.object({
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
   releasedVersion: z.number().int().nullable(),
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
-  lastActivityAt: z.string().nullable().describe("ISO 8601: when it was last used: its latest event but those it ignored (an event's `ignored`)"),
+  lastActivityAt: z.string().nullable().describe("ISO 8601: when it was last used: its latest event but one it ignored (an event's `ignored`), or one that failed other than a command or interaction"),
   bindings: z.array(Binding),
   notAddedChannels: z.array(z.object({
     channelId: snowflake, channelName: z.string().nullable().describe("When the app could see it"), failures: z.number().int(), lastAt: z.string().describe("ISO 8601"),

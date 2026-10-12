@@ -30,7 +30,7 @@ export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name
   const who = event.user?.name ?? null;
   const where = event.channelName ? `#${event.channelName}` : null;
   if (!event.ok) return { who: null, action: "Failed on", code: eventSubject(bot, event), forWhom: who, where };
-  if (wasIgnored(event)) return { who: null, action: ignoredAction(bot, event), code: null, forWhom: null, where: event.kind === "member" ? null : where };
+  if (wasIgnored(event)) return { who: null, action: ignoredAction(event), code: null, forWhom: null, where: event.kind === "member" ? null : where };
   if (event.kind === "command") return { who, action: "used", code: commandText(bot, event.name ?? ""), forWhom: null, where };
   if (event.kind === "interaction") return { who, action: event.name ? "clicked" : "clicked a button", code: event.name ?? null, forWhom: null, where };
   if (event.kind === "schedule") return { who: null, action: "Ran on schedule", code: event.name ?? null, forWhom: null, where };
@@ -49,20 +49,23 @@ export function wasIgnored(event: Pick<Activity, "ignored">): boolean {
   return event.ignored === true;
 }
 
-/** What it let be, in plain words: "Saw a message, didn't reply", "Ran its daily schedule, didn't post anything". */
-function ignoredAction(bot: ActivityBot, event: Pick<Activity, "kind" | "name">): string {
+/**
+ * What it let be, in plain words: "Saw a message, didn't reply", 'Ran its "morning-post" schedule, didn't post
+ * anything'. A schedule's name, when it has one, is only its name: it may run at any interval.
+ */
+function ignoredAction(event: Pick<Activity, "kind" | "name">): string {
   if (event.kind === "reaction") return "Saw a reaction, didn't respond";
   if (event.kind === "member") return event.name === "leave" ? "Saw someone leave, didn't respond" : "Saw someone join, didn't respond";
-  if (event.kind === "schedule") return `Ran ${eventSubject(bot, event)}, didn't post anything`;
+  if (event.kind === "schedule") return event.name ? `Ran its "${event.name}" schedule, didn't post anything` : "Ran on schedule, didn't post anything";
   return "Saw a message, didn't reply";
 }
 
 /**
  * The rows Activity shows, in order: only problems while they're filtered (`problemsOnly`); otherwise everything but
- * what it ignored, unless `showIgnored` ("Show messages it didn't respond to").
+ * what it ignored, unless `showIgnored` ("Show messages it didn't respond to"). A problem always shows.
  */
 export function shownEvents<T extends Pick<Activity, "ok" | "ignored">>(events: readonly T[], { problemsOnly, showIgnored }: { problemsOnly: boolean; showIgnored: boolean }): T[] {
-  return events.filter((event) => (problemsOnly ? !event.ok : showIgnored || !wasIgnored(event)));
+  return events.filter((event) => !event.ok || (!problemsOnly && (showIgnored || !wasIgnored(event))));
 }
 
 /** A row as one sentence, for screen readers as it arrives: "kit used /mochi roll in #dice-tower". */

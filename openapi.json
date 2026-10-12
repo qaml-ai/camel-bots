@@ -2800,7 +2800,7 @@
           },
           "lastActivityAt": {
             "nullable": true,
-            "description": "ISO 8601: when it was last used: its latest event but those it ignored (an event's `ignored`)",
+            "description": "ISO 8601: when it was last used: its latest event but one it ignored (an event's `ignored`), or one that failed other than a command or interaction",
             "type": "string"
           },
           "bindings": {

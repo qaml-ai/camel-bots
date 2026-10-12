@@ -902,7 +902,7 @@ export interface components {
             releasedVersion: number | null;
             /** @description The draft differs from the released version (true when nothing is released) */
             draftChanged: boolean;
-            /** @description ISO 8601: when it was last used: its latest event but those it ignored (an event's `ignored`) */
+            /** @description ISO 8601: when it was last used: its latest event but one it ignored (an event's `ignored`), or one that failed other than a command or interaction */
             lastActivityAt: string | null;
             bindings: components["schemas"]["Binding"][];
             /** @description Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code */

@@ -315,8 +315,8 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.paused, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
-        -- When it was last used: its latest event but those it ignored (IGNORED_SQL), as Activity shows them by default.
-        (select e.at from bot_events e where e.bot = b.bot and not ${IGNORED_SQL("e")} order by e.id desc limit 1) as last_activity,
+        -- When it was last used (LAST_USED_SQL): not what it ignored, nor most failures.
+        (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
         v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
@@ -1501,11 +1501,19 @@ export const previewStore = (bot: string, generation: number) => `${bot}--previe
 /**
  * Whether a bot event (bot_events `e`) is one its bot ran on and ignored: a message, reaction, member join or leave, or
  * schedule for which it did nothing people see in Discord (bot_events.acted false). What the team's usage figures call
- * heard (src/ops/queries.ts USAGE_SQL, the one definition), so its owner's "Last used" means what their "used" does.
- * Never a command, button or form, the bot's AI at work (its agent's turns and tool calls), a failure, or an event
- * recorded before what bots did was (migrations/063): those count as use as they always did.
+ * heard (src/ops/queries.ts USAGE_SQL, the one definition). Never a command, button or form, the bot's AI at work (its
+ * agent's turns and tool calls), a failure, or an event recorded before what bots did was (migrations/063): Activity
+ * always shows those.
  */
 const IGNORED_SQL = (e: string) => `(${USAGE_SQL(e)} = 'heard')`;
+
+/**
+ * Whether a bot event moves its owner's "Last used": not one it ignored (IGNORED_SQL), and when it failed, only a command
+ * or interaction (someone chose to use the bot) or one recorded before acted was (as it always did). A message,
+ * reaction, member join or leave, schedule, or its AI's turn or tool call that failed doesn't, so a bot that crashes on
+ * every message doesn't look used; the message or command that started an AI turn counted already.
+ */
+const LAST_USED_SQL = (e: string) => `(not ${IGNORED_SQL(e)} and (${e}.ok or ${e}.kind in ('command', 'interaction') or ${e}.acted is null))`;
 
 const EVENT_COLUMNS = `e.id, e.version, e.kind, e.ok, e.reason, e.error, e.wall_ms, e.cpu_ms, e.at, e.name, e.user_id, e.user_name, c.name as channel_name,
   ${IGNORED_SQL("e")} as ignored`;

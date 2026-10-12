@@ -1211,7 +1211,7 @@ test("the web lets a server's owner, an Administrator or Manage Server add bots 
   assert.deepEqual(await camelIn(), [false]);
 });
 
-test("a bot's Last used counts real use: not what it saw and ignored; commands, its AI, and events from before that was recorded do", { timeout: 60_000 }, async t => {
+test("a bot's Last used counts real use: not what it ignored, nor a failed message; commands, its AI, and events from before that was recorded do", { timeout: 60_000 }, async t => {
   const { db, call, create, ana } = await appsNode(t);
   const bot = await create(ana, "mochi");
   const lastUsed = async () => (await call(ana, "GET", `/api/bots/${bot}`)).body.lastActivityAt;
@@ -1243,18 +1243,27 @@ test("a bot's Last used counts real use: not what it saw and ignored; commands, 
   assert.equal(await lastUsed(), minutesAgo(35).toISOString());
   await record(34, "tool", false);
   assert.equal(await lastUsed(), minutesAgo(34).toISOString());
-  // A failure is never ignored: it counts, and shows on Activity as a problem.
-  await record(30, "message", false, false);
-  assert.equal(await lastUsed(), minutesAgo(30).toISOString());
+  // A message, reaction, member join, schedule or AI turn that failed isn't, whatever it did: a bot that crashes on
+  // every message doesn't look used.
+  const failed = [[33, "message", false], [32, "message", true], [31, "reaction", false], [30, "member", false], [29, "schedule", false], [28, "agent", false], [27, "tool", true]] as const;
+  for (const [minutes, kind, acted] of failed) await record(minutes, kind, acted, false);
+  assert.equal(await lastUsed(), minutesAgo(34).toISOString());
+  // A command or interaction that failed is: someone chose to use the bot. So is a failure from before acted was.
+  await record(20, "command", false, false);
+  assert.equal(await lastUsed(), minutesAgo(20).toISOString());
+  await record(15, "interaction", false, false);
+  assert.equal(await lastUsed(), minutesAgo(15).toISOString());
+  await record(10, "message", null, false);
+  assert.equal(await lastUsed(), minutesAgo(10).toISOString());
   await record(1, "message", false);
-  assert.equal(await lastUsed(), minutesAgo(30).toISOString());
+  assert.equal(await lastUsed(), minutesAgo(10).toISOString());
   // The bot list says the same.
-  assert.equal((await call(ana, "GET", "/api/bots")).body.find((entry: { id: string }) => entry.id === bot).lastActivityAt, minutesAgo(30).toISOString());
+  assert.equal((await call(ana, "GET", "/api/bots")).body.find((entry: { id: string }) => entry.id === bot).lastActivityAt, minutesAgo(10).toISOString());
 
-  // Activity has every event, each saying whether the bot ignored it, for the page to hide them unless asked.
-  const events = (await call(ana, "GET", `/api/bots/${bot}/events`)).body.items;
-  assert.deepEqual(events.map((event: { kind: string; ok: boolean; ignored: boolean }) => [event.kind, event.ok, event.ignored]), [
-    ["message", true, true], ["message", false, false], ["tool", true, false], ["agent", true, false], ["interaction", true, false], ["message", true, false],
-    ["command", true, false], ["schedule", true, true], ["member", true, true], ["reaction", true, true], ["message", true, true], ["message", true, false],
-  ]);
+  // Activity has every event, each saying whether the bot ignored it, for the page to hide them unless asked: only
+  // what it ran on and let be, never a failure, which shows as a problem.
+  const events: Array<{ kind: string; ok: boolean; ignored: boolean }> = (await call(ana, "GET", `/api/bots/${bot}/events`)).body.items;
+  assert.equal(events.length, 21);
+  assert.deepEqual(events.filter(event => event.ignored).map(event => [event.kind, event.ok]), [["message", true], ["schedule", true], ["member", true], ["reaction", true], ["message", true]]);
+  assert.deepEqual(events.filter(event => !event.ok).map(event => event.ignored), Array(10).fill(false));
 });

@@ -49,7 +49,9 @@ describe("what it ignored", () => {
     expect(eventText(mochi, seen({ kind: "reaction", name: "add ✅" }))).toBe("Saw a reaction, didn't respond in #dice-tower");
     expect(eventText(mochi, seen({ kind: "member", name: "join", channelName: null }))).toBe("Saw someone join, didn't respond");
     expect(eventText(mochi, seen({ kind: "member", name: "leave", channelName: null }))).toBe("Saw someone leave, didn't respond");
-    expect(eventText(mochi, seen({ kind: "schedule", name: "daily", user: null, channelName: null }))).toBe("Ran its daily schedule, didn't post anything");
+    // A schedule by its name, which says nothing of how often it runs; or with none, just that it ran.
+    expect(eventText(mochi, seen({ kind: "schedule", name: "morning-post", user: null, channelName: null }))).toBe('Ran its "morning-post" schedule, didn\'t post anything');
+    expect(eventText(mochi, seen({ kind: "schedule", name: null, user: null, channelName: null }))).toBe("Ran on schedule, didn't post anything");
   });
   it("reads as before when the bot acted, when it failed, and from an API that doesn't say (unknown)", () => {
     expect(eventText(mochi, seen({ ignored: false }))).toBe("kit sent a message in #dice-tower");
@@ -60,12 +62,13 @@ describe("what it ignored", () => {
     expect(eventText(mochi, older)).toBe("kit sent a message in #dice-tower");
   });
   it("is hidden unless asked for; a problem shows either way, and only problems while they're filtered", () => {
-    const rows = [event({ id: "use" }), seen({ id: "seen" }), event({ id: "older", kind: "message", name: null }), event({ id: "failed", ok: false })];
+    // A failure the API marks ignored (it never does) shows all the same.
+    const rows = [event({ id: "use" }), seen({ id: "seen" }), event({ id: "older", kind: "message", name: null }), event({ id: "failed", ok: false }), seen({ id: "odd", ok: false })];
     const ids = (filter: { problemsOnly: boolean; showIgnored: boolean }) => shownEvents(rows, filter).map((row) => row.id);
-    expect(ids({ problemsOnly: false, showIgnored: false })).toEqual(["use", "older", "failed"]);
-    expect(ids({ problemsOnly: false, showIgnored: true })).toEqual(["use", "seen", "older", "failed"]);
-    expect(ids({ problemsOnly: true, showIgnored: false })).toEqual(["failed"]);
-    expect(ids({ problemsOnly: true, showIgnored: true })).toEqual(["failed"]);
+    expect(ids({ problemsOnly: false, showIgnored: false })).toEqual(["use", "older", "failed", "odd"]);
+    expect(ids({ problemsOnly: false, showIgnored: true })).toEqual(["use", "seen", "older", "failed", "odd"]);
+    expect(ids({ problemsOnly: true, showIgnored: false })).toEqual(["failed", "odd"]);
+    expect(ids({ problemsOnly: true, showIgnored: true })).toEqual(["failed", "odd"]);
   });
 });
 
