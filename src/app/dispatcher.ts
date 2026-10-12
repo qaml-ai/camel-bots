@@ -11,6 +11,7 @@ import { previewSpent, type Ai } from "./ai.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
 import type { Outbound } from "./outbound.ts";
 import { RecordingDiscordHost, previewMessages, type PreviewAction } from "./preview.ts";
+import { previewLayout } from "./preview-runs.ts";
 import { PREVIEW_CHANNELS, PREVIEW_PEOPLE } from "../api/bots.ts";
 import { PreviewSchedules } from "./preview-schedules.ts";
 import type { PreviewFiles } from "./preview-files.ts";
@@ -420,6 +421,7 @@ export class Dispatcher {
     const discord = new RecordingDiscordHost(event, {
       manifest: request.manifest, labels, history: (channel, options) => this.previewHistory(bot, channel, options),
       live: async channel => (await directory.isBoundChannel(bot, channel)) || (await directory.createdChannel(bot, channel)) !== null,
+      sentLayout: messageId => previewLayout(this.options.db, bot, messageId),
     });
     const previewLogs: EventOutcome["logs"] = [];
     // Real calls, paid from the owner's camel-builder budget, never the bot's: testing leaves the live bot's budget be.

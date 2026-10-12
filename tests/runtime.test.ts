@@ -651,6 +651,28 @@ test("audio: a message's attachments reach the bot, and ctx.transcribe, ctx.ai a
   ]);
 });
 
+test("a layout message crosses the bridge as written, its files by handle", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const layout = [{ type: "container", accentColor: 0x57f287, components: [
+          { type: "section", text: ["## Panel"], accessory: { type: "thumbnail", url: "attachment://logo.png" } },
+          { type: "row", components: [{ type: "button", customId: "go", label: "Go" }] },
+        ] }];
+        await ctx.reply({ layout, files: [{ name: "logo.png", data: new Uint8Array([1, 2]) }] });
+        await ctx.discord.edit("m1", { layout: [{ type: "text", content: "done" }] });
+      },
+    };
+  `);
+  const { host, calls } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const [reply, edit] = calls as any[];
+  assert.deepEqual(reply[2].layout[0].components[0], { type: "section", text: ["## Panel"], accessory: { type: "thumbnail", url: "attachment://logo.png" } });
+  assert.deepEqual(reply[2].files.map((file: any) => [file.name, [...file.data]]), [["logo.png", [1, 2]]]);
+  assert.deepEqual(edit[3], { layout: [{ type: "text", content: "done" }] });
+});
+
 test("files: a message's files cross by handle, uploaded in chunks; images made and edited are handles too", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export default {
