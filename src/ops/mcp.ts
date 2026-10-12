@@ -100,12 +100,12 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
 
   define({
     name: "findings", title: "Watcher findings",
-    description: "What the ops watcher found wrong: open findings first, then ones resolved in the last days. Rows of id, check, severity (warn or critical), summary, state (open or resolved), opened_at, last_seen_at, resolved_at, emailed, key (stable per problem, like silent_bot:<bot>: the same key is the same problem across findings) and detail (the check's numbers and ids, any text in it cut short with tokens, emails and keys removed).",
+    description: "What the ops watcher found wrong: open findings first, then ones resolved in the last days. Rows of id, check, severity (warn or critical), class (platform_fault, user_fault, product_signal or quiet: only platform faults are emailed as they open), summary, state (open or resolved), opened_at, last_seen_at, resolved_at, emailed, key (stable per problem, like silent_bot:<bot>: the same key is the same problem across findings) and detail (the check's numbers and ids, any text in it cut short with tokens, emails and keys removed).",
     input: z.object({ days: z.number().int().min(1).max(30).default(7).describe("Resolved findings from how many days back (1 to 30; 7 by default)") }),
     async run(args) {
       // A detail can quote an error: every string in it is scrubbed.
       const rows = (await Q.findings(db, args.days)).map(finding => ({
-        id: finding.id, check: finding.check, severity: finding.severity, summary: scrub(finding.summary, 300), state: finding.resolvedAt ? "resolved" : "open",
+        id: finding.id, check: finding.check, severity: finding.severity, class: finding.class, summary: scrub(finding.summary, 300), state: finding.resolvedAt ? "resolved" : "open",
         opened_at: finding.openedAt, last_seen_at: finding.lastSeenAt, resolved_at: finding.resolvedAt, emailed: finding.emailed,
         key: scrub(finding.key, 200), detail: scrubbed(finding.detail),
       }));

@@ -50,6 +50,8 @@ test("the team: figures, charts, findings, health and the tables, with search, t
   const findings = card(page, "Watcher findings");
   await expect(findings.getByRole("listitem")).toHaveCount(3);
   await expect(findings.getByRole("listitem").first()).toContainText("need a new token");
+  await expect(findings.getByRole("listitem").first()).toContainText("user fault");
+  await expect(findings.getByText("platform fault", { exact: true })).toBeVisible();
   await expect(findings.getByText("resolved", { exact: true })).toBeVisible();
   await expect(card(page, "Nodes").getByRole("listitem")).toHaveCount(2);
   await expect(page.getByRole("meter", { name: "camelRun spend of this month's cap" })).toHaveAttribute("aria-valuenow", "52");

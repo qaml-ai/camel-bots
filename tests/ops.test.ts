@@ -1,7 +1,9 @@
 // Operations (src/ops; docs/operations/observability.md): the operator API at /ops/ answers only the operator's bearer
 // token (and is not there without one), and never answers tokens, client secrets, sessions or people's messages unless
-// asked for the builder's messages (which is recorded); the watcher opens one finding per issue, emails it once, and
-// once more when it resolves. A real node on Postgres, with Discord and camelRun faked (tests/camelrun.ts).
+// asked for the builder's messages (which is recorded); the watcher opens one finding per issue with its class, emails
+// a platform fault once, and once more when it resolves, and puts everything else in the daily digest only. A real node
+// on Postgres, with Discord and camelRun faked (tests/camelrun.ts).
+import { readFileSync } from "node:fs";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
@@ -11,7 +13,7 @@ import { BACKFILL_KEY, backfillBuilderHistory, type BackfillResult } from "../sr
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns } from "../src/ops/queries.ts";
-import { camelRunSpend, detect, digest, guilds, notify, reconcile, refreshExternal, sendDigest, signupsQuiet, type Finding } from "../src/ops/watcher.ts";
+import { CHECK_CLASS, camelRunSpend, classOf, detect, digest, fixFor, guilds, notify, reconcile, refreshExternal, sendDigest, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -203,47 +205,90 @@ test("a turn's summary: tools, errors, time and cost, and text only when asked",
   assert.equal(routeOf("/api/bots/b0123456789abcdef/versions/12/files"), "/api/bots/:id/versions/:id/files");
 });
 
-test("the watcher opens one finding per issue, emails it once, and once more when it resolves", async () => {
+test("the watcher opens one finding per issue; only a platform fault is emailed, once, and once more when it resolves", async () => {
   sent.length = 0;
-  // Ana's own app needs a token: found, and found again next round (one finding, one email).
+  // Ana's own app needs a token: found, and found again next round (one finding), a user fault: never emailed alone.
   const appStatus = async () => (await detect(db)).filter(finding => finding.key.startsWith("app_status:"));
   const first = await appStatus();
   assert.ok(first.some(finding => finding.key === "app_status:600000000000000001"));
   assert.equal((await reconcile(db, first)).opened.length, first.length);
-  assert.equal((await notify(db, mail)).opened, first.length);
-  assert.equal(sent.length, 1);
-  assert.match(sent[0].subject, /\[camel-bots ops\]/);
-  assert.ok(!JSON.stringify(sent).includes(SECRETS.botToken));
+  assert.deepEqual(await notify(db, mail), { opened: 0, resolved: 0 });
   const again = await appStatus();
   assert.equal((await reconcile(db, again)).opened.length, 0);
-  assert.equal((await notify(db, mail)).opened, 0);
-  assert.equal(sent.length, 1);
-  const { rows: open } = await db.query("select count(*)::int as n from ops_findings where key = 'app_status:600000000000000001'");
-  assert.equal(open[0].n, 1);
-
-  // Fixed: still open while within RESOLVE_MS of last being seen, then resolved, with one note.
+  const { rows: open } = await db.query("select count(*)::int as n, min(class) as class, bool_or(emailed_at is not null) as emailed from ops_findings where key = 'app_status:600000000000000001'");
+  assert.deepEqual(open[0], { n: 1, class: "user_fault", emailed: false });
   await db.query("update discord_apps set status = 'ready', gateway_state = 'connected' where application_id = '600000000000000001'");
-  const fixed = await appStatus();
-  assert.deepEqual(fixed, []);
-  assert.equal((await reconcile(db, fixed)).resolved.length, 0);
-  assert.equal((await reconcile(db, fixed, 0)).resolved.some(finding => finding.key === "app_status:600000000000000001"), true);
+  assert.deepEqual(await appStatus(), []);
+  assert.equal((await reconcile(db, [], 0)).resolved.some(finding => finding.key === "app_status:600000000000000001"), true);
+  assert.deepEqual(await notify(db, mail), { opened: 0, resolved: 0 }, "nor its resolving");
+  assert.equal(sent.length, 0);
+
+  // A platform fault: emailed once, still open next round with nothing more, then one "resolved" email.
+  const fault: Finding = { key: "http_5xx:test", check: "http_5xx", severity: "warn", summary: "API: 7 5xx responses in 10 min" };
+  assert.equal((await reconcile(db, [fault])).opened.length, 1);
+  assert.equal((await notify(db, mail)).opened, 1);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /\[camel-bots ops\] API: 7 5xx/);
+  assert.ok(!JSON.stringify(sent).includes(SECRETS.botToken));
+  assert.equal((await reconcile(db, [fault])).opened.length, 0);
+  assert.equal((await notify(db, mail)).opened, 0);
+  assert.equal((await reconcile(db, [])).resolved.length, 0, "within RESOLVE_MS of last seen");
+  assert.equal((await reconcile(db, [], 0)).resolved.some(finding => finding.key === "http_5xx:test"), true);
   assert.equal((await notify(db, mail)).resolved, 1);
   assert.match(sent[1].subject, /resolved/);
   assert.equal((await notify(db, mail)).resolved, 0);
-  assert.equal(sent.length, 2);
-
   // Broken again: a new finding, a new email.
-  await db.query("update discord_apps set status = 'needs_token' where application_id = '600000000000000001'");
-  assert.equal((await reconcile(db, await appStatus())).opened.some(finding => finding.key === "app_status:600000000000000001"), true);
+  await reconcile(db, [fault]);
   await notify(db, mail);
   assert.equal(sent.length, 3);
+  await reconcile(db, [], 0);
+  await notify(db, mail);
+
+  // A user fault the runtime turns out to cause (bot_failures, reason host) becomes a platform fault while open: emailed then.
+  sent.length = 0;
+  const handler: Finding = { key: "bot_failures:test", check: "bot_failures", severity: "warn", summary: "@x: 5 of 6 events failed" };
+  await reconcile(db, [handler]);
+  assert.equal((await notify(db, mail)).opened, 0);
+  await reconcile(db, [{ ...handler, class: "platform_fault" }]);
+  assert.equal((await notify(db, mail)).opened, 1);
+  await reconcile(db, [{ ...handler }]);
+  const { rows: [kept] } = await db.query("select class from ops_findings where key = 'bot_failures:test' and resolved_at is null");
+  assert.equal(kept.class, "platform_fault", "not lowered while open");
+  await reconcile(db, [], 0);
+  await notify(db, mail);
+  await db.query("delete from ops_findings where key in ('http_5xx:test', 'bot_failures:test')");
+  await db.query("update discord_apps set status = 'needs_token' where application_id = '600000000000000001'");
 });
 
-test("a one-off finding opens once ever and closes quietly; a finding to confirm waits before its email", async () => {
+test("every check has a class; a finding's own class wins; bot failures the runtime caused are a platform fault", async () => {
+  const source = readFileSync(new URL("../src/ops/watcher.ts", import.meta.url), "utf8");
+  const checks = new Set([...source.matchAll(/check: "([a-z0-9_]+)"/g)].map(match => match[1]));
+  assert.ok(checks.size >= 15, [...checks].join());
+  for (const check of checks) assert.ok(CHECK_CLASS[check], `${check} has no class in CHECK_CLASS`);
+  assert.deepEqual(
+    ["gateway", "gateway_missing", "inbox_backlog", "inbox_dropped", "http_5xx", "camelrun_spend"].map(check => classOf({ check })),
+    Array(6).fill("platform_fault"));
+  assert.deepEqual(["bot_failures", "app_status", "mass_moderation"].map(check => classOf({ check })), Array(3).fill("user_fault"));
+  assert.deepEqual(["funnel_drop", "builder_budget", "builder_refusals"].map(check => classOf({ check })), Array(3).fill("product_signal"));
+  assert.equal(classOf({ check: "silent_bot" }), "quiet");
+  assert.equal(classOf({ check: "camelrun_spend", class: "product_signal" }), "product_signal");
+  assert.equal(classOf({ check: "not_a_check_yet" }), "product_signal", "an unknown check is never emailed alone");
+
+  // 5 failures of 6 events: the handler's (code) is the owner's; the runtime's (host) is ours.
+  const insert = (bot: string, reason: string, n: number) => db.query(`
+    insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node) select $1, 1, 'command', false, $2, 'boom', 5, 'ops-node' from generate_series(1, $3)`, [bot, reason, n]);
+  await insert("b00000000000c0de", "code", 5);
+  await insert("b00000000000b057", "host", 5);
+  const found = (await detect(db)).filter(finding => finding.check === "bot_failures" && /c0de|b057/.test(finding.key));
+  assert.deepEqual(found.map(finding => [finding.key, classOf(finding)]).sort(), [["bot_failures:b00000000000b057", "platform_fault"], ["bot_failures:b00000000000c0de", "user_fault"]]);
+  await db.query("delete from bot_events where bot in ('b00000000000c0de', 'b00000000000b057')");
+});
+
+test("a one-off finding opens once ever and closes quietly; a platform fault to confirm waits before its email", async () => {
   sent.length = 0;
   const once: Finding = { key: "budget:test:2026-10-10", check: "builder_budget", severity: "warn", summary: "hit the budget", once: true };
   assert.equal((await reconcile(db, [once])).opened.length, 1);
-  assert.equal((await notify(db, mail)).opened, 1);
+  assert.equal((await notify(db, mail)).opened, 0, "a product signal: the digest's");
   await reconcile(db, [], 0);
   assert.equal((await reconcile(db, [once])).opened.length, 0, "never opened twice");
   await notify(db, mail);
@@ -457,18 +502,19 @@ test("a busy bot gone quiet is found; the messages a bot without a message handl
   await db.query("insert into discord_bots (bot, name, manifest) values ($1, 'dice', '{}')", [BOT]);
   await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [BOT]);
   await db.query("insert into bot_releases (bot, version) values ($1, 1)", [BOT]);
-  const ran = (kind: string, n: number) => db.query(`
-    insert into bot_events (bot, version, kind, ok, wall_ms, node, at) select $1, 1, $2, true, 5, 'ops-node', now() - interval '8 hours' from generate_series(1, $3)`, [BOT, kind, n]);
+  // Every hour for the week before its last event, 8 hours ago: steady, and silent past 6 hours and 3 times its lull.
+  const ran = (kind: string) => db.query(`
+    insert into bot_events (bot, version, kind, ok, wall_ms, node, at) select $1, 1, $2, true, 5, 'ops-node', now() - interval '8 hours' - make_interval(hours => h) from generate_series(0, 167) h`, [BOT, kind]);
   const silent = async () => (await detect(db)).filter(finding => finding.key === `silent_bot:${BOT}`).map(finding => finding.summary);
-  // 150 messages this week, none for 8 hours: its handlers not known, so they count.
-  await ran("message", 150);
-  assert.deepEqual(await silent(), ["@dice: no events for 6+ hours (21 a day this week)"]);
+  // Its messages, none for 8 hours: its handlers not known, so they count.
+  await ran("message");
+  assert.deepEqual(await silent(), ["@dice: no events for 8 h (24 a day the week before, longest daily lull about 1 h)"]);
   // Slash commands only: those messages never ran anything, and it gets none now.
   await db.query("update bot_versions set handlers = '{command}' where bot = $1", [BOT]);
   assert.deepEqual(await silent(), []);
   // Its commands count.
-  await ran("command", 150);
-  assert.deepEqual(await silent(), ["@dice: no events for 6+ hours (21 a day this week)"]);
+  await ran("command");
+  assert.deepEqual(await silent(), ["@dice: no events for 8 h (24 a day the week before, longest daily lull about 1 h)"]);
   await db.query("delete from bot_events where bot = $1", [BOT]);
   await db.query("delete from bot_releases where bot = $1", [BOT]);
   await db.query("delete from bot_versions where bot = $1", [BOT]);
@@ -546,16 +592,16 @@ test("the provider's refusals are no failed turns: one quiet finding per person 
   assert.equal(found[0].summary, "camel-builder: the model provider blocked 3 of Rex's requests today (safety filter)");
   assert.equal(found[0].once, true);
 
-  // Emailed once; not again that day, however often it is found.
+  // A product signal: opened once that day, however often it is found, and never emailed alone (the digest has it).
   sent.length = 0;
-  await reconcile(db, found);
+  assert.equal((await reconcile(db, found)).opened.length, 1);
+  assert.equal(classOf(found[0]), "product_signal");
   await notify(db, mail);
-  assert.equal(sent.filter(message => message.subject.includes("blocked")).length, 1);
   await db.query("insert into ops_events (kind, subject, detail) values ('builder_turn_error', '300000000000000077', $1)", [JSON.stringify({ ts: "4", error: REFUSED, refusal: true })]);
   await reconcile(db, [], 0);
   assert.equal((await reconcile(db, await builderFindings())).opened.length, 0);
   await notify(db, mail);
-  assert.equal(sent.filter(message => message.subject.includes("blocked")).length, 1);
+  assert.equal(sent.filter(message => message.subject.includes("blocked")).length, 0);
 
   // Real failures still open builder_turns, counting only themselves.
   for (const ts of ["5", "6"]) await db.query("insert into ops_events (kind, subject, detail) values ('builder_turn_error', $1, $2)", [ANA.id, JSON.stringify({ ts, error: "529 overloaded" })]);
@@ -766,3 +812,97 @@ test("the backfill goes on: a drain mid-person stops it for later, two nodes nev
   }
 });
 
+test("the daily digest: findings by class, new or ongoing, counts per check, where to start; builder reports grouped; no details", async () => {
+  await db.query("delete from ops_findings");
+  const now = new Date();
+  const since = new Date(now.getTime() - 3600_000);
+  const open = async (finding: Finding, openedMinutesAgo: number, resolved = false) => {
+    await reconcile(db, [finding]);
+    await db.query(`update ops_findings set opened_at = now() - make_interval(mins => $2)${resolved ? ", resolved_at = now() - interval '10 minutes'" : ""} where key = $1`, [finding.key, openedMinutesAgo]);
+  };
+  await open({ key: "inbox:dropped", check: "inbox_dropped", severity: "critical", summary: "Event inbox: 3 events given up on in the last hour" }, 30, true);
+  await open({ key: "app_status:a1", check: "app_status", severity: "warn", summary: "Own app One (@one) is needs_token", detail: { app: "a1" } }, 3000);
+  await open({ key: "app_status:a2", check: "app_status", severity: "warn", summary: "Own app Two (@two) is needs_token", detail: { app: "a2" } }, 12);
+  await open({ key: "bot_failures:b1", check: "bot_failures", severity: "warn", summary: "@one: 5 of 6 events failed in 15 min", detail: { bot: "b1" } }, 18);
+  await open({ key: "funnel:u1", check: "funnel_drop", severity: "warn", once: true, summary: "New user Quiet has not built anything 30 min after signing up" }, 24, true);
+  // Resolved before the last digest: not in this one.
+  await open({ key: "silent_bot:old", check: "silent_bot", severity: "warn", summary: "@old: no events" }, 1800, true);
+  await db.query("update ops_findings set resolved_at = now() - interval '5 hours' where key = 'silent_bot:old'");
+
+  await db.query("insert into users (id, name) values ('300000000000000071', 'Rei'), ('300000000000000072', 'Ines') on conflict do nothing");
+  const report = (id: string, owner: string, kind: string, summary: string, minutesAgo = 5) => db.query(
+    "insert into issue_reports (id, owner, kind, summary, details, context, created_at) values ($1, $2, $3, $4, 'PRIVATE-DETAILS', '{}', now() - make_interval(mins => $5))",
+    [id, owner, kind, summary, minutesAgo]);
+  await report("rep_bug_1", "300000000000000071", "bug", "Publishing failed with an error");
+  await report("rep_fb_1", "300000000000000071", "feedback", "Add music playback to bots!");
+  await report("rep_fb_2", "300000000000000072", "feedback", "please add bots music playback");
+  await report("rep_fb_3", "300000000000000072", "feedback", "Dark mode for the editor");
+  await report("rep_old", "300000000000000072", "feedback", "Before the last digest", 120);
+
+  const { subject, text } = await digest(db, { since, now, publicUrl });
+  assert.match(subject, /daily: 1 platform, 3 user, 1 product, 0 quiet; \d+ signups, \d+ used events, 4 reports/);
+  assert.match(text, /Platform faults \(ours; each was emailed as it opened\): 1 new, 0 ongoing/);
+  assert.match(text, /new +Event inbox: 3 events given up on in the last hour \(resolved\)\n +→ scripts\/ops\.ts inbox/);
+  assert.match(text, /User faults \(a user's own code or app; the owner is who can fix it\): 2 new, 1 ongoing/);
+  assert.match(text, /app_status 2 \(1 new\) · bot_failures 1/);
+  assert.match(text, /ongoing Own app One \(@one\) is needs_token\n +→ scripts\/ops\.ts apps/);
+  assert.match(text, /new +@one: 5 of 6 events failed in 15 min\n +→ scripts\/ops\.ts bot b1/);
+  assert.ok(text.indexOf("Own app Two") < text.indexOf("Own app One"), "new ones first");
+  assert.match(text, /Product signals \(the funnel, budgets, camel-builder's errors\): 1 new, 0 ongoing/);
+  assert.match(text, /Quiet \(probably nothing wrong\): none/);
+  assert.match(text, /Builder reports since the last digest: 1 bug, 3 feedback/);
+  assert.match(text, /bug +Rei: Publishing failed with an error \[rep_bug_1\]/);
+  assert.match(text, /feedback 2x from 2 people: Add music playback to bots!/);
+  assert.match(text, /feedback Dark mode for the editor/);
+  assert.match(text, /camelRun spend \d{4}-\d{2}: \$/);
+  assert.ok(!text.includes("PRIVATE-DETAILS") && !text.includes("Before the last digest"));
+  assert.ok(!text.includes(SECRETS.botToken));
+  assert.equal(similarKey("Add music playback to bots!"), similarKey("please add bots music playback"));
+  assert.notEqual(similarKey("music playback"), similarKey("dark mode"));
+  assert.equal(fixFor("builder_budget", { user: "300000000000000071" }), "scripts/ops.ts builder 300000000000000071");
+
+  // sendDigest covers what came since the last one it sent.
+  sent.length = 0;
+  await db.query("delete from ops_state where key = 'digest_at'");
+  await db.query("update ops_state set value = '' where key = 'digest_day'");
+  assert.equal(await sendDigest(db, mail, new Date("2026-10-12T15:30:00Z")), true);
+  assert.match(sent[0].text, /since 2026-10-11T15:30Z/);
+  assert.equal(await sendDigest(db, mail, new Date("2026-10-13T16:00:00Z")), true);
+  assert.match(sent[1].text, /since 2026-10-12T15:30Z \(to 2026-10-13T16:00Z\)/);
+  // No finding in the digest was emailed on its own, but the platform fault.
+  const { rows } = await db.query("select class, emailed_at is not null as emailed from ops_findings");
+  assert.ok(rows.every(row => !row.emailed || row.class === "platform_fault"));
+  await db.query("delete from ops_findings; delete from issue_reports where id like 'rep_%'");
+});
+
+test("a silent bot: only a steady one, silent while its server is active, or for 3 times its usual daily lull", async () => {
+  const last = "now() - interval '7 hours'";
+  const bot = async (id: string, guild: string, hours: string) => {
+    await db.query("insert into discord_bots (bot, name, manifest) values ($1, $1, '{}')", [id]);
+    await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [id]);
+    await db.query("insert into bot_releases (bot, version) values ($1, 1)", [id]);
+    await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, '{}')", [guild, id]);
+    await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, channel, at)
+      select $1, 1, 'message', true, 1, 'ops-node', $2, ${last} - make_interval(hours => h) from generate_series(0, 167) h where ${hours}`, [id, `ch-${guild}`]);
+  };
+  await db.query("insert into bot_channels (channel, guild, name) values ('ch-g1', 'g1', 'a'), ('ch-g2', 'g2', 'b'), ('ch-g4', 'g4', 'c')");
+  await bot("silent-hourly", "g1", "true");                  // every hour, round the clock: a 7-hour silence is 3x its lull
+  await bot("silent-busy-server", "g2", "h % 24 < 4");       // 4 an hour each day: a 20-hour lull, but its server is active
+  await bot("quiet-server", "g4", "h % 24 < 4");             // the same, alone in its server: a quiet day, no finding
+  await bot("rare", "g2", "h % 24 < 2");                     // 2 a day: never steady
+  // Another bot in g2 hears people now; a schedule in g4 says nothing of g4.
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, channel, at) values
+    ('other-g2', 1, 'message', true, 1, 'ops-node', 'ch-g2', now() - interval '1 hour'),
+    ('other-g4', 1, 'schedule', true, 1, 'ops-node', 'ch-g4', now() - interval '1 hour')`);
+  const silent = (await detect(db)).filter(finding => finding.check === "silent_bot");
+  assert.deepEqual(silent.map(finding => finding.key).sort(), ["silent_bot:silent-busy-server", "silent_bot:silent-hourly"]);
+  assert.ok(silent.every(finding => classOf(finding) === "quiet"));
+  const busy = silent.find(finding => finding.key === "silent_bot:silent-busy-server")!;
+  assert.match(busy.summary, /no events for 7 h \(4 a day the week before, longest daily lull about 21 h\); other bots in its servers had events meanwhile/);
+  assert.deepEqual([busy.detail!.serverActive, silent.find(finding => finding.key === "silent_bot:silent-hourly")!.detail!.serverActive], [true, false]);
+  const ids = ["silent-hourly", "silent-busy-server", "quiet-server", "rare", "other-g2", "other-g4"];
+  await db.query("delete from bot_events where bot = any($1)", [ids]);
+  await db.query("delete from bot_releases where bot = any($1)", [ids]);
+  await db.query("delete from bot_versions where bot = any($1)", [ids]);
+  await db.query("delete from discord_bots where bot = any($1)", [ids]);
+});

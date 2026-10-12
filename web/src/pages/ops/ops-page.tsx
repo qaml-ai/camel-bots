@@ -152,7 +152,7 @@ export function OpsPage() {
         <h2 id="health-heading" className="text-base font-semibold text-dc-strong">Health</h2>
         <HealthTiles health={health} />
         <div className="grid gap-4 lg:grid-cols-[3fr_2fr]">
-          <Card title="Watcher findings" note={`What the ops watcher found wrong: open ones, and ones resolved in the last ${FINDINGS_DAYS} days.`} query={findings}>
+          <Card title="Watcher findings" note={`What the ops watcher found wrong: open ones, and ones resolved in the last ${FINDINGS_DAYS} days. Platform faults are emailed as they open; the rest are in the daily digest.`} query={findings}>
             {findings.data ? <Findings findings={findings.data} /> : null}
           </Card>
           <Card title="Nodes" note="Each node seen in the last hour, the release it runs and the bots it holds." query={health}>
@@ -266,6 +266,17 @@ function Severity({ finding }: { finding: OpsFinding }) {
   );
 }
 
+/** The watcher's classes (src/ops/watcher.ts CHECK_CLASS): who hears of a finding. */
+const CLASS_LABELS: Record<string, string> = { platform_fault: "platform fault", user_fault: "user fault", product_signal: "product signal", quiet: "quiet" };
+
+function FindingClass({ finding }: { finding: OpsFinding }) {
+  return (
+    <span className={cn("rounded-full border px-1.5 text-[11px] leading-4", finding.class === "platform_fault" ? "border-dc-red-text/40 text-dc-red-text" : "text-muted-foreground")}>
+      {CLASS_LABELS[finding.class] ?? finding.class}
+    </span>
+  );
+}
+
 function Findings({ findings }: { findings: OpsFinding[] }) {
   if (!findings.length)
     return (
@@ -281,6 +292,7 @@ function Findings({ findings }: { findings: OpsFinding[] }) {
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <Severity finding={finding} />
             <span className="font-mono text-xs text-muted-foreground">{finding.check}</span>
+            <FindingClass finding={finding} />
           </div>
           <p className="mt-0.5 text-sm break-words text-foreground">{finding.summary}</p>
           <p className="mt-0.5 text-xs text-muted-foreground">

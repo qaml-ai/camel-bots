@@ -250,9 +250,9 @@ function build(now: number): OpsData {
   }
 
   const findings: OpsFinding[] = [
-    { id: 41, check: "own_app_needs_token", severity: "warn", summary: "2 own apps need a new token: Tamsin's Helper, Nico Mod", state: "open", opened_at: iso(now - 26 * HOUR), last_seen_at: iso(now - 4 * 60_000), resolved_at: null, emailed: true },
-    { id: 40, check: "camelrun_spend", severity: "warn", summary: "camelRun spend is at 52% of this month's $1,000 cap", state: "open", opened_at: iso(now - 3 * DAY), last_seen_at: iso(now - 4 * 60_000), resolved_at: null, emailed: true },
-    { id: 37, check: "bot_failures", severity: "critical", summary: "Bot trivia: 38 of 140 events failed in an hour", state: "resolved", opened_at: iso(now - 32 * HOUR), last_seen_at: iso(now - 30 * HOUR), resolved_at: iso(now - 29 * HOUR), emailed: true },
+    { id: 41, check: "app_status", severity: "warn", class: "user_fault", summary: "2 own apps need a new token: Tamsin's Helper, Nico Mod", state: "open", opened_at: iso(now - 26 * HOUR), last_seen_at: iso(now - 4 * 60_000), resolved_at: null, emailed: false },
+    { id: 40, check: "camelrun_spend", severity: "warn", class: "product_signal", summary: "camelRun spend is at 52% of this month's $1,000 cap", state: "open", opened_at: iso(now - 3 * DAY), last_seen_at: iso(now - 4 * 60_000), resolved_at: null, emailed: false },
+    { id: 37, check: "http_5xx", severity: "warn", class: "platform_fault", summary: "API: 12 5xx responses in 10 min (top: /api/bots/:id)", state: "resolved", opened_at: iso(now - 32 * HOUR), last_seen_at: iso(now - 30 * HOUR), resolved_at: iso(now - 29 * HOUR), emailed: true },
   ];
   const health: OpsHealth = {
     rows: [
