@@ -238,6 +238,33 @@ export type AppGuild = z.infer<typeof appGuildSchema>;
 /** A change to what Discord shows. Images are data: URIs; null removes one. */
 export type AppPatch = { name?: string; avatar?: string | null; banner?: string | null; description?: string; activity?: string | null };
 
+/** A bot's look in its servers on Camel's app (all its camel bots there share one: the server's identity bot's). */
+export const botProfileSchema = z.object({
+  displayName: z.string().nullable(),
+  bio: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  bannerUrl: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type BotProfile = z.infer<typeof botProfileSchema>;
+const serverBotSchema = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean() });
+export const serverIdentitySchema = z.object({
+  guildId: z.string(),
+  guildName: z.string().nullable(),
+  /** Whose look the server shows (or will): null for camel's own. */
+  identity: serverBotSchema.extend({ chosen: z.boolean() }).nullable(),
+  others: z.array(serverBotSchema),
+  state: z.enum(["applied", "pending", "failed"]),
+  error: z.string().nullable(),
+  appliedAt: z.string().nullable(),
+  retryAt: z.string().nullable(),
+});
+export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
+export const serverProfileSchema = z.object({ profile: botProfileSchema.nullable(), servers: z.array(serverIdentitySchema) });
+export type ServerProfile = z.infer<typeof serverProfileSchema>;
+/** A change to a bot's server profile: images are data: URIs (PNG, JPEG or GIF); null removes a field; absent keeps it. */
+export type ProfilePatch = { displayName?: string | null; bio?: string | null; avatar?: string | null; banner?: string | null };
+
 export const botFileSchema = z.object({ path: z.string(), size: z.number() });
 export type BotFile = z.infer<typeof botFileSchema>;
 export const fileContentSchema = z.object({ path: z.string(), content: z.string() });

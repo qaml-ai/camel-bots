@@ -1,14 +1,14 @@
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
-import { ApiError, type Activity, type Bot, type BotChanges, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
+import { ApiError, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
-import { botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
+import { BOOK_CLUB, botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
@@ -75,6 +75,38 @@ function versionSources(entry: MockBot, number: number): Record<string, string> 
   if (!version) throw new ApiError(404, "not_found", `No version ${number}`);
   if (!version.files) throw new ApiError(404, "source_not_recorded", `Version ${number}'s source was not recorded`);
   return version.files;
+}
+
+/**
+ * The camel bots in a server, oldest there first (other people's, then Rowan's in the order they were made), and whose
+ * look it shows: the chosen one while it's there, else the first with a look of its own (as the server picks).
+ */
+function serverBots(guildId: string) {
+  const mine = state.bots.filter((entry) => !entry.bot.app && entry.bot.bindings.some((binding) => binding.guildId === guildId)).reverse();
+  return [
+    ...(OTHER_BOTS[guildId] ?? []).map((other) => ({ ...other, mine: false })),
+    ...mine.map((entry) => ({ id: entry.bot.id, name: entry.bot.name, emoji: entry.bot.avatarEmoji, hasProfile: !!entry.profile, mine: true })),
+  ];
+}
+function identityIn(guildId: string) {
+  const bots = serverBots(guildId);
+  const chosen = state.identities?.[guildId];
+  return { bots, shown: bots.find((bot) => bot.id === chosen) ?? bots.find((bot) => bot.hasProfile) ?? null, chosen };
+}
+function serverIdentity(guildId: string): ServerIdentity {
+  const { bots, shown, chosen } = identityIn(guildId);
+  const guild = [...GUILDS, BOOK_CLUB].find((candidate) => candidate.id === guildId);
+  const strip = ({ hasProfile: _, ...bot }: (typeof bots)[number]) => bot;
+  return {
+    guildId, guildName: guild?.name ?? null,
+    identity: shown ? { ...strip(shown), chosen: shown.id === chosen } : null,
+    others: bots.filter((bot) => bot !== shown).map(strip),
+    state: "applied", error: null, appliedAt: new Date().toISOString(), retryAt: null,
+  };
+}
+function serverProfileOf(entry: MockBot): ServerProfile {
+  const guilds = [...new Set(entry.bot.bindings.map((binding) => binding.guildId))];
+  return { profile: clone(entry.profile ?? null), servers: entry.bot.app ? [] : guilds.map(serverIdentity) };
 }
 
 const subscribers = new Map<string, Set<(message: LiveMessage) => void>>();
@@ -436,6 +468,48 @@ export const mockApi: Api = {
     // Adding it to a channel answers that channel's unheard messages, as the server's join does.
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
+  },
+  async serverProfile(id) {
+    await latency();
+    return serverProfileOf(find(id));
+  },
+  async saveServerProfile(id, patch) {
+    await latency();
+    const entry = find(id);
+    if (entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
+    if (patch === null) entry.profile = null;
+    else {
+      const name = patch.displayName?.trim();
+      if (name && /^(camel|camel[\s_-]*(builder|bots?|ai)|discord|clyde|system)$/i.test(name)) throw new ApiError(400, "reserved", `"${name}" is camel's or Discord's own name. Pick another.`);
+      if (name && name.length > 32) throw new ApiError(400, "invalid_request", "The display name must be at most 32 characters");
+      if (patch.bio && patch.bio.trim().length > 190) throw new ApiError(400, "invalid_request", "The bio must be at most 190 characters");
+      for (const image of [patch.avatar, patch.banner]) {
+        if (image && !/^data:image\/(png|jpeg|gif);base64,/.test(image)) throw new ApiError(400, "invalid_image", "The picture must be a PNG, JPEG or GIF image");
+      }
+      const before = entry.profile ?? { displayName: null, bio: null, avatarUrl: null, bannerUrl: null, updatedAt: "" };
+      entry.profile = {
+        displayName: patch.displayName === undefined ? before.displayName : name || null,
+        bio: patch.bio === undefined ? before.bio : patch.bio?.trim() || null,
+        avatarUrl: patch.avatar === undefined ? before.avatarUrl : patch.avatar,
+        bannerUrl: patch.banner === undefined ? before.bannerUrl : patch.banner,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    save(state);
+    return serverProfileOf(entry);
+  },
+  async chooseServerIdentity(guildId, botId) {
+    await latency();
+    const { bots, shown } = identityIn(guildId);
+    const target = bots.find((bot) => bot.id === botId);
+    if (!target) throw new ApiError(404, "not_found", "That bot isn't in that server on Camel's app");
+    const manages = GUILDS.some((guild) => guild.id === guildId && guild.canManage);
+    if (!manages && !(target.mine && (!shown || shown.mine))) {
+      throw new ApiError(403, "not_a_manager", "Another person's bot is this server's camel identity: only the server's admins (Manage Server) can change it.");
+    }
+    state.identities = { ...state.identities, [guildId]: botId };
+    save(state);
+    return serverIdentity(guildId);
   },
   async bind(id, guildId, channelId) {
     await latency();

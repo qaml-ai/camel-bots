@@ -1,4 +1,4 @@
-import type { Activity, Binding, Bot, BotReach, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
+import type { Activity, Binding, Bot, BotProfile, BotReach, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
@@ -19,6 +19,8 @@ export interface MockBot {
   logs: LogLine[];
   /** Where messages can't reach it (`?mock=reach`, `?mock=unheard`). */
   reach?: BotReach;
+  /** Its look in its servers on Camel's app (images as data: URIs). */
+  profile?: BotProfile | null;
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */
   turns: Array<{ user: string; steps: Array<{ name: string; args: Record<string, unknown>; result: string }>; reply: string; at: number }>;
 }
@@ -46,6 +48,8 @@ export interface MockState {
   openBot?: string | null;
   /** Bot tokens camel-builder asked for. */
   tokenRequests?: TokenRequest[];
+  /** Each server's chosen identity bot (PUT /api/guilds/:id/identity). */
+  identities?: Record<string, string>;
   /** Messages from the camel team (`?mockTeam`): shown in the chat until the next message takes them to camel-builder. */
   teamMessages?: Array<TeamMessage & { delivered?: boolean }>;
 }
@@ -88,6 +92,14 @@ export const GUILDS: Guild[] = [
  * and a bot of theirs can be in one of its channels, put there with `/camel add` (Manage Channels is enough for that).
  */
 export const BOOK_CLUB = { id: "900000000000000005", name: "Book Club", botInstalled: true };
+
+/**
+ * Other people's camel bots in Rowan's servers, added before any of theirs: Dice Goblins has goblin-gm, with a look of its
+ * own, so a bot of Rowan's there shares goblin-gm's look until a server admin (Rowan is one) picks theirs.
+ */
+export const OTHER_BOTS: Record<string, Array<{ id: string; name: string; emoji: string; hasProfile: boolean }>> = {
+  "900000000000000002": [{ id: "b00000000000000aa", name: "goblin-gm", emoji: "🧙", hasProfile: true }],
+};
 
 /** Whether camel is in a server: from the start, or added since. */
 const camelIn = (state: MockState, guildId: string) => state.installed.includes(guildId) || [...GUILDS, BOOK_CLUB].some((guild) => guild.id === guildId && guild.botInstalled);

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import type { Me } from "@/api";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Input } from "@/components/ui/input";
-import { freePictures, type KindInfo } from "@/lib/create-flow";
+import { freePictures, PICTURE_COLORS, type KindInfo } from "@/lib/create-flow";
 import { slugName } from "@/lib/naming";
 import { cn } from "@/lib/utils";
 import type { Refusal } from "./create-flow";
@@ -13,12 +13,15 @@ import { FieldLabel, StepHead } from "./step-head";
  * The last step on Camel's app, "Name your bot": the suggested name and picture, with live previews of where each
  * shows. The rules only show when a name breaks one, with a one-click fix.
  */
-export function NameStep({ me, name, onName, emoji, onEmoji, usedPictures, problem, refused, fix, kind, onEnter }: {
+export function NameStep({ me, name, onName, emoji, onEmoji, look, onLook, usedPictures, problem, refused, fix, kind, onEnter }: {
   me: Me;
   name: string;
   onName: (name: string) => void;
   emoji: string;
   onEmoji: (emoji: string) => void;
+  /** Its look in Discord: camel takes on its name and picture in its servers (made at Create). */
+  look: boolean;
+  onLook: (look: boolean) => void;
   /** The pictures your other bots use: left out, so two bots never look the same in the rail. */
   usedPictures: readonly string[];
   problem: string | null;
@@ -88,9 +91,20 @@ export function NameStep({ me, name, onName, emoji, onEmoji, usedPictures, probl
         <FieldLabel>Picture</FieldLabel>
         <PicturePicker emoji={emoji} onEmoji={onEmoji} used={usedPictures} label={`Picture for ${shown || "your bot"}`} />
       </div>
-      <NamePreviews me={me} name={shown} emoji={emoji} kind={kind} />
+      <label className="flex items-start gap-2.5 rounded-lg border border-input px-3 py-2.5 text-sm">
+        <input type="checkbox" checked={look} onChange={(event) => onLook(event.target.checked)} className="mt-0.5 size-4 accent-brand" />
+        <span className="grid gap-0.5">
+          <span className="font-semibold text-dc-strong">Use this name and picture in Discord</span>
+          <span className="text-[13px] text-muted-foreground">
+            In its servers, camel replies as {slugName(shown) || "your bot"}, with its picture. You can upload your own picture later in Settings.
+          </span>
+        </span>
+      </label>
+      <NamePreviews me={me} name={shown} emoji={emoji} kind={kind} look={look} />
       <p className="-mt-1 mb-1 text-[13px] text-muted-foreground">
-        Your picture shows in Camel. In Discord, {slugName(shown) || "your bot"}'s replies come from camel.
+        {look
+          ? "In a server with other camel bots, they share one look: the first one added there."
+          : `Your picture shows in Camel. In Discord, ${slugName(shown) || "your bot"}'s replies come from camel.`}
       </p>
     </>
   );
@@ -118,7 +132,7 @@ function PicturePicker({ emoji, onEmoji, used, label }: { emoji: string; onEmoji
 }
 
 /** Where the name and picture show, as you type: Discord (the command, how people address it, who replies) and Camel. */
-function NamePreviews({ me, name, emoji, kind }: { me: Me; name: string; emoji: string; kind: KindInfo }) {
+function NamePreviews({ me, name, emoji, kind, look }: { me: Me; name: string; emoji: string; kind: KindInfo; look: boolean }) {
   const slug = slugName(name) || "…";
   const command = kind.command.name;
   return (
@@ -148,14 +162,22 @@ function NamePreviews({ me, name, emoji, kind }: { me: Me; name: string; emoji: 
             </>
           </PeekMessage>
           <PeekMessage
-            face={<CamelAvatar className="size-8" />}
+            face={
+              look ? (
+                <span aria-hidden className="grid size-8 flex-none place-items-center rounded-full text-lg leading-none" style={{ background: PICTURE_COLORS[emoji] ?? "#5865f2" }}>
+                  {emoji}
+                </span>
+              ) : (
+                <CamelAvatar className="size-8" />
+              )
+            }
             name={
               <Callout on>
-                <span>camel</span>
+                <span>{look ? slug : "camel"}</span>
               </Callout>
             }
             app
-            tag={<Tag>replies come from camel</Tag>}
+            tag={<Tag>{look ? "camel takes on its name and picture" : "replies come from camel"}</Tag>}
           >
             {kind.reply}
           </PeekMessage>

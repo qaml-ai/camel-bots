@@ -148,7 +148,7 @@ test("a bot's server profile: owners only, checked images, a public picture, the
   assert.equal((await api(ana, "PUT", `/api/guilds/${GUILD}/identity`, { botId: "b0000000000000000" })).status, 404);
 
   // A bot under its own app has its app's profile everywhere: no server profile.
-  const own = apps.add({ name: "Pebble" });
+  const own = apps.add({ username: "Pebble" });
   const app = (await api(ana, "POST", "/api/apps", { token: own.token })).body.id as string;
   const pebble = (await api(ana, "POST", "/api/bots", { appId: app, description: "Own app" })).body.id as string;
   const ownApp = await api(ana, "PUT", `/api/bots/${pebble}/profile`, { displayName: "Pebble" });

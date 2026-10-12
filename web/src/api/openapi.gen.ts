@@ -250,6 +250,42 @@ export interface paths {
         patch: operations["patchApiBotsBy_id"];
         trace?: never;
     };
+    "/api/bots/{id}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile, the one chosen there or else the first added with a profile */
+        get: operations["getApiBotsBy_idProfile"];
+        /** Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large */
+        put: operations["putApiBotsBy_idProfile"];
+        post?: never;
+        /** Remove its profile: its servers show camel's own (or another camel bot's there) */
+        delete: operations["deleteApiBotsBy_idProfile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/guilds/{guildId}/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Make a camel bot in that server (on the camel app) its identity: its owner may when the server shows none of another person's bots; otherwise Manage Server there (403 not_a_manager). 404 when it isn't there */
+        put: operations["putApiGuildsBy_guildIdIdentity"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/app": {
         parameters: {
             query?: never;
@@ -1405,6 +1441,65 @@ export interface components {
             description?: string;
             activity?: string | null;
         };
+        /** @description Fields left out stay as they are */
+        UpdateBotProfile: {
+            /** @description Its name in its servers (their member list and its messages): 1-32 characters; null: its own name */
+            displayName?: string | null;
+            /** @description Its About me in its servers: 190 characters at most */
+            bio?: string | null;
+            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's */
+            avatar?: string | null;
+            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none */
+            banner?: string | null;
+        };
+        BotProfile: {
+            displayName: string | null;
+            bio: string | null;
+            avatarUrl: string | null;
+            bannerUrl: string | null;
+            /** @description ISO 8601 */
+            updatedAt: string;
+        };
+        ServerIdentity: {
+            guildId: string;
+            guildName: string | null;
+            /** @description The bot whose profile the server shows (or will), or null: camel's own */
+            identity: {
+                id: string;
+                name: string;
+                emoji: string;
+                /** @description The signed-in user owns it */
+                mine: boolean;
+                /** @description Chosen there (else it's the first bot added there with a profile) */
+                chosen: boolean;
+            } | null;
+            /** @description The other camel bots there: they reply with the identity's name and picture */
+            others: {
+                id: string;
+                name: string;
+                emoji: string;
+                /** @description The signed-in user owns it */
+                mine: boolean;
+            }[];
+            /**
+             * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error)
+             * @enum {string}
+             */
+            state: "applied" | "pending" | "failed";
+            error: string | null;
+            appliedAt: string | null;
+            /** @description When Discord asked to wait: when it's tried again */
+            retryAt: string | null;
+        };
+        ServerProfile: {
+            /** @description null: none, so its servers show camel's name and picture */
+            profile: components["schemas"]["BotProfile"] | null;
+            /** @description Each server it's in on the camel app */
+            servers: components["schemas"]["ServerIdentity"][];
+        };
+        ChooseServerIdentity: {
+            botId: string;
+        };
         AppGuild: {
             id: string;
             name: string;
@@ -2164,6 +2259,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Bot"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerProfile"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBotProfile"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerProfile"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerProfile"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiGuildsBy_guildIdIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guildId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChooseServerIdentity"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerIdentity"];
                 };
             };
             /** @description An error */

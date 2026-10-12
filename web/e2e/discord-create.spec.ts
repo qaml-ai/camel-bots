@@ -78,7 +78,13 @@ test("a brand-new user lands in the flow, and Create opens the chat with the bot
   const discord = page.getByRole("region", { name: "In Discord" });
   await expect(discord).toContainText("/mochi roll");
   await expect(discord).toContainText("mochi, roll");
+  // Its look in Discord, from the start: camel takes on its name and picture there. Unticked, replies come from camel.
+  const look = page.getByRole("checkbox", { name: /Use this name and picture in Discord/ });
+  await expect(look).toBeChecked();
+  await expect(discord).toContainText("camel takes on its name and picture");
+  await look.uncheck();
   await expect(discord).toContainText("replies come from camel");
+  await look.check();
   await expect(page.getByRole("region", { name: "In Camel" })).toContainText("mochi");
 
   // Nothing is built until Create; then the chat with camel-builder opens on it, building it from what was asked.
@@ -93,6 +99,9 @@ test("a brand-new user lands in the flow, and Create opens the chat with the bot
   await expect(page.getByText(/is ready to try/)).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("button", { name: "Built mochi · checks passed" })).toBeVisible();
   await expect(rail(page).getByRole("link", { name: /^mochi,/ })).toHaveText("🎲");
+  // Made with its look: its emoji as its picture.
+  const made = await page.evaluate(() => JSON.parse(window.sessionStorage.getItem("camel-bots:mock") ?? "{}"));
+  expect(made.bots?.find((entry: { bot: { name: string } }) => entry.bot.name === "mochi")?.profile?.avatarUrl).toMatch(/^data:image\/png;base64,/);
   // Sent once: not again when the chat opens again.
   await page.reload();
   await expect(page.getByText(/is ready to try/)).toBeVisible();
