@@ -269,6 +269,43 @@ test("a call that arrives while the event commits is refused, and never reaches 
   assert.doesNotMatch(dump(file(b.dir, "bot")), /late/);
 });
 
+test("a commit while a statement runs is refused and ends the event: the statement's writes are not kept", async () => {
+  const { a } = await single({ limits: { statementMs: 200 } });
+  const db = await a.store.open("bot");
+  await event(db, () => db.exec("create table t (id integer primary key, v text)"));
+  await db.beginEvent();
+  await db.exec("insert into t (v) values ('before')");
+  const slow = db.exec("insert into t (v) select 'slow' where (with recursive c(x) as (select 1 union all select x + 1 from c) select count(*) from c) > 0");
+  await assert.rejects(db.commitEvent(), /cannot commit while a statement runs/);
+  await assert.rejects(slow, StatementTimeout);
+  // The next event begins (it would wait forever on one left open).
+  assert.deepEqual((await event(db, () => db.query("select v from t", []))).result, []);
+});
+
+test("a delivery is recorded as its event commits, after a transaction the bot left open is rolled back, and a new owner reads it", async () => {
+  const { a, b, takeover } = await single();
+  const db = await a.store.open("bot");
+  await db.beginEvent();
+  assert.equal(await db.delivered("inbox:1"), false);
+  await db.exec("create table t (id integer primary key, v text)");
+  await db.exec("insert into t (v) values ('kept')");
+  await db.begin();
+  await db.exec("insert into t (v) values ('left open')");
+  assert.notEqual((await db.commitEvent({ delivery: "inbox:1" })).seq, null);
+  // Recorded alone, by an event that wrote nothing else; and again, which changes nothing and writes no record.
+  await db.beginEvent();
+  assert.notEqual((await db.commitEvent({ delivery: "turn:1" })).seq, null);
+  await db.beginEvent();
+  assert.equal((await db.commitEvent({ delivery: "inbox:1" })).seq, null);
+
+  const copy = await takeover("bot");
+  await event(copy, async () => {
+    assert.deepEqual([await copy.delivered("inbox:1"), await copy.delivered("turn:1"), await copy.delivered("inbox:2")], [true, true, false]);
+    assert.deepEqual(await copy.query("select v from t", []), [{ v: "kept" }]);
+  });
+  assert.equal(dump(file(b.dir, "bot")), dump(file(a.dir, "bot")));
+});
+
 test("storage errors carry their code; the bot's own SQL errors carry none of them", async () => {
   const { a, takeover } = await single({ limits: { statementMs: 50, maxRows: 1 } });
   const db = await a.store.open("bot");

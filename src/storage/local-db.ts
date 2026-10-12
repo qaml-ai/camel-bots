@@ -37,6 +37,10 @@ export interface RestoreInput {
 /** A position in the bot's log: the last record the file holds, and its link in the hash chain. */
 export interface Position { seq: number; hash: Uint8Array }
 
+/** The table in each bot's database of the events (inbox keys, agent turns) delivered to it, kept 30 days. */
+const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
+const DELIVERIES_KEPT_MS = 30 * 24 * 3600_000;
+
 interface EventState {
   steps: Step[];
   /** The session recording row changes since the last step; none while a schema change runs. */
@@ -127,12 +131,19 @@ export class LocalDatabase {
 
   /**
    * End the event's writing: its record and the position it takes in the log, with the transaction left open (null
-   * when it wrote nothing: then it is committed already).
+   * when it wrote nothing: then it is committed already). `delivery` is recorded in it, with the event's writes.
    */
-  prepareCommit(): { record: Uint8Array; seq: number; hash: Uint8Array } | null {
+  prepareCommit(delivery?: string): { record: Uint8Array; seq: number; hash: Uint8Array } | null {
     const event = this.current();
-    // A transaction the handler left open is rolled back, as closing a connection would.
+    // A transaction the handler left open is rolled back, as closing a connection would; the delivery is written after,
+    // so that rollback never takes it.
     if (event.transaction) this.undo(event);
+    if (delivery !== undefined) {
+      this.exec(DELIVERIES_TABLE, []);
+      // Already there when an earlier commit's append landed though it seemed to fail (BotDatabase.commitEvent).
+      this.exec("insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing", [delivery, Date.now()]);
+      this.exec("delete from _camel_deliveries where at < ?", [Date.now() - DELIVERIES_KEPT_MS]);
+    }
     this.cut(event);
     const sequences = this.sequences();
     if (sequences !== event.sequences) event.steps.push({ type: "sequence", rows: JSON.parse(sequences) });
@@ -153,6 +164,12 @@ export class LocalDatabase {
     this.event = undefined;
     this.open.trusted(db => db.exec("commit"));
     this.position = position;
+  }
+
+  /** Whether an event that committed recorded `delivery` (`prepareCommit`). */
+  delivered(delivery: string): boolean {
+    this.exec(DELIVERIES_TABLE, []);
+    return this.query("select 1 from _camel_deliveries where id = ?", [delivery]).length > 0;
   }
 
   /** Roll the event back, if one is open. */
