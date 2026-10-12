@@ -1084,11 +1084,13 @@ export class Bots {
 
   /**
    * What the bot asks its servers for on Discord's screen (botPermissions): its newest version's manifest's, the one
-   * an install releases (or has released).
+   * an install releases (or has released); on the shared app, Change Nickname too (its look in Discord). `on`: for
+   * that kind of app (an own app's install link while the bot is still on the shared app), else the one it runs on.
    */
-  async permissions(bot: string): Promise<bigint> {
+  async permissions(bot: string, on?: "shared" | "own"): Promise<bigint> {
     const { rows } = await this.deps.db.query("select manifest from bot_versions where bot = $1 order by version desc limit 1", [bot]);
-    return botPermissions(rows[0]?.manifest);
+    const shared = on ? on === "shared" : !(await this.deps.admin.directory.bot(bot))?.app;
+    return botPermissions(rows[0]?.manifest, { sharedApp: shared });
   }
 
   /** The bots in a channel, whoever owns them and whichever app they run under. */

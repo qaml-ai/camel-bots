@@ -1,6 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS, InstallExchangeError, botPermissions, completeInstall, deleteInstallWebhook, grantUrl, installUrl, readInstallRedirect } from "../src/discord/install.ts";
+import { BOT_PERMISSIONS, CHANNEL_PERMISSIONS, InstallExchangeError, SHARED_APP_PERMISSIONS, botPermissions, permissionNames, completeInstall, deleteInstallWebhook, grantUrl, installUrl, readInstallRedirect } from "../src/discord/install.ts";
 import { FakeRest } from "./discord/fakes.ts";
 
 const CLIENT = "500000000000000001";
@@ -97,4 +97,13 @@ test("a bot asks for what it uses: the basic permissions, and with `channels` wh
   assert.deepEqual([url.searchParams.get("permissions"), url.searchParams.get("guild_id"), url.searchParams.get("disable_guild_select"), url.searchParams.get("scope")],
     [String(channels), "100000000000000001", "true", "bot applications.commands"]);
   assert.equal(new URL(installUrl({ clientId: "500000000000000001", redirectUri: "https://x.test/cb", state: "s".repeat(16), permissions: channels })).searchParams.get("permissions"), String(channels));
+});
+
+test("on the shared app a bot also asks for Change Nickname (its look in Discord), and messages name it when it's missing", () => {
+  assert.equal(SHARED_APP_PERMISSIONS, 1n << 26n);
+  assert.equal(botPermissions(null, { sharedApp: true }), BOT_PERMISSIONS | SHARED_APP_PERMISSIONS);
+  assert.equal(botPermissions({ channels: true }, { sharedApp: true }), BOT_PERMISSIONS | SHARED_APP_PERMISSIONS | CHANNEL_PERMISSIONS);
+  // Under its own app, its look is the app's own: no nickname needed.
+  assert.equal(botPermissions(null, { sharedApp: false }) & SHARED_APP_PERMISSIONS, 0n);
+  assert.deepEqual(permissionNames(SHARED_APP_PERMISSIONS | CHANNEL_PERMISSIONS), ["Manage Channels", "Manage Threads", "Create Public Threads", "Create Private Threads", "Change Nickname"]);
 });
