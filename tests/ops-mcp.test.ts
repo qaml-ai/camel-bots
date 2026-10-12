@@ -266,3 +266,60 @@ test("no tool answers message text, tokens, secrets or sessions", async () => {
     assert.ok(!text.includes("400000000000000001") && !text.includes("reader-one"), `${name} named an end user`);
   }
 });
+
+// The team's dashboard page (/ops in the web app) reads the same tools over the web session: GET /api/ops/:tool.
+const page = (path: string, cookie: string | null) => fetch(`${base}${path}`, { headers: cookie ? { cookie } : {} });
+
+test("GET /api/ops/:tool: signed out 401, anyone off OPS_MCP_USERS 403, the team 200; /api/me says which", async () => {
+  for (const name of OPS_TOOL_NAMES) {
+    const signedOut = await page(`/api/ops/${name}`, null);
+    assert.equal(signedOut.status, 401, name);
+    assert.equal((await signedOut.json()).error.code, "unauthenticated");
+    const outsider = await page(`/api/ops/${name}`, eve);
+    assert.equal(outsider.status, 403, name);
+    const refused = await outsider.json();
+    assert.equal(refused.error.code, "not_team");
+    assert.deepEqual(Object.keys(refused), ["error"]);
+    assert.equal((await page(`/api/ops/${name}`, miguel)).status, 200, name);
+  }
+  assert.equal((await page("/api/me", miguel).then(response => response.json())).ops, true);
+  assert.equal((await page("/api/me", eve).then(response => response.json())).ops, false);
+  // No CORS: nothing lets another site's page read it.
+  assert.equal((await page("/api/ops/users", miguel)).headers.get("access-control-allow-origin"), null);
+  // Only GET, and only the tools.
+  assert.equal((await fetch(`${base}/api/ops/users`, { method: "POST", headers: { cookie: miguel, "x-requested-with": "fetch", origin: publicUrl } })).status, 405);
+  assert.equal((await page("/api/ops/nope", miguel)).status, 404);
+  assert.equal((await page("/api/ops/nope", eve)).status, 403);
+});
+
+test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs and limits", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  const asked: Array<[string, Record<string, number>]> = [
+    ["users", {}], ["bots", {}], ["signups_daily", {}], ["signups_daily", { days: 30 }], ["events_hourly", {}], ["events_hourly", { hours: 24 }],
+    ["findings", {}], ["findings", { days: 30 }], ["health", {}],
+  ];
+  for (const [name, args] of asked) {
+    const query = new URLSearchParams(Object.entries(args).map(([key, value]) => [key, String(value)]));
+    const response = await page(`/api/ops/${name}${query.size ? `?${query}` : ""}`, miguel);
+    assert.equal(response.status, 200, name);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const answered = await response.json();
+    assert.deepEqual(answered, (await call(access_token, name, args)).structuredContent, `${name} ${query}`);
+  }
+  for (const bad of ["/api/ops/events_hourly?hours=169", "/api/ops/events_hourly?hours=0", "/api/ops/signups_daily?days=366", "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5"]) {
+    const response = await page(bad, miguel);
+    assert.equal(response.status, 400, bad);
+    assert.equal((await response.json()).error.code, "invalid_request");
+  }
+});
+
+test("GET /api/ops/:tool answers no message text, tokens, secrets or sessions", async () => {
+  const { rows: sessions } = await db.query("select id, discord_tokens from sessions");
+  for (const name of OPS_TOOL_NAMES) {
+    const text = await (await page(`/api/ops/${name}`, miguel)).text();
+    for (const [what, secret] of Object.entries(SECRETS)) assert.ok(!text.includes(secret), `${name} leaked ${what}`);
+    for (const session of sessions) assert.ok(!text.includes(session.id) && !(session.discord_tokens && text.includes(session.discord_tokens)), `${name} leaked a session`);
+    assert.ok(!/token-(miguel|eve)|refresh-(miguel|eve)|cbo_|cbr_/.test(text), `${name} leaked a token`);
+    assert.ok(!text.includes("400000000000000001") && !text.includes("reader-one"), `${name} named an end user`);
+  }
+});

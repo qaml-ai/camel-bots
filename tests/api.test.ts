@@ -168,7 +168,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     return { status: response.status, body: type.includes("json") ? await response.json() : type.includes("sqlite") ? new Uint8Array(await response.arrayBuffer()) : await response.text() };
   };
 
-  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, notifyOffline: true });
+  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, notifyOffline: true, ops: false });
   assert.deepEqual((await call(null, "GET", "/api/me")).body, { error: { code: "unauthenticated", message: "Sign in first" } });
   assert.equal((await call(`${ana}x`, "GET", "/api/me")).status, 401);
 
@@ -725,10 +725,14 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const stranger = apps.add({ owner: USERS.ana.id });
   assert.equal((await call(ana, "PUT", `/api/apps/${own.id}/token`, { token: stranger.token })).status, 400);
   // A token that stopped working, a release meanwhile (its commands can't reach the app), then a new token: they do.
-  await db.query("update discord_apps set status = 'needs_token' where application_id = $1", [own.id]);
+  await db.query("update discord_apps set status = 'needs_token', token_at = now() - interval '5 minutes', token_refused_at = now() where application_id = $1", [own.id]);
+  // Refused 5 minutes after it was added: the bot's app says so, for its page to explain.
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.app.tokenLastedMinutes, 5);
   own.commands = [];
   assert.equal((await call(ana, "PUT", `/api/apps/${own.id}/token`, { token: own.token })).status, 200);
   assert.deepEqual(own.commands.map(command => command.name), ["add"]);
+  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.app.tokenLastedMinutes, undefined);
+  assert.deepEqual((await db.query("select token_at > now() - interval '1 minute' as fresh, token_refused_at from discord_apps where application_id = $1", [own.id])).rows[0], { fresh: true, token_refused_at: null });
 
   // It runs a bot, so it can't be disconnected; move the bot back first.
   assert.equal((await call(ana, "DELETE", `/api/apps/${own.id}`)).body.error.code, "attached");

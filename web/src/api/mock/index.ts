@@ -5,6 +5,7 @@ import { ApiError, type Activity, type Bot, type BotChanges, type CheckResult, t
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
+import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
 import { botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
@@ -186,14 +187,15 @@ let userChat: BuilderChat | null = null;
 export const mockApi: Api = {
   ...apps,
   mode: "mock",
+  ops: mockOps(latency),
   async me() {
     await latency();
-    return state.signedIn ? clone(ME) : null;
+    return state.signedIn ? { ...clone(ME), ops: onTeam } : null;
   },
   async updateMe(patch) {
     await latency();
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
-    return clone(ME);
+    return { ...clone(ME), ops: onTeam };
   },
   signIn() {
     state.signedIn = true;

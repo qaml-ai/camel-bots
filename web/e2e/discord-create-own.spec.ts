@@ -44,6 +44,8 @@ test("your own app: its token is checked and connected as it's pasted, then its 
   // Focus goes to what was found, so it's read out.
   await expect(found(page)).toBeFocused();
   await expect(page.getByText("Checked with Discord")).toBeVisible();
+  // Most quick token losses are a second Reset Token or a token pasted somewhere: said right away.
+  await expect(page.getByText(/Keep this token private\. Don't click Reset Token again or paste it anywhere else/)).toBeVisible();
   // The token is nowhere in the page.
   expect(await page.content()).not.toContain("mockSecretPartOfTheTokenDoNotU");
   const connected = (await server(page)).apps;
