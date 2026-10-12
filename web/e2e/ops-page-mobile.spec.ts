@@ -1,22 +1,52 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-/** The team's dashboard on a phone: everything fits the width; wide tables scroll inside their cards, not the page. */
+/** The team's dashboard on a phone: every tab fits the width; wide tables scroll inside their cards, not the page. */
 
 test.use({ viewport: { width: 375, height: 812 } });
 
-test("phone: no sideways page scroll, charts and tables fit, the narrow columns hide", async ({ page }) => {
+const noSidewaysScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+/** A table's scrolling box: wider inside than out, and within the screen. */
+const scrollsInside = (page: Page, name: string) =>
+  page.getByRole("table", { name, exact: true }).evaluate((table) => {
+    const box = table.parentElement!;
+    const { right } = box.getBoundingClientRect();
+    return box.scrollWidth > box.clientWidth && right <= window.innerWidth;
+  });
+
+test("phone: no sideways page scroll on any tab, charts fit, tables scroll in their own box", async ({ page }) => {
   await page.goto("/ops?mock=seeded&fast&mockOps=team");
-  const bots = page.getByRole("table", { name: "Bots" });
-  await expect(bots.getByRole("row").nth(1)).toBeVisible();
-  await page.getByRole("region", { name: "Sign-ups by day" }).getByRole("button", { name: "90 days" }).click();
+  // The tabs share the width.
+  for (const name of ["Growth", "Usage", "Health"]) await expect(page.getByRole("tab", { name })).toBeVisible();
+  await page.getByRole("group", { name: "Days shown" }).getByRole("button", { name: "90 days" }).click();
   await expect(page.getByRole("img", { name: /in 90 days$/ })).toBeVisible();
   // The activity card's switch and four ranges wrap under its title.
   await page.getByRole("region", { name: "Bot activity" }).getByText("Show events bots saw but didn't act on").click();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  for (const name of [/sign-ups per day/, /use per hour/]) {
+  await expect(page.getByRole("table", { name: /^Share of each sign-up week/ })).toBeVisible();
+  expect(await noSidewaysScroll(page)).toBe(true);
+  for (const name of [/sign-ups per day/, /use per hour/, /Bots created per day/]) {
     const box = (await page.getByRole("img", { name }).boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(375);
   }
-  await expect(bots.getByRole("columnheader", { name: "Runs on" })).toBeHidden();
-  await expect(page.getByRole("table", { name: "Accounts" }).getByRole("columnheader", { name: "Own Discord apps" })).toBeHidden();
+  expect(await scrollsInside(page, "Share of each sign-up week who came back, by weeks since they signed up")).toBe(true);
+
+  await page.getByRole("tab", { name: "Usage" }).click();
+  await expect(page.getByRole("table", { name: "Bots", exact: true }).getByRole("row").nth(1)).toBeVisible();
+  await page.getByRole("table", { name: "Top builders" }).getByRole("button", { expanded: false }).first().click();
+  await expect(page.getByRole("table", { name: "Largest servers" })).toBeVisible();
+  expect(await noSidewaysScroll(page)).toBe(true);
+  expect(await scrollsInside(page, "Top builders")).toBe(true);
+  expect(await scrollsInside(page, "Bots")).toBe(true);
+  // A table's first column stays put while it scrolls.
+  const bots = page.getByRole("table", { name: "Bots", exact: true });
+  await bots.evaluate((table) => table.parentElement!.scrollBy(400, 0));
+  const scrolled = await bots.evaluate((table) => table.parentElement!.scrollLeft);
+  expect(scrolled).toBeGreaterThan(0);
+  const box = (await bots.evaluate((table) => table.parentElement!.getBoundingClientRect().left));
+  const first = (await bots.getByRole("columnheader", { name: "Bot", exact: true }).boundingBox())!;
+  expect(Math.abs(first.x - box)).toBeLessThan(2);
+
+  await page.getByRole("tab", { name: "Health" }).click();
+  await expect(page.getByRole("region", { name: "Watcher findings" }).getByRole("listitem").first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Bot profiler" }).getByRole("meter")).toBeVisible();
+  expect(await noSidewaysScroll(page)).toBe(true);
 });
