@@ -431,7 +431,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await appsOn().enableMessageContent(signedIn(context).user.id, params.app)));
   route("GET", "/api/apps/:app/guilds", async (_request, params, context) => json(await appsOn().botGuilds(signedIn(context).user.id, params.app)));
   route("DELETE", "/api/apps/:app", async (_request, params, context) => {
-    await appsOn().remove(signedIn(context).user.id, params.app);
+    await bots.removeApp(signedIn(context).user.id, params.app);
     return new Response(null, { status: 204 });
   });
 
@@ -643,7 +643,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
   { method: "GET", path: "/api/apps", summary: "The user's own Discord apps", response: S.DiscordApp.array() },
   { method: "POST", path: "/api/apps/check", summary: "What a bot token belongs to, and what connecting it would change (nothing is saved)", body: S.AppToken, response: S.AppCheck },
-  { method: "POST", path: "/api/apps", summary: "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5). Connected again, its name is read from Discord, and the bot it runs follows it", body: S.AppToken, response: S.DiscordApp },
+  { method: "POST", path: "/api/apps", summary: "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it", body: S.AppToken, response: S.DiscordApp },
   { method: "GET", path: "/api/apps/{appId}", summary: "One app", response: S.DiscordApp },
   { method: "PATCH", path: "/api/apps/{appId}", summary: "Change its bot's name, avatar, banner, description or custom status on Discord; the bot it runs follows a new name", body: S.UpdateApp, response: S.DiscordApp },
   { method: "PUT", path: "/api/apps/{appId}/token", summary: "Give the app a new bot token (after a reset in the developer portal); the bot it runs follows its name", body: S.AppToken, response: S.DiscordApp },
@@ -652,7 +652,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/apps/{appId}/refresh", summary: "Read the app's profile and intents from Discord again; the bot it runs follows its name", response: S.DiscordApp },
   { method: "POST", path: "/api/apps/{appId}/message-content", summary: "Switch the Message Content intent on (apps in fewer than 100 servers)", response: S.DiscordApp },
   { method: "GET", path: "/api/apps/{appId}/guilds", summary: "The servers the app's bot is in", response: S.AppGuild.array() },
-  { method: "DELETE", path: "/api/apps/{appId}", summary: "Disconnect an app that runs no bot (its commands and endpoint are cleared)", status: 204 },
+  { method: "DELETE", path: "/api/apps/{appId}", summary: "Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history", status: 204 },
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
   { method: "POST", path: "/api/bots", summary: "Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off)", body: S.CreateBot, response: S.Bot, status: 201 },
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },

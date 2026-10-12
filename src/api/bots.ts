@@ -463,6 +463,27 @@ export class Bots {
     return this.appNamed(user, record);
   }
 
+  /**
+   * Remove one of the owner's own apps: one deleted on Discord, or one they no longer want. A bot it runs leaves it
+   * first, back on the camel app in no server (its channels were the app's servers), keeping its code, versions, data
+   * and history; then the app goes (its commands and endpoint cleared while its token still works), which frees its
+   * place among the owner's apps. Its gateway closes at the next reconcile. Returns the bot that left it, if any.
+   */
+  async removeApp(user: string, app: string): Promise<{ bot: { id: string; name: string } | null }> {
+    const apps = this.apps();
+    const record = await apps.owned(user, app);
+    let bot: { id: string; name: string } | null = null;
+    if (record.bot) {
+      const profile = await this.deps.admin.directory.bot(record.bot);
+      await this.deps.admin.directory.leaveApp(record.bot);
+      await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [record.bot]);
+      bot = { id: record.bot, name: profile?.name ?? record.bot };
+    }
+    await apps.remove(user, app);
+    console.log(JSON.stringify({ type: "app_removed", app, status: record.status, bot: bot?.id ?? null }));
+    return { bot };
+  }
+
   /** Read the app's profile and intents from Discord again. */
   async refreshApp(user: string, app: string) {
     return this.appNamed(user, await this.apps().refresh(user, app));

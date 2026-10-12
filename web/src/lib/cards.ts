@@ -5,6 +5,8 @@ import { cardKind } from "./chat-rows";
 
 /** A bot an approval names: by its id alone, as the approved tools take it (a name could move to another bot). */
 export const botById = <B extends { id: string }>(bots: readonly B[], ref: unknown): B | null => (typeof ref === "string" ? (bots.find((bot) => bot.id === ref) ?? null) : null);
+/** The bot an app runs (remove_app's card names the app by its id), if any. */
+export const appBot = <B extends { app: { id: string } | null }>(bots: readonly B[], app: unknown): B | null => (typeof app === "string" ? (bots.find((bot) => bot.app?.id === app) ?? null) : null);
 /** A bot a question or a token request names: by its id or its name. */
 export const findBot = <B extends { id: string; name: string }>(bots: readonly B[], ref: unknown): B | null =>
   typeof ref === "string" ? (bots.find((bot) => bot.id === ref || bot.name.toLowerCase() === ref.replace(/^@/, "").toLowerCase()) ?? null) : null;
@@ -20,7 +22,7 @@ export function cardPrompt(part: ToolPart, bots: readonly Bot[]): string | null 
   }
   if (kind === "approval") {
     const args = (input?.detail.arguments ?? part.args ?? {}) as Record<string, unknown>;
-    const bot = botById(bots, args.bot);
+    const bot = botById(bots, args.bot) ?? appBot(bots, args.app);
     // Never words about a bot the card can't name: it offers nothing to approve.
     if (typeof args.bot === "string" && !bot) return "camel-builder is asking about a bot that isn't in your list.";
     return asking(approvalWords(input?.detail.tool ?? part.name, args, bot).title);

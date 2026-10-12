@@ -83,7 +83,7 @@ export interface paths {
         /** The user's own Discord apps */
         get: operations["getApiApps"];
         put?: never;
-        /** Connect an app with its bot token: camel becomes its interactions endpoint (at most 5). Connected again, its name is read from Discord, and the bot it runs follows it */
+        /** Connect an app with its bot token: camel becomes its interactions endpoint (at most 5, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it */
         post: operations["postApiApps"];
         delete?: never;
         options?: never;
@@ -119,7 +119,7 @@ export interface paths {
         get: operations["getApiAppsBy_appId"];
         put?: never;
         post?: never;
-        /** Disconnect an app that runs no bot (its commands and endpoint are cleared) */
+        /** Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history */
         delete: operations["deleteApiAppsBy_appId"];
         options?: never;
         head?: never;
@@ -850,7 +850,7 @@ export interface components {
             name: string;
             avatarUrl: string | null;
             /** @enum {string} */
-            status: "ready" | "needs_token" | "disabled";
+            status: "ready" | "needs_token" | "disabled" | "deleted";
             /** @description The app has a client secret: Add to Discord picks the server and channel on Discord's screen */
             oneScreenInstall: boolean;
             /**
@@ -1309,10 +1309,10 @@ export interface components {
             /** @description Its custom status on Discord */
             activity: string | null;
             /**
-             * @description needs_token: Discord stopped accepting its token; paste a new one
+             * @description needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it
              * @enum {string}
              */
-            status: "ready" | "needs_token" | "disabled";
+            status: "ready" | "needs_token" | "disabled" | "deleted";
             statusDetail: string | null;
             /** @description The bot it serves */
             botId: string | null;
@@ -1430,7 +1430,7 @@ export interface components {
                 id: string;
                 name: string;
                 /** @enum {string} */
-                status: "ready" | "needs_token" | "disabled";
+                status: "ready" | "needs_token" | "disabled" | "deleted";
             } | null;
             /**
              * @description done: a token was added; a pending one can still be closed in the chat (a newer message closes it)

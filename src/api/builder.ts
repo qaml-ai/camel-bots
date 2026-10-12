@@ -176,7 +176,7 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
  * their approval in the identity token): what can't be undone.
  */
-const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members"] as const;
+const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app"] as const;
 /** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
 const BOT_ID = BOT_ID_SHAPE;
 
@@ -1150,7 +1150,8 @@ export class Builder {
       const app = args.app === undefined ? null : await apps.get(caller.owner, args.app);
       if (args.app !== undefined && !app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
       const bot = args.bot === undefined ? null : await this.botFor(caller.owner, args.bot);
-      if (!app && (await apps.list(caller.owner)).length >= MAX_APPS_PER_OWNER) throw new Error(`This person has ${MAX_APPS_PER_OWNER} Discord apps connected, the most there can be: they can remove one in the app first`);
+      if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) await apps.checkOwner(caller.owner);
+      if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) throw new Error(`This person has ${MAX_APPS_PER_OWNER} Discord apps connected, the most there can be: one they don't use can go first (remove_app; list_apps shows which run no bot)`);
       await db.query(`
         insert into builder_token_requests (id, owner, agent, bot, app, purpose, expires_at)
         values ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7)) on conflict (id) do nothing`,
@@ -1540,14 +1541,17 @@ export class Builder {
         },
       }),
       list_apps: tool({
-        description: "The person's own Discord apps (5 at most): id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link), whether Message Content is on, and the bot it runs",
+        description: "The person's own Discord apps: id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link. deleted: the app was deleted on Discord: it can't come back, and remove_app removes it), whether Message Content is on, and the bot it runs. `counted` of `max` (5): apps deleted on Discord don't count.",
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner } = await this.caller(context.identity);
           const apps = await this.appsOn().list(owner);
           const { rows } = await db.query("select bot, name from discord_bots where bot = any($1)", [apps.flatMap(app => app.bot ? [app.bot] : [])]);
           const names = new Map(rows.map(row => [row.bot as string, row.name as string]));
-          return { apps: apps.map(app => ({ ...this.appBrief(app), bot: app.bot ? { id: app.bot, name: names.get(app.bot) ?? app.bot } : null })) };
+          return {
+            apps: apps.map(app => ({ ...this.appBrief(app), bot: app.bot ? { id: app.bot, name: names.get(app.bot) ?? app.bot } : null })),
+            counted: apps.filter(app => app.status !== "deleted").length, max: MAX_APPS_PER_OWNER,
+          };
         },
       }),
       request_bot_token: tool({
@@ -1776,6 +1780,24 @@ export class Builder {
               channels: (await bots.get(caller.owner, found.id)).bindings.map(channelOf),
             };
           }, async kept => kept);
+        },
+      }),
+      remove_app: tool({
+        description: "Remove one of the person's own Discord apps from camel bots: one deleted on Discord (list_apps: status deleted), or one they no longer want. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history (request_install puts it in Discord again, or switch_app moves it to another of their apps); the app's commands are cleared while its token works, and its place among their 5 apps is freed. The person approves it in a card that shows this call; don't call it again after a decline. Takes the app's id (list_apps).",
+        input: schema.Object({ app: schema.String({ description: "The app's id (list_apps)" }) }),
+        needsApproval: true,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          // Once: a call made again after a lost connection hears it was removed, not that there is no such app.
+          return this.once(context, caller, "remove_app", async () => {
+            const app = /^\d{15,21}$/.test(args.app) ? await this.appsOn().get(caller.owner, args.app) : null;
+            if (!app) throw new Error(`No Discord app ${args.app.slice(0, 40)} among this person's apps (list_apps lists them)`);
+            const { bot } = await bots.removeApp(caller.owner, app.applicationId);
+            return {
+              removed: { id: app.applicationId, name: app.name, status: app.status },
+              ...(bot ? { bot: { ...bot, app: null, servers: 0, next: "It is on the camel app in no server now: request_install adds it to a server again, or switch_app moves it to another of their apps" } } : {}),
+            };
+          }, async kept => ({ ...kept, counted: await this.appsOn().counted(caller.owner), max: MAX_APPS_PER_OWNER }));
         },
       }),
       delete_bot: tool({

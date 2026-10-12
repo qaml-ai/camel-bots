@@ -135,7 +135,8 @@ export type Binding = z.output<typeof bindingSchema>;
 export const botStatusSchema = z.enum(["draft", "live", "paused", "error"]);
 export type BotStatus = z.infer<typeof botStatusSchema>;
 
-export const appStatusSchema = z.enum(["ready", "needs_token", "disabled"]);
+/** deleted: the app was deleted on Discord; it doesn't count toward the 5, and removing it frees its bot. */
+export const appStatusSchema = z.enum(["ready", "needs_token", "disabled", "deleted"]);
 export type AppStatus = z.infer<typeof appStatusSchema>;
 
 /** The bot's own Discord app, when it has one (it runs as that app's bot user instead of in camel bots). */

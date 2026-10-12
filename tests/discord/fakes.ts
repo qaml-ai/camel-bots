@@ -272,6 +272,9 @@ export interface FakeApp {
  */
 export class FakeApps {
   readonly apps = new Map<string, FakeApp>();
+  /** Every app id added, which the public lookup (/applications/:id/rpc) finds unless it was deleted (`deleteApp`). */
+  readonly known = new Set<string>();
+  readonly deleted = new Set<string>();
   pingEndpoint = false;
   #next = 0;
 
@@ -284,7 +287,22 @@ export class FakeApps {
       ...partial,
     };
     this.apps.set(app.token, app);
+    this.known.add(app.id);
     return app;
+  }
+
+  /** Deleted in the developer portal: its token is refused, and the public lookup says Unknown Application. */
+  deleteApp(app: FakeApp): void {
+    this.apps.delete(app.token);
+    this.deleted.add(app.id);
+  }
+
+  /** Reset Token in the developer portal: the old token is refused, the app stays. Returns the new token. */
+  resetToken(app: FakeApp): string {
+    this.apps.delete(app.token);
+    app.token = `${app.token.slice(0, -2)}${String(Math.floor(Math.random() * 90) + 10)}`;
+    this.apps.set(app.token, app);
+    return app.token;
   }
 
   byId(id: string): FakeApp | undefined {
@@ -292,6 +310,11 @@ export class FakeApps {
   }
 
   async handle(req: RecordedRequest): Promise<FakeResponse | undefined> {
+    const lookup = /^\/applications\/(\d+)\/rpc$/.exec(req.path);
+    if (lookup && req.method === "GET") {
+      const id = lookup[1]!;
+      return this.known.has(id) && !this.deleted.has(id) ? { body: { id, name: `App ${id}`, description: "" } } : { status: 404, body: { message: "Unknown Application", code: 10002 } };
+    }
     const auth = String(req.headers.authorization ?? "");
     const mine = /^\/(users\/@me|applications\/@me|applications\/\d+\/commands)/.test(req.path);
     const app = auth.startsWith("Bot ") ? this.apps.get(auth.slice(4)) : undefined;

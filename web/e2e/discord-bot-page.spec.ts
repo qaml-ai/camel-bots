@@ -105,6 +105,23 @@ test("Add to Discord, always in the header, picks the server and the channel on 
   await expect(dialog.getByRole("button", { name: "Add penny to #general" })).toBeEnabled();
 });
 
+test("an app deleted on Discord: the notice says so, and Remove app moves the bot to Camel's app, in no server", async ({ page }) => {
+  await page.goto("/bots/bot_pebble?mock=app-deleted&fast");
+  await expect(page.locator("main > div").first()).toContainText("Discord app deleted");
+  await expect(notice(page, "Pebble was deleted on Discord, so pebble can't answer under it. Remove it here: pebble keeps its code and history, and the app no longer counts toward your 5.")).toBeVisible();
+  await page.getByRole("button", { name: "Remove app…" }).click();
+  const confirm = page.getByRole("group", { name: "Remove Pebble?" });
+  // The safe choice has the focus; Keep it puts it back on the button that asked.
+  await expect(confirm.getByRole("button", { name: "Keep it" })).toBeFocused();
+  await confirm.getByRole("button", { name: "Keep it" }).click();
+  await expect(page.getByRole("button", { name: "Remove app…" })).toBeFocused();
+  await page.getByRole("button", { name: "Remove app…" }).click();
+  await confirm.getByRole("button", { name: "Remove it" }).click();
+  await expect(page.getByText("Pebble is removed. pebble is on Camel's app now, in no server yet: add it to Discord to use it again.")).toBeVisible();
+  await expect(notice(page, /was deleted on Discord/)).toHaveCount(0);
+  await expect(page.locator("main > div").first()).not.toContainText("Discord app deleted");
+});
+
 test("a token refused soon after it was added: the notice says why and how, with the field open", async ({ page }) => {
   await page.goto("/bots/bot_pebble?mock=token-soon&fast");
   await expect(notice(page, /^Discord stopped accepting Pebble's token 4 minutes after you added it\. That happens when Reset Token is clicked again/)).toBeVisible();

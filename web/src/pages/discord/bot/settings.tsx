@@ -28,11 +28,11 @@ const field =
   "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand disabled:text-muted-foreground sm:w-52";
 /** The APP tag Discord puts beside a bot's name. */
 export const AppTag = () => <span className="rounded bg-brand px-1 text-[10px] leading-4 font-semibold text-white">APP</span>;
-export const STATUS_LABEL: Record<DiscordApp["status"], string> = { ready: "Ready", needs_token: "Needs a new token", disabled: "Turned off" };
+export const STATUS_LABEL: Record<DiscordApp["status"], string> = { ready: "Ready", needs_token: "Needs a new token", disabled: "Turned off", deleted: "Deleted on Discord" };
 export function StatusChip({ status }: { status: DiscordApp["status"] }) {
   if (status === "ready") return null;
   return (
-    <span className={cn("rounded-full px-2 py-px text-xs font-semibold whitespace-nowrap", status === "needs_token" ? "bg-warning/15 text-warning" : "bg-secondary text-muted-foreground")}>
+    <span className={cn("rounded-full px-2 py-px text-xs font-semibold whitespace-nowrap", status === "needs_token" || status === "deleted" ? "bg-warning/15 text-warning" : "bg-secondary text-muted-foreground")}>
       {STATUS_LABEL[status]}
     </span>
   );
@@ -154,15 +154,20 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
                   tokenBox.current?.querySelector("input")?.focus();
                 }}
               >
-                <DropdownMenuItem onSelect={() => refresh.mutate()}>Update from Discord</DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => {
-                    toField.current = true;
-                    setPasting(true);
-                  }}
-                >
-                  Paste a new token
-                </DropdownMenuItem>
+                {/* Deleted on Discord: nothing to ask it, and no token to paste (the notice above removes it). */}
+                {own.status !== "deleted" ? (
+                  <>
+                    <DropdownMenuItem onSelect={() => refresh.mutate()}>Update from Discord</DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        toField.current = true;
+                        setPasting(true);
+                      }}
+                    >
+                      Paste a new token
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
                 <DropdownMenuItem asChild>
                   <a href={app?.portalUrl ?? `${PORTAL}/${own.id}/bot`} target="_blank" rel="noreferrer">
                     Open Discord's developer site

@@ -38,7 +38,7 @@ export const Binding = z.object({
 
 export const BotStatus = z.enum(["draft", "live", "paused", "error"]);
 
-export const AppStatus = z.enum(["ready", "needs_token", "disabled"]);
+export const AppStatus = z.enum(["ready", "needs_token", "disabled", "deleted"]);
 export const BotApp = z.object({
   id: snowflake, name: z.string(), avatarUrl: z.string().nullable(), status: AppStatus,
   oneScreenInstall: z.boolean().describe("The app has a client secret: Add to Discord picks the server and channel on Discord's screen"),
@@ -251,7 +251,7 @@ export const DiscordApp = z.object({
   name: z.string().describe("The bot user's name on Discord"), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
   description: z.string().describe("The application's description (its About me)"),
   activity: z.string().nullable().describe("Its custom status on Discord"),
-  status: AppStatus.describe("needs_token: Discord stopped accepting its token; paste a new one"),
+  status: AppStatus.describe("needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it"),
   statusDetail: z.string().nullable(),
   botId: z.string().nullable().describe("The bot it serves"),
   messageContent: z.boolean().describe("Whether the Message Content intent is on"),
