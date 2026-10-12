@@ -284,13 +284,19 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.ok(!keys.includes("funnel:300000000000000097"), "built in DMs");
   assert.ok(!keys.includes("funnel:300000000000000098"), "built from the ChatGPT app");
 
+  // Use and chatter apart: a reply, two messages only heard, one from before acted was recorded (in neither).
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, acted) values
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', true), ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', false),
+    ('b0123456789abcdef', 1, 'schedule', true, 5, 'ops-node', false), ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', null)`);
+
   sent.length = 0;
   assert.equal(await sendDigest(db, mail, new Date("2026-10-10T16:00:00Z")), true);
   assert.equal(await sendDigest(db, mail, new Date("2026-10-10T17:00:00Z")), false, "once a day");
   assert.equal(await sendDigest(db, mail, new Date("2026-10-11T09:00:00Z")), false, "not before 15:00 UTC");
   assert.equal(sent.length, 1);
-  assert.match(sent[0].subject, /daily/);
+  assert.match(sent[0].subject, /daily: .*, 1 used events,/);
   assert.match(sent[0].text, /Funnel/);
+  assert.match(sent[0].text, /Bot events: 11, 7 failed \(64%\)\. Used: 1 \(.*\); only heard: 2 \(/);
   assert.ok(!sent[0].text.includes(SECRETS.botToken));
 });
 

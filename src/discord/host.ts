@@ -126,6 +126,8 @@ export class DiscordBotHost implements DiscordHost {
   #creates = 0;
   /** Whether the deferred "thinking…" response has been replaced (or removed). */
   #originalUsed = false;
+  /** See `acted`. */
+  #acted = false;
 
   constructor(options: DiscordHostOptions) {
     this.#rest = options.rest;
@@ -140,6 +142,18 @@ export class DiscordBotHost implements DiscordHost {
     this.#createLimiter = options.createLimiter ?? createLimiter();
     this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
     this.#log = options.log ?? (() => {});
+  }
+
+  /**
+   * Whether the handler changed something people see in Discord (bot_events.acted, which the team's usage figures
+   * read): a message posted, edited or deleted, a reaction, a thread, channel or role made, changed or deleted, a member
+   * added to or taken from one, or a moderation action. Set once such a call has succeeded (a retry's that finds the
+   * first run's done counts too); a refused or failed one leaves it. Reads (fetchMessages, fetchMember, listRoles) don't
+   * count, nor does `finalize` clearing a "thinking…" the handler never answered. An agent turn it started counts as
+   * well, but that is the dispatcher's to add (its answer comes later, through the turn's stream).
+   */
+  get acted(): boolean {
+    return this.#acted;
   }
 
   /** Whether the ack was a deferred message ("thinking…") that a reply should replace, rather than a silent ack. */
@@ -218,7 +232,9 @@ export class DiscordBotHost implements DiscordHost {
     }
   }
 
+  /** A message the bot just posted (or put in place of "thinking…"): it has acted, and the ledger names it the sender. */
   async #record(channel: Snowflake, sent: { id?: unknown } | null): Promise<Snowflake | null> {
+    this.#acted = true;
     const id = sent && isSnowflake(sent.id) ? sent.id : null;
     if (id) await this.#directory.recordSent(this.#bot, channel, id);
     return id;
@@ -286,9 +302,11 @@ export class DiscordBotHost implements DiscordHost {
     if (componentMessage) {
       // After a deferred update, @original is the message the component is on (this also works for ephemeral ones).
       await this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body: payload, ...uploading(files) });
+      this.#acted = true;
       return;
     }
     await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body: payload, ...uploading(files) });
+    this.#acted = true;
   }
 
   async delete(channel: Snowflake, messageId: Snowflake): Promise<void> {
@@ -306,6 +324,7 @@ export class DiscordBotHost implements DiscordHost {
       // Already gone (a retried event's delete, or a moderator's): what was asked is done.
       if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
     }
+    this.#acted = true;
   }
 
   async react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void> {
@@ -320,6 +339,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#take();
     const encoded = encodeURIComponent(parsed.id ? `${parsed.name}:${parsed.id}` : parsed.name);
     await this.#rest.put(`/channels/${target}/messages/${messageId}/reactions/${encoded}/@me`);
+    this.#acted = true;
   }
 
   // Threads, channels and history (the manifest's `channels` and `history`; manage.ts checks their arguments). Every
@@ -465,6 +485,7 @@ export class DiscordBotHost implements DiscordHost {
         return made.id;
       },
     );
+    this.#acted = true;
     // Again on a retry: adding a member twice is a no-op.
     for (const member of opts.members) {
       this.#take();
@@ -518,6 +539,7 @@ export class DiscordBotHost implements DiscordHost {
         return made.id;
       },
     );
+    this.#acted = true;
     return { id };
   }
 
@@ -554,6 +576,7 @@ export class DiscordBotHost implements DiscordHost {
     await this.#call(add ? "Send Messages in Threads" : "Manage Threads", guild, () => add
       ? this.#rest.put(`/channels/${target}/thread-members/${member}`)
       : this.#rest.delete(`/channels/${target}/thread-members/${member}`), place.made ? target : undefined);
+    this.#acted = true;
   }
 
   addMember(channel: Snowflake, user: Snowflake): Promise<void> {
@@ -625,7 +648,10 @@ export class DiscordBotHost implements DiscordHost {
     this.#moderationLimiter.take(this.#bot);
     const key = this.#actionKey();
     const prior = await this.#directory.startAction(this.#bot, key, entry);
-    if (prior?.done) return;
+    if (prior?.done) {
+      this.#acted = true;
+      return;
+    }
     try {
       await call();
     } catch (error) {
@@ -636,6 +662,7 @@ export class DiscordBotHost implements DiscordHost {
       }
     }
     await this.#directory.finishAction(this.#bot, key);
+    this.#acted = true;
     this.#log(`${said}${entry.reason ? ` (reason: ${entry.reason})` : ""}`);
   }
 
@@ -732,6 +759,7 @@ export class DiscordBotHost implements DiscordHost {
         return role.id;
       },
     );
+    this.#acted = true;
     if (made) this.#log(`made role ${id} “${name}” in server ${guild}`);
     return { id };
   }
@@ -761,6 +789,7 @@ export class DiscordBotHost implements DiscordHost {
       // Gone already is as good.
       if (!(error instanceof HostError && /role isn't in this server/.test(error.message))) throw error;
     }
+    this.#acted = true;
     await this.#directory.forgetCreated(this.#bot, made.channel);
   }
 
@@ -795,6 +824,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#take();
     const reason = await this.#reason();
     await this.#call("Manage Threads", place.made?.guild ?? this.#event.guild, () => this.#rest.patch(`/channels/${target}`, { body: changes, reason }), place.made ? target : undefined);
+    this.#acted = true;
   }
 
   async deleteChannel(channel: Snowflake): Promise<void> {
@@ -808,6 +838,7 @@ export class DiscordBotHost implements DiscordHost {
       // Gone already is as good.
       if (!(error instanceof HostError && /doesn't exist/.test(error.message))) throw error;
     }
+    this.#acted = true;
     await this.#directory.forgetCreated(this.#bot, channel);
   }
 

@@ -25,7 +25,7 @@ export type Me = z.infer<typeof meSchema>;
 const at = z.string().nullable();
 export const opsUserSchema = z.object({
   id: z.string(), name: z.string(), joined: at, ref: z.string().nullable(), team: z.boolean(), last_signin: at, last_seen: at,
-  bots: z.number(), live_bots: z.number(), events_7d: z.number(), failed_7d: z.number(), people_reached_7d: z.number(), last_bot_event: at,
+  bots: z.number(), live_bots: z.number(), events_7d: z.number(), failed_7d: z.number(), heard_7d: z.number(), people_reached_7d: z.number(), last_bot_event: at,
   own_apps: z.array(z.object({ name: z.string(), status: z.string() })), dm_turns: z.number(), builder_turns_14d: z.number(),
   // Optional: an API from before them (a half-done deploy) answers rows without them. Missing is unknown, not zero.
   /** Messages to camel-builder (web, DMs, the ChatGPT app; before those were counted, rebuilt from its history): ever, and the last 7 and 30 UTC days. */
@@ -39,12 +39,18 @@ export type OpsUser = z.infer<typeof opsUserSchema>;
 export const opsBotSchema = z.object({
   id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), owner_id: z.string(), team: z.boolean(), created: at,
   live_version: z.number().nullable(), published: at, runs_on: z.string(), servers: z.number(), events_7d: z.number(), failed_7d: z.number(),
-  people_reached_7d: z.number(), last_event: at, paused: z.boolean(),
+  heard_7d: z.number(), people_reached_7d: z.number(), last_event: at, paused: z.boolean(),
 });
 export type OpsBot = z.infer<typeof opsBotSchema>;
 export const opsSignupSchema = z.object({ day: z.string(), source: z.string(), count: z.number() });
 export type OpsSignup = z.infer<typeof opsSignupSchema>;
-export const opsHourSchema = z.object({ hour: z.string(), kind: z.string(), ok: z.number(), failed: z.number(), team: z.boolean() });
+/**
+ * events_hourly's row: an hour's or (by day) a UTC day's events of one kind. `ok` splits into used, heard and untracked
+ * (src/ops/queries.ts USAGE_SQL); a failed event is in `failed` only.
+ */
+export const opsHourSchema = z.object({
+  hour: z.string(), kind: z.string(), ok: z.number(), failed: z.number(), used: z.number(), heard: z.number(), untracked: z.number(), team: z.boolean(),
+});
 export type OpsHour = z.infer<typeof opsHourSchema>;
 /**
  * Growth outside the team, one row per UTC day (YYYY-MM-DD), oldest first, today the last, a day with nothing all zeros.
@@ -57,6 +63,8 @@ export const opsDaySchema = z.object({
   bots_active: z.number(), events: z.number(), failed_events: z.number(), people_reached: z.number(),
 });
 export type OpsDay = z.infer<typeof opsDaySchema>;
+/** Which events_hourly rows: per UTC hour over the last `hours` (1 to 168), or per UTC day over the last `days` (1 to 90). */
+export type OpsRange = { by: "hour"; hours: number } | { by: "day"; days: number };
 export const opsFindingSchema = z.object({
   id: z.number(), check: z.string(), severity: z.string(), summary: z.string(), state: z.enum(["open", "resolved"]),
   opened_at: at, last_seen_at: at, resolved_at: at, emailed: z.boolean(),

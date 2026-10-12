@@ -1,6 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { count, type FunnelStep, type HourBar, type SignupDays } from "@/lib/ops";
+import type { OpsRange } from "@/api";
+import { ACTIVITY_GROUPS, count, type Activity, type ActivityBar, type ActivityGroup, type FunnelStep, type SignupDays } from "@/lib/ops";
 import { cn } from "@/lib/utils";
 
 /**
@@ -215,28 +216,61 @@ export function SignupsChart({ data }: { data: SignupDays }) {
   );
 }
 
-const hourLabel = (at: number) => new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", timeZone: "UTC" }) + " UTC";
+/** An hour in the viewer's own time: "Oct 12, 3 PM". */
+const hourLabel = (at: number) => new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric" });
+const utcDay = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-/** Outside bots' events per hour: handled, and failed on top in the status red. */
-export function ActivityChart({ bars }: { bars: HourBar[] }) {
-  const columns: Column[] = bars.map((bar) => {
+/** Each group's slot (index.css --chart-*, "other" grey); what bots only saw is faint grey, failures the status red. */
+const groupColor = (group: ActivityGroup) => seriesColor(group, ACTIVITY_GROUPS.findIndex((entry) => entry.key === group));
+const HEARD = { label: "Only saw", color: "color-mix(in oklab, var(--chart-other) 35%, transparent)" };
+const FAILED = { label: "Failed", color: "var(--chart-critical)" };
+const groupLabel = (group: ActivityGroup) => ACTIVITY_GROUPS.find((entry) => entry.key === group)!.label;
+
+/**
+ * Outside bots' used events per hour (the viewer's time) or per UTC day, stacked by what the bot did, failed ones on
+ * top in the status red; with `heard`, what bots only saw as a faint layer above.
+ */
+export function ActivityChart({ data, by, heard }: { data: Activity; by: OpsRange["by"]; heard: boolean }) {
+  const { bars, groups } = data;
+  const daily = by === "day";
+  const title = daily ? utcDay : hourLabel;
+  const every = Math.max(1, Math.ceil(bars.length / 6));
+  const columns: Column[] = bars.map((bar, index) => {
     const date = new Date(bar.at);
     return {
-      key: String(bar.at), title: hourLabel(bar.at),
-      // A tick at each UTC midnight.
-      tick: date.getUTCHours() === 0 ? date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : undefined,
+      key: String(bar.at), title: daily ? `${title(bar.at)} (UTC)` : title(bar.at),
+      // Daily: ticks from the right (today), so the last day is always labelled. Hourly: each local midnight, or every
+      // 6 hours over a single day.
+      tick: daily
+        ? (bars.length - 1 - index) % every === 0 ? utcDay(bar.at) : undefined
+        : bars.length <= 24
+          ? date.getHours() % 6 === 0 ? date.toLocaleTimeString("en-US", { hour: "numeric" }) : undefined
+          : date.getHours() === 0 ? date.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : undefined,
       parts: [
-        { label: "Handled", value: bar.ok, color: "var(--chart-1)" },
-        { label: "Failed", value: bar.failed, color: "var(--chart-critical)" },
+        ...groups.map((group) => ({ label: groupLabel(group), value: bar.used[group], color: groupColor(group) })),
+        { ...FAILED, value: bar.failed },
+        ...(heard ? [{ ...HEARD, value: bar.heard }] : []),
       ],
     };
   });
-  const handled = bars.reduce((sum, bar) => sum + bar.ok, 0), failed = bars.reduce((sum, bar) => sum + bar.failed, 0);
+  const sum = (value: (bar: ActivityBar) => number) => bars.reduce((total, bar) => total + value(bar), 0);
+  const used = sum((bar) => groups.reduce((total, group) => total + bar.used[group], 0)), failed = sum((bar) => bar.failed);
+  const legend = [...groups.map((group) => ({ label: groupLabel(group), color: groupColor(group) })), FAILED, ...(heard ? [HEARD] : [])];
   return (
     <>
-      <Legend items={[{ label: "Handled", color: "var(--chart-1)" }, { label: "Failed", color: "var(--chart-critical)" }]} />
-      <Columns columns={columns} label={`Outside bots' events per hour: ${count(handled)} handled, ${count(failed)} failed`} maxWidth={12} />
-      <TableView head={["Hour", "Handled", "Failed"]} rows={bars.filter((bar) => bar.ok || bar.failed).map((bar) => [hourLabel(bar.at), bar.ok, bar.failed]).reverse()} />
+      <Legend items={legend} />
+      <Columns
+        columns={columns}
+        label={`Outside bots' use per ${daily ? "day" : "hour"}: ${count(used)} times used, ${count(failed)} failed${heard ? `, ${count(sum((bar) => bar.heard))} only saw` : ""}`}
+        maxWidth={daily ? 16 : 12}
+      />
+      <TableView
+        head={[daily ? "Day (UTC)" : "Hour", ...legend.map((item) => item.label)]}
+        rows={bars
+          .map((bar) => [title(bar.at), ...groups.map((group) => bar.used[group]), bar.failed, ...(heard ? [bar.heard] : [])])
+          .filter((row) => row.slice(1).some((value) => value !== 0))
+          .reverse()}
+      />
     </>
   );
 }

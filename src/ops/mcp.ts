@@ -32,6 +32,10 @@ const CORS = {
   "access-control-expose-headers": "WWW-Authenticate, Mcp-Session-Id, MCP-Protocol-Version",
 };
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+/** What a "used" event is, as the descriptions say it (src/ops/queries.ts USAGE_SQL). */
+const USED = "an event in which the bot was used and that ran ok: a command, button, menu or form, an agent turn's end or a tool call by its agent, or a message, reaction, member join or leave, or schedule in which the bot did something people see in Discord (replied, posted, reacted, moderated, started an agent turn)";
+/** The users and bots tools' 7-day counts. */
+const WEEK = `events_7d (used events: ${USED}), failed_7d (every failed event, whatever it was), heard_7d (messages, reactions, member joins and schedules a bot ran on and did nothing visible for; in no other count) and people_reached_7d (distinct Discord users with a used event)`;
 
 export interface OpsTool<S extends z.ZodType = z.ZodType> {
   name: (typeof OPS_TOOL_NAMES)[number]; title: string; description: string; input: S;
@@ -48,14 +52,14 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
 
   define({
     name: "users", title: "Accounts",
-    description: "One row per camelBots account, newest first: id, name, joined, ref (the link they signed up from), team (ours, or an operator-made account), last_signin, last_seen, bots, live_bots, events_7d, failed_7d and people_reached_7d (distinct Discord users their bots answered) over the last 7 days, last_bot_event, own_apps (name and status), dm_turns (camel-builder turns from Discord DMs), builder_turns_14d (messages to camel-builder in the last 14 UTC days), builder_messages_total (all of them, ever: web, Discord DMs and the ChatGPT app, and before those were counted, rebuilt from camel-builder's history), builder_messages_7d and builder_messages_30d (the last 7 and 30 UTC days, today included), first_builder_message_day and last_builder_message_day (YYYY-MM-DD, UTC; null: never), and active_days_30d (UTC days of the last 30 they signed in or messaged camel-builder; days from before it was recorded count only the sign-ins still on record, their last-seen day and camel-builder messages rebuilt from its history).",
+    description: `One row per camelBots account, newest first: id, name, joined, ref (the link they signed up from), team (ours, or an operator-made account), last_signin, last_seen, bots, live_bots; their bots' last 7 days: ${WEEK}; last_bot_event (their bots' latest event of any kind, one they only saw included), own_apps (name and status), dm_turns (camel-builder turns from Discord DMs), builder_turns_14d (messages to camel-builder in the last 14 UTC days), builder_messages_total (all of them, ever: web, Discord DMs and the ChatGPT app, and before those were counted, rebuilt from camel-builder's history), builder_messages_7d and builder_messages_30d (the last 7 and 30 UTC days, today included), first_builder_message_day and last_builder_message_day (YYYY-MM-DD, UTC; null: never), and active_days_30d (UTC days of the last 30 they signed in or messaged camel-builder; days from before it was recorded count only the sign-ins still on record, their last-seen day and camel-builder messages rebuilt from its history).`,
     input: z.object({}),
     async run() { return { rows: await Q.dashboardUsers(db, team) }; },
   });
 
   define({
     name: "bots", title: "Bots",
-    description: "One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers, events_7d, failed_7d, people_reached_7d, last_event and paused.",
+    description: `One row per bot, newest first: id, name, owner, owner_id, team, created, live_version (null: never published), published (when that version went live), runs_on (the shared camel app or its own app), servers; its last 7 days: ${WEEK}; last_event (its latest event of any kind, one it only saw included) and paused.`,
     input: z.object({}),
     async run() { return { rows: await Q.dashboardBots(db, team) }; },
   });
@@ -68,10 +72,15 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
   });
 
   define({
-    name: "events_hourly", title: "Bot events by hour",
-    description: "Bot events (commands, messages, schedules, ...) by UTC hour and kind over the last hours: rows of hour (ISO), kind, ok, failed and team (whether the bot is the team's). Hours with none have no rows.",
-    input: z.object({ hours: z.number().int().min(1).max(168).default(72).describe("How many hours back (1 to 168; 72 by default)") }),
-    async run(args) { return { rows: await Q.eventsHourly(db, team, args.hours) }; },
+    name: "events_hourly", title: "Bot events by hour or day",
+    description: "Bot events by kind (command, interaction, message, reaction, member, schedule, agent, tool) per UTC hour over the last hours, or with by \"day\" per UTC day over the last days (today's so far included): rows of hour (ISO: the hour's start, or the day's), kind, team (whether the bot is the team's), ok and failed (every event, by whether its handler succeeded), and used, heard and untracked, which split the ok ones (used + heard + untracked = ok): " +
+      `used: ${USED}; heard: a message, reaction, member join or schedule the bot ran on and did nothing visible for; untracked: one of those recorded before what the bot did was (in no figure, gone from the last 7 days a week after that release). A failed event is in failed only. Hours or days with none have no rows.`,
+    input: z.object({
+      by: z.enum(["hour", "day"]).default("hour").describe("Rows per UTC hour (the default) or per UTC day"),
+      hours: z.number().int().min(1).max(168).default(72).describe("By hour: how many hours back (1 to 168; 72 by default)"),
+      days: z.number().int().min(1).max(90).default(30).describe("By day: how many UTC days, today's included (1 to 90; 30 by default)"),
+    }),
+    async run(args) { return { rows: await Q.eventsHourly(db, team, args.by, args.by === "day" ? args.days : args.hours) }; },
   });
 
   define({

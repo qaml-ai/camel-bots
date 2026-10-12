@@ -29,11 +29,18 @@ test("the team: figures, charts, findings, health and the tables, with search, t
   await signups.getByText("Table view").click();
   await expect(signups.getByRole("columnheader", { name: "Total" })).toBeVisible();
 
-  // Activity: 72 hours by default, one column per hour.
+  // Activity: 7 days of hourly columns by default, of times bots were used; what they only saw on a switch; days past a week.
   const activity = card(page, "Bot activity");
-  await expect(activity.getByRole("img", { name: /handled, \d+ failed$/ })).toBeVisible();
-  await activity.getByRole("button", { name: "7 days" }).click();
   await expect(activity.getByRole("button", { name: "7 days" })).toHaveAttribute("aria-pressed", "true");
+  await expect(activity.getByRole("img", { name: /per hour: [\d,]+ times used, [\d,]+ failed$/ })).toBeVisible();
+  await expect(activity.getByText(/hour \(your time\)/)).toBeVisible();
+  await expect(activity.getByRole("list", { name: "Legend" })).toContainText("Commands and buttons");
+  await activity.getByText("Show messages bots only saw").click();
+  await expect(activity.getByRole("img", { name: /failed, [\d,]+ only saw$/ })).toBeVisible();
+  await activity.getByRole("button", { name: "90 days" }).click();
+  await expect(activity.getByRole("img", { name: /per day: .* only saw$/ })).toBeVisible();
+  await expect(activity.getByText(/day \(UTC days\)/)).toBeVisible();
+  await expect(activity.getByText(/older messages and scheduled runs aren't shown/)).toBeVisible();
 
   // Health: findings (open first), nodes, spend against the cap, the last deploy.
   const findings = card(page, "Watcher findings");
@@ -53,7 +60,7 @@ test("the team: figures, charts, findings, health and the tables, with search, t
   await page.getByRole("searchbox", { name: "Search users or apps" }).fill("needs_token");
   await expect(users.getByRole("row")).toHaveCount(3);
   await page.getByRole("searchbox", { name: "Search users or apps" }).fill("");
-  const events = users.getByRole("columnheader", { name: "Events 7d" });
+  const events = users.getByRole("columnheader", { name: "Used 7d" });
   await events.getByRole("button").click();
   await expect(events).toHaveAttribute("aria-sort", "descending");
   await expect(users.getByRole("row").nth(1)).toContainText("Rowan");
