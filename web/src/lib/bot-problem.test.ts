@@ -14,6 +14,8 @@ describe("botProblem", () => {
     expect(botProblem(bot({ status: "draft", bindings: [] }))).toBeNull();
   });
   it("puts its app's token first, then its app being off, then a pause", () => {
+    expect(botProblem(bot({ app: app("deleted"), status: "paused" }), [])).toEqual({ kind: "deleted", app: "Pebble" });
+    expect(botProblem(bot({ app: { ...app("deleted"), messages: "not arriving", problem: "gone" } }), [])).toEqual({ kind: "deleted", app: "Pebble" });
     expect(botProblem(bot({ app: app("needs_token"), status: "paused" }), [])).toEqual({ kind: "token", app: "Pebble" });
     expect(botProblem(bot({ app: app("disabled"), status: "paused" }), [])).toEqual({ kind: "app_off", app: "Pebble" });
     expect(botProblem(bot({ status: "paused" }))).toEqual({ kind: "paused" });

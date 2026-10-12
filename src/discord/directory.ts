@@ -62,6 +62,11 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    * prefix are checked against every guild it is in. Throws `BindingConflict`.
    */
   setApp(bot: string, app: Snowflake | null): Promise<void>;
+  /**
+   * Take a bot off its bring-your-own app, which is being removed: back on the shared app, in no guild (its bindings
+   * were the app's servers, where the shared app may not be). Its profile and manifest stay. Returns the guilds it left.
+   */
+  leaveApp(bot: string): Promise<Snowflake[]>;
   /** The bot a bring-your-own app serves, with the handlers of the version it runs. */
   appBot(app: Snowflake): Promise<AppBot | null>;
   /** Forget a bot and its bindings; returns the guilds it was in. */
@@ -246,6 +251,16 @@ export class MemoryBotDirectory implements BotDirectory {
     if (app && [...this.#bots.values()].some((b) => b.app === app && b.id !== bot)) throw new BindingConflict("that Discord app already serves another bot");
     if (!app) this.#checkGuilds(fields);
     this.#bots.set(bot, { ...fields, ...(app ? { app } : {}) });
+  }
+
+  async leaveApp(bot: string): Promise<Snowflake[]> {
+    const profile = this.#bots.get(bot);
+    if (!profile) throw new BindingConflict(`unknown bot ${bot}`);
+    const guilds = await this.botGuilds(bot);
+    for (const guild of guilds) await this.unbind(bot, guild);
+    const { app: _, ...fields } = profile;
+    this.#bots.set(bot, fields);
+    return guilds;
   }
 
   async appBot(app: Snowflake): Promise<AppBot | null> {

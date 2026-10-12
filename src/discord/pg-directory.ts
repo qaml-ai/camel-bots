@@ -107,6 +107,16 @@ export class PgBotDirectory implements BotDirectory {
     });
   }
 
+  async leaveApp(bot: string): Promise<Snowflake[]> {
+    return transaction(this.#db, async (sql) => {
+      await lockBot(sql, bot);
+      const { rowCount } = await sql.query("update discord_bots set app = null, updated_at = now() where bot = $1", [bot]);
+      if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
+      const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
+      return rows.map((r) => r.guild);
+    });
+  }
+
   async appBot(app: Snowflake): Promise<AppBot | null> {
     const { rows } = await this.#db.query<BotRow & { handlers: HandlerName[] | null }>(`select ${BOT_COLUMNS}, v.handlers from discord_bots b ${RELEASED} where b.app = $1`, [app]);
     return rows[0] ? { ...profile(rows[0]), ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}) } : null;

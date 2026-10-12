@@ -20,6 +20,11 @@
  * is answered with a word to try again); one pointing elsewhere is the owner's to change, and is recorded for them
  * (`DiscordApps.setCommandsProblem`), like commands Discord didn't take.
  *
+ * An app deleted on Discord is refused the same way, so every minute the reconcile also has `DiscordApps.checkDue` ask
+ * Discord whether the apps not connected here still exist (those whose token was refused, and ready ones with no
+ * bot), each at most every `goneCheckMs`: one that doesn't is marked `deleted` (`checkGone` says how it is told from a
+ * token reset).
+ *
  * On drain, `handoff()` closes every connection resumably and saves its session under `app:<id>:<generation>:<intents>`
  * (gateway-state.ts); the next node to connect that app with that token resumes it, so what Discord sent in between
  * still reaches the bot. Each connection change is logged (`app_gateway_ready`, `_resumed`, `_closed`, `_stalled`) and
@@ -74,6 +79,8 @@ export interface AppGatewaysOptions {
   intervalMs?: number;
   /** How often each connected app's token, interactions endpoint and commands are checked with Discord (default 5 minutes). */
   checkMs?: number;
+  /** How often each app not connected here is asked about on Discord (`DiscordApps.checkDue`; default 15 minutes). */
+  goneCheckMs?: number;
   /** How long a connection may stay down (not READY or RESUMED) before the watchdog connects it afresh (default 2 minutes). */
   staleMs?: number;
   /** After a connection fails for good (a fatal close), how long before it is tried again. */
@@ -138,6 +145,9 @@ export class AppGateways {
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<void> | null = null;
   #stopped = false;
+  /** When the last `checkDue` started, and whether it is still going. */
+  #goneCheckedAt = 0;
+  #goneChecking = false;
 
   constructor(options: AppGatewaysOptions) {
     this.#options = options;
@@ -219,6 +229,14 @@ export class AppGateways {
         }
       }
       if (connection?.gateway && connection.rest && Date.now() - connection.checkedAt >= (this.#options.checkMs ?? 300_000)) this.#check(connection);
+    }
+    // Deleted on Discord? In the background, at most a minute apart, so slow answers never hold up a reconcile.
+    if (!this.#goneChecking && Date.now() - this.#goneCheckedAt >= Math.min(60_000, this.#options.goneCheckMs ?? 900_000)) {
+      this.#goneChecking = true;
+      this.#goneCheckedAt = Date.now();
+      void this.#options.apps.checkDue({ everyMs: this.#options.goneCheckMs ?? 900_000, limit: 10 })
+        .catch((error) => this.#error(error))
+        .finally(() => (this.#goneChecking = false));
     }
   }
 

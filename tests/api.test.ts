@@ -263,7 +263,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, bindings: [], notAddedChannels: [], app: null, updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
-  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always" } } }]);
+  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always" } } }]);
   assert.equal(definition.applyOnUpdate, true);
   assert.equal(definition.fileTools, true);
   assert.match(definition.systemPrompt, /^# You are camel-builder/);
@@ -831,8 +831,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.app.tokenLastedMinutes, undefined);
   assert.deepEqual((await db.query("select token_at > now() - interval '1 minute' as fresh, token_refused_at from discord_apps where application_id = $1", [own.id])).rows[0], { fresh: true, token_refused_at: null });
 
-  // It runs a bot, so it can't be disconnected; move the bot back first.
-  assert.equal((await call(ana, "DELETE", `/api/apps/${own.id}`)).body.error.code, "attached");
+  // Moved back to the camel app, its commands leave the app; then the app is disconnected (one that runs a bot can be
+  // too: the test below).
   const movedBack = await call(ana, "PUT", `/api/bots/${bot.id}/app`, { appId: null });
   assert.equal(movedBack.body.app, null);
   assert.deepEqual(own.commands, []);
@@ -916,6 +916,50 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
 
 /** An API answer's status and error code. */
 const code = (answer: { status: number; body: any }) => [answer.status, answer.body?.error?.code];
+
+test("an app deleted on Discord: found when the owner is at the limit, not counted, and removing it frees its bot, code kept", { timeout: 60_000 }, async t => {
+  const { node, apps, db, call, create, ana, bo } = await appsNode(t);
+  const gone = apps.add({ username: "Admin Abuse" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: gone.token })).status, 200);
+  const bot = await create(ana, "abuse");
+  assert.equal((await call(ana, "PUT", `/api/bots/${bot}/app`, { appId: gone.id })).status, 200);
+  await node.directory.setManifest(bot, { commands: [{ name: "ping", description: "Ping" }] });
+  assert.equal((await call(ana, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
+  for (let i = 1; i < 5; i++) assert.equal((await call(ana, "POST", "/api/apps", { token: apps.add({ username: `Spare ${i}` }).token })).status, 200);
+  assert.deepEqual(code(await call(ana, "POST", "/api/apps", { token: apps.add({ username: "Sixth" }).token })), [409, "limit"]);
+
+  // Deleted in the developer portal. Nothing has noticed yet, but connecting another app at the limit asks Discord
+  // about the owner's apps first: this one is gone, so it no longer counts, and the new one connects.
+  apps.deleteApp(gone);
+  const sixth = apps.add({ username: "Sixth" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: sixth.token })).status, 200);
+  const listed = (await call(ana, "GET", "/api/apps")).body as Array<{ id: string; status: string; botId: string | null }>;
+  assert.deepEqual([listed.length, listed.filter(app => app.status !== "deleted").length], [6, 5]);
+  assert.deepEqual(listed.find(app => app.id === gone.id), { ...listed.find(app => app.id === gone.id)!, status: "deleted", botId: bot });
+  // Its bot's page says so, with what to do.
+  const before = (await call(ana, "GET", `/api/bots/${bot}`)).body;
+  assert.deepEqual([before.app.status, before.app.messages], ["deleted", "not arriving"]);
+  assert.match(before.app.problem, /deleted on Discord.*remove_app/);
+  // Only its owner removes it.
+  assert.equal((await call(bo, "DELETE", `/api/apps/${gone.id}`)).status, 404);
+
+  // Removed: the bot moves to the camel app, in no server, with its name, profile, release and code; the app is gone.
+  const files = (await call(ana, "GET", `/api/bots/${bot}/files`)).body;
+  assert.equal((await call(ana, "DELETE", `/api/apps/${gone.id}`)).status, 204);
+  const after = (await call(ana, "GET", `/api/bots/${bot}`)).body;
+  assert.deepEqual([after.name, after.app, after.bindings], [before.name, null, []]);
+  assert.deepEqual(await node.directory.manifest(bot), { commands: [{ name: "ping", description: "Ping" }] });
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot}/files`)).body, files);
+  assert.equal((await db.query("select count(*)::int as n from discord_apps where application_id = $1", [gone.id])).rows[0].n, 0);
+  assert.deepEqual((await call(ana, "GET", "/api/apps")).body.map((app: { id: string }) => app.id).sort(), listed.filter(app => app.id !== gone.id).map(app => app.id).sort());
+  // Still five that count: a seventh is refused until one of them goes.
+  assert.deepEqual(code(await call(ana, "POST", "/api/apps", { token: apps.add({ username: "Seventh" }).token })), [409, "limit"]);
+  // A working app that runs a bot can be removed the same way: the bot leaves it, its commands are cleared.
+  assert.equal((await call(ana, "PUT", `/api/bots/${bot}/app`, { appId: sixth.id })).status, 200);
+  assert.deepEqual(sixth.commands.map(command => command.name), ["ping"]);
+  assert.equal((await call(ana, "DELETE", `/api/apps/${sixth.id}`)).status, 204);
+  assert.deepEqual([(await call(ana, "GET", `/api/bots/${bot}`)).body.app, sixth.commands, sixth.endpoint], [null, [], null]);
+});
 
 test("bot names: unique among an owner's bots; under its own app a bot takes the app's name and follows it", { timeout: 60_000 }, async t => {
   const { apps, discord, call, create, ana, bo } = await appsNode(t);

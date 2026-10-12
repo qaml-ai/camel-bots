@@ -302,7 +302,7 @@ async function ownApps(db: Db): Promise<Finding[]> {
   const findings: Finding[] = rows.map(row => row.status !== "ready"
     ? {
       key: `app_status:${row.application_id}`, check: "app_status", severity: "warn" as const,
-      summary: `Own app ${row.name} (@${row.bot_name}) is ${row.status}`,
+      summary: row.status === "deleted" ? `Own app ${row.name} (@${row.bot_name}) was deleted on Discord; its owner removes it` : `Own app ${row.name} (@${row.bot_name}) is ${row.status}`,
       detail: { app: row.application_id, bot: row.bot, status: row.status, why: row.status_detail },
     }
     : {

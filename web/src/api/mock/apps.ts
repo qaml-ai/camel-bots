@@ -221,7 +221,13 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
     async disconnectApp(appId) {
       await latency();
       const entry = get(appId);
-      if (entry.app.botId) throw new ApiError(409, "attached", "A bot runs under this application: move it back to the camel app first.");
+      // The bot it runs moves back to the camel app, in no server (as the server does).
+      const user = entry.app.botId ? state.bots.find((candidate) => candidate.bot.id === entry.app.botId) : undefined;
+      if (user) {
+        user.bot.app = null;
+        user.bot.bindings = [];
+        user.bot.updatedAt = Date.now();
+      }
       state.apps = state.apps.filter((candidate) => candidate !== entry);
       save(state);
     },

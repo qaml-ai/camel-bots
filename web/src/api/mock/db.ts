@@ -292,7 +292,8 @@ const seedPebble = (now: number) =>
 
 /**
  * `?mock=seeded`: mochi (live, with a failed event), quizzy (paused) and penny (a draft). `?mock=needs-token` adds
- * pebble (above); `?mock=token-soon` too, its token refused 4 minutes after it was added. `?mock=problems` adds pebble,
+ * pebble (above); `?mock=token-soon` too, its token refused 4 minutes after it was added; `?mock=app-deleted` too, its
+ * app deleted on Discord, with four other apps (the deleted one doesn't count toward five). `?mock=problems` adds pebble,
  * nimbus, whose own app isn't in its server yet, and juniper, whose own app is turned off. `?mock=reach` and
  * `?mock=unheard` add nimbus answering on its own app, with a channel it can't see or one its owner wrote in that it
  * isn't added to. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
@@ -316,6 +317,20 @@ export function seedState(scenario: string | null): MockState {
     const pebble = seedPebble(now);
     pebble.bot.bot.app = { ...pebble.bot.bot.app!, tokenLastedMinutes: 4 };
     add(pebble);
+  }
+  // `?mock=app-deleted`: pebble's app was deleted on Discord; four more apps, so it's what keeps the owner under five.
+  if (scenario === "app-deleted") {
+    const pebble = seedPebble(now);
+    const detail = "This Discord app was deleted on Discord (in the Developer Portal), so its bot can't come back under it.";
+    pebble.app.app = { ...pebble.app.app, status: "deleted", statusDetail: detail };
+    pebble.bot.bot.app = { ...pebble.bot.bot.app!, status: "deleted", messages: "not arriving", problem: detail };
+    add(pebble);
+    state.apps.push(
+      freeApp(now, "1300000000000000101", "Marble"),
+      freeApp(now, "1300000000000000102", "Lantern"),
+      freeApp(now, "1300000000000000103", "Tinsel"),
+      freeApp(now, "1300000000000000104", "Pinecone"),
+    );
   }
   // `?mock=not-installed`: penny published, but in no channel yet.
   if (scenario === "not-installed") {

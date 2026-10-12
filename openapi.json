@@ -247,7 +247,7 @@
         }
       },
       "post": {
-        "summary": "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5). Connected again, its name is read from Discord, and the bot it runs follows it",
+        "summary": "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it",
         "operationId": "postApiApps",
         "requestBody": {
           "required": true,
@@ -405,7 +405,7 @@
         }
       },
       "delete": {
-        "summary": "Disconnect an app that runs no bot (its commands and endpoint are cleared)",
+        "summary": "Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history",
         "operationId": "deleteApiAppsBy_appId",
         "parameters": [
           {
@@ -2593,7 +2593,8 @@
             "enum": [
               "ready",
               "needs_token",
-              "disabled"
+              "disabled",
+              "deleted"
             ]
           },
           "oneScreenInstall": {
@@ -4106,9 +4107,10 @@
             "enum": [
               "ready",
               "needs_token",
-              "disabled"
+              "disabled",
+              "deleted"
             ],
-            "description": "needs_token: Discord stopped accepting its token; paste a new one"
+            "description": "needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it"
           },
           "statusDetail": {
             "nullable": true,
@@ -4529,7 +4531,8 @@
                 "enum": [
                   "ready",
                   "needs_token",
-                  "disabled"
+                  "disabled",
+                  "deleted"
                 ]
               }
             },

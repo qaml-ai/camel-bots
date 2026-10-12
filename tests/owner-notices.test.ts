@@ -84,7 +84,7 @@ await db.query("insert into discord_guilds (guild, name, installed) values ($1, 
 
 /** An own app of `owner`'s running a bot, down (`status`) since `minutes` ago. */
 let next = 0;
-async function downApp(owner: Name, minutes: number, status: "needs_token" | "disabled" | "ready" = "needs_token", gateway: string | null = "offline") {
+async function downApp(owner: Name, minutes: number, status: "needs_token" | "disabled" | "ready" | "deleted" = "needs_token", gateway: string | null = "offline") {
   next++;
   const app = `6000000000000000${String(next).padStart(2, "0")}`, bot = `b${String(next).padStart(16, "0")}`;
   await db.query("insert into discord_bots (bot, name, manifest) values ($1, $2, '{}')", [bot, `bot${next}`]);
@@ -160,6 +160,19 @@ test("an app down 10 minutes: its owner gets one DM and one email, then one note
   await notices.run();
   assert.equal(dmsTo(USERS.ana.id).length, 2);
   assert.deepEqual((await ledger(app.app)).slice(4), [{ kind: "offline", channel: "dm", result: "skipped" }, { kind: "offline", channel: "email", result: "skipped" }]);
+});
+
+test("an app deleted on Discord isn't an incident: nothing is sent, and one open since its token was refused closes quietly", async () => {
+  await reset();
+  const deleted = await downApp("ana", 30, "deleted");
+  const refused = await downApp("bo", 3);
+  await notices.run();
+  assert.deepEqual((await db.query("select app from app_incidents where resolved_at is null")).rows.map(row => row.app), [refused.app]);
+  // Its token refused first (an incident), then found deleted: it closes, not recovered, and nobody is told.
+  await db.query("update discord_apps set status = 'deleted', updated_at = now() - interval '20 minutes' where application_id = $1", [refused.app]);
+  await notices.run();
+  assert.deepEqual((await db.query("select app, recovered from app_incidents order by id")).rows, [{ app: refused.app, recovered: false }]);
+  assert.deepEqual([await ledger(deleted.app), await ledger(refused.app), dmsTo(USERS.ana.id).length, dmsTo(USERS.bo.id).length, sent.length], [[], [], 0, 0, 0]);
 });
 
 test("not before 10 minutes; nothing while opted out; a moved bot closes quietly", async () => {

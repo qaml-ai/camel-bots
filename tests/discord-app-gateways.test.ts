@@ -384,6 +384,36 @@ test("a drain hands each app's session off and the next holder resumes it; a tok
   assert.deepEqual(b.connected, []);
 });
 
+test("an app deleted on Discord while connected: its token check refuses it, the reconcile's lookup marks it deleted, offline", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  const spare = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await apps.connect(ANA, spare.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  const gateways = new AppGateways({ apps, directory, dispatch: () => {}, intervalMs: 60_000, retryMs: 0, checkMs: 0, goneCheckMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {} });
+  after(() => gateways.stop());
+  await gateways.reconcile();
+  await until(() => gateways.connected.includes(app.id));
+  const status = async (id: string) => (await apps.find(id))!.status;
+
+  // Deleted in the portal: the token check's 401 makes it needs_token, then the lookup (Unknown Application) deleted.
+  // A ready app with no bot, deleted too, is found the same way; one whose token was only reset stays needs_token.
+  fakes.deleteApp(app);
+  fakes.deleteApp(spare);
+  for (let i = 0; i < 200 && ((await status(app.id)) !== "deleted" || (await status(spare.id)) !== "deleted"); i++) {
+    await gateways.reconcile();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.deepEqual([await status(app.id), await status(spare.id)], ["deleted", "deleted"]);
+  await gateways.reconcile();
+  assert.deepEqual(gateways.connected, []);
+  // Its bot is still under it until its owner removes it.
+  assert.equal((await directory.bot("mochi"))!.app, app.id);
+});
+
 test("an app's identifies are budgeted: one failing over and over goes offline long before Discord's 1000 a day, and none start near that limit", { skip, timeout: 60_000 }, async () => {
   const directory = new PgBotDirectory(pg!.db);
   const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });

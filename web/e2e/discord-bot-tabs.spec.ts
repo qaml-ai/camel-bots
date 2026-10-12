@@ -377,6 +377,16 @@ const changeApp = async (page: Page, bot: string, scenario: string, flags = "") 
 };
 const focused = (page: Page) => page.locator(":focus");
 
+test("Switch app: an app deleted on Discord can't be picked and doesn't count toward five", async ({ page }) => {
+  const dialog = await changeApp(page, "pebble", "app-deleted");
+  const pebble = dialog.getByRole("radio", { name: /^Pebble/ });
+  await expect(pebble).toContainText("Deleted on Discord");
+  await expect(pebble).toContainText("Deleted on Discord, so it can't be used again (this bot's app). Removing it frees its place.");
+  const another = dialog.getByRole("radio", { name: /^Connect another app/ });
+  await expect(another).toBeEnabled();
+  await expect(another).toContainText("4 of 5 apps connected.");
+});
+
 test("Switch app: the picker opens on the app it uses now, with one Tab stop and arrows between apps", async ({ page }) => {
   const dialog = await changeApp(page, "mochi", "apps");
   await expect(dialog.getByText("Which Discord app should mochi use?")).toBeVisible();
@@ -393,7 +403,7 @@ test("Switch app: the picker opens on the app it uses now, with one Tab stop and
   await expect(dialog.getByRole("radio", { name: /^Waffles/ })).toBeDisabled();
   const another = dialog.getByRole("radio", { name: /^Connect another app/ });
   await expect(another).toBeDisabled();
-  await expect(another).toContainText("You have 5 apps, the most one account can have. Disconnect one you don't use first.");
+  await expect(another).toContainText("You have 5 of 5 apps, the most one account can have. Disconnect one you don't use first.");
 
   // Arrows move between the apps that can be picked, and pick them. A token field shows, and stays out of the way.
   const pebble = dialog.getByRole("radio", { name: /^Pebble/ });

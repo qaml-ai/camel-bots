@@ -2,11 +2,13 @@ import type { Bot } from "@/api/types";
 
 /**
  * What stops a bot answering, for the notice above its page's tabs (docs/discord-ui.md): one at a time, in the
- * prototype's order. Its own app's token stopped working, or that app is turned off, or not connected to Discord (camel
- * bots keeps reconnecting it: nothing to do but know), or its commands and buttons don't reach it; it's paused; its own app isn't
+ * prototype's order. Its own app was deleted on Discord, or its token stopped working, or that app is turned off, or not
+ * connected to Discord (camel bots keeps reconnecting it: nothing to do but know), or its commands and buttons don't
+ * reach it; it's paused; its own app isn't
  * in a server where it has channels yet; or its code posts in a channel it isn't added to.
  */
 export type BotProblem =
+  | { kind: "deleted"; app: string }
   | { kind: "token"; app: string }
   | { kind: "app_off"; app: string }
   | { kind: "disconnected"; app: string; detail: string }
@@ -17,6 +19,7 @@ export type BotProblem =
 
 /** `appServers`: the ids of the servers its own app is in, once known. */
 export function botProblem(bot: Pick<Bot, "status" | "app" | "bindings"> & Partial<Pick<Bot, "notAddedChannels">>, appServers?: readonly string[]): BotProblem | null {
+  if (bot.app?.status === "deleted") return { kind: "deleted", app: bot.app.name };
   if (bot.app?.status === "needs_token") return { kind: "token", app: bot.app.name };
   if (bot.app?.status === "disabled") return { kind: "app_off", app: bot.app.name };
   if (bot.app?.messages === "not arriving") return { kind: "disconnected", app: bot.app.name, detail: bot.app.problem ?? "" };
