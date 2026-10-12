@@ -290,7 +290,7 @@ const seedPebble = (now: number) =>
 
 /**
  * `?mock=seeded`: mochi (live, with a failed event), quizzy (paused) and penny (a draft). `?mock=needs-token` adds
- * pebble (above). `?mock=problems` adds pebble, nimbus, whose own app isn't in its server yet, and juniper, whose own
+ * pebble (above); `?mock=token-soon` too, its token refused 4 minutes after it was added. `?mock=problems` adds pebble, nimbus, whose own app isn't in its server yet, and juniper, whose own
  * app is turned off. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
  * needing a new token, Biscuit, Waffles turned off): five, the most one account can have. `?mock=book-club` is `apps`
  * with mochi and juniper also in Book Club's #reading, a server Rowan doesn't manage, and juniper in Study Hall's
@@ -307,6 +307,17 @@ export function seedState(scenario: string | null): MockState {
     state.apps.push(app);
   };
   if (scenario === "needs-token" || scenario === "problems") add(seedPebble(now));
+  // `?mock=token-soon`: pebble's token stopped working 4 minutes after it was added (reset again, or posted somewhere).
+  if (scenario === "token-soon") {
+    const pebble = seedPebble(now);
+    pebble.bot.bot.app = { ...pebble.bot.bot.app!, tokenLastedMinutes: 4 };
+    add(pebble);
+  }
+  // `?mock=not-installed`: penny published, but in no channel yet.
+  if (scenario === "not-installed") {
+    const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;
+    penny.bot = { ...penny.bot, status: "live", releasedVersion: 1 };
+  }
   // Discord apps you connected before that run no bot: one (`free-app`), or five, the most there can be (`apps-full`).
   if (scenario === "free-app") state.apps.push(freeApp(now, "1300000000000000101", "Marble"));
   if (scenario === "apps-full") {

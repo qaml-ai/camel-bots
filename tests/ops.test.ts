@@ -96,6 +96,10 @@ test("the operator API answers only the operator's token, compared in constant t
   assert.equal((await ops("users", TOKEN, { method: "POST" })).status, 405);
   // A signed-in user's cookie is not the operator.
   assert.equal((await fetch(`${node.url}/ops/users`, { headers: { cookie } })).status, 401);
+  // /ops itself is the team's dashboard page (the web app's), not the operator API.
+  const page = await fetch(`${node.url}/ops`);
+  assert.notEqual(page.status, 401);
+  assert.doesNotMatch(await page.text(), /unauthorized/);
   assert.equal(opsAuthorized(`Bearer ${TOKEN}`, TOKEN), true);
   assert.equal(opsAuthorized(`bearer ${TOKEN}`, TOKEN), false);
   assert.equal(opsAuthorized(null, TOKEN), false);

@@ -48,5 +48,10 @@ for (const width of [1440, 390]) {
     await page.getByRole("tabpanel").getByRole("button", { name: "Change" }).click();
     await expect(page.getByRole("dialog", { name: "Switch mochi's app" })).toBeVisible();
     await shot(page, "09-switch-app", width);
+
+    // The team's dashboard, the whole page.
+    await page.goto("/ops?mock=seeded&fast&mockOps=team");
+    await expect(page.getByRole("table", { name: "Bots" }).getByRole("row").nth(1)).toBeVisible();
+    await page.screenshot({ path: `${DIR}/10-ops-${width}.png`, fullPage: true, animations: "disabled" });
   });
 }

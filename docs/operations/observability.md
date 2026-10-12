@@ -10,6 +10,8 @@ For operators, and for agents debugging production from a Claude Code chat. Thre
   breaks, and again when it recovers. It also sends a daily digest.
 - **`/ops/mcp`** (src/ops/mcp.ts): the same production data as rows, over MCP, for the team's claude.ai dashboards
   ([below](#the-ops-mcp-connector-claudeai-dashboards)).
+- **`/ops`**, the team's dashboard page in the web app: the same rows as `/ops/mcp`, charted, for the same people
+  ([below](#the-teams-dashboard-page-ops)).
 
 The code is in src/ops/, and the tables are in migrations/035_ops.sql.
 
@@ -117,6 +119,26 @@ counts the distinct Discord users the bots answered; it never names them. The to
 no message text, tokens, secrets, sessions, bots' end users, or findings' details (which can quote an error), and
 there is nothing like `--content`. tests/ops-mcp.test.ts checks the allowlist, the token audiences, the schemas and
 this redaction.
+
+## The team's dashboard page (/ops)
+
+`https://bots.camelai.com/ops` is the team's product dashboard, in the app itself: no claude.ai account or connector
+needed. It shows outside users' sign-ups, the funnel (signed up, made a bot, published, a bot in use), sign-ups by
+day and source, bot activity by hour, every account and bot (search, sort, the team's on a switch), and health: open
+findings, nodes, camelRun spend against the cap, the last deploy and the shared gateway.
+
+- **Who**: sign in with Discord as usual; only the `OPS_MCP_USERS` ids get data (the same list, checked on every
+  request). Anyone else signed in sees "This page is for the camelBots team" and no data; signed out, Sign in with
+  Discord comes back to `/ops`. It is in no navigation: its address, or **Team dashboard** in the account menu, which
+  only the team sees (`/api/me` says `ops: true` for them).
+- **Endpoints**: `GET /api/ops/:tool`, one per tool above (`users`, `bots`, `signups_daily?days=`,
+  `events_hourly?hours=`, `findings?days=`, `health`), with the web session cookie: signed out 401, off the list 403
+  (`not_team`), a bad argument 400. Same-origin only (no CORS headers), read-only (GET), `cache-control: no-store`.
+- **One source of truth**: the routes call the very tools `/ops/mcp` serves (`opsTools` in src/ops/mcp.ts), so the
+  queries (src/ops/queries.ts), the input limits and the redaction are shared; tests/ops-mcp.test.ts checks that both
+  answer the same rows. `/ops/mcp` itself is unchanged, for Claude's one-off questions.
+
+Bare `/ops` is the page; the operator API stays under `/ops/<command>`.
 
 ## Alerts
 

@@ -22,6 +22,23 @@ export interface paths {
         patch: operations["patchApiMe"];
         trace?: never;
     };
+    "/api/ops/{tool}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query */
+        get: operations["getApiOpsBy_tool"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/guilds": {
         parameters: {
             query?: never;
@@ -773,6 +790,18 @@ export interface components {
             email: string | null;
             /** @description Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline */
             notifyOffline: boolean;
+            /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
+            ops: boolean;
+        };
+        OpsRows: {
+            /** @description One per account, bot, day, hour, finding or node: counts, names and times only */
+            rows: {
+                [key: string]: unknown;
+            }[];
+            /** @description health only: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy */
+            summary?: {
+                [key: string]: unknown;
+            };
         };
         UpdateMe: {
             notifyOffline?: boolean;
@@ -814,6 +843,8 @@ export interface components {
             messages: "arriving" | "connecting" | "not arriving";
             /** @description When messages aren't arriving: what is wrong and what to do */
             problem?: string;
+            /** @description needs_token: how many minutes its last token worked before Discord stopped taking it (when known). Under an hour usually means Reset Token was clicked again, or the token was posted somewhere public */
+            tokenLastedMinutes?: number;
         };
         Bot: {
             id: string;
@@ -1448,6 +1479,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiOpsBy_tool: {
+        parameters: {
+            query?: {
+                /** @description signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default) */
+                days?: string;
+                /** @description events_hourly: 1 to 168 (72 by default) */
+                hours?: string;
+            };
+            header?: never;
+            path: {
+                tool: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsRows"];
                 };
             };
             /** @description An error */

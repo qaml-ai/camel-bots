@@ -338,7 +338,8 @@ function TokenCard({ part, chat, bots }: CardProps) {
             <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
               <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
               <span>
-                Token saved privately. <span className="whitespace-nowrap">camel-builder</span> never saw it.
+                Token saved privately. <span className="whitespace-nowrap">camel-builder</span> never saw it. Keep it private: don't reset it again or paste it
+                anywhere else, or Discord turns it off.
               </span>
             </p>
           </div>
