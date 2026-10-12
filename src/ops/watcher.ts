@@ -37,6 +37,10 @@ export const THRESHOLDS = Object.freeze({
   http5xx: { windowMin: 10, count: 5 },
   /** A new user with no builder message (web, DM or MCP) and no bot `afterMin` after signing up (looked at until `untilMin`). */
   funnel: { afterMin: 30, untilMin: 90 },
+  /** Sign-in: `failures` failed after reaching Discord in `windowMin`, critical when none succeeded, else warn when over `rate` of tries. */
+  signinFailures: { windowMin: 15, failures: 3, rate: 0.5 },
+  /** No sign-up in `quietHours`, while those hours of the last `days` days (after the first sign-up; at least `minDays` of them) averaged `expected`. */
+  signupsQuiet: { quietHours: 4, expected: 4, days: 7, minDays: 3 },
   /** A bot's mass moderation: `actions` bans, kicks and timeouts in `windowMin` (told, never stopped). */
   massModeration: { windowMin: 10, actions: 50 },
   /** A bot's sends refused for Missing Permissions (50013): `failures` in `windowMin`. */
@@ -100,11 +104,15 @@ export interface Finding {
   confirmMs?: number;
 }
 
-/** Every check, now. `camelRun` lets the builder check read failed turns from recent builders' histories. */
-export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date } = {}): Promise<Finding[]> {
+/**
+ * Every check, now. `camelRun` lets the builder check read failed turns from recent builders' histories. `team`: the
+ * team's Discord user ids (OPS_MCP_USERS), whose accounts aren't sign-ups.
+ */
+export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date; team?: string[] } = {}): Promise<Finding[]> {
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, options.now ?? new Date()), guilds(db)]);
+  const now = options.now ?? new Date();
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, now), guilds(db)]);
   return results.flat();
 }
 
@@ -339,6 +347,64 @@ async function funnel(db: Db): Promise<Finding[]> {
   }));
 }
 
+/**
+ * Sign-in failing, from the callback's signin_failed and signin_completed events. Failures with nobody signing in is
+ * sign-in broken for whoever tries: critical. With some signing in, a warn once failures are most of the tries (one
+ * step failing for some). Only failures after a round trip to Discord count (the token, me and save steps): anyone can
+ * call the callback, so its callback and state steps' failures may be bots or garbage, and a cancelled sign-in (the
+ * callback step) is someone backing out, not our failure.
+ */
+async function signinFailures(db: Db): Promise<Finding[]> {
+  const { windowMin, failures, rate } = THRESHOLDS.signinFailures;
+  const { rows } = await db.query(`
+    select coalesce(subject, 'signin_failed') as code, count(*)::int as n, (array_agg(detail order by id desc))[1] as example,
+      (select count(*)::int from ops_events where kind = 'signin_completed' and at > now() - make_interval(mins => $1)) as completed
+    from ops_events where kind = 'signin_failed' and detail->>'stage' in ('token', 'me', 'save') and at > now() - make_interval(mins => $1)
+    group by 1 order by n desc, max(id) desc`, [windowMin]);
+  const failed = rows.reduce((sum, row) => sum + row.n, 0);
+  if (failed < failures) return [];
+  const completed: number = rows[0].completed;
+  if (completed > 0 && failed / (failed + completed) <= rate) return [];
+  // The most common code's latest: where it failed, and what Discord said (invalid_client: our client secret).
+  const top = rows[0], seen = top.example ?? {};
+  const example = { stage: seen.stage ?? null, status: seen.status ?? null, discordError: seen.discordError ?? null, ...(seen.error ? { error: clip(seen.error, 200) } : {}) };
+  return [{
+    key: "signin_failures", check: "signin_failures", severity: completed ? "warn" : "critical",
+    summary: `Sign-in: ${completed ? `${failed} of ${failed + completed} failed` : `${failed} failed, none succeeded`} in ${windowMin} min (top: ${[top.code, example.discordError ?? example.status].filter(part => part != null).join(", ")})`,
+    detail: { failed, completed, byCode: Object.fromEntries(rows.map(row => [row.code, row.n])), example },
+  }];
+}
+
+/**
+ * Sign-ups gone quiet: no new account outside the team (queries.ts' TEAM_SQL) in the last `quietHours`, while those
+ * clock hours of the last `days` days averaged `expected` or more. Only days whose hours came after the first account
+ * count (before it there was no product to sign up to), and it waits for `minDays` of them. At 4 expected, none by
+ * chance is about 2% (e^-4); at night fewer are expected, so a night's lull doesn't fire. One per quiet spell, keyed by
+ * the last sign-up, and one-off: a usual count that dips and comes back while it stays quiet never opens it again, and
+ * it closes quietly once someone signs up.
+ */
+export async function signupsQuiet(db: Db, now = new Date(), team: string[] = []): Promise<Finding[]> {
+  const { quietHours, expected, days, minDays } = THRESHOLDS.signupsQuiet;
+  // Day k's hours: from k days and quietHours before now, to k days before now.
+  const { rows: [row] } = await db.query(`
+    with outside as (select u.created_at from users u where not ${Q.TEAM_SQL("u.id")} and u.created_at <= $2::timestamptz),
+    past as (
+      select (select count(*)::int from outside o
+        where o.created_at > $2::timestamptz - make_interval(hours => 24 * k + $3) and o.created_at <= $2::timestamptz - make_interval(hours => 24 * k)) as n
+      from generate_series(1, $4::int) k where $2::timestamptz - make_interval(hours => 24 * k + $3) >= (select min(created_at) from outside)
+    )
+    select (select max(created_at) from outside) as last,
+      (select count(*)::int from outside where created_at > $2::timestamptz - make_interval(hours => $3)) as recent,
+      (select count(*)::int from past) as days, (select coalesce(sum(n), 0)::int from past) as total`, [team, now, quietHours, days]);
+  if (!row.last || row.recent > 0 || row.days < minDays || row.total / row.days < expected) return [];
+  const last = (row.last as Date).toISOString(), usual = row.total / row.days;
+  return [{
+    key: `signups_quiet:${last}`, check: "signups_quiet", severity: "warn", once: true,
+    summary: `No sign-ups in ${quietHours} h; usually ~${Math.round(usual)} by now (last ${last.slice(0, 16).replace("T", " ")} UTC)`,
+    detail: { lastSignupAt: last, quietHours, usual: Math.round(usual * 10) / 10, days: row.days },
+  }];
+}
+
 async function budget(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
     select e.subject, u.name, max(e.at) as at, max((e.detail->>'dailyUsd')::numeric) as usd from ops_events e left join users u on u.id = e.subject
@@ -532,6 +598,8 @@ export interface WatcherOptions {
   intervalMs?: number;
   /** camelRun's spend and the shared app's server count. */
   external?: ExternalReads;
+  /** The team's Discord user ids (OPS_MCP_USERS): their accounts aren't sign-ups. */
+  team?: string[];
 }
 
 /** Runs the checks every `intervalMs` on whichever node holds the `ops:watcher` lease; the others skip their turn. */
@@ -565,7 +633,7 @@ export class OpsWatcher {
   }
 
   private async round() {
-    const { db, ownership } = this.options;
+    const { db, ownership, camelRun, team } = this.options;
     if (!this.claim || !ownership.holds(this.claim)) {
       const taken = await ownership.acquire(WATCHER_ACTOR);
       if (!("claim" in taken)) return undefined;
@@ -573,7 +641,7 @@ export class OpsWatcher {
     }
     if (this.options.external) await refreshExternal(db, this.options.external);
     this.startBackfill();
-    const found = await detect(db, this.options.camelRun ? { camelRun: this.options.camelRun } : {});
+    const found = await detect(db, { ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}) });
     const { opened, resolved } = await reconcile(db, found);
     let emailed = { opened: 0, resolved: 0 };
     try { emailed = await notify(db, this.options.mail, this.options.publicUrl); }
