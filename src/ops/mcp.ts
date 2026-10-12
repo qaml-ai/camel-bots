@@ -52,6 +52,15 @@ export interface OpsTool<S extends z.ZodType = z.ZodType> {
  * The tools, with what each answers: /ops/mcp's, and the same for the team's dashboard page (GET /api/ops/:tool,
  * src/api/api.ts), so both answer the same rows, redacted the same way.
  */
+/** A finding's detail with every string in it scrubbed (`scrub`), down to a few levels; deeper is left out. */
+function scrubbed(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return scrub(value, 300);
+  if (value === null || typeof value === "number" || typeof value === "boolean") return value;
+  if (depth >= 4 || typeof value !== "object") return null;
+  if (Array.isArray(value)) return value.slice(0, 20).map(entry => scrubbed(entry, depth + 1));
+  return Object.fromEntries(Object.entries(value).slice(0, 40).map(([name, entry]) => [scrub(name, 60), scrubbed(entry, depth + 1)]));
+}
+
 export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
   const tools: OpsTool<any>[] = [];
   const define = <S extends z.ZodType>(tool: OpsTool<S>) => { tools.push(tool); };
@@ -91,13 +100,14 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
 
   define({
     name: "findings", title: "Watcher findings",
-    description: "What the ops watcher found wrong: open findings first, then ones resolved in the last days. Rows of id, check, severity (warn or critical), summary, state (open or resolved), opened_at, last_seen_at, resolved_at and emailed.",
+    description: "What the ops watcher found wrong: open findings first, then ones resolved in the last days. Rows of id, check, severity (warn or critical), summary, state (open or resolved), opened_at, last_seen_at, resolved_at, emailed, key (stable per problem, like silent_bot:<bot>: the same key is the same problem across findings) and detail (the check's numbers and ids, any text in it cut short with tokens, emails and keys removed).",
     input: z.object({ days: z.number().int().min(1).max(30).default(7).describe("Resolved findings from how many days back (1 to 30; 7 by default)") }),
     async run(args) {
-      // The summary only: a finding's detail can quote an error.
+      // A detail can quote an error: every string in it is scrubbed.
       const rows = (await Q.findings(db, args.days)).map(finding => ({
         id: finding.id, check: finding.check, severity: finding.severity, summary: scrub(finding.summary, 300), state: finding.resolvedAt ? "resolved" : "open",
         opened_at: finding.openedAt, last_seen_at: finding.lastSeenAt, resolved_at: finding.resolvedAt, emailed: finding.emailed,
+        key: scrub(finding.key, 200), detail: scrubbed(finding.detail),
       }));
       return { rows };
     },

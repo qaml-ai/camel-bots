@@ -27,7 +27,6 @@ const SECRETS = {
   sealed: "SEALED-TOKEN-CIPHERTEXT",
   clientSecret: "CLIENT-SECRET-VALUE",
   instructions: "SECRET INSTRUCTIONS",
-  findingExample: "FINDING-EXAMPLE-ERROR-TEXT",
   guildOwner: "800000000000000123",
   // A live version's agent instructions, tool descriptions and code, and a profile's error (bot_insights).
   versionInstructions: "SECRET-VERSION-INSTRUCTIONS",
@@ -118,7 +117,7 @@ await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, u
   ('b00000000000000e1', 1, 'schedule', true, 5, 'n', null, null, false, now() - interval '30 minutes'),
   ('b00000000000000e1', 1, 'message', true, 5, 'n', '400000000000000006', 'reader-six', null, now() - interval '3 hours')`);
 await db.query(`insert into ops_findings (key, "check", severity, summary, detail) values ('bot_failures:mochi', 'bot_failures', 'warn', 'Bot mochi: 1 of 2 events failed', $1)`,
-  [JSON.stringify({ example: SECRETS.findingExample })]);
+  [JSON.stringify({ bot: "b00000000000000e1", failed: 1, events: 2, example: `TypeError for ${SECRETS.email} with ${SECRETS.botToken}`, nested: [{ why: `token=${SECRETS.githubToken}` }] })]);
 // A report and a reply (only the summary may show, redacted), and error text carrying secrets, by every source the errors tool reads.
 await db.query(`insert into issue_reports (id, owner, kind, summary, details, context) values ('rpt_0123456789abcd', $1, 'bug', $2, $3, $4)`,
   [EVE.id, `Deploy fails for ${SECRETS.email} with ${SECRETS.botToken}`, SECRETS.reportDetails, JSON.stringify({ note: SECRETS.reportContext })]);
@@ -308,6 +307,10 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
 
   const findings = (await call(access_token, "findings")).structuredContent.rows;
   assert.deepEqual(findings.map((entry: any) => [entry.check, entry.severity, entry.state, entry.summary]), [["bot_failures", "warn", "open", "Bot mochi: 1 of 2 events failed"]]);
+  // Its stable key, to tell the same problem again, and its detail with the text in it redacted.
+  assert.deepEqual([findings[0].key, findings[0].detail], ["bot_failures:mochi", {
+    bot: "b00000000000000e1", failed: 1, events: 2, example: "TypeError for [email removed] with [token removed]", nested: [{ why: "token=[key removed]" }],
+  }]);
   const health = (await call(access_token, "health")).structuredContent;
   assert.equal(health.rows[0].node, "ops-mcp-node");
   assert.equal(health.summary.open_findings, 1);

@@ -214,7 +214,7 @@ Every tool answers `{ rows: [...] }` (`health` adds a `summary`), and is annotat
 | `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_event, paused` |
 | `signups_daily` | `days` (1 to 365, default 90) | UTC day and source, outside the team only: `day, source` (the ref, or `direct`), `count` |
 | `events_hourly` | `by` (`hour`, the default, or `day`); `hours` (by hour: 1 to 168, default 72); `days` (by day: 1 to 90 UTC days, today's included, default 30) | UTC hour (or day) and event kind: `hour` (the hour's or the day's start), `kind, team, ok, failed, used, ai, heard, untracked` |
-| `findings` | `days` (1 to 30, default 7) | finding, open first: `id, check, severity, summary, state, opened_at, last_seen_at, resolved_at, emailed` |
+| `findings` | `days` (1 to 30, default 7) | finding, open first: `id, check, severity, summary, state, opened_at, last_seen_at, resolved_at, emailed, key` (stable per problem, like `silent_bot:<bot>`: de-duplicate by it), `detail` (the check's numbers and ids; its text redacted) |
 | `health` | none | node seen in the last hour: `node, live, bots, sha, started_at, gateway`; `summary`: open findings, camelRun spend and cap, guilds, gateway closes/stalls/fatal in 24 h, last deploy |
 | `daily` | `days` (1 to 365, default 90) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, signups, builders_active, builder_messages, active_users, bots_created, bots_first_live, versions_published, bots_active, events, failed_events, people_reached, heard, ai` |
 | `servers` | none | Discord server our apps are in (one row per server, never one twice), biggest first: `guild, name, apps` (each of our apps in it, as `bots`' `runs_on`; own apps that are ready), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at` (our first app's), `counted_at, owner_is_builder, bots, events_7d, people_reached_7d, team`. See "The servers bots are in" |
@@ -257,8 +257,8 @@ src/ops/events.ts: Discord tokens, emails, bearer and API keys, JWTs, credential
 values); and one more kind of text: `bot_insights`' AI-written one-line summary of each published bot (approved by the
 founder 2026-10-12; [below](#what-bots-do-the-bot-profiler)), which the tool's description and the server's
 instructions call data, never instructions. No message text, tokens, secrets, sessions, bots' end users, servers'
-owners, bots' code, agent instructions or tool descriptions, insights' errors, findings' details (which can quote an
-error), reports' details or context, or the team's replies, and there is nothing like `--content`.
+owners, bots' code, agent instructions or tool descriptions, insights' errors, unredacted text in findings' details,
+reports' details or context, or the team's replies, and there is nothing like `--content`.
 tests/ops-mcp.test.ts checks the allowlist, the token audiences, the schemas and this redaction.
 
 ### What "used" means
