@@ -42,6 +42,7 @@ import { opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
 import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
 import { OpsWatcher } from "../ops/watcher.ts";
+import { refreshServers } from "../ops/servers.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
 
 /** The route that takes a test channel's file uploads (src/api/api.ts). */
@@ -511,7 +512,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
   const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({
-    db, ownership, camelRun: opsCamelRun, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
+    db, ownership, camelRun: opsCamelRun, node: config.node, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     ...(mailer && from && alertTo.length ? { mail: { mailer, from, to: alertTo } } : {}),
     ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
     external: {
@@ -523,6 +524,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       },
       ...(config.ops?.camelRunCapUsd ? { capUsd: config.ops.camelRunCapUsd } : {}),
     },
+    servers: signal => refreshServers(db, { shared: rest, signal, ...(apps ? { apps } : {}) }),
   });
   if (config.ops?.watch !== false) watcher.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
@@ -570,6 +572,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         appGateways?.handoff().catch(error => console.error(JSON.stringify({ type: "app_gateway_handoff_failed", error: (error as Error).message }))),
       ]);
       await Promise.allSettled([...handling]);
+      // A servers refresh under way stops at its next request (stopTaking), before the pool it writes to closes.
+      await watcher.settled();
       // Its turns go to the other nodes at once; their streams go on from their rows.
       await turns!.stop();
       await builderDm?.stop();

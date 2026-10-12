@@ -115,8 +115,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { users } = await get("users");
     if (asJson) return void console.log(JSON.stringify(users, null, 2));
     table(`${users.length} users (latest seen first)`, users.map((user: any) => ({
-      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, seen: ago(user.lastSeenAt), turns: user.builderTurns,
-      "live/draft": `${user.live}/${user.drafts}`, "events 24h": user.events24h, failed: user.failed24h,
+      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, seen: ago(user.lastSeenAt), "builder msgs": user.builderMessages,
+      "live/draft": `${user.live}/${user.drafts}`, "used 24h": user.used24h, failed: user.failed24h, "heard 24h": user.heard24h,
       apps: user.apps.map((app: any) => `${app.name}:${app.status}${app.gateway && app.gateway !== "connected" ? `/${app.gateway}` : ""}`).join(", "),
     })), 40);
   },
@@ -127,7 +127,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     kv({
       bot: `@${bot.name} (${bot.id})`, owner: bot.owner ? `${bot.owner.name} (${bot.owner.id})` : null, paused: bot.paused,
       released: bot.released ? `v${bot.released}, ${ago(bot.releasedAt)}` : "never", "served by": bot.servedBy, "last event": ago(bot.lastEventAt),
-      "24h": `${bot.last24h.events} events, ${bot.last24h.failed} failed`,
+      "24h": `used ${bot.last24h.used}, failed ${bot.last24h.failed}, heard ${bot.last24h.heard}`,
       commands: bot.manifest?.commands.join(", "), schedules: bot.manifest?.schedules.join(", "), agents: bot.manifest?.agents.join(", "), tools: bot.manifest?.tools.join(", "),
       app: bot.app ? `${bot.app.name} (${bot.app.id}): ${bot.app.status}${bot.app.statusDetail ? ` (${bot.app.statusDetail})` : ""}; gateway ${bot.app.gateway ?? "-"}${bot.app.gatewayDetail ? ` (${bot.app.gatewayDetail})` : ""} since ${ago(bot.app.gatewaySince)}` : "camel app",
     });
@@ -163,7 +163,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     console.log(`Last ${since || "24h"}: ${funnel.signups} signed up -> ${funnel.builder} used the builder -> ${funnel.published} published -> ${funnel.installed} installed`);
     table("ideas from links, by ref", body.ideas.map((row: any) => ({ ref: row.ref, ideas: row.ideas, "bots made": row.made })));
     table("new users", body.users.map((user: any) => ({
-      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, builder: user.firstBuilderAt ? ago(user.firstBuilderAt) : user.builder ? "yes" : "-",
+      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, builder: user.firstBuilderAt ? ago(user.firstBuilderAt) : user.firstBuilderDay ?? (user.builder ? "yes" : "-"),
       published: ago(user.firstPublishAt), installed: user.firstInstallAt ? ago(user.firstInstallAt) : user.installed ? "yes" : "-",
     })));
   },
@@ -172,7 +172,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const query = new URLSearchParams(content ? { content: "1", ...(reason ? { reason } : {}) } : {});
     const body = await get(`builder/${encodeURIComponent(rest[0])}${query.size ? `?${query}` : ""}`);
     if (asJson) return void console.log(JSON.stringify(body, null, 2));
-    kv({ user: `${body.user.name} (${body.user.id})`, agent: body.agent, "open bot": body.openBot, sends: `${body.sends.last24h} in 24h, ${body.sends.total} in all, last ${ago(body.sends.lastAt)}`, "budget hits": body.budgetHits.length ? body.budgetHits.map(ago).join(", ") : "none this week" });
+    kv({ user: `${body.user.name} (${body.user.id})`, agent: body.agent, "open bot": body.openBot, sends: `${body.sends.last24h} in 24h, ${body.sends.total} in all, last ${body.sends.lastAt ? ago(body.sends.lastAt) : body.sends.lastDay ?? "-"}`, "budget hits": body.budgetHits.length ? body.budgetHits.map(ago).join(", ") : "none this week" });
     if (body.turnsError) console.log(`turns: couldn't read them: ${body.turnsError}`);
     if (!body.turns) return;
     table("turns (latest first)", body.turns.map((turn: any) => ({

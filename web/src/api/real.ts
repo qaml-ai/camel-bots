@@ -4,7 +4,7 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  opsBotSchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsSignupSchema, opsUserSchema,
+  opsBotSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsServerSchema, opsSignupSchema, opsUserSchema,
   ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema,
 } from "./types";
 
@@ -184,8 +184,11 @@ export const realApi: Api = {
     users: async () => (await json(rowsOf(opsUserSchema), "GET", "/api/ops/users")).rows,
     bots: async () => (await json(rowsOf(opsBotSchema), "GET", "/api/ops/bots")).rows,
     signupsDaily: async (days) => (await json(rowsOf(opsSignupSchema), "GET", `/api/ops/signups_daily?days=${days}`)).rows,
-    eventsHourly: async (hours) => (await json(rowsOf(opsHourSchema), "GET", `/api/ops/events_hourly?hours=${hours}`)).rows,
+    eventsHourly: async (range) =>
+      (await json(rowsOf(opsHourSchema), "GET", `/api/ops/events_hourly?${range.by === "day" ? `by=day&days=${range.days}` : `by=hour&hours=${range.hours}`}`)).rows,
     findings: async (days) => (await json(rowsOf(opsFindingSchema), "GET", `/api/ops/findings?days=${days}`)).rows,
     health: () => json(opsHealthSchema, "GET", "/api/ops/health"),
+    daily: async (days) => (await json(rowsOf(opsDaySchema), "GET", `/api/ops/daily?days=${days}`)).rows,
+    servers: async () => (await json(rowsOf(opsServerSchema), "GET", "/api/ops/servers")).rows,
   },
 };

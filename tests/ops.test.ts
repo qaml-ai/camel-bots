@@ -5,8 +5,9 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { CamelRun } from "../src/app/camelrun.ts";
+import { CamelRun, CamelRunError } from "../src/app/camelrun.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
+import { BACKFILL_KEY, backfillBuilderHistory } from "../src/ops/activity.ts";
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns } from "../src/ops/queries.ts";
@@ -78,6 +79,8 @@ await db.query("update discord_bots set app = '600000000000000001' where bot = '
 await db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node) values ('b0123456789abcdef', 1, 'message', false, $1, 5, 'ops-node')`,
   [`TypeError: x is undefined (with ${SECRETS.botToken})`]);
 await db.query("insert into ops_events (kind, subject) values ('builder_send', $1)", [ANA.id]);
+// And as builder_daily counted it (Builder.admit), from the web today.
+await db.query("insert into builder_daily (owner, day, source, messages) values ($1, (now() at time zone 'utc')::date, 'web', 1)", [ANA.id]);
 camelRun.agent(session.agentId)!.history = [
   { role: "user", content: [{ type: "text", text: SECRETS.prompt }], timestamp: Date.now() - 10_000 },
   { role: "assistant", content: [{ type: "toolCall", name: "list_bots", arguments: {} }], stopReason: "toolUse", usage: { cost: { total: 0.01 } }, timestamp: Date.now() - 8_000 },
@@ -122,22 +125,27 @@ test("every command answers metadata, never tokens, secrets, sessions or message
   const [user] = bodies.users.users;
   assert.equal(user.id, ANA.id);
   assert.equal(user.bots, 1);
-  assert.equal(user.builderTurns, 1);
-  assert.equal(user.failed24h, 1);
+  assert.equal(user.builderMessages, 1);
+  // Its one event failed: no use, nothing heard.
+  assert.deepEqual([user.used24h, user.failed24h, user.heard24h], [0, 1, 0]);
   assert.ok(user.lastSeenAt, "signing in counts as being seen");
   assert.deepEqual(user.apps.map((app: any) => app.status), ["needs_token"]);
   const { bot } = bodies["bots/mochi"];
   assert.deepEqual(bot.manifest, { commands: ["roll"], schedules: [], agents: ["helper"], tools: [] });
   assert.equal(bot.app.status, "needs_token");
+  assert.deepEqual(bot.last24h, { used: 0, failed: 1, heard: 0 });
   assert.match(bot.events[0].error, /TypeError: x is undefined \(with \[token removed\]\)/);
   assert.equal(bodies["errors?since=1h"].handlers[0].count, 1);
   const builder = bodies["builder/Ana"];
   assert.equal(builder.content, false);
+  assert.deepEqual([builder.sends.total, builder.sends.lastDay], [1, new Date().toISOString().slice(0, 10)]);
   assert.equal(builder.turns.length, 1);
   assert.deepEqual(builder.turns[0].tools, [{ name: "list_bots", error: "camelRun didn't answer" }]);
   assert.equal(builder.turns[0].costUsd, 0.03);
   assert.equal(builder.turns[0].prompt, undefined);
   assert.equal(bodies["signups?since=24h"].funnel.signups, 1);
+  assert.equal(bodies["signups?since=24h"].users[0].firstBuilderDay, new Date().toISOString().slice(0, 10));
+  assert.ok(bodies["signups?since=24h"].users[0].firstBuilderAt, "ops_events still has the first message's time");
   assert.equal(bodies.health.nodes[0].node, "ops-node");
   assert.equal((await ops("bots/nobody")).status, 404);
   assert.equal((await ops("errors?since=forever")).status, 400);
@@ -278,13 +286,21 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.ok(!keys.includes("funnel:300000000000000097"), "built in DMs");
   assert.ok(!keys.includes("funnel:300000000000000098"), "built from the ChatGPT app");
 
+  // Use and chatter apart: a reply, the agent turn it started, a message and a schedule only heard, one message from
+  // before acted was recorded; with the 7 failures, they add up to every event.
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, acted) values
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', true), ('b0123456789abcdef', 1, 'agent', true, 5, 'ops-node', false),
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', false), ('b0123456789abcdef', 1, 'schedule', true, 5, 'ops-node', false),
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', null)`);
+
   sent.length = 0;
   assert.equal(await sendDigest(db, mail, new Date("2026-10-10T16:00:00Z")), true);
   assert.equal(await sendDigest(db, mail, new Date("2026-10-10T17:00:00Z")), false, "once a day");
   assert.equal(await sendDigest(db, mail, new Date("2026-10-11T09:00:00Z")), false, "not before 15:00 UTC");
   assert.equal(sent.length, 1);
-  assert.match(sent[0].subject, /daily/);
+  assert.match(sent[0].subject, /daily: .*, 1 used events,/);
   assert.match(sent[0].text, /Funnel/);
+  assert.match(sent[0].text, /Bot events: 12, 7 failed \(58%\)\. Of the rest, used: 1 \(.*\); AI working: 1 \(.*\); only heard: 2; not tracked yet: 1 \(/);
   assert.ok(!sent[0].text.includes(SECRETS.botToken));
 });
 
@@ -454,3 +470,149 @@ test("the watcher records a refused turn from the builder's history as the provi
     agent.history = history;
   }
 });
+
+// The backfill (src/ops/activity.ts) over Ana's history, and Bea's and Cid's camel-builders, both after hers.
+const PRIVATE = "BACKFILL-PRIVATE-TEXT";
+const BEA = "300000000000000012", CID = "300000000000000013";
+/** Noon UTC (and `seconds`) `daysAgo` days back, and that UTC day. */
+const noon = (daysAgo: number, seconds = 0) => { const now = new Date(); return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysAgo, 12, 0, seconds); };
+const dayOf = (daysAgo: number) => new Date(noon(daysAgo)).toISOString().slice(0, 10);
+const said = (daysAgo: number, seconds: number, extra: Record<string, unknown> = {}) => ({ role: "user", content: [{ type: "text", text: `${PRIVATE} ${seconds}` }], timestamp: noon(daysAgo, seconds), ...extra });
+const answered = (daysAgo: number, seconds: number) => ({ role: "assistant", content: [{ type: "text", text: PRIVATE }], stopReason: "stop", timestamp: noon(daysAgo, seconds) });
+// Ana's: 40 days ago, two; 5 days ago, two of hers, a worker's notice and someone else's; 3 days ago, one; today, one,
+// but today was counted as it came (her builder_daily row from the web), so the day is hers already.
+const anaHistory = [
+  said(40, 1), answered(40, 2), said(40, 3), answered(40, 4),
+  said(5, 1, { from: { id: ANA.id, name: "Ana" } }), answered(5, 2),
+  said(5, 3, { source: { kind: "agent", agentId: "worker_1", name: "worker" } }), said(5, 4, { from: { id: "300000000000000999", name: "Not Ana" } }),
+  { role: "toolResult", toolName: "list_bots", content: [{ type: "text", text: PRIVATE }], timestamp: noon(5, 5) }, said(5, 6), answered(5, 7),
+  said(3, 1), answered(3, 2),
+  said(0, 1), answered(0, 2),
+];
+const anaRows = [
+  { owner: ANA.id, day: dayOf(40), source: "history", messages: 2 },
+  { owner: ANA.id, day: dayOf(5), source: "history", messages: 2 },
+  { owner: ANA.id, day: dayOf(3), source: "history", messages: 1 },
+  { owner: ANA.id, day: dayOf(0), source: "web", messages: 1 },
+];
+const backfillRows = async () => (await db.query(`
+  select owner, to_char(day, 'YYYY-MM-DD') as day, source, messages from builder_daily where owner = any($1) order by owner, day, source`, [[ANA.id, BEA, CID]])).rows;
+const backfillState = async () => {
+  const { rows: [row] } = await db.query("select value from ops_state where key = $1", [BACKFILL_KEY]);
+  return row ? JSON.parse(row.value) : null;
+};
+/** No test waits: no gaps between people or pages, and a failed person is due again at once. */
+const quick = { delayMs: 0, pageDelayMs: 0, retryMs: 0 };
+
+test("camel-builder's days before counting began are rebuilt from its history: its person's own messages by UTC day, counts only", async () => {
+  const agent = camelRun.agent(session.agentId)!;
+  const history = agent.history;
+  agent.history = anaHistory;
+  // Bea's first read fails (500); Cid's agent is gone from camelRun (nothing to rebuild).
+  await db.query("insert into users (id, name) values ($1, 'Bea'), ($2, 'Cid')", [BEA, CID]);
+  await db.query("insert into builder_agents (owner, agent, setup) values ($1, 'agent-bea', '[]'), ($2, 'agent-cid', '[]')", [BEA, CID]);
+  camelRun.fail("GET", /^\/v1\/agents\/agent-bea\/history/);
+  const operator = new CamelRun({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch });
+  const logged: string[] = [];
+  const [log, error] = [console.log, console.error];
+  try {
+    // Another node's fresh claim: not now. A claim left for an hour (a node that died) is taken over.
+    await db.query(`insert into ops_state (key, value) values ($1, '{"claim":"another"}')`, [BACKFILL_KEY]);
+    assert.deepEqual(await backfillBuilderHistory(db, operator, quick), { state: "busy" });
+    await db.query("update ops_state set updated_at = now() - interval '2 hours' where key = $1", [BACKFILL_KEY]);
+    console.log = (...args: unknown[]) => void logged.push(args.join(" "));
+    console.error = (...args: unknown[]) => void logged.push(args.join(" "));
+    // Bea failed: tried again later, so not done yet.
+    assert.deepEqual(await backfillBuilderHistory(db, operator, { ...quick, pageSize: 3, node: "ops-node" }), { state: "pending", retry: 1 });
+    assert.match(logged.join("\n"), /builder_backfill_user_failed.*300000000000000012.*"attempts":1/);
+    const pending = await backfillState();
+    assert.deepEqual([pending.claim, pending.passed, Object.keys(pending.retry), pending.done], [undefined, true, [BEA], undefined]);
+    assert.deepEqual(await backfillRows(), anaRows);
+    const { rows: active } = await db.query("select to_char(day, 'YYYY-MM-DD') as day from user_days where owner = $1 and day < (now() at time zone 'utc')::date order by day", [ANA.id]);
+    assert.deepEqual(active.map(row => row.day), [dayOf(40), dayOf(5), dayOf(3)]);
+    // Her second try reads (nothing there): nobody is left, so it is done.
+    const result = await backfillBuilderHistory(db, operator, { ...quick, pageSize: 3, node: "ops-node" });
+    [console.log, console.error] = [log, error];
+    assert.ok(result.state === "ran", JSON.stringify(result));
+    assert.ok(result.counts.pages > 4, "paged back to the start");
+    assert.deepEqual([{ ...result.counts, pages: 0 }, result.gaveUp], [{ users: 3, days: 3, messages: 5, pages: 0, truncated: 0 }, []]);
+    const { rows: [event] } = await db.query("select subject, node, detail from ops_events where kind = 'builder_backfill'");
+    assert.deepEqual({ ...event, detail: { ...event.detail, pages: 0 } }, { subject: null, node: "ops-node", detail: { users: 3, days: 3, messages: 5, pages: 0, truncated: 0, gaveUp: 0 } });
+
+    // Once over, never again: run again (here or on another node), it does nothing, whatever the history says now.
+    agent.history = [said(9, 1)];
+    assert.deepEqual(await backfillBuilderHistory(db, operator, quick), { state: "done" });
+    assert.deepEqual(await backfillRows(), anaRows);
+    assert.deepEqual(Object.keys(await backfillState()).sort(), ["counts", "done", "gaveUp", "node"]);
+
+    // Nothing anyone wrote is kept, in any table, nor logged.
+    const { rows: tables } = await db.query("select table_name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE'");
+    for (const { table_name: table } of tables) {
+      const { rows: kept } = await db.query(`select t::text as row from "${table}" t`);
+      assert.ok(!kept.some(row => row.row.includes(PRIVATE)), `${table} holds message text`);
+    }
+    assert.ok(!logged.join("\n").includes(PRIVATE), "logged message text");
+  } finally {
+    [console.log, console.error] = [log, error];
+    agent.history = history;
+  }
+});
+
+test("the backfill goes on: a drain mid-person stops it for later, two nodes never both run it, a taken claim stops it, a 429 waits, and a failing person is given up on after 5 tries", async () => {
+  const agent = camelRun.agent(session.agentId)!;
+  const history = agent.history;
+  agent.history = anaHistory;
+  const operator = new CamelRun({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch });
+  const reads: Array<{ agent: string; at: number }> = [];
+  /** camelRun as each step plays it: `onRead` before each read; Bea's reads always 429 (Retry-After 150 ms). */
+  let onRead: (read: number, signal?: AbortSignal) => Promise<void> | void = () => {};
+  const playing: Pick<CamelRun, "history"> = {
+    async history(id, limit, signal, before) {
+      reads.push({ agent: id, at: Date.now() });
+      await onRead(reads.length, signal);
+      if (id === "agent-bea") throw new CamelRunError(429, "slow down", undefined, 150);
+      // A sloppy page: two entries the page before it had too. They're not counted again.
+      return operator.history(id, before === undefined ? limit : limit + 2, signal, before === undefined ? before : before + 2);
+    },
+  };
+  const [log, error] = [console.log, console.error];
+  console.log = () => {};
+  console.error = () => {};
+  try {
+    // Deleting its row runs it again (its writes are set, not added).
+    await db.query("delete from ops_state where key = $1", [BACKFILL_KEY]);
+    // Two nodes at once: one runs it, the other is told it's busy. The one running is drained mid-Ana (her second
+    // page): stopped, not her failure, with its claim let go and nothing of hers marked done.
+    const drain = new AbortController();
+    onRead = (read, signal) => { if (read === 2) { drain.abort(); signal?.throwIfAborted(); } };
+    const raced = await Promise.all([1, 2].map(() => backfillBuilderHistory(db, playing, { ...quick, pageSize: 2, signal: drain.signal })));
+    assert.deepEqual(raced.map(result => result.state).sort(), ["busy", "stopped"]);
+    const stopped = await backfillState();
+    assert.deepEqual([stopped.claim, stopped.cursor, stopped.passed, stopped.retry, stopped.counts.users], [undefined, undefined, undefined, {}, 0]);
+
+    // A node whose claim another took over (renewing it every 10 pages finds it gone) stops too.
+    onRead = async read => { if (read === 5) await db.query(`update ops_state set value = jsonb_set(value::jsonb, '{claim}', '"another"')::text where key = $1`, [BACKFILL_KEY]); };
+    assert.deepEqual(await backfillBuilderHistory(db, playing, { ...quick, pageSize: 1 }), { state: "busy" });
+    await db.query("update ops_state set updated_at = now() - interval '2 hours' where key = $1", [BACKFILL_KEY]);
+
+    // Taken over: Ana again (the same counts, a page read twice or not), Bea's 429 waits its Retry-After before Cid.
+    onRead = () => {};
+    reads.length = 0;
+    assert.deepEqual(await backfillBuilderHistory(db, playing, { ...quick, pageSize: 2 }), { state: "pending", retry: 1 });
+    assert.deepEqual(await backfillRows(), anaRows);
+    const bea = reads.find(read => read.agent === "agent-bea")!, cid = reads.find(read => read.agent === "agent-cid")!;
+    assert.ok(cid.at - bea.at >= 140, `waited ${cid.at - bea.at} ms`);
+    // Tried again on later rounds (here at once: retryMs 0), five times in all, then given up on: done, her id kept.
+    const results = [];
+    for (let round = 0; round < 4; round++) results.push(await backfillBuilderHistory(db, playing, quick));
+    assert.deepEqual(results.map(result => result.state), ["pending", "pending", "pending", "ran"]);
+    assert.deepEqual(results.at(-1), { state: "ran", counts: { users: 2, days: 3, messages: 5, pages: (results.at(-1) as any).counts.pages, truncated: 0 }, gaveUp: [BEA] });
+    assert.equal(reads.filter(read => read.agent === "agent-bea").length, 5);
+    assert.deepEqual((await backfillState()).gaveUp, [BEA]);
+    assert.deepEqual(await backfillBuilderHistory(db, playing, quick), { state: "done" });
+  } finally {
+    [console.log, console.error] = [log, error];
+    agent.history = history;
+  }
+});
+

@@ -243,6 +243,8 @@ export class Dispatcher {
     const done = async () => {
       if (event.kind === "schedule") await schedules.done(event).catch(error => console.error(JSON.stringify({ type: "alarm_done_failed", bot: event.bot, error: (error as Error).message })));
     };
+    // Whether it started an agent turn: as good as acting (bot_events.acted), though the turn's answer comes later.
+    let startedTurn = false;
     const host: BotHost = {
       discord,
       sql: database.sql,
@@ -255,7 +257,7 @@ export class Dispatcher {
         at: (name, when, data) => schedules.at(event.bot, name, when, data),
         cancel: name => schedules.cancel(event.bot, name),
       },
-      agent: this.agentHost(event, discord),
+      agent: this.agentHost(event, discord, () => { startedTurn = true; }),
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
     };
@@ -310,17 +312,21 @@ export class Dispatcher {
     if (hostLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...hostLogs].sort((a, b) => a.at - b.at) };
     await done();
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
-    await this.record(version, event, outcome).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
+    await this.record(version, event, outcome, discord.acted || startedTurn).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     return { ran: true, node: this.options.node, outcome };
   }
 
-  /** `ctx.agent` for a live event: the bot's agents, streaming through the event's Discord host. */
-  private agentHost(event: BotEvent, discord: DiscordBotHost): BotHost["agent"] {
+  /** `ctx.agent` for a live event: the bot's agents, streaming through the event's Discord host; `started` once a turn is. */
+  private agentHost(event: BotEvent, discord: DiscordBotHost, started: () => void): BotHost["agent"] {
     const agents = this.options.agents;
     const missing = async (): Promise<never> => { throw new HostError("Agents are not set up on this server"); };
     if (!agents) return { send: missing, stop: missing, reset: missing };
     return {
-      send: (name, key, text, options) => agents.send({ bot: event.bot, event, name, key, text, options, stream: discord }),
+      send: async (name, key, text, options) => {
+        const turn = await agents.send({ bot: event.bot, event, name, key, text, options, stream: discord });
+        started();
+        return turn;
+      },
       stop: (name, key) => agents.stop(event.bot, name, key),
       reset: (name, key) => agents.reset(event.bot, name, key),
     };
@@ -432,14 +438,21 @@ export class Dispatcher {
     );
   }
 
-  private async record(version: BotVersion, event: BotEvent, outcome: EventOutcome) {
+  /**
+   * The event's row in bot_events, with its logs. `acted`: whether its handler did something people see in Discord, or
+   * started an agent turn (DiscordBotHost.acted): the team's usage figures count a message, reaction, member join or
+   * schedule only when it did (src/ops/queries.ts USAGE_SQL). `guild` is the event's own server (null in a DM, for a
+   * schedule, and for an agent's turn or tool call started from neither). A preview's run is never recorded here
+   * (preview_runs).
+   */
+  private async record(version: BotVersion, event: BotEvent, outcome: EventOutcome, acted: boolean) {
     const { db, node } = this.options;
     const { rows } = await db.query(`
-      insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel)
-      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
+      insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel, acted, guild)
+      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning id`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
         event.kind === "command" || event.kind === "tool" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
-          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" ? event.action : null, event.user?.id ?? null, event.user?.name ?? null, event.channel]);
+          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" ? event.action : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;
     await db.query(`
