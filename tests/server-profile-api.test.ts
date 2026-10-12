@@ -1,5 +1,5 @@
 // A bot's per-server profile on the camel app through the web API and camel-builder's set_bot_profile (behind the
-// person's approval): owners only, image checks, the public picture, choosing a server's identity, and what Discord
+// person's approval): owners only, image checks, the public picture, whose look a server shows and why, and what Discord
 // is sent. A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its API (tests/camelrun.ts).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -27,7 +27,7 @@ const publicUrl = "https://bots.example";
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(200)]);
 const png = (bytes: Buffer = PNG) => `data:image/png;base64,${bytes.toString("base64")}`;
 
-test("a bot's server profile: owners only, checked images, a public picture, the server identity, and set_bot_profile", { skip, timeout: 120_000 }, async () => {
+test("a bot's server profile: owners only, checked images, a public picture, which bot's look a server shows and why, and set_bot_profile", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new V8Exec({ prespawn: 1 });
@@ -122,7 +122,7 @@ test("a bot's server profile: owners only, checked images, a public picture, the
   assert.equal((await api(ana, "POST", `/api/bots/${dice}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
   await apply();
   assert.deepEqual(patches(), [{ nick: "Dice Goblin", avatar: png(), bio: "Rolls dice." }]);
-  let servers = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers;
+  const servers = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers;
   assert.deepEqual(servers.map((server: { guildName: string; identity: { name: string } | null; state: string; others: unknown[] }) => [server.guildName, server.identity?.name, server.state, server.others]),
     [["Test server", "dice", "applied", []]]);
 
@@ -136,20 +136,9 @@ test("a bot's server profile: owners only, checked images, a public picture, the
   assert.equal(theirs.reason, "first");
   assert.match(theirs.why, /^the first bot added here with a look \(added \d{4}-\d{2}-\d{2}\)$/);
   assert.deepEqual([theirs.identity.name, theirs.identity.mine, theirs.others.map((other: { name: string; mine: boolean }) => [other.name, other.mine])], ["dice", false, [["quiz", true]]]);
-  // Bo can't take the server's identity from Ana's bot: he doesn't manage the server.
-  const denied = await api(bo, "PUT", `/api/guilds/${GUILD}/identity`, { botId: quiz });
-  assert.deepEqual([denied.status, denied.body.error.code], [403, "not_a_manager"]);
-  // Ana, the server's owner, can make quiz the identity (as she can for any camel bot there), though it isn't hers.
-  const chosen = await api(ana, "PUT", `/api/guilds/${GUILD}/identity`, { botId: quiz });
-  assert.equal(chosen.status, 200, JSON.stringify(chosen.body));
-  assert.deepEqual([chosen.body.identity.name, chosen.body.identity.mine, chosen.body.identity.chosen, chosen.body.state], ["quiz", false, true, "pending"]);
-  // Why: chosen by a server admin (Ana doesn't own quiz), by name.
-  assert.deepEqual([chosen.body.reason, chosen.body.chosenBy, chosen.body.why], ["chosen", { name: "Ana", role: "admin" }, "chosen for this server by a server admin, Ana"]);
-  await apply();
-  assert.deepEqual(patches().at(-1), { nick: "Quiz Master", avatar: null, bio: null });
-  servers = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers;
-  assert.deepEqual([servers[0].identity.name, servers[0].state, servers[0].others.map((other: { name: string }) => other.name)], ["quiz", "applied", ["dice"]]);
-  assert.equal((await api(ana, "PUT", `/api/guilds/${GUILD}/identity`, { botId: "b0000000000000000" })).status, 404);
+  // quiz isn't shown: its page says why, and what would change that. There is no choosing.
+  assert.equal(theirs.notShown, "another bot's look is shown here: dice was added first; to show this bot's look, dice's look has to be cleared or dice removed from the server");
+  assert.equal((await api(ana, "PUT", `/api/guilds/${GUILD}/identity`, { botId: quiz })).status, 404);
 
   // A bot under its own app has its app's profile everywhere: no server profile.
   const own = apps.add({ username: "Pebble" });
@@ -188,14 +177,20 @@ test("a bot's server profile: owners only, checked images, a public picture, the
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/notes.md" }, { key: "p-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /a PNG, JPEG or GIF image/);
   const set = (await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif", bio: "" }, { key: "p-3", approvedBy: { via: "api", from: USERS.ana.id } })).value;
   assert.deepEqual([set.bot, set.profile.displayName, set.profile.bio, typeof set.profile.bannerUrl], [{ id: dice, name: "dice" }, "Dice Goblin", null, "string"]);
-  assert.deepEqual([set.servers[0].identity.name, set.servers[0].others[0].name], ["quiz", "dice"]);
+  assert.deepEqual([set.servers[0].identity.name, set.servers[0].others[0].name, set.servers[0].notShown], ["dice", "quiz", null]);
   assert.deepEqual(Buffer.from(await (await fetch(`${base}${set.profile.bannerUrl}`)).arrayBuffer()), banner);
-  // list_installs says whose look each server shows.
-  assert.deepEqual((await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look, { shows: "@quiz (someone else's)", why: "chosen for this server by a server admin, Ana", state: "applied" });
-  // Cleared: the bot has none.
+  await apply();
+  // list_installs says whose look each server shows, and why.
+  const why = servers[0].why as string;
+  assert.deepEqual((await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look, { shows: "@dice", why, state: "applied" });
+  // Cleared: the bot has none, and quiz, the next added with a look, shows; list_installs says why dice's doesn't.
   assert.equal((await call("set_bot_profile", { bot: dice, clear: true }, { key: "p-4", approvedBy: { via: "api", from: USERS.ana.id } })).value.profile, null);
-  // Deleting a bot takes its profile; its server goes back to the first bot there with one.
-  assert.equal((await api(ana, "PUT", `/api/guilds/${GUILD}/identity`, { botId: dice })).status, 200);
+  await apply();
+  assert.deepEqual(patches().at(-1), { nick: "Quiz Master", avatar: null, banner: null });
+  const look = (await call("list_installs", { bot: "dice" })).value.bots[0].servers[0].look;
+  assert.deepEqual([look.shows, look.why.startsWith("the first bot added here with a look"), look.notShown],
+    ["@quiz (someone else's)", true, "another bot's look is shown here: quiz was added first; to show this bot's look, quiz's look has to be cleared or quiz removed from the server"]);
+  // A look for dice again: added first, so it's dice's again. Deleting it takes its profile; quiz's shows.
   assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice" })).status, 200);
   await apply();
   assert.deepEqual(patches().at(-1), { nick: "Dice" });

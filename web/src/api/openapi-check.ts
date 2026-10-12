@@ -52,5 +52,4 @@ export type Contract = [
   Check<Fits<BotPatch, S["UpdateBot"]>>,
   Check<Fits<StartIdea, S["StartIdea"]>>,
   Check<Fits<ProfilePatch, S["UpdateBotProfile"]>>,
-  Check<Fits<{ botId: string }, S["ChooseServerIdentity"]>>,
 ];

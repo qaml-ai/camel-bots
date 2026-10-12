@@ -363,19 +363,6 @@ export class Bots {
     return this.serverProfile(user, bot);
   }
 
-  /**
-   * Make `bot` the server's identity. Its owner may, when the server shows none of another person's bots now; anyone
-   * else needs Manage Server there (`manages`, asked of Discord only then). Answers the bot's servers as its owner sees
-   * them, or, for a server admin who doesn't own it, that server's status.
-   */
-  async chooseServerIdentity(user: string, guild: string, bot: string, manages: () => Promise<boolean>) {
-    if (!(await this.profiles.ownerMayChoose(guild, bot, user)) && !(await manages())) {
-      throw new ApiError(403, "not_a_manager", "Another person's bot is this server's camel identity: only the server's admins (Manage Server) can change it.");
-    }
-    await this.profiles.choose(guild, bot, user);
-    return (await this.profiles.servers(bot, user)).find(entry => entry.guildId === guild)!;
-  }
-
   /** Delete a bot: its commands leave every guild, and its versions, schedules, files and databases go. */
   async remove(user: string, bot: string) {
     const { previewGeneration } = await this.owned(user, bot);

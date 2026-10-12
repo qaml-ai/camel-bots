@@ -865,7 +865,7 @@
     },
     "/api/bots/{id}/profile": {
       "get": {
-        "summary": "Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile, the one chosen there or else the first added with a profile",
+        "summary": "Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own)",
         "operationId": "getApiBotsBy_idProfile",
         "parameters": [
           {
@@ -966,54 +966,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ServerProfile"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/guilds/{guildId}/identity": {
-      "put": {
-        "summary": "Make a camel bot in that server (on the camel app) its identity: its owner may when the server shows none of another person's bots; otherwise Manage Server there (403 not_a_manager). 404 when it isn't there",
-        "operationId": "putApiGuildsBy_guildIdIdentity",
-        "parameters": [
-          {
-            "name": "guildId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChooseServerIdentity"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ServerIdentity"
                 }
               }
             }
@@ -4696,7 +4648,7 @@
           },
           "identity": {
             "nullable": true,
-            "description": "The bot whose profile the server shows (or will), or null: camel's own",
+            "description": "The bot whose profile the server shows (or will): the first added there with one; null: camel's own",
             "type": "object",
             "properties": {
               "id": {
@@ -4711,18 +4663,13 @@
               "mine": {
                 "type": "boolean",
                 "description": "The signed-in user owns it"
-              },
-              "chosen": {
-                "type": "boolean",
-                "description": "Chosen there (else it's the first bot added there with a profile)"
               }
             },
             "required": [
               "id",
               "name",
               "emoji",
-              "mine",
-              "chosen"
+              "mine"
             ]
           },
           "others": {
@@ -4756,34 +4703,10 @@
           "reason": {
             "type": "string",
             "enum": [
-              "chosen",
               "first",
               "none"
             ],
-            "description": "Why the identity is shown: chosen for the server, the first bot added there with a look, or none has one (camel's own)"
-          },
-          "chosenBy": {
-            "nullable": true,
-            "description": "chosen: who chose it",
-            "type": "object",
-            "properties": {
-              "name": {
-                "nullable": true,
-                "type": "string"
-              },
-              "role": {
-                "type": "string",
-                "enum": [
-                  "owner",
-                  "admin"
-                ],
-                "description": "Its bot's owner, or a server admin"
-              }
-            },
-            "required": [
-              "name",
-              "role"
-            ]
+            "description": "Why: the first bot added there with a look, or none there has one (camel's own)"
           },
           "identityAddedAt": {
             "nullable": true,
@@ -4793,6 +4716,11 @@
           "why": {
             "type": "string",
             "description": "The reason in words"
+          },
+          "notShown": {
+            "nullable": true,
+            "description": "When this bot isn't the one shown: why, and what would change it, in words",
+            "type": "string"
           },
           "state": {
             "type": "string",
@@ -4823,9 +4751,9 @@
           "identity",
           "others",
           "reason",
-          "chosenBy",
           "identityAddedAt",
           "why",
+          "notShown",
           "state",
           "error",
           "appliedAt",
@@ -4855,17 +4783,6 @@
         "required": [
           "profile",
           "servers"
-        ]
-      },
-      "ChooseServerIdentity": {
-        "type": "object",
-        "properties": {
-          "botId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "botId"
         ]
       },
       "AppGuild": {

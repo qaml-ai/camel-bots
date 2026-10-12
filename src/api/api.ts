@@ -445,17 +445,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return new Response(null, { status: 204 });
   });
 
-  // Its profile in its servers on the camel app, and which camel bot each server shows (src/discord/server-profiles.ts).
+  // Its profile in its servers on the camel app, and which camel bot's look each server shows, and why (src/discord/server-profiles.ts).
   route("GET", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.serverProfile(signedIn(context).user.id, params.id)));
   route("PUT", "/api/bots/:id/profile", async (request, params, context) =>
     ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, await body(request, S.UpdateBotProfile))));
   route("DELETE", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, null)));
-  route("PUT", "/api/guilds/:guild/identity", async (request, params, context) => {
-    const session = signedIn(context);
-    const { botId } = await body(request, S.ChooseServerIdentity);
-    return ok(S.ServerIdentity, await bots.chooseServerIdentity(session.user.id, params.guild, botId,
-      async () => (await managed(session)).some(entry => entry.id === params.guild)));
-  });
 
   route("PUT", "/api/bots/:id/app", async (request, params, context) =>
     ok(S.Bot, await bots.move(signedIn(context).user.id, params.id, (await body(request, S.SetBotApp)).appId)));
@@ -677,10 +671,9 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji, pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
-  { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile, the one chosen there or else the first added with a profile", response: S.ServerProfile },
+  { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/profile", summary: "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large", body: S.UpdateBotProfile, response: S.ServerProfile },
   { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camel's own (or another camel bot's there)", response: S.ServerProfile },
-  { method: "PUT", path: "/api/guilds/{guildId}/identity", summary: "Make a camel bot in that server (on the camel app) its identity: its owner may when the server shows none of another person's bots; otherwise Manage Server there (403 not_a_manager). 404 when it isn't there", body: S.ChooseServerIdentity, response: S.ServerIdentity },
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One file of the saved code (path may contain /)", response: S.FileContent },

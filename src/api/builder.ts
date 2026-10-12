@@ -1236,7 +1236,7 @@ export class Builder {
     return listed.map(entry => {
       type Server = {
         id: string; name: string | null; appInServer: boolean | null; channels: Array<{ id: string; name: string | null }>;
-        look?: { shows: string; why: string; state: string; error?: string };
+        look?: { shows: string; why: string; notShown?: string; state: string; error?: string };
       };
       const servers = new Map<string, Server>();
       const appGuilds = entry.app ? own.get(entry.app.id) : undefined;
@@ -1252,7 +1252,7 @@ export class Builder {
       for (const look of looks.get(entry.id) ?? []) {
         const server = servers.get(look.guildId);
         // Only when a bot's profile is involved: camel's own look, applied, goes without saying.
-        if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camel", why: look.why, state: look.state, ...(look.error ? { error: look.error } : {}) };
+        if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camel", why: look.why, ...(look.notShown ? { notShown: look.notShown } : {}), state: look.state, ...(look.error ? { error: look.error } : {}) };
       }
       return { id: entry.id, name: entry.name, status: entry.status, app: entry.app ? entry.app.name : "camel", servers: [...servers.values()] };
     });
@@ -1543,7 +1543,7 @@ export class Builder {
         },
       }),
       set_bot_profile: tool({
-        description: "Give a bot on the camel app its own look in its Discord servers: `displayName`, `bio` (190 characters), and a picture (`avatar`) and `banner` from files: a PNG, JPEG or GIF under /workspace (the person's attachments) or /bot, 700 KB at most; \"none\" removes one; `clear` removes the whole profile. All camel bots in a server share one look there: the server shows its identity bot's (the first added with a profile, or the one chosen on the bot page); `servers` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, update_app_profile and update_bot change its look instead.",
+        description: "Give a bot on the camel app its own look in its Discord servers: `displayName`, `bio` (190 characters), and a picture (`avatar`) and `banner` from files: a PNG, JPEG or GIF under /workspace (the person's attachments) or /bot, 700 KB at most; \"none\" removes one; `clear` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); `servers` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, update_app_profile and update_bot change its look instead.",
         input: schema.Object({
           bot: botId,
           displayName: schema.Optional(schema.String({ description: "Its name in its servers (32 characters at most); \"\" for its own name" })),

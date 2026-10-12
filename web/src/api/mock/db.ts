@@ -48,8 +48,6 @@ export interface MockState {
   openBot?: string | null;
   /** Bot tokens camel-builder asked for. */
   tokenRequests?: TokenRequest[];
-  /** Each server's chosen identity bot (PUT /api/guilds/:id/identity). */
-  identities?: Record<string, string>;
   /** Messages from the camel team (`?mockTeam`): shown in the chat until the next message takes them to camel-builder. */
   teamMessages?: Array<TeamMessage & { delivered?: boolean }>;
 }
@@ -95,7 +93,7 @@ export const BOOK_CLUB = { id: "900000000000000005", name: "Book Club", botInsta
 
 /**
  * Other people's camel bots in Rowan's servers, added before any of theirs: Dice Goblins has goblin-gm, with a look of its
- * own, so a bot of Rowan's there shares goblin-gm's look until a server admin (Rowan is one) picks theirs.
+ * own, so a bot of Rowan's there shares goblin-gm's look (goblin-gm was added first).
  */
 export const OTHER_BOTS: Record<string, Array<{ id: string; name: string; emoji: string; hasProfile: boolean }>> = {
   "900000000000000002": [{ id: "b00000000000000aa", name: "goblin-gm", emoji: "🧙", hasProfile: true }],

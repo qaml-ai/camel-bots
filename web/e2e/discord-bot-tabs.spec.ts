@@ -302,7 +302,7 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
   await expect(page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^mochi-two,/ })).toHaveCount(0);
 });
 
-test("Look in Discord on Camel's app: a name, picture and bio for its servers, and whose look a shared server shows", async ({ page }) => {
+test("Look in Discord on Camel's app: a name, picture and bio for its servers, and whose look a shared server shows and why", async ({ page }) => {
   const panel = await open(page, "bot_mochi", "seeded", "Settings");
   const look = panel.getByRole("region", { name: "Look in Discord" });
   await expect(look).toContainText("camel takes on this name and picture");
@@ -311,9 +311,10 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   const server = look.getByRole("listitem").filter({ hasText: "Dice Goblins" });
   // Why that one: it was added first with a look, and when.
   await expect(server).toContainText("Dice Goblins shows goblin-gm's look (someone else's bot): the first bot added here with a look (added Oct 1, 2026).");
-  await expect(server).toContainText("Another bot's look is shown here; goblin-gm was added first.");
-  await expect(server).toContainText("goblin-gm and mochi share this server's camel identity; goblin-gm is shown.");
-  await expect(server).toContainText("The server's admins (Manage Server) can change which.");
+  await expect(server).toContainText("Another bot's look is shown here: goblin-gm was added first. To show mochi's look, goblin-gm's look has to be cleared or goblin-gm removed from the server.");
+  await expect(server).toContainText("goblin-gm and mochi share this server's camel identity");
+  // Nothing to pick: the rule is automatic.
+  await expect(server.getByRole("button")).toHaveCount(0);
 
   // Its emoji as its picture, then a name and an About me.
   await look.getByRole("button", { name: "Use its 🎲" }).click();
@@ -330,13 +331,8 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(look.getByLabel("Preview")).toContainText("Rolls dice for the table.");
   await expect(look.getByRole("button", { name: "Save" })).toHaveCount(0);
 
-  // Rowan manages Dice Goblins, so mochi's look can show there instead.
-  await server.getByRole("button", { name: "Show mochi's look here" }).click();
-  await expect(page.getByText("Dice Goblins shows mochi's look now")).toBeVisible();
-  await expect(server).toContainText("Dice Goblins shows mochi's look: chosen for this server by its owner, Rowan.");
-  await expect(server).not.toContainText("Another bot's look is shown here");
-  await expect(server).toContainText("mochi and goblin-gm share this server's camel identity; mochi is shown.");
-  await expect(server.getByRole("button", { name: "Show mochi's look here" })).toHaveCount(0);
+  // A look of its own doesn't change whose shows there: goblin-gm was added first.
+  await expect(server).toContainText("Dice Goblins shows goblin-gm's look (someone else's bot): the first bot added here with a look");
 
   // Back to camel's look.
   await look.getByRole("button", { name: "Use camel's look" }).click();

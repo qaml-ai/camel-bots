@@ -4,13 +4,13 @@
  * Every camel bot on the shared app is the same Discord bot user, so in a server they all share one guild member: one
  * nick, avatar, banner and bio, which the app sets for itself with Modify Current Member
  * (PATCH /guilds/{guild}/members/@me; `nick` needs Change Nickname, the rest no permission; Discord added `avatar`,
- * `banner` and `bio` on 2025-09-10). So a profile is a bot's, but what Discord shows is per server: the profile of that
- * server's identity bot, the one chosen there (by its owner or a server admin), or else the first bot added there that
- * has a profile. A server whose identity bot has none shows camel's own. Replies, edits and its messages' author in
- * that server show the identity; the app's name in the command picker and the APP tag don't change.
+ * `banner` and `bio` on 2025-09-10). So a profile is a bot's, but what Discord shows is per server, by one automatic
+ * rule: the profile of the first bot added there that has one (its identity bot), else camel's own. There is no way to
+ * pick another: to show a later bot's look, the earlier one's profile is cleared or that bot leaves the server. Replies,
+ * edits and its messages' author in that server show it; the app's name in the command picker and the APP tag don't.
  *
  * Changes are applied through a queue in Postgres (`guild_bot_profiles`): anything that can change what a server
- * should show (a profile saved, a bot added, removed, renamed or moved, the identity chosen) marks the server due, and
+ * should show (a profile saved or cleared, a bot added, removed, renamed or moved) marks the server due, and
  * every node's worker claims due servers (skip locked), works out what it should show, and sends Discord only the
  * fields that differ from what it last applied. A 429 waits Discord's retry_after; a 5xx or a timeout backs off; a
  * refusal (403, 404, 400) is recorded for the bot page and camel-builder, and tried again on the next change.
@@ -118,7 +118,7 @@ export function cleanText(value: string | null, field: "displayName" | "bio"): s
 export const pictureUrl = (bot: string, hash: string | null) => hash ? `/bot-pictures/${bot}/${hash}` : null;
 export const PICTURE_PATH = /^\/bot-pictures\/(b[0-9a-f]{16})\/([0-9a-f]{32})$/;
 
-/** One camel bot in a server, as the identity is chosen among them. */
+/** One camel bot in a server, as its identity is worked out. */
 export interface ServerBot {
   bot: string;
   name: string;
@@ -127,13 +127,8 @@ export interface ServerBot {
   hasProfile: boolean;
 }
 
-/**
- * The server's identity bot: the chosen one while it is still there (even without a profile: camel's own then), else
- * the first one added that has a profile, else none.
- */
-export function identityOf(bots: ServerBot[], chosen: string | null): ServerBot | null {
-  const kept = chosen ? bots.find(entry => entry.bot === chosen) : undefined;
-  if (kept) return kept;
+/** The server's identity bot: the first one added there that has a profile (ties by id), else none. */
+export function identityOf(bots: ServerBot[]): ServerBot | null {
   return [...bots].filter(entry => entry.hasProfile).sort((a, b) => a.boundAt.getTime() - b.boundAt.getTime() || a.bot.localeCompare(b.bot))[0] ?? null;
 }
 
@@ -161,18 +156,16 @@ export interface ServerStatus {
   guildId: string;
   guildName: string | null;
   /** The bot whose profile the server shows (or should), null for camel's own. */
-  identity: { id: string; name: string; emoji: string; mine: boolean; chosen: boolean } | null;
+  identity: { id: string; name: string; emoji: string; mine: boolean } | null;
   /** The other camel bots there, whoever owns them. */
   others: Array<{ id: string; name: string; emoji: string; mine: boolean }>;
-  /**
-   * Why the identity is the one shown: `chosen` for the server (by `chosenBy`: its bot's owner, or a server admin),
-   * `first` added there with a look (`identityAddedAt`), or `none`: no camel bot there has a look, so camel's own.
-   */
-  reason: "chosen" | "first" | "none";
-  chosenBy: { name: string | null; role: "owner" | "admin" } | null;
+  /** Why: the `first` bot added there with a look (on `identityAddedAt`), or `none` there has one (camel's own). */
+  reason: "first" | "none";
   identityAddedAt: string | null;
   /** The reason in words, for camel-builder: "the first bot added here with a look (added 2026-10-12)". */
   why: string;
+  /** When the bot asked about isn't the one shown: why, and what would change it. */
+  notShown: string | null;
   /** applied: Discord shows it; pending: on its way; failed: Discord refused (`error`). */
   state: "applied" | "pending" | "failed";
   error: string | null;
@@ -292,9 +285,8 @@ export class ServerProfiles {
 
   /** What a server should show now: its identity bot and that bot's profile as the member's (camel's own without one). */
   async desired(guild: Snowflake): Promise<{ bot: string | null; member: MemberProfile }> {
-    const { rows } = await this.#db.query("select chosen_bot from guild_bot_profiles where guild = $1", [guild]);
     const bots = await this.#serverBots(this.#db, guild);
-    const identity = identityOf(bots, rows[0]?.chosen_bot ?? null);
+    const identity = identityOf(bots);
     const found = identity && bots.find(entry => entry.bot === identity.bot)!;
     if (!found?.profile) return { bot: found?.bot ?? null, member: { ...DEFAULT_MEMBER } };
     const profile = found.profile;
@@ -304,29 +296,27 @@ export class ServerProfiles {
   /** Each server a bot is in on the shared app: who it shows, the other camel bots there, and how applying went. */
   async servers(bot: string, viewer: string): Promise<ServerStatus[]> {
     const { rows: guilds } = await this.#db.query(`
-      select g.guild, gu.name as guild_name, p.chosen_bot, p.chosen_by, u.name as chosen_by_name, p.applied, p.applied_bot, p.applied_at, p.error, p.due_at
+      select g.guild, gu.name as guild_name, p.applied, p.applied_bot, p.applied_at, p.error, p.due_at
       from discord_bindings g join discord_bots d using (bot) left join discord_guilds gu on gu.guild = g.guild left join guild_bot_profiles p on p.guild = g.guild
-        left join users u on u.id = p.chosen_by
       where g.bot = $1 and d.app is null order by g.created_at, g.guild`, [bot]);
     const out: ServerStatus[] = [];
     for (const row of guilds) {
       const bots = await this.#serverBots(this.#db, row.guild);
-      const identity = identityOf(bots, row.chosen_bot ?? null);
+      const identity = identityOf(bots);
       const shown = identity && bots.find(entry => entry.bot === identity.bot)!;
       const { member } = await this.desired(row.guild);
       const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
       const done = FIELDS.every(field => applied[field] === member[field]);
       const waiting = row.due_at && row.error && new Date(row.due_at).getTime() > Date.now();
-      const reason = !shown ? "none" : row.chosen_bot === shown.bot ? "chosen" : "first";
-      const chosenBy = reason === "chosen" ? { name: row.chosen_by_name ?? null, role: row.chosen_by === shown!.owner ? "owner" as const : "admin" as const } : null;
       const addedAt = shown ? new Date(shown.boundAt).toISOString() : null;
       out.push({
         guildId: row.guild, guildName: row.guild_name ?? null,
-        reason, chosenBy, identityAddedAt: addedAt,
-        why: reason === "none" ? "camel's own look: no bot here has one yet"
-          : reason === "chosen" ? `chosen for this server by ${chosenBy!.role === "owner" ? "its owner" : "a server admin"}${chosenBy!.name ? `, ${chosenBy!.name}` : ""}`
-          : `the first bot added here with a look (added ${addedAt!.slice(0, 10)})`,
-        identity: shown ? { id: shown.bot, name: shown.name, emoji: shown.emoji, mine: shown.owner === viewer, chosen: row.chosen_bot === shown.bot } : null,
+        reason: shown ? "first" : "none", identityAddedAt: addedAt,
+        why: shown ? `the first bot added here with a look (added ${addedAt!.slice(0, 10)})` : "camel's own look: no bot here has one yet",
+        notShown: shown && shown.bot !== bot
+          ? `another bot's look is shown here: ${shown.name} was added first; to show this bot's look, ${shown.name}'s look has to be cleared or ${shown.name} removed from the server`
+          : null,
+        identity: shown ? { id: shown.bot, name: shown.name, emoji: shown.emoji, mine: shown.owner === viewer } : null,
         others: bots.filter(entry => entry.bot !== shown?.bot).map(entry => ({ id: entry.bot, name: entry.name, emoji: entry.emoji, mine: entry.owner === viewer })),
         state: done && !row.error ? "applied" : row.error && !row.due_at ? "failed" : "pending",
         error: row.error ?? null,
@@ -335,31 +325,6 @@ export class ServerProfiles {
       });
     }
     return out;
-  }
-
-  /**
-   * Whether `user` may make `bot` the server's identity without Manage Server there: it's their bot, and the server
-   * shows no other person's bot now (none, or one of theirs).
-   */
-  async ownerMayChoose(guild: Snowflake, bot: string, user: string): Promise<boolean> {
-    const bots = await this.#serverBots(this.#db, guild);
-    if (bots.find(entry => entry.bot === bot)?.owner !== user) return false;
-    const { rows } = await this.#db.query("select chosen_bot from guild_bot_profiles where guild = $1", [guild]);
-    const shown = identityOf(bots, rows[0]?.chosen_bot ?? null);
-    return !shown || bots.find(entry => entry.bot === shown.bot)!.owner === user;
-  }
-
-  /**
-   * Make `bot` (a camel bot in the server, on the shared app) the server's identity. Who may is the caller's to check
-   * (the server's admins, or the owner of every camel bot there). Recorded with who chose.
-   */
-  async choose(guild: Snowflake, bot: string, by: string): Promise<void> {
-    const bots = await this.#serverBots(this.#db, guild);
-    if (!bots.some(entry => entry.bot === bot)) throw new ProfileError("not_found", 404, "That bot isn't in that server on Camel's app");
-    await this.#db.query(`
-      insert into guild_bot_profiles (guild, chosen_bot, chosen_by, chosen_at, seq, due_at) values ($1, $2, $3, now(), 1, now())
-      on conflict (guild) do update set chosen_bot = excluded.chosen_bot, chosen_by = excluded.chosen_by, chosen_at = now(),
-        seq = guild_bot_profiles.seq + 1, due_at = coalesce(guild_bot_profiles.due_at, now())`, [guild, bot, by]);
   }
 
   // The worker.

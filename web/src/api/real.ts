@@ -5,7 +5,7 @@ import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsBotSchema, opsBotInsightsSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsServerSchema, opsSignupSchema, opsUserSchema,
-  ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverIdentitySchema, serverProfileSchema,
+  ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -181,7 +181,6 @@ export const realApi: Api = {
   serverProfile: (id) => json(serverProfileSchema, "GET", `/api/bots/${enc(id)}/profile`),
   saveServerProfile: (id, patch) =>
     patch === null ? json(serverProfileSchema, "DELETE", `/api/bots/${enc(id)}/profile`) : json(serverProfileSchema, "PUT", `/api/bots/${enc(id)}/profile`, patch),
-  chooseServerIdentity: (guildId, botId) => json(serverIdentitySchema, "PUT", `/api/guilds/${enc(guildId)}/identity`, { botId }),
   setBotApp: (botId, appId) => json(botSchema, "PUT", `/api/bots/${enc(botId)}/app`, { appId }),
 
   ops: {

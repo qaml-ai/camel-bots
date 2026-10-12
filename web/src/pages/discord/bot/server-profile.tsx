@@ -31,8 +31,8 @@ function useSaveProfile(botId: string) {
 
 /**
  * Its look in Discord on Camel's app (docs/discord-ui.md, "Server profile"): the name, picture, banner and About me
- * camel takes on in its servers, and per server whose look shows there, since every camel bot in a server is one
- * Discord member and so shares one look.
+ * camel takes on in its servers, and per server whose look shows there and why: every camel bot in a server is one
+ * Discord member, so a server shows the first bot added there with a look.
  */
 export function ServerProfileRow({ bot }: { bot: Bot }) {
   const profile = useServerProfile(bot.id);
@@ -205,20 +205,10 @@ function ServerList({ bot, servers }: { bot: Bot; servers: ServerIdentity[] }) {
 }
 
 function ServerLine({ bot, server }: { bot: Bot; server: ServerIdentity }) {
-  const client = useQueryClient();
-  const choose = useMutation({
-    mutationFn: () => api.chooseServerIdentity(server.guildId, bot.id),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: keys.serverProfile(bot.id) });
-      toast.success(`${server.guildName ?? "That server"} shows ${bot.name}'s look now`);
-    },
-  });
   const where = server.guildName ?? "A server";
   const shown = server.identity;
   const isMe = shown?.id === bot.id;
   const sharing = [...(shown ? [shown.name] : []), ...server.others.map((other) => other.name)];
-  // Its owner may take it over from none or from one of their own; otherwise a server admin chooses (the server checks).
-  const adminOnly = !!shown && !shown.mine;
   return (
     <li className="grid gap-1.5 rounded-md bg-muted px-3 py-2.5 text-sm">
       <div className="flex flex-wrap items-center gap-2">
@@ -231,24 +221,14 @@ function ServerLine({ bot, server }: { bot: Bot; server: ServerIdentity }) {
       </div>
       {shown && !isMe ? (
         <p className="text-[13px] text-muted-foreground">
-          Another bot's look is shown here;{" "}
-          {server.reason === "chosen" ? `${shown.name} was chosen for this server by ${chooser(server)}.` : `${shown.name} was added first.`}
+          Another bot's look is shown here: {shown.name} was added first. To show {bot.name}'s look, {shown.name}'s look has to be cleared or {shown.name} removed from
+          the server.
         </p>
       ) : null}
       {sharing.length > 1 ? (
         <p className="text-[13px] text-muted-foreground">
-          {listed(sharing)} share this server's camel identity{shown ? `; ${shown.name} is shown` : ""}. Every camel bot in a server is the same Discord member, so they all
-          reply with one name and picture.
-          {!isMe ? (adminOnly ? " The server's admins (Manage Server) can change which." : "") : ""}
+          {listed(sharing)} share this server's camel identity: every camel bot in a server is the same Discord member, so they all reply with one name and picture.
         </p>
-      ) : null}
-      {!isMe ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="grey" className={small} disabled={choose.isPending} onClick={() => choose.mutate()}>
-            Show {bot.name}'s look here
-          </Button>
-          {choose.isError ? <span className="text-[13px] text-dc-red-text">{errorText(choose.error)}</span> : null}
-        </div>
       ) : null}
       {server.state === "failed" && server.error ? (
         <p className="flex items-start gap-1.5 text-[13px] text-dc-red-text">
@@ -262,14 +242,12 @@ function ServerLine({ bot, server }: { bot: Bot; server: ServerIdentity }) {
   );
 }
 
-/** Who chose the server's identity, in words: "its owner, Ana" or "a server admin, Ana". */
-const chooser = (server: ServerIdentity) =>
-  `${server.chosenBy?.role === "owner" ? "its owner" : "a server admin"}${server.chosenBy?.name ? `, ${server.chosenBy.name}` : ""}`;
-
-/** Why the server shows the look it shows, in words, with the date it was added in the person's own format. */
+/**
+ * Why the server shows the look it shows (the first bot added there with one, else camel's), in words, with the date it
+ * was added in the person's own format.
+ */
 function whyText(server: ServerIdentity): string {
   if (server.reason === "none") return "no bot here has one yet";
-  if (server.reason === "chosen") return `chosen for this server by ${chooser(server)}`;
   const added = server.identityAddedAt ? new Date(server.identityAddedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null;
   return `the first bot added here with a look${added ? ` (added ${added})` : ""}`;
 }

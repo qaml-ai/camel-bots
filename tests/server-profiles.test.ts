@@ -36,18 +36,16 @@ test("images, names and bios are checked as Discord takes them", () => {
   assert.equal(cleanText("camelot", "displayName"), "camelot");
 });
 
-test("a server's identity: the chosen bot while it's there, else the first added with a profile", () => {
+test("a server's identity: the first bot added there with a profile, else none", () => {
   const at = (minutes: number) => new Date(Date.UTC(2026, 9, 12, 12, minutes));
   const pebble = { bot: "b0000000000000001", name: "pebble", boundAt: at(0), hasProfile: false };
   const mochi = { bot: "b0000000000000002", name: "mochi", boundAt: at(5), hasProfile: true };
   const kit = { bot: "b0000000000000003", name: "kit", boundAt: at(9), hasProfile: true };
-  assert.equal(identityOf([], null), null);
-  assert.equal(identityOf([pebble], null), null);
-  assert.equal(identityOf([pebble, kit, mochi], null)?.bot, mochi.bot);
-  assert.equal(identityOf([pebble, mochi, kit], kit.bot)?.bot, kit.bot);
-  // Chosen, it shows even without a profile (camel's own look then); gone, the default rule again.
-  assert.equal(identityOf([pebble, mochi], pebble.bot)?.bot, pebble.bot);
-  assert.equal(identityOf([mochi, kit], pebble.bot)?.bot, mochi.bot);
+  assert.equal(identityOf([]), null);
+  assert.equal(identityOf([pebble]), null);
+  // By when each was added, not the list's order; one without a profile is passed over.
+  assert.equal(identityOf([pebble, kit, mochi])?.bot, mochi.bot);
+  assert.equal(identityOf([kit, pebble])?.bot, kit.bot);
 });
 
 test("profiles reach Discord through the queue: only what changed, the identity rules, refusals and retries", { timeout: 60_000 }, async () => {
@@ -98,11 +96,11 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     const picture = await profiles.picture(pebble, view!.avatarUrl!.split("/").pop()!);
     assert.equal(`data:${picture!.type};base64,${picture!.bytes.toString("base64")}`, avatar);
     const [server] = await profiles.servers(pebble, ANA);
-    assert.deepEqual([server.identity, server.state, server.error], [{ id: pebble, name: "pebble", emoji: "🪨", mine: true, chosen: false }, "applied", null]);
+    assert.deepEqual([server.identity, server.state, server.error], [{ id: pebble, name: "pebble", emoji: "🪨", mine: true }, "applied", null]);
     assert.equal((await row(G1)).applied_bot, pebble);
     // Why it's shown: the first bot added there with a look, and when.
     const addedAt = (await db.query("select created_at from discord_bindings where guild = $1 and bot = $2", [G1, pebble])).rows[0].created_at.toISOString();
-    assert.deepEqual([server.reason, server.chosenBy, server.identityAddedAt, server.why], ["first", null, addedAt, `the first bot added here with a look (added ${addedAt.slice(0, 10)})`]);
+    assert.deepEqual([server.reason, server.identityAddedAt, server.why], ["first", addedAt, `the first bot added here with a look (added ${addedAt.slice(0, 10)})`]);
 
     // Only what changed is sent again; saving the same thing sends nothing. A rename shows as its name there.
     await profiles.save(pebble, ANA, { displayName: "Pebble the Scorekeeper", bio: "I keep score." });
@@ -120,29 +118,28 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     assert.equal(patches(G1).length, 2);
     const shared = (await profiles.servers(mochi, BO))[0];
     assert.deepEqual([shared.identity?.id, shared.identity?.mine, shared.others], [pebble, false, [{ id: mochi, name: "mochi", emoji: "🎲", mine: true }]]);
-    // Bo may not take it over from Ana's bot without Manage Server; Ana may switch among her own.
-    assert.equal(await profiles.ownerMayChoose(G1, mochi, BO), false);
-    assert.equal(await profiles.ownerMayChoose(G1, pebble, ANA), true);
-    assert.equal(await profiles.ownerMayChoose(G1, pebble, BO), false);
-    // A server admin chooses mochi: its whole profile goes (pebble's bio cleared), recorded with who chose.
-    await profiles.choose(G1, mochi, BO);
+    // Why, on each bot's page: pebble was added first with a look; mochi isn't shown, and what would change that.
+    assert.deepEqual([shared.reason, shared.why.startsWith("the first bot added here with a look (added "), shared.notShown], ["first", true,
+      "another bot's look is shown here: pebble was added first; to show this bot's look, pebble's look has to be cleared or pebble removed from the server"]);
+    assert.equal((await profiles.servers(pebble, ANA))[0].notShown, null);
+    // pebble's look cleared: mochi's shows (pebble's bio goes with it).
+    await profiles.clear(pebble);
     await run();
     const mochiAvatar = patches(G1).at(-1)!.avatar;
     assert.deepEqual(patches(G1).at(-1), { nick: "Mochi", avatar: mochiAvatar, bio: null });
     assert.match(mochiAvatar, /^data:image\/gif;base64,/);
-    assert.deepEqual([(await row(G1)).chosen_bot, (await row(G1)).chosen_by, (await row(G1)).applied_bot], [mochi, BO, mochi]);
-    const chosen = (await profiles.servers(pebble, ANA))[0];
-    assert.deepEqual(chosen.identity, { id: mochi, name: "mochi", emoji: "🎲", mine: false, chosen: true });
-    // Chosen by its own owner (Bo): said so, by name.
-    assert.deepEqual([chosen.reason, chosen.chosenBy, chosen.why], ["chosen", { name: "Bo", role: "owner" }, "chosen for this server by its owner, Bo"]);
-    // Now Ana's bot isn't shown, and the shown one isn't hers: she needs Manage Server to change it back.
-    assert.equal(await profiles.ownerMayChoose(G1, pebble, ANA), false);
-    await assert.rejects(profiles.choose(G2, mochi, BO), (error: unknown) => error instanceof ProfileError && error.status === 404);
-
-    // The chosen bot leaves: back to the first with a profile.
-    await directory.unbind(mochi, G1);
+    assert.equal((await row(G1)).applied_bot, mochi);
+    const now = (await profiles.servers(pebble, ANA))[0];
+    assert.deepEqual([now.identity, now.reason], [{ id: mochi, name: "mochi", emoji: "🎲", mine: false }, "first"]);
+    // A look again for pebble: added first, so it's pebble's again (no one picks).
+    await profiles.save(pebble, ANA, { displayName: "Pebble the Scorekeeper", avatar, bio: "I keep score." });
     await run();
     assert.deepEqual(patches(G1).at(-1), { nick: "Pebble the Scorekeeper", avatar, bio: "I keep score." });
+    // mochi leaving changes nothing here.
+    const sent = patches(G1).length;
+    await directory.unbind(mochi, G1);
+    await run();
+    assert.equal(patches(G1).length, sent);
 
     // Discord asks to wait (429): tried again after retry_after, with what is due then.
     await directory.bind(pebble, G2, ["200000000000000003"]);

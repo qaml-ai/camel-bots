@@ -79,7 +79,7 @@ function versionSources(entry: MockBot, number: number): Record<string, string> 
 
 /**
  * The camel bots in a server, oldest there first (other people's, then Rowan's in the order they were made), and whose
- * look it shows: the chosen one while it's there, else the first with a look of its own (as the server picks).
+ * look it shows: the first with a look of its own (as the server picks), else camel's.
  */
 function serverBots(guildId: string) {
   const mine = state.bots.filter((entry) => !entry.bot.app && entry.bot.bindings.some((binding) => binding.guildId === guildId)).reverse();
@@ -90,32 +90,30 @@ function serverBots(guildId: string) {
 }
 function identityIn(guildId: string) {
   const bots = serverBots(guildId);
-  const chosen = state.identities?.[guildId];
-  return { bots, shown: bots.find((bot) => bot.id === chosen) ?? bots.find((bot) => bot.hasProfile) ?? null, chosen };
+  return { bots, shown: bots.find((bot) => bot.hasProfile) ?? null };
 }
 /** When each bot was added to a server, as the mock tells it: other people's bots on Oct 1, Rowan's a week later. */
 const addedAt = (bot: { mine: boolean }) => (bot.mine ? "2026-10-08T15:00:00.000Z" : "2026-10-01T15:00:00.000Z");
-function serverIdentity(guildId: string): ServerIdentity {
-  const { bots, shown, chosen } = identityIn(guildId);
+function serverIdentity(guildId: string, botId: string): ServerIdentity {
+  const { bots, shown } = identityIn(guildId);
   const guild = [...GUILDS, BOOK_CLUB].find((candidate) => candidate.id === guildId);
   const strip = ({ hasProfile: _, ...bot }: (typeof bots)[number]) => bot;
-  const reason = !shown ? "none" : shown.id === chosen ? "chosen" : "first";
-  const by = reason === "chosen" ? { name: ME.name, role: shown!.mine ? ("owner" as const) : ("admin" as const) } : null;
   const added = shown ? addedAt(shown) : null;
   return {
     guildId, guildName: guild?.name ?? null,
-    reason, chosenBy: by, identityAddedAt: added,
-    why: reason === "none" ? "camel's own look: no bot here has one yet"
-      : reason === "chosen" ? `chosen for this server by ${by!.role === "owner" ? "its owner" : "a server admin"}, ${by!.name}`
-      : `the first bot added here with a look (added ${added!.slice(0, 10)})`,
-    identity: shown ? { ...strip(shown), chosen: shown.id === chosen } : null,
+    reason: shown ? "first" : "none", identityAddedAt: added,
+    why: shown ? `the first bot added here with a look (added ${added!.slice(0, 10)})` : "camel's own look: no bot here has one yet",
+    notShown: shown && shown.id !== botId
+      ? `another bot's look is shown here: ${shown.name} was added first; to show this bot's look, ${shown.name}'s look has to be cleared or ${shown.name} removed from the server`
+      : null,
+    identity: shown ? strip(shown) : null,
     others: bots.filter((bot) => bot !== shown).map(strip),
     state: "applied", error: null, appliedAt: new Date().toISOString(), retryAt: null,
   };
 }
 function serverProfileOf(entry: MockBot): ServerProfile {
   const guilds = [...new Set(entry.bot.bindings.map((binding) => binding.guildId))];
-  return { profile: clone(entry.profile ?? null), servers: entry.bot.app ? [] : guilds.map(serverIdentity) };
+  return { profile: clone(entry.profile ?? null), servers: entry.bot.app ? [] : guilds.map((guild) => serverIdentity(guild, entry.bot.id)) };
 }
 
 const subscribers = new Map<string, Set<(message: LiveMessage) => void>>();
@@ -506,19 +504,6 @@ export const mockApi: Api = {
     }
     save(state);
     return serverProfileOf(entry);
-  },
-  async chooseServerIdentity(guildId, botId) {
-    await latency();
-    const { bots, shown } = identityIn(guildId);
-    const target = bots.find((bot) => bot.id === botId);
-    if (!target) throw new ApiError(404, "not_found", "That bot isn't in that server on Camel's app");
-    const manages = GUILDS.some((guild) => guild.id === guildId && guild.canManage);
-    if (!manages && !(target.mine && (!shown || shown.mine))) {
-      throw new ApiError(403, "not_a_manager", "Another person's bot is this server's camel identity: only the server's admins (Manage Server) can change it.");
-    }
-    state.identities = { ...state.identities, [guildId]: botId };
-    save(state);
-    return serverIdentity(guildId);
   },
   async bind(id, guildId, channelId) {
     await latency();

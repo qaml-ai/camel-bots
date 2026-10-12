@@ -103,7 +103,7 @@ export function NameStep({ me, name, onName, emoji, onEmoji, look, onLook, usedP
       <NamePreviews me={me} name={shown} emoji={emoji} kind={kind} look={look} />
       <p className="-mt-1 mb-1 text-[13px] text-muted-foreground">
         {look
-          ? "In a server with other camel bots, they share one look: the first one added there."
+          ? "In a server with other camel bots, they share one look: the first one added there with a look."
           : `Your picture shows in Camel. In Discord, ${slugName(shown) || "your bot"}'s replies come from camel.`}
       </p>
     </>

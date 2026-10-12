@@ -257,30 +257,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile, the one chosen there or else the first added with a profile */
+        /** Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own) */
         get: operations["getApiBotsBy_idProfile"];
         /** Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large */
         put: operations["putApiBotsBy_idProfile"];
         post?: never;
         /** Remove its profile: its servers show camel's own (or another camel bot's there) */
         delete: operations["deleteApiBotsBy_idProfile"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/guilds/{guildId}/identity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Make a camel bot in that server (on the camel app) its identity: its owner may when the server shows none of another person's bots; otherwise Manage Server there (403 not_a_manager). 404 when it isn't there */
-        put: operations["putApiGuildsBy_guildIdIdentity"];
-        post?: never;
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1463,15 +1446,13 @@ export interface components {
         ServerIdentity: {
             guildId: string;
             guildName: string | null;
-            /** @description The bot whose profile the server shows (or will), or null: camel's own */
+            /** @description The bot whose profile the server shows (or will): the first added there with one; null: camel's own */
             identity: {
                 id: string;
                 name: string;
                 emoji: string;
                 /** @description The signed-in user owns it */
                 mine: boolean;
-                /** @description Chosen there (else it's the first bot added there with a profile) */
-                chosen: boolean;
             } | null;
             /** @description The other camel bots there: they reply with the identity's name and picture */
             others: {
@@ -1482,23 +1463,16 @@ export interface components {
                 mine: boolean;
             }[];
             /**
-             * @description Why the identity is shown: chosen for the server, the first bot added there with a look, or none has one (camel's own)
+             * @description Why: the first bot added there with a look, or none there has one (camel's own)
              * @enum {string}
              */
-            reason: "chosen" | "first" | "none";
-            /** @description chosen: who chose it */
-            chosenBy: {
-                name: string | null;
-                /**
-                 * @description Its bot's owner, or a server admin
-                 * @enum {string}
-                 */
-                role: "owner" | "admin";
-            } | null;
+            reason: "first" | "none";
             /** @description ISO 8601: when the identity bot was added to the server */
             identityAddedAt: string | null;
             /** @description The reason in words */
             why: string;
+            /** @description When this bot isn't the one shown: why, and what would change it, in words */
+            notShown: string | null;
             /**
              * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error)
              * @enum {string}
@@ -1514,9 +1488,6 @@ export interface components {
             profile: components["schemas"]["BotProfile"] | null;
             /** @description Each server it's in on the camel app */
             servers: components["schemas"]["ServerIdentity"][];
-        };
-        ChooseServerIdentity: {
-            botId: string;
         };
         AppGuild: {
             id: string;
@@ -2374,41 +2345,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerProfile"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    putApiGuildsBy_guildIdIdentity: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                guildId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChooseServerIdentity"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ServerIdentity"];
                 };
             };
             /** @description An error */

@@ -310,13 +310,12 @@ export const BotProfile = z.object({
 const ServerBot = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean().describe("The signed-in user owns it") });
 export const ServerIdentity = z.object({
   guildId: snowflake, guildName: z.string().nullable(),
-  identity: ServerBot.extend({ chosen: z.boolean().describe("Chosen there (else it's the first bot added there with a profile)") }).nullable()
-    .describe("The bot whose profile the server shows (or will), or null: camel's own"),
+  identity: ServerBot.nullable().describe("The bot whose profile the server shows (or will): the first added there with one; null: camel's own"),
   others: z.array(ServerBot).describe("The other camel bots there: they reply with the identity's name and picture"),
-  reason: z.enum(["chosen", "first", "none"]).describe("Why the identity is shown: chosen for the server, the first bot added there with a look, or none has one (camel's own)"),
-  chosenBy: z.object({ name: z.string().nullable(), role: z.enum(["owner", "admin"]).describe("Its bot's owner, or a server admin") }).nullable().describe("chosen: who chose it"),
+  reason: z.enum(["first", "none"]).describe("Why: the first bot added there with a look, or none there has one (camel's own)"),
   identityAddedAt: z.string().nullable().describe("ISO 8601: when the identity bot was added to the server"),
   why: z.string().describe("The reason in words"),
+  notShown: z.string().nullable().describe("When this bot isn't the one shown: why, and what would change it, in words"),
   state: z.enum(["applied", "pending", "failed"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error)"),
   error: z.string().nullable(), appliedAt: z.string().nullable(), retryAt: z.string().nullable().describe("When Discord asked to wait: when it's tried again"),
 }).meta({ id: "ServerIdentity" });
@@ -324,7 +323,6 @@ export const ServerProfile = z.object({
   profile: BotProfile.nullable().describe("null: none, so its servers show camel's name and picture"),
   servers: z.array(ServerIdentity).describe("Each server it's in on the camel app"),
 }).meta({ id: "ServerProfile" });
-export const ChooseServerIdentity = z.object({ botId: z.string() }).meta({ id: "ChooseServerIdentity" });
 
 export const AppGuild = z.object({ id: snowflake, name: z.string() }).meta({ id: "AppGuild" });
 export const SetBotApp = z.object({ appId: snowflake.nullable().describe("null: back to the shared camel app") }).meta({ id: "SetBotApp" });
