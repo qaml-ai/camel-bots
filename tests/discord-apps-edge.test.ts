@@ -138,7 +138,7 @@ test("dry run: a moderation bot's 25 commands (moxy-core's shape) are a bulk ove
   assert.equal(defs.length, 25);
   assert.deepEqual(discordRefuses(defs as any), []);
   assert.deepEqual(defs, appCommands({ id: "moxy", name: "moxy-core" }, { commands }), "moderation isn't part of what is registered");
-  assert.ok(defs.every(def => !("default_member_permissions" in def)), "everyone sees them; the server's Integrations settings can hide them");
+  assert.ok(defs.every(def => def.default_member_permissions === null), "everyone sees them; the server's Integrations settings can hide them");
   const ban = defs.find(def => def.name === "ban")!;
   assert.deepEqual(discordRefuses([{ ...ban, name: "softban", options: [{ ...ban.options[1]! }, { ...ban.options[0]! }] }]), ["/softban: a required option after an optional one"], "the dry run does refuse");
 });
