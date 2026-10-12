@@ -195,9 +195,10 @@ test("its owner's messages where its bot isn't added are recorded as unheard: id
   await directory.bind("mochi", GUILD, [CHANNEL]);
   const events: MessageEvent[] = [];
   const unheard: string[][] = [];
+  let written = 0;
   const gateways = new AppGateways({
     apps, directory, dispatch: event => { events.push(event as MessageEvent); },
-    unheard: async (bot, guild, channel) => { unheard.push([bot, guild, channel]); await recordUnheard(pg!.db, bot, guild, channel); },
+    unheard: async (bot, guild, channel) => { unheard.push([bot, guild, channel]); await recordUnheard(pg!.db, bot, guild, channel); written++; },
     intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {},
   });
   after(() => gateways.stop());
@@ -220,6 +221,8 @@ test("its owner's messages where its bot isn't added are recorded as unheard: id
   await until(() => unheard.length === 2);
   // Each message is handled as it comes, so the two may finish in either order.
   assert.deepEqual(unheard.sort(), [["mochi", GUILD, OTHER], ["mochi", "100000000000000077", "200000000000000077"]].sort());
+  // A call is noted before its row is written: wait for both rows before reading them.
+  await until(() => written === 2);
   const { rows } = await pg!.db.query("select * from bot_unheard_channels where bot = 'mochi' order by channel");
   assert.deepEqual(rows.map(row => [row.guild, row.channel]), [[GUILD, OTHER], ["100000000000000077", "200000000000000077"]]);
   assert.ok(!JSON.stringify(rows).includes("secret"));
