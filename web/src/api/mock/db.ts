@@ -172,6 +172,20 @@ function seedActivity(bot: string, commands: string[], now: number, count: numbe
   return { events, logs };
 }
 
+/**
+ * What a bot saw in its channel and let be (`ignored`), among its uses: people chatting, a reaction, someone joining. Not
+ * uses, so its "Last used" stays its latest command's.
+ */
+function withIgnored(entry: MockBot, now: number, channelName: string): MockBot {
+  const [kit, ozzie, marlowe] = [{ id: "300000000000000001", name: "kit" }, { id: "300000000000000002", name: "ozzie" }, { id: "300000000000000003", name: "marlowe" }];
+  const seen = (index: number, at: number, kind: string, user: { id: string; name: string }, name: string | null = null): Activity => ({
+    id: `${entry.bot.id}-seen-${index}`, at, version: entry.bot.releasedVersion, kind, name, user, channelName: kind === "member" ? null : channelName, ok: true, wallMs: 3, ignored: true,
+  });
+  const ignored = [seen(0, now - 2 * MIN, "message", ozzie), seen(1, now - 4 * MIN, "message", marlowe), seen(2, now - 11 * MIN, "reaction", kit, "add 🎲"), seen(3, now - 25 * MIN, "member", marlowe, "join")];
+  entry.events = [...entry.events, ...ignored].sort((a, b) => b.at - a.at);
+  return entry;
+}
+
 function seedBot(id: string, name: string, emoji: string, description: string, kind: Kind, versionCount: number, now: number, extra: Partial<StoredBot>): MockBot {
   const features = KIND_FEATURES[kind];
   const versions: MockVersion[] = Array.from({ length: versionCount }, (_, index) => {
@@ -420,10 +434,14 @@ function seeded(now: number): MockState {
     apps: [],
     seq: 10,
     bots: [
-      seedBot("bot_mochi", "mochi", "🎲", "Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.", "dice", 2, now, {
-        status: "live", releasedVersion: 2,
-        bindings: [{ guildId: GUILDS[1].id, guildName: GUILDS[1].name, channelId: "920000000000000002", channelName: "dice-tower" }],
-      }),
+      withIgnored(
+        seedBot("bot_mochi", "mochi", "🎲", "Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.", "dice", 2, now, {
+          status: "live", releasedVersion: 2,
+          bindings: [{ guildId: GUILDS[1].id, guildName: GUILDS[1].name, channelId: "920000000000000002", channelName: "dice-tower" }],
+        }),
+        now,
+        "dice-tower",
+      ),
       seedBot("bot_quizzy", "quizzy", "🧠", "Posts a trivia question when asked and keeps score.", "trivia", 3, now, {
         status: "paused", releasedVersion: 3,
         bindings: [{ guildId: GUILDS[0].id, guildName: GUILDS[0].name, channelId: "910000000000000002", channelName: "bot-playground" }],

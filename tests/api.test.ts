@@ -1210,3 +1210,51 @@ test("the web lets a server's owner, an Administrator or Manage Server add bots 
   await db.query("delete from discord_guilds where guild = $1", [GUILD]);
   assert.deepEqual(await camelIn(), [false]);
 });
+
+test("a bot's Last used counts real use: not what it saw and ignored; commands, its AI, and events from before that was recorded do", { timeout: 60_000 }, async t => {
+  const { db, call, create, ana } = await appsNode(t);
+  const bot = await create(ana, "mochi");
+  const lastUsed = async () => (await call(ana, "GET", `/api/bots/${bot}`)).body.lastActivityAt;
+  const now = Date.now();
+  const minutesAgo = (minutes: number) => new Date(now - minutes * 60_000);
+  /** An event as the dispatcher records it: `acted` null for one recorded before what bots did was (migrations/063). */
+  const record = (minutes: number, kind: string, acted: boolean | null, ok = true) => db.query(
+    "insert into bot_events (bot, version, kind, ok, wall_ms, node, acted, at) values ($1, 1, $2, $3, 5, 'n', $4, $5)", [bot, kind, ok, acted, minutesAgo(minutes)]);
+  assert.equal(await lastUsed(), null);
+
+  // Before acted was recorded: counts as it always did, so an older bot doesn't look never used.
+  await record(60, "message", null);
+  assert.equal(await lastUsed(), minutesAgo(60).toISOString());
+  // Messages, reactions, member joins and schedules it ran on and did nothing visible for aren't use.
+  await record(55, "message", false);
+  await record(54, "reaction", false);
+  await record(53, "member", false);
+  await record(52, "schedule", false);
+  assert.equal(await lastUsed(), minutesAgo(60).toISOString());
+  // A command or a button always is, whatever it did; a message is once the bot did something people see.
+  await record(50, "command", false);
+  assert.equal(await lastUsed(), minutesAgo(50).toISOString());
+  await record(45, "message", true);
+  assert.equal(await lastUsed(), minutesAgo(45).toISOString());
+  await record(40, "interaction", false);
+  assert.equal(await lastUsed(), minutesAgo(40).toISOString());
+  // Its AI answering (an agent turn's end, a tool call) is use too.
+  await record(35, "agent", false);
+  assert.equal(await lastUsed(), minutesAgo(35).toISOString());
+  await record(34, "tool", false);
+  assert.equal(await lastUsed(), minutesAgo(34).toISOString());
+  // A failure is never ignored: it counts, and shows on Activity as a problem.
+  await record(30, "message", false, false);
+  assert.equal(await lastUsed(), minutesAgo(30).toISOString());
+  await record(1, "message", false);
+  assert.equal(await lastUsed(), minutesAgo(30).toISOString());
+  // The bot list says the same.
+  assert.equal((await call(ana, "GET", "/api/bots")).body.find((entry: { id: string }) => entry.id === bot).lastActivityAt, minutesAgo(30).toISOString());
+
+  // Activity has every event, each saying whether the bot ignored it, for the page to hide them unless asked.
+  const events = (await call(ana, "GET", `/api/bots/${bot}/events`)).body.items;
+  assert.deepEqual(events.map((event: { kind: string; ok: boolean; ignored: boolean }) => [event.kind, event.ok, event.ignored]), [
+    ["message", true, true], ["message", false, false], ["tool", true, false], ["agent", true, false], ["interaction", true, false], ["message", true, false],
+    ["command", true, false], ["schedule", true, true], ["member", true, true], ["reaction", true, true], ["message", true, true], ["message", true, false],
+  ]);
+});

@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { usesInLastDay } from "@/lib/activity";
+import { usesInLastDay, wasIgnored } from "@/lib/activity";
 import { botProblem } from "@/lib/bot-problem";
 import { statusLine } from "@/lib/status";
 import { ago } from "@/lib/time";
@@ -137,7 +137,8 @@ function Page({ bot }: { bot: Bot }) {
         </div>
         <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} />
         <NotInDiscord bot={bot} onPick={() => setAdding(true)} />
-        {events.length ? (
+        {/* Once it's been used: what it saw and ignored isn't use, as for "Last used". */}
+        {events.some((event) => !wasIgnored(event)) ? (
           <div className="grid gap-3 md:grid-cols-3">
             <div className="grid gap-0.5 rounded-xl border bg-card px-4 py-3">
               <span className="text-xs text-muted-foreground">Last 24 hours</span>

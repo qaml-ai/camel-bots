@@ -6,7 +6,8 @@ import { api, type Activity, type Bot, type LogLine } from "@/api";
 import { useEvents } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { arrivalText, eventLine, fixAsk, problemsLabel, reachesBefore } from "@/lib/activity";
+import { Switch } from "@/components/ui/switch";
+import { arrivalText, eventLine, fixAsk, problemsLabel, reachesBefore, shownEvents, wasIgnored } from "@/lib/activity";
 import { ago, clock } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { buildInChat } from "../chat/chat-store";
@@ -17,32 +18,37 @@ const ICONS: Record<string, typeof Slash> = { command: Slash, message: MessageSq
 /**
  * What the bot did, newest first, live (docs/discord-ui.md). Problems (failed events) say what failed in plain words,
  * with "Ask camel-builder to fix" and the technical error behind Details. With any, a chip filters to them; with none,
- * there's no control at all.
+ * there's no control at all. What it saw and ignored (a message it didn't reply to) is hidden unless its switch,
+ * there only when there's some, shows it; the switch starts off on every visit, as the ops page's does.
  */
 export function ActivityPanel({ bot }: { bot: Bot }) {
   const events = useEvents(bot.id);
   const navigate = useNavigate();
   const [only, setOnly] = useState(false);
+  const [showIgnored, setShowIgnored] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const switchId = useId();
   const items = events.data?.items ?? [];
-  const arrived = useArrivals(bot, items, !events.isPending, only && items.some((event) => !event.ok));
+  const arrived = useArrivals(bot, items, !events.isPending, { problemsOnly: only && items.some((event) => !event.ok), showIgnored });
   // New rows are said once, in their own line; the list itself isn't read out again.
   const said = (
     <p role="status" className="sr-only">
       {arrived}
     </p>
   );
+  const nothing = (
+    <div className="grid gap-1 rounded-xl border border-dashed border-input p-8 text-center text-sm text-muted-foreground">
+      <b className="font-semibold text-dc-strong">Nothing yet</b>
+      <span>When people use {bot.name} in Discord, it shows up here as it happens.</span>
+      {said}
+    </div>
+  );
   if (events.isPending) return <div className="grid gap-2">{[0, 1, 2].map((index) => <Skeleton key={index} className="h-13 rounded-xl" />)}</div>;
-  if (!items.length)
-    return (
-      <div className="grid gap-1 rounded-xl border border-dashed border-input p-8 text-center text-sm text-muted-foreground">
-        <b className="font-semibold text-dc-strong">Nothing yet</b>
-        <span>When people use {bot.name} in Discord, it shows up here as it happens.</span>
-        {said}
-      </div>
-    );
+  if (!items.length) return nothing;
   const problems = items.filter((event) => !event.ok).length;
   const showing = only && problems > 0;
+  const ignored = items.some(wasIgnored);
+  const rows = shownEvents(items, { problemsOnly: showing, showIgnored });
   const fix = (event: Activity) => {
     // The chat with camel-builder, with "@mochi the roll command is failing, can you fix it?" in its message box.
     buildInChat({ id: bot.id, name: bot.name }, fixAsk(bot, event));
@@ -50,48 +56,62 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
   };
   return (
     <section aria-label="Activity" className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
-      {problems > 0 ? (
-        <div>
-          <button
-            type="button"
-            aria-pressed={showing}
-            title={showing ? "Show everything" : "Show only problems"}
-            onClick={() => setOnly(!showing)}
-            className={cn(
-              "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-semibold text-warning transition-colors hover:bg-warning/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-              showing ? "border-warning/60 bg-warning/15" : "border-warning/35 bg-warning/[0.08]",
-            )}
-          >
-            <TriangleAlert aria-hidden className="size-3.5" />
-            {problemsLabel(problems, showing)}
-            {showing ? <X aria-hidden className="size-3.5" /> : null}
-          </button>
+      {problems > 0 || ignored ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {problems > 0 ? (
+            <button
+              type="button"
+              aria-pressed={showing}
+              title={showing ? "Show everything" : "Show only problems"}
+              onClick={() => setOnly(!showing)}
+              className={cn(
+                "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-semibold text-warning transition-colors hover:bg-warning/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                showing ? "border-warning/60 bg-warning/15" : "border-warning/35 bg-warning/[0.08]",
+              )}
+            >
+              <TriangleAlert aria-hidden className="size-3.5" />
+              {problemsLabel(problems, showing)}
+              {showing ? <X aria-hidden className="size-3.5" /> : null}
+            </button>
+          ) : null}
+          {ignored ? (
+            <label htmlFor={switchId} className="ml-auto flex items-center gap-2 text-[13px] text-muted-foreground">
+              <Switch id={switchId} checked={showIgnored} onCheckedChange={setShowIgnored} className="data-[state=checked]:bg-brand" />
+              Show messages it didn't respond to
+            </label>
+          ) : null}
         </div>
       ) : null}
-      <ol aria-label={showing ? "Problems" : "Everything it did"} className="rounded-xl border bg-card">
-        {(showing ? items.filter((event) => !event.ok) : items).map((event) => (
-          <Row key={event.id} bot={bot} event={event} open={open === event.id} onOpen={() => setOpen(open === event.id ? null : event.id)} onFix={() => fix(event)} />
-        ))}
-      </ol>
-      {said}
+      {rows.length ? (
+        <ol aria-label={showing ? "Problems" : "Everything it did"} className="rounded-xl border bg-card">
+          {rows.map((event) => (
+            <Row key={event.id} bot={bot} event={event} open={open === event.id} onOpen={() => setOpen(open === event.id ? null : event.id)} onFix={() => fix(event)} />
+          ))}
+        </ol>
+      ) : (
+        // Only what it ignored so far, hidden.
+        nothing
+      )}
+      {rows.length ? said : null}
     </section>
   );
 }
 
 /**
- * What arrived since the panel showed, live, as words for screen readers (`arrivalText`): only problems while only
- * problems show.
+ * What arrived since the panel showed, live, as words for screen readers (`arrivalText`): only what shows, so only
+ * problems while only problems show, and nothing it ignored while that's hidden.
  */
-function useArrivals(bot: Bot, items: Activity[], loaded: boolean, problemsOnly: boolean): string {
+function useArrivals(bot: Bot, items: Activity[], loaded: boolean, filter: { problemsOnly: boolean; showIgnored: boolean }): string {
   const seen = useRef<Set<string> | null>(null);
   const total = useRef(0);
   const [said, setSaid] = useState("");
   const newest = items[0]?.id ?? null;
-  const latest = useRef({ bot, items, problemsOnly });
-  latest.current = { bot, items, problemsOnly };
+  const latest = useRef({ bot, items, filter });
+  latest.current = { bot, items, filter };
   useEffect(() => {
     if (!loaded) return;
-    const { bot, items, problemsOnly } = latest.current;
+    const { bot, items, filter } = latest.current;
+    const { problemsOnly } = filter;
     // The rows it opened with aren't news.
     if (!seen.current) {
       seen.current = new Set(items.map((event) => event.id));
@@ -99,7 +119,7 @@ function useArrivals(bot: Bot, items: Activity[], loaded: boolean, problemsOnly:
     }
     const fresh = items.filter((event) => !seen.current!.has(event.id));
     for (const event of fresh) seen.current.add(event.id);
-    const told = problemsOnly ? fresh.filter((event) => !event.ok) : fresh;
+    const told = shownEvents(fresh, filter);
     if (!told.length) return;
     total.current += told.length;
     setSaid(arrivalText(bot, told, fresh.length === items.length, total.current, problemsOnly));

@@ -318,6 +318,9 @@ src/ops/queries.ts, the one definition all of them read):
   (`untracked_7d`, the page's note by its figures and under the chart, the digest): they leave the 7-day counts a week
   after that release, so usage looks low that first week. Nothing guesses what they did.
 
+A bot's owner sees the same line on its page (`IGNORED_SQL` in src/api/bots.ts): "Last used" is its latest event that
+isn't heard, and Activity hides heard events (`ignored` in the API) unless its owner turns them on.
+
 `acted` (src/discord/host.ts) is true once a handler's call that people can see has succeeded: a reply, a message sent,
 edited or deleted, a reaction, a thread, channel or role made, changed or deleted, a member added to or taken from one,
 a channel's permissions, a kick, ban, unban or timeout, a role given or taken, or an agent turn started (its answer

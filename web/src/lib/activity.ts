@@ -26,10 +26,11 @@ export interface EventLine {
   where: string | null;
 }
 
-export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name" | "ok" | "user" | "channelName">): EventLine {
+export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name" | "ok" | "user" | "channelName" | "ignored">): EventLine {
   const who = event.user?.name ?? null;
   const where = event.channelName ? `#${event.channelName}` : null;
   if (!event.ok) return { who: null, action: "Failed on", code: eventSubject(bot, event), forWhom: who, where };
+  if (wasIgnored(event)) return { who: null, action: ignoredAction(bot, event), code: null, forWhom: null, where: event.kind === "member" ? null : where };
   if (event.kind === "command") return { who, action: "used", code: commandText(bot, event.name ?? ""), forWhom: null, where };
   if (event.kind === "interaction") return { who, action: event.name ? "clicked" : "clicked a button", code: event.name ?? null, forWhom: null, where };
   if (event.kind === "schedule") return { who: null, action: "Ran on schedule", code: event.name ?? null, forWhom: null, where };
@@ -39,8 +40,33 @@ export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name
   return { who, action: who ? "sent a message" : "A message", code: null, forWhom: null, where };
 }
 
+/**
+ * Whether the bot saw this and did nothing people could see (the API's `ignored`, what the team's figures call heard).
+ * Activity hides these unless asked, and they aren't uses. From an API without the field (a deploy halfway done):
+ * unknown, so shown and counted as any other event, as before.
+ */
+export function wasIgnored(event: Pick<Activity, "ignored">): boolean {
+  return event.ignored === true;
+}
+
+/** What it let be, in plain words: "Saw a message, didn't reply", "Ran its daily schedule, didn't post anything". */
+function ignoredAction(bot: ActivityBot, event: Pick<Activity, "kind" | "name">): string {
+  if (event.kind === "reaction") return "Saw a reaction, didn't respond";
+  if (event.kind === "member") return event.name === "leave" ? "Saw someone leave, didn't respond" : "Saw someone join, didn't respond";
+  if (event.kind === "schedule") return `Ran ${eventSubject(bot, event)}, didn't post anything`;
+  return "Saw a message, didn't reply";
+}
+
+/**
+ * The rows Activity shows, in order: only problems while they're filtered (`problemsOnly`); otherwise everything but
+ * what it ignored, unless `showIgnored` ("Show messages it didn't respond to").
+ */
+export function shownEvents<T extends Pick<Activity, "ok" | "ignored">>(events: readonly T[], { problemsOnly, showIgnored }: { problemsOnly: boolean; showIgnored: boolean }): T[] {
+  return events.filter((event) => (problemsOnly ? !event.ok : showIgnored || !wasIgnored(event)));
+}
+
 /** A row as one sentence, for screen readers as it arrives: "kit used /mochi roll in #dice-tower". */
-export function eventText(bot: ActivityBot, event: Pick<Activity, "kind" | "name" | "ok" | "user" | "channelName">): string {
+export function eventText(bot: ActivityBot, event: Pick<Activity, "kind" | "name" | "ok" | "user" | "channelName" | "ignored">): string {
   const line = eventLine(bot, event);
   return [line.who, line.action, line.code, line.forWhom && `for ${line.forWhom}`, line.where && `in ${line.where}`].filter(Boolean).join(" ");
 }
@@ -89,9 +115,12 @@ export function fixAsk(bot: ActivityBot, event: Pick<Activity, "kind" | "name">)
   return `${what} is failing, can you fix it?`;
 }
 
-/** Uses in the 24 hours before `now`, failed ones included: each is someone using the bot. */
-export function usesInLastDay(events: readonly Pick<Activity, "at">[], now = Date.now()): number {
-  return events.filter((event) => event.at > now - 86_400_000).length;
+/**
+ * Uses in the 24 hours before `now`, failed ones included: each is someone using the bot. What it saw and ignored isn't
+ * one (`wasIgnored`), as for its "Last used".
+ */
+export function usesInLastDay(events: readonly Pick<Activity, "at" | "ignored">[], now = Date.now()): number {
+  return events.filter((event) => event.at > now - 86_400_000 && !wasIgnored(event)).length;
 }
 
 /** "2 problems", or "Showing 2 problems" while they're the only rows shown. */

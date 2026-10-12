@@ -902,7 +902,7 @@ export interface components {
             releasedVersion: number | null;
             /** @description The draft differs from the released version (true when nothing is released) */
             draftChanged: boolean;
-            /** @description ISO 8601: its latest event */
+            /** @description ISO 8601: when it was last used: its latest event but those it ignored (an event's `ignored`) */
             lastActivityAt: string | null;
             bindings: components["schemas"]["Binding"][];
             /** @description Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code */
@@ -1276,6 +1276,8 @@ export interface components {
             } | null;
             /** @description Where, when it is a channel the bot is in */
             channelName: string | null;
+            /** @description The bot ran on it and did nothing people see in Discord: a message, reaction, member join or leave, or schedule it didn't reply to, post, react or start its AI for. Never a command, button or form, its AI's turns and tool calls, a failure, or an event recorded before this was */
+            ignored: boolean;
         };
         BotLog: {
             id: string;

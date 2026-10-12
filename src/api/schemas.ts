@@ -57,7 +57,7 @@ export const Bot = z.object({
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
   releasedVersion: z.number().int().nullable(),
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
-  lastActivityAt: z.string().nullable().describe("ISO 8601: its latest event"),
+  lastActivityAt: z.string().nullable().describe("ISO 8601: when it was last used: its latest event but those it ignored (an event's `ignored`)"),
   bindings: z.array(Binding),
   notAddedChannels: z.array(z.object({
     channelId: snowflake, channelName: z.string().nullable().describe("When the app could see it"), failures: z.number().int(), lastAt: z.string().describe("ISO 8601"),
@@ -220,6 +220,7 @@ export const BotEventRow = z.object({
   name: z.string().nullable().describe("A command's name or a component's customId; null for messages and schedules"),
   user: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who did it; null for schedules"),
   channelName: z.string().nullable().describe("Where, when it is a channel the bot is in"),
+  ignored: z.boolean().describe("The bot ran on it and did nothing people see in Discord: a message, reaction, member join or leave, or schedule it didn't reply to, post, react or start its AI for. Never a command, button or form, its AI's turns and tool calls, a failure, or an event recorded before this was"),
 }).meta({ id: "BotEvent" });
 export const BotLogRow = z.object({ id: z.string(), eventId: z.string(), level: z.string(), message: z.string(), at: z.string() }).meta({ id: "BotLog" });
 const page = <T extends z.ZodType>(item: T, id: string) => z.object({

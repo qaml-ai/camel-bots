@@ -2800,7 +2800,7 @@
           },
           "lastActivityAt": {
             "nullable": true,
-            "description": "ISO 8601: its latest event",
+            "description": "ISO 8601: when it was last used: its latest event but those it ignored (an event's `ignored`)",
             "type": "string"
           },
           "bindings": {
@@ -4029,6 +4029,10 @@
             "nullable": true,
             "description": "Where, when it is a channel the bot is in",
             "type": "string"
+          },
+          "ignored": {
+            "type": "boolean",
+            "description": "The bot ran on it and did nothing people see in Discord: a message, reaction, member join or leave, or schedule it didn't reply to, post, react or start its AI for. Never a command, button or form, its AI's turns and tool calls, a failure, or an event recorded before this was"
           }
         },
         "required": [
@@ -4043,7 +4047,8 @@
           "at",
           "name",
           "user",
-          "channelName"
+          "channelName",
+          "ignored"
         ]
       },
       "BotLog": {

@@ -401,6 +401,39 @@ test("Activity: plain rows, commands as people type them, problems with a filter
   await expect(page.getByRole("region", { name: "mochi's test channel" })).toBeVisible();
 });
 
+test("Activity hides what the bot saw and didn't respond to, until a switch shows it in plain words; nor is it a use", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  // mochi's 14 uses (rows that don't say whether it ignored them, as from an older API, read as before) and, hidden,
+  // two messages, a reaction and someone joining that it let be.
+  const everything = page.getByRole("list", { name: "Everything it did" });
+  await expect(everything.getByRole("listitem").filter({ hasText: /^kit used \/mochi roll in #dice-tower/ }).first()).toBeVisible();
+  await expect(everything).not.toContainText("didn't");
+  await expect(page.getByText(/^1\d uses$/)).toBeVisible();
+
+  const show = page.getByRole("switch", { name: "Show messages it didn't respond to" });
+  await expect(show).not.toBeChecked();
+  await show.click();
+  await expect(show).toBeChecked();
+  await expect(everything.getByRole("listitem").filter({ hasText: /^Saw a message, didn't reply in #dice-tower/ })).toHaveCount(2);
+  await expect(everything.getByRole("listitem").filter({ hasText: /^Saw a reaction, didn't respond in #dice-tower/ })).toHaveCount(1);
+  await expect(everything.getByRole("listitem").filter({ hasText: /^Saw someone join, didn't respond/ })).toHaveCount(1);
+  await expect(page.getByText(/^1\d uses$/)).toBeVisible();
+  // Only problems: never one of these.
+  await page.getByRole("button", { name: "1 problem" }).click();
+  await expect(page.getByRole("list", { name: "Problems" })).not.toContainText("didn't");
+  await page.getByRole("button", { name: "Showing 1 problem" }).click();
+  await show.click();
+  await expect(everything).not.toContainText("didn't");
+
+  // Off again on the next visit; and a bot that ignored nothing has no switch.
+  await page.reload();
+  await expect(everything.getByRole("listitem").first()).toBeVisible();
+  await expect(show).not.toBeChecked();
+  await page.goto("/bots/bot_nimbus?mock=problems&fast");
+  await expect(page.getByRole("list", { name: "Everything it did" })).toBeVisible();
+  await expect(show).toHaveCount(0);
+});
+
 test("Activity on a bot's own app shows its commands at the top level", async ({ page }) => {
   await page.goto("/bots/bot_nimbus?mock=problems&fast");
   const everything = page.getByRole("list", { name: "Everything it did" });

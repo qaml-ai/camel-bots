@@ -590,6 +590,12 @@ export const activitySchema = z.object({
   user: z.object({ id: z.string(), name: z.string() }).nullable(),
   /** Null until the bot is bound to that channel. */
   channelName: z.string().nullable(),
+  /**
+   * The bot saw it and did nothing people could see: a message it didn't reply to, a reaction or someone joining it
+   * didn't respond to, a schedule that posted nothing. Never a command, a button, its AI's work or a problem. Missing
+   * from an API older than it (a deploy halfway done): unknown, shown as any other event (`wasIgnored`).
+   */
+  ignored: z.boolean().optional(),
 });
 export type Activity = z.output<typeof activitySchema>;
 
