@@ -163,7 +163,7 @@ export function OpsPage() {
 
       <Card
         title="Who is doing what"
-        note={`One row per account. "Used" counts the times their bots did something in the last 7 days, and "People reached" the distinct Discord users they did it for.`}
+        note={`One row per account. "Used" counts the times their bots did something in the last 7 days, and "People reached" the distinct Discord users who saw them do something.`}
         query={users}
       >
         {users.data ? <UsersTable rows={userRows(users.data)} /> : null}

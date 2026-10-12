@@ -23,7 +23,8 @@ export type Me = z.infer<typeof meSchema>;
  * times only. Times are ISO strings or null. Fields added since (`untracked_7d`, `quiet_7d`, the hours' `used` and the
  * rest) are optional: a page deployed before its API, or a half-done deploy, still parses an older node's rows.
  * `events_7d` counts used events, quiet ones included; `quiet_7d` says how many of them were quiet (the bot worked
- * without posting: saved data, called an outside service, used AI).
+ * without posting: saved data, called an outside service, used AI). `people_reached_7d` counts only people who saw a bot
+ * do something: quiet work reaches nobody.
  */
 const at = z.string().nullable();
 export const opsUserSchema = z.object({

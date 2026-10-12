@@ -213,8 +213,9 @@ const createdAt = (id: string) => isSnowflake(id) ? new Date(Number((BigInt(id) 
  * its name and details are the freshest row's that has them (a row's freshness: its gateway write or its count, the
  * later), its member and online counts the latest counted, `joined_at` when the first of our apps joined. Our bots in
  * it are all of theirs, and their last 7 days' used events, quiet ones included (USAGE_SQL, as the bots tool's
- * events_7d): counted by bot, so a bot's events and people count in each server it is in; the week's are read once, as
- * (bot, person) pairs, and a person reached by two of its bots is one. Never the owner's id, nor anything of a message.
+ * events_7d), and the people they did something visible for (quiet use reaches nobody): counted by bot, so a bot's
+ * events and people count in each server it is in; the week's are read once, as (bot, person) pairs, and a person
+ * reached by two of its bots is one. Never the owner's id, nor anything of a message.
  */
 export async function dashboardServers(db: Db, team: string[]) {
   const { rows } = await db.query(`
@@ -241,10 +242,12 @@ export async function dashboardServers(db: Db, team: string[]) {
     features as (select distinct on (guild) guild, features from installs where features is not null order by guild, fresh desc),
     bots as (select i.guild, array_agg(distinct x.bot) as bots from installs i cross join lateral unnest(i.bots) x (bot) group by i.guild),
     pairs as materialized (
-      select e.bot, e.user_id, count(*)::int as n from bot_events e where e.at > now() - interval '7 days' and ${USAGE_SQL("e")} in ('used', 'quiet') group by e.bot, e.user_id
+      select e.bot, e.user_id, count(*)::int as n, bool_or(u.usage = 'used') as seen
+      from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
+      where e.at > now() - interval '7 days' and u.usage in ('used', 'quiet') group by e.bot, e.user_id
     ),
     week as (
-      select b.guild, sum(p.n)::int as events_7d, count(distinct p.user_id)::int as people_reached_7d
+      select b.guild, sum(p.n)::int as events_7d, count(distinct p.user_id) filter (where p.seen)::int as people_reached_7d
       from bots b cross join lateral unnest(b.bots) x (bot) join pairs p on p.bot = x.bot group by b.guild
     )
     select s.*, f.features, coalesce(b.bots, '{}') as bots,

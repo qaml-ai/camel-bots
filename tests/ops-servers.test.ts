@@ -357,7 +357,8 @@ test("the servers tool: one row per Discord server, its apps' rows merged, bigge
     ($1, $8, 'Left too', false, 9, null, null, null, null, null, ${old}),
     ($9, $10, 'Broken app''s', true, 99999, null, null, null, null, null, ${old})`, [DICEY, ZED, big, appOnly, STRANGER, BEN, ANA, guildId(16), BROKEN, guildId(17)]);
   // Reader one used dice and zed: one person reached, not two. Used events only (the bots tool's), quiet ones included
-  // (dice saved what reader six said without answering): a failure, and messages dice only heard, aren't.
+  // (dice saved what reader six said without answering, though reader six, who saw nothing, isn't reached): a failure,
+  // and messages dice only heard, aren't.
   await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, acted, at) values
     ('b1', 1, 'command', true, 1, 'n', '400000000000000001', false, now() - interval '1 hour'), ('b1', 1, 'message', true, 1, 'n', '400000000000000002', true, now() - interval '2 days'),
     ('b1', 1, 'message', false, 1, 'n', '400000000000000001', false, now() - interval '3 days'), ('b1', 1, 'message', true, 1, 'n', '400000000000000003', true, now() - interval '10 days'),
@@ -377,7 +378,7 @@ test("the servers tool: one row per Discord server, its apps' rows merged, bigge
     guild: big, name: "Big community!", apps: ["shared camel app", "own app: Dicey", "own app: Zed"],
     members: 11990, online: 880, locale: "fr", community: true, verified_or_partnered: true, boost_tier: 3,
     created: new Date(Number((BigInt(big) >> 22n) + 1420070400000n)).toISOString(), joined_at: "2026-09-01T00:00:00.000Z", counted_at: merged.counted_at,
-    owner_is_builder: true, bots: ["dice", "dicey", "zed"], events_7d: 6, people_reached_7d: 4, team: false,
+    owner_is_builder: true, bots: ["dice", "dicey", "zed"], events_7d: 6, people_reached_7d: 3, team: false,
   }, "the freshest name and locale, the latest counted members, features from the row that has them, the first app's join, all bots");
   assert.ok(Date.now() - Date.parse(merged.counted_at!) < 3700_000 && Date.now() - Date.parse(merged.counted_at!) > 3500_000);
   assert.deepEqual([other.bots, other.owner_is_builder, other.events_7d], [["dicey"], true, 1], "the app's bot's owner owns the server");

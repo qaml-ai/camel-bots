@@ -118,13 +118,15 @@ await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, u
   ('b00000000000000e1', 1, 'message', true, 5, 'n', '400000000000000005', 'reader-five', false, now() - interval '30 minutes'),
   ('b00000000000000e1', 1, 'schedule', true, 5, 'n', null, null, false, now() - interval '30 minutes'),
   ('b00000000000000e1', 1, 'message', true, 5, 'n', '400000000000000006', 'reader-six', null, now() - interval '3 hours')`);
-await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, user_name, acted, worked, at) values
-  ('b00000000000000e1', 1, 'message', true, 5, 'n', '400000000000000007', 'reader-seven', false, true, now() - interval '20 minutes'),
-  ('b00000000000000e1', 1, 'schedule', true, 5, 'n', null, null, false, true, now() - interval '20 minutes'),
-  ('b00000000000000e1', 1, 'command', true, 5, 'n', '400000000000000001', 'reader-one', false, true, now() - interval '20 minutes'),
-  ('b00000000000000e1', 1, 'message', true, 5, 'n', '400000000000000004', 'reader-four', true, true, now() - interval '20 minutes'),
-  ('b00000000000000e1', 1, 'reaction', true, 5, 'n', '400000000000000008', 'reader-eight', false, false, now() - interval '20 minutes'),
-  ('b00000000000000e1', 1, 'message', false, 5, 'n', '400000000000000002', 'reader-two', false, true, now() - interval '20 minutes')`);
+// The failure is the same bug again (the same error, so one group in the errors tool).
+await db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node, user_id, user_name, acted, worked, at) values
+  ('b00000000000000e1', 1, 'message', true, null, 5, 'n', '400000000000000007', 'reader-seven', false, true, now() - interval '20 minutes'),
+  ('b00000000000000e1', 1, 'schedule', true, null, 5, 'n', null, null, false, true, now() - interval '20 minutes'),
+  ('b00000000000000e1', 1, 'command', true, null, 5, 'n', '400000000000000001', 'reader-one', false, true, now() - interval '20 minutes'),
+  ('b00000000000000e1', 1, 'message', true, null, 5, 'n', '400000000000000004', 'reader-four', true, true, now() - interval '20 minutes'),
+  ('b00000000000000e1', 1, 'reaction', true, null, 5, 'n', '400000000000000008', 'reader-eight', false, false, now() - interval '20 minutes'),
+  ('b00000000000000e1', 1, 'message', false, $1, 5, 'n', '400000000000000002', 'reader-two', false, true, now() - interval '20 minutes')`,
+  [`TypeError: x (with ${SECRETS.botToken}) mailing ${SECRETS.email}`]);
 await db.query(`insert into ops_findings (key, "check", severity, class, summary, detail) values ('bot_failures:mochi', 'bot_failures', 'warn', 'user_fault', 'Bot mochi: 1 of 2 events failed', $1)`,
   [JSON.stringify({ bot: "b00000000000000e1", failed: 1, events: 2, example: `TypeError for ${SECRETS.email} with ${SECRETS.botToken}`, nested: [{ why: `token=${SECRETS.githubToken}` }] })]);
 // A report and a reply (only the summary may show, redacted), and error text carrying secrets, by every source the errors tool reads.
@@ -272,8 +274,9 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   assert.deepEqual({ ...eveRow, joined: !!eveRow.joined, last_signin: !!eveRow.last_signin, last_seen: !!eveRow.last_seen, last_bot_event: !!eveRow.last_bot_event }, {
     id: EVE.id, name: "Eve", joined: true, ref: "reddit", team: false, last_signin: true, last_seen: true, bots: 1, live_bots: 1,
     // Used: the commands and the messages it answered, and quietly the XP message and the logging schedule (the agent's
-    // turn is AI work, in none); reached: reader-one, reader-four and reader-seven. Heard: a message, a schedule, a reaction.
-    events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 3, last_bot_event: true, own_apps: [{ name: "Mochi App", status: "ready" }], dm_turns: 1, builder_turns_14d: 0,
+    // turn is AI work, in none). Reached: reader-one and reader-four, who saw it do something; not reader-seven, whose XP
+    // it counted quietly. Heard: a message, a schedule, a reaction.
+    events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 2, last_bot_event: true, own_apps: [{ name: "Mochi App", status: "ready" }], dm_turns: 1, builder_turns_14d: 0,
     // Signing in made today an active day.
     builder_messages_total: 0, builder_messages_7d: 0, builder_messages_30d: 0, first_builder_message_day: null, last_builder_message_day: null, active_days_30d: 1,
   });
@@ -286,7 +289,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const mochi = row(bots, "name", "mochi");
   assert.deepEqual({ ...mochi, created: !!mochi.created, published: !!mochi.published, last_event: !!mochi.last_event }, {
     id: "b00000000000000e1", name: "mochi", owner: "Eve", owner_id: EVE.id, team: false, created: true, live_version: 1, published: true,
-    runs_on: "own app: Mochi App", servers: 1, events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 3, last_event: true, paused: false,
+    runs_on: "own app: Mochi App", servers: 1, events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 2, last_event: true, paused: false,
   });
   assert.deepEqual([row(bots, "name", "teambot").team, row(bots, "name", "teambot").runs_on, row(bots, "name", "teambot").live_version], [true, "shared camel app", null]);
 
@@ -333,7 +336,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const servers = (await call(access_token, "servers")).structuredContent.rows;
   assert.deepEqual(servers.map((entry: any) => [entry.name, entry.apps, entry.members, entry.community, entry.owner_is_builder, entry.bots, entry.events_7d, entry.people_reached_7d, entry.team]), [
     ["Big community", ["shared camel app"], 5000, true, false, [], 0, 0, false],
-    ["Eve's place", ["own app: Mochi App"], 12, null, true, ["mochi"], 6, 3, false],
+    ["Eve's place", ["own app: Mochi App"], 12, null, true, ["mochi"], 6, 2, false],
   ]);
   assert.deepEqual(Object.keys(servers[0]), ["guild", "name", "apps", "members", "online", "locale", "community", "verified_or_partnered", "boost_tier", "created", "joined_at", "counted_at", "owner_is_builder", "bots", "events_7d", "people_reached_7d", "team"]);
   // Published bots only (teambot never was), with what the profiler made of them.
@@ -358,7 +361,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const by = (source: string) => errors.filter((entry: any) => entry.source === source);
   assert.deepEqual(Object.keys(errors[0]).sort(), ["count", "error", "kind", "last_at", "name", "reason", "source", "subject", "users"]);
   assert.deepEqual(by("handler").map((entry: any) => [entry.subject, entry.name, entry.kind, entry.count, entry.error]),
-    [["b00000000000000e1", "mochi", "message", 1, "TypeError: x (with [token removed]) mailing [email removed]"]]);
+    [["b00000000000000e1", "mochi", "message", 2, "TypeError: x (with [token removed]) mailing [email removed]"]]);
   assert.deepEqual(by("builder_tool").map((entry: any) => [entry.subject, entry.count, entry.users, entry.error]),
     [["deploy", 1, 1, "401 from api: key [key removed], token=[key removed]"]]);
   assert.deepEqual(by("builder_turn").map((entry: any) => [entry.subject, entry.error]), [[EVE.id, "Authorization: Bearer [removed] refused; jwt [token removed]"]]);
@@ -577,10 +580,10 @@ test("daily: one row per UTC day, today the last and a day with nothing all zero
     { day: dayAgo(5), ...zero },
     { day: dayAgo(4), ...zero, signups: 1, builders_active: 2, builder_messages: 6, active_users: 2, bots_created: 1 },
     // Used: the answered message and the deleted bot's command, and quietly the XP message and the logging schedule; the
-    // message only heard, the schedule and the agent apart.
-    { day: dayAgo(3), ...zero, builders_active: 1, builder_messages: 4, bots_first_live: 1, versions_published: 1, bots_active: 2, events: 4, failed_events: 1, people_reached: 3, quiet: 2, heard: 2, ai: 1 },
-    // A bot used only quietly is active, and the person it saved for reached.
-    { day: dayAgo(2), ...zero, active_users: 1, versions_published: 1, bots_active: 2, events: 2, people_reached: 2, quiet: 1 },
+    // message only heard, the schedule and the agent apart. Reached: the two people who saw a bot do something.
+    { day: dayAgo(3), ...zero, builders_active: 1, builder_messages: 4, bots_first_live: 1, versions_published: 1, bots_active: 2, events: 4, failed_events: 1, people_reached: 2, quiet: 2, heard: 2, ai: 1 },
+    // A bot used only quietly is active, but the person whose words it saved saw nothing: not reached.
+    { day: dayAgo(2), ...zero, active_users: 1, versions_published: 1, bots_active: 2, events: 2, people_reached: 1, quiet: 1 },
   ]);
   // Its bot events are events_hourly's by day, the same events sorted the same way (events: used + quiet): the growth
   // series and Bot activity agree.

@@ -31,7 +31,8 @@ export const ERROR_KIND_SQL = (column: string) =>
  *  - 'quiet': a message, reaction, member join or leave, or schedule (or a kind not named here) in which the bot did
  *    nothing people see but did work (bot_events.worked: saved rows in its database, called an outside service, used
  *    AI, set or cancelled a schedule): an XP counter, a logger. Use: every usage figure counts used and quiet together
- *    (`in ('used', 'quiet')`), and the tools say quiet apart (quiet_7d, the hours' and days' `quiet`).
+ *    (`in ('used', 'quiet')`), and the tools say quiet apart (quiet_7d, the hours' and days' `quiet`). But people
+ *    reached are the ones who saw the bot do something ('used' alone): an XP bot doesn't reach everyone who chats.
  *  - 'ai': an agent turn's end (agent) or a call of the bot's tools by its agent (tool): the bot's AI at work on what
  *    an event that counted already asked (the command, or the message that started the turn, acted), so one question
  *    counts once. Its own layer on the chart, in no usage figure.
@@ -395,7 +396,7 @@ const UTC_TODAY = "(now() at time zone 'utc')::date";
 
 /**
  * One row per account: when they joined and from where, their bots and those bots' last 7 days (USAGE_SQL: used events,
- * quiet ones included and counted apart too, failed, heard and untracked ones; people reached by a used or quiet one),
+ * quiet ones included and counted apart too, failed, heard and untracked ones; people reached: by a visible one only),
  * their own apps, and their camel-builder messages (builder_daily, kept for good) and active days (user_days). "The last
  * N days" of builder_daily and user_days are N UTC days, today included.
  */
@@ -410,7 +411,7 @@ export async function dashboardUsers(db: Db, team: string[]) {
     ),
     reached as (
       select b.owner, count(distinct e.user_id)::int as people from bot_events e join app_bots b using (bot)
-      where e.at > now() - interval '7 days' and e.user_id is not null and ${USAGE_SQL("e")} in ('used', 'quiet') group by b.owner
+      where e.at > now() - interval '7 days' and e.user_id is not null and ${USAGE_SQL("e")} = 'used' group by b.owner
     ),
     builder as (
       select owner, sum(messages)::int as total,
@@ -459,7 +460,7 @@ export async function dashboardBots(db: Db, team: string[]) {
       select e.bot, count(*) filter (where u.usage in ('used', 'quiet'))::int as n, count(*) filter (where u.usage = 'quiet')::int as quiet,
         count(*) filter (where u.usage = 'failed')::int as failed, count(*) filter (where u.usage = 'heard')::int as heard,
         count(*) filter (where u.usage = 'untracked')::int as untracked,
-        count(distinct e.user_id) filter (where u.usage in ('used', 'quiet'))::int as people
+        count(distinct e.user_id) filter (where u.usage = 'used')::int as people
       from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
       where e.at > now() - interval '7 days' group by e.bot
     )
@@ -522,8 +523,8 @@ export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", c
  * builders_active and builder_messages (builder_daily); active_users (user_days); bots_created; bots_first_live (a bot's
  * first version, and versions_published, all of them: a deleted bot's versions go with it, so it no longer counts);
  * and that day's bot events, sorted as USAGE_SQL sorts them, so a day here is eventsHourly's by day: events (used and
- * quiet ones), bots_active (bots with one of those), people_reached (distinct Discord users with one; a schedule's event
- * has none), failed_events (every failed one), quiet (of events, the quiet ones), heard and ai. Events are read a day at
+ * quiet ones), bots_active (bots with one of those), people_reached (distinct Discord users with a visible one: quiet use
+ * reaches nobody; a schedule's event has none), failed_events (every failed one), quiet (of events, the quiet ones), heard and ai. Events are read a day at
  * a time through bot_events_at, each day hashed by bot and by person: a year of them is 365 index ranges, never one sort
  * of the whole year (about 1.5 s for 4 million events). An event of a bot that is gone (no app_bots row) counts as outside the team, as in eventsHourly.
  */
@@ -562,14 +563,15 @@ export async function daily(db: Db, team: string[], days: number) {
     from span s left join signups su using (day) left join builders bu using (day) left join active ac using (day)
       left join created cr using (day) left join first_live fl using (day) left join versions ve using (day)
       cross join lateral (
-        -- One row per bot (by_person 0) and one per person (1) that day; n counts its used events, quiet ones included.
+        -- One row per bot (by_person 0) and one per person (1) that day; n counts its used events, quiet ones included,
+        -- and seen the visible ones alone (people reached).
         select coalesce(sum(g.n) filter (where g.by_person = 0), 0)::int as events, coalesce(sum(g.failed) filter (where g.by_person = 0), 0)::int as failed_events,
           coalesce(sum(g.quiet) filter (where g.by_person = 0), 0)::int as quiet, coalesce(sum(g.heard) filter (where g.by_person = 0), 0)::int as heard,
           coalesce(sum(g.ai) filter (where g.by_person = 0), 0)::int as ai,
-          (count(*) filter (where g.by_person = 0 and g.n > 0))::int as bots_active, (count(g.user_id) filter (where g.by_person = 1 and g.n > 0))::int as people_reached
+          (count(*) filter (where g.by_person = 0 and g.n > 0))::int as bots_active, (count(g.user_id) filter (where g.by_person = 1 and g.seen > 0))::int as people_reached
         from (
           select e.bot, e.user_id, grouping(e.bot) as by_person, count(*) filter (where u.usage in ('used', 'quiet')) as n,
-            count(*) filter (where u.usage = 'quiet') as quiet, count(*) filter (where u.usage = 'failed') as failed,
+            count(*) filter (where u.usage = 'used') as seen, count(*) filter (where u.usage = 'quiet') as quiet, count(*) filter (where u.usage = 'failed') as failed,
             count(*) filter (where u.usage = 'heard') as heard, count(*) filter (where u.usage = 'ai') as ai
           from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u
           where e.at >= s.day::timestamp at time zone 'utc' and e.at < (s.day + 1)::timestamp at time zone 'utc' and e.bot not in (select bot from team_bots)

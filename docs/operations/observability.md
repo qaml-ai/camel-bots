@@ -261,7 +261,8 @@ Every tool answers `{ rows: [...] }` (`health` adds a `summary`), and is annotat
 `team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). The 7-day
 counts sort events as [below](#what-used-means): `events_7d` the used ones (quiet ones included), `quiet_7d` how many of
 those were quiet, `failed_7d` every failed one, `heard_7d` the ones a bot only heard, `untracked_7d` the ones from before
-that was recorded, and `people_reached_7d` the distinct Discord users with a used one, quiet or not (never named).
+that was recorded, and `people_reached_7d` the distinct Discord users who saw a bot do something: a visible use, never a
+quiet one, so an XP bot doesn't reach everyone who chats (never named).
 `last_bot_event` and `last_event` are the latest event of any kind. In `events_hourly`, `ok` and `failed` count every
 event as before, and `used + quiet + ai + heard + untracked = ok`: there `used` is the visible use alone, so the chart
 can draw quiet use as its own layer, and every usage figure elsewhere is its `used + quiet`. What the tools never answer
@@ -269,7 +270,7 @@ is [below](#what-the-tools-never-answer).
 
 In `servers`, a server's apps' rows are merged: its name and details are the freshest that has them, its counts the
 latest counted; `bots` are all of its apps' bots, and `events_7d` and `people_reached_7d` theirs (used events, quiet
-ones included, as in `bots`), a person once however many of them they used, and the bots' everywhere (bot_events has no server, so a bot in two servers counts in both). `owner_is_builder` is whether the
+ones included, and the people who saw one, as in `bots`), a person once however many of them they used, and the bots' everywhere (bot_events has no server, so a bot in two servers counts in both). `owner_is_builder` is whether the
 server's owner made one of those bots (null until Discord said the owner), and `team` means every bot in it is the
 team's. `bots`' `servers` counts distinct servers (a bot in five channels of one server is in one).
 
@@ -283,8 +284,9 @@ days with today, `builder_turns_14d` the last 14 (kept for the dashboard page), 
 version (both from `bot_versions`, so a deleted bot's go with it), and `bots_active`, `events`, `failed_events`,
 `people_reached` (distinct Discord users; a schedule's event has none), `quiet`, `heard` and `ai` are that day's
 `bot_events`, sorted as `events_hourly` by day sorts them ([what "used" means](#what-used-means)): `events` the used
-ones (`events_hourly`'s `used + quiet`), `quiet` how many of those were quiet, `bots_active` and `people_reached` the bots
-and people with a used one, so the growth series and Bot activity agree; an event of a bot
+ones (`events_hourly`'s `used + quiet`), `quiet` how many of those were quiet, `bots_active` the bots with a used one and
+`people_reached` the people who saw one (a visible one: quiet use reaches nobody), so the growth series and Bot activity
+agree; an event of a bot
 since deleted counts as outside the team, as in `events_hourly`. It reads `bot_events` one day at a time through
 `bot_events_at`, so a year is 365 index ranges and never one sort of the whole year: about 1.5 s for 4 million events
 on a laptop. It grows with the events; past that, roll closed days up into a table.
@@ -305,8 +307,8 @@ tests/ops-mcp.test.ts checks the allowlist, the token audiences, the schemas and
 Every message in a channel a bot is in runs that bot's handler and records an event, even when the bot does nothing
 with it, so counting events counts how chatty its servers are, not how much it is used. The usage figures (the tools'
 `events_7d`, `people_reached_7d`, `events` and `bots_active`, the page's figures, funnel and Bot activity, the operator
-API's 24 h counts, the daily digest) count an event only when the bot was used: seen or quiet. Each event is one of six
-(`USAGE_SQL` in src/ops/queries.ts, the one definition all of them read):
+API's 24 h counts, the daily digest) count an event only when the bot was used: seen or quiet (people reached, only
+seen). Each event is one of six (`USAGE_SQL` in src/ops/queries.ts, the one definition all of them read):
 
 - **failed**: its handler failed, whatever the event was. Counted in `failed_7d` and `failed` (the chart's red), never
   as use or as chatter.
@@ -316,7 +318,8 @@ API's 24 h counts, the daily digest) count an event only when the bot was used: 
 - **quiet**: one of those others in which the bot did nothing people see but did work: `worked` and not `acted`. An XP
   or leveling counter, a message logger, a bot that saves data or calls an outside service. It is use: every usage
   figure counts it with **used**, and the tools say it apart too (`quiet_7d`, `quiet`), so the team can tell visible
-  replies from quiet work. The page's "Worked quietly" layer.
+  replies from quiet work. The page's "Worked quietly" layer. People reached are the ones who saw the bot do
+  something, so quiet use reaches nobody: an XP bot doesn't make everyone who chats "reached".
 - **ai**: an agent's turn ending (`agent`) or its call of one of the bot's tools (`tool`): the bot's AI at work on what
   an event that counted already asked (the command, or the message or schedule that started the turn, which acted), so
   one question counts once. The chart's "AI working" layer; in no usage figure.
@@ -343,12 +346,14 @@ the host clearing a "thinking…" nobody answered don't count. A preview's runs 
 `worked` (src/app/dispatcher.ts `runHere`) is true once one of these has succeeded during the handler: a `ctx.fetch`
 (any HTTP status: the request was made), `ctx.ai`, `transcribe` or `images.generate`, a schedule set (`every`, `at`)
 or one cancelled that was there, or rows changed in the bot's own database that its commit kept. A refused or failed
-call doesn't count, nor does cancelling a schedule that wasn't there. The rows are the storage's own word
-(`BotDatabase.wrote`, asked once the handler returns and before the delivery's own row goes in): a changeset holding
-rows, outside any transaction the bot left open. A table made with no rows, rows put back as they were, a transaction
-the bot rolled back, and a failed handler's writes (all rolled back) don't count; nor does camel's own row for the
-delivery. That asks the bot's SQLite worker once more per event that ran ok, and builds the changeset the commit builds
-anyway (empty, and nothing to build, for an event that wrote nothing). `acted` and `worked` are apart: a reply that also
+call doesn't count, nor does cancelling a schedule that wasn't there. The rows are the storage's own word, told by the
+commit (`BotDatabase.commitEvent`'s `wrote`, from `LocalDatabase.prepareCommit`): once a transaction the bot left open
+is rolled back, and before the delivery's row is written, whether the handler's changes hold rows. A table made with no
+rows, rows put back as they were, a transaction the bot rolled back or left open, and a failed handler's or failed
+commit's writes (all rolled back) don't count; nor does camel's own row for the delivery. It costs no call of its own:
+the handler's rows are cut there into a step of the record, built once, and with a delivery its row is the next step
+(replay applies them in order, as around a schema change; without one, the record is as before). `acted` and `worked`
+are apart: a reply that also
 saved something has both, and it is used. A failed event keeps the `worked` of its calls (a fetch happened) but not of
 its rolled-back rows; it is failed either way.
 
