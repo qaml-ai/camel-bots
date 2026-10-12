@@ -186,6 +186,11 @@ export const botSchema = z.object({
 });
 export type Bot = z.output<typeof botSchema>;
 
+export const PRESENCE_STATUSES = ["online", "idle", "dnd", "invisible"] as const;
+export type PresenceStatus = (typeof PRESENCE_STATUSES)[number];
+export const ACTIVITY_TYPES = ["custom", "playing", "streaming", "listening", "watching", "competing"] as const;
+export type ActivityType = (typeof ACTIVITY_TYPES)[number];
+
 /** One of the user's own Discord applications. Its token never comes back from the server. */
 export const discordAppSchema = z.object({
   id: z.string(),
@@ -195,7 +200,12 @@ export const discordAppSchema = z.object({
   avatarUrl: z.string().nullable(),
   bannerUrl: z.string().nullable(),
   description: z.string(),
+  /** Its activity's text: a custom status, or what `activityType` says it's doing. */
   activity: z.string().nullable(),
+  presenceStatus: z.enum(PRESENCE_STATUSES).default("online"),
+  activityType: z.enum(ACTIVITY_TYPES).default("custom"),
+  /** The stream's link, for a streaming activity. */
+  activityUrl: z.string().nullable().default(null),
   status: appStatusSchema,
   statusDetail: z.string().nullable(),
   botId: z.string().nullable(),
@@ -236,7 +246,8 @@ export const appGuildSchema = z.object({ id: z.string(), name: z.string() });
 export type AppGuild = z.infer<typeof appGuildSchema>;
 
 /** A change to what Discord shows. Images are data: URIs; null removes one. */
-export type AppPatch = { name?: string; avatar?: string | null; banner?: string | null; description?: string; activity?: string | null };
+export type AppPatch = { name?: string; avatar?: string | null; banner?: string | null; description?: string; activity?: string | null;
+  presenceStatus?: PresenceStatus; activityType?: ActivityType; activityUrl?: string | null };
 
 export const botFileSchema = z.object({ path: z.string(), size: z.number() });
 export type BotFile = z.infer<typeof botFileSchema>;

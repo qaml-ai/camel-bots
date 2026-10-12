@@ -279,7 +279,14 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   assert.equal(pebbleApp.description, "A pebble that talks");
   assert.equal((await tool("update_app_profile", { app: pebbleApp.id, activity: "" })).value.app.activity, null);
   assert.match((await tool("update_app_profile", { app: pebbleApp.id })).value, /Nothing to change/);
-  assert.match((await tool("update_app_profile", { bot: "dicey-bot", description: "x" })).value, /runs on the camel app, whose profile on Discord is camel's own/);
+  // Its presence: status, the activity's kind, and a stream's link.
+  const streaming = (await tool("update_app_profile", { app: pebbleApp.id, status: "dnd", activityType: "streaming", activity: "Rock climbing", url: "https://youtube.com/@pebble" })).value;
+  assert.deepEqual([streaming.app.status, streaming.app.activityType, streaming.app.activity, streaming.app.url], ["dnd", "streaming", "Rock climbing", "https://youtube.com/@pebble"]);
+  assert.match((await tool("update_app_profile", { app: pebbleApp.id, url: "" })).value, /needs its stream's link/);
+  const playing = (await tool("update_app_profile", { app: pebbleApp.id, activityType: "playing" })).value.app;
+  assert.deepEqual([playing.activityType, playing.url], ["playing", null]);
+  assert.match((await tool("update_app_profile", { bot: "dicey-bot", status: "idle" })).value, /runs on the camel app, whose profile and presence on Discord are camel's own/);
+  assert.match((await tool("update_app_profile", { bot: "dicey-bot", description: "x" })).value, /runs on the camel app, whose profile and presence on Discord are camel's own/);
   assert.match((await tool("update_app_profile", { description: "x" })).value, /Pass bot .* or app \(list_apps\)$/);
 });
 

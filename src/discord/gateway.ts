@@ -56,13 +56,30 @@ export class IdentifyQueue {
   }
 }
 
-/** What the bot shows on Discord: online, with a custom status when `activity` is set. */
+export const PRESENCE_STATUSES = ["online", "idle", "dnd", "invisible"] as const;
+export type PresenceStatus = (typeof PRESENCE_STATUSES)[number];
+/** Activity kinds, with Discord's number for each. `custom` is a custom status: the text alone, no verb. */
+export const ACTIVITY_TYPES = { playing: 0, streaming: 1, listening: 2, watching: 3, custom: 4, competing: 5 } as const;
+export type ActivityType = keyof typeof ACTIVITY_TYPES;
+
+/**
+ * What the bot shows on Discord: its status (online unless said), and `activity` as a custom status, or as `type` says
+ * ("Playing <activity>"). `url`: a streaming activity's link (Discord shows the stream only for twitch.tv and youtube.com).
+ */
 export interface Presence {
   activity: string | null;
+  status?: PresenceStatus;
+  type?: ActivityType;
+  url?: string | null;
 }
 
-function presencePayload(presence: Presence) {
-  return { since: null, status: "online", afk: false, activities: presence.activity ? [{ name: "Custom Status", type: 4, state: presence.activity }] : [] };
+/** The presence as the gateway takes it (IDENTIFY's `presence`, and PRESENCE_UPDATE). */
+export function presencePayload(presence: Presence) {
+  const type = presence.type ?? "custom";
+  const activity = !presence.activity ? null
+    : type === "custom" ? { name: "Custom Status", type: ACTIVITY_TYPES.custom, state: presence.activity }
+    : { name: presence.activity, type: ACTIVITY_TYPES[type], ...(type === "streaming" && presence.url ? { url: presence.url } : {}) };
+  return { since: null, status: presence.status ?? "online", afk: false, activities: activity ? [activity] : [] };
 }
 
 export interface ShardOptions {

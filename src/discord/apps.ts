@@ -21,6 +21,7 @@ import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { CommandType, EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
+import { ACTIVITY_TYPES, PRESENCE_STATUSES, type ActivityType, type Presence, type PresenceStatus } from "./gateway.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
 import type { TokenVault } from "./vault.ts";
 import { opsEvent } from "../ops/events.ts";
@@ -38,8 +39,10 @@ export const AppFlags = {
 export const MAX_APPS_PER_OWNER = 5;
 /** Discord's limit for avatars and banners is larger; ours keeps a request under the server's 1 MB body limit. */
 export const MAX_IMAGE_BYTES = 700 * 1024;
-/** Discord's custom status text limit. */
+/** Discord's custom status text limit, kept for every activity's text. */
 export const MAX_ACTIVITY = 128;
+/** The longest streaming link taken. */
+export const MAX_ACTIVITY_URL = 512;
 
 /** A profile change: what Discord shows for the bot (its user) and its application. `null` removes an image. */
 export interface AppProfileInput {
@@ -50,8 +53,19 @@ export interface AppProfileInput {
   banner?: string | null;
   /** The application's description ("About me"): up to 400 characters. */
   description?: string;
-  /** Its custom status on Discord, or null for none. */
+  /** Its activity's text on Discord (a custom status unless `activityType` says otherwise), or null for none. */
   activity?: string | null;
+  /** Online, idle, dnd (Do Not Disturb) or invisible. */
+  presenceStatus?: PresenceStatus;
+  /** What the text is: custom (a custom status), or Playing, Streaming, Listening to, Watching or Competing in it. */
+  activityType?: ActivityType;
+  /** The stream's https link: streaming only, and needed for it. Changing the type away from streaming drops it. */
+  activityUrl?: string | null;
+}
+
+/** What an app's bot shows on Discord (its gateway sends it). */
+export function appPresence(app: Pick<AppRecord, "activity" | "presenceStatus" | "activityType" | "activityUrl">): Presence {
+  return { activity: app.activity, status: app.presenceStatus, type: app.activityType, url: app.activityUrl };
 }
 
 /**
@@ -106,6 +120,9 @@ export interface AppRecord {
   status: AppStatus;
   statusDetail: string | null;
   activity: string | null;
+  presenceStatus: PresenceStatus;
+  activityType: ActivityType;
+  activityUrl: string | null;
   /** The bot it serves, or null while it serves none. */
   bot: string | null;
   /** Its gateway connection as the node holding it last said (app-gateways.ts); null before it first connected with this token. */
@@ -352,15 +369,27 @@ export function checkImage(dataUri: string, field: string): string {
   return dataUri;
 }
 
+/** A presence change's own checks (its status and type known, its link https); the stream rule needs the saved type. */
+export function checkPresence(status: unknown, type: unknown, url: string | null | undefined): void {
+  if (status !== undefined && !(PRESENCE_STATUSES as readonly unknown[]).includes(status)) throw new AppError("discord", 400, `The status must be one of ${PRESENCE_STATUSES.join(", ")}`);
+  if (type !== undefined && !(typeof type === "string" && Object.hasOwn(ACTIVITY_TYPES, type))) throw new AppError("discord", 400, `The activity type must be one of ${Object.keys(ACTIVITY_TYPES).join(", ")}`);
+  if (url) {
+    let parsed: URL | null = null;
+    try { parsed = new URL(url); } catch {}
+    if (parsed?.protocol !== "https:" || url.length > MAX_ACTIVITY_URL) throw new AppError("discord", 400, `The stream's link must be an https URL of at most ${MAX_ACTIVITY_URL} characters`);
+  }
+}
+
 const COLUMNS = `a.application_id, a.owner, a.bot_user_id, a.name, a.avatar, a.banner, a.description, a.public_key, a.flags, a.token_generation,
-  a.status, a.status_detail, a.activity, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot,
+  a.status, a.status_detail, a.activity, a.presence_status, a.activity_type, a.activity_url, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot,
   a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since, a.commands_problem_kind, a.commands_problem, a.entry_point_command`;
 
 function record(row: Record<string, any>): AppRecord {
   return {
     applicationId: row.application_id, owner: row.owner, botUserId: row.bot_user_id, name: row.name, avatar: row.avatar, banner: row.banner,
     description: row.description, publicKey: row.public_key, flags: Number(row.flags), generation: row.token_generation, status: row.status,
-    statusDetail: row.status_detail, activity: row.activity, bot: row.bot ?? null, hasClientSecret: row.has_client_secret === true,
+    statusDetail: row.status_detail, activity: row.activity,
+    presenceStatus: row.presence_status ?? "online", activityType: row.activity_type ?? "custom", activityUrl: row.activity_url ?? null, bot: row.bot ?? null, hasClientSecret: row.has_client_secret === true,
     gateway: row.gateway_state ? { state: row.gateway_state, detail: row.gateway_detail ?? null, since: row.gateway_since } : null,
     commandsProblem: row.commands_problem_kind ? { kind: row.commands_problem_kind, detail: row.commands_problem ?? "" } : null,
     entryPoint: row.entry_point_command ?? null,
@@ -697,7 +726,7 @@ export class DiscordApps {
 
   /**
    * Change what Discord shows: the bot user's name, avatar and banner (PATCH /users/@me), the application's description
-   * (PATCH /applications/@me), and its custom status (the gateway sends it). Discord's refusals (a name taken or changed
+   * (PATCH /applications/@me), and its presence: status and activity (the gateway sends it). Discord's refusals (a name taken or changed
    * too often) come back as they are, without retrying.
    */
   async updateProfile(owner: string, applicationId: Snowflake, input: AppProfileInput): Promise<AppRecord> {
@@ -711,8 +740,16 @@ export class DiscordApps {
     if (input.banner !== undefined) user.banner = input.banner === null ? null : checkImage(input.banner, "banner");
     if (input.description !== undefined && input.description.length > 400) throw new AppError("discord", 400, "The description must be at most 400 characters");
     const activity = input.activity === undefined ? undefined : input.activity === null || !input.activity.trim() ? null : input.activity.trim();
-    if (containsToken(`${input.name ?? ""} ${input.description ?? ""} ${activity ?? ""}`)) throw new AppError("token_in_text", 400, TOKEN_IN_PUBLIC_TEXT);
-    if (activity && activity.length > MAX_ACTIVITY) throw new AppError("discord", 400, `The status must be at most ${MAX_ACTIVITY} characters`);
+    const url = input.activityUrl === undefined ? undefined : input.activityUrl?.trim() || null;
+    if (containsToken(`${input.name ?? ""} ${input.description ?? ""} ${activity ?? ""} ${url ?? ""}`)) throw new AppError("token_in_text", 400, TOKEN_IN_PUBLIC_TEXT);
+    if (activity && activity.length > MAX_ACTIVITY) throw new AppError("discord", 400, `The activity text must be at most ${MAX_ACTIVITY} characters`);
+    checkPresence(input.presenceStatus, input.activityType, url);
+    const current = await this.owned(owner, applicationId);
+    const type = input.activityType ?? current.activityType;
+    // A link belongs to a stream: another type drops the one saved, and a stream needs one.
+    const activityUrl = url !== undefined ? url : type === "streaming" ? current.activityUrl : null;
+    if (activityUrl && type !== "streaming") throw new AppError("discord", 400, "Only a streaming activity has a link");
+    if (type === "streaming" && !activityUrl) throw new AppError("discord", 400, "A streaming activity needs its stream's link (https; Discord shows twitch.tv and youtube.com streams)");
     const { rest } = await this.#ownedClient(owner, applicationId);
     const fail = (error: unknown): never => {
       if (error instanceof RateLimitedError) {
@@ -730,7 +767,12 @@ export class DiscordApps {
       const updated = await rest.patch<RawApplication>("/applications/@me", { body: { description: input.description }, retries: 0 }).catch(fail);
       await this.#options.db.query("update discord_apps set description = $2, updated_at = now() where application_id = $1", [applicationId, updated.description ?? ""]);
     }
-    if (activity !== undefined) await this.#options.db.query("update discord_apps set activity = $2, updated_at = now() where application_id = $1", [applicationId, activity]);
+    if (activity !== undefined || input.presenceStatus !== undefined || input.activityType !== undefined || url !== undefined) {
+      await this.#options.db.query(
+        "update discord_apps set activity = $2, presence_status = $3, activity_type = $4, activity_url = $5, updated_at = now() where application_id = $1",
+        [applicationId, activity !== undefined ? activity : current.activity, input.presenceStatus ?? current.presenceStatus, type, activityUrl],
+      );
+    }
     return this.owned(owner, applicationId);
   }
 

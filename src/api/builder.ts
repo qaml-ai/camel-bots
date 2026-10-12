@@ -1693,21 +1693,29 @@ export class Builder {
         },
       }),
       update_app_profile: tool({
-        description: "Change what Discord shows for a bot's own Discord app (or `app`'s): its About me (`description`, 400 characters at most) and its custom status (`activity`, empty to clear). Its name: update_bot.",
+        description: "Change what Discord shows for a bot's own Discord app (or `app`'s): its About me (`description`, 400 characters at most) and its presence: `status` (online, idle, dnd, invisible), `activity` (its text, 128 at most, empty to clear), `activityType` (custom: a custom status, the default; playing, streaming, listening, watching, competing) and `url` (streaming only, and needed for it: https; Discord shows the stream only for twitch.tv and youtube.com). Its name: update_bot.",
         input: schema.Object({
           bot: schema.Optional(bot),
           app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })),
           description: schema.Optional(schema.String()),
           activity: schema.Optional(schema.String()),
+          status: schema.Optional(schema.Union([schema.Literal("online"), schema.Literal("idle"), schema.Literal("dnd"), schema.Literal("invisible")])),
+          activityType: schema.Optional(schema.Union([schema.Literal("custom"), schema.Literal("playing"), schema.Literal("streaming"), schema.Literal("listening"), schema.Literal("watching"), schema.Literal("competing")])),
+          url: schema.Optional(schema.String({ description: "The stream's link, for a streaming activity; empty to clear" })),
         }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
-          if (args.description === undefined && args.activity === undefined) throw new Error("Nothing to change: pass description or activity");
-          const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on the camel app, whose profile on Discord is camel's own: only a bot under its own Discord app has one to change`);
+          if ([args.description, args.activity, args.status, args.activityType, args.url].every(value => value === undefined)) throw new Error("Nothing to change: pass description, activity, status, activityType or url");
+          const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on the camel app, whose profile and presence on Discord are camel's own: only a bot under its own Discord app has one to change`);
           const app = await bots.updateApp(owner, target.app.applicationId, {
             ...(args.description !== undefined ? { description: args.description } : {}), ...(args.activity !== undefined ? { activity: args.activity || null } : {}),
+            ...(args.status !== undefined ? { presenceStatus: args.status } : {}), ...(args.activityType !== undefined ? { activityType: args.activityType } : {}),
+            ...(args.url !== undefined ? { activityUrl: args.url || null } : {}),
           });
-          return { ...(target.bot ? { bot: target.bot } : {}), app: { ...this.appBrief(app), description: app.description, activity: app.activity } };
+          return {
+            ...(target.bot ? { bot: target.bot } : {}),
+            app: { ...this.appBrief(app), description: app.description, activity: app.activity, status: app.presenceStatus, activityType: app.activityType, url: app.activityUrl },
+          };
         },
       }),
 

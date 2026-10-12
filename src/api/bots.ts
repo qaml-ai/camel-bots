@@ -448,7 +448,7 @@ export class Bots {
     return this.appNamed(user, record);
   }
 
-  /** Change what Discord shows for the app: its name, avatar, banner, description or custom status. */
+  /** Change what Discord shows for the app: its name, avatar, banner, description or presence. */
   async updateApp(user: string, app: string, input: AppProfileInput) {
     const apps = this.apps();
     let record: AppRecord;

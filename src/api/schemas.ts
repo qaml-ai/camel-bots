@@ -246,12 +246,18 @@ export const BuilderState = z.object({
   teamMessages: z.array(TeamMessage).describe("Messages from the camel team not yet given to camel-builder, the oldest first: the chat shows them as the team's (asking marks them seen), and they go to camel-builder with the next message"),
 }).meta({ id: "BuilderState" });
 
+const PresenceStatus = z.enum(["online", "idle", "dnd", "invisible"]).describe("Its status on Discord: online, idle, dnd (Do Not Disturb) or invisible (shown offline)");
+const ActivityType = z.enum(["custom", "playing", "streaming", "listening", "watching", "competing"])
+  .describe("What the activity text is: custom (a custom status), or Playing, Streaming, Listening to, Watching or Competing in it");
 export const DiscordApp = z.object({
   id: snowflake.describe("The application id"), botUserId: snowflake,
   name: z.string().describe("The bot user's name on Discord"), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
   description: z.string().describe("The application's description (its About me)"),
-  activity: z.string().nullable().describe("Its custom status on Discord"),
-  status: AppStatus.describe("needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it"),
+  activity: z.string().nullable().describe("Its activity's text on Discord: a custom status, or what activityType says it is doing"),
+  presenceStatus: PresenceStatus,
+  activityType: ActivityType,
+  activityUrl: z.string().nullable().describe("The stream's link, for a streaming activity"),
+    status: AppStatus.describe("needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it"),
   statusDetail: z.string().nullable(),
   botId: z.string().nullable().describe("The bot it serves"),
   messageContent: z.boolean().describe("Whether the Message Content intent is on"),
@@ -295,6 +301,8 @@ const image = z.string().max(1_000_000).nullable();
 export const UpdateApp = z.object({
   name: z.string().trim().min(2).max(32).optional(), avatar: image.optional().describe("A data: URI (PNG, JPEG, GIF or WebP), or null"),
   banner: image.optional(), description: z.string().max(400).optional(), activity: z.string().max(128).nullable().optional(),
+  presenceStatus: PresenceStatus.optional(), activityType: ActivityType.optional(),
+  activityUrl: z.string().max(512).nullable().optional().describe("An https link, for streaming only (and needed for it); Discord shows the stream only for twitch.tv and youtube.com links. Another type drops it"),
 }).meta({ id: "UpdateApp" });
 export const AppGuild = z.object({ id: snowflake, name: z.string() }).meta({ id: "AppGuild" });
 export const SetBotApp = z.object({ appId: snowflake.nullable().describe("null: back to the shared camel app") }).meta({ id: "SetBotApp" });

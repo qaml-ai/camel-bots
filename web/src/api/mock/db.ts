@@ -207,7 +207,7 @@ type SeedApp = { id: string; name: string; picture: string | null; status: Disco
 /** One of the person's Discord apps, connected (`botId`: the bot it runs, if any). */
 function seedApp(now: number, app: SeedApp, botId: string | null): MockApp {
   const discordApp: DiscordApp = {
-    id: app.id, botUserId: app.id, name: app.name, avatarUrl: app.picture, bannerUrl: null, description: "", activity: null,
+    id: app.id, botUserId: app.id, name: app.name, avatarUrl: app.picture, bannerUrl: null, description: "", activity: null, presenceStatus: "online", activityType: "custom", activityUrl: null,
     status: app.status, statusDetail: app.statusDetail ?? null, botId, messageContent: false,
     interactionsUrl: `${window.location.origin}/interactions/${app.id}`,
     installUrl: `https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
@@ -272,7 +272,7 @@ export function appPicture(id: string, name: string) {
 /** A Discord app connected before, running no bot. */
 function freeApp(now: number, id: string, name: string, status: DiscordApp["status"] = "ready"): MockApp {
   const app: DiscordApp = {
-    id, botUserId: id, name, avatarUrl: appPicture(id, name), bannerUrl: null, description: "", activity: null, status,
+    id, botUserId: id, name, avatarUrl: appPicture(id, name), bannerUrl: null, description: "", activity: null, presenceStatus: "online", activityType: "custom", activityUrl: null, status,
     statusDetail: status === "needs_token" ? "Discord stopped accepting its token. It may have been reset." : null, botId: null, messageContent: false,
     interactionsUrl: `${window.location.origin}/interactions/${id}`,
     installUrl: `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,

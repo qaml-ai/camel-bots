@@ -350,6 +350,21 @@ test("Settings on its own app: the ⋯ menu, Message Content, a name and picture
   await panel.getByLabel("Custom status").fill("👋 Saying hi");
   await panel.getByRole("button", { name: "Save to Discord" }).click();
   await expect(page.getByText("Juniper Three's profile is updated in Discord")).toBeVisible();
+
+  // Its presence: a status, and Streaming with its link (shown for Streaming only, and needed).
+  await expect(panel.getByLabel("Stream link")).toHaveCount(0);
+  await panel.getByRole("combobox", { name: "Status" }).click();
+  await page.getByRole("option", { name: "Do Not Disturb" }).click();
+  await panel.getByRole("combobox", { name: "Activity" }).click();
+  await page.getByRole("option", { name: "Streaming" }).click();
+  await panel.getByLabel("Activity text").fill("Speedruns");
+  await expect(panel.getByText("On Discord: Streaming Speedruns")).toBeVisible();
+  await expect(panel.getByText("Streaming needs its stream's link.")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Save to Discord" })).toBeDisabled();
+  await panel.getByLabel("Stream link").fill("https://twitch.tv/juniper");
+  await panel.getByRole("button", { name: "Save to Discord" }).click();
+  await expect(page.getByText("Juniper Three's profile is updated in Discord").first()).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Save to Discord" })).toHaveCount(0);
 });
 
 test("Settings on a server without people's own apps: no Change, Camel's app is the only one", async ({ page }) => {
