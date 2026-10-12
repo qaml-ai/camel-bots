@@ -1585,7 +1585,10 @@ export class Builder {
             if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, permissions)} with the person to add it, then call this again`);
             throw error;
           }
-          return { bot: { id: found.id, name: found.name }, guild: args.guild, channels: channels.map(channel => ({ ...channel, botIsIn: bound.has(channel.id) })) };
+          return {
+            bot: { id: found.id, name: found.name }, guild: args.guild, channels: channels.map(channel => ({ ...channel, botIsIn: bound.has(channel.id) })),
+            note: `Private channels ${found.app.name} can't view aren't listed (Discord hides them from it). To add the bot to one, the person opens that channel's settings in Discord, then Permissions, and allows View Channel and Send Messages for ${found.app.name}; then call this again.`,
+          };
         },
       }),
       add_channel: tool({

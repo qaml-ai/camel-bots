@@ -74,8 +74,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // The user's guild list answers 429 this many times first.
   let guildsLimited = 0;
   // #general's overwrites, as own apps see them (src/discord/reach.ts): @everyone can't view or read history there, and
-  // the app's role is allowed to view it (`role`) or not.
-  let general: "open" | "hidden" | "role" = "open";
+  // the app's role is allowed to view it (`role`) or not; or, as Discord answers from 2026-11-16 (channel obfuscation),
+  // left out of the list and 403 on its own (`omitted`).
+  let general: "open" | "hidden" | "role" | "omitted" = "open";
   discord.handler = async req => {
     if (channelsFail && req.path === `/guilds/${GUILD}/channels` && req.headers.authorization === "Bot bot-token") {
       const fail = channelsFail;
@@ -124,8 +125,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
           ],
         },
         { id: "200000000000000009", name: "Voice", type: 2 },
-      ] };
+      ].filter(channel => general !== "omitted" || channel.id !== CHANNEL) };
     }
+    if (req.path === `/channels/${CHANNEL}` && general === "omitted") return { status: 403, body: { message: "Missing Access", code: 50001 } };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     if (req.path === `/guilds/${GUILD}/roles`) return { body: [{ id: GUILD, permissions: String((1 << 10) | (1 << 11) | (1 << 16)) }, { id: "800000000000000001", permissions: "0" }] };
     if (req.path.startsWith(`/guilds/${GUILD}/members/`)) return { body: { roles: ["800000000000000001"] } };
@@ -793,6 +795,20 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   ]);
   general = "role";
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/reach`)).body.blocked.map((entry: { missing: string[] }) => entry.missing), [["Read Message History"]]);
+  // Private channels its app can't view: not offered (until 2026-11-16 Discord lists them, and their overwrites say so;
+  // from then on it leaves them out, and says 403 of the channel itself); adding one says what to allow; and one it's
+  // added to still shows as blocked, by the name it had when it was added.
+  for (const mode of ["hidden", "omitted"] as const) {
+    general = mode;
+    assert.deepEqual((await call(ana, "GET", `/api/guilds/${GUILD}/channels?bot=${bot.id}`)).body.map((channel: { id: string }) => channel.id), ["200000000000000011"], mode);
+    const refused = await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL });
+    assert.equal(refused.status, 400, mode);
+    assert.equal(refused.body.error.code, "channel_hidden");
+    assert.match(refused.body.error.message, /Counter Deluxe can't see that channel: it's private\. .*allow View Channel/);
+    assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/reach`)).body.blocked, [
+      { guildId: GUILD, channelId: CHANNEL, channelName: "general", missing: ["View Channel", "Send Messages", "Read Message History"] },
+    ], mode);
+  }
   general = "open";
   await db.query(`insert into bot_unheard_channels (bot, guild, channel, last_at) values
     ($1, $2, '200000000000000011', now() - interval '5 minutes'), ($1, $2, $3, now()), ($1, $2, '200000000000000012', now() - interval '2 days')`, [bot.id, GUILD, CHANNEL]);

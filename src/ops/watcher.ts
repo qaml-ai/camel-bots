@@ -48,6 +48,7 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   app_loop: "user_fault",
   mass_moderation: "user_fault",
   missing_permissions: "user_fault",
+  hidden_channels: "user_fault",
   funnel_drop: "product_signal",
   builder_budget: "product_signal",
   builder_tool: "product_signal",
@@ -55,6 +56,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   builder_refusals: "product_signal",
   /** At 95 servers (5 from Discord's cap), a platform_fault. */
   guild_count: "product_signal",
+  /** At 9,000 users (1,000 from Discord's review line), a platform_fault. */
+  privileged_intents: "product_signal",
   silent_bot: "quiet",
   slow_drain: "quiet",
 });
@@ -102,17 +105,33 @@ export const THRESHOLDS = Object.freeze({
   camelRunSpend: { capUsd: 10_000, warn: 0.5, critical: 0.8 },
   /** The shared app's servers (read daily): Discord verification can be requested at `warn`; unverified apps stop at `cap`. */
   guilds: { warn: 75, critical: 95, cap: 100 },
+  /**
+   * The users the shared app can reach (its servers' members, summed: an upper bound): Discord reviews privileged
+   * intents (Message Content, Server Members) from `review` (changelog 2026-06-10); apply before it.
+   */
+  reach: { warn: 7_500, critical: 9_000, review: Q.PRIVILEGED_REVIEW_USERS },
 });
 
 /**
  * What the watcher reads outside Postgres, kept in ops_state for the checks, `health` and the digest: camelRun's spend
- * this month (every round), and the shared app's server count (once a day).
+ * this month (every round), and the shared app's reach (once a day).
  */
 export interface ExternalReads {
   monthSpend?: () => Promise<number>;
-  guildCount?: () => Promise<number>;
+  appReach?: () => Promise<AppReach>;
   /** The tenant's monthly cap in USD (THRESHOLDS.camelRunSpend.capUsd by default). */
   capUsd?: number;
+}
+
+/**
+ * The shared app's counts from GET /applications/@me: approximate_guild_count, approximate_user_install_count (users who
+ * installed it to their account) and approximate_user_authorization_count (users with an OAuth2 grant for it). None is
+ * the users it can reach in servers, which the review line counts (`reachableUsers` sums its servers' members instead).
+ */
+export interface AppReach {
+  guilds: number;
+  userInstalls: number | null;
+  userAuthorizations: number | null;
 }
 
 /** Read what is due and keep it in ops_state ('camelrun_spend', 'guild_count'); a failed read is logged and skipped. */
@@ -124,10 +143,13 @@ export async function refreshExternal(db: Db, reads: ExternalReads, now = new Da
     try { await save("camelrun_spend", { month: now.toISOString().slice(0, 7), spentUsd: await reads.monthSpend(), capUsd: reads.capUsd ?? THRESHOLDS.camelRunSpend.capUsd, at: now.toISOString() }); }
     catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_spend_failed", error: (error as Error).message })); }
   }
-  if (reads.guildCount) {
+  if (reads.appReach) {
     const { rows: [last] } = await db.query("select updated_at from ops_state where key = 'guild_count'");
     if (!last || now.getTime() - (last.updated_at as Date).getTime() >= 24 * 3600_000 - 60_000) {
-      try { await save("guild_count", { count: await reads.guildCount(), at: now.toISOString() }); }
+      try {
+        const read = await reads.appReach();
+        await save("guild_count", { count: read.guilds, userInstalls: read.userInstalls, userAuthorizations: read.userAuthorizations, at: now.toISOString() });
+      }
       catch (error) { console.error(JSON.stringify({ type: "ops_guild_count_failed", error: (error as Error).message })); }
     }
   }
@@ -185,7 +207,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, now), guilds(db)]);
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
   return results.flat();
 }
 
@@ -577,6 +599,36 @@ export async function guilds(db: Db): Promise<Finding[]> {
   }];
 }
 
+/** The shared app nearing Discord's privileged-intent review line (THRESHOLDS.reach): apply for the review in time. */
+export async function reach(db: Db): Promise<Finding[]> {
+  const { warn, critical, review } = THRESHOLDS.reach;
+  const { users, guilds } = await Q.reachableUsers(db);
+  if (users < warn) return [];
+  return [{
+    key: "reach:shared", check: "privileged_intents", severity: users >= critical ? "critical" : "warn", ...(users >= critical ? { class: "platform_fault" as const } : {}),
+    summary: `The camel app reaches up to ${users} users in ${guilds} servers: Discord reviews Message Content and Server Members access from ${review}; apply in the Developer Portal (App Verification) before then`,
+    detail: { users, guilds, review },
+  }];
+}
+
+/**
+ * Bots added to channels their app can't view (its gateway sent them obfuscated, src/discord/visibility.ts): they hear
+ * nothing there while their slash commands work. Someone has to allow View Channel there for the app's role.
+ */
+export async function hiddenChannels(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select d.bot, d.name, d.app, count(*)::int as n, array_agg(h.channel order by h.since) as channels, min(h.since) as since
+    from discord_hidden_channels h
+      join discord_bots d on coalesce(d.app, '') = h.app
+      join discord_bindings g on g.bot = d.bot and g.guild = h.guild and h.channel = any(g.channels)
+    group by 1, 2, 3`);
+  return rows.map(row => ({
+    key: `hidden_channels:${row.bot}`, check: "hidden_channels", severity: "warn" as const,
+    summary: `@${row.name}: added to ${row.n} channel${row.n === 1 ? "" : "s"} ${row.app ? "its own app" : "the camel app"} can't view (private), so it hears nothing there: allow View Channel there for the app`,
+    detail: { bot: row.bot, app: row.app ?? null, channels: (row.channels as string[]).slice(0, 10), since: new Date(row.since).toISOString() },
+  }));
+}
+
 export interface Reconciled {
   opened: Array<{ key: string; summary: string }>;
   resolved: Array<{ key: string; summary: string }>;
@@ -653,13 +705,13 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
 export function fixFor(check: string, detail: Record<string, unknown> | null): string {
   const about = (key: string) => typeof detail?.[key] === "string" ? ` ${detail[key]}` : "";
   switch (check) {
-    case "bot_failures": case "silent_bot": case "mass_moderation": case "missing_permissions": return `scripts/ops.ts bot${about("bot")}`;
+    case "bot_failures": case "silent_bot": case "mass_moderation": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
     case "app_status": case "app_gateway": case "app_loop": return "scripts/ops.ts apps";
     case "funnel_drop": case "signups_quiet": return "scripts/ops.ts signups";
     case "builder_budget": case "builder_refusals": return `scripts/ops.ts builder${about("user")}`;
     case "inbox_backlog": case "inbox_retries": case "inbox_dropped": return "scripts/ops.ts inbox";
     case "builder_tool": case "builder_turns": case "http_5xx": return "scripts/ops.ts errors --since 24h";
-    case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "guild_count": return "scripts/ops.ts health";
+    case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "guild_count": case "privileged_intents": return "scripts/ops.ts health";
     default: return "scripts/ops.ts findings";
   }
 }
@@ -727,7 +779,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
   const turnCounts = { failed: 0, blocked: 0 };
   for (const row of turnErrors.rows) turnCounts[turnRefused({ refusal: row.refusal === true, error: row.error }) ? "blocked" : "failed"] += row.n;
   const t = totals.rows[0];
-  const [spend, servers] = await Promise.all([external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend"), external<{ count: number }>(db, "guild_count")]);
+  const [spend, servers, reached] = await Promise.all([external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend"), external<{ count: number }>(db, "guild_count"), Q.reachableUsers(db)]);
   const { funnel } = signups;
 
   const sections: string[] = [];
@@ -779,7 +831,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
     "",
     `Users: ${t.users} in all, ${t.active} seen, ${funnel.signups} new. Live bots: ${t.live_bots}. Builder messages: ${t.builder_sends}.`,
     `Bot events: ${t.events}, ${t.failed} failed${pct(t.failed, t.events)}. Of the rest, used: ${t.used} (a command or button, or a message, reaction, join or schedule a bot did something people see for); AI working: ${t.ai} (agents' turns and tool calls); only heard: ${t.heard}; not tracked yet: ${t.untracked} (from before what bots did was recorded).`,
-    `camelRun spend ${spend ? `${spend.month}: $${spend.spentUsd.toFixed(2)} of the $${spend.capUsd} cap${pct(spend.spentUsd, spend.capUsd)}` : "not read"}. camel app servers: ${servers ? `${servers.count} of ${THRESHOLDS.guilds.cap} (unverified)` : "not read"}.`,
+    `camelRun spend ${spend ? `${spend.month}: $${spend.spentUsd.toFixed(2)} of the $${spend.capUsd} cap${pct(spend.spentUsd, spend.capUsd)}` : "not read"}. camel app servers: ${servers ? `${servers.count} of ${THRESHOLDS.guilds.cap} (unverified)` : "not read"}; users it reaches: up to ${reached.users} of the ${THRESHOLDS.reach.review} review line.`,
     `Funnel (new users): ${funnel.signups} signed up, ${funnel.builder} used the builder, ${funnel.published} published, ${funnel.installed} installed.`,
     `camel-builder tool errors: ${errors.builderTools.reduce((sum, row) => sum + row.count, 0)}; failed turns: ${turnCounts.failed}; blocked by the provider's safety filter: ${turnCounts.blocked}; API 5xx: ${errors.http5xx.reduce((sum, row) => sum + row.count, 0)}; inbox drops: ${errors.inboxDropped.reduce((sum, row) => sum + row.count, 0)}.`,
     "",

@@ -276,6 +276,7 @@ export async function health(db: Db) {
     db.query("select count(*)::int as open from ops_findings where resolved_at is null"),
   ]);
   const { rows: state } = await db.query("select key, value from ops_state where key in ('camelrun_spend', 'guild_count')");
+  const reached = await reachableUsers(db);
   const kept = (key: string) => { try { const row = state.find(entry => entry.key === key); return row ? JSON.parse(row.value) : null; } catch { return null; } };
   return {
     nodes: nodes.rows.map(row => ({ node: row.node as string, live: Boolean(row.live), heartbeatUntil: iso(row.expires_at), bots: row.bots as number, started: row.started as { sha: string | null; version: string | null; gateway: string | null; at: string } | null })),
@@ -285,8 +286,21 @@ export async function health(db: Db) {
     deploys: deploys.rows.map(row => ({ sha: row.sha as string | null, firstAt: iso(row.first_at), nodes: row.nodes as number })),
     openFindings: findings.rows[0].open as number,
     camelRunSpend: kept("camelrun_spend") as { month: string; spentUsd: number; capUsd: number; at: string } | null,
-    guilds: kept("guild_count") as { count: number; at: string } | null,
+    guilds: kept("guild_count") as { count: number; userInstalls?: number | null; userAuthorizations?: number | null; at: string } | null,
+    /** The users the shared app reaches in servers (an upper bound), against Discord's privileged-intent review line. */
+    reach: { users: reached.users, guilds: reached.guilds, unknownGuilds: reached.unknown, review: PRIVILEGED_REVIEW_USERS },
   };
+}
+
+/** Discord reviews an app's privileged intents (Message Content, Server Members) once it can reach this many users (changelog 2026-06-10). */
+export const PRIVILEGED_REVIEW_USERS = 10_000;
+
+/** The users the shared app can reach: its servers' members from GUILD_CREATE, summed (a user in two counts twice). */
+export async function reachableUsers(db: Db): Promise<{ users: number; guilds: number; unknown: number }> {
+  const { rows: [row] } = await db.query(`
+    select coalesce(sum(member_count), 0)::int as users, count(*)::int as guilds, count(*) filter (where member_count is null)::int as unknown
+    from discord_guilds where installed`);
+  return { users: row.users, guilds: row.guilds, unknown: row.unknown };
 }
 
 export async function findings(db: Db, days = 7) {

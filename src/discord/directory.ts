@@ -9,6 +9,7 @@ import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { Limits, isSnowflake } from "./api.ts";
 import type { GuildDetails } from "./guilds.ts";
 import { BOT_ID } from "./validate.ts";
+import type { ChannelVisibility } from "./visibility.ts";
 
 export interface BotProfile {
   /** The id used in events and custom-id namespaces. */
@@ -92,6 +93,11 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    */
   guildInstalled(guild: Snowflake, name: string, details?: GuildDetails): Promise<void>;
   guildRemoved(guild: Snowflake): Promise<void>;
+  /**
+   * Which channels an app's gateway sent obfuscated (it can't view them) and which in full (visibility.ts), for the
+   * channels bots are added to: `app` null for the shared app.
+   */
+  channelVisibility?(app: Snowflake | null, seen: ChannelVisibility): Promise<void>;
 }
 
 /** A channel, thread or role a bot made (or is making: `channel` null until Discord answers). */

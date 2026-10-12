@@ -20,3 +20,4 @@ export * from "./threads.ts";
 export * from "./validate.ts";
 export * from "./vault.ts";
 export * from "./verify.ts";
+export * from "./visibility.ts";

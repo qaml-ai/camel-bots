@@ -520,10 +520,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
     external: {
       monthSpend: () => opsCamelRun.monthSpend(),
-      guildCount: async () => {
-        const app = await rest.get<{ approximate_guild_count?: number }>("/applications/@me");
+      appReach: async () => {
+        const app = await rest.get<{ approximate_guild_count?: number; approximate_user_install_count?: number; approximate_user_authorization_count?: number }>("/applications/@me");
         if (typeof app.approximate_guild_count !== "number") throw new Error("Discord's application has no approximate_guild_count");
-        return app.approximate_guild_count;
+        const count = (value: unknown) => (typeof value === "number" ? value : null);
+        return { guilds: app.approximate_guild_count, userInstalls: count(app.approximate_user_install_count), userAuthorizations: count(app.approximate_user_authorization_count) };
       },
       ...(config.ops?.camelRunCapUsd ? { capUsd: config.ops.camelRunCapUsd } : {}),
     },
