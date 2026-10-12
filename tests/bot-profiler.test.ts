@@ -242,8 +242,9 @@ test("a run's limit: sized to its most at the catalog's prices, at most $0.10, t
   const big = await bot({ name: "big", versions: [{ script: "x".repeat(150_000) }] });
   await profiler().run();
   assert.ok(errors.some(line => line.includes("bot_insight_input_cut") && line.includes(big)));
-  assert.deepEqual(camelRun.runs.at(-1).spendLimit, { usd: 0.1 });
-  assert.match(camelRun.runs.at(-1).input, /\[code cut here: [\d,]+ of 150,000 characters\]/);
+  const read = camelRun.runs.find(run => /\nName: big\n/.test(run.input));
+  assert.deepEqual(read.spendLimit, { usd: 0.1 });
+  assert.match(read.input, /\[code cut here: [\d,]+ of 150,000 characters\]/);
 });
 
 test("an answer off the lists is dropped, and a line with mentions, ids or URLs is cleaned", async () => {
@@ -462,9 +463,9 @@ test("a failed run keeps the bot's earlier insight, shown stale until a retry su
 test("stopped (a drain) or its lease lost, a round ends at its next bot, its model call abandoned", async () => {
   for (const name of ["s1", "s2", "s3"]) await bot({ name });
   camelRun.delay((method, path) => method === "POST" && path === "/v1/runs" ? 300 : 0);
+  const asked = () => camelRun.calls.filter(call => call.path === "/v1/runs").length;
+  const before = asked();
   try {
-    const asked = () => camelRun.calls.filter(call => call.path === "/v1/runs").length;
-    const before = asked();
     const sweep = profiler();
     const round = sweep.run();
     while (asked() === before) await new Promise(resolve => setTimeout(resolve, 5));
@@ -476,12 +477,15 @@ test("stopped (a drain) or its lease lost, a round ends at its next bot, its mod
     assert.equal((await spend()).usd, 0.05);
     assert.equal(await sweep.run(), undefined);
   } finally {
+    // The abandoned request still reaches the fake, 300 ms on: waited for here, so it never lands in a later test's runs.
+    const landed = Date.now() + 5_000;
+    while (camelRun.runs.length < camelRun.calls.filter(call => call.path === "/v1/runs").length - before && Date.now() < landed) await new Promise(resolve => setTimeout(resolve, 5));
     camelRun.delay(() => 0);
   }
 
   // Another node took the lease: this one profiles no further.
-  let asked = 0;
-  ownership.holds = () => asked++ < 1;
+  let checks = 0;
+  ownership.holds = () => checks++ < 1;
   try {
     const lost = await profiler().run();
     assert.deepEqual([lost?.stopped, lost?.profiled], [true, 1]);
@@ -505,7 +509,7 @@ test("the model: GPT-6 Luna on our OpenAI key, else through OpenRouter, or PROFI
   const id = await bot({ name: "routed" });
   const round = await profiler().run();
   assert.deepEqual([round?.model, round?.profiled], ["openrouter/openai/gpt-6-luna", 1]);
-  assert.equal(camelRun.runs.at(-1).model, "openrouter/openai/gpt-6-luna");
+  assert.deepEqual(camelRun.runs.filter(run => /\nName: routed\n/.test(run.input)).map(run => run.model), ["openrouter/openai/gpt-6-luna"]);
   assert.equal((await insightOf(id)).model, "openrouter/openai/gpt-6-luna");
 });
 
