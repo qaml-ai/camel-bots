@@ -3,7 +3,8 @@
 # Usage: infra/secrets.sh status                 which secrets have a value (from their versions, not their values);
 #                                                fails if one every task gets has none (optional ones may be unset)
 #        infra/secrets.sh status <VARIABLE>...   fails unless each of these has a value
-#        infra/secrets.sh set <VARIABLE>         reads the value from stdin (hidden at a terminal) and stores it
+#        infra/secrets.sh set <VARIABLE>         reads the value from stdin (hidden at a terminal) and stores it;
+#                                                GITHUB_APP_PRIVATE_KEY only from a file: set ... < key.pem
 # Tasks read secrets only when they start: after changing one, redeploy (infra/ecs-deploy.sh <running tag>).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -33,6 +34,7 @@ set)
   name=${2:-}
   settable=("${MANUAL_SECRETS[@]}" "${OPTIONAL_SECRETS[@]}")
   [[ " ${settable[*]} " == *" $name "* ]] || { echo "usage: $0 set <$(IFS='|'; echo "${settable[*]}")>" >&2; exit 2; }
+  if [[ $name == GITHUB_APP_PRIVATE_KEY && -t 0 ]]; then echo "GITHUB_APP_PRIVATE_KEY is several lines: $0 set $name < key.pem" >&2; exit 2; fi
   if [[ -t 0 ]]; then read -rs -p "$name (input hidden): " value; echo; else value=$(cat); fi
   value=${value%$'\n'}
   [[ -n "$value" ]] || { echo "Empty value; nothing stored." >&2; exit 1; }
@@ -41,8 +43,11 @@ set)
   if [[ $name == OPS_READ_TOKEN && ! $value =~ ^[0-9A-Za-z_-]{32,}(,[0-9A-Za-z_-]{32,})*$ ]]; then
     echo "OPS_READ_TOKEN must be comma-separated tokens of at least 32 characters each (openssl rand -hex 32)." >&2; exit 1
   fi
-  if [[ $name == GITHUB_TRIAGE_TOKEN && ! $value =~ ^github_pat_[0-9A-Za-z_]+$ ]]; then
-    echo "GITHUB_TRIAGE_TOKEN must be a fine-grained GitHub token (github_pat_...)." >&2; exit 1
+  if [[ $name =~ ^GITHUB_APP_(INSTALLATION_)?ID$ && ! $value =~ ^[0-9]+$ ]]; then echo "$name must be digits." >&2; exit 1; fi
+  # A PEM, newlines kept: a BEGIN line, base64 lines, the matching END line.
+  pem=$'^-----BEGIN ([A-Z ]*)PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+\n-----END ([A-Z ]*)PRIVATE KEY-----$'
+  if [[ $name == GITHUB_APP_PRIVATE_KEY ]] && ! [[ $value =~ $pem && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]]; then
+    echo "GITHUB_APP_PRIVATE_KEY must be a PEM private key (-----BEGIN ... PRIVATE KEY----- to -----END ... PRIVATE KEY-----)." >&2; exit 1
   fi
   file=$(mktemp); trap 'rm -f "$file"' EXIT; chmod 600 "$file"
   printf %s "$value" > "$file"
