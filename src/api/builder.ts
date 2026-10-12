@@ -1384,9 +1384,12 @@ export class Builder {
           command: schema.Optional(schema.String({ description: "command: the command's name" })),
           options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options" })),
           customId: schema.Optional(schema.String({ description: "interaction: the component's customId" })),
-          values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values" })),
+          values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values (a member, role or channel select's: you, alex, sam, a role's or channel's name, or an id)" })),
           messageId: schema.Optional(schema.String({ description: "interaction: the id of the message the component is on (an action's id)" })),
-          fields: schema.Optional(schema.Record(schema.String(), schema.String(), { description: "interaction: a command's form (manifest modal), submitted: customId is the command's name, fields by field id" })),
+          fields: schema.Optional(schema.Record(schema.String(), schema.String(), { description: "interaction: a form, submitted: a command's (customId its name) or a button's (modal its name, customId and messageId the button's); text inputs and radio choices by field id" })),
+          selected: schema.Optional(schema.Record(schema.String(), schema.Array(schema.String()), { description: "interaction: a form's selects and checkbox groups by field id (member, role, channel selects: names or ids, as values)" })),
+          checked: schema.Optional(schema.Record(schema.String(), schema.Boolean(), { description: "interaction: a form's checkboxes by field id" })),
+          modal: schema.Optional(schema.String({ description: "interaction: the manifest modal (by name) a button opened, to submit it" })),
           replyTo: schema.Optional(schema.String({ description: "message: the id of the bot's message it replies to (a reply addresses the bot)" })),
           as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam")], { description: "Say it as someone else in the server (Alex or Sam), not the person" })),
           channel: schema.Optional(schema.Union([schema.Literal("try"), schema.Literal("general")], { description: "In the test channel's other channel (#general), not its own (try)" })),
@@ -1395,7 +1398,7 @@ export class Builder {
           attachments: schema.Optional(schema.Array(schema.Object({
             path: schema.String({ description: "A file of yours, under /workspace or /bot" }),
             voice: schema.Optional(schema.Number({ description: "Send it as a voice message this many seconds long (an audio file)" })),
-          }), { description: "message: files to attach (10 at most, 20 MB each), as the person would in Discord; command: the files for its attachment options, in order" })),
+          }), { description: "message: files to attach (10 at most, 20 MB each), as the person would in Discord; command: the files for its attachment options, in order; interaction: a form's file fields', in order" })),
         }),
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,

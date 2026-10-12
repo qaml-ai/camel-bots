@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { api, type PreviewFile, type PreviewPlace, type PreviewRequest, type PreviewRun } from "@/api";
 import { errorText } from "@/api/queries";
+import type { FormAnswers } from "./form-dialog";
 import { previewEntries, type EntryWords, type LocalRun, type PreviewEntry } from "./preview-entries";
 
 export type { PreviewEntry } from "./preview-entries";
@@ -113,8 +114,16 @@ export function usePreview(botId: string, words: EntryWords) {
     /** A command; `files` (uploaded) fill its attachment options, in order. */
     sendCommand: (command: string, options: Record<string, string | number | boolean>, place: PreviewPlace = {}, files: readonly PreviewFile[] = []) =>
       run({ kind: "command", command, options, ...(files.length ? { attachments: files.map((file) => file.id) } : {}), ...place }, undefined, files),
-    /** A command's form, submitted. */
-    submitForm: (command: string, fields: Record<string, string>, place: PreviewPlace = {}) => run({ kind: "interaction", customId: command, fields, ...place }),
+    /**
+     * A form, submitted: a command's (`customId` its name), or one a button opened (`modal` its name, `customId` and
+     * `messageId` the button's); its file fields' uploads in order.
+     */
+    submitForm: (customId: string, answers: FormAnswers, place: PreviewPlace = {}, from: { modal?: string; messageId?: string } = {}) =>
+      run({
+        kind: "interaction", customId, fields: answers.fields,
+        ...(Object.keys(answers.selected).length ? { selected: answers.selected } : {}), ...(Object.keys(answers.checked).length ? { checked: answers.checked } : {}),
+        ...(answers.files.length ? { attachments: answers.files.map((file) => file.id) } : {}), ...from, ...place,
+      }, undefined, answers.files),
     click: (customId: string, label: string, values?: string[], messageId?: string, place: PreviewPlace = {}) =>
       run({ kind: "interaction", customId, values, ...(messageId ? { messageId } : {}), ...place }, label),
     fire: (schedule: string) => run({ kind: "schedule", schedule }),

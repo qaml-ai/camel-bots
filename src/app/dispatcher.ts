@@ -235,12 +235,13 @@ export class Dispatcher {
     const { directory, apps } = this.options.discord;
     const app = (await directory.bot(event.bot))?.app;
     const capabilities = { channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true };
+    const modals = Object.keys(manifest.modals ?? {});
     // Its moderation and role actions go in its logs, with the handler's own.
     const log = (message: string) => { logs.push({ level: "info", message: `camel: ${message}`, at: Date.now() }); };
-    if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities, log });
+    if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log });
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
-    return new DiscordBotHost({ ...this.options.discord, rest: client.rest, applicationId: app, event, capabilities, log });
+    return new DiscordBotHost({ ...this.options.discord, rest: client.rest, applicationId: app, event, capabilities, modals, log });
   }
 
   private async runHere(event: BotEvent): Promise<Dispatched> {

@@ -431,6 +431,93 @@ test("who and where: others in the server, the other channel, replies to the bot
   assert.equal(await said({ content: "Pebble, hi" }), `Ana in ${PREVIEW_CHANNEL} mentions=true reply=- text="Pebble, hi"`);
 });
 
+const FORMS = `
+  import type { Bot, Manifest } from "camel-bots";
+  export const manifest = {
+    commands: [{ name: "panel", description: "Panel" }, { name: "join", description: "Join", modal: "apply", ephemeral: true }, { name: "broken", description: "Broken" }],
+    modals: {
+      apply: { title: "Apply", fields: [
+        { id: "why", label: "Why?", style: "paragraph", min: 3 },
+        { id: "team", label: "Team", type: "radio", options: [{ label: "Mods", value: "mods" }, { label: "Events", value: "events" }] },
+        { id: "vouch", label: "Who vouches", type: "mentionableSelect", required: false, min: 0, max: 2 },
+        { id: "rules", label: "I read the rules", type: "checkbox" },
+        { id: "proof", label: "Proof", type: "file", required: false, min: 0, fileTypes: ["image"] },
+      ] },
+    },
+  } satisfies Manifest;
+  export default {
+    async command(event, ctx) {
+      if (event.name === "broken") return ctx.reply({ components: [{ type: "row", components: [{ type: "button", customId: "x", label: "X", modal: "missing" }] }] });
+      await ctx.reply({ components: [
+        { type: "row", components: [{ type: "button", customId: "apply:1", label: "Apply", modal: "apply" }] },
+        { type: "row", components: [{ type: "roleSelect", customId: "roles", max: 2 }] },
+      ] });
+    },
+    async interaction(event, ctx) {
+      const { customId, modal, values, fields, selected, checked, resolved } = event;
+      const files = event.files && Object.fromEntries(Object.entries(event.files).map(([id, list]) => [id, list.map(file => file.name)]));
+      await ctx.reply(JSON.stringify({ customId, modal, values, fields, selected, checked, files, resolved }));
+    },
+  } satisfies Bot;`;
+
+test("forms and pickers in previews: a button opens its form by name, the submit's values; member, role and channel selects by name", async () => {
+  const bot = (await call("POST", "/api/bots", { name: "former", description: "Forms" })).body as { id: string; name: string };
+  const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
+  const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    return result.error ? result.text : JSON.parse(result.text);
+  };
+  await tool("open_bot", { bot: "former" });
+  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
+  const volume = camelRun.volumes.get(volumeId)!;
+  volume.files.set("/bot.ts", { content: Buffer.from(FORMS), version: ++volume.seq });
+  volume.files.set("/cat.png", { content: Buffer.from([137, 80, 78, 71]), version: ++volume.seq });
+  const got = (run: { actions: Array<{ message: { content: string } }> } | string) => (typeof run === "string" ? run : JSON.parse(run.actions[0]!.message.content));
+
+  const panel = await tool("preview", { bot: "former", kind: "command", command: "panel" });
+  assert.equal(panel.outcome.ok, true, panel.outcome.error);
+  const [buttonRow, selectRow] = panel.actions[0].message.components;
+  assert.deepEqual(buttonRow.components[0], { type: "button", label: "Apply", style: "primary", customId: "apply:1", modal: "apply" }, "the panel draws it as the bot wrote it");
+  assert.deepEqual(selectRow.components[0], { type: "roleSelect", customId: "roles", min: 1, max: 2 });
+  const messageId = panel.actions[0].id;
+
+  // The form, submitted: as the live edge reads it.
+  const submitted = await tool("preview", {
+    bot: "former", kind: "interaction", modal: "apply", customId: "apply:1", messageId,
+    fields: { why: "I like it", team: "mods" }, selected: { vouch: ["sam", "moderator"] }, checked: { rules: true }, attachments: [{ path: "/bot/cat.png" }],
+  });
+  assert.equal(submitted.outcome.ok, true, submitted.outcome.error);
+  assert.deepEqual(got(submitted), {
+    customId: "apply:1", modal: "apply", fields: { why: "I like it", team: "mods" }, selected: { vouch: ["200000000000000102", "100000000000000011"] }, checked: { rules: true },
+    files: { proof: ["cat.png"] },
+    resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam" } }, roles: { "100000000000000011": { id: "100000000000000011", name: "Moderator" } } },
+  });
+  assert.match((await tool("preview_transcript", { bot: "former", limit: 1 })).runs, /submitted form apply \(from apply:1\) \(why="I like it", team="mods", vouch=\[sam, moderator\], rules=true, file cat\.png\)/);
+  // Checked as Discord's modal would be.
+  assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "apply", customId: "apply:1", fields: { why: "hi", team: "mods" } }), /Why\? takes 3 to 4000 characters/);
+  assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "apply", customId: "apply:1", fields: { why: "Because" } }), /The form needs Team/);
+  assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "apply", customId: "apply:1", fields: { why: "Because", team: "admins" } }), /Team: choose one of mods, events/);
+  assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "apply", customId: "apply:1", fields: { why: "Because", team: "mods", age: "3" } }), /The form has no field age/);
+  assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "nope", customId: "x", fields: {} }), /The manifest has no modal "nope"/);
+
+  // A command that opens the form by name; its submit is private, as the command is.
+  assert.match(await tool("preview", { bot: "former", kind: "command", command: "join" }), /\/join opens a form/);
+  const joined = await tool("preview", { bot: "former", kind: "interaction", customId: "join", fields: { why: "Because", team: "events" } });
+  assert.equal(joined.actions[0].message.ephemeral, true);
+  assert.deepEqual(got(joined).fields, { why: "Because", team: "events" });
+
+  // A role select's choices, by name: ids, and resolved names them (the select found on the message it is on).
+  const picked = await tool("preview", { bot: "former", kind: "interaction", customId: "roles", messageId, values: ["moderator", "member"] });
+  assert.deepEqual(got(picked), {
+    customId: "roles", values: ["100000000000000011", "100000000000000012"],
+    resolved: { roles: { "100000000000000011": { id: "100000000000000011", name: "Moderator" }, "100000000000000012": { id: "100000000000000012", name: "Member" } } },
+  });
+  // A button naming a form the manifest doesn't have is refused as the live host refuses it.
+  const broken = await tool("preview", { bot: "former", kind: "command", command: "broken" });
+  assert.match(broken.outcome.error, /the manifest has no modal "missing" \(its modals: apply\)/);
+});
+
 const DATA = `
   import type { Bot, Manifest } from "camel-bots";
   export const manifest = { commands: [{ name: "add", description: "Add" }] } satisfies Manifest;

@@ -46,3 +46,38 @@ test("a layout shows its container, section, thumbnail, gallery, spoiler and sep
   await expect(replies).toHaveCount(3);
   await expect(replies.last()).toContainText("You picked reader.");
 });
+
+test("a button opens the manifest's form, filled in as Discord shows it; a role select offers the test server's roles", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast");
+  await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
+  await message(page).fill("@penny add the rules");
+  await message(page).press("Enter");
+  const channel = panel(page, "penny");
+  const replies = channel.getByRole("article", { name: "camel" });
+  await expect(replies).toHaveCount(1);
+
+  // The form opens from the button, without running the bot; Submit waits for what's required.
+  await replies.first().getByRole("button", { name: "Apply to be a mod" }).click();
+  const form = page.getByRole("dialog", { name: "Become a moderator" });
+  await expect(form).toBeVisible();
+  await expect(form.getByText("Tell us a little about you.")).toBeVisible();
+  const submit = form.getByRole("button", { name: "Submit" });
+  await expect(submit).toBeDisabled();
+  await form.getByLabel("Why do you want to help?").fill("I like helping");
+  await form.getByRole("radio", { name: "Evenings" }).check();
+  await expect(submit).toBeEnabled();
+  await form.getByRole("checkbox", { name: "I've read the rules" }).check();
+  await form.getByRole("combobox").click();
+  await page.getByRole("option", { name: "Sam" }).click();
+  await submit.click();
+  await expect(form).toHaveCount(0);
+  await expect(replies).toHaveCount(2, { timeout: 10_000 });
+  await expect(channel).toContainText("filled in “Apply to be a mod”'s form");
+  await expect(replies.last()).toContainText("Thanks for applying");
+  await expect(replies.last()).toContainText("I like helping · pm · sam · rules");
+
+  // A role select lists the test server's roles.
+  await replies.first().getByRole("combobox").filter({ hasText: "Pick a role" }).click();
+  await page.getByRole("option", { name: "@Moderator" }).click();
+  await expect(replies.last()).toContainText("You picked moderator.");
+});

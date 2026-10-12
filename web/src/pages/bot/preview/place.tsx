@@ -1,14 +1,8 @@
 import { Hash, X } from "lucide-react";
-import { useState } from "react";
-import type { CommandModal, PreviewPlace } from "@/api";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { PreviewPlace } from "@/api";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 /**
@@ -61,47 +55,5 @@ export function ReplyingTo({ author, text, onCancel }: { author: string; text: s
         <X className="size-3.5" />
       </button>
     </div>
-  );
-}
-
-/** A command's form, as Discord opens it: its fields, then Submit (the bot's interaction, with them). */
-export function CommandForm({ command, modal, onSubmit, onClose }: { command: string; modal: CommandModal; onSubmit: (fields: Record<string, string>) => void; onClose: () => void }) {
-  const [values, setValues] = useState<Record<string, string>>({});
-  const missing = modal.fields.some((field) => field.required !== false && !values[field.id]?.trim());
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-[440px]">
-        <DialogHeader>
-          <DialogTitle>{modal.title}</DialogTitle>
-          <DialogDescription>{command}'s form, as Discord shows it.</DialogDescription>
-        </DialogHeader>
-        <form
-          className="grid gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (missing) return;
-            onSubmit(values);
-          }}
-        >
-          {modal.fields.map((field) => {
-            const props = {
-              id: `form-${field.id}`, value: values[field.id] ?? "", placeholder: field.placeholder, required: field.required !== false,
-              minLength: field.min, maxLength: field.max,
-              onChange: (event: { target: { value: string } }) => setValues((current) => ({ ...current, [field.id]: event.target.value })),
-            };
-            return (
-              <div key={field.id} className="grid gap-1.5">
-                <Label htmlFor={`form-${field.id}`}>{field.label}{field.required !== false ? <span className="text-destructive"> *</span> : null}</Label>
-                {field.style === "paragraph" ? <Textarea {...props} rows={4} /> : <Input {...props} />}
-              </div>
-            );
-          })}
-          <DialogFooter>
-            <Button type="button" variant="grey" onClick={onClose}>Cancel</Button>
-            <Button type="submit" variant="blurple" disabled={missing}>Submit</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

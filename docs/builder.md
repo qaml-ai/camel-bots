@@ -40,8 +40,8 @@ Discord app of their own, with top-level commands (`/<command>`).
   `kind: "tool"` (`tool`, `args`) calls one of the bot's tools.
 - A preview can be said as someone else in the server (`as`: `alex` or `sam`) or in the test channel's other channel
   (`channel: "general"`); a message can reply to one of the bot's (`replyTo`: its id, which addresses the bot); and a
-  command's form (a manifest modal) is submitted as `kind: "interaction"`, `customId` the command's name, with
-  `fields`. Under its own app without Message Content, a message that doesn't mention the bot reaches it blank.
+  form is submitted as `kind: "interaction"` with `fields`, `selected`, `checked` (and `attachments` for file fields):
+  a command's with `customId` its name, a button's with `modal`, `customId` and `messageId`. Under its own app without Message Content, a message that doesn't mention the bot reaches it blank.
 - A preview's `ctx.schedule` sets the test data's own schedules and alarms (`kind: "schedule"` fires one now;
   `preview_transcript` lists them).
 - `preview_data`: the bot's test data: its tables without `sql`, or what one SELECT finds.
@@ -210,8 +210,14 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   fields: [{ name, value, inline }], footer: { text }, image: { url }, thumbnail: { url } }`. Components are rows:
   `{ type: "row", components: [...] }` with buttons `{ type: "button", customId, label, style: "primary" |
   "secondary" | "success" | "danger" }` (or `{ type: "button", url, label, style: "link" }`) and selects
-  `{ type: "select", customId, placeholder, options: [{ label, value, description }], min, max }`. `ephemeral`
-  only on replies to commands and components.
+  `{ type: "select", customId, placeholder, options: [{ label, value, description }], min, max }`, or
+  `userSelect`, `roleSelect`, `mentionableSelect`, `channelSelect` (`defaults`, `channelTypes`): their `values` are
+  ids, which `event.resolved` names. `ephemeral` only on replies to commands and components.
+- Forms: `manifest.modals: { apply: { title, fields } }`; a button `{ type: "button", customId, label, modal: "apply" }`
+  opens it (handlers can't open one). 1-5 fields `{ id, label, description? }` of `type` input (default; `style`,
+  `min`, `max`), select (`options`), userSelect…, file (`fileTypes`), radio, checkboxes, checkbox, or
+  `{ type: "text", content }`. The submit: `event.modal`, the button's `customId`, `fields` (text, radio),
+  `selected`, `checked`, `files`.
 - Build panels (tickets, rules, role pickers, dashboards, menus) as layouts (Discord's Components V2), not embeds
   unless asked: `{ layout: [...], files?, ephemeral? }` of `{ type: "container", accentColor, components }`,
   `{ type: "section", text: [1-3 strings], accessory: { type: "thumbnail", url } or a button }`,

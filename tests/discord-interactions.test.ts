@@ -6,7 +6,7 @@ import type { CommandEvent, InteractionEvent } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
 import { nodeListener } from "../src/discord/http.ts";
-import { NOT_AVAILABLE, NOT_OURS, TOO_SLOW, createInteractionHandler } from "../src/discord/interactions.ts";
+import { FORM_GONE, NOT_AVAILABLE, NOT_OURS, TOO_SLOW, createInteractionHandler } from "../src/discord/interactions.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 
@@ -33,7 +33,17 @@ await directory.setManifest("mochi1", {
     { name: "give", description: "Give a role", options: [{ name: "role", description: "Role", type: "role" }, { name: "who", description: "Whom", type: "mentionable" }] },
     { name: "purge", description: "Mods only", requires: ["manageMessages"] },
     { name: "report", description: "Mods' form", requires: ["kick"], modal: { title: "Report", fields: [{ id: "x", label: "X" }] } },
+    { name: "apply", description: "Apply", modal: "apply" },
   ],
+  modals: {
+    apply: { title: "Apply", fields: [
+      { type: "text", content: "Tell us about you" },
+      { id: "why", label: "Why?", style: "paragraph" },
+      { id: "team", label: "Team", type: "radio", options: [{ label: "Mods", value: "mods" }, { label: "Events", value: "events" }] },
+      { id: "who", label: "Who vouches", type: "userSelect", required: false, min: 0, max: 2 },
+      { id: "rules", label: "I read the rules", type: "checkbox" },
+    ] },
+  },
 });
 
 let dispatched: Array<CommandEvent | InteractionEvent> = [];
@@ -498,4 +508,59 @@ test("a button in a container round-trips to its bot, and edits its layout messa
   assert.deepEqual([edit!.body.flags, edit!.body.content], [V2, null]);
   assert.equal(edit!.body.components[0].components[0].accessory.label, "Opened ✓");
   assert.equal(follow!.body.flags, V2 | 64);
+});
+
+test("a button that opens a form: the edge answers with the released version's modal, and the submit is the bot's", async () => {
+  const opened = await post(component("f:mochi1:apply:ticket:7"));
+  assert.equal(opened.body.type, 9);
+  assert.equal(opened.body.data.custom_id, "f:mochi1:apply:ticket:7", "its submit names the form and the button");
+  assert.deepEqual(opened.body.data.components.map((c: { type: number; component?: { type: number } }) => c.component?.type ?? c.type), [10, 4, 21, 5, 23]);
+  assert.equal(dispatched.length, 0, "the bot doesn't run to open it");
+  assert.equal(fake.requests.length, 0);
+
+  const message = snowflake();
+  const submitted = await post({
+    ...component("f:mochi1:apply:ticket:7"), type: 5, message: { id: message },
+    data: {
+      custom_id: "f:mochi1:apply:ticket:7",
+      components: [
+        { type: 10, id: 1 },
+        { type: 18, component: { type: 4, custom_id: "why", value: "I like it" } },
+        { type: 18, component: { type: 21, custom_id: "team", value: "mods" } },
+        { type: 18, component: { type: 5, custom_id: "who", values: ["300000000000000002"] } },
+        { type: 18, component: { type: 23, custom_id: "rules", value: true } },
+      ],
+      resolved: { users: { "300000000000000002": { id: "300000000000000002", username: "bo", global_name: "Bo" } } },
+    },
+  });
+  assert.deepEqual(submitted.body, { type: 6 }, "a form from a message's button leaves the message as it is");
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as InteractionEvent;
+  assert.deepEqual(
+    { customId: event.customId, modal: event.modal, fields: event.fields, selected: event.selected, checked: event.checked, resolved: event.resolved, message: event.message },
+    {
+      customId: "ticket:7", modal: "apply", fields: { why: "I like it", team: "mods" }, selected: { who: ["300000000000000002"] }, checked: { rules: true },
+      resolved: { users: { "300000000000000002": { id: "300000000000000002", name: "Bo" } } }, message: { id: message },
+    },
+  );
+});
+
+test("a form the released version no longer has is gone; another bot's form never routes here; a command opens a form by name", async () => {
+  assert.deepEqual((await post(component("f:mochi1:retired:x"))).body, { type: 4, data: { content: FORM_GONE, flags: 64 } });
+  assert.equal((await post(component("f:away1:apply:x"))).body.data.content, NOT_AVAILABLE, "a bot not in the server");
+  const opened = await post(command("mochi", "apply"));
+  assert.equal(opened.body.type, 9);
+  assert.equal(opened.body.data.custom_id, "m:mochi1:apply");
+  assert.equal(opened.body.data.title, "Apply");
+  assert.equal(dispatched.length, 0);
+});
+
+test("member, role and channel selects: their ids as values, and resolved names them", async () => {
+  await post({
+    ...component("b:mochi1:roles"),
+    data: { custom_id: "b:mochi1:roles", component_type: 6, values: ["400000000000000001"], resolved: { roles: { "400000000000000001": { id: "400000000000000001", name: "Gamer" } } } },
+  });
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as InteractionEvent;
+  assert.deepEqual([event.customId, event.values, event.resolved], ["roles", ["400000000000000001"], { roles: { "400000000000000001": { id: "400000000000000001", name: "Gamer" } } }]);
 });

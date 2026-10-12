@@ -9,13 +9,15 @@
  * guild).
  */
 
-import type { BotManifest, BotModal, CommandEvent, CommandPermission, Resolved, Snowflake } from "../types.ts";
+import type { BotManifest, CommandEvent, CommandPermission, Resolved, Snowflake } from "../types.ts";
 import {
-  CommandType, ComponentType, Limits, OptionType, Permissions, ResponseType, displayName,
+  CommandType, Limits, OptionType, Permissions, displayName,
   type RawApplicationCommand, type RawCommandOptionDef, type RawMember, type RawResolved,
 } from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import { ROLE_PERMISSION_BITS } from "./manage.ts";
+import { modalProblems } from "./modals.ts";
+import { MODAL_NAME } from "./validate.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 import { discordFailure } from "./apps.ts";
 
@@ -33,7 +35,6 @@ type ManifestOption = NonNullable<ManifestCommand["options"]>[number];
 
 /** Discord's rule for chat-input names, as the runtime's manifest schema has it: lowercase letters (any script), digits, - and _. */
 const COMMAND_NAME = /^[-_\p{Ll}\p{N}]{1,32}$/u;
-const FIELD_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const OPTION_TYPES: Record<ManifestOption["type"], number> = {
   string: OptionType.STRING,
   integer: OptionType.INTEGER,
@@ -162,33 +163,21 @@ export function manifestProblems(manifest: BotManifest): string[] {
     }
     if (command?.modal !== undefined) {
       if (options.length) problems.push(`${at}: a command with a modal has no options`);
-      problems.push(...modalProblems(`${at}.modal`, command.modal));
+      if (typeof command.modal === "string") {
+        if (!manifest.modals?.[command.modal]) problems.push(`${at}.modal: the manifest has no modal "${command.modal}"`);
+      } else problems.push(...modalProblems(`${at}.modal`, command.modal));
     }
   }
-  return problems;
-}
-
-function modalProblems(at: string, modal: BotModal): string[] {
-  const problems: string[] = [];
-  if (typeof modal !== "object" || modal === null) return [`${at} must be an object`];
-  if (typeof modal.title !== "string" || modal.title.length < 1 || modal.title.length > Limits.modalTitle) problems.push(`${at}: the title must be 1-${Limits.modalTitle} characters`);
-  if (!Array.isArray(modal.fields) || modal.fields.length < 1 || modal.fields.length > Limits.modalFields) return [...problems, `${at}: 1-${Limits.modalFields} fields`];
-  const ids = new Set<string>();
-  for (const [i, field] of modal.fields.entries()) {
-    const fat = `${at}.fields[${i}]`;
-    if (typeof field?.id !== "string" || !FIELD_ID.test(field.id)) problems.push(`${fat}: the id must be 1-40 letters, digits, - or _`);
-    else if (ids.has(field.id)) problems.push(`${fat}: the id ${field.id} is used twice`);
-    else ids.add(field.id);
-    if (typeof field?.label !== "string" || field.label.length < 1 || field.label.length > Limits.modalLabel) problems.push(`${fat}: the label must be 1-${Limits.modalLabel} characters`);
-    if (field?.style !== undefined && field.style !== "short" && field.style !== "paragraph") problems.push(`${fat}: the style must be short or paragraph`);
-    if (field?.required !== undefined && typeof field.required !== "boolean") problems.push(`${fat}: required must be a boolean`);
-    if (field?.placeholder !== undefined && (typeof field.placeholder !== "string" || field.placeholder.length > Limits.textInputPlaceholder)) {
-      problems.push(`${fat}: the placeholder must be at most ${Limits.textInputPlaceholder} characters`);
+  if (manifest.modals !== undefined) {
+    if (typeof manifest.modals !== "object" || manifest.modals === null || Array.isArray(manifest.modals)) problems.push("modals must be an object of forms by name");
+    else {
+      const named = Object.entries(manifest.modals);
+      if (named.length > Limits.modals) problems.push(`a bot can have at most ${Limits.modals} modals (it has ${named.length})`);
+      for (const [name, modal] of named) {
+        if (!MODAL_NAME.test(name)) problems.push(`modals.${name}: the name must be 1-32 lowercase letters, digits, - or _`);
+        problems.push(...modalProblems(`modals.${name}`, modal));
+      }
     }
-    const min = field?.min ?? 0;
-    const max = field?.max ?? Limits.textInputValue;
-    if (!Number.isInteger(min) || min < 0 || min > Limits.textInputValue) problems.push(`${fat}: min must be an integer from 0 to ${Limits.textInputValue}`);
-    if (!Number.isInteger(max) || max < 1 || max > Limits.textInputValue || max < min) problems.push(`${fat}: max must be an integer from max(1, min) to ${Limits.textInputValue}`);
   }
   return problems;
 }
@@ -201,30 +190,6 @@ export function modalCustomId(bot: string, command: string): string {
 export function parseModalCustomId(customId: string): { bot: string; command: string } | null {
   const m = /^m:([A-Za-z0-9_-]{1,64}):([-_\p{Ll}\p{N}]{1,32})$/u.exec(customId);
   return m ? { bot: m[1]!, command: m[2]! } : null;
-}
-
-/** The interaction response that opens a command's modal (the edge sends it instead of a deferral). */
-export function modalResponse(bot: string, command: string, modal: BotModal) {
-  return {
-    type: ResponseType.MODAL,
-    data: {
-      custom_id: modalCustomId(bot, command),
-      title: modal.title,
-      components: modal.fields.map((field) => ({
-        type: ComponentType.LABEL,
-        label: field.label,
-        component: {
-          type: ComponentType.TEXT_INPUT,
-          custom_id: field.id,
-          style: field.style === "paragraph" ? 2 : 1,
-          required: field.required ?? true,
-          ...(field.placeholder ? { placeholder: field.placeholder } : {}),
-          ...(field.min !== undefined ? { min_length: field.min } : {}),
-          ...(field.max !== undefined ? { max_length: field.max } : {}),
-        },
-      })),
-    },
-  };
 }
 
 function optionDef(option: ManifestOption): RawCommandOptionDef {
@@ -242,7 +207,7 @@ function optionDef(option: ManifestOption): RawCommandOptionDef {
 const fileTypes = (types: string[]) => [...new Set(types.map((type) => type.toLowerCase()))];
 
 /** Discord's file groups, or a dot-prefixed extension: what an attachment option's `fileTypes` lists. */
-const FILE_TYPE = /^(image|video|audio|\.[A-Za-z0-9]{1,16})$/;
+export const FILE_TYPE = /^(image|video|audio|\.[A-Za-z0-9]{1,16})$/;
 
 /**
  * Whether a file fits an attachment option's `fileTypes` (none: any file), as Discord's picker tells: an extension by

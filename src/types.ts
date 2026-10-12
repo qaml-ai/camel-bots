@@ -71,11 +71,25 @@ export interface Resolved {
 
 export interface InteractionEvent extends EventBase {
   kind: "interaction";
-  /** The bot's own id, without the namespace the host adds; for a manifest modal's submit, its command's name. */
+  /**
+   * The bot's own id, without the namespace the host adds: a modal's submit has its button's, or for a command's modal
+   * the command's name.
+   */
   customId: string;
+  /** A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names. */
   values?: string[];
-  /** A modal's fields. */
+  /** A modal's submit: the manifest modal's name, when a button opened it. */
+  modal?: string;
+  /** A modal's text inputs by field id, and its radio groups' choices (absent when none was chosen). */
   fields?: Record<string, string>;
+  /** A modal's selects and checkbox groups: the chosen values (a member, role or channel select's, ids). */
+  selected?: Record<string, string[]>;
+  /** A modal's checkboxes. */
+  checked?: Record<string, boolean>;
+  /** A modal's file uploads: the files given. */
+  files?: Record<string, Attachment[]>;
+  /** Who and what the ids in `values` and `selected` name. */
+  resolved?: Resolved;
   interaction: { id: Snowflake; token: string; ephemeral?: boolean };
   message?: { id: Snowflake };
 }
@@ -205,9 +219,25 @@ export interface LayoutMessage {
   files?: OutgoingFile[];
 }
 
-export type MessageButton = { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean };
+/** `modal`: the name of one of the manifest's modals, which the click opens (its submit is the bot's event). */
+export type MessageButton = { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string };
 export type MessageSelect = { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number };
-export type MessageRow = { type: "row"; components: Array<MessageButton | MessageSelect> };
+/** The channel kinds a channel select may offer. */
+export type ChannelKind = "text" | "voice" | "category" | "announcement" | "thread" | "stage" | "forum" | "media";
+/** A select Discord fills with the server's members, roles, both, or channels: its values are their ids. */
+export type MessagePickerSelect = {
+  type: "userSelect" | "roleSelect" | "mentionableSelect" | "channelSelect";
+  customId: string;
+  placeholder?: string;
+  /** 0-25 (1 and 1 by default). */
+  min?: number;
+  max?: number;
+  /** Picked to start with: ids, a mentionable's as `{ user }` or `{ role }`. */
+  defaults?: Array<Snowflake | { user: Snowflake } | { role: Snowflake }>;
+  channelTypes?: ChannelKind[];
+  disabled?: boolean;
+};
+export type MessageRow = { type: "row"; components: Array<MessageButton | MessageSelect | MessagePickerSelect> };
 /** An image (or a gallery's video): https, or `attachment://<name>` for one of the message's files. */
 export type LayoutMedia = { url: string; description?: string; spoiler?: boolean };
 export type LayoutText = { type: "text"; content: string };
@@ -469,11 +499,16 @@ export interface BotManifest {
      */
     requires?: CommandPermission[];
     /**
-     * Open this form instead of running the bot (a command with a modal has no options). Its submit is an
-     * `InteractionEvent` with `customId` the command's name and `fields` by field id.
+     * Open this form instead of running the bot (a command with a modal has no options): its own, or one of `modals`
+     * by name. Its submit is an `InteractionEvent` with `customId` the command's name and the fields' values.
      */
-    modal?: BotModal;
+    modal?: BotModal | string;
   }>;
+  /**
+   * Forms by name, which a button opens (`modal: "<name>"`, the edge answering the click with it) as a command can.
+   * They are the version's, so a button keeps opening its form while the version that sent it is released.
+   */
+  modals?: Record<string, BotModal>;
   /** Declarative schedules, each running the `schedule` handler with its name: a cron string or an interval in ms. `ctx.schedule` sets dynamic ones. */
   schedules?: Array<{ name: string; every: string | number }>;
   /** The bot's agents by name (docs/agents.md): each a camelRun definition, applied on release. */
@@ -528,10 +563,34 @@ export interface BotToolSpec {
   cpuMs?: number;
 }
 
+/** A form: 1-5 fields (text included). */
 export interface BotModal {
+  /** 1-45 characters. */
   title: string;
-  fields: Array<{ id: string; label: string; style?: "short" | "paragraph"; required?: boolean; placeholder?: string; min?: number; max?: number }>;
+  fields: ModalField[];
 }
+
+/** A modal field's id (1-40 letters, digits, - or _), its label (45) and an optional description under it (100). */
+type ModalFieldBase = { id: string; label: string; description?: string };
+/** A choice of a modal's select, radio group or checkbox group; `default`, chosen to start with. */
+export type ModalOption = { label: string; value: string; description?: string; default?: boolean };
+export type ModalField =
+  /** Text: one line (`short`, the default) or several; `value` prefills it. Required by default. */
+  | (ModalFieldBase & { type?: "input"; style?: "short" | "paragraph"; required?: boolean; placeholder?: string; min?: number; max?: number; value?: string })
+  /** A list to choose from: its values come in `selected`. */
+  | (ModalFieldBase & { type: "select"; options: ModalOption[]; placeholder?: string; min?: number; max?: number; required?: boolean })
+  /** The server's members, roles, both, or channels: their ids come in `selected`, `resolved` names them. */
+  | (ModalFieldBase & { type: "userSelect" | "roleSelect" | "mentionableSelect" | "channelSelect"; placeholder?: string; min?: number; max?: number; required?: boolean; channelTypes?: ChannelKind[] })
+  /** Files (1 by default, 10 at most), `fileTypes` as an attachment option's: they come in `files`. */
+  | (ModalFieldBase & { type: "file"; min?: number; max?: number; required?: boolean; fileTypes?: string[] })
+  /** One of 2-10 choices: it comes in `fields` (absent when none was chosen and it isn't required). */
+  | (ModalFieldBase & { type: "radio"; options: ModalOption[]; required?: boolean })
+  /** Any of 1-10 choices: they come in `selected`. */
+  | (ModalFieldBase & { type: "checkboxes"; options: ModalOption[]; min?: number; max?: number; required?: boolean })
+  /** Yes or no: it comes in `checked`. */
+  | (ModalFieldBase & { type: "checkbox"; default?: boolean })
+  /** Text shown in the form (markdown), not asked. */
+  | { type: "text"; content: string };
 
 /** An immutable bot version. */
 export interface BotVersion {

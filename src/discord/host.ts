@@ -64,6 +64,8 @@ export interface DiscordHostOptions {
   threads?: ThreadMap;
   /** What the running version's manifest declares: `channels` (threads and channels) and `history` (fetchMessages). */
   capabilities?: Partial<Record<Capability, boolean>>;
+  /** The names of the running version's modals, which its buttons may open (unknown: not checked before Discord). */
+  modals?: string[];
   /** The node's cap on the threads and channels a bot makes (MANAGE_LIMITS.createsPerMinute by default). */
   createLimiter?: SendLimiter;
   /** The node's cap on a bot's moderation and role actions (MANAGE_LIMITS.moderationPerMinute by default). */
@@ -116,6 +118,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #maxActions: number;
   readonly #threads: ThreadMap | null;
   readonly #capabilities: Partial<Record<Capability, boolean>>;
+  readonly #modals: ReadonlySet<string> | undefined;
   readonly #createLimiter: SendLimiter;
   readonly #moderationLimiter: SendLimiter;
   readonly #log: (message: string) => void;
@@ -139,6 +142,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#maxActions = options.maxActionsPerEvent ?? 20;
     this.#threads = options.threads ?? null;
     this.#capabilities = options.capabilities ?? {};
+    this.#modals = options.modals && new Set(options.modals);
     this.#createLimiter = options.createLimiter ?? createLimiter();
     this.#moderationLimiter = options.moderationLimiter ?? moderationLimiter();
     this.#log = options.log ?? (() => {});
@@ -226,7 +230,7 @@ export class DiscordBotHost implements DiscordHost {
 
   #message(message: OutgoingMessage | string, allowEphemeral: boolean) {
     try {
-      return toDiscordMessage(message, { bot: this.#bot, allowEphemeral });
+      return toDiscordMessage(message, { bot: this.#bot, allowEphemeral, ...(this.#modals ? { modals: this.#modals } : {}) });
     } catch (error) {
       if (error instanceof ValidationError) throw new HostError(`invalid message: ${error.message}`);
       throw error;

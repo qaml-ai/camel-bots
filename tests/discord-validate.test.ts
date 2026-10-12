@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OutgoingMessage } from "../src/types.ts";
-import { ValidationError, editBody, isLayout, namespaceCustomId, parseCustomId, parseEmoji, toDiscordMessage } from "../src/discord/validate.ts";
+import { ValidationError, editBody, formCustomId, isLayout, namespaceCustomId, parseCustomId, parseEmoji, parseFormCustomId, toDiscordMessage } from "../src/discord/validate.ts";
 
 const ctx = { bot: "mochi1", allowEphemeral: false };
 const ok = (m: OutgoingMessage | string, c = ctx) => toDiscordMessage(m, c);
 const bad = (m: unknown, pattern: RegExp, c = ctx) => assert.throws(() => toDiscordMessage(m as OutgoingMessage, c), (e: unknown) => e instanceof ValidationError && pattern.test(e.message));
 const row = (...components: unknown[]) => ({ type: "row", components });
+/** A message the types don't describe (a test of what the host refuses or builds anyway). */
+const loose = (m: unknown, c: Parameters<typeof toDiscordMessage>[1] = ctx) => toDiscordMessage(m as OutgoingMessage, c);
 const button = (customId: string, extra: object = {}) => ({ type: "button", label: "Go", customId, ...extra });
 
 test("a string becomes content; mentions never reach roles or @everyone", () => {
@@ -247,4 +249,46 @@ test("layout ephemeral: both flags, only where allowed; an edit's body keeps the
   const plain = toDiscordMessage({ content: "x", ephemeral: true }, { bot: "mochi1", allowEphemeral: true });
   assert.equal(isLayout(plain), false);
   assert.deepEqual(editBody(plain), { content: "x", allowed_mentions: plain.allowed_mentions });
+});
+
+test("member, role, mentionable and channel selects: Discord's types 5-8, alone in a row, with defaults and channel kinds", () => {
+  const picker = (type: string, extra: object = {}) => loose({ components: [row({ type, customId: "pick", ...extra })] }).components![0] as { components: Array<Record<string, unknown>> };
+  assert.deepEqual(picker("userSelect").components[0], { type: 5, custom_id: "b:mochi1:pick", min_values: 1, max_values: 1 });
+  assert.deepEqual(picker("roleSelect", { placeholder: "Roles", min: 0, max: 3, defaults: ["400000000000000001"] }).components[0], {
+    type: 6, custom_id: "b:mochi1:pick", placeholder: "Roles", min_values: 0, max_values: 3, default_values: [{ id: "400000000000000001", type: "role" }],
+  });
+  assert.deepEqual(picker("mentionableSelect", { max: 2, defaults: [{ user: "300000000000000001" }, { role: "400000000000000001" }] }).components[0].default_values,
+    [{ id: "300000000000000001", type: "user" }, { id: "400000000000000001", type: "role" }]);
+  assert.deepEqual(picker("channelSelect", { channelTypes: ["text", "thread"], disabled: true }).components[0], {
+    type: 8, custom_id: "b:mochi1:pick", min_values: 1, max_values: 1, channel_types: [0, 10, 11, 12], disabled: true,
+  });
+  // In a layout's rows too.
+  assert.equal((loose({ layout: [row({ type: "userSelect", customId: "who" })] }).components![0] as { components: Array<{ type: number }> }).components[0]!.type, 5);
+
+  bad({ components: [row({ type: "userSelect", customId: "a" }, button("b"))] }, /a select must be alone in its row/);
+  bad({ components: [row({ type: "userSelect", customId: "a", max: 26 })] }, /max must be an integer from max\(1, min\) to 25/);
+  bad({ components: [row({ type: "userSelect", customId: "a", defaults: ["1", "2"] })] }, /defaults\[0\] must be a Discord id/);
+  bad({ components: [row({ type: "userSelect", customId: "a", defaults: ["300000000000000001", "300000000000000002"] })] }, /defaults has 2; it takes 1/);
+  bad({ components: [row({ type: "mentionableSelect", customId: "a", defaults: ["300000000000000001"] })] }, /must be \{ user: id \} or \{ role: id \}/);
+  bad({ components: [row({ type: "roleSelect", customId: "a", channelTypes: ["text"] })] }, /only a channelSelect has channelTypes/);
+  bad({ components: [row({ type: "channelSelect", customId: "a", channelTypes: ["dm"] })] }, /channelTypes must list some of text, voice/);
+  bad({ components: [row({ type: "personSelect", customId: "a" })] }, /must be "button", or a select: "select", "userSelect"/);
+});
+
+test("a button that opens a modal: its custom id names the modal, which the manifest must have", () => {
+  const withModals = { ...ctx, modals: new Set(["apply"]) };
+  const built = loose({ components: [row(button("apply:42", { modal: "apply" }))] }, withModals).components![0] as { components: Array<{ custom_id: string }> };
+  assert.equal(built.components[0]!.custom_id, "f:mochi1:apply:apply:42");
+  assert.deepEqual(parseFormCustomId("f:mochi1:apply:apply:42"), { bot: "mochi1", modal: "apply", id: "apply:42" });
+  assert.equal(parseFormCustomId("b:mochi1:apply"), null);
+  assert.equal(parseCustomId("f:mochi1:apply:x"), null, "never read as a plain button's");
+  bad({ components: [row(button("x", { modal: "nope" }))] }, /the manifest has no modal "nope" \(its modals: apply\)/, withModals);
+  bad({ components: [row(button("x", { modal: "Bad Name" }))] }, /must name one of the manifest's modals/);
+  bad({ components: [row({ type: "button", label: "Go", url: "https://x.test", modal: "apply" })] }, /a link button opens its url, not a modal/);
+  // The modal's name shares Discord's 100 characters: 100 - "f:" - bot - ":" - modal - ":".
+  loose({ components: [row(button("x".repeat(100 - 2 - 6 - 1 - 5 - 1), { modal: "apply" }))] }, withModals);
+  bad({ components: [row(button("x".repeat(100 - 2 - 6 - 1 - 5), { modal: "apply" }))] }, /a button that opens "apply" takes at most 85 characters/, withModals);
+  assert.equal(formCustomId("mochi1", "apply", "a"), "f:mochi1:apply:a");
+  // Without the manifest's names (a host that doesn't know them), the edge says so at the click instead.
+  loose({ components: [row(button("x", { modal: "later" }))] });
 });
