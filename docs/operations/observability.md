@@ -91,6 +91,8 @@ Most of it is the product's own tables: `users`, `app_bots`, `discord_bots`, `di
 | `ops_content_read` | `builder --content` | reason |
 | `ai_budget_set` | `budget <user> <usd\|default>` | usd (null: everyone's), before, author |
 | `builder_backfill` | the backfill below, once, when it is done | users, days, messages, pages, truncated, gaveUp (counts only) |
+| `signin_completed` | each sign-in with Discord ([below](#sign-ins-with-discord)) | (the user) isNew, ref |
+| `signin_failed` | each sign-in with Discord that failed | (the code) stage, status, discordError, ref, error |
 
 Writes never fail the request, and each node writes at most 120 a minute (more are dropped).
 
@@ -134,6 +136,33 @@ Its limits: a builder agent made again (`forgetAgent`) has only its own history,
 who wrote after it has only those messages counted that day. `user_days` before the deploy is seeded by the migration
 from the sign-ins still on record (`sessions.created_at`) and each user's last-seen day, plus the backfill's days: older
 retention is sign-ins and camel-builder use only.
+
+### Sign-ins with Discord
+
+Every return from Discord's sign-in page (`GET /auth/discord/callback`) is logged and recorded, so fewer sign-ups can
+be told from sign-ins failing (src/api/auth.ts, `signinCompleted` and `signinFailed`). The person sees nothing new: a
+failure still sends them to `/?signinError=<code>`. The event is written after the redirect, never waited for.
+
+- **`signin_completed`**: the subject is the user. `isNew` says this sign-in made their account; `ref` is the link it
+  came from (`/new?…&ref=`), or null. An existing account keeps the ref it signed up with, but the event has this
+  sign-in's. Log line (stdout): `{"type":"signin_completed","user":…,"isNew":…,"ref":…}`.
+- **`signin_failed`**: the subject is the code the person was sent back with. The detail has `stage`, and only what
+  is known: `status` (Discord's HTTP status, when Discord answered), `discordError` (Discord's OAuth `error`, cut to
+  40 characters), `ref` (once the sign-in's state was found) and `error` (an unexpected error's text, clipped; its
+  code is `signin_failed`). Log line (stderr), every field, null when unknown:
+  `{"type":"signin_failed","code":…,"stage":…,"status":…,"discordError":…,"ref":…}`, plus `error` when there is one.
+
+| stage | what failed | codes |
+|---|---|---|
+| `callback` | Discord sent the person back with an `error` (`access_denied`: they pressed Cancel), or without a code or state. | `signin_cancelled` (`discordError` says which), `invalid_callback` |
+| `state` | No sign-in with that state, or one older than 10 minutes: used already (a reload, the back button), or left too long on Discord's page. | `signin_expired` |
+| `token` | Exchanging the code. `invalid_grant` is a used, expired or wrong code. `invalid_client` means our client id or secret is wrong, and every sign-in fails. | `discord_refused`, `signin_failed` (Discord unreachable or too slow) |
+| `me` | Asking Discord who signed in (`GET /users/@me`). | `rate_limited`, `discord_error`, `unauthenticated`, `discord_unavailable` |
+| `save` | Saving their account and session, or the idea's bot after. | `signin_failed` (with `error`) |
+
+Anyone can open the callback, so a few `callback` and `state` failures are normal (an old tab, a crawler). Failures
+at `token` or `me` are Discord's answer to a real sign-in. Never recorded: the code, the state, the PKCE verifier,
+tokens, the client secret, emails, or the rest of Discord's answer.
 
 ## The ops MCP connector (claude.ai dashboards)
 
