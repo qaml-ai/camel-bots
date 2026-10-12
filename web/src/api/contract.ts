@@ -1,6 +1,6 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
-  OpsBot, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsServer, OpsSignup, OpsUser,
+  OpsBot, OpsBotInsights, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsServer, OpsSignup, OpsUser,
   Activity, AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
@@ -149,5 +149,7 @@ export interface Api {
     daily(days: number): Promise<OpsDay[]>;
     /** The Discord servers our apps are in, one row each: size, language, kind, our apps and bots there. */
     servers(): Promise<OpsServer[]>;
+    /** What published bots do (`bot_insights`): all of them, or one category, or only those that need a look. */
+    botInsights(filter?: { category?: string; risk?: "review" }): Promise<OpsBotInsights>;
   };
 }

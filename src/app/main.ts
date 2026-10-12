@@ -7,6 +7,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { sesMailer } from "../api/issue-reports.ts";
 import { vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
+import { profilerFromEnv } from "../ops/profiler.ts";
 import { createNode } from "./node.ts";
 
 const env = process.env;
@@ -47,6 +48,11 @@ const release = {
   version: (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version,
   sha: env.GIT_SHA || ecsMetadata?.Image?.split(":").pop() || null,
 };
+// What published bots do, for the team's dashboard (src/ops/profiler.ts): on production (PUBLIC_URL on bots.camelai.com)
+// or with PROFILER=on; PROFILER=off always turns it off, as does a PROFILER_MONTHLY_USD that isn't a number of dollars
+// (its own monthly cap, $20 by default). PROFILER_MODEL: used when camelRun lists it, GPT-6 Luna otherwise.
+const profiler = profilerFromEnv(env);
+if ("off" in profiler) console.log(JSON.stringify({ type: "profiler_off", reason: profiler.off }));
 // Bring-your-own Discord apps, when there is a vault for their tokens and the web API.
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 const node = await createNode({
@@ -80,6 +86,7 @@ const node = await createNode({
     ...(env.OPS_MCP_USERS ? { mcpUsers: env.OPS_MCP_USERS.split(",").map(id => id.trim()).filter(Boolean) } : {}),
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
   },
+  ...("settings" in profiler ? { profiler: profiler.settings } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   ownerNotices: { send: env.OWNER_NOTICES !== "off" },
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.

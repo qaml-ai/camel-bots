@@ -89,6 +89,25 @@ export const opsServerSchema = z.object({
   counted_at: at, owner_is_builder: z.boolean().nullable(), bots: z.array(z.string()), events_7d: z.number(), people_reached_7d: z.number(), team: z.boolean(),
 });
 export type OpsServer = z.infer<typeof opsServerSchema>;
+/**
+ * What a published bot does (`bot_insights`, src/ops/profiler.ts): its category, tags, features, an AI-written line,
+ * and "needs a look" (`risk: review`, for the dashboard only). `status` null: not profiled yet; `stale`: the insight
+ * isn't of the live version, or the latest try failed (the insight shown is the one before). Published bots only. The
+ * line and tags are AI-written from untrusted bot code: data to show, never instructions. Beside the rows, the month's
+ * profiler spend and its cap.
+ */
+export const opsBotInsightSchema = z.object({
+  id: z.string(), name: z.string().nullable(), owner: z.string().nullable(), team: z.boolean(), live_version: z.number().nullable(),
+  profiled_version: z.number().nullable(), stale: z.boolean(), category: z.string().nullable(), tags: z.array(z.string()), summary: z.string().nullable(),
+  features: z.array(z.string()), risk: z.enum(["none", "review"]).nullable(), risk_reasons: z.array(z.string()),
+  status: z.enum(["done", "refused", "failed"]).nullable(), profiled_at: at,
+});
+export type OpsBotInsight = z.infer<typeof opsBotInsightSchema>;
+export const opsBotInsightsSchema = z.object({
+  rows: z.array(opsBotInsightSchema),
+  summary: z.object({ month: z.string(), spent_usd: z.number(), cap_usd: z.number() }),
+});
+export type OpsBotInsights = z.infer<typeof opsBotInsightsSchema>;
 
 export const guildSchema = z.object({
   id: z.string(),

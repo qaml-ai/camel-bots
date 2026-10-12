@@ -1,5 +1,5 @@
 import type { Api } from "../contract";
-import { ApiError, type OpsBot, type OpsDay, type OpsFinding, type OpsHealth, type OpsHour, type OpsRange, type OpsServer, type OpsSignup, type OpsUser } from "../types";
+import { ApiError, type OpsBot, type OpsBotInsight, type OpsBotInsights, type OpsDay, type OpsFinding, type OpsHealth, type OpsHour, type OpsRange, type OpsServer, type OpsSignup, type OpsUser } from "../types";
 
 /**
  * The team's dashboard in mock mode: made-up rows shaped as /ops/mcp's tools answer them, the same on every load (so
@@ -27,6 +27,79 @@ const NAMES = ["juno", "pixelfox", "marlowe", "ozzie", "kit", "sable", "tamsin",
 const REFS = ["discord-page", "discord-page", "reddit", null, "discord-page", "x", null, "reddit", "discord-page", null, "discord-page", "producthunt", null, "discord-page", "reddit", null, "x", "discord-page"];
 const BOT_NAMES = ["dice", "quotes", "mod-helper", "trivia", "welcome", "pomodoro", "lfg", "polls", "reminders", "karma", "weather", "music-queue", "birthday", "starboard"];
 
+/**
+ * What the profiler might make of each made-up bot, by its name: its takes, used in turn (people name bots loosely),
+ * so the published ones cover every category. The third "quotes" is the one that needs a look (spam), rare as in
+ * production.
+ */
+type Take = Pick<OpsBotInsight, "category" | "tags" | "summary" | "features"> & { review?: string[] };
+const TAKES: Record<string, Take[]> = {
+  dice: [
+    { category: "games", tags: [], summary: "Rolls dice and keeps a running score for each player", features: ["slash_commands", "database"] },
+    { category: "economy", tags: [], summary: "Runs a coin casino with daily rewards and a shop", features: ["slash_commands", "database", "schedules"] },
+  ],
+  quotes: [
+    { category: "community", tags: [], summary: "Saves funny messages and posts a random one on command", features: ["slash_commands", "reactions", "database"] },
+    { category: "ai_chat", tags: ["anime"], summary: "Chats in character as a cheerful sidekick and remembers recent talks", features: ["ai_agents", "tools", "database"] },
+    { category: "community", tags: [], summary: "Sends a quote to every member by direct message each hour", features: ["schedules", "members"], review: ["spam"] },
+  ],
+  "mod-helper": [{ category: "moderation", tags: [], summary: "Warns, times out and bans rule breakers and logs each action", features: ["slash_commands", "moderation", "history", "database"] }],
+  trivia: [
+    { category: "games", tags: ["anime"], summary: "Runs timed trivia rounds and keeps a weekly leaderboard", features: ["slash_commands", "ai", "database", "dynamic_schedules"] },
+    { category: "games", tags: ["minecraft"], summary: "Asks block-game quiz questions and hands out points for right answers", features: ["slash_commands", "database"] },
+  ],
+  welcome: [{ category: "community", tags: [], summary: "Greets new members and hands out starter roles", features: ["members", "roles"] }],
+  pomodoro: [
+    { category: "utility", tags: ["school"], summary: "Runs focus timers and pings people when each break starts", features: ["slash_commands", "dynamic_schedules"] },
+    { category: "staff", tags: [], summary: "Clocks staff in and out and totals their weekly shift hours", features: ["slash_commands", "modals", "roles", "database"] },
+  ],
+  lfg: [{ category: "roleplay", tags: ["police_rp"], summary: "Starts patrol sessions and gives out department roles", features: ["slash_commands", "roles", "channels", "database"] }],
+  polls: [
+    { category: "support", tags: [], summary: "Opens private help tickets and logs who closed them", features: ["slash_commands", "channels", "database"] },
+    { category: "utility", tags: [], summary: "Creates button polls and posts the results when they close", features: ["slash_commands", "dynamic_schedules", "database"] },
+  ],
+  reminders: [{ category: "utility", tags: [], summary: "Reminds people of their tasks at the time they pick", features: ["slash_commands", "dynamic_schedules", "database"] }],
+  karma: [{ category: "economy", tags: [], summary: "Gives points for helpful replies and shows a weekly top ten", features: ["reactions", "schedules", "database"] }],
+  weather: [{ category: "utility", tags: [], summary: "Looks up the forecast for a city on command", features: ["slash_commands", "web_fetch"] }],
+  "music-queue": [
+    { category: "other", tags: ["music"], summary: "Keeps a shared song list and lets people vote to skip", features: ["slash_commands", "reactions", "database"] },
+    { category: "games", tags: ["music"], summary: "Runs guess-the-song rounds and keeps score", features: ["slash_commands", "database"] },
+  ],
+  birthday: [{ category: "community", tags: [], summary: "Wishes members a happy birthday on their day", features: ["slash_commands", "schedules", "database"] }],
+  starboard: [{ category: "community", tags: [], summary: "Reposts messages that get enough stars to a highlights channel", features: ["reactions", "history"] }],
+};
+
+/**
+ * The published bots' insights: each bot's take; one released too lately to be profiled yet, one the provider refused
+ * (twice), one whose latest run failed (its earlier insight kept, stale), and a few a release behind. Ordered as the tool orders them: needs a look, then the latest.
+ */
+function insightsOf(bots: OpsBot[], now: number): OpsBotInsights {
+  const seen = new Map<string, number>();
+  const rows = bots.filter((bot) => bot.live_version !== null).map((bot, index): OpsBotInsight => {
+    const name = bot.name ?? "";
+    const turn = seen.get(name) ?? 0;
+    seen.set(name, turn + 1);
+    const takes = TAKES[name] ?? [{ category: "other", tags: [], summary: null, features: [] }];
+    // The team's test bot is still close to the template.
+    const take: Take = bot.team ? { category: "starter", tags: [], summary: null, features: ["slash_commands"] } : takes[turn % takes.length];
+    const live = bot.live_version!;
+    const base = { id: bot.id, name: bot.name, owner: bot.owner, team: bot.team, live_version: live };
+    if (index === 4) {
+      return { ...base, profiled_version: null, stale: true, category: null, tags: [], summary: null, features: [], risk: null, risk_reasons: [], status: null, profiled_at: null };
+    }
+    const behind = index % 6 === 5 && live > 1 ? 1 : 0;
+    const profiled = { ...base, profiled_version: live - behind, stale: behind > 0, features: take.features, profiled_at: iso(now - (index * 37 + 11) * 60_000) };
+    if (index === 9) return { ...profiled, category: null, tags: [], summary: null, risk: "review", risk_reasons: ["model_refused"], status: "refused" };
+    // A failed try keeps the insight before it, a version behind and stale, as the server keeps it.
+    if (index === 13) {
+      return { ...profiled, profiled_version: Math.max(live - 1, 1), stale: true, category: take.category, tags: take.tags, summary: take.summary, risk: take.review ? "review" : "none", risk_reasons: take.review ?? [], status: "failed" };
+    }
+    return { ...profiled, category: take.category, tags: take.tags, summary: take.summary, risk: take.review ? "review" : "none", risk_reasons: take.review ?? [], status: "done" };
+  });
+  rows.sort((a, b) => Number(b.risk === "review") - Number(a.risk === "review") || (b.profiled_at ?? "").localeCompare(a.profiled_at ?? ""));
+  return { rows, summary: { month: new Date(now).toISOString().slice(0, 7), spent_usd: 0.3412, cap_usd: 20 } };
+}
+
 interface OpsData {
   users: OpsUser[];
   bots: OpsBot[];
@@ -36,6 +109,7 @@ interface OpsData {
   findings: OpsFinding[];
   health: OpsHealth;
   servers: OpsServer[];
+  insights: OpsBotInsights;
 }
 
 type BuilderActivity = "builder_messages_total" | "builder_messages_7d" | "builder_messages_30d" | "first_builder_message_day" | "last_builder_message_day" | "active_days_30d";
@@ -214,7 +288,7 @@ function build(now: number): OpsData {
       owner_is_builder: ownerIsBuilder, bots: names, events_7d: events, people_reached_7d: Math.min(events, Math.floor(1 + random() * 40)), team: team ?? false,
     };
   });
-  return { users, bots, signups, hours, days, findings, health, servers };
+  return { users, bots, signups, hours, days, findings, health, servers, insights: insightsOf(bots, now) };
 }
 
 /** events_hourly's rows for `range`: the hours', or summed by UTC day (the last `days`, today's included). */
@@ -254,5 +328,9 @@ export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
     health: () => answer((from) => from.health),
     daily: (days) => answer((from) => from.days.slice(-days)),
     servers: () => answer((from) => from.servers),
+    botInsights: (filter = {}) => answer((from) => ({
+      ...from.insights,
+      rows: from.insights.rows.filter((row) => (!filter.category || row.category === filter.category) && (!filter.risk || row.risk === filter.risk)),
+    })),
   };
 }
