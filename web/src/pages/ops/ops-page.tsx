@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import {
   activityByHour, count, filterBots, filterUsers, funnel, kpis, nextSort, shortAgo, signupsByDay, sortRows, spend, takeaway, userRows, when, type Sort, type UserRow,
 } from "@/lib/ops";
+import { useTabIdentity, type TabIdentity } from "@/lib/use-tab-identity";
 import { cn } from "@/lib/utils";
 import { ActivityChart, FunnelChart, Meter, SignupsChart, Stat } from "./charts";
 import { NotAllowed } from "./not-allowed";
@@ -29,6 +30,8 @@ const opsKey = (tool: string, arg?: number) => ["ops", tool, arg ?? null] as con
 const OPTIONS = { staleTime: 60_000 } as const;
 
 const forbidden = (query: UseQueryResult) => query.error instanceof ApiError && query.error.status === 403;
+/** Kept open in a tab: an amber icon, and "Ops" first so a narrow tab still shows it. */
+const OPS_TAB: TabIdentity = { title: "Ops · Camel", svg: "/favicon-ops.svg", png: "/favicon-32-ops.png" };
 
 export function OpsPage() {
   const client = useQueryClient();
@@ -45,8 +48,11 @@ export function OpsPage() {
   const signups = useQuery({ queryKey: opsKey("signups_daily", signupDays), queryFn: () => api.ops.signupsDaily(signupDays), ...OPTIONS });
   const events = useQuery({ queryKey: opsKey("events_hourly", hours), queryFn: () => api.ops.eventsHourly(hours), ...OPTIONS });
   const all = [users, bots, health, findings, signups, events];
+  const allowed = !all.some(forbidden);
+  // Only the dashboard itself: the "not allowed" page keeps the app's icon and title.
+  useTabIdentity(allowed ? OPS_TAB : null);
   // Taken off the list since the page opened: nothing more shows.
-  if (all.some(forbidden)) return <NotAllowed />;
+  if (!allowed) return <NotAllowed />;
   const updated = Math.max(...all.map((query) => query.dataUpdatedAt));
   const fetching = all.some((query) => query.isFetching);
 
