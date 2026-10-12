@@ -94,7 +94,9 @@ Most of it is the product's own tables: `users`, `app_bots`, `discord_bots`, `di
 | `signin_completed` | each sign-in with Discord ([below](#sign-ins-with-discord)) | (the user) isNew, ref |
 | `signin_failed` | each sign-in with Discord that failed | (the code) stage, status, discordError, ref, error |
 
-Writes never fail the request, and each node writes at most 120 a minute (more are dropped).
+Writes never fail the request, and each node writes at most 120 a minute (more are dropped). `signin_failed` has a
+limit of its own within that, 30 a minute (`SIGNIN_FAILED_PER_MINUTE`): anyone can cause one, so past it they are
+dropped before they count, and a flood of them can't crowd out the other kinds.
 
 ### camel-builder use and active days, kept for good
 
@@ -161,8 +163,9 @@ failure still sends them to `/?signinError=<code>`. The event is written after t
 | `save` | Saving their account and session, or the idea's bot after. | `signin_failed` (with `error`) |
 
 Anyone can open the callback, so a few `callback` and `state` failures are normal (an old tab, a crawler). Failures
-at `token` or `me` are Discord's answer to a real sign-in. Never recorded: the code, the state, the PKCE verifier,
-tokens, the client secret, emails, or the rest of Discord's answer.
+at `token` or `me` are Discord's answer to a real sign-in. A node records at most 30 failures a minute (above); the
+log has every one. Never recorded: the code, the state, the PKCE verifier, tokens, the client secret, emails, or the
+rest of Discord's answer.
 
 ## The ops MCP connector (claude.ai dashboards)
 

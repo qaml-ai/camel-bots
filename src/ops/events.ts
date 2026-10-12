@@ -20,6 +20,16 @@ export const ERROR_CHARS = 300;
 let minute = 0;
 let count = 0;
 
+/**
+ * Sign-in failures' own limit a minute on a node, within PER_MINUTE. Anyone can cause one (GET /auth/discord/callback
+ * needs no session), so past it they're dropped before they count toward PER_MINUTE: a flood of them can't crowd the
+ * other kinds (a 5xx, a builder message) out of the minute. Each failure's log line is still written (Auth.signinFailed).
+ */
+export const SIGNIN_FAILED_PER_MINUTE = 30;
+/** The kinds with a limit of their own, and each one's count this minute. */
+const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = { signin_failed: SIGNIN_FAILED_PER_MINUTE };
+const kindCount = new Map<OpsEventKind, number>();
+
 export function clip(error: unknown, chars = ERROR_CHARS): string {
   const text = redactTokens(String(error instanceof Error ? error.message : error).replace(/\s+/g, " ").trim());
   return text.length > chars ? `${text.slice(0, chars)}…` : text;
@@ -28,7 +38,13 @@ export function clip(error: unknown, chars = ERROR_CHARS): string {
 /** Record one event; returns once written (or dropped), and never throws. */
 export function opsEvent(db: Db, kind: OpsEventKind, subject: string | null, detail: Record<string, unknown> | null = null, node: string | null = null): Promise<void> {
   const now = Math.floor(Date.now() / 60_000);
-  if (now !== minute) { minute = now; count = 0; }
+  if (now !== minute) { minute = now; count = 0; kindCount.clear(); }
+  const own = KIND_PER_MINUTE[kind];
+  if (own !== undefined) {
+    const counted = (kindCount.get(kind) ?? 0) + 1;
+    kindCount.set(kind, counted);
+    if (counted > own) return Promise.resolve();
+  }
   if (++count > PER_MINUTE) return Promise.resolve();
   const failed = (error: unknown) => console.error(JSON.stringify({ type: "ops_event_failed", kind, error: (error as Error).message }));
   try {

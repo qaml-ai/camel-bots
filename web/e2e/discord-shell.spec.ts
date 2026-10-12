@@ -137,7 +137,7 @@ test("signing in comes back to the page it started from", async ({ page }) => {
 });
 
 test("signed out, its own sign-in page, with why the last sign-in didn't finish", async ({ page }) => {
-  await page.goto("/?mock=new&fast&signinError=access_denied");
+  await page.goto("/?mock=new&fast&signinError=signin_cancelled");
   await expect(page.getByRole("heading", { name: "Camel" })).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: "You cancelled on Discord" })).toBeVisible();
   await expect(rail(page)).toHaveCount(0);
