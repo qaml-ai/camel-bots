@@ -116,9 +116,12 @@ export class CamelRun {
     return data;
   }
 
-  /** The latest page of the agent's history: at least `limit` messages, in whole turns (null when there is no agent). */
-  history(agentId: string, limit: number, signal?: AbortSignal) {
-    return this.call<{ entries?: Array<{ index: number; message: any }>; total?: number }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/history?limit=${limit}`, {
+  /**
+   * A page of the agent's history: at least `limit` messages, in whole turns, oldest first (null when there is no agent).
+   * The latest, or the one ending before index `before`: a page's `next` is the older page's `before`, null at the start.
+   */
+  history(agentId: string, limit: number, signal?: AbortSignal, before?: number) {
+    return this.call<{ entries?: Array<{ index: number; message: any }>; next?: number | null; total?: number }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/history?limit=${limit}${before !== undefined ? `&before=${before}` : ""}`, {
       ok404: true, ...(signal ? { signal } : {}),
     });
   }

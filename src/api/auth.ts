@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import type { Db } from "../db.ts";
 import { ApiError, cookies } from "./http.ts";
 import { checkPassword } from "./passwords.ts";
+import { recordActiveDay } from "../ops/activity.ts";
 
 /**
  * Signing in with Discord (OAuth2 with PKCE, scopes identify, guilds and email) and the sessions it starts. The cookie
@@ -152,11 +153,17 @@ export class Auth {
   async session(request: Request): Promise<Session | null> {
     const id = this.unseal(cookies(request)[SESSION_COOKIE]);
     if (!id) return null;
-    // And when the user was last seen (users.last_seen_at, for operations), at most every 5 minutes.
+    // And when the user was last seen (users.last_seen_at, for operations): at most every 5 minutes, and at a new UTC
+    // day's first request. Each time, today is one of their active days (user_days), written after, never waited for.
     const { rows } = await this.config.db.query(`
       with signed as (select u.id, u.name, u.avatar_url from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now()),
-      seen as (update users set last_seen_at = now() where id = (select id from signed) and (last_seen_at is null or last_seen_at < now() - interval '5 minutes'))
-      select * from signed`, [id]);
+      seen as (
+        update users set last_seen_at = now() where id = (select id from signed)
+          and (last_seen_at is null or last_seen_at < now() - interval '5 minutes' or (last_seen_at at time zone 'utc')::date < (now() at time zone 'utc')::date)
+        returning id
+      )
+      select signed.*, exists (select 1 from seen) as seen from signed`, [id]);
+    if (rows[0]?.seen) void recordActiveDay(this.config.db, rows[0].id);
     return rows[0] ? { id, user: { id: rows[0].id, name: rows[0].name, avatarUrl: rows[0].avatar_url } } : null;
   }
 

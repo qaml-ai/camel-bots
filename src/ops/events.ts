@@ -10,7 +10,7 @@ import { redactTokens } from "../discord/apps.ts";
 export type OpsEventKind =
   | "http_5xx" | "gateway_closed" | "gateway_stalled" | "gateway_fatal" | "node_started" | "drain" | "app_gateway"
   | "builder_send" | "builder_budget" | "builder_tool_error" | "builder_turn_error" | "bot_bound" | "ops_content_read" | "team_reply"
-  | "ai_budget_set";
+  | "ai_budget_set" | "builder_backfill";
 
 const PER_MINUTE = 120;
 export const OPS_EVENTS_RETENTION_DAYS = 14;

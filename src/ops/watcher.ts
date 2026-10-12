@@ -4,6 +4,7 @@ import type { Mailer } from "../api/issue-reports.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
+import { backfillBuilderHistory } from "./activity.ts";
 import * as Q from "./queries.ts";
 
 /**
@@ -538,15 +539,20 @@ export class OpsWatcher {
   private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<unknown>;
   private prunedAt = 0;
+  /** builder_daily's backfill from camelRun's histories (backfillBuilderHistory): running, or done on this node. */
+  private backfill?: Promise<void>;
+  private backfilled = false;
+  private stopping = new AbortController();
 
   constructor(options: WatcherOptions) { this.options = options; }
 
   start() {
+    if (this.stopping.signal.aborted) this.stopping = new AbortController();
     this.timer ??= setInterval(() => void this.run(), this.options.intervalMs ?? 5 * 60_000);
     this.timer.unref();
   }
 
-  stop() { clearInterval(this.timer); this.timer = undefined; }
+  stop() { clearInterval(this.timer); this.timer = undefined; this.stopping.abort(); }
 
   /** One round, if this node holds (or can take) the lease; undefined when another node does. */
   run(): Promise<{ found: number; opened: number; resolved: number; emailed: { opened: number; resolved: number }; digest: boolean } | undefined> {
@@ -564,6 +570,7 @@ export class OpsWatcher {
       this.claim = taken.claim;
     }
     if (this.options.external) await refreshExternal(db, this.options.external);
+    this.startBackfill();
     const found = await detect(db, this.options.camelRun ? { camelRun: this.options.camelRun } : {});
     const { opened, resolved } = await reconcile(db, found);
     let emailed = { opened: 0, resolved: 0 };
@@ -583,7 +590,19 @@ export class OpsWatcher {
     return { found: found.length, opened: opened.length, resolved: resolved.length, emailed, digest: sentDigest };
   }
 
-
+  /**
+   * Once ever, by the lease holder: builder_daily's days before capture, from camelRun's histories. In the background
+   * (minutes, a person a second), never holding up the checks. Over once it ran, here or before; tried again next
+   * round while another node runs it (which may die), and after a failure.
+   */
+  private startBackfill() {
+    const { camelRun } = this.options;
+    if (!camelRun || this.backfilled || this.backfill) return;
+    this.backfill = backfillBuilderHistory(this.options.db, camelRun, { signal: this.stopping.signal })
+      .then(result => { if (result.state === "ran" || result.state === "done") this.backfilled = true; })
+      .catch(error => console.error(JSON.stringify({ type: "builder_backfill_failed", error: (error as Error).message })))
+      .finally(() => { this.backfill = undefined; });
+  }
 }
 
 /** The daily digest, once a day from DIGEST_HOUR UTC: claimed in ops_state first, so one node sends it. Whether it did. */

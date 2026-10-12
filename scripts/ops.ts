@@ -115,7 +115,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { users } = await get("users");
     if (asJson) return void console.log(JSON.stringify(users, null, 2));
     table(`${users.length} users (latest seen first)`, users.map((user: any) => ({
-      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, seen: ago(user.lastSeenAt), turns: user.builderTurns,
+      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, seen: ago(user.lastSeenAt), "builder msgs": user.builderMessages,
       "live/draft": `${user.live}/${user.drafts}`, "events 24h": user.events24h, failed: user.failed24h,
       apps: user.apps.map((app: any) => `${app.name}:${app.status}${app.gateway && app.gateway !== "connected" ? `/${app.gateway}` : ""}`).join(", "),
     })), 40);
@@ -163,7 +163,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     console.log(`Last ${since || "24h"}: ${funnel.signups} signed up -> ${funnel.builder} used the builder -> ${funnel.published} published -> ${funnel.installed} installed`);
     table("ideas from links, by ref", body.ideas.map((row: any) => ({ ref: row.ref, ideas: row.ideas, "bots made": row.made })));
     table("new users", body.users.map((user: any) => ({
-      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, builder: user.firstBuilderAt ? ago(user.firstBuilderAt) : user.builder ? "yes" : "-",
+      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, builder: user.firstBuilderAt ? ago(user.firstBuilderAt) : user.firstBuilderDay ?? (user.builder ? "yes" : "-"),
       published: ago(user.firstPublishAt), installed: user.firstInstallAt ? ago(user.firstInstallAt) : user.installed ? "yes" : "-",
     })));
   },
@@ -172,7 +172,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const query = new URLSearchParams(content ? { content: "1", ...(reason ? { reason } : {}) } : {});
     const body = await get(`builder/${encodeURIComponent(rest[0])}${query.size ? `?${query}` : ""}`);
     if (asJson) return void console.log(JSON.stringify(body, null, 2));
-    kv({ user: `${body.user.name} (${body.user.id})`, agent: body.agent, "open bot": body.openBot, sends: `${body.sends.last24h} in 24h, ${body.sends.total} in all, last ${ago(body.sends.lastAt)}`, "budget hits": body.budgetHits.length ? body.budgetHits.map(ago).join(", ") : "none this week" });
+    kv({ user: `${body.user.name} (${body.user.id})`, agent: body.agent, "open bot": body.openBot, sends: `${body.sends.last24h} in 24h, ${body.sends.total} in all, last ${body.sends.lastAt ? ago(body.sends.lastAt) : body.sends.lastDay ?? "-"}`, "budget hits": body.budgetHits.length ? body.budgetHits.map(ago).join(", ") : "none this week" });
     if (body.turnsError) console.log(`turns: couldn't read them: ${body.turnsError}`);
     if (!body.turns) return;
     table("turns (latest first)", body.turns.map((turn: any) => ({

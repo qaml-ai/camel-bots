@@ -19,6 +19,7 @@ import * as S from "./schemas.ts";
 import { previewSpent } from "../app/ai.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
+import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
 import { tokenPageUrl } from "../ops/owner-notices.ts";
 
 /**
@@ -275,7 +276,7 @@ export class Builder {
       console.error(JSON.stringify({ type: "builder_token_refused", owner: auth.userId, via: "web" }));
       throw refuse(400, "token_in_message", TOKEN_IN_MESSAGE);
     }
-    const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId));
+    const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId), "web");
     if (refused) throw refuse(429, "builder_limit", refused);
     const lead = await this.lead(auth.userId);
     const own = ownWords(text);
@@ -499,9 +500,9 @@ export class Builder {
    * own spend limit, set afresh (and so counted from zero) on the first message of each day to what previews left of
    * the day's, counts every turn's model calls and transcriptions, wherever the turn came from. When the budget changed
    * since (a deploy raised or lowered it), the next message sets it again to what is left, keeping what was spent. A
-   * message that is let through counts towards the rate.
+   * message that is let through counts towards the rate, and for operations by where it came from (`source`).
    */
-  async admit(owner: string, agent: string): Promise<string | null> {
+  async admit(owner: string, agent: string, source: BuilderSource): Promise<string | null> {
     const { db } = this.config;
     const { dailyUsd, messages, windowMs } = this.limits;
     const { rows: [recent] } = await db.query("select count(*)::int as n, min(at) as first from builder_sends where owner = $1 and at > now() - make_interval(secs => $2)", [owner, windowMs / 1000]);
@@ -518,22 +519,24 @@ export class Builder {
       before = Number(limit.spend_before);
       const spent = await this.agentSpent(agent);
       if (before + spent + previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
-      if (Number(limit.spend_usd) === dailyUsd) return this.counted(owner);
+      if (Number(limit.spend_usd) === dailyUsd) return this.counted(owner, source);
       // The budget changed since the limit was set (a deploy raised or lowered it): set again, counting on from here.
       before += spent;
     } else if (previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
     // The limit set again, counting from zero, to what previews and today's earlier limits left of the day's.
     await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.round((dailyUsd - previews - before) * 1e6) / 1e6 } }, INPUTS_CALL_MS, "set the agent's spend limit");
     await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2, spend_usd = $3, spend_before = $4 where owner = $1", [owner, agent, dailyUsd, before]);
-    return this.counted(owner);
+    return this.counted(owner, source);
   }
 
   /** A message let through: it counts towards the rate. */
-  private async counted(owner: string): Promise<null> {
+  private async counted(owner: string, source: BuilderSource): Promise<null> {
     const { db } = this.config;
     await db.query("insert into builder_sends (owner) values ($1)", [owner]);
-    // A builder turn, for operations (src/ops): kept 14 days, unlike builder_sends.
+    // A builder turn, for operations (src/ops): kept 14 days, unlike builder_sends; and by UTC day and source for good
+    // (builder_daily, src/ops/activity.ts). Neither is waited for.
     void opsEvent(db, "builder_send", owner);
+    void recordBuilderMessage(db, owner, source);
     this.pruneSends();
     return null;
   }

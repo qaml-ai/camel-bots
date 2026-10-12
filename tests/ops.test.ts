@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
+import { BACKFILL_KEY, backfillBuilderHistory } from "../src/ops/activity.ts";
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns } from "../src/ops/queries.ts";
@@ -78,6 +79,8 @@ await db.query("update discord_bots set app = '600000000000000001' where bot = '
 await db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node) values ('b0123456789abcdef', 1, 'message', false, $1, 5, 'ops-node')`,
   [`TypeError: x is undefined (with ${SECRETS.botToken})`]);
 await db.query("insert into ops_events (kind, subject) values ('builder_send', $1)", [ANA.id]);
+// And as builder_daily counted it (Builder.admit), from the web today.
+await db.query("insert into builder_daily (owner, day, source, messages) values ($1, (now() at time zone 'utc')::date, 'web', 1)", [ANA.id]);
 camelRun.agent(session.agentId)!.history = [
   { role: "user", content: [{ type: "text", text: SECRETS.prompt }], timestamp: Date.now() - 10_000 },
   { role: "assistant", content: [{ type: "toolCall", name: "list_bots", arguments: {} }], stopReason: "toolUse", usage: { cost: { total: 0.01 } }, timestamp: Date.now() - 8_000 },
@@ -122,7 +125,7 @@ test("every command answers metadata, never tokens, secrets, sessions or message
   const [user] = bodies.users.users;
   assert.equal(user.id, ANA.id);
   assert.equal(user.bots, 1);
-  assert.equal(user.builderTurns, 1);
+  assert.equal(user.builderMessages, 1);
   assert.equal(user.failed24h, 1);
   assert.ok(user.lastSeenAt, "signing in counts as being seen");
   assert.deepEqual(user.apps.map((app: any) => app.status), ["needs_token"]);
@@ -133,11 +136,14 @@ test("every command answers metadata, never tokens, secrets, sessions or message
   assert.equal(bodies["errors?since=1h"].handlers[0].count, 1);
   const builder = bodies["builder/Ana"];
   assert.equal(builder.content, false);
+  assert.deepEqual([builder.sends.total, builder.sends.lastDay], [1, new Date().toISOString().slice(0, 10)]);
   assert.equal(builder.turns.length, 1);
   assert.deepEqual(builder.turns[0].tools, [{ name: "list_bots", error: "camelRun didn't answer" }]);
   assert.equal(builder.turns[0].costUsd, 0.03);
   assert.equal(builder.turns[0].prompt, undefined);
   assert.equal(bodies["signups?since=24h"].funnel.signups, 1);
+  assert.equal(bodies["signups?since=24h"].users[0].firstBuilderDay, new Date().toISOString().slice(0, 10));
+  assert.ok(bodies["signups?since=24h"].users[0].firstBuilderAt, "ops_events still has the first message's time");
   assert.equal(bodies.health.nodes[0].node, "ops-node");
   assert.equal((await ops("bots/nobody")).status, 404);
   assert.equal((await ops("errors?since=forever")).status, 400);
@@ -451,6 +457,81 @@ test("the watcher records a refused turn from the builder's history as the provi
     const { rows } = await db.query("select detail from ops_events where kind = 'builder_turn_error' and subject = $1 order by id", [ANA.id]);
     assert.deepEqual(rows.map(row => [row.detail.error.slice(0, 20), row.detail.refusal]), [["This request trigger", true], ["529 overloaded", false]]);
   } finally {
+    agent.history = history;
+  }
+});
+
+test("camel-builder's days before counting began are rebuilt once from its history: its person's own messages by UTC day, counts only", async () => {
+  const PRIVATE = "BACKFILL-PRIVATE-TEXT";
+  const BEA = "300000000000000012", CID = "300000000000000013";
+  /** Noon UTC (and `seconds`) `daysAgo` days back, and that UTC day. */
+  const noon = (daysAgo: number, seconds = 0) => { const now = new Date(); return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysAgo, 12, 0, seconds); };
+  const day = (daysAgo: number) => new Date(noon(daysAgo)).toISOString().slice(0, 10);
+  const said = (daysAgo: number, seconds: number, extra: Record<string, unknown> = {}) => ({ role: "user", content: [{ type: "text", text: `${PRIVATE} ${seconds}` }], timestamp: noon(daysAgo, seconds), ...extra });
+  const answered = (daysAgo: number, seconds: number) => ({ role: "assistant", content: [{ type: "text", text: PRIVATE }], stopReason: "stop", timestamp: noon(daysAgo, seconds) });
+  const agent = camelRun.agent(session.agentId)!;
+  const history = agent.history;
+  // Ana's: 40 days ago, two; 5 days ago, two of hers, a worker's notice and someone else's; 3 days ago, one; today, one,
+  // but today was counted as it came (her builder_daily row from the web), so the day is hers already.
+  agent.history = [
+    said(40, 1), answered(40, 2), said(40, 3), answered(40, 4),
+    said(5, 1, { from: { id: ANA.id, name: "Ana" } }), answered(5, 2),
+    said(5, 3, { source: { kind: "agent", agentId: "worker_1", name: "worker" } }), said(5, 4, { from: { id: "300000000000000999", name: "Not Ana" } }),
+    { role: "toolResult", toolName: "list_bots", content: [{ type: "text", text: PRIVATE }], timestamp: noon(5, 5) }, said(5, 6), answered(5, 7),
+    said(3, 1), answered(3, 2),
+    said(0, 1), answered(0, 2),
+  ];
+  // Bea's history fails to read, and Cid's agent is gone from camelRun (nothing to rebuild): both after Ana.
+  await db.query("insert into users (id, name) values ($1, 'Bea'), ($2, 'Cid')", [BEA, CID]);
+  await db.query("insert into builder_agents (owner, agent, setup) values ($1, 'agent-bea', '[]'), ($2, 'agent-cid', '[]')", [BEA, CID]);
+  camelRun.fail("GET", /^\/v1\/agents\/agent-bea\/history/);
+  const operator = new CamelRun({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch });
+  const rows = async () => (await db.query(`
+    select owner, to_char(day, 'YYYY-MM-DD') as day, source, messages from builder_daily where owner = any($1) order by owner, day, source`, [[ANA.id, BEA, CID]])).rows;
+  const logged: string[] = [];
+  const [log, error] = [console.log, console.error];
+  try {
+    // Stopped (a draining node): its claim is let go at once, for the next lease holder.
+    assert.deepEqual(await backfillBuilderHistory(db, operator, { delayMs: 0, signal: AbortSignal.abort() }), { state: "stopped" });
+    assert.equal((await db.query("select count(*)::int as n from ops_state where key = $1", [BACKFILL_KEY])).rows[0].n, 0);
+    // Another node's fresh claim: not now. A claim left for an hour (a node that died) is taken over.
+    await db.query(`insert into ops_state (key, value) values ($1, '{"started":"x"}')`, [BACKFILL_KEY]);
+    assert.deepEqual(await backfillBuilderHistory(db, operator, { delayMs: 0 }), { state: "busy" });
+    await db.query("update ops_state set updated_at = now() - interval '2 hours' where key = $1", [BACKFILL_KEY]);
+    console.log = (...args: unknown[]) => void logged.push(args.join(" "));
+    console.error = (...args: unknown[]) => void logged.push(args.join(" "));
+    const result = await backfillBuilderHistory(db, operator, { delayMs: 0, pageSize: 3 });
+    [console.log, console.error] = [log, error];
+    assert.ok(result.state === "ran", JSON.stringify(result));
+    assert.ok(result.counts.pages > 3, "paged back to the start");
+    assert.deepEqual({ ...result.counts, pages: 0 }, { users: 2, failed: 1, days: 3, messages: 5, pages: 0 });
+    assert.deepEqual(await rows(), [
+      { owner: ANA.id, day: day(40), source: "history", messages: 2 },
+      { owner: ANA.id, day: day(5), source: "history", messages: 2 },
+      { owner: ANA.id, day: day(3), source: "history", messages: 1 },
+      { owner: ANA.id, day: day(0), source: "web", messages: 1 },
+    ]);
+    const { rows: active } = await db.query("select to_char(day, 'YYYY-MM-DD') as day from user_days where owner = $1 and day < (now() at time zone 'utc')::date order by day", [ANA.id]);
+    assert.deepEqual(active.map(row => row.day), [day(40), day(5), day(3)]);
+    assert.match(logged.join("\n"), /builder_backfill_user_failed.*300000000000000012/);
+    const { rows: [event] } = await db.query("select subject, detail from ops_events where kind = 'builder_backfill'");
+    assert.deepEqual({ ...event, detail: { ...event.detail, pages: 0 } }, { subject: null, detail: { users: 2, failed: 1, days: 3, messages: 5, pages: 0 } });
+
+    // Once ever: run again (here or on another node), it does nothing, whatever the history says now.
+    agent.history = [said(9, 1)];
+    assert.deepEqual(await backfillBuilderHistory(db, operator, { delayMs: 0 }), { state: "done" });
+    assert.equal((await rows()).length, 4);
+    assert.match(JSON.parse((await db.query("select value from ops_state where key = $1", [BACKFILL_KEY])).rows[0].value).done, /^\d{4}-/);
+
+    // Nothing anyone wrote is kept, in any table, nor logged.
+    const { rows: tables } = await db.query("select table_name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE'");
+    for (const { table_name: table } of tables) {
+      const { rows: kept } = await db.query(`select t::text as row from "${table}" t`);
+      assert.ok(!kept.some(row => row.row.includes(PRIVATE)), `${table} holds message text`);
+    }
+    assert.ok(!logged.join("\n").includes(PRIVATE), "logged message text");
+  } finally {
+    [console.log, console.error] = [log, error];
     agent.history = history;
   }
 });
