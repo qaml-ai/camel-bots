@@ -30,7 +30,7 @@ export interface OpsMcpConfig {
 /** Miguel and Illiana, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "health", "daily", "servers", "bot_insights", "reports", "errors"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "events_hourly", "findings", "health", "daily", "servers", "bot_insights", "reports", "errors", "cohorts"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -70,7 +70,7 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
 
   define({
     name: "users", title: "Accounts",
-    description: `One row per camelBots account, newest first: id, name, joined, ref (the link they signed up from), team (ours, or an operator-made account), last_signin, last_seen, bots, live_bots; their bots' last 7 days: ${WEEK}; last_bot_event (their bots' latest event of any kind, one they only saw included), own_apps (name and status), dm_turns (camel-builder turns from Discord DMs), builder_turns_14d (messages to camel-builder in the last 14 UTC days), builder_messages_total (all of them, ever: web, Discord DMs and the ChatGPT app, and before those were counted, rebuilt from camel-builder's history), builder_messages_7d and builder_messages_30d (the last 7 and 30 UTC days, today included), first_builder_message_day and last_builder_message_day (YYYY-MM-DD, UTC; null: never), and active_days_30d (UTC days of the last 30 they signed in or messaged camel-builder; days from before it was recorded count only the sign-ins still on record, their last-seen day and camel-builder messages rebuilt from its history).`,
+    description: `One row per camelBots account, newest first: id, name, joined, ref (the link they signed up from), team (ours, or an operator-made account), last_signin, last_seen, bots, live_bots; their bots' last 7 days: ${WEEK}; last_bot_event (their bots' latest event of any kind, one they only saw included), own_apps (name and status), dm_turns (camel-builder turns from Discord DMs), builder_turns_14d (messages to camel-builder in the last 14 UTC days), builder_messages_total (all of them, ever: web, Discord DMs and the ChatGPT app, and before those were counted, rebuilt from camel-builder's history), builder_messages_7d and builder_messages_30d (the last 7 and 30 UTC days, today included), first_builder_message_day and last_builder_message_day (YYYY-MM-DD, UTC; null: never), active_days_30d (UTC days of the last 30 they signed in or messaged camel-builder; days from before it was recorded count only the sign-ins still on record, their last-seen day and camel-builder messages rebuilt from its history), first_live_at (when the first of their bots first went live: its first version; null: none ever did) and versions_published (every version of their bots; a deleted bot's go with it).`,
     input: z.object({}),
     async run() { return { rows: await Q.dashboardUsers(db, team) }; },
   });
@@ -137,14 +137,14 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
 
   define({
     name: "daily", title: "Growth by day",
-    description: `Growth outside the team by UTC day, one row per day (today the last; a day with nothing is a row of zeros): day (YYYY-MM-DD), signups, builders_active (people who messaged camel-builder) and builder_messages, active_users (signed in or messaged camel-builder; days from before it was recorded count only the sign-ins still on record, last-seen days and camel-builder messages rebuilt from its history), bots_created, bots_first_live (bots whose first version was published that day) and versions_published (a deleted bot's go with it), and that day's bot events, as events_hourly by day sorts them: events (used ones: ${USED}; events_hourly's used + quiet), bots_active (bots with a used one), people_reached (distinct Discord users with a visible one: quiet use reaches nobody; schedules have none), failed_events (every failed one), quiet (of events, the quiet ones), heard (ones a bot ran on and did nothing for, visible or not) and ai (agents' turns and tool calls, in no usage figure).`,
+    description: `Growth outside the team by UTC day, one row per day (today the last; a day with nothing is a row of zeros): day (YYYY-MM-DD), signups, builders_active (people who messaged camel-builder) and builder_messages, active_users (signed in or messaged camel-builder; days from before it was recorded count only the sign-ins still on record, last-seen days and camel-builder messages rebuilt from its history), bots_created, bots_first_live (bots whose first version was published that day) and versions_published (a deleted bot's go with it), and that day's bot events, as events_hourly by day sorts them: events (used ones: ${USED}; events_hourly's used + quiet), bots_active (bots with a used one), people_reached (distinct Discord users with a visible one: quiet use reaches nobody; schedules have none), failed_events (every failed one), quiet (of events, the quiet ones), heard (ones a bot ran on and did nothing for, visible or not), ai (agents' turns and tool calls, in no usage figure) and untracked_events (messages, reactions, member joins and schedules recorded before what bots did was, migrations/063: in no other count, so a day before that release counts commands and buttons alone as used; events_hourly's untracked by day).`,
     input: z.object({ days: z.number().int().min(1).max(365).default(90).describe("How many days back, today included (1 to 365; 90 by default)") }),
     async run(args) { return { rows: await Q.daily(db, team, args.days) }; },
   });
 
   define({
     name: "servers", title: "Servers",
-    description: "One row per Discord server our apps are in (never one server twice, however many of our apps are in it), biggest first: guild (its id), name, apps (each of our apps in it: shared camel app, or own app: <name>, as bots' runs_on; own apps that are ready only), members and online (Discord's approximate counts, read every 6 hours), locale (its preferred language, like en-US), community (a Community server), verified_or_partnered, boost_tier (0 to 3), created (from its id), joined_at (when the first of our apps joined it), counted_at (when the counts were read), owner_is_builder (its owner made one of our bots in it: likely their own server), bots (our bots in it, from all its apps), events_7d and people_reached_7d (those bots' used events over the last 7 days, quiet ones included, and the people they did something visible for, as the bots tool counts them, a person once however many of them they used, and in every server the bots are in: counted by bot, not by server) and team (every bot in it is the team's). A detail Discord hasn't told us yet is null.",
+    description: `One row per Discord server our apps are in (never one server twice, however many of our apps are in it), biggest first: guild (its id), name, apps (each of our apps in it: shared camel app, or own app: <name>, as bots' runs_on; own apps that are ready only), members and online (Discord's approximate counts, read every 6 hours), locale (its preferred language, like en-US), community (a Community server), verified_or_partnered, boost_tier (0 to 3), created (from its id), joined_at (when the first of our apps joined it), counted_at (when the counts were read), owner_is_builder (its owner made one of our bots in it: likely their own server), bots (our bots in it, from all its apps), events_7d and people_reached_7d (the used events of the last 7 days that came from it, quiet ones included, as the bots tool counts them, and the people they did something visible for, a person once however many bots they used; an event that says no server, such as a DM, a schedule or one recorded before servers were, counts in every server its bot is in), used_7d and heard_7d (its own alone: events that came from it, used, quiet ones included, and heard: the messages, reactions and member joins bots there ran on and did nothing for) and team (every bot in it is the team's). A detail Discord hasn't told us yet is null.`,
     input: z.object({}),
     async run() { return { rows: await dashboardServers(db, team) }; },
   });
@@ -192,6 +192,13 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
         ],
       };
     },
+  });
+
+  define({
+    name: "cohorts", title: "Do people come back",
+    description: "Outside sign-ups grouped by the UTC week they signed up in (cohort: its Monday, YYYY-MM-DD), the last weeks, and per week since their sign-up (week 0: their first 7 days, sign-up day included; 1: the 7 after; ...): rows of cohort, size (people who signed up that week), week, reached (members whose week has begun), active (of them, how many signed in or messaged camel-builder in it) and complete (the week is over for every member). A week no member has reached has no row.",
+    input: z.object({ weeks: z.number().int().min(1).max(12).default(12).describe("How many sign-up weeks, this one included, each followed that many weeks (1 to 12; 12 by default)") }),
+    async run(args) { return { rows: await Q.cohorts(db, team, args.weeks) }; },
   });
 
   if (tools.map(tool => tool.name).join() !== OPS_TOOL_NAMES.join()) throw new Error("OPS_TOOL_NAMES is out of date");
