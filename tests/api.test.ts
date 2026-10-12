@@ -327,10 +327,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: null,
   });
   await remove("NOTES.md");
-  // Its handlers are kept with it, and beside its manifest in the directory, which routes messages by them.
+  // Its handlers are kept with it: routing reads the released version's.
   const handlersOf = async (version: number) => (await db.query("select handlers from bot_versions where bot = $1 and version = $2", [bot.id, version])).rows[0].handlers;
-  const routedBy = async () => (await db.query("select handlers from discord_bots where bot = $1", [bot.id])).rows[0].handlers;
-  assert.deepEqual([await handlersOf(1), await routedBy()], [["command"], ["command"]]);
+  assert.deepEqual(await handlersOf(1), ["command"]);
   // Its sources are kept in camelRun, as a pinned snapshot of the bot's project (notes included), as they were released.
   const v1Snapshot = (await db.query("select snapshot from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].snapshot;
   assert.deepEqual([volume.snapshots.get(v1Snapshot)?.pinned, volume.snapshots.get(v1Snapshot)?.labels], [true, { release: "v1" }]);
@@ -464,7 +463,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await db.query("update bot_versions set handlers = null where bot = $1 and version = 1", [bot.id]);
   const rolledBack = await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`);
   assert.equal(rolledBack.status, 200, JSON.stringify(rolledBack.body));
-  assert.deepEqual([await handlersOf(3), await routedBy()], [["command"], ["command"]]);
+  assert.deepEqual(await handlersOf(3), ["command"]);
   assert.deepEqual({ ...rolledBack.body, createdAt: undefined }, {
     version: 3, createdAt: undefined, released: true, manifest: { commands: ["add"], schedules: [] },
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: 1,

@@ -29,6 +29,8 @@ beforeEach(async () => {
   if (!pg) return;
   await pg.db.query("delete from discord_bots");
   await pg.db.query("delete from discord_apps");
+  await pg.db.query("delete from bot_releases");
+  await pg.db.query("delete from bot_versions");
   await pg.db.query("insert into users (id, name) values ($1, 'Ana') on conflict do nothing", [ANA]);
 });
 
@@ -290,7 +292,11 @@ test("a bot whose released code has no message handler gets no message, so no in
   await directory.upsertBot({ id: "mochi", name: "mochi" });
   await directory.setApp("mochi", app.id);
   await directory.bind("mochi", GUILD, [CHANNEL]);
-  const commands = { commands: [{ name: "roll", description: "Roll" }] };
+  /** Release `version` with `handlers` (null: a version made before they were kept): what its gateway routes by. */
+  const release = async (version: number, handlers: string[] | null) => {
+    await pg!.db.query("insert into bot_versions (bot, version, script, manifest, handlers) values ('mochi', $1, '', '{}', $2) on conflict do nothing", [version, handlers]);
+    await pg!.db.query("insert into bot_releases (bot, version) values ('mochi', $1) on conflict (bot) do update set version = excluded.version", [version]);
+  };
   const inboxed: Array<{ key: string; bots: string[] }> = [];
   const unheard: string[][] = [];
   const gateways = new AppGateways({
@@ -307,14 +313,14 @@ test("a bot whose released code has no message handler gets no message, so no in
   const OWNER = { id: ANA, username: "ana" };
 
   // A release with a message handler hears its channel, and so does one whose handlers aren't known (as before).
-  await directory.setManifest("mochi", commands, ["message", "command"]);
+  await release(1, ["message", "command"]);
   send({ channel_id: CHANNEL, author: USER });
   await until(() => inboxed.length === 1);
-  await directory.setManifest("mochi", commands, null);
+  await release(2, null);
   send({ channel_id: CHANNEL, author: USER });
   await until(() => inboxed.length === 2);
   // One of slash commands only: its channel, a mention, a DM would run nothing, so they aren't written.
-  await directory.setManifest("mochi", commands, ["command"]);
+  await release(3, ["command"]);
   send({ channel_id: CHANNEL, author: USER });
   send({ channel_id: OTHER, author: USER, content: `<@${app.botUserId}> hi` });
   send({ channel_id: "400000000000000001", guild_id: undefined, author: USER });

@@ -1,7 +1,8 @@
 /**
  * The Postgres `BotDirectory` (tables in migrations/001_discord.sql). Collisions are checked with `checkCollision`
  * under transaction-scoped advisory locks: one per bot, then one per guild in id order, so a bind and a rename that
- * would collide can't both pass, and lock order never cycles.
+ * would collide can't both pass, and lock order never cycles. A bot's released handlers are read from the version it
+ * runs (bot_releases, bot_versions.handlers) in the same query as its profile: no copy here to fall out of step.
  */
 
 import type { Db, Sql } from "../db.ts";
@@ -37,6 +38,8 @@ async function lockGuilds(sql: Sql, guilds: Snowflake[]) {
 }
 
 const BOT_COLUMNS = "b.bot, b.name, b.description, b.prefix, b.app";
+/** `v.handlers`, the released version's, beside `b` (a discord_bots row): primary-key lookups, null without a release. */
+const RELEASED = "left join bot_releases r on r.bot = b.bot left join bot_versions v on v.bot = r.bot and v.version = r.version";
 
 interface CreatedRow { guild: string; parent: string | null; kind: CreatedChannel["kind"]; name: string; channel: string | null; created_at: Date }
 const CREATED_COLUMNS = "guild, parent, kind, name, channel, created_at";
@@ -105,7 +108,7 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async appBot(app: Snowflake): Promise<AppBot | null> {
-    const { rows } = await this.#db.query<BotRow & { handlers: HandlerName[] | null }>(`select ${BOT_COLUMNS}, b.handlers from discord_bots b where b.app = $1`, [app]);
+    const { rows } = await this.#db.query<BotRow & { handlers: HandlerName[] | null }>(`select ${BOT_COLUMNS}, v.handlers from discord_bots b ${RELEASED} where b.app = $1`, [app]);
     return rows[0] ? { ...profile(rows[0]), ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}) } : null;
   }
 
@@ -123,16 +126,9 @@ export class PgBotDirectory implements BotDirectory {
     });
   }
 
-  async setManifest(bot: string, manifest: BotManifest | null, handlers?: HandlerName[] | null): Promise<void> {
-    const json = manifest === null ? null : JSON.stringify(manifest);
-    const { rowCount } = handlers === undefined
-      ? await this.#db.query("update discord_bots set manifest = $2, updated_at = now() where bot = $1", [bot, json])
-      : await this.#db.query("update discord_bots set manifest = $2, handlers = $3, updated_at = now() where bot = $1", [bot, json, handlers]);
+  async setManifest(bot: string, manifest: BotManifest | null): Promise<void> {
+    const { rowCount } = await this.#db.query("update discord_bots set manifest = $2, updated_at = now() where bot = $1", [bot, manifest === null ? null : JSON.stringify(manifest)]);
     if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
-  }
-
-  async fillHandlers(bot: string, manifest: BotManifest, handlers: HandlerName[]): Promise<void> {
-    await this.#db.query("update discord_bots set handlers = $3 where bot = $1 and handlers is null and manifest = $2::jsonb", [bot, JSON.stringify(manifest), handlers]);
   }
 
   async bot(id: string): Promise<BotProfile | null> {
@@ -142,7 +138,8 @@ export class PgBotDirectory implements BotDirectory {
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
     const { rows } = await this.#db.query<BotRow & { channels: string[]; manifest: BotManifest | null; handlers: HandlerName[] | null }>(
-      `select ${BOT_COLUMNS}, g.channels, b.manifest, b.handlers from discord_bindings g join discord_bots b using (bot) where g.guild = $1 and b.app is null order by b.bot`,
+      `select ${BOT_COLUMNS}, g.channels, b.manifest, v.handlers from discord_bindings g join discord_bots b using (bot) ${RELEASED}
+       where g.guild = $1 and b.app is null order by b.bot`,
       [guild],
     );
     return rows.map((row) => ({ bot: profile(row), channels: row.channels, manifest: row.manifest ?? null, ...(row.handlers ? { handlers: row.handlers } : {}) }));

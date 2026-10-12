@@ -266,9 +266,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       await versions.release(bot, version, sql);
       await schedules.sync(bot, stored.manifest, sql);
     });
-    // Its handlers with its manifest, which route messages to it (null for a version made before they were kept: its
-    // first message works them out).
-    await releaseBot(admin, bot, stored.manifest, stored.handlers ?? null);
+    await releaseBot(admin, bot, stored.manifest);
     await agents.apply(bot, prepared);
   };
 

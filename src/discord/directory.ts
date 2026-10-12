@@ -5,7 +5,6 @@
  * never collide. The app layer changes bots through admin.ts, which also keeps Discord's commands in step.
  */
 
-import { isDeepStrictEqual } from "node:util";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { Limits, isSnowflake } from "./api.ts";
 import type { GuildDetails } from "./guilds.ts";
@@ -35,13 +34,14 @@ export interface GuildBot {
   /** Its released manifest (null: none): whether it hears reactions and members. */
   manifest: BotManifest | null;
   /**
-   * Its released version's handlers, when known (left out: no release, or a version made before they were kept): one
-   * without `message` hears no messages (messages.ts `hearsMessages`).
+   * The handlers of the version it runs, when known (left out: no release, or a version made before they were kept),
+   * read with it, never copied (bot_versions.handlers): one without `message` hears no messages (messages.ts
+   * `hearsMessages`).
    */
   handlers?: HandlerName[];
 }
 
-/** A bring-your-own app's bot, with its released version's handlers as `GuildBot` has them: what its gateway routes by. */
+/** A bring-your-own app's bot, with the handlers of the version it runs as `GuildBot` has them: what its gateway routes by. */
 export interface AppBot extends BotProfile {
   handlers?: HandlerName[];
 }
@@ -62,20 +62,12 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    * prefix are checked against every guild it is in. Throws `BindingConflict`.
    */
   setApp(bot: string, app: Snowflake | null): Promise<void>;
-  /** The bot a bring-your-own app serves, with its released handlers. */
+  /** The bot a bring-your-own app serves, with the handlers of the version it runs. */
   appBot(app: Snowflake): Promise<AppBot | null>;
   /** Forget a bot and its bindings; returns the guilds it was in. */
   removeBot(bot: string): Promise<Snowflake[]>;
-  /**
-   * The released version's manifest (null: no release), and its handlers when given (null: not known, as for a version
-   * made before they were kept). Left out, they stay as they are: a resync of the same release.
-   */
-  setManifest(bot: string, manifest: BotManifest | null, handlers?: HandlerName[] | null): Promise<void>;
-  /**
-   * The handlers of a released version made before they were kept, worked out since (src/app/dispatcher.ts): kept only
-   * while none are and the released manifest is still `manifest`, so they never land on a release made meanwhile.
-   */
-  fillHandlers(bot: string, manifest: BotManifest, handlers: HandlerName[]): Promise<void>;
+  /** The released version's manifest (null: no release). */
+  setManifest(bot: string, manifest: BotManifest | null): Promise<void>;
   bot(id: string): Promise<BotProfile | null>;
   /** The shared app's bots bound in a guild (bots under their own app are not among them). */
   guildBots(guild: Snowflake): Promise<GuildBot[]>;
@@ -206,7 +198,7 @@ export function checkCollision(others: BotProfile[], candidate: BotProfile): voi
 export class MemoryBotDirectory implements BotDirectory {
   readonly #bots = new Map<string, BotProfile>();
   readonly #manifests = new Map<string, BotManifest>();
-  /** The released versions' handlers, where known. */
+  /** The handlers of the versions bots run, where known: Postgres reads them from bot_versions; tests set them here. */
   readonly #handlers = new Map<string, HandlerName[]>();
   /** guild → bot → channels */
   readonly #bindings = new Map<Snowflake, Map<string, Snowflake[]>>();
@@ -279,18 +271,16 @@ export class MemoryBotDirectory implements BotDirectory {
     return guilds;
   }
 
-  async setManifest(bot: string, manifest: BotManifest | null, handlers?: HandlerName[] | null): Promise<void> {
+  async setManifest(bot: string, manifest: BotManifest | null): Promise<void> {
     if (!this.#bots.has(bot)) throw new BindingConflict(`unknown bot ${bot}`);
     if (manifest) this.#manifests.set(bot, manifest);
     else this.#manifests.delete(bot);
-    if (handlers) this.#handlers.set(bot, [...handlers]);
-    else if (handlers === null) this.#handlers.delete(bot);
   }
 
-  async fillHandlers(bot: string, manifest: BotManifest, handlers: HandlerName[]): Promise<void> {
-    const released = this.#manifests.get(bot);
-    if (this.#handlers.has(bot) || !released || !isDeepStrictEqual(JSON.parse(JSON.stringify(released)), JSON.parse(JSON.stringify(manifest)))) return;
-    this.#handlers.set(bot, [...handlers]);
+  /** The handlers of the version a bot runs (null: not known), as a release (or a first message) leaves them. */
+  setHandlers(bot: string, handlers: HandlerName[] | null): void {
+    if (handlers) this.#handlers.set(bot, [...handlers]);
+    else this.#handlers.delete(bot);
   }
 
   async bot(id: string) {

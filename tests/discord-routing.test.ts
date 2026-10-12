@@ -143,9 +143,9 @@ test("a bare @mention of the shared app goes to the channel's only bot, or the g
 test("a bot whose released code has no message handler gets no messages; one whose handlers aren't known gets them as before", async () => {
   const d = await directory();
   await d.bind("rex1", GUILD, [GAMES, GENERAL]);
-  const commands = { commands: [{ name: "fetch", description: "Fetch" }] };
-  await d.setManifest("rex1", commands, ["command"]);
-  await d.setManifest("mochi1", {}, ["message", "command"]);
+  // (Postgres reads them from the version each runs.)
+  d.setHandlers("rex1", ["command"]);
+  d.setHandlers("mochi1", ["message", "command"]);
   // Bound, named, replied to: none of it reaches rex, while mochi hears its channel as ever.
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hello all", { channel_id: GENERAL }))), ["mochi1"]);
   assert.deepEqual(await routeMessage(d, APP_USER, message("rex, fetch", { channel_id: GAMES })), []);
@@ -156,10 +156,10 @@ test("a bot whose released code has no message handler gets no messages; one who
   const mention = message(`<@${APP_USER}> hi`, { channel_id: GENERAL, mentions: [{ id: APP_USER, username: "camel", bot: true }] });
   assert.deepEqual(bots(await routeMessage(d, APP_USER, mention)), ["mochi1"]);
   // A version made before handlers were kept: every message, as before.
-  await d.setManifest("rex1", commands, null);
+  d.setHandlers("rex1", null);
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hello all", { channel_id: GAMES }))), ["rex1"]);
   // A DM's bot isn't checked here (its handlers aren't at hand): the dispatcher skips it.
-  await d.setManifest("rex1", commands, ["command"]);
+  d.setHandlers("rex1", ["command"]);
   await d.setDmBot("300000000000000001", "rex1");
   assert.deepEqual(bots(await routeMessage(d, APP_USER, message("hi", { guild_id: undefined, channel_id: "400000000000000001" }))), ["rex1*"]);
 });

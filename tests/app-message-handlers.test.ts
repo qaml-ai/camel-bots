@@ -119,21 +119,46 @@ test("a bot without a message handler gets no messages; DMs, replies and agent t
   assert.equal((await dispatcher.dispatch(turn)).ran, true);
   assert.deepEqual(await ran("dice"), ["agent"]);
 
-  // legacy's first message runs as it always did, and works its handlers out beside it (one more sandbox run)...
-  const handlersOf = async (bot: string) => [
-    (await db.query("select v.handlers from bot_versions v join bot_releases r using (bot, version) where v.bot = $1", [bot])).rows[0].handlers,
-    (await db.query("select handlers from discord_bots where bot = $1", [bot])).rows[0].handlers,
-  ];
-  assert.deepEqual(await handlersOf("legacy"), [null, null]);
+  // legacy's first message runs as it always did, and its handlers are worked out beside it (one more sandbox run,
+  // not waited for: tracked for drain)...
+  const handlersOf = async (bot: string) =>
+    (await db.query("select v.handlers from bot_versions v join bot_releases r using (bot, version) where v.bot = $1", [bot])).rows[0].handlers;
+  assert.equal(await handlersOf("legacy"), null);
   const first = opened;
   const heard = await send(message(LEGACY, "hello"));
   assert.deepEqual((await inboxed(heard)).events.map((event: { bot: string }) => event.bot), ["legacy"]);
   assert.deepEqual(await ran("legacy"), ["message"]);
-  assert.equal(opened, first + 2);
-  assert.deepEqual(await handlersOf("legacy"), [["command", "agent"], ["command", "agent"]]);
+  await Promise.all([...dispatcher.running]);
+  assert.deepEqual([await handlersOf("legacy"), opened], [["command", "agent"], first + 2]);
   // ...so its next is routed by them: nothing written or run.
   assert.equal(await inboxed(await send(message(LEGACY, "hello again"))), undefined);
   assert.deepEqual([await ran("legacy"), opened], [["message"], first + 2]);
   // The ones known from the start are as released.
-  assert.deepEqual([await handlersOf("dice"), await handlersOf("chatter")], [[["command", "agent"], ["command", "agent"]], [["message"], ["message"]]]);
+  assert.deepEqual([await handlersOf("dice"), await handlersOf("chatter")], [["command", "agent"], ["message"]]);
+
+  // chatter's v2 has slash commands only, and the directory is left as v1 had it (an older node's release, or one that
+  // failed after its pointer moved): routing follows the version that runs, whatever the directory holds.
+  const chatterV1 = (await db.query("select manifest from discord_bots where bot = 'chatter'")).rows[0].manifest;
+  await node.release("chatter", (await versions.create("chatter", dice.script, dice.manifest, { handlers: dice.handlers })).version);
+  await db.query("update discord_bots set manifest = $1 where bot = 'chatter'", [JSON.stringify(chatterV1)]);
+  const chatted3 = await ran("chatter");
+  assert.equal(await inboxed(await send(message(SHARED, "still there?"))), undefined);
+  // Back on v1 by its pointer alone, the directory untouched: it hears its channel again.
+  await db.query("update bot_releases set version = 1 where bot = 'chatter'");
+  const back = await send(message(SHARED, "welcome back"));
+  assert.deepEqual((await inboxed(back)).events.map((event: { bot: string }) => event.bot), ["chatter"]);
+  assert.deepEqual(await ran("chatter"), [...chatted3, "message"]);
+
+  // Released since the dispatcher routed it (its first read saw v1): the owner reads it again, and runs nothing.
+  await db.query("update bot_releases set version = 2 where bot = 'chatter'");
+  const released = versions.released.bind(versions);
+  let stale = true;
+  versions.released = async bot => bot === "chatter" && stale ? (stale = false, versions.get("chatter", 1)) : released(bot);
+  const late = await dispatcher.dispatch({
+    kind: "message", bot: "chatter", guild: GUILD, channel: SHARED, user: { id: USER.id, name: "Ana" }, at: Date.now(),
+    message: { id: snowflake(), content: "late", mentionsBot: false },
+  });
+  versions.released = released;
+  assert.deepEqual([late, stale], [{ ran: false, reason: "the bot has no message handler", skipped: true }, false]);
+  assert.deepEqual(await ran("chatter"), [...chatted3, "message"], "no Activity row");
 });
