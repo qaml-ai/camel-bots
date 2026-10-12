@@ -121,3 +121,35 @@ test("a preview's send, edit or react in a channel the live bot isn't added to c
   await plain.send(LOGS, "log");
   assert.equal("warning" in plain.actions[0]!, false);
 });
+
+test("a preview reads, edits, locks, hides, copies and deletes any channel with manageChannels: it says what the bot did", async () => {
+  const host = new RecordingDiscordHost(event, { manifest: { manageChannels: true }, labels });
+  assert.deepEqual(await host.getChannel(TRY), {
+    id: TRY, guild: "100000000000000000", name: "try", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [],
+  });
+  await host.editChannel(TRY, { slowmode: 30, topic: "be nice" }, { reason: "raid" });
+  await host.lockChannel(TRY);
+  await host.unhideChannel(GENERAL, { reason: "over" });
+  await host.setPermissions(GENERAL, { role: "100000000000000000" }, { deny: ["send"] });
+  const copy = await host.cloneChannel(TRY, { reason: "nuke" });
+  await host.deleteChannel(TRY, { reason: "nuke" });
+  await host.editChannel(copy.id, { name: "try" });
+  assert.deepEqual(host.actions.map(action => (action as Extract<PreviewAction, { type: "discord" }>).note.replace(" (a preview changes nothing in Discord)", "")), [
+    "#try: set its topic “be nice”, slowmode 30 s (reason: raid)",
+    "Locked #try for @everyone",
+    "Unhid #general for @everyone (reason: over)",
+    "Set @everyone's permissions in #general: denied send",
+    "Copied #try as #try, with its settings and permissions (not its messages) (reason: nuke)",
+    "Deleted #try (reason: nuke)",
+    "#try: renamed it #try",
+  ]);
+  // Without it, only what the bot made here, and never @everyone's.
+  const plain = new RecordingDiscordHost(event, { manifest: { channels: true, roles: true }, labels });
+  await assert.rejects(plain.editChannel(TRY, { slowmode: 5 }), refused(/editChannel needs `manageChannels: true`/));
+  await assert.rejects(plain.cloneChannel(TRY), refused(/cloneChannel needs `manageChannels: true`/));
+  await assert.rejects(plain.setPermissions(TRY, { role: "100000000000000000" }, { deny: ["send"] }), refused(/@everyone's permissions are the server's/));
+  const made = await plain.createChannel({ name: "ticket" });
+  await plain.lockChannel(made.id);
+  await plain.editChannel(made.id, { topic: "open" });
+  await assert.rejects(host.editChannel(TRY, { slowmode: -1 }), refused(/slowmode must be/));
+});

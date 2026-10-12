@@ -129,7 +129,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
 
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["reply", "discord_send", "discord_edit", "discord_delete_message", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
-  "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
+  "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
   "discord_timeout", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_fetch_member", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "file_put", "images_generate"] as const;
 
 const string = (value: unknown, name: string) => {
@@ -305,10 +305,19 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: boolean }):
     discord_add_member: args => host.discord.addMember(string(args.channel, "channel"), string(args.user, "user")),
     discord_remove_member: args => host.discord.removeMember(string(args.channel, "channel"), string(args.user, "user")),
     discord_edit_thread: args => host.discord.editThread(string(args.thread, "thread"), record(args.edit ?? {}, "edit") as never),
-    discord_delete_channel: args => host.discord.deleteChannel(string(args.channel, "channel")),
+    discord_delete_channel: args => host.discord.deleteChannel(string(args.channel, "channel"), record(args.options ?? {}, "options")),
+    discord_get_channel: args => host.discord.getChannel(string(args.channel, "channel")),
+    discord_edit_channel: args => host.discord.editChannel(string(args.channel, "channel"), record(args.edit ?? {}, "edit") as never, record(args.options ?? {}, "options")),
+    discord_channel_everyone: args => {
+      const changes = { lock: "lockChannel", unlock: "unlockChannel", hide: "hideChannel", unhide: "unhideChannel" } as const;
+      const change = changes[args.change as keyof typeof changes];
+      if (!change) throw new TypeError("change must be lock, unlock, hide or unhide");
+      return host.discord[change](string(args.channel, "channel"), record(args.options ?? {}, "options"));
+    },
+    discord_clone_channel: args => host.discord.cloneChannel(string(args.channel, "channel"), record(args.options ?? {}, "options") as never),
     discord_fetch_messages: args => host.discord.fetchMessages(string(args.channel, "channel"), record(args.options ?? {}, "options") as never),
     discord_set_permissions: args => host.discord.setPermissions(string(args.channel, "channel"), record(args.target, "target") as never,
-      args.permissions === null || args.permissions === undefined ? null : record(args.permissions, "permissions") as never),
+      args.permissions === null || args.permissions === undefined ? null : record(args.permissions, "permissions") as never, record(args.options ?? {}, "options")),
     discord_kick: args => host.discord.kick(string(args.guild, "guild"), string(args.user, "user"), record(args.options ?? {}, "options")),
     discord_ban: args => host.discord.ban(string(args.guild, "guild"), string(args.user, "user"), record(args.options ?? {}, "options") as never),
     discord_unban: args => host.discord.unban(string(args.guild, "guild"), string(args.user, "user"), record(args.options ?? {}, "options")),

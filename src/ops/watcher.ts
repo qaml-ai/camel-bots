@@ -36,7 +36,7 @@ export const THRESHOLDS = Object.freeze({
   http5xx: { windowMin: 10, count: 5 },
   /** A new user with no builder message (web, DM or MCP) and no bot `afterMin` after signing up (looked at until `untilMin`). */
   funnel: { afterMin: 30, untilMin: 90 },
-  /** A bot's mass moderation: `actions` bans, kicks and timeouts in `windowMin` (told, never stopped). */
+  /** A bot's mass moderation: `actions` bans, kicks, timeouts and channel deletes in `windowMin` (told, never stopped). */
   massModeration: { windowMin: 10, actions: 50 },
   /** A bot's sends refused for Missing Permissions (50013): `failures` in `windowMin`. */
   missingPermissions: { windowMin: 60, failures: 3 },
@@ -122,17 +122,17 @@ async function botFailures(db: Db): Promise<Finding[]> {
   }));
 }
 
-/** A bot banning, kicking or timing out many members at once (discord_actions): a runaway or a raid, for us to look at. */
+/** A bot banning, kicking or timing out many members, or deleting many channels, at once (discord_actions): a runaway or a raid, for us to look at. */
 async function massModeration(db: Db): Promise<Finding[]> {
   const { windowMin, actions } = THRESHOLDS.massModeration;
   const { rows } = await db.query(`
-    with recent as (select bot, guild, action from discord_actions where done and action in ('ban', 'kick', 'timeout') and at > now() - make_interval(mins => $1))
+    with recent as (select bot, guild, action from discord_actions where done and action in ('ban', 'kick', 'timeout', 'deleteChannel') and at > now() - make_interval(mins => $1))
     select r.bot, d.name, count(*)::int as n, count(distinct r.guild)::int as guilds,
       (select jsonb_object_agg(action, k) from (select action, count(*)::int as k from recent x where x.bot = r.bot group by action) t) as actions
     from recent r left join discord_bots d using (bot) group by 1, 2 having count(*) >= $2`, [windowMin, actions]);
   return rows.map(row => ({
     key: `mass_moderation:${row.bot}`, check: "mass_moderation", severity: "warn",
-    summary: `@${row.name ?? row.bot}: ${row.n} bans, kicks and timeouts in ${windowMin} min (${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
+    summary: `@${row.name ?? row.bot}: ${row.n} bans, kicks, timeouts and channel deletes in ${windowMin} min (${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
     detail: { bot: row.bot, actions: row.actions, guilds: row.guilds },
   }));
 }

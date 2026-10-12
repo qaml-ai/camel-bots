@@ -16,7 +16,8 @@
  * or attach files.
  *
  * A bot whose manifest has `channels` asks for CHANNEL_PERMISSIONS too, one with `moderation` MODERATION_PERMISSIONS,
- * and one with `roles` ROLE_PERMISSIONS, and only they (`botPermissions`): its servers see them on Discord's screen.
+ * one with `roles` ROLE_PERMISSIONS, and one with `manageChannels` MANAGE_CHANNEL_PERMISSIONS, and only they
+ * (`botPermissions`): its servers see them on Discord's screen.
  */
 
 import { timingSafeEqual } from "node:crypto";
@@ -45,9 +46,16 @@ export const MODERATION_PERMISSIONS = Permissions.KICK_MEMBERS | Permissions.BAN
  */
 export const ROLE_PERMISSIONS = Permissions.MANAGE_ROLES;
 
+/**
+ * What `manageChannels` adds (ctx.discord.editChannel, lockChannel, cloneChannel, deleteChannel and setPermissions on
+ * any channel in its servers): Manage Channels, and Manage Roles (Discord's "Manage Permissions" on a channel).
+ */
+export const MANAGE_CHANNEL_PERMISSIONS = Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES;
+
 /** The permissions to ask a server for, for a bot with this manifest (its newest version's). */
-export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean } | null | undefined): bigint {
-  return BOT_PERMISSIONS | (manifest?.channels ? CHANNEL_PERMISSIONS : 0n) | (manifest?.moderation ? MODERATION_PERMISSIONS : 0n) | (manifest?.roles ? ROLE_PERMISSIONS : 0n);
+export function botPermissions(manifest: { channels?: boolean; moderation?: boolean; roles?: boolean; manageChannels?: boolean } | null | undefined): bigint {
+  return BOT_PERMISSIONS | (manifest?.channels ? CHANNEL_PERMISSIONS : 0n) | (manifest?.moderation ? MODERATION_PERMISSIONS : 0n) | (manifest?.roles ? ROLE_PERMISSIONS : 0n)
+    | (manifest?.manageChannels ? MANAGE_CHANNEL_PERMISSIONS : 0n);
 }
 
 /** What a bot's servers are asked for beyond the basics, by name: for messages that say what is missing. */

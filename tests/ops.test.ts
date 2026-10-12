@@ -263,7 +263,8 @@ test("a bot's mass moderation (50 bans, kicks and timeouts in 10 minutes) is fou
     select 'b0123456789abcdef', $1 || g, $2, $3, '300000000000000050', $4, now() - make_interval(mins => $5) from generate_series(1, $6) g`,
     [`${action}-${minutesAgo}-${done}-`, GUILD, action, done, minutesAgo, n]);
   await insert(30, "ban");
-  await insert(10, "kick");
+  await insert(5, "kick");
+  await insert(5, "deleteChannel");
   // Neither old ones, nor ones not done, nor role changes count.
   await insert(20, "ban", 30);
   await insert(20, "ban", 1, false);
@@ -272,7 +273,7 @@ test("a bot's mass moderation (50 bans, kicks and timeouts in 10 minutes) is fou
   assert.ok(!(await detect(db)).some(finding => finding.key === key));
   await insert(10, "timeout");
   const found = (await detect(db)).find(finding => finding.key === key);
-  assert.deepEqual([found?.severity, found?.summary, found?.detail], ["warn", "@mochi: 50 bans, kicks and timeouts in 10 min (1 server)", { bot: "b0123456789abcdef", actions: { ban: 30, kick: 10, timeout: 10 }, guilds: 1 }]);
+  assert.deepEqual([found?.severity, found?.summary, found?.detail], ["warn", "@mochi: 50 bans, kicks, timeouts and channel deletes in 10 min (1 server)", { bot: "b0123456789abcdef", actions: { ban: 30, kick: 5, timeout: 10, deleteChannel: 5 }, guilds: 1 }]);
   await db.query("delete from discord_actions");
 });
 

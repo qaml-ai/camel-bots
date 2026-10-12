@@ -1359,10 +1359,10 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent) */
             capabilities: {
                 /** @enum {string} */
-                name: "channels" | "history" | "moderation" | "roles" | "reactions" | "members";
+                name: "channels" | "history" | "moderation" | "roles" | "manageChannels" | "reactions" | "members";
                 /** @description Not in the live version */
                 added: boolean;
             }[];

@@ -220,7 +220,10 @@ export class Dispatcher {
   private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"]) {
     const { directory, apps } = this.options.discord;
     const app = (await directory.bot(event.bot))?.app;
-    const capabilities = { channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true };
+    const capabilities = {
+      channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true,
+      manageChannels: manifest.manageChannels === true,
+    };
     // Its moderation and role actions go in its logs, with the handler's own.
     const log = (message: string) => { logs.push({ level: "info", message: `camel: ${message}`, at: Date.now() }); };
     if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities, log });

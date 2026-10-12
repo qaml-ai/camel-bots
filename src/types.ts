@@ -211,10 +211,21 @@ export interface BotHost {
     addMember(channel: Snowflake, user: Snowflake): Promise<void>;
     removeMember(channel: Snowflake, user: Snowflake): Promise<void>;
     editThread(thread: Snowflake, edit: ThreadEdit): Promise<void>;
-    deleteChannel(channel: Snowflake): Promise<void>;
+    /** A channel it made (`channels`), or any channel in its servers (`manageChannels`). */
+    deleteChannel(channel: Snowflake, options: ModerationOptions): Promise<void>;
     fetchMessages(channel: Snowflake, options: FetchOptions): Promise<FetchedMessage[]>;
-    /** A made channel's overwrites (the manifest's `channels` and `roles`). */
-    setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null): Promise<void>;
+    /** A made channel's overwrites (the manifest's `channels` and `roles`), or any channel's, @everyone's too (`manageChannels`). */
+    setPermissions(channel: Snowflake, target: PermissionTarget, permissions: ChannelPermissions | null, options: ModerationOptions): Promise<void>;
+    /** Any channel in the bot's servers (the manifest's `manageChannels`; getChannel with `channels` too). */
+    getChannel(channel: Snowflake): Promise<ChannelInfo>;
+    editChannel(channel: Snowflake, edit: ChannelEdit, options: ModerationOptions): Promise<void>;
+    /** @everyone's Send Messages (and threads) denied, or that deny lifted; its other permissions kept. */
+    lockChannel(channel: Snowflake, options: ModerationOptions): Promise<void>;
+    unlockChannel(channel: Snowflake, options: ModerationOptions): Promise<void>;
+    /** @everyone's View Channel denied, or that deny lifted. */
+    hideChannel(channel: Snowflake, options: ModerationOptions): Promise<void>;
+    unhideChannel(channel: Snowflake, options: ModerationOptions): Promise<void>;
+    cloneChannel(channel: Snowflake, options: CloneOptions): Promise<{ id: Snowflake }>;
     /** Moderation (the manifest's `moderation`): in the bot's servers, as Discord's role hierarchy allows. */
     kick(guild: Snowflake, user: Snowflake, options: ModerationOptions): Promise<void>;
     ban(guild: Snowflake, user: Snowflake, options: BanOptions): Promise<void>;
@@ -287,6 +298,29 @@ export interface ChannelOptions {
   /** A member's or a role's own allow and deny as it is made (on top of `members` and `roles` for those). */
   permissions?: Array<PermissionTarget & ChannelPermissions>;
 }
+
+/** A channel as getChannel gives it. @everyone's overwrite is the role whose id is the server's. */
+export interface ChannelInfo {
+  id: Snowflake;
+  guild: Snowflake;
+  name: string;
+  type: "text" | "voice" | "category" | "announcement" | "stage" | "forum" | "media" | "thread" | "other";
+  topic: string | null;
+  /** Its category's id. */
+  category: Snowflake | null;
+  /** Seconds between a member's messages (0: off). */
+  slowmode: number;
+  nsfw: boolean;
+  position: number;
+  /** Each member's and role's own permissions here (the names a bot may set; others it has are left out). */
+  overwrites: Array<PermissionTarget & { allow: ChannelPermission[]; deny: ChannelPermission[] }>;
+}
+
+/** What editChannel changes: `slowmode` 0-21600 seconds; `category` null takes it out of its category. */
+export interface ChannelEdit { name?: string; topic?: string | null; slowmode?: number; nsfw?: boolean; category?: Snowflake | null; position?: number }
+
+/** A copy of a channel (its settings and permissions, not its messages): its name by default. */
+export interface CloneOptions extends ModerationOptions { name?: string }
 
 export interface ThreadEdit { name?: string; archived?: boolean; locked?: boolean }
 
@@ -441,6 +475,12 @@ export interface BotManifest {
    * rest): its servers are asked for Manage Roles, and the owner sees that when publishing and adding it.
    */
   roles?: boolean;
+  /**
+   * It reads, edits, locks, hides, clones and deletes any channel in its servers, and changes anyone's permissions there
+   * (ctx.discord.editChannel and the rest): its servers are asked for Manage Channels and Manage Roles, and the owner
+   * sees that when publishing and adding it.
+   */
+  manageChannels?: boolean;
   /** It hears reactions added and removed in its channels and on its messages (the `reaction` handler). */
   reactions?: boolean;
   /**

@@ -28,7 +28,7 @@ import { opsEvent } from "../ops/events.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles", "reactions", "members"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "manageChannels", "reactions", "members"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";

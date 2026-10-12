@@ -6,7 +6,7 @@
  */
 
 import type {
-  BanOptions, ChannelOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
+  BanOptions, ChannelInfo, ChannelOptions, CloneOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
   PermissionTarget, RoleEdit, RoleOptions, RolePermission, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import { Permissions, displayName, isSnowflake, type RawMessage } from "./api.ts";
@@ -59,6 +59,8 @@ export const MANAGE_LIMITS = Object.freeze({
   banDeleteSeconds: 604_800,
   /** The longest timeout: 28 days. */
   timeoutSeconds: 2_419_200,
+  /** A channel's slowmode: Discord's 6 hours. */
+  slowmodeSeconds: 21_600,
 });
 
 const ARCHIVE_MINUTES = [60, 1440, 4320, 10080] as const;
@@ -68,11 +70,16 @@ export const MEMBER_ALLOW = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES
 /** What the app lets itself do in a private channel it makes: its basic permissions, which it has in the server. */
 export const SELF_ALLOW = MEMBER_ALLOW | Permissions.SEND_MESSAGES_IN_THREADS | Permissions.EMBED_LINKS | Permissions.ADD_REACTIONS;
 
-export type Capability = "channels" | "history" | "moderation" | "roles";
+/** What lockChannel denies @everyone (and unlockChannel lifts): posting, in the channel and its threads. */
+export const LOCK_BITS = Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_IN_THREADS | Permissions.CREATE_PUBLIC_THREADS | Permissions.CREATE_PRIVATE_THREADS;
+/** What hideChannel denies @everyone (and unhideChannel lifts). */
+export const HIDE_BITS = Permissions.VIEW_CHANNEL;
+
+export type Capability = "channels" | "history" | "moderation" | "roles" | "manageChannels";
 
 /**
- * Refuse a call the manifest doesn't declare: the owner approves `channels`, `history`, `moderation` and `roles` when
- * publishing. With several, any one of them will do.
+ * Refuse a call the manifest doesn't declare: the owner approves `channels`, `history`, `moderation`, `roles` and
+ * `manageChannels` when publishing. With several, any one of them will do.
  */
 export function requireCapability(capabilities: Partial<Record<Capability, boolean>>, capability: Capability | Capability[], call: string): void {
   const any = Array.isArray(capability) ? capability : [capability];
@@ -221,6 +228,56 @@ export function checkPermissions(value: unknown): { permissions: ChannelPermissi
   const allow = permissionList(given.allow, "allow", CHANNEL_PERMISSION_NAMES), deny = permissionList(given.deny, "deny", CHANNEL_PERMISSION_NAMES);
   if (allow.some(entry => deny.includes(entry))) throw new HostError("a permission can't be both allowed and denied");
   return { permissions: { allow, deny }, allow: bitsOf(allow), deny: bitsOf(deny) };
+}
+
+/** editChannel's changes as Discord takes them: name, topic (null clears it), slowmode, nsfw, category (null: none), position. */
+export function checkChannelEdit(value: unknown): { name?: string; topic?: string | null; rate_limit_per_user?: number; nsfw?: boolean; parent_id?: Snowflake | null; position?: number } {
+  const given = record(value, "edit");
+  const known = ["name", "topic", "slowmode", "nsfw", "category", "position"];
+  const unknown = Object.keys(given).filter(key => !known.includes(key));
+  if (unknown.length) throw new HostError(`editChannel takes ${known.join(", ")}, not ${unknown.join(", ")}`);
+  const body: ReturnType<typeof checkChannelEdit> = {};
+  if (given.name !== undefined) body.name = text(given.name, "name", MANAGE_LIMITS.name);
+  if (given.topic === null || given.topic === "") body.topic = null;
+  else if (given.topic !== undefined) body.topic = text(given.topic, "topic", MANAGE_LIMITS.topic);
+  if (given.slowmode !== undefined) {
+    const seconds = given.slowmode;
+    if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 0 || seconds > MANAGE_LIMITS.slowmodeSeconds) throw new HostError(`slowmode must be 0-${MANAGE_LIMITS.slowmodeSeconds} seconds`);
+    body.rate_limit_per_user = seconds;
+  }
+  const nsfw = flag(given.nsfw, "nsfw");
+  if (nsfw !== undefined) body.nsfw = nsfw;
+  if (given.category === null) body.parent_id = null;
+  else if (given.category !== undefined) body.parent_id = snowflake(given.category, "category");
+  if (given.position !== undefined) {
+    if (typeof given.position !== "number" || !Number.isInteger(given.position) || given.position < 0) throw new HostError("position must be a whole number, 0 or more");
+    body.position = given.position;
+  }
+  if (!Object.keys(body).length) throw new HostError(`editChannel takes ${known.join(", ")}`);
+  return body;
+}
+
+/** cloneChannel's options: a name for the copy (the channel's own by default), and why. */
+export function checkClone(value: unknown): CloneOptions {
+  const given = value === undefined || value === null ? {} : record(value, "options");
+  const { reason } = checkModeration(given);
+  const name = given.name === undefined || given.name === null ? undefined : text(given.name, "name", MANAGE_LIMITS.name);
+  return { ...(name ? { name } : {}), ...(reason ? { reason } : {}) };
+}
+
+const CHANNEL_TYPES: Record<number, ChannelInfo["type"]> = { 0: "text", 2: "voice", 4: "category", 5: "announcement", 10: "thread", 11: "thread", 12: "thread", 13: "stage", 15: "forum", 16: "media" };
+
+/** A channel from Discord's REST API as getChannel gives it: its overwrites by the names a bot may set. */
+export function channelInfo(raw: {
+  id: Snowflake; guild_id?: Snowflake; type: number; name?: string; topic?: string | null; parent_id?: Snowflake | null; rate_limit_per_user?: number; nsfw?: boolean;
+  position?: number; permission_overwrites?: Array<{ id: Snowflake; type: number | string; allow: string; deny: string }>;
+}): ChannelInfo {
+  const names = (bits: string) => CHANNEL_PERMISSION_NAMES.filter(name => (BigInt(bits || "0") & ROLE_PERMISSION_BITS[name]) !== 0n);
+  return {
+    id: raw.id, guild: raw.guild_id ?? "", name: raw.name ?? "", type: CHANNEL_TYPES[raw.type] ?? "other", topic: raw.topic ?? null, category: raw.parent_id ?? null,
+    slowmode: raw.rate_limit_per_user ?? 0, nsfw: raw.nsfw === true, position: raw.position ?? 0,
+    overwrites: (raw.permission_overwrites ?? []).map(o => ({ ...(Number(o.type) === 1 ? { user: o.id } : { role: o.id }), allow: names(o.allow), deny: names(o.deny) })),
+  };
 }
 
 /** A moderation call's options: its reason, trimmed. */
