@@ -175,8 +175,10 @@ export const botSchema = z.object({
   updatedAt: time,
   /** The draft differs from the released version (true when nothing is released). */
   draftChanged: z.boolean(),
-  /** When it last handled an event. */
+  /** When it was last used: its latest event that was a use (an event's `used`); from older servers, its latest event. */
   lastActivityAt: time.nullable(),
+  /** How many of its events in the last 24 hours were uses (`used`). Absent from older servers: counted from what's loaded. */
+  usesLast24h: z.number().optional(),
   app: botAppSchema.nullable().optional().transform((app) => app ?? null),
   /** Channels its live code tried to use in the last day though it isn't added there (those events failed); absent from older servers. */
   notAddedChannels: z
@@ -584,12 +586,23 @@ export const activitySchema = z.object({
   wallMs: z.number(),
   cpuMs: z.number().nullable().optional(),
   at: time,
-  /** A command's name or a component's customId; null for messages and schedules. */
+  /** A command's name, a component's customId, or a schedule's name (older ones have none); null for messages. */
   name: z.string().nullable(),
   /** Null for schedules. */
   user: z.object({ id: z.string(), name: z.string() }).nullable(),
   /** Null until the bot is bound to that channel. */
   channelName: z.string().nullable(),
+  /**
+   * The bot saw it and did nothing people could see: a message it didn't reply to, a reaction or someone joining it
+   * didn't respond to, a schedule that posted nothing. Never a command, a button, its AI's work or a problem. Missing
+   * from an API older than it (a deploy halfway done): unknown, shown as any other event (`wasIgnored`).
+   */
+  ignored: z.boolean().optional(),
+  /**
+   * It was a use of the bot, as its "Last used" counts them (the API's one rule): not ignored, and when it failed, only
+   * a command or a button. Missing from an older API: counted as before (`wasUse`).
+   */
+  used: z.boolean().optional(),
 });
 export type Activity = z.output<typeof activitySchema>;
 
@@ -604,6 +617,12 @@ export type LogLine = z.output<typeof logSchema>;
 
 export const pageSchema = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), nextCursor: z.string().nullable() });
 export type Page<T> = { items: T[]; nextCursor: string | null };
+/**
+ * A page of events. `hidden`, asked with `hideIgnored`: whether events it ignored were left out of what the page covers,
+ * for Activity's switch. Absent from older servers, which return everything.
+ */
+export const eventPageSchema = pageSchema(activitySchema).extend({ hidden: z.boolean().optional() });
+export type EventPage = z.output<typeof eventPageSchema>;
 
 export type LiveMessage = { type: "event"; event: Activity } | { type: "log"; log: LogLine };
 

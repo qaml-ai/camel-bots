@@ -524,8 +524,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return new Response(null, { status: 204 });
   });
 
-  route("GET", "/api/bots/:id/events", async (request, params, context) =>
-    ok(S.EventPage, await bots.events((await owned(context, params)).bot, new URL(request.url).searchParams.get("cursor") ?? undefined)));
+  route("GET", "/api/bots/:id/events", async (request, params, context) => {
+    const query = new URL(request.url).searchParams;
+    return ok(S.EventPage, await bots.events((await owned(context, params)).bot, query.get("cursor") ?? undefined, { hideIgnored: query.get("ignored") === "hide" }));
+  });
   route("GET", "/api/bots/:id/logs", async (request, params, context) =>
     ok(S.LogPage, await bots.logs((await owned(context, params)).bot, new URL(request.url).searchParams.get("cursor") ?? undefined)));
   route("GET", "/api/bots/:id/live", async (request, params, context) => live(request, (await owned(context, params)).bot));
@@ -702,7 +704,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/changes", summary: "What publishing now would release: the next version and the code files changed since the live one", response: S.BotChanges },
   { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel", body: S.CreateBinding, response: S.Bot, status: 201 },
   { method: "DELETE", path: "/api/bots/{id}/bindings/{guildId}/{channelId}", summary: "Take the bot out of a channel", status: 204 },
-  { method: "GET", path: "/api/bots/{id}/events", summary: "Recent events, newest first", query: { cursor: "From a page's nextCursor" }, response: S.EventPage },
+  { method: "GET", path: "/api/bots/{id}/events", summary: "Recent events, newest first", query: { cursor: "From a page's nextCursor", ignored: "hide: leave out what the bot ignored (an event's `ignored`); everything by default" }, response: S.EventPage },
   { method: "GET", path: "/api/bots/{id}/logs", summary: "Recent logs, newest first", query: { cursor: "From a page's nextCursor" }, response: S.LogPage },
   { method: "GET", path: "/api/bots/{id}/live", summary: "Server-sent events: `event` (a BotEvent) and `log` (a BotLog) as they are recorded", produces: "text/event-stream" },
   { method: "GET", path: "/api/bots/{id}/export", summary: "The bot's live SQLite database", produces: "application/vnd.sqlite3" },

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Activity, BotApp } from "@/api/types";
-import { arrivalText, eventLine, eventSubject, eventText, fixAsk, fixRequest, MAX_RUN_MS, problemsLabel, reachesBefore, usesInLastDay } from "./activity";
+import {
+  arrivalText, emptyActivity, eventLine, eventSubject, eventText, fixAsk, fixRequest, MAX_RUN_MS, problemsLabel, reachesBefore, shownEvents, usesInLastDay, usesToday, wasIgnored, wasUse, withLiveEvent, withLiveUse,
+} from "./activity";
 
 const mochi = { name: "mochi", app: null };
 const pebble: BotApp = { id: "1300000000000000077", name: "Pebble", avatarUrl: null, status: "ready" };
@@ -41,6 +43,37 @@ describe("eventLine", () => {
   });
 });
 
+describe("what it ignored", () => {
+  const seen = (patch: Partial<Activity>) => event({ kind: "message", name: null, ignored: true, ...patch });
+  it("says it in plain words: what it saw, and that it didn't respond", () => {
+    expect(eventLine(mochi, seen({}))).toEqual({ who: null, action: "Saw a message, didn't reply", code: null, forWhom: null, where: "#dice-tower" });
+    expect(eventText(mochi, seen({ channelName: null }))).toBe("Saw a message, didn't reply");
+    expect(eventText(mochi, seen({ kind: "reaction", name: "add ✅" }))).toBe("Saw a reaction, didn't respond in #dice-tower");
+    expect(eventText(mochi, seen({ kind: "member", name: "join", channelName: null }))).toBe("Saw someone join, didn't respond");
+    expect(eventText(mochi, seen({ kind: "member", name: "leave", channelName: null }))).toBe("Saw someone leave, didn't respond");
+    // A schedule by its name, which says nothing of how often it runs; or with none, just that it ran.
+    expect(eventText(mochi, seen({ kind: "schedule", name: "morning-post", user: null, channelName: null }))).toBe('Ran its "morning-post" schedule, didn\'t post anything');
+    expect(eventText(mochi, seen({ kind: "schedule", name: null, user: null, channelName: null }))).toBe("Ran on schedule, didn't post anything");
+  });
+  it("reads as before when the bot acted, when it failed, and from an API that doesn't say (unknown)", () => {
+    expect(eventText(mochi, seen({ ignored: false }))).toBe("kit sent a message in #dice-tower");
+    expect(eventText(mochi, seen({ ok: false }))).toBe("Failed on a message for kit in #dice-tower");
+    const older = event({ kind: "message", name: null });
+    expect("ignored" in older).toBe(false);
+    expect(wasIgnored(older)).toBe(false);
+    expect(eventText(mochi, older)).toBe("kit sent a message in #dice-tower");
+  });
+  it("is hidden unless asked for; a problem shows either way, and only problems while they're filtered", () => {
+    // A failure the API marks ignored (it never does) shows all the same.
+    const rows = [event({ id: "use" }), seen({ id: "seen" }), event({ id: "older", kind: "message", name: null }), event({ id: "failed", ok: false }), seen({ id: "odd", ok: false })];
+    const ids = (filter: { problemsOnly: boolean; showIgnored: boolean }) => shownEvents(rows, filter).map((row) => row.id);
+    expect(ids({ problemsOnly: false, showIgnored: false })).toEqual(["use", "older", "failed", "odd"]);
+    expect(ids({ problemsOnly: false, showIgnored: true })).toEqual(["use", "seen", "older", "failed", "odd"]);
+    expect(ids({ problemsOnly: true, showIgnored: false })).toEqual(["failed", "odd"]);
+    expect(ids({ problemsOnly: true, showIgnored: true })).toEqual(["failed", "odd"]);
+  });
+});
+
 describe("eventSubject", () => {
   it("names what an event was about", () => {
     expect(eventSubject(mochi, { kind: "schedule", name: "daily" })).toBe("its daily schedule");
@@ -67,6 +100,60 @@ describe("usesInLastDay", () => {
     const at = (hoursAgo: number) => ({ at: now - hoursAgo * 3_600_000 });
     expect(usesInLastDay([at(0), at(5), at(23.9), at(24), at(30)], now)).toBe(3);
     expect(usesInLastDay([], now)).toBe(0);
+  });
+  it("leaves out what it saw and ignored; an event that doesn't say counts, as before", () => {
+    const now = Date.parse("2026-10-08T12:00:00Z");
+    expect(usesInLastDay([{ at: now, ignored: true }, { at: now, ignored: false }, { at: now }], now)).toBe(2);
+  });
+  it("counts what the API says is a use, as Last used does: a failed command, not a message it failed on", () => {
+    const now = Date.parse("2026-10-08T12:00:00Z");
+    const failedCommand = { at: now, ignored: false, used: true };
+    const failedMessage = { at: now, ignored: false, used: false };
+    expect(usesInLastDay([failedCommand, failedMessage, { at: now, ignored: true, used: false }], now)).toBe(1);
+    expect([wasUse(failedCommand), wasUse(failedMessage)]).toEqual([true, false]);
+    // From an older API: what it didn't ignore, as before.
+    expect([wasUse({}), wasUse({ ignored: true }), wasUse({ ignored: false })]).toEqual([true, false, true]);
+  });
+  it("is the server's count when it gives one, over every event, not only the loaded ones", () => {
+    const now = Date.parse("2026-10-08T12:00:00Z");
+    // Its 50 newest are messages it ignored; it was used 7 times earlier in the day.
+    const loaded = Array.from({ length: 50 }, () => ({ at: now, ignored: true, used: false }));
+    expect(usesToday({ usesLast24h: 7 }, loaded, now)).toBe(7);
+    expect(usesToday({ usesLast24h: 0 }, [{ at: now, used: true }], now)).toBe(0);
+    // An older server: counted from what's loaded, as before.
+    expect(usesToday({}, [{ at: now }, { at: now }], now)).toBe(2);
+  });
+});
+
+describe("live events", () => {
+  const page = (items: Activity[], hidden?: boolean) => ({ items, nextCursor: null, ...(hidden === undefined ? {} : { hidden }) });
+  it("go into every list, newest first, at most the limit; the list without what it ignored only notes one came", () => {
+    const use = event({ id: "use", used: true });
+    const seen = event({ id: "seen", kind: "message", name: null, ignored: true, used: false });
+    const old = [event({ id: "a" }), event({ id: "b" })];
+    expect(withLiveEvent(page(old), seen, false, 2).items.map((row) => row.id)).toEqual(["seen", "a"]);
+    expect(withLiveEvent(page(old, false), seen, true, 2)).toEqual(page(old, true));
+    expect(withLiveEvent(page(old, false), use, true, 2).items.map((row) => row.id)).toEqual(["use", "a"]);
+    // Once only.
+    const twice = withLiveEvent(page(old), use, false, 5);
+    expect(withLiveEvent(twice, use, false, 5)).toBe(twice);
+  });
+  it("move Last used and the day's uses for a use only", () => {
+    const bot = { lastActivityAt: 1_000, usesLast24h: 3 };
+    expect(withLiveUse(bot, { at: 2_000, used: true })).toEqual({ lastActivityAt: 2_000, usesLast24h: 4 });
+    expect(withLiveUse(bot, { at: 2_000, ignored: true, used: false })).toBe(bot);
+    expect(withLiveUse(bot, { at: 2_000, ignored: false, used: false })).toBe(bot);
+    // An older server: no count to move; its Last used was any event's.
+    expect(withLiveUse({ lastActivityAt: null }, { at: 2_000 })).toEqual({ lastActivityAt: 2_000 });
+  });
+});
+
+describe("emptyActivity", () => {
+  it("says Nothing yet only when nothing happened; what it ignored, or a past use, say something true", () => {
+    expect(emptyActivity({ name: "mochi", lastActivityAt: null }, false)).toEqual({ title: "Nothing yet", text: "When people use mochi in Discord, it shows up here as it happens." });
+    expect(emptyActivity({ name: "mochi", lastActivityAt: null }, true)).toEqual({ title: "No replies yet", text: "It has seen messages but didn't respond to them." });
+    expect(emptyActivity({ name: "mochi", lastActivityAt: 1_000 }, true).title).toBe("No replies lately");
+    expect(emptyActivity({ name: "mochi", lastActivityAt: 1_000 }, false).title).toBe("Nothing to show right now");
   });
 });
 

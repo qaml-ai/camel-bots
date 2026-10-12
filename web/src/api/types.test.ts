@@ -39,5 +39,8 @@ it("reads versions, events and logs", () => {
   expect(versionSchema.parse({ version: 3, createdAt: "2026-10-07T12:00:00Z", released: true, manifest: { commands: ["roll"], schedules: [] } }).createdAt).toBeTypeOf("number");
   const event = activitySchema.parse({ id: "7", version: 3, kind: "command", ok: false, reason: "code", error: "TypeError: x", wallMs: 20, cpuMs: 3, at: "2026-10-07T12:00:00Z", name: "roll", user: { id: "1", name: "kit" }, channelName: null });
   expect(event.name).toBe("roll");
+  // Whether the bot ignored it; an older API leaves it out, which stays unknown.
+  expect(event.ignored).toBeUndefined();
+  expect(activitySchema.parse({ id: "8", kind: "message", ok: true, wallMs: 3, at: "2026-10-07T12:00:00Z", name: null, user: null, channelName: null, ignored: true }).ignored).toBe(true);
   expect(logSchema.parse({ id: "1", eventId: "7", level: "debug", message: "m", at: "2026-10-07T12:00:00Z" }).level).toBe("info");
 });
