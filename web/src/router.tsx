@@ -11,6 +11,7 @@ import { StartFromIdea } from "@/pages/discord/create/start-idea";
 import { chatUi } from "@/pages/discord/chat/chat-store";
 import { BotsFailed } from "@/pages/discord/bots-failed";
 import { PageError } from "@/pages/page-error";
+import { NotAllowed } from "@/pages/ops/not-allowed";
 import { api, type Me } from "@/api";
 import { keys, useBots } from "@/api/queries";
 
@@ -148,6 +149,28 @@ const clientSecret = createRoute({
   },
 });
 
+// The team's dashboard (OPS_MCP_USERS only): not in the app's navigation, only its address and the team's account menu.
+const OpsPage = lazy(() => import("@/pages/ops/ops-page").then((module) => ({ default: module.OpsPage })));
+const ops = createRoute({
+  getParentRoute: () => root,
+  path: "/ops",
+  component: function Ops() {
+    return (
+      <RequireMe>
+        {(me) =>
+          me.ops ? (
+            <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+              <OpsPage />
+            </Suspense>
+          ) : (
+            <NotAllowed />
+          )
+        }
+      </RequireMe>
+    );
+  },
+});
+
 // Mock mode only: stands in for Discord's install page.
 const MockDiscordInstall =
   import.meta.env.VITE_API === "mock"
@@ -186,7 +209,7 @@ const mockAppInstall = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, clientSecret, mockInstall, mockAppInstall] : [index, create, botRoute, clientSecret]),
+  routeTree: root.addChildren(api.mode === "mock" ? [index, create, botRoute, clientSecret, ops, mockInstall, mockAppInstall] : [index, create, botRoute, clientSecret, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

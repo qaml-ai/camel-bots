@@ -437,6 +437,15 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   const agent = camelRun.agent(agentId)!;
   agent.spendLimit = { usd: 10, spent: 1.5 };
   assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 1.52, previewsUsd: 0.02 });
+  // camelRun answering 503 while another of its nodes serves the agent: read again, so not a 500.
+  camelRun.fail("GET", new RegExp(`^/v1/agents/${agentId}$`), 503);
+  camelRun.fail("GET", new RegExp(`^/v1/agents/${agentId}$`), 503);
+  assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 1.52, previewsUsd: 0.02 });
+  // Still busy after the retries: a 503 to try again.
+  camelRun.down("GET", new RegExp(`^/v1/agents/${agentId}$`));
+  const busy = await call(ana, "GET", "/api/builder/budget");
+  assert.deepEqual([busy.status, busy.body.error.code], [503, "busy"]);
+  camelRun.heal();
   // Used up between them: a preview's AI is refused before camelRun runs anything, and so is the person's next message.
   agent.spendLimit = { usd: 10, spent: 9.98 };
   const asked = camelRun.runs.length;

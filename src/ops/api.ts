@@ -36,7 +36,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   const { db } = config;
   return async request => {
     const url = new URL(request.url);
-    if (url.pathname !== "/ops" && !url.pathname.startsWith("/ops/")) return null;
+    // Not /ops itself: that's the team's dashboard page, the web app's (signed in with Discord, GET /api/ops/:tool).
+    if (!url.pathname.startsWith("/ops/")) return null;
     if (!config.token) return null;
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
     const [, , command, ...rest] = url.pathname.split("/");
