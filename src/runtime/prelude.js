@@ -150,6 +150,7 @@
     discord: Object.freeze({
       send: (channel, message) => withMessage("discord_send", { channel }, message),
       edit: (messageId, message, channel) => withMessage("discord_edit", { messageId, channel }, message),
+      delete: (messageId, channel) => call("discord_delete_message", { messageId, channel }),
       react: (emoji, messageId, channel) => call("discord_react", { emoji, messageId, channel }),
       createThread: (channel, options) => call("discord_create_thread", { channel, options }),
       createChannel: options => call("discord_create_channel", { options }),

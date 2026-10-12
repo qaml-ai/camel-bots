@@ -178,6 +178,15 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
       } else if (action.type === "edit" && action.message) {
         const target = action.messageId ? byMessage.get(action.messageId) : undefined;
         if (target) target.message = action.message;
+      } else if (action.type === "delete") {
+        // Gone, as on Discord, and a line says so (instead of "no reply").
+        const target = action.messageId ? byMessage.get(action.messageId) : undefined;
+        if (target) {
+          out.splice(out.indexOf(target), 1);
+          byMessage.delete(action.messageId!);
+        }
+        push({ id: `${run.seq}-${index}`, at: run.at, author: "system", message: { content: "The bot deleted its message." } });
+        asked = true;
       } else if (action.message) {
         push({ id: `${run.seq}-${index}`, at: run.at, author: "bot", message: action.message, messageId: action.id, trigger: first ? trigger : undefined, outcome: first ? run.outcome : undefined });
         first = false;

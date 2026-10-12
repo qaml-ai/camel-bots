@@ -5,11 +5,12 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
+import { CamelRun } from "../src/app/camelrun.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns } from "../src/ops/queries.ts";
-import { camelRunSpend, detect, guilds, notify, reconcile, refreshExternal, sendDigest, type Finding } from "../src/ops/watcher.ts";
+import { camelRunSpend, detect, digest, guilds, notify, reconcile, refreshExternal, sendDigest, type Finding } from "../src/ops/watcher.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -347,4 +348,78 @@ test("the camel app's server count is read once a day, and found at 75 (critical
   assert.equal((await guilds(db))[0].severity, "critical");
   const health = await (await ops("health")).json() as any;
   assert.equal(health.guilds.count, 96);
+});
+
+test("the provider's refusals are no failed turns: one quiet finding per person a day, labelled in errors and the digest", async () => {
+  const REFUSED = "This request triggered restrictions on violative cyber content and was blocked under Anthropic's Usage Policy.";
+  await db.query("delete from ops_events where kind = 'builder_turn_error'");
+  await db.query("insert into users (id, name) values ('300000000000000077', 'Rex') on conflict do nothing");
+  // Two flagged as recorded, one from before the flag (known by its error).
+  for (const detail of [{ ts: "1", error: REFUSED, refusal: true }, { ts: "2", error: REFUSED, refusal: true }, { ts: "3", error: REFUSED }]) {
+    await db.query("insert into ops_events (kind, subject, detail) values ('builder_turn_error', '300000000000000077', $1)", [JSON.stringify(detail)]);
+  }
+  const builderFindings = async () => (await detect(db)).filter(finding => ["builder_turns", "builder_refusals"].includes(finding.check));
+  const found = await builderFindings();
+  const day = new Date().toISOString().slice(0, 10);
+  assert.deepEqual(found.map(finding => finding.key), [`builder_refusals:300000000000000077:${day}`], "no builder_turns finding");
+  assert.equal(found[0].summary, "camel-builder: the model provider blocked 3 of Rex's requests today (safety filter)");
+  assert.equal(found[0].once, true);
+
+  // Emailed once; not again that day, however often it is found.
+  sent.length = 0;
+  await reconcile(db, found);
+  await notify(db, mail);
+  assert.equal(sent.filter(message => message.subject.includes("blocked")).length, 1);
+  await db.query("insert into ops_events (kind, subject, detail) values ('builder_turn_error', '300000000000000077', $1)", [JSON.stringify({ ts: "4", error: REFUSED, refusal: true })]);
+  await reconcile(db, [], 0);
+  assert.equal((await reconcile(db, await builderFindings())).opened.length, 0);
+  await notify(db, mail);
+  assert.equal(sent.filter(message => message.subject.includes("blocked")).length, 1);
+
+  // Real failures still open builder_turns, counting only themselves.
+  for (const ts of ["5", "6"]) await db.query("insert into ops_events (kind, subject, detail) values ('builder_turn_error', $1, $2)", [ANA.id, JSON.stringify({ ts, error: "529 overloaded" })]);
+  const turns = (await builderFindings()).find(finding => finding.key === "builder_turns");
+  assert.equal(turns?.summary, "camel-builder: 2 turns failed for 1 people in 30 min");
+  assert.equal(turns?.detail?.example, "529 overloaded");
+
+  // scripts/ops.ts errors and the digest tell them apart.
+  const errors = await (await ops("errors?since=1h")).json() as any;
+  assert.deepEqual(errors.builderTurns.map((turn: any) => turn.refused), [false, false, true, true, true, true]);
+  await db.query("update ops_state set value = '' where key = 'digest_day'");
+  sent.length = 0;
+  assert.equal(await sendDigest(db, mail, new Date(`${day}T23:00:00Z`)), true);
+  assert.match(sent[0].text, /failed turns: 2; blocked by the provider's safety filter: 4;/);
+});
+
+test("the digest counts every failed and blocked turn of the day, past errors' 20 latest", async () => {
+  await db.query("delete from ops_events where kind = 'builder_turn_error'");
+  const REFUSED = "This request triggered restrictions on violative cyber content and was blocked.";
+  // 25 failures, 30 refusals (12 recorded before the flag, known by their error), and one from yesterday.
+  await db.query(`insert into ops_events (kind, subject, detail) select 'builder_turn_error', $1, jsonb_build_object('ts', g::text, 'error', '529 overloaded ' || g, 'refusal', false) from generate_series(1, 25) g`, [ANA.id]);
+  await db.query(`insert into ops_events (kind, subject, detail) select 'builder_turn_error', '300000000000000077', jsonb_build_object('ts', g::text, 'error', $1::text, 'refusal', true) from generate_series(26, 43) g`, [REFUSED]);
+  await db.query(`insert into ops_events (kind, subject, detail) select 'builder_turn_error', '300000000000000077', jsonb_build_object('ts', g::text, 'error', $1::text) from generate_series(44, 55) g`, [REFUSED]);
+  await db.query(`insert into ops_events (kind, subject, detail, at) values ('builder_turn_error', $1, '{"ts":"0","error":"old"}', now() - interval '25 hours')`, [ANA.id]);
+  const errors = await (await ops("errors?since=24h")).json() as any;
+  assert.equal(errors.builderTurns.length, 20, "the list stays short");
+  assert.match((await digest(db)).text, /failed turns: 25; blocked by the provider's safety filter: 30;/);
+});
+
+test("the watcher records a refused turn from the builder's history as the provider's refusal", async () => {
+  await db.query("delete from ops_events where kind = 'builder_turn_error'");
+  await db.query("insert into ops_events (kind, subject) values ('builder_send', $1)", [ANA.id]);
+  const agent = camelRun.agent(session.agentId)!;
+  const history = agent.history;
+  agent.history = [
+    { role: "user", content: [{ type: "text", text: SECRETS.prompt }], timestamp: Date.now() - 6_000 },
+    { role: "assistant", content: [], stopReason: "error", errorMessage: "This request triggered restrictions on violative cyber content and was blocked.", timestamp: Date.now() - 5_000 },
+    { role: "user", content: [{ type: "text", text: SECRETS.prompt }], timestamp: Date.now() - 4_000 },
+    { role: "assistant", content: [], stopReason: "error", errorMessage: "529 overloaded", timestamp: Date.now() - 3_000 },
+  ];
+  try {
+    await detect(db, { camelRun: new CamelRun({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch }) });
+    const { rows } = await db.query("select detail from ops_events where kind = 'builder_turn_error' and subject = $1 order by id", [ANA.id]);
+    assert.deepEqual(rows.map(row => [row.detail.error.slice(0, 20), row.detail.refusal]), [["This request trigger", true], ["529 overloaded", false]]);
+  } finally {
+    agent.history = history;
+  }
 });

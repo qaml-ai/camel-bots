@@ -131,7 +131,7 @@ export const Outcome = z.object({
   cpuMs: z.number().optional(), wallMs: z.number(), logs: z.array(LogLine),
 }).meta({ id: "Outcome" });
 export const PreviewAction = z.object({
-  type: z.enum(["reply", "send", "edit", "react", "agent", "discord"]).describe("agent: a turn agent.send started, whose answer is a run of its own; discord: a thread, channel or permission change, described (`note`), never made"),
+  type: z.enum(["reply", "send", "edit", "delete", "react", "agent", "discord"]).describe("agent: a turn agent.send started, whose answer is a run of its own; discord: a thread, channel or permission change, described (`note`), never made"),
   message: z.record(z.string(), z.unknown()).optional().describe("The message as the bot wrote it, once checked as Discord's would be (files by name, type and size)"),
   id: z.string().optional(), channel: z.string().optional(), messageId: z.string().optional(), emoji: z.string().optional(),
   agent: z.string().optional(), key: z.string().optional(), turn: z.string().optional(), note: z.string().optional(),

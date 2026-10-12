@@ -121,3 +121,22 @@ describe("the chat's rows", () => {
     ]);
   });
 });
+
+describe("a turn the model provider refused", () => {
+  const refused = (error: string): AssistantChatMessage => ({ ...builder("a1", [], at + min), stopReason: "error", error });
+  const blocks = (rows: ReturnType<typeof chatRows>) => rows.flatMap((row) => (row.kind === "builder" ? row.blocks : []));
+
+  it("says plainly that camel-builder can't help, not the provider's words", () => {
+    const rows = chatRows([user("u1", "make a bot", at), refused("This request triggered restrictions on violative cyber content and was blocked under Anthropic's Usage Policy.")], bots);
+    expect(blocks(rows)).toEqual([{ kind: "text", key: "a1-refused", text: "camel-builder can't help with that request.", streaming: false }]);
+  });
+
+  it("follows whatever it wrote before it stopped", () => {
+    const message = { ...refused("The model refused to complete the request"), parts: [text("t1", "Let me look.")] };
+    expect(blocks(chatRows([message], bots)).map((block) => block.kind === "text" && block.text)).toEqual(["Let me look.", "camel-builder can't help with that request."]);
+  });
+
+  it("leaves other failures alone", () => {
+    expect(blocks(chatRows([refused("529 overloaded_error")], bots))).toEqual([]);
+  });
+});

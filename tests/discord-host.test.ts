@@ -186,6 +186,35 @@ test("edit: a bot can only edit its own messages, even in a shared channel", asy
   assert.equal(fake.requests[1]!.body.flags, undefined);
 });
 
+test("delete: a bot can only delete its own messages; one already gone is done; a component's goes through its interaction", async () => {
+  const mochi = host(messageEvent("mochi1"));
+  const rex = host(messageEvent("rex1"));
+  const { id } = await mochi.send(BOUND, "mine");
+  await assert.rejects(rex.delete(BOUND, id), refused(/only delete its own messages/));
+  await assert.rejects(mochi.delete(BOUND, snowflake()), refused(/only delete its own messages/));
+  await assert.rejects(mochi.delete(BOUND, "1; drop"), refused(/message id/));
+  await assert.rejects(mochi.delete(ELSEWHERE, id), refused(/channels it is added to/));
+  await mochi.delete(BOUND, id);
+  fake.handler = (req) => (req.method === "DELETE" ? { status: 404, body: { code: 10008, message: "Unknown Message" } } : undefined);
+  await mochi.delete(BOUND, id);
+  fake.handler = (req) => (req.method === "DELETE" ? { status: 403, body: { code: 50001, message: "Missing Access" } } : undefined);
+  await assert.rejects(mochi.delete(BOUND, id), /Missing Access/);
+  assert.deepEqual(fake.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`),
+    [`POST /channels/${BOUND}/messages`, ...Array(3).fill(`DELETE /channels/${BOUND}/messages/${id}`)]);
+
+  fake.requests.length = 0;
+  fake.handler = () => undefined;
+  const message = snowflake();
+  const event: BotEvent = {
+    kind: "interaction", bot: "mochi1", guild: GUILD, channel: EVENT_CHANNEL, user: { id: "300000000000000001", name: "Ana" }, at: Date.now(),
+    interaction: { id: snowflake(), token: "tok" }, customId: "remove", message: { id: message },
+  };
+  await host(event).delete(EVENT_CHANNEL, message);
+  assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.path}`), [`DELETE /webhooks/${APP}/tok/messages/@original`]);
+  // Each counts as a Discord action against the per-event cap.
+  await assert.rejects(host(event, { maxActionsPerEvent: 0 }).delete(EVENT_CHANNEL, message), refused(/at most 0 Discord actions/));
+});
+
 test("react: unicode and custom emoji are encoded into the path", async () => {
   const h = host(messageEvent());
   const target = snowflake();
