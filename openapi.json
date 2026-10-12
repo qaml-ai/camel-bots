@@ -2618,6 +2618,18 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "commandsProblem": {
+            "description": "When its slash commands and buttons don't reach it: what is wrong and what to do",
+            "type": "string"
+          },
+          "commandsFixUrl": {
+            "description": "With commandsProblem, when the fix is its owner's: the app's page in Discord's Developer Portal",
+            "type": "string"
+          },
+          "entryPoint": {
+            "description": "The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)",
+            "type": "string"
           }
         },
         "required": [

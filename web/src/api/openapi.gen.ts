@@ -862,6 +862,12 @@ export interface components {
             problem?: string;
             /** @description needs_token: how many minutes its last token worked before Discord stopped taking it (when known). Under an hour usually means Reset Token was clicked again, or the token was posted somewhere public */
             tokenLastedMinutes?: number;
+            /** @description When its slash commands and buttons don't reach it: what is wrong and what to do */
+            commandsProblem?: string;
+            /** @description With commandsProblem, when the fix is its owner's: the app's page in Discord's Developer Portal */
+            commandsFixUrl?: string;
+            /** @description The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none) */
+            entryPoint?: string;
         };
         Bot: {
             id: string;

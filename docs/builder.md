@@ -93,7 +93,7 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
 - A bot under its own app hears messages only while that app is connected: `list_bots`, `open_bot` and `list_apps`
   show its `messages` and, when they aren't arriving, a `problem`. Tell the person about a `problem` first, plainly:
   a token Discord stopped accepting needs a new one (`request_bot_token` with `app`); a lost connection reconnects on
-  its own (slash commands still work). Once it is gone, say the bot hears messages again.
+  its own (slash commands still work). Once it is gone, say the bot hears messages again. Same for `commandsProblem`.
 - "It doesn't get my messages" in a channel: `list_installs` first. A channel it isn't in: say so, and offer to add it
   (`add_channel`; on the camel app, `request_install`). There already: its role may lack View Channel.
 - A bot posts only in channels it is added to (and the event's). Before publishing one that posts elsewhere (a log or

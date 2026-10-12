@@ -101,6 +101,20 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         {null}
       </Notice>
     );
+  else if (problem.kind === "commands")
+    shown = (
+      <Notice ref={notice} text={problem.detail}>
+        {problem.fixUrl ? (
+          <Button asChild variant="blurple" className={small}>
+            <a href={problem.fixUrl} target="_blank" rel="noreferrer">
+              Open the Developer Portal
+              <ExternalLink aria-hidden className="size-3.5" />
+              <NewTab />
+            </a>
+          </Button>
+        ) : null}
+      </Notice>
+    );
   else if (problem.kind === "paused")
     shown = (
       <Notice ref={notice} icon="info" text={`${bot.name} is paused. It ignores messages and commands until you resume it.`}>

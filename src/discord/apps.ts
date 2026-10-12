@@ -15,7 +15,7 @@
 import type { Db } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
-import { EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
+import { CommandType, EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
 import type { TokenVault } from "./vault.ts";
@@ -108,8 +108,21 @@ export interface AppRecord {
   gateway: AppGateway | null;
   /** Whether its OAuth2 client secret is set (Add to Discord is then one Discord screen for it too). */
   hasClientSecret: boolean;
+  /** Why its slash commands and buttons don't reach its bot, as its gateway holder last checked; null when they do. */
+  commandsProblem: CommandsProblem | null;
+  /** The name of its Discord Activity entry point command (Discord's, kept by every sync), as last seen; null: none. */
+  entryPoint: string | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/**
+ * Why an app's slash commands and buttons don't reach its bot: its Interactions Endpoint URL isn't camel's (`endpoint`:
+ * Discord sends them elsewhere), or Discord didn't take the bot's commands (`registration`). `detail` says it in words.
+ */
+export interface CommandsProblem {
+  kind: "endpoint" | "registration";
+  detail: string;
 }
 
 /** What a token says about its application, before anything is saved. */
@@ -313,7 +326,7 @@ export function checkImage(dataUri: string, field: string): string {
 
 const COLUMNS = `a.application_id, a.owner, a.bot_user_id, a.name, a.avatar, a.banner, a.description, a.public_key, a.flags, a.token_generation,
   a.status, a.status_detail, a.activity, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot,
-  a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since`;
+  a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since, a.commands_problem_kind, a.commands_problem, a.entry_point_command`;
 
 function record(row: Record<string, any>): AppRecord {
   return {
@@ -321,6 +334,8 @@ function record(row: Record<string, any>): AppRecord {
     description: row.description, publicKey: row.public_key, flags: Number(row.flags), generation: row.token_generation, status: row.status,
     statusDetail: row.status_detail, activity: row.activity, bot: row.bot ?? null, hasClientSecret: row.has_client_secret === true,
     gateway: row.gateway_state ? { state: row.gateway_state, detail: row.gateway_detail ?? null, since: row.gateway_since } : null,
+    commandsProblem: row.commands_problem_kind ? { kind: row.commands_problem_kind, detail: row.commands_problem ?? "" } : null,
+    entryPoint: row.entry_point_command ?? null,
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
@@ -396,7 +411,7 @@ export class DiscordApps {
          on conflict (application_id) do update set bot_user_id = excluded.bot_user_id, name = excluded.name, avatar = excluded.avatar,
            banner = excluded.banner, description = excluded.description, public_key = excluded.public_key, flags = excluded.flags,
            token = excluded.token, token_generation = discord_apps.token_generation + 1, token_at = now(), token_refused_at = null, status = 'ready', status_detail = null,
-           gateway_state = null, gateway_detail = null, gateway_since = now(), updated_at = now()`,
+           gateway_state = null, gateway_detail = null, gateway_since = now(), commands_problem_kind = null, commands_problem = null, updated_at = now()`,
         [found.applicationId, owner, found.botUserId, found.name, found.avatar, found.banner, found.description, found.publicKey, found.flags, sealed],
       );
       return !existing;
@@ -668,6 +683,39 @@ export class DiscordApps {
     if (rowCount) await opsEvent(this.#options.db, "app_gateway", applicationId, { state, detail });
   }
 
+  /**
+   * Record why the app's slash commands and buttons don't reach its bot (null: they do), as the token of `generation`
+   * found it (a newer token's check is left alone). Logged when it changes.
+   */
+  async setCommandsProblem(applicationId: Snowflake, generation: number, problem: CommandsProblem | null): Promise<void> {
+    const { rowCount } = await this.#options.db.query(
+      `update discord_apps set commands_problem_kind = $3, commands_problem = $4
+       where application_id = $1 and token_generation = $2 and (commands_problem_kind is distinct from $3 or commands_problem is distinct from $4)`,
+      [applicationId, generation, problem?.kind ?? null, problem?.detail ?? null],
+    );
+    if (rowCount) console.log(JSON.stringify({ type: "app_commands_problem", app: applicationId, kind: problem?.kind ?? null }));
+  }
+
+  /**
+   * Record that Discord refused the app's commands as a release sent them (null: it took them), unless its endpoint is
+   * the problem (that one is the gateway check's to set and clear).
+   */
+  async setRegistrationProblem(applicationId: Snowflake, generation: number, detail: string | null): Promise<void> {
+    const { rowCount } = detail === null
+      ? await this.#options.db.query("update discord_apps set commands_problem_kind = null, commands_problem = null where application_id = $1 and token_generation = $2 and commands_problem_kind = 'registration'", [applicationId, generation])
+      : await this.#options.db.query(
+          `update discord_apps set commands_problem_kind = 'registration', commands_problem = $3
+           where application_id = $1 and token_generation = $2 and commands_problem_kind is distinct from 'endpoint' and commands_problem is distinct from $3`,
+          [applicationId, generation, detail],
+        );
+    if (rowCount) console.log(JSON.stringify({ type: "app_commands_problem", app: applicationId, kind: detail === null ? null : "registration" }));
+  }
+
+  /** Record the name of the app's Activity entry point command as a sync found it (null: none). */
+  async setEntryPoint(applicationId: Snowflake, name: string | null): Promise<void> {
+    await this.#options.db.query("update discord_apps set entry_point_command = $2 where application_id = $1 and entry_point_command is distinct from $2", [applicationId, name]);
+  }
+
   /** Record what Discord said of the app's flags (the gateway learns them again after a 4014). */
   async setFlags(applicationId: Snowflake, flags: number): Promise<void> {
     await this.#options.db.query("update discord_apps set flags = $2, updated_at = now() where application_id = $1", [applicationId, flags]);
@@ -684,7 +732,9 @@ export class DiscordApps {
     if (app.status === "ready") {
       try {
         const { rest } = await this.client(applicationId);
-        await rest.put(`/applications/${applicationId}/commands`, { body: [] });
+        // Its Activity entry point stays: Discord's, and refused in a bulk overwrite without it (50240).
+        const commands = (await rest.get<Array<{ type?: number }>>(`/applications/${applicationId}/commands`)) ?? [];
+        await rest.put(`/applications/${applicationId}/commands`, { body: commands.filter((command) => command.type === CommandType.PRIMARY_ENTRY_POINT) });
         await rest.patch("/applications/@me", { body: { interactions_endpoint_url: null } });
       } catch (error) {
         console.error(JSON.stringify({ type: "app_cleanup_failed", app: applicationId, error: error instanceof Error ? error.message : String(error) }));

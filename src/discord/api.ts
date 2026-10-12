@@ -226,6 +226,13 @@ export interface RawResolved {
   channels?: Record<Snowflake, { id: Snowflake; name?: string; type?: number }>;
 }
 
+/** Application command types (https://discord.com/developers/docs/interactions/application-commands). */
+export const CommandType = {
+  CHAT_INPUT: 1,
+  /** An app's Activity entry point, which Discord makes when Activities are switched on; a bulk overwrite must keep it. */
+  PRIMARY_ENTRY_POINT: 4,
+} as const;
+
 export interface RawApplicationCommand {
   id: Snowflake;
   name: string;

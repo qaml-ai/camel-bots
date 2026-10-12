@@ -1096,11 +1096,11 @@ export class Builder {
   /** An app as the tools show it. */
   private appBrief(app: AppRecord) {
     const view = appView(app, this.appsOn().interactionsUrl(app.applicationId));
-    const { messages, problem } = appHealth(app);
+    const { messages, problem, commandsProblem } = appHealth(app);
     // Where its owner pastes a new token outside the chat: the bot's page with its token card open (what the offline
     // notices link to, src/ops/owner-notices.ts).
     const tokenPage = view.status === "needs_token" && app.bot ? tokenPageUrl(this.config.publicUrl, app.bot) : null;
-    return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent, serverMembers: view.serverMembers, messages, ...(problem ? { problem } : {}), ...(tokenPage ? { tokenPage } : {}) };
+    return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent, serverMembers: view.serverMembers, messages, ...(problem ? { problem } : {}), ...(commandsProblem ? { commandsProblem } : {}), ...(tokenPage ? { tokenPage } : {}) };
   }
 
   /**

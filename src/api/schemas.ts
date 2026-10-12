@@ -45,6 +45,9 @@ export const BotApp = z.object({
   messages: z.enum(["arriving", "connecting", "not arriving"]).describe("Whether the bot hears messages now (its app's gateway connection)"),
   problem: z.string().optional().describe("When messages aren't arriving: what is wrong and what to do"),
   tokenLastedMinutes: z.number().int().optional().describe("needs_token: how many minutes its last token worked before Discord stopped taking it (when known). Under an hour usually means Reset Token was clicked again, or the token was posted somewhere public"),
+  commandsProblem: z.string().optional().describe("When its slash commands and buttons don't reach it: what is wrong and what to do"),
+  commandsFixUrl: z.string().optional().describe("With commandsProblem, when the fix is its owner's: the app's page in Discord's Developer Portal"),
+  entryPoint: z.string().optional().describe("The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)"),
 }).meta({ id: "BotApp" });
 
 export const Bot = z.object({
