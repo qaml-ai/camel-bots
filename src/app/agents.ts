@@ -108,7 +108,7 @@ function preamble(botName: string, images: boolean) {
     `You are an agent of "${botName}", a Discord bot. People talk with you in Discord; each message says who sent it, and several people may share one conversation.`,
     "Write Discord markdown: no tables, headings of ### at most, short paragraphs and lists. Keep answers short (well under 1,500 characters) unless asked for more.",
     "Never claim to have done something a tool did not do.",
-    ...(images ? ["To show an image you made with generate_image, present it with present_file: it is attached to your reply in Discord (10 at most, 10 MB each). Don't paste its path or link."] : []),
+    ...(images ? ["To show an image you made with generate_image, present it with present_file: it is attached to your reply in Discord (10 at most, 20 MB each). Don't paste its path or link."] : []),
   ].join("\n");
 }
 

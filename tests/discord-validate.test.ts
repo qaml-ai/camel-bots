@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OutgoingMessage } from "../src/types.ts";
-import { ValidationError, namespaceCustomId, parseCustomId, parseEmoji, toDiscordMessage } from "../src/discord/validate.ts";
+import { ValidationError, editBody, isLayout, namespaceCustomId, parseCustomId, parseEmoji, toDiscordMessage } from "../src/discord/validate.ts";
 
 const ctx = { bot: "mochi1", allowEphemeral: false };
 const ok = (m: OutgoingMessage | string, c = ctx) => toDiscordMessage(m, c);
@@ -121,4 +121,130 @@ test("emoji: unicode or custom", () => {
   assert.deepEqual(parseEmoji("1️⃣"), { name: "1️⃣" });
   assert.deepEqual(parseEmoji("🇺🇸"), { name: "🇺🇸" });
   assert.deepEqual(parseEmoji("👩🏽‍💻"), { name: "👩🏽‍💻" });
+});
+
+// Layout messages (Discord's Components V2).
+
+const V2 = 1 << 15;
+const png = { name: "logo.png", data: new Uint8Array([1, 2, 3]) };
+const text = (content: string) => ({ type: "text", content });
+const lay = (...layout: unknown[]) => ({ layout }) as unknown as OutgoingMessage;
+
+test("a layout becomes Discord's components with IS_COMPONENTS_V2, and no content or embeds", () => {
+  const built = ok({
+    layout: [{
+      type: "container", accentColor: 0x5865f2, spoiler: true, components: [
+        { type: "section", text: ["## Support", "Open a ticket"], accessory: { type: "thumbnail", url: "attachment://logo.png", description: "logo" } },
+        { type: "separator", spacing: "large", divider: false },
+        { type: "row", components: [{ type: "button", customId: "open", label: "Open", emoji: "🎫" }] },
+        { type: "section", text: "Docs", accessory: { type: "button", label: "Read", url: "https://docs.test" } },
+        { type: "gallery", items: [{ url: "https://img.test/a.png", spoiler: true }, { url: "https://img.test/b.png", description: "b" }] },
+      ],
+    }, { type: "text", content: "-# footer" }],
+    files: [png],
+  });
+  assert.equal(built.flags, V2);
+  assert.equal(built.content, undefined);
+  assert.equal(built.embeds, undefined);
+  assert.deepEqual(built.attachments, [{ id: 0, filename: "logo.png" }]);
+  assert.deepEqual(built.components, [
+    {
+      type: 17, accent_color: 0x5865f2, spoiler: true, components: [
+        { type: 9, components: [{ type: 10, content: "## Support" }, { type: 10, content: "Open a ticket" }], accessory: { type: 11, media: { url: "attachment://logo.png" }, description: "logo" } },
+        { type: 14, divider: false, spacing: 2 },
+        { type: 1, components: [{ type: 2, style: 1, label: "Open", custom_id: "b:mochi1:open", emoji: { name: "🎫" } }] },
+        { type: 9, components: [{ type: 10, content: "Docs" }], accessory: { type: 2, style: 5, label: "Read", url: "https://docs.test" } },
+        { type: 12, items: [{ media: { url: "https://img.test/a.png" }, spoiler: true }, { media: { url: "https://img.test/b.png" }, description: "b" }] },
+      ],
+    },
+    { type: 10, content: "-# footer" },
+  ]);
+});
+
+test("a layout message has no content, embeds or rows of its own", () => {
+  bad({ layout: [text("x")], content: "hi" }, /layout message has no content/);
+  bad({ layout: [text("x")], embeds: [{ title: "t" }] }, /layout message has no embeds/);
+  bad({ layout: [text("x")], components: [row(button("a"))] }, /layout message has no components/);
+  bad({ layout: [] }, /layout must not be empty/);
+  bad({ layout: "x" }, /layout must be an array/);
+});
+
+test("layout placement: thumbnails only as accessories, no container in a container, buttons in rows", () => {
+  bad(lay({ type: "thumbnail", url: "https://i.test/a.png" }), /layout\[0\]: a thumbnail goes only in a section/);
+  bad(lay({ type: "container", components: [{ type: "container", components: [text("x")] }] }), /layout\[0\]\.components\[0\]: a container can't hold another container/);
+  bad(lay(button("a")), /layout\[0\]: a button goes in a row/);
+  bad(lay({ type: "embed" }), /layout\[0\]\.type must be one of "container", "section"/);
+  bad(lay({ type: "container", components: [] }), /components must not be empty/);
+  bad(lay({ type: "section", text: "x" }), /accessory is missing/);
+  bad(lay({ type: "section", text: "x", accessory: text("y") }), /accessory\.type must be "thumbnail" or "button"/);
+  bad(lay({ type: "section", text: [], accessory: button("a") }), /text must not be empty/);
+  bad(lay({ type: "section", text: ["a", "b", "c", "d"], accessory: button("a") }), /text has 4 items; the limit is 3/);
+});
+
+test("layout fields are checked, and a misspelt one is an error rather than dropped", () => {
+  bad(lay({ type: "container", accent_color: 1, components: [text("x")] }), /layout\[0\] has no "accent_color" \(it takes type, components, accentColor, spoiler\)/);
+  bad(lay({ type: "text", text: "x" }), /layout\[0\] has no "text"/);
+  bad(lay({ type: "container", accentColor: 0x1000000, components: [text("x")] }), /accentColor must be an integer from 0 to 0xFFFFFF/);
+  bad(lay({ type: "container", accentColor: 1.5, components: [text("x")] }), /accentColor/);
+  bad(lay({ type: "separator", spacing: 2 }), /spacing must be "small" or "large"/);
+  bad(lay({ type: "separator", divider: "no" }), /divider must be a boolean/);
+  bad(lay(text("")), /content must not be empty/);
+  bad(lay({ type: "gallery", items: [] }), /items must not be empty/);
+  bad(lay({ type: "gallery", items: Array.from({ length: 11 }, () => ({ url: "https://i.test/a.png" })) }), /items has 11 items; the limit is 10/);
+  bad(lay({ type: "gallery", items: [{ url: "https://i.test/a.png", alt: "x" }] }), /items\[0\] has no "alt"/);
+  bad(lay({ type: "gallery", items: [{ url: "https://i.test/a.png", description: "x".repeat(1025) }] }), /description is 1025 characters; the limit is 1024/);
+  bad(lay({ type: "gallery", items: [{ url: "http://i.test/a.png" }] }), /https/);
+  bad(lay({ type: "section", text: "x", accessory: { type: "thumbnail", url: "javascript:alert(1)" } }), /https/);
+});
+
+test("layout limits: 40 components counting nested ones, 4000 characters of text in all", () => {
+  // 1 container + 39 texts = 40.
+  ok(lay({ type: "container", components: Array.from({ length: 39 }, (_, i) => text(`t${i}`)) }));
+  bad(lay({ type: "container", components: Array.from({ length: 40 }, (_, i) => text(`t${i}`)) }), /layout has 41 components .*the limit is 40/);
+  // A row and its 5 buttons are 6; a section with 3 texts and a button is 5.
+  const rows = Array.from({ length: 6 }, (_, r) => row(...Array.from({ length: 5 }, (_, i) => button(`b${r}-${i}`))));
+  ok(lay(...rows, text("a"), text("b"), text("c"), text("d")));
+  bad(lay(...rows, text("a"), text("b"), text("c"), text("d"), text("e")), /41 components/);
+  const sections = Array.from({ length: 8 }, (_, i) => ({ type: "section", text: ["a", "b", "c"], accessory: button(`s${i}`) }));
+  ok(lay(...sections));
+  bad(lay(...sections, text("x")), /41 components/);
+  ok(lay(text("x".repeat(2000)), { type: "section", text: ["x".repeat(1000), "x".repeat(1000)], accessory: button("a") }));
+  bad(lay(text("x".repeat(2000)), { type: "section", text: ["x".repeat(1000), "x".repeat(1001)], accessory: button("a") }), /4001 characters in all; the limit is 4000/);
+  bad(lay(text("x".repeat(4001))), /4001 characters; the limit is 4000/);
+});
+
+test("layout rows: 5 buttons or a select alone; custom ids unique across the whole message", () => {
+  const select = { type: "select", customId: "pick", options: [{ label: "A", value: "a" }] };
+  ok(lay({ type: "container", components: [row(select)] }));
+  bad(lay({ type: "container", components: [row(select, button("x"))] }), /a select must be alone in its row/);
+  bad(lay(row(...Array.from({ length: 6 }, (_, i) => button(`b${i}`)))), /has 6 items; the limit is 5/);
+  bad(lay({ type: "section", text: "x", accessory: button("a") }, { type: "container", components: [row(button("a"))] }), /"a" is used twice/);
+  bad(lay(row({ type: "button", label: "x", customId: "a", url: "https://d.test" })), /link button has a url, not a customId/);
+  const built = ok(lay({ type: "container", components: [row({ ...select, placeholder: "Pick one" })] }));
+  assert.equal(((built.components![0] as any).components[0].components[0]).custom_id, "b:mochi1:pick");
+});
+
+test("layout files: attachment:// names one of the message's files, of a type the component shows, and every file is shown", () => {
+  const pdf = { name: "rules.pdf", data: new Uint8Array([1]) };
+  const mp4 = { name: "clip.mp4", data: new Uint8Array([1]) };
+  const built = ok({ layout: [{ type: "file", url: "attachment://rules.pdf", spoiler: true }, { type: "gallery", items: [{ url: "attachment://clip.mp4" }, { url: "attachment://logo.png" }] }], files: [pdf, mp4, png] } as OutgoingMessage);
+  assert.deepEqual(built.components![0], { type: 13, file: { url: "attachment://rules.pdf" }, spoiler: true });
+  assert.equal(built.files!.length, 3);
+  bad({ layout: [{ type: "file", url: "https://x.test/rules.pdf" }] }, /must be attachment:\/\/<name>/);
+  bad({ layout: [{ type: "file", url: "attachment://nope.pdf" }], files: [pdf] }, /names no file of this message \(its files: rules.pdf\)/);
+  bad({ layout: [{ type: "gallery", items: [{ url: "attachment://rules.pdf" }] }], files: [pdf] }, /rules.pdf \(application\/pdf\); it shows images and videos/);
+  bad({ layout: [{ type: "section", text: "x", accessory: { type: "thumbnail", url: "attachment://clip.mp4" } }], files: [mp4] }, /it shows images$/);
+  bad({ layout: [text("x")], files: [png] }, /files\[0\] "logo.png" isn't shown: a layout message shows a file only where a file, gallery or thumbnail names it/);
+});
+
+test("layout ephemeral: both flags, only where allowed; an edit's body keeps the layout flag and clears content", () => {
+  bad({ layout: [text("x")], ephemeral: true }, /only for replies/);
+  const built = toDiscordMessage({ layout: [{ type: "text", content: "x" }], ephemeral: true }, { bot: "mochi1", allowEphemeral: true });
+  assert.equal(built.flags, V2 | 64);
+  assert.ok(isLayout(built));
+  const { files: _, ...payload } = built;
+  assert.deepEqual(editBody(payload), { allowed_mentions: built.allowed_mentions, components: built.components, content: null, embeds: [], flags: V2 });
+  const plain = toDiscordMessage({ content: "x", ephemeral: true }, { bot: "mochi1", allowEphemeral: true });
+  assert.equal(isLayout(plain), false);
+  assert.deepEqual(editBody(plain), { content: "x", allowed_mentions: plain.allowed_mentions });
 });

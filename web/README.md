@@ -14,6 +14,8 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
   slow or fail, and `?fail=switch` moves a bot on its first switch of app but says Discord refused its commands (a 502;
   switching again retries), `?fail=switch-manifest` the same with its commands at fault (a 422); `?mockApps=off` is a
   server without people's own Discord apps, and `?mockApps=fail` one whose list of them fails.
+  In every seeded state, Dice Goblins also has another person's camel bot (goblin-gm) with a look of its own, so a
+  bot's Settings show a shared server's identity (Look in Discord).
   "Use your own Discord app" offers a sample
   token in mock mode, and adding that app to a server goes through a pretend Discord page in a new tab.
 - **Against a local node:** `npm run dev:web-api` at the repo root runs the real node (Postgres from `DATABASE_URL`,

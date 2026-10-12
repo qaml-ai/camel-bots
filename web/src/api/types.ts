@@ -186,6 +186,11 @@ export const botSchema = z.object({
 });
 export type Bot = z.output<typeof botSchema>;
 
+export const PRESENCE_STATUSES = ["online", "idle", "dnd", "invisible"] as const;
+export type PresenceStatus = (typeof PRESENCE_STATUSES)[number];
+export const ACTIVITY_TYPES = ["custom", "playing", "streaming", "listening", "watching", "competing"] as const;
+export type ActivityType = (typeof ACTIVITY_TYPES)[number];
+
 /** One of the user's own Discord applications. Its token never comes back from the server. */
 export const discordAppSchema = z.object({
   id: z.string(),
@@ -195,7 +200,12 @@ export const discordAppSchema = z.object({
   avatarUrl: z.string().nullable(),
   bannerUrl: z.string().nullable(),
   description: z.string(),
+  /** Its activity's text: a custom status, or what `activityType` says it's doing. */
   activity: z.string().nullable(),
+  presenceStatus: z.enum(PRESENCE_STATUSES).default("online"),
+  activityType: z.enum(ACTIVITY_TYPES).default("custom"),
+  /** The stream's link, for a streaming activity. */
+  activityUrl: z.string().nullable().default(null),
   status: appStatusSchema,
   statusDetail: z.string().nullable(),
   botId: z.string().nullable(),
@@ -236,7 +246,41 @@ export const appGuildSchema = z.object({ id: z.string(), name: z.string() });
 export type AppGuild = z.infer<typeof appGuildSchema>;
 
 /** A change to what Discord shows. Images are data: URIs; null removes one. */
-export type AppPatch = { name?: string; avatar?: string | null; banner?: string | null; description?: string; activity?: string | null };
+export type AppPatch = { name?: string; avatar?: string | null; banner?: string | null; description?: string; activity?: string | null;
+  presenceStatus?: PresenceStatus; activityType?: ActivityType; activityUrl?: string | null };
+
+/** A bot's look in its servers on Camel's app (all its camel bots there share one: the server's identity bot's). */
+export const botProfileSchema = z.object({
+  displayName: z.string().nullable(),
+  bio: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  bannerUrl: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type BotProfile = z.infer<typeof botProfileSchema>;
+const serverBotSchema = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean() });
+export const serverIdentitySchema = z.object({
+  guildId: z.string(),
+  guildName: z.string().nullable(),
+  /** Whose look the server shows (or will): null for camel's own. */
+  identity: serverBotSchema.nullable(),
+  others: z.array(serverBotSchema),
+  /** Why: the first bot added there with a look (on `identityAddedAt`), or no bot there has one. */
+  reason: z.enum(["first", "none"]),
+  identityAddedAt: z.string().nullable(),
+  why: z.string(),
+  /** When this bot isn't the one shown: why, and what would change it. */
+  notShown: z.string().nullable(),
+  state: z.enum(["applied", "pending", "failed"]),
+  error: z.string().nullable(),
+  appliedAt: z.string().nullable(),
+  retryAt: z.string().nullable(),
+});
+export type ServerIdentity = z.infer<typeof serverIdentitySchema>;
+export const serverProfileSchema = z.object({ profile: botProfileSchema.nullable(), servers: z.array(serverIdentitySchema) });
+export type ServerProfile = z.infer<typeof serverProfileSchema>;
+/** A change to a bot's server profile: images are data: URIs (PNG, JPEG or GIF); null removes a field; absent keeps it. */
+export type ProfilePatch = { displayName?: string | null; bio?: string | null; avatar?: string | null; banner?: string | null };
 
 export const botFileSchema = z.object({ path: z.string(), size: z.number() });
 export type BotFile = z.infer<typeof botFileSchema>;
@@ -300,6 +344,21 @@ const selectSchema = z.object({
   min: z.number().optional(),
   max: z.number().optional(),
 });
+const mediaSchema = z.object({ url: z.string(), description: z.string().optional(), spoiler: z.boolean().optional() });
+const rowSchema = z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema])) });
+/** A layout's components (Discord's Components V2), as the bot wrote them: a container holds any but another container. */
+const layoutChildSchema = z.discriminatedUnion("type", [
+  rowSchema,
+  z.object({ type: z.literal("text"), content: z.string() }),
+  z.object({ type: z.literal("section"), text: z.union([z.string(), z.array(z.string())]), accessory: z.union([buttonSchema, mediaSchema.extend({ type: z.literal("thumbnail") })]) }),
+  z.object({ type: z.literal("gallery"), items: z.array(mediaSchema) }),
+  z.object({ type: z.literal("file"), url: z.string(), spoiler: z.boolean().optional() }),
+  z.object({ type: z.literal("separator"), divider: z.boolean().optional(), spacing: z.enum(["small", "large"]).optional() }),
+]);
+const layoutComponentSchema = z.union([
+  z.object({ type: z.literal("container"), components: z.array(layoutChildSchema), accentColor: z.number().optional(), spoiler: z.boolean().optional() }),
+  layoutChildSchema,
+]);
 export const outgoingMessageSchema = z.object({
   content: z.string().optional(),
   embeds: z.array(z.object({
@@ -312,7 +371,9 @@ export const outgoingMessageSchema = z.object({
     image: z.object({ url: z.string() }).optional(),
     thumbnail: z.object({ url: z.string() }).optional(),
   })).optional(),
-  components: z.array(z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema])) })).optional(),
+  components: z.array(rowSchema).optional(),
+  /** A layout message's components (no content or embeds then). */
+  layout: z.array(layoutComponentSchema).optional(),
   ephemeral: z.boolean().optional(),
   /** A preview's files: their names, types and sizes, and where they are kept (when they are). */
   files: z.array(z.object({ name: z.string(), contentType: z.string(), size: z.number(), url: z.string().optional(), voice: z.object({ seconds: z.number() }).optional() })).optional(),
@@ -320,6 +381,8 @@ export const outgoingMessageSchema = z.object({
 export type OutgoingMessage = z.infer<typeof outgoingMessageSchema>;
 export type MessageButton = z.infer<typeof buttonSchema>;
 export type MessageSelect = z.infer<typeof selectSchema>;
+export type LayoutComponent = z.infer<typeof layoutComponentSchema>;
+export type LayoutMedia = z.infer<typeof mediaSchema>;
 
 export const outcomeSchema = z.object({
   ok: z.boolean(),

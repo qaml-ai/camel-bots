@@ -114,7 +114,7 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   assert.deepEqual(fields, {
     name: "camel-builder", description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
     fileTools: true, builtins: ["ask_user"], delegate: { maxParallel: 3, maxDepth: 1 }, humanInput: { expiresInSeconds: 86_400 }, runLimits: { contextTokens: 250_000 },
-    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always" } } }],
+    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always" } } }],
     applyOnUpdate: true,
   });
   assert.match(systemPrompt, /^# You are camel-builder/);

@@ -4,7 +4,7 @@ import { Agents, InputRequired, publishTool, schema, tool, type AgentInput, type
 import { createAgentHandler, serveTools, spawnAgent, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { appInstallUrl, containsToken, MAX_APPS_PER_OWNER, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { BOT_SDK } from "../runtime/typecheck.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
@@ -176,7 +176,7 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
  * their approval in the identity token): what can't be undone.
  */
-const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app"] as const;
+const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_bot_profile"] as const;
 /** A bot's id, as the approved tools take it: never a name, which a rename between the card and the click could move. */
 const BOT_ID = BOT_ID_SHAPE;
 
@@ -1170,7 +1170,7 @@ export class Builder {
       if (!app) throw new Error("The token was added, but its app has been removed since (list_apps)");
       return {
         done: true, purpose: row.purpose, ...(row.bot ? { bot: { id: row.bot, name: row.bot_name } } : {}),
-        app: { ...this.appBrief(app), requiresCodeGrant: row.requires_code_grant === true, installUrl: appInstallUrl(app.applicationId, undefined, row.bot ? await this.config.bots.permissions(row.bot) : undefined) },
+        app: { ...this.appBrief(app), requiresCodeGrant: row.requires_code_grant === true, installUrl: appInstallUrl(app.applicationId, undefined, row.bot ? await this.config.bots.permissions(row.bot, "own") : undefined) },
       };
     }
     if (!accepted) return { done: false, reason: "The person chose not to add a token now" };
@@ -1229,8 +1229,15 @@ export class Builder {
       if (!entry.app || own.has(entry.app.id)) continue;
       own.set(entry.app.id, await this.appsOn().botGuilds(owner, entry.app.id).catch(() => null));
     }
+    // On the camel app, each server shows one camel bot's profile (its identity, set_bot_profile): which, and whether
+    // Discord took it.
+    const looks = new Map(await Promise.all(listed.filter(entry => !entry.app && entry.bindings.length).map(async entry =>
+      [entry.id, await bots.profiles.servers(entry.id, owner).catch(() => [])] as const)));
     return listed.map(entry => {
-      type Server = { id: string; name: string | null; appInServer: boolean | null; channels: Array<{ id: string; name: string | null }> };
+      type Server = {
+        id: string; name: string | null; appInServer: boolean | null; channels: Array<{ id: string; name: string | null }>;
+        look?: { shows: string; why: string; notShown?: string; state: string; error?: string };
+      };
       const servers = new Map<string, Server>();
       const appGuilds = entry.app ? own.get(entry.app.id) : undefined;
       const joined = entry.app ? appGuilds && new Set(appGuilds.map(guild => guild.id)) : shared;
@@ -1241,6 +1248,11 @@ export class Builder {
       }
       for (const guild of appGuilds ?? []) {
         if (!servers.has(guild.id)) servers.set(guild.id, { id: guild.id, name: guild.name, appInServer: true, channels: [] });
+      }
+      for (const look of looks.get(entry.id) ?? []) {
+        const server = servers.get(look.guildId);
+        // Only when a bot's profile is involved: camel's own look, applied, goes without saying.
+        if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camel", why: look.why, ...(look.notShown ? { notShown: look.notShown } : {}), state: look.state, ...(look.error ? { error: look.error } : {}) };
       }
       return { id: entry.id, name: entry.name, status: entry.status, app: entry.app ? entry.app.name : "camel", servers: [...servers.values()] };
     });
@@ -1383,7 +1395,7 @@ export class Builder {
           attachments: schema.Optional(schema.Array(schema.Object({
             path: schema.String({ description: "A file of yours, under /workspace or /bot" }),
             voice: schema.Optional(schema.Number({ description: "Send it as a voice message this many seconds long (an audio file)" })),
-          }), { description: "message: files to attach (10 at most, 10 MB each), as the person would in Discord; command: the files for its attachment options, in order" })),
+          }), { description: "message: files to attach (10 at most, 20 MB each), as the person would in Discord; command: the files for its attachment options, in order" })),
         }),
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,
@@ -1530,6 +1542,41 @@ export class Builder {
           };
         },
       }),
+      set_bot_profile: tool({
+        description: "Give a bot on the camel app its own look in its Discord servers: `displayName`, `bio` (190 characters), and a picture (`avatar`) and `banner` from files: a PNG, JPEG or GIF under /workspace (the person's attachments) or /bot, 700 KB at most; \"none\" removes one; `clear` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); `servers` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, update_app_profile and update_bot change its look instead.",
+        input: schema.Object({
+          bot: botId,
+          displayName: schema.Optional(schema.String({ description: "Its name in its servers (32 characters at most); \"\" for its own name" })),
+          bio: schema.Optional(schema.String({ description: "Its About me in its servers; \"\" for none" })),
+          avatar: schema.Optional(schema.String({ description: "A picture file's path (/workspace/…), or \"none\"" })),
+          banner: schema.Optional(schema.String({ description: "A banner file's path (/workspace/…; wide, about 5:2), or \"none\"" })),
+          clear: schema.Optional(schema.Boolean({ description: "true: remove its profile (its servers show camel's look)" })),
+        }),
+        needsApproval: true,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          const found = await this.botById(caller.owner, args.bot);
+          return this.once(context, caller, "set_bot_profile", async () => {
+            if (args.clear) return { bot: found, ...await bots.saveServerProfile(caller.owner, found.id, null) };
+            const picture = async (path: string | undefined) => {
+              if (path === undefined) return undefined;
+              if (path === "none") return null;
+              const { data } = await this.agentFile(caller.agent, path, PROFILE_LIMITS.imageBytes);
+              const type = imageType(data);
+              if (!type) throw new Error(`${path}: a PNG, JPEG or GIF image (convert it first)`);
+              return `data:${type};base64,${Buffer.from(data).toString("base64")}`;
+            };
+            const input = {
+              ...(args.displayName !== undefined ? { displayName: args.displayName || null } : {}),
+              ...(args.bio !== undefined ? { bio: args.bio || null } : {}),
+              ...(args.avatar !== undefined ? { avatar: await picture(args.avatar) } : {}),
+              ...(args.banner !== undefined ? { banner: await picture(args.banner) } : {}),
+            };
+            if (!Object.keys(input).length) throw new Error("Nothing to change: pass displayName, bio, avatar, banner or clear");
+            return { bot: found, ...await bots.saveServerProfile(caller.owner, found.id, input) };
+          }, async kept => kept);
+        },
+      }),
       reset_test_data: tool({
         description: "Start a bot's preview database afresh: later previews begin with no data, the person's too (their test channel shows the reset). Its live data is untouched.",
         input: schema.Object({ bot }),
@@ -1565,7 +1612,7 @@ export class Builder {
         execute: async (args, context) => this.requestToken(await this.caller(context.identity), args, context),
       }),
       list_installs: tool({
-        description: "Where the person's bots are in Discord: for each (or `bot`), the servers it is in, whether its app is in each (appInServer; null when Discord couldn't say), and its channels there. A released bot with no servers isn't in Discord yet: request_install adds it.",
+        description: "Where the person's bots are in Discord: for each (or `bot`), the servers it is in, whether its app is in each (appInServer; null when Discord couldn't say), and its channels there, and on the camel app its `look` there when a profile is involved (set_bot_profile: which bot's look the server shows, why, and whether Discord took it). A released bot with no servers isn't in Discord yet: request_install adds it.",
         input: schema.Object({ bot: schema.Optional(bot) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
@@ -1578,7 +1625,7 @@ export class Builder {
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           const found = await this.ownAppBot(owner, args.bot);
-          const permissions = await this.config.bots.permissions(found.id);
+          const permissions = await this.config.bots.permissions(found.id, "own");
           const invite = appInstallUrl(found.app.id, undefined, permissions);
           if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: await this.appsOn().botGuilds(owner, found.app.id) };
           if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels without it lists them)");
@@ -1606,7 +1653,7 @@ export class Builder {
           let after: Awaited<ReturnType<Bots["bind"]>>;
           try { after = await this.config.bots.bind(found.id, args.guild, args.channel); }
           catch (error) {
-            if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id))} with the person to add it, then call this again`);
+            if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id, "own"))} with the person to add it, then call this again`);
             throw error;
           }
           console.log(JSON.stringify({ type: "builder_add_channel", bot: found.id, app: found.app.id, guild: args.guild, channel: args.channel }));
@@ -1652,7 +1699,7 @@ export class Builder {
           if (!servers.length) needsAdding = [];
           else if (appId) {
             const app = appId;
-            const permissions = await bots.permissions(found.id);
+            const permissions = await bots.permissions(found.id, "own");
             const joined = await this.appsOn().botGuilds(owner, app).then(guilds => new Set(guilds.map(guild => guild.id)), (error: Error) => { unchecked = error.message; return null; });
             if (joined) needsAdding = servers.filter(([id]) => !joined.has(id)).map(([id, name]) => ({ guildId: id, guildName: name, installUrl: appInstallUrl(app, id, permissions) }));
           } else {
@@ -1693,21 +1740,29 @@ export class Builder {
         },
       }),
       update_app_profile: tool({
-        description: "Change what Discord shows for a bot's own Discord app (or `app`'s): its About me (`description`, 400 characters at most) and its custom status (`activity`, empty to clear). Its name: update_bot.",
+        description: "Change what Discord shows for a bot's own Discord app (or `app`'s): its About me (`description`, 400 characters at most) and its presence: `status` (online, idle, dnd, invisible), `activity` (its text, 128 at most, empty to clear), `activityType` (custom: a custom status, the default; playing, streaming, listening, watching, competing) and `url` (streaming only, and needed for it: https; Discord shows the stream only for twitch.tv and youtube.com). Its name: update_bot.",
         input: schema.Object({
           bot: schema.Optional(bot),
           app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })),
           description: schema.Optional(schema.String()),
           activity: schema.Optional(schema.String()),
+          status: schema.Optional(schema.Union([schema.Literal("online"), schema.Literal("idle"), schema.Literal("dnd"), schema.Literal("invisible")])),
+          activityType: schema.Optional(schema.Union([schema.Literal("custom"), schema.Literal("playing"), schema.Literal("streaming"), schema.Literal("listening"), schema.Literal("watching"), schema.Literal("competing")])),
+          url: schema.Optional(schema.String({ description: "The stream's link, for a streaming activity; empty to clear" })),
         }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
-          if (args.description === undefined && args.activity === undefined) throw new Error("Nothing to change: pass description or activity");
-          const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on the camel app, whose profile on Discord is camel's own: only a bot under its own Discord app has one to change`);
+          if ([args.description, args.activity, args.status, args.activityType, args.url].every(value => value === undefined)) throw new Error("Nothing to change: pass description, activity, status, activityType or url");
+          const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on the camel app, whose profile and presence on Discord are camel's own: only a bot under its own Discord app has one to change`);
           const app = await bots.updateApp(owner, target.app.applicationId, {
             ...(args.description !== undefined ? { description: args.description } : {}), ...(args.activity !== undefined ? { activity: args.activity || null } : {}),
+            ...(args.status !== undefined ? { presenceStatus: args.status } : {}), ...(args.activityType !== undefined ? { activityType: args.activityType } : {}),
+            ...(args.url !== undefined ? { activityUrl: args.url || null } : {}),
           });
-          return { ...(target.bot ? { bot: target.bot } : {}), app: { ...this.appBrief(app), description: app.description, activity: app.activity } };
+          return {
+            ...(target.bot ? { bot: target.bot } : {}),
+            app: { ...this.appBrief(app), description: app.description, activity: app.activity, status: app.presenceStatus, activityType: app.activityType, url: app.activityUrl },
+          };
         },
       }),
 

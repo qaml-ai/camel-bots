@@ -6,6 +6,8 @@ export interface RunContext {
   user: { id: string; name: string };
   botName: string;
   options: Record<string, string | number | boolean>;
+  /** A select's chosen values. */
+  values?: string[];
   /** The bot's test data (per bot, survives until "Reset test data"). */
   data: Record<string, number | string>;
   log(level: "info" | "warn" | "error", message: string): void;
@@ -19,6 +21,10 @@ export interface CommandDef {
 }
 
 const reply = (message: OutgoingMessage | string): PreviewAction => ({ type: "reply", message: typeof message === "string" ? { content: message } : message });
+
+/** A square picture to show in the mock, without the network: an emoji on a color. */
+const art = (emoji: string, color: string) =>
+  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="${color}"/><text x="40" y="54" font-size="40" text-anchor="middle">${emoji}</text></svg>`)}`;
 
 const TRIVIA = [
   { q: "Which planet has the most moons?", answers: ["Jupiter", "Saturn", "Neptune"], correct: 1 },
@@ -117,11 +123,28 @@ export const COMMANDS: Record<string, CommandDef> = {
   rules: {
     spec: { name: "rules", description: "Show the server rules" },
     source: `  if (event.name === "rules") {
-    return ctx.reply({ embeds: [RULES], ephemeral: true });
+    return ctx.reply({ layout: [{ type: "container", accentColor: 0x57f287, components: [
+      { type: "section", text: ["## House rules", RULES], accessory: { type: "thumbnail", url: LOGO } },
+      { type: "separator" },
+      { type: "row", components: [{ type: "button", customId: "rules:accept", label: "I agree", style: "success" }] },
+    ] }] });
   }`,
+    // A layout (Discord's Components V2): a container with its accent bar, a section with a thumbnail, a gallery, a
+    // spoiler, a separator, and a button and a select inside it.
     run: () => [reply({
-      ephemeral: true,
-      embeds: [{ title: "House rules", description: "1. Be kind\n2. No spam\n3. Keep it in the right channel\n4. Have fun", color: 0x57f287 }],
+      layout: [
+        {
+          type: "container", accentColor: 0x57f287, components: [
+            { type: "section", text: ["## House rules", "1. Be kind\n2. No spam\n3. Keep it in the right channel\n4. Have fun"], accessory: { type: "thumbnail", url: art("📜", "#57f287"), description: "Rules" } },
+            { type: "separator" },
+            { type: "gallery", items: [{ url: art("🎲", "#5865f2"), description: "Game night" }, { url: art("📚", "#eb459e"), description: "Book club", spoiler: true }] },
+            { type: "separator", spacing: "large", divider: false },
+            { type: "row", components: [{ type: "button", customId: "rules:accept", label: "I agree", style: "success", emoji: "✅" }] },
+            { type: "row", components: [{ type: "select", customId: "rules:role", placeholder: "Pick your roles", options: [{ label: "Gamer", value: "gamer" }, { label: "Reader", value: "reader" }] }] },
+          ],
+        },
+        { type: "text", content: "-# Questions? Ask a moderator." },
+      ],
     })],
   },
   poll: {
@@ -178,6 +201,9 @@ export function runInteraction(customId: string, ctx: RunContext): PreviewAction
     const right = Number(b) === item.correct;
     if (right) ctx.data.points = Number(ctx.data.points ?? 0) + 1;
     return [reply({ ephemeral: true, content: right ? "✅ Correct! +1 point" : `❌ Not quite — it was **${item.answers[item.correct]}**.` })];
+  }
+  if (kind === "rules") {
+    return [reply({ ephemeral: true, layout: [{ type: "text", content: a === "accept" ? "✅ Thanks for agreeing to the rules!" : `🎭 You picked **${ctx.values?.join(", ") || "nothing"}**.` }] })];
   }
   if (kind === "vote") return [reply({ ephemeral: true, content: `🗳️ You voted for **${a}**.` })];
   return [];

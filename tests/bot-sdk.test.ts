@@ -16,9 +16,11 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
     import type * as Sdk from "camel-bots";
     type Same<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
     type Visible<K> = Extract<Host.BotVisibleEvent, { kind: K }>;
+    type WithoutFiles<M> = M extends unknown ? Omit<M, "files"> : never;
     export const checks: [
       // Files cross as handles: the host gets their bytes.
-      Same<Omit<Host.OutgoingMessage, "files">, Omit<Sdk.OutgoingMessage, "files">>,
+      Same<WithoutFiles<Host.OutgoingMessage>, WithoutFiles<Sdk.OutgoingMessage>>,
+      Same<Host.LayoutComponent, Sdk.LayoutComponent>,
       Same<Host.ImageRequest["size"] | Host.ImageRequest["quality"], Sdk.ImageRequest["size"] | Sdk.ImageRequest["quality"]>,
       // tools comes from the tools export, never the manifest.
       Same<Omit<Host.BotManifest, "tools">, Sdk.Manifest>,
@@ -61,7 +63,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-      true, true, true, true, true, true, true, true, true, true, true, true, true, false];
+      true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;
   const host = ts.createCompilerHost({});
   const read = host.readFile.bind(host);
@@ -112,6 +114,37 @@ test("check typechecks a bot against the SDK, quickly, with no DOM and no Node",
   ]);
   assert.ok(problems.every(problem => problem.file === "bot.ts"));
   assert.ok(performance.now() - started < 1_000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test("layout messages typecheck, and the SDK catches mixing them with content, a misplaced component, or a misspelt field", async () => {
+  const source = `
+    import type { Bot, LayoutComponent, OutgoingMessage } from "camel-bots";
+    const panel = (open: number): LayoutComponent[] => [{ type: "container", accentColor: 0x5865f2, components: [
+      { type: "section", text: ["## Tickets", \`\${open} open\`], accessory: { type: "button", customId: "open", label: "Open", style: "success" } },
+      { type: "separator", spacing: "large" },
+      { type: "gallery", items: [{ url: "attachment://chart.png", description: "This week" }] },
+      { type: "row", components: [{ type: "select", customId: "topic", options: [{ label: "Bug", value: "bug" }] }] },
+      { type: "file", url: "attachment://log.txt", spoiler: true },
+    ] }, { type: "text", content: "-# updated hourly" }];
+    export default {
+      async command(event, ctx) {
+        const files = [{ name: "chart.png", data: new Uint8Array([1]) }, { name: "log.txt", data: "aGk=" }];
+        const { id } = await ctx.discord.send(event.channel, { layout: panel(1), files });
+        await ctx.discord.edit(id, { layout: panel(2), files });
+        let message: OutgoingMessage = {};
+        message.content = "still a content message";
+        await ctx.reply({ layout: [{ type: "text", content: "done" }], ephemeral: true });
+      },
+    } satisfies Bot;`;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
+  const fails = async (from: string, to: string, pattern: RegExp) => {
+    const problems = await typecheck({ "bot.ts": source.replace(from, to) });
+    assert.equal(problems.length, 1, JSON.stringify(problems));
+    assert.match(problems[0]!.message, pattern);
+  };
+  await fails(`{ layout: [{ type: "text", content: "done" }], ephemeral: true }`, `{ layout: [{ type: "text", content: "done" }], content: "and text" }`, /is not assignable to type 'undefined'/);
+  await fails(`{ type: "separator", spacing: "large" }`, `{ type: "thumbnail", url: "https://x.test/a.png" }`, /"thumbnail"/);
+  await fails(`accentColor: 0x5865f2`, `accent_color: 0x5865f2`, /'accent_color' does not exist/);
 });
 
 test("the builder's example module typechecks as it is", async () => {

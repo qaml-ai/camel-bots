@@ -9,6 +9,8 @@ export { BUNDLE_LIMITS, BundleError };
 
 const name = z.string().regex(/^[-_\p{Ll}\p{N}]{1,32}$/u, "lowercase letters, digits, - and _, at most 32");
 const description = z.string().min(1).max(100);
+/** An attachment option's file type: one of Discord's groups, or a dot-prefixed extension. */
+const FILE_TYPE = /^(image|video|audio|\.[A-Za-z0-9]{1,16})$/;
 const unique = (entries: { name: string }[]) => new Set(entries.map(entry => entry.name)).size === entries.length;
 
 /** What a bot may declare of agents and tools (docs/agents.md). */
@@ -28,7 +30,8 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "role", "mentionable", "attachment"]),
       required: z.boolean().optional(),
       choices: z.array(z.strictObject({ name: z.string().min(1).max(100), value: z.union([z.string().max(100), z.number()]) })).max(25).optional(),
-    })).max(25).optional(),
+      fileTypes: z.array(z.string().regex(FILE_TYPE, "image, video, audio, or an extension such as .pdf")).min(1).max(10).optional(),
+    }).refine(option => !option.fileTypes || option.type === "attachment", "only attachment options have fileTypes")).max(25).optional(),
     ephemeral: z.boolean().optional(),
     requires: z.array(z.enum(COMMAND_PERMISSIONS)).min(1).refine(list => new Set(list).size === list.length, "permissions must be unique").optional(),
     modal: z.strictObject({

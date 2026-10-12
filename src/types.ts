@@ -177,16 +177,47 @@ export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
 };
 
-/** A Discord message a bot sends (validated by the host: sizes, embed and component shapes, namespaced custom ids). */
-export interface OutgoingMessage {
+/**
+ * A Discord message a bot sends (validated by the host: sizes, embed and component shapes, namespaced custom ids):
+ * content with embeds and rows, or a layout (Discord's Components V2), never both.
+ */
+export type OutgoingMessage = ContentMessage | LayoutMessage;
+
+export interface ContentMessage {
   content?: string;
   embeds?: Array<{ title?: string; description?: string; url?: string; color?: number; fields?: Array<{ name: string; value: string; inline?: boolean }>; footer?: { text: string }; image?: { url: string }; thumbnail?: { url: string } }>;
-  components?: Array<{ type: "row"; components: Array<{ type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean } | { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number }> }>;
+  components?: MessageRow[];
+  layout?: never;
   /** Only for interaction replies. */
   ephemeral?: boolean;
   /** Uploaded with it, as attachments (an embed's `attachment://<name>` shows one); an edit's replace the message's. */
   files?: OutgoingFile[];
 }
+
+/** A message of layout components (Discord's IS_COMPONENTS_V2): no content or embeds, and a layout for good once sent. */
+export interface LayoutMessage {
+  layout: LayoutComponent[];
+  content?: never;
+  embeds?: never;
+  components?: never;
+  ephemeral?: boolean;
+  /** Shown only where a file, gallery or thumbnail names one (`attachment://<name>`). */
+  files?: OutgoingFile[];
+}
+
+export type MessageButton = { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean };
+export type MessageSelect = { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number };
+export type MessageRow = { type: "row"; components: Array<MessageButton | MessageSelect> };
+/** An image (or a gallery's video): https, or `attachment://<name>` for one of the message's files. */
+export type LayoutMedia = { url: string; description?: string; spoiler?: boolean };
+export type LayoutText = { type: "text"; content: string };
+export type LayoutThumbnail = { type: "thumbnail" } & LayoutMedia;
+export type LayoutSection = { type: "section"; text: string | string[]; accessory: LayoutThumbnail | MessageButton };
+export type LayoutGallery = { type: "gallery"; items: LayoutMedia[] };
+export type LayoutFile = { type: "file"; url: string; spoiler?: boolean };
+export type LayoutSeparator = { type: "separator"; divider?: boolean; spacing?: "small" | "large" };
+export type LayoutContainer = { type: "container"; components: Array<Exclude<LayoutComponent, LayoutContainer>>; accentColor?: number; spoiler?: boolean };
+export type LayoutComponent = LayoutContainer | LayoutSection | LayoutText | LayoutGallery | LayoutFile | LayoutSeparator | MessageRow;
 
 /** A file on a bot's message, as the bridge resolved it (the bot's bytes, or an image it made): src/discord/files.ts checks it. */
 export interface OutgoingFile { name: string; data: Uint8Array; contentType?: string }
@@ -429,7 +460,7 @@ export interface BotManifest {
   commands?: Array<{
     name: string;
     description: string;
-    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }> }>;
+    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }>; fileTypes?: string[] }>;
     /** Answer privately: only the user who ran the command sees the replies. */
     ephemeral?: boolean;
     /**

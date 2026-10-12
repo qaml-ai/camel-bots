@@ -1,4 +1,5 @@
 import type { EventOutcome, OutgoingMessage, PreviewRequest, PreviewRun } from "@/api";
+import { layoutControls, layoutWords } from "./layout";
 
 /**
  * The test channel's messages, from its runs (the person's and camel-builder's, as the server keeps them) and the
@@ -64,10 +65,8 @@ export const plain = (text: string) => text.replace(/[*_`~|]+/g, "").replace(/\s
 function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?: string): string | undefined {
   const candidates = messageId ? entries.filter((entry) => entry.messageId === messageId) : entries;
   for (const entry of [...candidates].reverse()) {
-    for (const row of entry.message.components ?? []) {
-      for (const component of row.components) {
-        if (component.customId === customId) return component.type === "button" ? component.label : (component.placeholder ?? "a menu");
-      }
+    for (const component of [...(entry.message.components ?? []).flatMap((row) => row.components), ...layoutControls(entry.message.layout)]) {
+      if (component.customId === customId) return component.type === "button" ? component.label : (component.placeholder ?? "a menu");
     }
   }
   return undefined;
@@ -140,7 +139,7 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
       own = push({
         id: `${run.seq}-me`, at: run.at, author: "me", message: { content: request.content ?? "", ...(files.length ? { files } : {}) }, messageId: request.messageId,
         ...(request.as ? { as: request.as } : {}), ...(request.channel ? { channel: request.channel } : {}), ...(request.blank ? { blank: true } : {}),
-        ...(request.replyTo ? { replyTo: { id: request.replyTo, author: replied ? (replied.author === "bot" ? "bot" : replied.as ?? "you") : "", text: plain(replied?.message.content ?? "").slice(0, 80) } } : {}),
+        ...(request.replyTo ? { replyTo: { id: request.replyTo, author: replied ? (replied.author === "bot" ? "bot" : replied.as ?? "you") : "", text: plain(replied?.message.content || layoutWords(replied?.message.layout)).slice(0, 80) } } : {}),
       });
     }
     const { trigger: said, failedOn } = described(request, out, words);

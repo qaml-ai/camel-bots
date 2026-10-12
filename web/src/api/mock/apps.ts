@@ -139,7 +139,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       if (state.apps.length >= MAX_APPS) throw new ApiError(409, "limit", `You can connect at most ${MAX_APPS} Discord applications.`);
       const now = Date.now();
       const app: DiscordApp = {
-        id: found.id, botUserId: found.id, name: found.name, avatarUrl: found.picture ? appPicture(found.id, found.name) : null, bannerUrl: null, description: "", activity: null, status: "ready", statusDetail: null,
+        id: found.id, botUserId: found.id, name: found.name, avatarUrl: found.picture ? appPicture(found.id, found.name) : null, bannerUrl: null, description: "", activity: null, presenceStatus: "online", activityType: "custom", activityUrl: null, status: "ready", statusDetail: null,
         botId: null, messageContent: false, interactionsUrl: `${window.location.origin}/interactions/${found.id}`,
         installUrl: `https://discord.com/oauth2/authorize?client_id=${found.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
         portalUrl: `https://discord.com/developers/applications/${found.id}/bot`, ...oauthFields(found.id), createdAt: now, updatedAt: now,
@@ -180,6 +180,9 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       if (patch.banner !== undefined) entry.app.bannerUrl = patch.banner;
       if (patch.description !== undefined) entry.app.description = patch.description;
       if (patch.activity !== undefined) entry.app.activity = patch.activity?.trim() || null;
+      if (patch.presenceStatus !== undefined) entry.app.presenceStatus = patch.presenceStatus;
+      if (patch.activityType !== undefined) entry.app.activityType = patch.activityType;
+      if (patch.activityUrl !== undefined || patch.activityType !== undefined) entry.app.activityUrl = entry.app.activityType === "streaming" ? (patch.activityUrl !== undefined ? patch.activityUrl : entry.app.activityUrl) : null;
       sync(entry);
       return clone(entry.app);
     },

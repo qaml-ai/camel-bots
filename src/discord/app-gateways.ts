@@ -48,7 +48,7 @@
 
 import type { BotEvent, Snowflake } from "../types.ts";
 import { Intents, InteractionType, MessageFlags, ResponseType, type RawInteraction, type RawMessage } from "./api.ts";
-import { AppFlags, TOKEN_RESET_DETAIL, appIntents, discordFailure, type AppClient, type AppGateway, type AppRecord, type CommandsProblem, type DiscordApps } from "./apps.ts";
+import { AppFlags, TOKEN_RESET_DETAIL, appIntents, appPresence, discordFailure, type AppClient, type AppGateway, type AppRecord, type CommandsProblem, type DiscordApps } from "./apps.ts";
 import { registrationDetail, syncAppCommands } from "./commands.ts";
 import type { BotDirectory } from "./directory.ts";
 import { Gateway, SessionLimitError, dispatchKey, type DispatchMeta, type SessionLimit } from "./gateway.ts";
@@ -104,7 +104,8 @@ interface Connection {
   app: Snowflake;
   generation: number;
   intents: number;
-  activity: string | null;
+  /** The presence it last sent (presenceKey), so any change to it is sent. */
+  presence: string;
   /** The app's name on Discord, which its bot answers to too (kept up to date by `reconcile`). */
   name: string;
   /** Its owner's Discord user id. */
@@ -128,6 +129,8 @@ interface Connection {
 /** A session is resumed only with the token and intents it was made with (a resume keeps the old intents). */
 const sessionKey = (app: Snowflake, generation: number, intents: number) => `app:${app}:${generation}:${intents}`;
 const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
+/** An app's presence as one string, to notice a change to any part of it. */
+const presenceKey = (app: AppRecord) => JSON.stringify(appPresence(app));
 
 /** The answer to an interaction that came over the gateway, while camel points the app's endpoint back at itself. */
 export const OVER_GATEWAY = "This bot's commands were reconnecting to camel bots. Try that again in a few seconds.";
@@ -215,9 +218,9 @@ export class AppGateways {
       else if (!connection.gateway && connection.retryAt !== null && Date.now() >= connection.retryAt) {
         this.#connections.delete(app.applicationId);
         await this.#connect(app);
-      } else if (connection.gateway && connection.activity !== app.activity) {
-        connection.activity = app.activity;
-        connection.gateway.setPresence({ activity: app.activity });
+      } else if (connection.gateway && connection.presence !== presenceKey(app)) {
+        connection.presence = presenceKey(app);
+        connection.gateway.setPresence(appPresence(app));
       }
       if (connection?.gateway) {
         if (connection.gateway.live) connection.downSince = null;
@@ -242,7 +245,7 @@ export class AppGateways {
   }
 
   async #connect(app: AppRecord): Promise<void> {
-    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), activity: app.activity, name: app.name, owner: app.owner, gateway: null, rest: null, checkedAt: 0, auditing: null, downSince: null, recorded: Promise.resolve(), retryAt: null };
+    const connection: Connection = { app: app.applicationId, generation: app.generation, intents: appIntents(app.flags), presence: presenceKey(app), name: app.name, owner: app.owner, gateway: null, rest: null, checkedAt: 0, auditing: null, downSince: null, recorded: Promise.resolve(), retryAt: null };
     const record = (state: AppGateway["state"], detail: string | null = null) => {
       connection.recorded = connection.recorded
         .then(() => this.#options.apps.setGateway(app.applicationId, app.generation, state, detail))
@@ -266,7 +269,7 @@ export class AppGateways {
         intents: connection.intents,
         rest: client.rest,
         totalShards: 1,
-        presence: { activity: app.activity },
+        presence: appPresence(app),
         minSessionsRemaining: this.#options.minSessionsRemaining ?? 100,
         mayIdentify: () => {
           while (identifies.length && identifies[0]! <= Date.now() - DAY_MS) identifies.shift();

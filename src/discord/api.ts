@@ -69,7 +69,10 @@ export const ResponseType = {
 
 export const OptionType = { SUB_COMMAND: 1, SUB_COMMAND_GROUP: 2, STRING: 3, INTEGER: 4, BOOLEAN: 5, USER: 6, CHANNEL: 7, ROLE: 8, MENTIONABLE: 9, NUMBER: 10, ATTACHMENT: 11 } as const;
 
-export const ComponentType = { ACTION_ROW: 1, BUTTON: 2, STRING_SELECT: 3, TEXT_INPUT: 4, LABEL: 18 } as const;
+export const ComponentType = {
+  ACTION_ROW: 1, BUTTON: 2, STRING_SELECT: 3, TEXT_INPUT: 4, SECTION: 9, TEXT_DISPLAY: 10, THUMBNAIL: 11, MEDIA_GALLERY: 12, FILE: 13, SEPARATOR: 14,
+  CONTAINER: 17, LABEL: 18,
+} as const;
 
 /** Channel types that are threads (their messages carry the thread's id, not the channel's). */
 export const THREAD_TYPES = new Set([10, 11, 12]);
@@ -90,7 +93,11 @@ export function isObfuscated(channel: { flags?: number | null; name?: string | n
 
 export const ButtonStyle = { primary: 1, secondary: 2, success: 3, danger: 4, link: 5 } as const;
 
-export const MessageFlags = { EPHEMERAL: 1 << 6 } as const;
+/**
+ * IS_COMPONENTS_V2: the message is its components only (no content, embeds, stickers or poll; files show only where a
+ * component names them), and once set the flag can't be removed: such a message is edited with components only.
+ */
+export const MessageFlags = { EPHEMERAL: 1 << 6, IS_COMPONENTS_V2: 1 << 15 } as const;
 
 /** Discord's documented limits that the host validates against before a request is made. */
 export const Limits = {
@@ -113,6 +120,12 @@ export const Limits = {
   selectOptions: 25,
   selectOptionText: 100,
   selectPlaceholder: 150,
+  /** A layout message (IS_COMPONENTS_V2): its components, nested ones included, and its text displays' characters. */
+  layoutComponents: 40,
+  layoutText: 4000,
+  sectionTexts: 3,
+  galleryItems: 10,
+  mediaDescription: 1024,
   /** Chat-input commands per guild, per application. */
   guildCommands: 100,
   /** Subcommands (or options) per command, options per subcommand, choices per option. */
@@ -124,6 +137,8 @@ export const Limits = {
   choiceValue: 100,
   /** Every name, description and value of a command, its subcommands, options and choices, added up. */
   commandTotal: 8000,
+  /** An attachment option's file types. */
+  fileTypes: 10,
   modalTitle: 45,
   modalFields: 5,
   modalLabel: 45,
@@ -265,6 +280,8 @@ export interface RawCommandOptionDef {
   choices?: Array<{ name: string; value: string | number }>;
   options?: RawCommandOptionDef[];
   autocomplete?: boolean;
+  /** Attachment options: the file types the picker offers (Discord's groups, or dot-prefixed extensions). */
+  file_types?: string[];
   /** String options: their length limits. */
   min_length?: number;
   max_length?: number;

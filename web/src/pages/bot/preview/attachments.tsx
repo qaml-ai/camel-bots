@@ -6,12 +6,12 @@ import { errorText } from "@/api/queries";
 import { cn } from "@/lib/utils";
 
 /**
- * Files for a message in the test channel: picked, pasted or dropped, uploaded at once (kept a week, 10 MB each, 10
+ * Files for a message in the test channel: picked, pasted or dropped, uploaded at once (kept a week, 20 MB each, 10
  * a message, as on Discord), shown above the box until sent; and voice messages, recorded here and sent as one.
  */
 
 const MAX_FILES = 10;
-const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_VOICE_SECONDS = 1200;
 
 export interface Staged {
@@ -35,7 +35,7 @@ export function useStaged(botId: string) {
           return;
         }
         if (file.size > MAX_BYTES) {
-          toast.error(`${file.name} is over 10 MB, the most a file can be on Discord.`);
+          toast.error(`${file.name} is over 20 MB, the most a file can be on Discord.`);
           continue;
         }
         const key = `f${counter++}`;

@@ -2,7 +2,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { COMMAND_PERMISSIONS, type BotManifest } from "../src/types.ts";
 import {
-  COMMAND_PERMISSION_BITS, CommandRegistrar, ManifestError, appCommands, botCommand, deniedCommand, manifestProblems, readResolved, readSubcommand, readTopLevel,
+  COMMAND_PERMISSION_BITS, CommandRegistrar, ManifestError, appCommands, botCommand, deniedCommand, fileTypeFits, manifestProblems, readResolved, readSubcommand, readTopLevel,
 } from "../src/discord/commands.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { bindBot, releaseBot, removeBot, saveBotProfile, unbindBot } from "../src/discord/admin.ts";
@@ -246,6 +246,24 @@ test("requires: checked, set on Discord's commands (the shared app's only for wh
   assert.equal(deniedCommand(ban, { permissions: String(1n << 13n) }), "You need Ban Members to use this command.");
   assert.equal(deniedCommand(ban, undefined), "You need Manage Messages and Ban Members to use this command.");
   assert.equal(deniedCommand({ name: "help", description: "d" } as never, undefined), null);
+});
+
+test("an attachment option's fileTypes: Discord's groups or extensions, 10 at most, registered as file_types in lowercase", () => {
+  const doc = (fileTypes: unknown, type = "attachment") => ({ commands: [{ name: "doc", description: "d", options: [{ name: "f", description: "d", type, fileTypes }] }] }) as BotManifest;
+  assert.deepEqual(manifestProblems(doc(["image", ".PDF", ".pdf"])), []);
+  assert.equal(BotManifestSchema.safeParse(doc(["image", ".PDF"])).success, true);
+  assert.deepEqual(botCommand({ id: "m", name: "m" }, doc(["image", ".PDF", ".pdf"]))!.options[0]!.options![0]!.file_types, ["image", ".pdf"]);
+  for (const bad of [[], ["pdf"], ["images"], ["application/pdf"], Array.from({ length: 11 }, (_, i) => `.x${i}`)]) {
+    assert.match(manifestProblems(doc(bad)).join(), /fileTypes must be/, JSON.stringify(bad));
+    assert.equal(BotManifestSchema.safeParse(doc(bad)).success, false, JSON.stringify(bad));
+  }
+  assert.match(manifestProblems(doc(["image"], "string")).join(), /only attachment options have fileTypes/);
+  assert.equal(BotManifestSchema.safeParse(doc(["image"], "string")).success, false);
+  // The picker decides by extension; a group by the file's type.
+  assert.equal(fileTypeFits(undefined, { name: "a.exe", contentType: null }), true);
+  assert.equal(fileTypeFits([".pdf"], { name: "A.PDF", contentType: null }), true);
+  assert.equal(fileTypeFits(["image"], { name: "cat.png", contentType: "image/png" }), true);
+  assert.equal(fileTypeFits(["image", ".pdf"], { name: "song.mp3", contentType: "audio/mpeg" }), false);
 });
 
 test("the runtime's manifest schema takes the same ephemeral and modal shapes", () => {

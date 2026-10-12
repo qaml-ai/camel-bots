@@ -14,7 +14,7 @@ export function appView(app: AppRecord, interactionsUrl: string, permissions?: b
   return {
     id: app.applicationId, botUserId: app.botUserId, name: app.name,
     avatarUrl: avatarUrl(app.botUserId, app.avatar), bannerUrl: bannerUrl(app.botUserId, app.banner),
-    description: app.description, activity: app.activity,
+    description: app.description, activity: app.activity, presenceStatus: app.presenceStatus, activityType: app.activityType, activityUrl: app.activityUrl,
     status: app.status, statusDetail: app.statusDetail,
     botId: app.bot, messageContent: hasContent(app.flags), serverMembers: hasMembers(app.flags), interactionsUrl,
     installUrl: appInstallUrl(app.applicationId, undefined, permissions),

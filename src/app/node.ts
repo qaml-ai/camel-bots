@@ -5,7 +5,7 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ThreadMap, bindBot, createLimiter, moderationLimiter, botCommand, createAppInteractionHandler, sharedIntents,
+  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, botCommand, createAppInteractionHandler, sharedIntents,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type RawMessage, type TokenVault, appInstallUrl,
   HostError, InteractionType, MessageFlags, ResponseType,
 } from "../discord/index.ts";
@@ -141,6 +141,8 @@ export interface NodeConfig {
   /** How often previews' due alarms are looked for (5 s). */
   previewAlarmsTickMs?: number;
   schedulerTickMs?: number;
+  /** How often due servers' bot profiles are applied (5 s). */
+  serverProfilesTickMs?: number;
   /** How often the inbox looks for events to retry (1 s). */
   inboxTickMs?: number;
   /** v8-exec processes; by default a runner with two started ahead. */
@@ -166,6 +168,8 @@ export interface BotsNode {
   readonly reports?: IssueReports;
   /** camel-builder in Discord DMs, with the web API. */
   readonly builderDm?: BuilderDm;
+  /** Bots' per-server profiles on the shared app, with the Postgres directory. */
+  readonly serverProfiles?: ServerProfiles;
   /** Release a stored version (or roll back to one): point the bot at it, sync its schedules, then its manifest and commands. */
   release(bot: string, version: number): Promise<void>;
   /** Stop taking work, finish what runs, snapshot and release every bot, and leave the cluster. */
@@ -197,6 +201,10 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     ? new DiscordApps({ db, vault: config.apps.vault, publicUrl: config.web.publicUrl, sharedApplicationId: config.discord.applicationId, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) })
     : undefined;
   const admin = { directory, registrar, ...(apps ? { apps } : {}) };
+  // Per-server profiles of bots on the shared app (src/discord/server-profiles.ts): every node applies due servers.
+  const serverProfiles = directory instanceof PgBotDirectory
+    ? new ServerProfiles({ db, rest, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}) })
+    : undefined;
   // Fed by this node's gateway shards; a channel it has not seen is looked up over REST.
   const threads = new ThreadMap({ rest });
   const versions = new Versions(db);
@@ -338,7 +346,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const publicUrl = config.web.publicUrl;
     const drafts = new Drafts(db, new Agents(camelRun).runtime, bot => draftKey(publicUrl, bot));
     const bots = new Bots({
-      db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}),
+      db, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
       onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
       // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
       // mounted from here, where its owner's agent may be in a turn.
@@ -385,7 +393,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       add: async (user, bot, guild, channel) => { await bots.add(user, bot, guild, channel); },
       inChannel: (guild, channel) => bots.inChannel(guild, channel),
       remove: (bot, guild, channel) => bots.unbind(bot, guild, channel),
-      appInstallUrl, permissions: bot => bots.permissions(bot), sharedAppId: config.discord.applicationId, publicUrl: config.web.publicUrl,
+      appInstallUrl, permissions: (bot, on) => bots.permissions(bot, on), sharedAppId: config.discord.applicationId, publicUrl: config.web.publicUrl,
     };
     const subcommands: CamelSubcommand[] = [createCommand(builderDm), addCommand(channelBots), removeCommand(channelBots)];
     camel = createCamelHandler({ subcommands, rest });
@@ -507,6 +515,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time, an alarm by its claim.
   const scheduler = new Scheduler(schedules, event => inbox.submit(event.once ? `alarm:${event.claim}` : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`, [event]), config.schedulerTickMs);
   scheduler.start();
+  serverProfiles?.start();
   inbox.start();
   turns.start();
   builderDm?.start();
@@ -566,10 +575,11 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     clearInterval(prune);
     clearInterval(previewAlarms);
     scheduler.stop();
+    serverProfiles?.stop();
     inbox.stop();
   };
   return {
-    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(builderDm ? { builderDm } : {}),
+    node: config.node, url, db, directory, dispatcher, versions, scheduler, release, ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(reports ? { reports } : {}), ...(builderDm ? { builderDm } : {}),
     async drain() {
       const started = Date.now();
       stopTaking();

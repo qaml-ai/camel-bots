@@ -651,6 +651,28 @@ test("audio: a message's attachments reach the bot, and ctx.transcribe, ctx.ai a
   ]);
 });
 
+test("a layout message crosses the bridge as written, its files by handle", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const layout = [{ type: "container", accentColor: 0x57f287, components: [
+          { type: "section", text: ["## Panel"], accessory: { type: "thumbnail", url: "attachment://logo.png" } },
+          { type: "row", components: [{ type: "button", customId: "go", label: "Go" }] },
+        ] }];
+        await ctx.reply({ layout, files: [{ name: "logo.png", data: new Uint8Array([1, 2]) }] });
+        await ctx.discord.edit("m1", { layout: [{ type: "text", content: "done" }] });
+      },
+    };
+  `);
+  const { host, calls } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const [reply, edit] = calls as any[];
+  assert.deepEqual(reply[2].layout[0].components[0], { type: "section", text: ["## Panel"], accessory: { type: "thumbnail", url: "attachment://logo.png" } });
+  assert.deepEqual(reply[2].files.map((file: any) => [file.name, [...file.data]]), [["logo.png", [1, 2]]]);
+  assert.deepEqual(edit[3], { layout: [{ type: "text", content: "done" }] });
+});
+
 test("files: a message's files cross by handle, uploaded in chunks; images made and edited are handles too", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export default {
@@ -670,7 +692,7 @@ test("files: a message's files cross by handle, uploaded in chunks; images made 
         await refuse(() => ctx.images.generate({ prompt: "x", images: [{ ...photo, url: "https://example.com/a.png" }] }));
         await refuse(() => ctx.images.generate({ prompt: "x", images: [{ name: "a.gif", data: new Uint8Array([1]) }] }));
         await refuse(() => ctx.images.generate({ prompt: "x", images: [image, image, image, image, image] }));
-        await refuse(() => ctx.discord.send("c2", { files: [{ name: "huge.txt", data: new Uint8Array(10 * 1024 * 1024 + 1) }] }));
+        await refuse(() => ctx.discord.send("c2", { files: [{ name: "huge.txt", data: new Uint8Array(20 * 1024 * 1024 + 1) }] }));
       },
     };
   `);
@@ -700,7 +722,7 @@ test("files: a message's files cross by handle, uploaded in chunks; images made 
     "images[0] must be an attachment of this event or of a Discord message (its url on cdn.discordapp.com)",
     "images[0] is of no known type; images to edit are PNG, JPEG or WebP (give its contentType)",
     "images takes at most 4",
-    "a file is 10 MiB at most",
+    "a file is 20 MiB at most",
   ]);
 });
 

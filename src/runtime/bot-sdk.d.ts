@@ -164,20 +164,65 @@ declare module "camel-bots" {
   export interface Select { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number }
   export interface Row { type: "row"; components: Array<Button | Select> }
 
-  /** A message the bot sends: text, or content with embeds and components. */
-  export interface OutgoingMessage {
+  /** A message the bot sends: text, content with embeds and rows, or a layout. */
+  export type OutgoingMessage = ContentMessage | LayoutMessage;
+
+  /** Content (2000 characters), embeds and up to 5 rows. */
+  export interface ContentMessage {
     content?: string;
     embeds?: Embed[];
     components?: Row[];
+    layout?: never;
     /** Only the user sees it: replies to commands and components only. */
     ephemeral?: boolean;
     /**
-     * Attached: 10 at most, 10 MiB each and 24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav
+     * Attached: 10 at most, 20 MiB each and 24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav
      * or mp4, by the name's extension. An embed shows one as `image: { url: "attachment://<name>" }`. An edit's replace
      * the message's files.
      */
     files?: BotFile[];
   }
+
+  /**
+   * A message laid out in components (Discord's Components V2): containers with an accent bar, sections with a
+   * thumbnail or button beside their text, text (markdown), galleries, files, separators, and rows of buttons and
+   * selects anywhere. 40 components at most, nested ones included (a section's texts and accessory, a row's buttons),
+   * and 4000 characters of text in all. It has no `content` or `embeds`, and stays a layout: edit it with a layout.
+   * A panel:
+   * ```ts
+   * await ctx.discord.send(channel, { layout: [{ type: "container", accentColor: 0x5865f2, components: [
+   *   { type: "section", text: ["## Support", "Open a ticket and staff will help."], accessory: { type: "thumbnail", url: "attachment://logo.png" } },
+   *   { type: "separator" },
+   *   { type: "row", components: [{ type: "button", customId: "ticket:open", label: "Open a ticket", emoji: "🎫" }] },
+   * ] }], files: [logo] });
+   * ```
+   */
+  export interface LayoutMessage {
+    layout: LayoutComponent[];
+    content?: never;
+    embeds?: never;
+    components?: never;
+    ephemeral?: boolean;
+    /** As a content message's, but shown only where a file, gallery or thumbnail names one (`attachment://<name>`): each must be. */
+    files?: BotFile[];
+  }
+
+  /** An image (in a gallery, also a video): https, or `attachment://<name>` for one of the message's files. Descriptions: 1024 characters. */
+  export interface LayoutMedia { url: string; description?: string; spoiler?: boolean }
+  /** Markdown: headings (#, ##, ###), lists, links, -# small text, mentions. */
+  export interface LayoutText { type: "text"; content: string }
+  export interface LayoutThumbnail extends LayoutMedia { type: "thumbnail" }
+  /** 1-3 texts with a thumbnail or a button on their right. */
+  export interface LayoutSection { type: "section"; text: string | string[]; accessory: LayoutThumbnail | Button }
+  /** 1-10 images or videos in a grid. */
+  export interface LayoutGallery { type: "gallery"; items: LayoutMedia[] }
+  /** One of the message's files, as a download: `url: "attachment://<name>"`. */
+  export interface LayoutFile { type: "file"; url: string; spoiler?: boolean }
+  /** Space between components: a line (`divider`, true by default), small spacing by default. */
+  export interface LayoutSeparator { type: "separator"; divider?: boolean; spacing?: "small" | "large" }
+  /** A box around its components, with an accent bar of `accentColor` (0xRRGGBB); `spoiler` hides it until clicked. */
+  export interface LayoutContainer { type: "container"; components: Array<Exclude<LayoutComponent, LayoutContainer>>; accentColor?: number; spoiler?: boolean }
+  export type LayoutComponent = LayoutContainer | LayoutSection | LayoutText | LayoutGallery | LayoutFile | LayoutSeparator | Row;
   export type Message = string | OutgoingMessage;
 
   /** A file to attach: its bytes (a Uint8Array, or base64), or an image the bot made. */
@@ -525,6 +570,8 @@ declare module "camel-bots" {
     type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment";
     required?: boolean;
     choices?: Array<{ name: string; value: string | number }>;
+    /** attachment: which files the picker offers, 10 at most: "image", "video", "audio" or extensions such as ".pdf". */
+    fileTypes?: string[];
   }
   export interface Modal {
     title: string;

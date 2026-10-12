@@ -88,6 +88,9 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   instead, and it is named after the app.
 - `update_bot`: a bot's name, emoji or description, or pause and resume it. Under its own Discord app, a new name
   renames the app (about two renames an hour at most).
+- `set_bot_profile` (approved on a card): a camel-app bot's look in its servers: display name, bio, and a picture and
+  banner from a PNG, JPEG or GIF file (the person's attachment). All camel bots in a server share one look: the first
+  added there with a profile shows (there's no choosing). For a new bot, offer one once.
 - `list_apps` and `switch_app`: the person's own Discord apps, and moving a bot onto one (its commands become the
   app's own, `/roll`) or back to the camel app. Share every `needsAdding` link: the app must be added to those servers.
 - A bot under its own app hears messages only while that app is connected: `list_bots`, `open_bot` and `list_apps`
@@ -100,7 +103,8 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   panel channel), check it is in each (`list_installs`), or ask to add it. `notAdded` (`list_bots`, `open_bot`, `logs`)
   names a channel its live code tried: tell the person, and offer to add it there or change the code.
 - `enable_message_content`: a bot under its own app needs it to read ordinary messages (a `message` handler that does
-  more than answer mentions). `update_app_profile`: its About me and custom status on Discord.
+  more than answer mentions). `update_app_profile`: its About me and presence (status, Playing/Watching/... or custom
+  status, a stream's link); camel's app has one presence for all its bots.
 - `reset_test_data`: start a bot's preview data afresh (the person's too: their test channel shows the reset).
 - Channels are the person's to choose: `list_installs` says where each bot is (servers, channels, whether its app is
   in each); `request_install` shows them a card that opens Discord's own screen, where they pick a server and a
@@ -186,9 +190,10 @@ Every handler is optional and async. Every event has `bot`, `guild`, `channel`, 
 `scheduledAt`, `firedAt`, `data` and, for an alarm, `once: true`. Up to 25 commands, 25 options each, 25 choices each.
 Command and option names are 1-32 lowercase letters, digits, `-` or `_`; descriptions 1-100 characters. An
 `attachment` option asks for a file: `{ id, name, url, contentType, size }`, which `ctx.fetch`, `ctx.transcribe`,
-`ctx.ai` and `ctx.images` take within their limits. `user`, `channel`, `role` and `mentionable` options give ids, which
-`event.resolved` names (`users`, `roles`, `channels`: `{ id, name }`). A command's `requires: ["manageMessages"]` (role
-permission names, `manageServer`, `administrator`) keeps it to members who have them.
+`ctx.ai` and `ctx.images` take within their limits; `fileTypes: ["image", ".pdf"]` (groups image, video, audio, or
+extensions; 10 at most) limits the picker by extension only, so check `contentType`. `user`, `channel`, `role` and
+`mentionable` options give ids, which `event.resolved` names (`users`, `roles`, `channels`: `{ id, name }`). A command's
+`requires: ["manageMessages"]` (role permission names, `manageServer`, `administrator`) keeps it to members who have them.
 
 Each event runs on its own in a fresh sandbox: nothing in memory survives between events. Keep state in `ctx.sql` or
 `ctx.kv`. A handler gets 2 s of CPU and 30 s in all.
@@ -207,7 +212,13 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   "secondary" | "success" | "danger" }` (or `{ type: "button", url, label, style: "link" }`) and selects
   `{ type: "select", customId, placeholder, options: [{ label, value, description }], min, max }`. `ephemeral`
   only on replies to commands and components.
-- `files: [{ name, data, contentType? }]` attaches files (`data` a Uint8Array or base64; 10 at most, 10 MiB each,
+- Build panels (tickets, rules, role pickers, dashboards, menus) as layouts (Discord's Components V2), not embeds
+  unless asked: `{ layout: [...], files?, ephemeral? }` of `{ type: "container", accentColor, components }`,
+  `{ type: "section", text: [1-3 strings], accessory: { type: "thumbnail", url } or a button }`,
+  `{ type: "text", content }` (markdown: `##`, `-#`), `{ type: "gallery", items: [{ url }] }`,
+  `{ type: "file", url: "attachment://<name>" }`, `{ type: "separator" }` and rows. No content or embeds beside it;
+  40 components (nested count) and 4000 characters of text in all; every file shown by one; edited only with a layout.
+- `files: [{ name, data, contentType? }]` attaches files (`data` a Uint8Array or base64; 10 at most, 20 MiB each,
   24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav, mp4 by extension). An embed shows one
   with `image: { url: "attachment://<name>" }`. An edit's files replace the message's.
 - `ctx.sql` and `ctx.kv`: the bot's own SQLite database (below).

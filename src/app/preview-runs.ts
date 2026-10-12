@@ -1,5 +1,5 @@
 import type { Db } from "../db.ts";
-import type { EventOutcome, Snowflake } from "../types.ts";
+import type { EventOutcome, LayoutComponent, MessageButton, MessageSelect, Snowflake } from "../types.ts";
 import type { PreviewAction, PreviewMessage } from "./preview.ts";
 
 /**
@@ -91,6 +91,19 @@ function runOf(row: Record<string, unknown>): PreviewRun {
     actions: stale ? [] : (row.actions as PreviewAction[] | null) ?? null,
     costUsd: Number(row.cost_usd ?? 0),
   };
+}
+
+/**
+ * Whether a message of a bot's test channel runs is a layout: sent as one, or edited into one (for good, as on
+ * Discord), so a preview refuses a content edit of it as Discord would.
+ */
+export async function previewLayout(db: Db, bot: string, messageId: string): Promise<boolean> {
+  const { rows } = await db.query(`
+    select 1 from preview_runs r cross join lateral jsonb_array_elements(case jsonb_typeof(r.actions) when 'array' then r.actions else '[]'::jsonb end) a
+    where r.bot = $1 and r.kind = 'run' and a->'message' ? 'layout'
+      and ((a->>'type' in ('reply', 'send') and a->>'id' = $2) or (a->>'type' = 'edit' and a->>'messageId' = $2))
+    limit 1`, [bot, messageId]);
+  return rows.length > 0;
 }
 
 export class PreviewRuns {
@@ -269,17 +282,30 @@ function triggerText(request: PreviewRunRequest): string {
   }
 }
 
+/** A layout component as text: its kind, its words (clipped), and its buttons' and selects' custom ids. */
+function layoutText(component: LayoutComponent, said: (component: MessageButton | MessageSelect) => string): string {
+  switch (component.type) {
+    case "container": return `container${component.accentColor !== undefined ? ` #${component.accentColor.toString(16).padStart(6, "0")}` : ""}${component.spoiler ? " (spoiler)" : ""} [${component.components.map(child => layoutText(child, said)).join("; ")}]`;
+    case "section": return `section ${[component.text].flat().map(text => quote(text, 120)).join(" ")} with ${component.accessory.type === "button" ? said(component.accessory) : `thumbnail ${component.accessory.url}`}`;
+    case "text": return `text ${quote(component.content, 160)}`;
+    case "gallery": return `gallery of ${component.items.map(item => item.url).join(", ")}`;
+    case "file": return `file ${component.url}`;
+    case "separator": return component.divider === false ? "space" : "separator";
+    case "row": return component.components.map(said).join(", ");
+  }
+}
+
 /** A message as text: its words, and what else it has. */
 function messageText(message: PreviewMessage): string {
   const parts: string[] = [];
   if (message.content) parts.push(quote(message.content, 240));
   if (message.embeds?.length) parts.push(`${message.embeds.length} embed${message.embeds.length === 1 ? "" : "s"}${message.embeds[0].title ? ` (${quote(message.embeds[0].title, 60)})` : ""}`);
+  const said = (component: MessageButton | MessageSelect) => component.type === "button"
+    ? `button ${quote(component.label, 40)} ${component.url ? `(link ${component.url})` : `customId ${component.customId}`}${component.disabled ? " (disabled)" : ""}`
+    : `select customId ${component.customId} (${component.options.map(option => option.value).join(", ")})`;
   const components = (message.components ?? []).flatMap(row => row.components);
-  if (components.length) {
-    parts.push(`components: ${components.map(component => component.type === "button"
-      ? `button ${quote(component.label, 40)} ${component.url ? `(link ${component.url})` : `customId ${component.customId}`}${component.disabled ? " (disabled)" : ""}`
-      : `select customId ${component.customId} (${component.options.map(option => option.value).join(", ")})`).join(", ")}`);
-  }
+  if (components.length) parts.push(`components: ${components.map(said).join(", ")}`);
+  if (message.layout?.length) parts.push(`layout: ${message.layout.map(component => layoutText(component, said)).join("; ")}`);
   if (message.files?.length) parts.push(`files: ${message.files.map(file => file.name).join(", ")}`);
   if (message.ephemeral) parts.push("only the user sees it");
   return parts.join("; ") || "an empty message";

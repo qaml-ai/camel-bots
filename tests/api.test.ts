@@ -265,7 +265,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, bindings: [], notAddedChannels: [], app: null, updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
-  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always" } } }]);
+  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always" } } }]);
   assert.equal(definition.applyOnUpdate, true);
   assert.equal(definition.fileTools, true);
   assert.match(definition.systemPrompt, /^# You are camel-builder/);
@@ -823,6 +823,16 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(edited.status, 200, JSON.stringify(edited.body));
   assert.deepEqual([edited.body.name, edited.body.description, edited.body.activity], ["Counter Max", "Counts things", "Counting sheep"]);
   assert.deepEqual([own.username, own.description], ["Counter Max", "Counts things"]);
+  // Its presence: a status, and an activity of a kind (a stream with its link).
+  assert.deepEqual([edited.body.presenceStatus, edited.body.activityType, edited.body.activityUrl], ["online", "custom", null]);
+  const streaming = await call(ana, "PATCH", `/api/apps/${own.id}`, { presenceStatus: "idle", activityType: "streaming", activity: "Speedruns", activityUrl: "https://twitch.tv/kit" });
+  assert.equal(streaming.status, 200, JSON.stringify(streaming.body));
+  assert.deepEqual([streaming.body.presenceStatus, streaming.body.activityType, streaming.body.activity, streaming.body.activityUrl], ["idle", "streaming", "Speedruns", "https://twitch.tv/kit"]);
+  assert.equal((await call(ana, "PATCH", `/api/apps/${own.id}`, { presenceStatus: "away" })).status, 400);
+  const linkless = await call(ana, "PATCH", `/api/apps/${own.id}`, { activityType: "playing", activityUrl: "https://twitch.tv/kit" });
+  assert.deepEqual([linkless.status, linkless.body.error.message], [400, "Only a streaming activity has a link"]);
+  const watching = await call(ana, "PATCH", `/api/apps/${own.id}`, { activityType: "watching" });
+  assert.deepEqual([watching.body.activityType, watching.body.activity, watching.body.activityUrl], ["watching", "Speedruns", null]);
   const avatar = await call(ana, "PATCH", `/api/apps/${own.id}`, { avatar: "data:image/png;base64,iVBORw0KGgo=" });
   assert.match(avatar.body.avatarUrl, new RegExp(`/avatars/${own.botUserId}/a0+\.png`));
   assert.equal((await call(ana, "PATCH", `/api/apps/${own.id}`, { avatar: "https://example.com/a.png" })).body.error.code, "invalid_image");

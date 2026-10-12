@@ -149,6 +149,18 @@ test("one connection per ready app serving a bot, following its token, intents, 
   await gateways.reconcile();
   await gateway.until(() => conn.received.some(p => p.op === 3));
   assert.deepEqual(conn.received.find(p => p.op === 3).d.activities, [{ name: "Custom Status", type: 4, state: "Napping" }]);
+  // So is a change to any other part of the presence: its status alone, then its type and link.
+  const updates = () => conn.received.filter(p => p.op === 3).map(p => p.d);
+  await pg!.db.query("update discord_apps set presence_status = 'dnd' where application_id = $1", [one.id]);
+  await gateways.reconcile();
+  await gateway.until(() => updates().length === 2);
+  assert.deepEqual(updates()[1], { since: null, status: "dnd", afk: false, activities: [{ name: "Custom Status", type: 4, state: "Napping" }] });
+  await pg!.db.query("update discord_apps set activity_type = 'streaming', activity_url = 'https://twitch.tv/kit' where application_id = $1", [one.id]);
+  await gateways.reconcile();
+  await gateway.until(() => updates().length === 3);
+  assert.deepEqual(updates()[2].activities, [{ name: "Napping", type: 1, url: "https://twitch.tv/kit" }]);
+  await gateways.reconcile();
+  assert.equal(updates().length, 3, "an unchanged presence isn't sent again");
 
   // A new token reconnects with it.
   fakes.apps.delete(one.token);

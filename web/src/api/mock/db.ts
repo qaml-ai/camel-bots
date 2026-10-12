@@ -1,4 +1,4 @@
-import type { Activity, Binding, Bot, BotReach, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
+import type { Activity, Binding, Bot, BotProfile, BotReach, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
@@ -19,6 +19,8 @@ export interface MockBot {
   logs: LogLine[];
   /** Where messages can't reach it (`?mock=reach`, `?mock=unheard`). */
   reach?: BotReach;
+  /** Its look in its servers on Camel's app (images as data: URIs). */
+  profile?: BotProfile | null;
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */
   turns: Array<{ user: string; steps: Array<{ name: string; args: Record<string, unknown>; result: string }>; reply: string; at: number }>;
 }
@@ -88,6 +90,14 @@ export const GUILDS: Guild[] = [
  * and a bot of theirs can be in one of its channels, put there with `/camel add` (Manage Channels is enough for that).
  */
 export const BOOK_CLUB = { id: "900000000000000005", name: "Book Club", botInstalled: true };
+
+/**
+ * Other people's camel bots in Rowan's servers, added before any of theirs: Dice Goblins has goblin-gm, with a look of its
+ * own, so a bot of Rowan's there shares goblin-gm's look (goblin-gm was added first).
+ */
+export const OTHER_BOTS: Record<string, Array<{ id: string; name: string; emoji: string; hasProfile: boolean }>> = {
+  "900000000000000002": [{ id: "b00000000000000aa", name: "goblin-gm", emoji: "🧙", hasProfile: true }],
+};
 
 /** Whether camel is in a server: from the start, or added since. */
 const camelIn = (state: MockState, guildId: string) => state.installed.includes(guildId) || [...GUILDS, BOOK_CLUB].some((guild) => guild.id === guildId && guild.botInstalled);
@@ -207,7 +217,7 @@ type SeedApp = { id: string; name: string; picture: string | null; status: Disco
 /** One of the person's Discord apps, connected (`botId`: the bot it runs, if any). */
 function seedApp(now: number, app: SeedApp, botId: string | null): MockApp {
   const discordApp: DiscordApp = {
-    id: app.id, botUserId: app.id, name: app.name, avatarUrl: app.picture, bannerUrl: null, description: "", activity: null,
+    id: app.id, botUserId: app.id, name: app.name, avatarUrl: app.picture, bannerUrl: null, description: "", activity: null, presenceStatus: "online", activityType: "custom", activityUrl: null,
     status: app.status, statusDetail: app.statusDetail ?? null, botId, messageContent: false,
     interactionsUrl: `${window.location.origin}/interactions/${app.id}`,
     installUrl: `https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
@@ -272,7 +282,7 @@ export function appPicture(id: string, name: string) {
 /** A Discord app connected before, running no bot. */
 function freeApp(now: number, id: string, name: string, status: DiscordApp["status"] = "ready"): MockApp {
   const app: DiscordApp = {
-    id, botUserId: id, name, avatarUrl: appPicture(id, name), bannerUrl: null, description: "", activity: null, status,
+    id, botUserId: id, name, avatarUrl: appPicture(id, name), bannerUrl: null, description: "", activity: null, presenceStatus: "online", activityType: "custom", activityUrl: null, status,
     statusDetail: status === "needs_token" ? "Discord stopped accepting its token. It may have been reset." : null, botId: null, messageContent: false,
     interactionsUrl: `${window.location.origin}/interactions/${id}`,
     installUrl: `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
