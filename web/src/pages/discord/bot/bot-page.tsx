@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usesInLastDay } from "@/lib/activity";
+import { botProblem } from "@/lib/bot-problem";
 import { statusLine } from "@/lib/status";
 import { ago } from "@/lib/time";
 import { picksHere } from "@/lib/errors";
@@ -252,11 +253,12 @@ function useAddToDiscord(bot: Bot, onPick: () => void) {
 
 /**
  * Published but in no channel: nobody can use it yet, which is where some new people stopped. Says so, with Add to
- * Discord right there (as the header's). Not while its own app needs fixing first (BotProblems says what) or it's paused.
+ * Discord right there (as the header's). Not while BotProblems has something to say first (its own app's token, the app
+ * turned off or not connected, paused): that notice outranks this one.
  */
 function NotInDiscord({ bot, onPick }: { bot: Bot; onPick: () => void }) {
   const { go, start } = useAddToDiscord(bot, onPick);
-  if (bot.releasedVersion === null || bot.bindings.length > 0 || bot.status === "paused" || (bot.app && bot.app.status !== "ready")) return null;
+  if (bot.releasedVersion === null || bot.bindings.length > 0 || botProblem(bot) || (bot.app && bot.app.status !== "ready")) return null;
   return (
     <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm text-foreground">
       <Info aria-hidden className="size-[18px] shrink-0 text-dc-blurple-text" />
