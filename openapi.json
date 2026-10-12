@@ -3180,7 +3180,7 @@
             "maxLength": 64
           },
           "attachments": {
-            "description": "message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order",
+            "description": "message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order; interaction: a form's file fields', in order",
             "maxItems": 10,
             "type": "array",
             "items": {
@@ -3194,12 +3194,36 @@
             "maxLength": 20
           },
           "fields": {
-            "description": "interaction: a command's form, submitted (customId: the command's name), by field id",
+            "description": "interaction: a form, submitted (a command's: customId its name; a button's: modal its name, customId the button's): text inputs and radio groups by field id",
             "type": "object",
             "additionalProperties": {
               "type": "string",
               "maxLength": 4000
             }
+          },
+          "selected": {
+            "description": "interaction: a form's selects and checkbox groups (a member, role or channel select's by name or id), by field id",
+            "type": "object",
+            "additionalProperties": {
+              "maxItems": 25,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 100
+              }
+            }
+          },
+          "checked": {
+            "description": "interaction: a form's checkboxes, by field id",
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "modal": {
+            "description": "interaction: the manifest modal a button opened (customId: the button's own, messageId: its message)",
+            "type": "string",
+            "maxLength": 32
           },
           "as": {
             "description": "Say it as someone else in the server, not the bot's owner",
@@ -3503,11 +3527,32 @@
                 "type": "boolean"
               },
               "fields": {
-                "description": "interaction: a command's form, submitted",
+                "description": "interaction: a form, submitted",
                 "type": "object",
                 "additionalProperties": {
                   "type": "string"
                 }
+              },
+              "selected": {
+                "description": "interaction: a form's selects and checkbox groups",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "checked": {
+                "description": "interaction: a form's checkboxes",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "boolean"
+                }
+              },
+              "modal": {
+                "description": "interaction: the manifest modal a button opened",
+                "type": "string"
               },
               "as": {
                 "description": "Who said it, when not the owner",

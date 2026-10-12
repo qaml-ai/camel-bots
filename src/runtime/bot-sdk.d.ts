@@ -63,12 +63,22 @@ declare module "camel-bots" {
   /** A button, select or modal of the bot's own. */
   export interface InteractionEvent extends EventBase {
     kind: "interaction";
-    /** The component's customId as the bot set it; for a manifest modal's submit, its command's name. */
+    /** The component's customId as the bot set it: a form's submit has its button's, or a command's form the command's name. */
     customId: string;
-    /** A select's chosen values. */
+    /** A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names. */
     values?: string[];
-    /** A modal's fields, by field id. */
+    /** A form's submit: the name of the manifest modal its button opened. */
+    modal?: string;
+    /** A form's text fields and radio groups' choices (absent when none was chosen), by field id. */
     fields?: Record<string, string>;
+    /** A form's selects and checkbox groups: the values chosen (a member, role or channel select's, ids). */
+    selected?: Record<string, string[]>;
+    /** A form's checkboxes. */
+    checked?: Record<string, boolean>;
+    /** A form's file fields: the files given (as an attachment option's). */
+    files?: Record<string, Attachment[]>;
+    /** Who and what the ids in `values` and `selected` name. */
+    resolved?: Resolved;
     interaction: { id: Snowflake };
     /** The message the component is on. */
     message?: { id: Snowflake };
@@ -160,9 +170,26 @@ declare module "camel-bots" {
     image?: { url: string };
     thumbnail?: { url: string };
   }
-  export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean }
+  /** `modal`: one of the manifest's `modals` by name, which the click opens; its submit is an interaction with this customId. */
+  export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string }
   export interface Select { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number }
-  export interface Row { type: "row"; components: Array<Button | Select> }
+  export type ChannelKind = "text" | "voice" | "category" | "announcement" | "thread" | "stage" | "forum" | "media";
+  /**
+   * A select Discord fills with the server's members, roles, both (mentionable), or channels: `values` are their ids,
+   * `resolved` names them. min and max 0-25 (1 by default); `defaults` picked to start with (a mentionable's as
+   * `{ user }` or `{ role }`); `channelTypes` narrow a channel select.
+   */
+  export interface PickerSelect {
+    type: "userSelect" | "roleSelect" | "mentionableSelect" | "channelSelect";
+    customId: string;
+    placeholder?: string;
+    min?: number;
+    max?: number;
+    defaults?: Array<Snowflake | { user: Snowflake } | { role: Snowflake }>;
+    channelTypes?: ChannelKind[];
+    disabled?: boolean;
+  }
+  export interface Row { type: "row"; components: Array<Button | Select | PickerSelect> }
 
   /** A message the bot sends: text, content with embeds and rows, or a layout. */
   export type OutgoingMessage = ContentMessage | LayoutMessage;
@@ -568,10 +595,31 @@ declare module "camel-bots" {
     /** attachment: which files the picker offers, 10 at most: "image", "video", "audio" or extensions such as ".pdf". */
     fileTypes?: string[];
   }
+  /** A form: a title (45 characters) and 1-5 fields. */
   export interface Modal {
     title: string;
-    fields: Array<{ id: string; label: string; style?: "short" | "paragraph"; required?: boolean; placeholder?: string; min?: number; max?: number }>;
+    fields: ModalField[];
   }
+  /** A field's id (1-40 letters, digits, - or _), label (45) and an optional description under it (100). */
+  interface ModalFieldBase { id: string; label: string; description?: string }
+  export interface ModalOption { label: string; value: string; description?: string; default?: boolean }
+  /**
+   * Inputs are required by default. Where each comes in the submit: text and radio in `fields`; select, member, role,
+   * mentionable and channel selects and checkboxes (a group) in `selected`; checkbox in `checked`; file in `files`.
+   */
+  export type ModalField =
+    | (ModalFieldBase & { type?: "input"; style?: "short" | "paragraph"; required?: boolean; placeholder?: string; min?: number; max?: number; value?: string })
+    | (ModalFieldBase & { type: "select"; options: ModalOption[]; placeholder?: string; min?: number; max?: number; required?: boolean })
+    | (ModalFieldBase & { type: "userSelect" | "roleSelect" | "mentionableSelect" | "channelSelect"; placeholder?: string; min?: number; max?: number; required?: boolean; channelTypes?: ChannelKind[] })
+    /** 1 file by default, 10 at most; `fileTypes` as an attachment option's. */
+    | (ModalFieldBase & { type: "file"; min?: number; max?: number; required?: boolean; fileTypes?: string[] })
+    /** One of 2-10. */
+    | (ModalFieldBase & { type: "radio"; options: ModalOption[]; required?: boolean })
+    /** Any of 1-10 (min 1 and max all by default). */
+    | (ModalFieldBase & { type: "checkboxes"; options: ModalOption[]; min?: number; max?: number; required?: boolean })
+    | (ModalFieldBase & { type: "checkbox"; default?: boolean })
+    /** Text shown in the form (markdown), not asked. */
+    | { type: "text"; content: string };
   export interface Command {
     /** 1-32 lowercase letters, digits, - or _. */
     name: string;
@@ -582,8 +630,8 @@ declare module "camel-bots" {
     ephemeral?: boolean;
     /** Only members with all of these (in the channel) may use it, as `requires: ["manageMessages"]`; others don't see it. */
     requires?: CommandPermission[];
-    /** Open this form instead (no options then); its submit is an interaction with customId the command's name. */
-    modal?: Modal;
+    /** Open this form instead (no options then): its own, or one of `modals` by name; its submit is an interaction with customId the command's name. */
+    modal?: Modal | string;
   }
   /** `export const manifest = { ... } satisfies Manifest`: the bot's slash commands and schedules. */
   export interface Manifest {
@@ -592,6 +640,11 @@ declare module "camel-bots" {
     schedules?: Array<{ name: string; every: string | number }>;
     /** Its agents by name (as command names; 8 at most). */
     agents?: Record<string, AgentConfig>;
+    /**
+     * Forms by name (as command names; 25 at most), which a button opens with `modal: "<name>"` (and a command can).
+     * Discord opens a form only as the first answer, so it is declared here, not sent from a handler.
+     */
+    modals?: Record<string, Modal>;
     /**
      * It makes and manages threads and channels (ctx.discord.createThread and the rest): its servers are asked for
      * Manage Channels and Manage Threads, and its owner sees that when publishing it.

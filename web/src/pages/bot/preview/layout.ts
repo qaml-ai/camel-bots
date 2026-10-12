@@ -1,4 +1,4 @@
-import type { LayoutComponent, MessageButton, MessageSelect, OutgoingMessage } from "@/api";
+import type { LayoutComponent, MessageButton, MessagePicker, MessageSelect, OutgoingMessage } from "@/api";
 
 /** What the test channel needs to draw a layout message (Discord's Components V2) as Discord does. */
 
@@ -46,7 +46,7 @@ export function layoutWords(layout: readonly LayoutComponent[] = []): string {
 }
 
 /** A layout's buttons and selects, wherever they are: in rows (in containers too) and as sections' accessories. */
-export function layoutControls(layout: readonly LayoutComponent[] = []): Array<MessageButton | MessageSelect> {
-  return layout.flatMap((component): Array<MessageButton | MessageSelect> => component.type === "container" ? layoutControls(component.components)
+export function layoutControls(layout: readonly LayoutComponent[] = []): Array<MessageButton | MessageSelect | MessagePicker> {
+  return layout.flatMap((component): Array<MessageButton | MessageSelect | MessagePicker> => component.type === "container" ? layoutControls(component.components)
     : component.type === "row" ? component.components : component.type === "section" && component.accessory.type === "button" ? [component.accessory] : []);
 }

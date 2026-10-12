@@ -1007,14 +1007,24 @@ export interface components {
             messageId?: string;
             /** @description The page's own id for the run, echoed in it (so the page knows its own runs) */
             clientId?: string;
-            /** @description message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order */
+            /** @description message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order; interaction: a form's file fields', in order */
             attachments?: string[];
             /** @description message: the id of the message it replies to (a reply to the bot addresses it) */
             replyTo?: string;
-            /** @description interaction: a command's form, submitted (customId: the command's name), by field id */
+            /** @description interaction: a form, submitted (a command's: customId its name; a button's: modal its name, customId the button's): text inputs and radio groups by field id */
             fields?: {
                 [key: string]: string;
             };
+            /** @description interaction: a form's selects and checkbox groups (a member, role or channel select's by name or id), by field id */
+            selected?: {
+                [key: string]: string[];
+            };
+            /** @description interaction: a form's checkboxes, by field id */
+            checked?: {
+                [key: string]: boolean;
+            };
+            /** @description interaction: the manifest modal a button opened (customId: the button's own, messageId: its message) */
+            modal?: string;
             /**
              * @description Say it as someone else in the server, not the bot's owner
              * @enum {string}
@@ -1123,10 +1133,20 @@ export interface components {
                 replyTo?: string;
                 /** @description A message the bot got without text or files (its own app lacks Message Content, and it didn't mention the bot) */
                 blank?: boolean;
-                /** @description interaction: a command's form, submitted */
+                /** @description interaction: a form, submitted */
                 fields?: {
                     [key: string]: string;
                 };
+                /** @description interaction: a form's selects and checkbox groups */
+                selected?: {
+                    [key: string]: string[];
+                };
+                /** @description interaction: a form's checkboxes */
+                checked?: {
+                    [key: string]: boolean;
+                };
+                /** @description interaction: the manifest modal a button opened */
+                modal?: string;
                 /** @description Who said it, when not the owner */
                 as?: string;
                 /** @description Where, when not the test channel's own */

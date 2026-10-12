@@ -2,13 +2,13 @@ import { useState, type ReactNode } from "react";
 import type { LayoutComponent, LayoutMedia, OutgoingMessage } from "@/api";
 import { Markdown } from "@/components/markdown";
 import { cn } from "@/lib/utils";
-import { ButtonView, ComponentsView, FilesView } from "./message-parts";
+import { ButtonView, ComponentsView, FilesView, type ComponentClick } from "./message-parts";
 import { accent, attachedFile, galleryColumns, mediaSource, textLines } from "./layout";
 
 /** A layout message (Discord's Components V2): containers, sections, text, galleries, files, separators and rows. */
 
 type File = NonNullable<OutgoingMessage["files"]>[number];
-type Click = (customId: string, label: string, values?: string[]) => void;
+type Click = ComponentClick;
 
 /** Hidden behind a blur until clicked, as Discord's spoilers are. */
 function Spoiler({ children, className }: { children: ReactNode; className?: string }) {
