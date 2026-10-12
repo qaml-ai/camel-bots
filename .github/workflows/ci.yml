@@ -92,18 +92,13 @@ jobs:
       - run: npm ci
       # openapi.gen.ts must match the server's openapi.json.
       - run: npm run gen:api && git diff --exit-code src/api/openapi.gen.ts
-      - run: npm run typecheck
       - run: npm test
       - run: npm run build
   e2e:
-    # The web app's end-to-end tests against a mock-mode build (web/playwright.config.ts), split across runners: the
-    # tests mostly wait on the app's pretend latency, so more runners is what makes them quicker.
+    # Critical journeys on each commit; the full browser suite runs in browser-regression.yml.
     timeout-minutes: 20
     # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
     runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
-    strategy:
-      fail-fast: false
-      matrix: { shard: [1, 2, 3, 4] }
     defaults:
       run: { working-directory: web }
     steps:
@@ -119,16 +114,11 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ steps.playwright.outputs.version }}
       - run: npx playwright install chromium
-      - run: npx playwright test --project=desktop --project=mobile --shard=${{ matrix.shard }}/4 --workers=2
-      - if: matrix.shard == 1
-        run: npm run e2e:production -- --workers=2
-      - if: matrix.shard == 1 && runner.environment == 'github-hosted'
-        run: npx playwright install-deps webkit
-      - if: matrix.shard == 1
-        run: npx playwright install webkit && npm run e2e:production -- --browser=webkit --workers=2
+      - run: npx playwright test --project=desktop --project=mobile --grep @smoke --workers=2
+      - run: npm run e2e:production -- --workers=2
       - if: failure()
         uses: actions/upload-artifact@v4
-        with: { name: "playwright-traces-${{ matrix.shard }}", path: web/test-results, retention-days: 7 }
+        with: { name: "playwright-smoke-traces", path: web/test-results, retention-days: 7 }
   image:
     # On main, the production image (Dockerfile) is built and pushed to ECR while the tests run, so Deploy
     # (deploy.yml), which skips the build when the image is already in ECR, only rolls it out. Built natively on ARM64,

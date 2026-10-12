@@ -38,7 +38,7 @@ async function expectStep(page: Page, at: number, of: number) {
   await expect(dots(page).getByRole("button", { name: new RegExp(`^Step ${at}:`) })).toHaveAttribute("aria-current", "step");
 }
 
-test("a brand-new user lands in the flow, and Create opens the chat with the bot's build started", async ({ page }) => {
+test("a brand-new user lands in the flow, and Create opens the chat with the bot's build started", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=new&fast");
   await page.getByRole("button", { name: "Sign in with Discord" }).click();
 

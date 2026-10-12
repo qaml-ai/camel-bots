@@ -27,7 +27,7 @@ test("a clicked tab shows only its underline; the focus ring is for the keyboard
   expect(await size("Settings")).toEqual(before);
 });
 
-test("Versions: roll back to an older one after a confirm", async ({ page }) => {
+test("Versions: roll back to an older one after a confirm", { tag: "@smoke" }, async ({ page }) => {
   const panel = await open(page, "bot_quizzy", "seeded", "Versions");
   const rows = panel.getByRole("listitem");
   await expect(rows).toHaveCount(3);
@@ -258,7 +258,7 @@ test("Channels on its own app: top-level commands, a mention, and its name once 
   await expect(how).not.toContainText("Turn on Message Content");
 });
 
-test("Settings on Camel's app: its app, name, picture, and pause, download or delete", async ({ page }) => {
+test("Settings on Camel's app: its app, name, picture, and pause, download or delete", { tag: "@smoke" }, async ({ page }) => {
   const panel = await open(page, "bot_mochi", "seeded", "Settings");
   await expect(panel).toContainText("Camel's app. Replies as camel, with /mochi roll.");
   await expect(panel.getByRole("button", { name: /^More for/ })).toHaveCount(0);

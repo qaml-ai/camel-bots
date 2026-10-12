@@ -161,7 +161,7 @@ test("phone: connecting your own app and naming it fit, with Back and Continue d
   await expect(page.getByRole("button", { name: "Create A Very Long Name For My Trivia B" })).toBeEnabled();
 });
 
-test("phone: a brand-new user goes from the flow to the bot", async ({ page }) => {
+test("phone: a brand-new user goes from the flow to the bot", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/?mock=empty&fast");
   await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
   await expect(rail(page)).toBeHidden();

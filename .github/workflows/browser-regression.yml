@@ -1,0 +1,44 @@
+name: Browser regression
+# The broad browser matrix runs nightly and on demand; CI keeps critical smoke checks.
+on:
+  schedule: [{ cron: "31 6 * * *" }]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: browser-regression-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  e2e:
+    # Full desktop/mobile coverage, plus production Chromium and WebKit checks on shard one.
+    timeout-minutes: 20
+    # Set CI_RUNNER_LABELS after registering the Azure runners. PRs stay on GitHub-hosted runners; the shared group admits only main workflows.
+    runs-on: ${{ fromJSON(github.ref == 'refs/heads/main' && vars.CI_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    strategy:
+      fail-fast: false
+      matrix: { shard: [1, 2, 3, 4] }
+    defaults:
+      run: { working-directory: web }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci
+      # Chromium, keyed by the locked Playwright version; the runner image already has the libraries it needs.
+      - id: playwright
+        run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ steps.playwright.outputs.version }}
+      - run: npx playwright install chromium
+      - run: npx playwright test --project=desktop --project=mobile --shard=${{ matrix.shard }}/4 --workers=2
+      - if: matrix.shard == 1
+        run: npm run e2e:production -- --workers=2
+      - if: matrix.shard == 1 && runner.environment == 'github-hosted'
+        run: npx playwright install-deps webkit
+      - if: matrix.shard == 1
+        run: npx playwright install webkit && npm run e2e:production -- --browser=webkit --workers=2
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: "playwright-traces-${{ matrix.shard }}", path: web/test-results, retention-days: 7 }
