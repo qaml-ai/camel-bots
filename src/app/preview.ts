@@ -1,10 +1,11 @@
 import { randomInt } from "node:crypto";
 import type {
   BanOptions, BotEvent, BotHost, BotManifest, ChannelOptions, ChannelPermissions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
-  LayoutComponent, LayoutMedia, MessageButton, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
+  ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
-  ButtonStyle, ComponentType, HostError, MessageFlags, ValidationError, addresses, addressesOwnBot, isLayout, isSnowflake, parseCustomId, parseEmoji, toDiscordMessage,
+  ButtonStyle, CHANNEL_KINDS, ComponentType, HostError, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, isLayout, isSnowflake, parseCustomId,
+  parseEmoji, parseFormCustomId, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
 import {
@@ -64,7 +65,7 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly attached: Array<{ message: PreviewMessage; files: Array<{ name: string; contentType: string; data: Uint8Array }> }> = [];
   private readonly event: BotEvent;
   private responded = false;
-  private readonly manifest: Pick<BotManifest, "channels" | "history" | "moderation" | "roles">;
+  private readonly manifest: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "modals">;
   private readonly history: PreviewHistory | null;
   /** What notes call the test channel's channels and people (`#try`, `Alex`), and the channels made in this event. */
   private readonly labels: Map<Snowflake, string>;
@@ -77,7 +78,7 @@ export class RecordingDiscordHost implements DiscordHost {
   /** The roles made in this event, for listRoles. */
   private readonly roles: GuildRole[] = [];
   constructor(event: BotEvent, options: {
-    manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
+    manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "modals">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
     live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>;
   } = {}) {
     this.event = event;
@@ -101,7 +102,7 @@ export class RecordingDiscordHost implements DiscordHost {
 
   private message(message: OutgoingMessage | string, ephemeral: boolean): PreviewMessage {
     let payload;
-    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral }); }
+    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, modals: new Set(Object.keys(this.manifest.modals ?? {})) }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
     const written = asWritten(payload);
     if (payload.files?.length) this.attached.push({ message: written, files: payload.files });
@@ -409,10 +410,28 @@ const ownId = (customId: string) => parseCustomId(customId)?.id ?? customId;
 type Built = Record<string, any>;
 
 function writtenButton(item: Built): MessageButton {
+  const form = item.custom_id ? parseFormCustomId(item.custom_id) : null;
   return {
     type: "button", label: item.label, style: STYLE_NAMES[item.style],
-    ...(item.custom_id ? { customId: ownId(item.custom_id) } : {}), ...(item.url ? { url: item.url } : {}),
+    ...(item.custom_id ? { customId: form ? form.id : ownId(item.custom_id) } : {}), ...(form ? { modal: form.modal } : {}), ...(item.url ? { url: item.url } : {}),
     ...(item.emoji ? { emoji: emojiText(item.emoji) } : {}), ...(item.disabled ? { disabled: true } : {}),
+  };
+}
+
+const PICKER_NAMES = Object.fromEntries(Object.entries(PICKER_SELECTS).map(([name, type]) => [type, name])) as Record<number, MessagePickerSelect["type"]>;
+const CHANNEL_KIND_NAMES = Object.entries(CHANNEL_KINDS) as Array<[ChannelKind, readonly number[]]>;
+
+/** A member, role, mentionable or channel select as the bot wrote it. */
+function writtenPicker(item: Built): MessagePickerSelect {
+  const defaults = (item.default_values ?? []) as Array<{ id: string; type: "user" | "role" | "channel" }>;
+  const type = PICKER_NAMES[item.type]!;
+  const kinds = item.channel_types as number[] | undefined;
+  return {
+    type, customId: ownId(item.custom_id), min: item.min_values, max: item.max_values,
+    ...(item.placeholder ? { placeholder: item.placeholder } : {}),
+    ...(defaults.length ? { defaults: defaults.map(entry => (type === "mentionableSelect" ? (entry.type === "role" ? { role: entry.id } : { user: entry.id }) : entry.id)) } : {}),
+    ...(kinds ? { channelTypes: CHANNEL_KIND_NAMES.filter(([, types]) => types.every(t => kinds.includes(t))).map(([name]) => name) } : {}),
+    ...(item.disabled ? { disabled: true } : {}),
   };
 }
 
@@ -421,10 +440,10 @@ function writtenRow(row: Built): MessageRow {
     type: "row",
     components: (row.components as Built[]).map(item => item.type === ComponentType.BUTTON
       ? writtenButton(item)
-      : {
+      : item.type === ComponentType.STRING_SELECT ? {
         type: "select" as const, customId: ownId(item.custom_id), options: item.options, min: item.min_values, max: item.max_values,
         ...(item.placeholder ? { placeholder: item.placeholder } : {}),
-      }),
+      } : writtenPicker(item)),
   };
 }
 

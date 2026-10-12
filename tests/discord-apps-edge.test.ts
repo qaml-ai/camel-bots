@@ -450,7 +450,10 @@ test("Discord not answering, or limiting all of the bot's requests, stops a bot'
 test("an app's interactions are verified with its own key and go to its one bot", async () => {
   const directory = new MemoryBotDirectory();
   await directory.upsertBot({ id: "mochi", name: "mochi" });
-  await directory.setManifest("mochi", { commands: [...manifest.commands, { name: "secret", description: "Shh", ephemeral: true }, { name: "purge", description: "Mods", requires: ["manageMessages"] }] });
+  await directory.setManifest("mochi", {
+    commands: [...manifest.commands, { name: "secret", description: "Shh", ephemeral: true }, { name: "purge", description: "Mods", requires: ["manageMessages"] }],
+    modals: { join: { title: "Join", fields: [{ id: "name", label: "Name" }] } },
+  });
   const app = { id: "700000000000000101", keys: ed25519() };
   await directory.setApp("mochi", app.id);
   let ready = true;
@@ -491,6 +494,13 @@ test("an app's interactions are verified with its own key and go to its one bot"
   await post({ ...base(), type: 3, message: { id: snowflake() }, data: { custom_id: "b:mochi:add-one", component_type: 2 } });
   assert.equal((dispatched.at(-1) as InteractionEvent).customId, "add-one");
   assert.equal((await post({ ...base(), type: 3, message: { id: snowflake() }, data: { custom_id: "b:rex:add-one", component_type: 2 } })).body.data.content, NOT_OURS);
+  // A button that opens one of its forms; another bot's form never.
+  const form = await post({ ...base(), type: 3, message: { id: snowflake() }, data: { custom_id: "f:mochi:join:x", component_type: 2 } });
+  assert.deepEqual([form.body.type, form.body.data.custom_id, form.body.data.title], [9, "f:mochi:join:x", "Join"]);
+  assert.equal((await post({ ...base(), type: 3, message: { id: snowflake() }, data: { custom_id: "f:rex:join:x", component_type: 2 } })).body.data.content, NOT_OURS);
+  await post({ ...base(), type: 5, message: { id: snowflake() }, data: { custom_id: "f:mochi:join:x", components: [{ type: 18, component: { type: 4, custom_id: "name", value: "Ana" } }] } });
+  assert.deepEqual([(dispatched.at(-1) as InteractionEvent).customId, (dispatched.at(-1) as InteractionEvent).modal, (dispatched.at(-1) as InteractionEvent).fields], ["x", "join", { name: "Ana" }]);
+  dispatched.pop();
   assert.equal(dispatched.length, 4);
 
   // An app that needs its owner still answers PING, and tells users plainly.

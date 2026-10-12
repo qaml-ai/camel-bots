@@ -72,7 +72,16 @@ export const OptionType = { SUB_COMMAND: 1, SUB_COMMAND_GROUP: 2, STRING: 3, INT
 export const ComponentType = {
   ACTION_ROW: 1, BUTTON: 2, STRING_SELECT: 3, TEXT_INPUT: 4, SECTION: 9, TEXT_DISPLAY: 10, THUMBNAIL: 11, MEDIA_GALLERY: 12, FILE: 13, SEPARATOR: 14,
   CONTAINER: 17, LABEL: 18,
+  /** Filled by Discord with the server's members, roles, both, or channels. */
+  USER_SELECT: 5, ROLE_SELECT: 6, MENTIONABLE_SELECT: 7, CHANNEL_SELECT: 8,
+  /** Modals only. */
+  FILE_UPLOAD: 19, RADIO_GROUP: 21, CHECKBOX_GROUP: 22, CHECKBOX: 23,
 } as const;
+
+/** The channel kinds a channel select may offer, as Discord's channel types. */
+export const CHANNEL_KINDS = {
+  text: [0], voice: [2], category: [4], announcement: [5], thread: [10, 11, 12], stage: [13], forum: [15], media: [16],
+} as const satisfies Record<string, readonly number[]>;
 
 /** Channel types that are threads (their messages carry the thread's id, not the channel's). */
 export const THREAD_TYPES = new Set([10, 11, 12]);
@@ -120,6 +129,8 @@ export const Limits = {
   selectOptions: 25,
   selectOptionText: 100,
   selectPlaceholder: 150,
+  /** A select's min and max values (a member, role or channel select's), and its defaults. */
+  selectValues: 25,
   /** A layout message (IS_COMPONENTS_V2): its components, nested ones included, and its text displays' characters. */
   layoutComponents: 40,
   layoutText: 4000,
@@ -139,11 +150,19 @@ export const Limits = {
   commandTotal: 8000,
   /** An attachment option's file types. */
   fileTypes: 10,
+  /** A manifest's named modals (ours, not Discord's: they ride in every release's manifest). */
+  modals: 25,
   modalTitle: 45,
   modalFields: 5,
   modalLabel: 45,
   textInputPlaceholder: 100,
   textInputValue: 4000,
+  /** A modal field's description (under its label). */
+  modalDescription: 100,
+  /** A radio group's options (2 at least), a checkbox group's, and a file upload's files. */
+  radioOptions: 10,
+  checkboxOptions: 10,
+  uploadFiles: 10,
 } as const;
 
 /** Discord's epoch, for the time inside a snowflake. */
@@ -212,7 +231,8 @@ export interface RawCommandOption {
 export interface RawComponent {
   type: number;
   custom_id?: string;
-  value?: string;
+  /** A text input's text, a radio group's choice (null: none), a checkbox's state. */
+  value?: string | boolean | null;
   values?: string[];
   components?: RawComponent[];
   component?: RawComponent;

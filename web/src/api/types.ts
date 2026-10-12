@@ -293,19 +293,26 @@ const optionSchema = z.object({
   required: z.boolean().optional().catch(undefined),
   choices: z.array(z.object({ name: z.string(), value: z.union([z.string(), z.number()]) })).optional().catch(undefined),
 });
-/** A command's form (a manifest modal): opened instead of running the bot; its submit is an interaction with the fields. */
-const modalSchema = z.object({
-  title: z.string(),
-  fields: z.array(z.object({
-    id: z.string(), label: z.string(), style: z.enum(["short", "paragraph"]).optional(), required: z.boolean().optional(),
-    placeholder: z.string().optional(), min: z.number().optional(), max: z.number().optional(),
-  })),
+const choiceSchema = z.object({ label: z.string(), value: z.string(), description: z.string().optional(), default: z.boolean().optional() });
+/**
+ * A form's field (the server checked it): an input (`type` absent), a select, a member/role/mentionable/channel select,
+ * a file, a radio group, checkboxes, a checkbox, or text it shows.
+ */
+const modalFieldSchema = z.object({
+  type: z.enum(["input", "select", "userSelect", "roleSelect", "mentionableSelect", "channelSelect", "file", "radio", "checkboxes", "checkbox", "text"]).optional(),
+  id: z.string().catch(""), label: z.string().catch(""), description: z.string().optional(), content: z.string().optional(),
+  style: z.enum(["short", "paragraph"]).optional(), required: z.boolean().optional(), placeholder: z.string().optional(),
+  min: z.number().optional(), max: z.number().optional(), value: z.string().optional(), default: z.boolean().optional(),
+  options: z.array(choiceSchema).optional(), fileTypes: z.array(z.string()).optional(),
 });
+/** A form (a manifest modal): a command's, or one of `modals` a button opens; its submit is an interaction with the values. */
+const modalSchema = z.object({ title: z.string(), fields: z.array(modalFieldSchema) });
 const commandSchema = z.object({
   name: z.string(), description: z.string().catch(""), options: z.array(optionSchema).optional().catch(undefined),
-  modal: modalSchema.optional().catch(undefined), ephemeral: z.boolean().optional().catch(undefined),
+  modal: z.union([z.string(), modalSchema]).optional().catch(undefined), ephemeral: z.boolean().optional().catch(undefined),
 });
 export type CommandModal = z.output<typeof modalSchema>;
+export type ModalFieldSpec = z.output<typeof modalFieldSchema>;
 /** The draft's manifest. Commands the app can't read are skipped rather than failing the whole check. */
 export const manifestSchema = z.object({
   commands: z.array(z.unknown()).optional().transform((commands) => commands?.flatMap((command) => {
@@ -314,6 +321,8 @@ export const manifestSchema = z.object({
   })),
   /** Its schedules: a cron string or an interval in ms each. */
   schedules: z.array(z.object({ name: z.string(), every: z.union([z.string(), z.number()]) })).optional(),
+  /** Its forms by name, which its buttons (and commands) open. */
+  modals: z.record(z.string(), modalSchema).optional().catch(undefined),
 });
 export type Manifest = z.output<typeof manifestSchema>;
 export type CommandSpec = z.output<typeof commandSchema>;
@@ -335,6 +344,17 @@ const buttonSchema = z.object({
   style: z.enum(["primary", "secondary", "success", "danger", "link"]).optional(),
   emoji: z.string().optional(),
   disabled: z.boolean().optional(),
+  /** One of the manifest's forms, which the click opens. */
+  modal: z.string().optional(),
+});
+/** A select Discord fills with the server's members, roles, both, or channels. */
+const pickerSchema = z.object({
+  type: z.enum(["userSelect", "roleSelect", "mentionableSelect", "channelSelect"]),
+  customId: z.string(),
+  placeholder: z.string().optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  disabled: z.boolean().optional(),
 });
 const selectSchema = z.object({
   type: z.literal("select"),
@@ -345,7 +365,7 @@ const selectSchema = z.object({
   max: z.number().optional(),
 });
 const mediaSchema = z.object({ url: z.string(), description: z.string().optional(), spoiler: z.boolean().optional() });
-const rowSchema = z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema])) });
+const rowSchema = z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema, pickerSchema])) });
 /** A layout's components (Discord's Components V2), as the bot wrote them: a container holds any but another container. */
 const layoutChildSchema = z.discriminatedUnion("type", [
   rowSchema,
@@ -381,6 +401,7 @@ export const outgoingMessageSchema = z.object({
 export type OutgoingMessage = z.infer<typeof outgoingMessageSchema>;
 export type MessageButton = z.infer<typeof buttonSchema>;
 export type MessageSelect = z.infer<typeof selectSchema>;
+export type MessagePicker = z.infer<typeof pickerSchema>;
 export type LayoutComponent = z.infer<typeof layoutComponentSchema>;
 export type LayoutMedia = z.infer<typeof mediaSchema>;
 
@@ -444,6 +465,10 @@ export const previewRunSchema = z.object({
       replyTo: z.string().optional(),
       blank: z.boolean().optional(),
       fields: z.record(z.string(), z.string()).optional(),
+      /** A form's selects and checkbox groups, its checkboxes, and the manifest form a button opened. */
+      selected: z.record(z.string(), z.array(z.string())).optional(),
+      checked: z.record(z.string(), z.boolean()).optional(),
+      modal: z.string().optional(),
       /** A message's files, as the bot got them. */
       attachments: z
         .array(z.object({ id: z.string(), name: z.string(), url: z.string(), contentType: z.string().nullable(), size: z.number(), voice: z.object({ seconds: z.number() }).optional() }))
@@ -477,7 +502,11 @@ export interface PreviewPlace {
 export type PreviewRequest = { clientId?: string } & PreviewPlace & (
   | { kind: "message"; content: string; attachments?: string[]; replyTo?: string }
   | { kind: "command"; command: string; options: Record<string, string | number | boolean> }
-  | { kind: "interaction"; customId: string; values?: string[]; messageId?: string; fields?: Record<string, string> }
+  | {
+    kind: "interaction"; customId: string; values?: string[]; messageId?: string;
+    /** A form, submitted: a command's (customId its name), or `modal` a button opened (customId the button's). */
+    fields?: Record<string, string>; selected?: Record<string, string[]>; checked?: Record<string, boolean>; modal?: string; attachments?: string[];
+  }
   | { kind: "schedule"; schedule: string }
 );
 

@@ -53,6 +53,18 @@ it("a command's attachment options' files are named in its trigger", () => {
   expect(previewEntries([sent], [], words)[0]).toMatchObject({ trigger: "used /mochi upload with cat.png" });
 });
 
+it("a form a button opened is named by its button; a role select's pick is a click on its menu", () => {
+  const panel = run({ request: { kind: "command", command: "panel" }, actions: [{ type: "reply", id: "71", message: { components: [
+    { type: "row", components: [{ type: "button", customId: "apply:1", label: "Apply", modal: "apply" }] },
+    { type: "row", components: [{ type: "roleSelect", customId: "roles", placeholder: "Pick roles" }] },
+  ] } }] });
+  const applied = run({ request: { kind: "interaction", customId: "apply:1", modal: "apply", messageId: "71", fields: { why: "fun" }, checked: { rules: true } }, actions: [{ type: "reply", id: "72", message: { content: "thanks" } }] });
+  const picked = run({ request: { kind: "interaction", customId: "roles", messageId: "71", values: ["100000000000000011"] }, actions: [{ type: "reply", id: "73", message: { content: "ok" } }] });
+  const entries = previewEntries([panel, applied, picked], [], words);
+  expect(entries.find((entry) => entry.messageId === "72")).toMatchObject({ trigger: "filled in “Apply”'s form" });
+  expect(entries.find((entry) => entry.messageId === "73")).toMatchObject({ trigger: "clicked “Pick roles”" });
+});
+
 it("says why a message got no reply, shows runs still going as thinking, and resets", () => {
   const unaddressed = run({ request: { kind: "message", content: "hi", messageId: "30", mentionsBot: false } });
   const running = run({ actor: "builder", code: "draft", request: { kind: "command", command: "roll" }, outcome: null, actions: null });

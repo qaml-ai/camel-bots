@@ -1,4 +1,4 @@
-import type { CommandSpec, OutgoingMessage, PreviewAction } from "../types";
+import type { CommandModal, CommandSpec, OutgoingMessage, PreviewAction } from "../types";
 
 /** What the mock bots can do: each command's spec, its source snippet, and how it answers in the preview. */
 
@@ -144,6 +144,9 @@ export const COMMANDS: Record<string, CommandDef> = {
           ],
         },
         { type: "text", content: "-# Questions? Ask a moderator." },
+        // A button that opens the manifest's form, and a select of the server's roles.
+        { type: "row", components: [{ type: "button", customId: "rules:apply", label: "Apply to be a mod", style: "secondary", modal: "apply" }] },
+        { type: "row", components: [{ type: "roleSelect", customId: "rules:pick", placeholder: "Pick a role" }] },
       ],
     })],
   },
@@ -189,6 +192,20 @@ export const COMMANDS: Record<string, CommandDef> = {
     spec: { name: "help", description: "What can this bot do?" },
     source: `  if (event.name === "help") return ctx.reply({ embeds: [helpEmbed(manifest)], ephemeral: true });`,
     run: (ctx) => [reply({ ephemeral: true, embeds: [{ title: `What ${ctx.botName} can do`, description: "Type `/` to see my commands. Mention me any time to say hi.", color: 0x5865f2 }] })],
+  },
+};
+
+/** The mock bots' forms by name (the manifest's `modals`), which their buttons open. */
+export const MODALS: Record<string, CommandModal> = {
+  apply: {
+    title: "Become a moderator",
+    fields: [
+      { type: "text", id: "", label: "", content: "Tell us a little about you." },
+      { id: "why", label: "Why do you want to help?", style: "paragraph" },
+      { id: "shift", label: "When are you around?", type: "radio", options: [{ label: "Mornings", value: "am" }, { label: "Evenings", value: "pm" }] },
+      { id: "vouch", label: "Who vouches for you?", type: "userSelect", required: false },
+      { id: "rules", label: "I've read the rules", type: "checkbox" },
+    ],
   },
 };
 

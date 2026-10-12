@@ -1,5 +1,5 @@
 import { Download, ExternalLink, Mic, Paperclip } from "lucide-react";
-import type { MessageButton, MessageSelect, OutgoingMessage } from "@/api";
+import type { MessageButton, MessagePicker, MessageSelect, OutgoingMessage } from "@/api";
 import { Markdown } from "@/components/markdown";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -108,8 +108,18 @@ const buttonStyles: Record<NonNullable<MessageButton["style"]>, string> = {
   link: "bg-[#6d6f78]/20 text-dc-text hover:bg-[#6d6f78]/30 dark:bg-[#4e5058] dark:text-white",
 };
 
+/** A component used: its custom id and label, a select's values, and the form a button opens (`modal`). */
+export type ComponentClick = (customId: string, label: string, values?: string[], modal?: string) => void;
+
+/** What a member, role, mentionable or channel select offers in the test server (the names the preview takes). */
+export const TEST_SERVER_PICKS: Record<MessagePicker["type"], Array<{ value: string; label: string }>> = (() => {
+  const people = [{ value: "you", label: "You" }, { value: "alex", label: "Alex" }, { value: "sam", label: "Sam" }];
+  const roles = [{ value: "moderator", label: "@Moderator" }, { value: "member", label: "@Member" }];
+  return { userSelect: people, roleSelect: roles, mentionableSelect: [...people, ...roles], channelSelect: [{ value: "try", label: "#this channel" }, { value: "general", label: "#general" }] };
+})();
+
 export function ComponentsView({ rows, onClick, disabled, flush }: {
-  rows: NonNullable<OutgoingMessage["components"]>; onClick: (customId: string, label: string, values?: string[]) => void; disabled?: boolean;
+  rows: NonNullable<OutgoingMessage["components"]>; onClick: ComponentClick; disabled?: boolean;
   /** In a layout: no space above it of its own. */
   flush?: boolean;
 }) {
@@ -120,8 +130,15 @@ export function ComponentsView({ rows, onClick, disabled, flush }: {
           {row.components.map((component, i) =>
             component.type === "button" ? (
               <ButtonView key={i} button={component} onClick={onClick} disabled={disabled} />
-            ) : (
+            ) : component.type === "select" ? (
               <SelectView key={i} select={component} onClick={onClick} disabled={disabled} />
+            ) : (
+              <SelectView
+                key={i}
+                select={{ type: "select", customId: component.customId, placeholder: component.placeholder, options: TEST_SERVER_PICKS[component.type] }}
+                onClick={onClick}
+                disabled={disabled || component.disabled}
+              />
             ),
           )}
         </div>
@@ -130,7 +147,7 @@ export function ComponentsView({ rows, onClick, disabled, flush }: {
   );
 }
 
-export function ButtonView({ button, onClick, disabled }: { button: MessageButton; onClick: (customId: string, label: string) => void; disabled?: boolean }) {
+export function ButtonView({ button, onClick, disabled }: { button: MessageButton; onClick: ComponentClick; disabled?: boolean }) {
   const style = buttonStyles[button.url ? "link" : (button.style ?? "secondary")];
   const content = (
     <>
@@ -143,13 +160,13 @@ export function ButtonView({ button, onClick, disabled }: { button: MessageButto
   if (button.url)
     return <a href={button.url} target="_blank" rel="noreferrer" className={className}>{content}</a>;
   return (
-    <button type="button" className={className} disabled={disabled || button.disabled || !button.customId} onClick={() => button.customId && onClick(button.customId, button.label)}>
+    <button type="button" className={className} disabled={disabled || button.disabled || !button.customId} onClick={() => button.customId && onClick(button.customId, button.label, undefined, button.modal)}>
       {content}
     </button>
   );
 }
 
-function SelectView({ select, onClick, disabled }: { select: MessageSelect; onClick: (customId: string, label: string, values?: string[]) => void; disabled?: boolean }) {
+function SelectView({ select, onClick, disabled }: { select: MessageSelect; onClick: ComponentClick; disabled?: boolean }) {
   return (
     <Select disabled={disabled} onValueChange={(value) => onClick(select.customId, select.options.find((option) => option.value === value)?.label ?? value, [value])}>
       <SelectTrigger className="w-full max-w-[400px] rounded-[4px] border-none bg-dc-input text-dc-text">

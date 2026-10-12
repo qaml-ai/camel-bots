@@ -4,7 +4,7 @@ import type { Api, BuilderChat } from "../contract";
 import { ApiError, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
-import { COMMANDS, runInteraction, type RunContext } from "./commands";
+import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
@@ -182,7 +182,9 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
     actor, code: actor === "builder" ? "draft" : "saved", clientId: clientId ?? null,
     request: asked.kind === "message"
       ? { kind: "message", content: asked.content, messageId: snowflake(), mentionsBot: addressed, ...(attachments.length ? { attachments } : {}), ...(replyTo ? { replyTo } : {}), ...where }
-      : { ...asked, ...where },
+      : asked.kind === "interaction"
+        ? { ...asked, attachments: (asked.attachments ?? []).flatMap((file) => mockRuns.file(file) ?? []), ...where }
+        : { ...asked, ...where },
   });
   const speaker = asked.as ? people[asked.as] : ME.name;
   await latency();
@@ -194,6 +196,10 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
     const command = has.includes(asked.command) ? COMMANDS[asked.command] : undefined;
     if (!command) return finish({ outcome: { ok: false, error: `${entry.bot.name} doesn't have /${asked.command} yet.`, reason: "code", wallMs: 4, logs: [] }, actions: [] });
     return finish(runPreview(entry, (ctx) => command.run({ ...ctx, options: asked.options })));
+  }
+  if (asked.kind === "interaction" && asked.modal) {
+    const answered = [...Object.values(asked.fields ?? {}), ...Object.values(asked.selected ?? {}).flat(), ...Object.entries(asked.checked ?? {}).filter(([, on]) => on).map(([id]) => id)];
+    return finish(runPreview(entry, () => [{ type: "reply", message: { content: `📝 Thanks for applying, ${speaker}: ${answered.join(" · ")}`, ephemeral: true } }]));
   }
   if (asked.kind === "interaction" && asked.fields) {
     return finish(runPreview(entry, () => [{ type: "reply", message: { content: `Thanks for the feedback, ${speaker}: “${Object.values(asked.fields!).join(" ")}”`, ephemeral: true } }]));
@@ -354,7 +360,9 @@ export const mockApi: Api = {
     const entry = find(id);
     // Welcome and general bots read ordinary messages; the others work with commands and buttons.
     const handlers: CheckResult["handlers"] = entry.kind === "welcome" || entry.kind === "general" ? ["message", "command"] : ["command", "interaction"];
-    return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)) }, handlers };
+    // A bot with /rules has the form its rules' button opens.
+    const modals = entry.commands.includes("rules") ? { modals: clone(MODALS) } : {};
+    return { ok: true, problems: [], manifest: { commands: entry.commands.map((command) => clone(COMMANDS[command].spec)), ...modals }, handlers };
   },
 
   preview: (id, request) => mockPreview(id, request, "person"),
