@@ -10,6 +10,8 @@ import { clip } from "./events.ts";
  * off: disabled; its gateway offline or reconnecting) is an incident (app_incidents) until it is ready and connected
  * again. Once one has lasted `downMin`, its owner is told once: a DM from the shared camel app, and an email when we
  * have their verified address. When it recovers, whoever was told hears it's back. Every attempt is in owner_notices.
+ * The web app shows owners their open incidents too (`ownerProblems`), and that is recorded as the `app` channel: an
+ * owner camel can't DM and has no email for is `unreached` (`incidentReach`) until they open the site.
  *
  * Sending is off unless `send` is set (OWNER_NOTICES=send): incidents are still kept, and `plan` lists who would be
  * told now, by which channel (the operator API's /ops/notices; scripts/ops.ts notices).
@@ -25,10 +27,23 @@ export const NOTICE_LIMITS = Object.freeze({
   quietHours: 6,
   /** Servers of camel's looked at for one owner when checking whether camel can DM them. */
   dmGuilds: 100,
+  /** A DM Discord refused (`DM_REFUSED`) isn't tried again for this owner, for another incident, for this long. */
+  refusedHours: 24,
+  /** How long a problem that cleared stays in the web app, as back online, for an owner who saw it there. */
+  backHours: 24,
 });
+
+/**
+ * Discord's codes for "camel can't DM this person", final for an incident: 50007 (they closed DMs, or share no server
+ * with camel), 50278 (no mutual guilds: what Discord says when they share no server with camel and haven't added it to
+ * their apps), 10013 (no such user).
+ */
+export const DM_REFUSED: ReadonlySet<number> = new Set([50007, 50278, 10013]);
 
 export type DownReason = "needs_token" | "disabled" | "offline";
 export type Channel = "dm" | "email";
+/** How an incident's owner was told: `app` is the web app showing it to them (`ownerProblems`). */
+export type NoticeChannel = Channel | "app";
 
 /** An own app that runs a bot and is down now. */
 export interface DownApp {
@@ -57,6 +72,97 @@ export async function downApps(db: Db): Promise<DownApp[]> {
       detail: reason === "offline" ? row.gateway_detail ?? null : null,
     };
   });
+}
+
+/**
+ * Whether an open incident's owner knows: `told` (a DM or an email went, or the web app showed it to them), `skipped`
+ * (they turned the notices off, or were told about this app lately), `waiting` (not `downMin` yet, or a channel is
+ * still being tried), or `unreached`: every channel there is settled and none went through (the DM refused, or failed
+ * `attempts` times, and no email, or the email failed too). The web app reaches them still, once they open it.
+ */
+export type Reach = "told" | "skipped" | "waiting" | "unreached";
+
+/** Each open incident's reach (`Reach`), from owner_notices. `mail`: whether emails go at all (without, no one has one). */
+export async function incidentReach(db: Db, mail: boolean): Promise<Array<{ incident: number; owner: string; app: string; reach: Reach }>> {
+  const { rows } = await db.query(`
+    select i.id, i.owner, i.app, case
+      when coalesce(bool_or(n.result = 'sent'), false) then 'told'
+      when coalesce(bool_or(n.result = 'skipped'), false) then 'skipped'
+      when i.since > now() - make_interval(mins => $1) then 'waiting'
+      when (coalesce(bool_or(n.channel = 'dm' and n.result <> 'failed'), false) or count(*) filter (where n.channel = 'dm' and n.result = 'failed') >= $2)
+        and (not $3 or u.email is null or coalesce(bool_or(n.channel = 'email' and n.result <> 'failed'), false) or count(*) filter (where n.channel = 'email' and n.result = 'failed') >= $2)
+        then 'unreached'
+      else 'waiting' end as reach
+    from app_incidents i join users u on u.id = i.owner left join owner_notices n on n.incident = i.id and n.kind = 'offline'
+    where i.resolved_at is null group by i.id, u.email order by i.id`, [NOTICE_LIMITS.downMin, NOTICE_LIMITS.attempts, mail]);
+  return rows.map(row => ({ incident: Number(row.id), owner: row.owner, app: row.app, reach: row.reach }));
+}
+
+/** How many own apps are down (open incidents), and how many owners of them no notice reached (`unreached`). */
+export async function reachSummary(db: Db, mail: boolean): Promise<{ down: number; unreached: number; unreachedOwners: number }> {
+  const reach = await incidentReach(db, mail);
+  const unreached = reach.filter(row => row.reach === "unreached");
+  return { down: reach.length, unreached: unreached.length, unreachedOwners: new Set(unreached.map(row => row.owner)).size };
+}
+
+/** One of an owner's bots the web app tells them about (GET /api/me/problems): down now, or back after they saw it down. */
+export interface OwnerProblem {
+  /** The incident's id. */
+  id: string;
+  bot: { id: string; name: string };
+  app: { id: string; name: string };
+  reason: DownReason;
+  since: string;
+  /** The gateway's reason, in words, when offline. */
+  detail: string | null;
+  /** `back`: it cleared; dismissable from then on. */
+  state: "down" | "back";
+}
+
+const problemsQuery = (where: string) => `
+  select i.id, i.bot, i.app, i.reason, i.since, i.resolved_at, d.name as bot_name, a.name as app_name, a.gateway_detail,
+    (a.status = 'ready' and a.gateway_state = 'connected') as live,
+    exists (select 1 from owner_notices n where n.incident = i.id and n.channel = 'app' and n.kind = 'offline') as seen
+  from app_incidents i join discord_apps a on a.application_id = i.app and a.owner = i.owner join discord_bots d on d.bot = i.bot and d.app = i.app
+  where i.owner = $1 and (i.resolved_at is null or (i.recovered and i.resolved_at > now() - make_interval(hours => $2)))
+    and not exists (select 1 from owner_notices n where n.incident = i.id and n.channel = 'app' and n.kind = 'recovered') ${where}
+  order by i.since, i.id`;
+
+const problemOf = (row: Record<string, any>): OwnerProblem & { seen: boolean } => ({
+  id: String(row.id), bot: { id: row.bot, name: row.bot_name }, app: { id: row.app, name: row.app_name }, reason: row.reason,
+  since: new Date(row.since).toISOString(), detail: row.reason === "offline" ? row.gateway_detail ?? null : null,
+  state: row.resolved_at ? "back" : "down", seen: Boolean(row.seen),
+});
+
+/**
+ * What the web app shows `owner` about their own bots: the incidents the notices keep, open ones as `down` (but for one
+ * whose app is ready and connected again, which the next round closes), and those that cleared in the last `backHours`
+ * after they saw them down, as `back` until they dismiss them. Only their own apps' (still theirs, still running that bot).
+ * Showing one that's down is recorded (owner_notices, channel `app`): they know, so it isn't `unreached`.
+ */
+export async function ownerProblems(db: Db, owner: string): Promise<OwnerProblem[]> {
+  const { rows } = await db.query(problemsQuery(""), [owner, NOTICE_LIMITS.backHours]);
+  const problems = rows.filter(row => row.resolved_at || !row.live).map(problemOf).filter(problem => problem.state === "down" || problem.seen);
+  const shown = problems.filter(problem => problem.state === "down" && !problem.seen);
+  if (shown.length) {
+    await db.query(`
+      insert into owner_notices (incident, user_id, app, kind, channel, result)
+      select id, $1, app, 'offline', 'app', 'sent' from app_incidents where id = any($2::bigint[])
+        and not exists (select 1 from owner_notices n where n.incident = app_incidents.id and n.channel = 'app' and n.kind = 'offline')`,
+      [owner, shown.map(problem => problem.id)]);
+  }
+  return problems.map(({ seen: _seen, ...problem }) => problem);
+}
+
+/** Dismiss one of `owner`'s problems: only once it's back (`down` while it isn't), and only theirs (`not_found`). */
+export async function dismissProblem(db: Db, owner: string, id: string): Promise<"dismissed" | "down" | "not_found"> {
+  if (!/^\d{1,18}$/.test(id)) return "not_found";
+  const { rows: [row] } = await db.query(problemsQuery("and i.id = $3"), [owner, NOTICE_LIMITS.backHours, id]);
+  if (!row || (!row.resolved_at && row.live)) return "not_found";
+  const problem = problemOf(row);
+  if (problem.state === "down") return "down";
+  await db.query("insert into owner_notices (incident, user_id, app, kind, channel, result) values ($1, $2, $3, 'recovered', 'app', 'sent')", [id, owner, problem.app.id]);
+  return "dismissed";
 }
 
 /** The link to an app's Bot page in the developer portal, where its token is reset. */
@@ -139,7 +245,10 @@ export interface PlannedNotice {
   since: string;
   /** Whether it has been down long enough to be told. */
   due: boolean;
-  dm: { state: "would_send" | "done" | "skipped"; result?: string; reach?: DmReach };
+  /** Whether the owner knows (`Reach`): `waiting` for an app down too briefly to have an incident yet. */
+  reach: Reach;
+  /** `detail`: what Discord said to the last DM, when it didn't go (its code: 50007, 50278). */
+  dm: { state: "would_send" | "done" | "skipped"; result?: string; detail?: string; reach?: DmReach };
   email: { state: "would_send" | "done" | "skipped" | "no_email"; result?: string; address?: string };
   message: { subject: string; text: string };
 }
@@ -232,7 +341,9 @@ export class OwnerNotices {
       for (const channel of ["dm", "email"] as const) {
         if (finished(tried[channel]) || (channel === "email" && (!row.email || !this.options.mail))) continue;
         const skip = !row.notify_offline ? "opted out" : await this.toldLately(row.owner, row.app, channel, row.id);
+        const refused = !skip && channel === "dm" ? await this.refusedLately(row.owner, row.id) : null;
         if (skip) await this.record(row.id, row.owner, row.app, "offline", channel, "skipped", skip);
+        else if (refused) await this.record(row.id, row.owner, row.app, "offline", channel, "unreachable", refused);
         else if (await this.attempt(row.id, row.owner, row.app, "offline", channel, notice, row.email)) sent++;
       }
     }
@@ -267,6 +378,14 @@ export class OwnerNotices {
     return rowCount ? `told about this app in the last ${NOTICE_LIMITS.quietHours} hours` : null;
   }
 
+  /** Why not to try a DM: Discord refused one to them (for another incident) lately, and none went through since. */
+  private async refusedLately(user: string, incident: number): Promise<string | null> {
+    const { rows: [last] } = await this.options.db.query(`
+      select result, detail from owner_notices where user_id = $1 and channel = 'dm' and incident <> $2 and result in ('sent', 'unreachable')
+        and at > now() - make_interval(hours => $3) order by id desc limit 1`, [user, incident, NOTICE_LIMITS.refusedHours]);
+    return last?.result === "unreachable" ? clip(`not tried: Discord refused a DM to them in the last ${NOTICE_LIMITS.refusedHours} hours (${last.detail ?? "no detail"})`, 200) : null;
+  }
+
   private async record(incident: number, user: string, app: string, kind: "offline" | "recovered", channel: Channel, result: string, detail: string | null) {
     await this.options.db.query("insert into owner_notices (incident, user_id, app, kind, channel, result, detail) values ($1, $2, $3, $4, $5, $6, $7)",
       [incident, user, app, kind, channel, result, detail]);
@@ -281,8 +400,8 @@ export class OwnerNotices {
       console.log(JSON.stringify({ type: "owner_notice_sent", user, app, kind, channel }));
       return true;
     } catch (error) {
-      // 50007: Discord won't let camel DM them (no shared server, DMs closed, or camel not added to their apps). Final.
-      const unreachable = channel === "dm" && error instanceof DiscordApiError && error.code === 50007;
+      // Discord won't let camel DM them (no shared server, DMs closed, or camel not added to their apps). Final.
+      const unreachable = channel === "dm" && error instanceof DiscordApiError && error.code !== undefined && DM_REFUSED.has(error.code);
       await this.record(incident, user, app, kind, channel, unreachable ? "unreachable" : "failed", clip(error, 200));
       console.error(JSON.stringify({ type: "owner_notice_failed", user, app, kind, channel, unreachable, error: clip(error, 200) }));
       return false;
@@ -326,6 +445,7 @@ export class OwnerNotices {
     const { db, publicUrl } = this.options;
     const down = await downApps(db);
     const notices: PlannedNotice[] = [];
+    const reach = new Map((await incidentReach(db, !!this.options.mail)).map(row => [row.incident, row.reach]));
     for (const app of down) {
       const { rows: [user] } = await db.query("select name, email, notify_offline from users where id = $1", [app.owner]);
       const { rows: [incident] } = await db.query("select id, since from app_incidents where app = $1 and resolved_at is null", [app.app]);
@@ -333,7 +453,10 @@ export class OwnerNotices {
       const tried = incident ? await this.tries(incident.id, "offline") : { dm: [], email: [] };
       const optedOut = user?.notify_offline === false;
       const skip = async (channel: Channel) => optedOut ? "opted out" : await this.toldLately(app.owner, app.app, channel, incident?.id ?? 0);
-      const dmSkip = finished(tried.dm) ? null : await skip("dm");
+      const dmSkip = finished(tried.dm) ? null : (await skip("dm")) ?? (incident ? await this.refusedLately(app.owner, incident.id) : null);
+      const { rows: [lastDm] } = incident
+        ? await db.query("select detail from owner_notices where incident = $1 and kind = 'offline' and channel = 'dm' and detail is not null order by id desc limit 1", [incident.id])
+        : { rows: [] };
       const emailSkip = !user?.email || finished(tried.email) ? null : await skip("email");
       const address = user?.email ? maskEmail(user.email) : undefined;
       notices.push({
@@ -341,7 +464,8 @@ export class OwnerNotices {
         app: { id: app.app, name: app.appName },
         bot: { id: app.bot, name: app.botName },
         reason: app.reason, since: since.toISOString(), due: Date.now() - since.getTime() >= NOTICE_LIMITS.downMin * 60_000,
-        dm: finished(tried.dm) ? { state: "done", result: tried.dm.join(", ") }
+        reach: (incident && reach.get(Number(incident.id))) || "waiting",
+        dm: finished(tried.dm) ? { state: "done", result: tried.dm.join(", "), ...(lastDm ? { detail: lastDm.detail } : {}) }
           : dmSkip ? { state: "skipped", result: dmSkip }
           : { state: "would_send", reach: await this.dmReach(app.owner) },
         email: !address ? { state: "no_email" }

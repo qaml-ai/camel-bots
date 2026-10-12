@@ -385,7 +385,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team) });
     opsMcp = createOpsMcp({ db, oauth, team });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
-    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
+    api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team }, ...(apps ? { apps, notices: { db } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) } });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.

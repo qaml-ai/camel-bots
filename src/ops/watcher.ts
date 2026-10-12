@@ -4,6 +4,7 @@ import type { Mailer } from "../api/issue-reports.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
 import * as Q from "./queries.ts";
+import { reachSummary } from "./owner-notices.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -436,6 +437,7 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
       where e.at > now() - interval '24 hours' group by 1, 2 having count(*) filter (where not e.ok) > 0 order by failed desc limit 10`),
   ]);
   const t = totals.rows[0];
+  const notices = await reachSummary(db, true);
   const [spend, servers] = await Promise.all([external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend"), external<{ count: number }>(db, "guild_count")]);
   const open = findings.filter(finding => !finding.resolvedAt);
   const { funnel } = signups;
@@ -457,6 +459,8 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
     "",
     "Bots that need attention (failures today):",
     ...(attention.rows.length ? attention.rows.map(row => `  @${row.name}: ${row.failed} of ${row.n} events failed`) : ["  none"]),
+    "",
+    `Own apps down: ${notices.down}. Owners not reached (camel can't DM them, no email): ${notices.unreachedOwners}${notices.unreachedOwners ? " (scripts/ops.ts notices)" : ""}.`,
     "",
     `Open findings: ${open.length}`,
     ...open.map(finding => `  [${finding.severity}] ${finding.summary} (since ${finding.openedAt})`),

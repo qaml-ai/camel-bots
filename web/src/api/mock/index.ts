@@ -197,6 +197,38 @@ export const mockApi: Api = {
     if (patch.notifyOffline !== undefined) ME.notifyOffline = patch.notifyOffline;
     return { ...clone(ME), ops: onTeam };
   },
+  // Like the server: an own app running a bot that isn't ready is down; once ready again, back, until dismissed.
+  async problems() {
+    await latency();
+    const list = (state.problems ??= []);
+    for (const { app } of state.apps) {
+      if (!app.botId || app.status === "ready" || list.some((problem) => problem.appId === app.id && !problem.back)) continue;
+      list.push({ id: String(list.length + 1), appId: app.id, botId: app.botId, reason: app.status === "disabled" ? "disabled" : "needs_token", since: app.updatedAt });
+    }
+    for (const problem of list) {
+      const app = state.apps.find((entry) => entry.app.id === problem.appId)?.app;
+      if (!app || app.botId !== problem.botId) problem.dismissed = true;
+      else if (app.status === "ready") problem.back = true;
+    }
+    save(state);
+    return list
+      .filter((problem) => !problem.dismissed)
+      .map((problem) => {
+        const app = state.apps.find((entry) => entry.app.id === problem.appId)!.app;
+        return {
+          id: problem.id, bot: { id: problem.botId, name: find(problem.botId).bot.name }, app: { id: app.id, name: app.name },
+          reason: problem.reason, since: problem.since, detail: null, state: problem.back ? ("back" as const) : ("down" as const),
+        };
+      });
+  },
+  async dismissProblem(id) {
+    await latency();
+    const problem = state.problems?.find((entry) => entry.id === id && !entry.dismissed);
+    if (!problem) throw new ApiError(404, "not_found", `No problem ${id}`);
+    if (!problem.back) throw new ApiError(409, "still_down", "It's still down: it can be dismissed once it's back");
+    problem.dismissed = true;
+    save(state);
+  },
   signIn() {
     state.signedIn = true;
     save(state);

@@ -23,6 +23,15 @@ export const OpsRows = z.object({
   summary: z.record(z.string(), z.unknown()).optional().describe("health only: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
+export const OwnerProblem = z.object({
+  id: z.string().describe("The incident's id: dismiss it with this once it's back"),
+  bot: z.object({ id: z.string(), name: z.string() }),
+  app: z.object({ id: z.string(), name: z.string() }).describe("The user's own Discord app the bot runs on"),
+  reason: z.enum(["needs_token", "disabled", "offline"]).describe("needs_token: Discord stopped accepting the app's token; disabled: the app is turned off; offline: it can't connect to Discord"),
+  since: z.string().describe("When it went down"),
+  detail: z.string().nullable().describe("offline: the gateway's reason, in words"),
+  state: z.enum(["down", "back"]).describe("back: it cleared after they saw it down; dismissable"),
+}).meta({ id: "OwnerProblem" });
 
 export const Guild = z.object({
   id: snowflake, name: z.string(), iconUrl: z.string().nullable(),

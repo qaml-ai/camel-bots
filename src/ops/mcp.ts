@@ -89,7 +89,7 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
 
   define({
     name: "health", title: "Nodes and health",
-    description: "One row per node seen in the last hour: node, live, bots (held), sha and started_at (the release it runs, since when) and gateway (its shared-gateway shards). Beside the rows, summary: open_findings, camelrun_spent_usd and camelrun_cap_usd this month, guilds (the camel app's servers), and the shared gateway's closes, stalls and fatal closes in 24 h.",
+    description: "One row per node seen in the last hour: node, live, bots (held), sha and started_at (the release it runs, since when) and gateway (its shared-gateway shards). Beside the rows, summary: open_findings, camelrun_spent_usd and camelrun_cap_usd this month, guilds (the camel app's servers), the shared gateway's closes, stalls and fatal closes in 24 h, own_apps_down (own apps whose bot is down now) and owners_unreached (owners of those no DM or email reached: they only learn it on the site).",
     input: z.object({}),
     async run() {
       const health = await Q.health(db);
@@ -100,6 +100,7 @@ export function opsTools(db: Db, team: string[]): OpsTool<any>[] {
           open_findings: health.openFindings, camelrun_spent_usd: health.camelRunSpend?.spentUsd ?? null, camelrun_cap_usd: health.camelRunSpend?.capUsd ?? null,
           guilds: health.guilds?.count ?? null, gateway_closed_24h: gateway("gateway_closed"), gateway_stalled_24h: gateway("gateway_stalled"), gateway_fatal_24h: gateway("gateway_fatal"),
           last_deploy: health.deploys[0] ? { sha: health.deploys[0].sha, at: health.deploys[0].firstAt } : null,
+          own_apps_down: health.ownerNotices.down, owners_unreached: health.ownerNotices.unreachedOwners,
         },
       };
     },

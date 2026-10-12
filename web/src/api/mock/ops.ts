@@ -126,6 +126,7 @@ function build(now: number): OpsData {
     summary: {
       open_findings: 2, camelrun_spent_usd: 521.4, camelrun_cap_usd: 1_000, guilds: 63, gateway_closed_24h: 1, gateway_stalled_24h: 0, gateway_fatal_24h: 0,
       last_deploy: { sha: "d751562", at: iso(now - 9 * HOUR) },
+      own_apps_down: 4, owners_unreached: 3,
     },
   };
   return { users, bots, signups, hours, findings, health };

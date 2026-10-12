@@ -49,7 +49,8 @@ export class DiscordApiError extends Error {
   constructor(method: string, route: string, status: number, body: unknown) {
     const code = typeof body === "object" && body !== null && typeof (body as { code?: unknown }).code === "number" ? (body as { code: number }).code : undefined;
     const message = typeof body === "object" && body !== null && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "";
-    super(`Discord ${method} ${route} failed: ${status}${code !== undefined ? ` (${code})` : ""}${message ? ` ${message}` : ""}`);
+    // The REST client's routes start with their method ("POST /channels/123/messages"): said once.
+    super(`Discord ${route.startsWith(`${method} `) ? route : `${method} ${route}`} failed: ${status}${code !== undefined ? ` (${code})` : ""}${message ? ` ${message}` : ""}`);
     this.name = "DiscordApiError";
     this.status = status;
     this.code = code;

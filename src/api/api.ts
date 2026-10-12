@@ -13,6 +13,7 @@ import type { Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
 import type { OAuth } from "./oauth.ts";
 import { opsTools } from "../ops/mcp.ts";
+import { dismissProblem, ownerProblems } from "../ops/owner-notices.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import * as S from "./schemas.ts";
 
@@ -37,6 +38,11 @@ export interface ApiConfig {
    * of `team` (OPS_MCP_USERS). Absent: those routes answer 404.
    */
   ops?: { db: Db; team: string[] };
+  /**
+   * The owner notices' incidents (src/ops/owner-notices.ts), for GET /api/me/problems: what's wrong with the user's own
+   * apps' bots. Absent (own apps off): none.
+   */
+  notices?: { db: Db };
 }
 
 /**
@@ -339,6 +345,19 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)), ops: team.has(user.id) });
   });
 
+  // What's wrong with the user's own apps' bots, from the owner notices' incidents: shown on home until it clears.
+  route("GET", "/api/me/problems", async (_request, _params, context) => {
+    const { user } = signedIn(context);
+    return ok(S.OwnerProblem.array(), config.notices ? await ownerProblems(config.notices.db, user.id) : []);
+  });
+  route("POST", "/api/me/problems/:id/dismiss", async (_request, params, context) => {
+    const { user } = signedIn(context);
+    const result = config.notices ? await dismissProblem(config.notices.db, user.id, params.id) : "not_found";
+    if (result === "not_found") throw notFound(`No problem ${params.id}`);
+    if (result === "down") throw new ApiError(409, "still_down", "It's still down: it can be dismissed once it's back");
+    return new Response(null, { status: 204 });
+  });
+
   // The team's dashboard: one of /ops/mcp's tools, its arguments from the query (`?days=30`), its answer as is.
   route("GET", "/api/ops/:tool", async (request, params, context) => {
     teamMember(context);
@@ -595,6 +614,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
+  { method: "GET", path: "/api/me/problems", summary: "What's wrong with the user's own apps' bots, from the owner notices' incidents: down now, or back after they saw it down (until dismissed). Seeing one that's down is recorded: they know", response: S.OwnerProblem.array() },
+  { method: "POST", path: "/api/me/problems/{id}/dismiss", summary: "Dismiss a problem once it's back (409 still_down while it isn't; 404 not_found when it isn't theirs)", status: 204 },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
     summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query",

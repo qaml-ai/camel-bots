@@ -70,6 +70,68 @@
         }
       }
     },
+    "/api/me/problems": {
+      "get": {
+        "summary": "What's wrong with the user's own apps' bots, from the owner notices' incidents: down now, or back after they saw it down (until dismissed). Seeing one that's down is recorded: they know",
+        "operationId": "getApiMeProblems",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OwnerProblem"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/problems/{id}/dismiss": {
+      "post": {
+        "summary": "Dismiss a problem once it's back (409 still_down while it isn't; 404 not_found when it isn't theirs)",
+        "operationId": "postApiMeProblemsBy_idDismiss",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ops/{tool}": {
       "get": {
         "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query",
@@ -2442,6 +2504,81 @@
             "type": "boolean"
           }
         }
+      },
+      "OwnerProblem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The incident's id: dismiss it with this once it's back"
+          },
+          "bot": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "app": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "description": "The user's own Discord app the bot runs on"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "needs_token",
+              "disabled",
+              "offline"
+            ],
+            "description": "needs_token: Discord stopped accepting the app's token; disabled: the app is turned off; offline: it can't connect to Discord"
+          },
+          "since": {
+            "type": "string",
+            "description": "When it went down"
+          },
+          "detail": {
+            "nullable": true,
+            "description": "offline: the gateway's reason, in words",
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "down",
+              "back"
+            ],
+            "description": "back: it cleared after they saw it down; dismissable"
+          }
+        },
+        "required": [
+          "id",
+          "bot",
+          "app",
+          "reason",
+          "since",
+          "detail",
+          "state"
+        ]
       },
       "Guild": {
         "type": "object",

@@ -22,6 +22,40 @@ export interface paths {
         patch: operations["patchApiMe"];
         trace?: never;
     };
+    "/api/me/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What's wrong with the user's own apps' bots, from the owner notices' incidents: down now, or back after they saw it down (until dismissed). Seeing one that's down is recorded: they know */
+        get: operations["getApiMeProblems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/problems/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss a problem once it's back (409 still_down while it isn't; 404 not_found when it isn't theirs) */
+        post: operations["postApiMeProblemsBy_idDismiss"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/{tool}": {
         parameters: {
             query?: never;
@@ -806,6 +840,33 @@ export interface components {
         UpdateMe: {
             notifyOffline?: boolean;
         };
+        OwnerProblem: {
+            /** @description The incident's id: dismiss it with this once it's back */
+            id: string;
+            bot: {
+                id: string;
+                name: string;
+            };
+            /** @description The user's own Discord app the bot runs on */
+            app: {
+                id: string;
+                name: string;
+            };
+            /**
+             * @description needs_token: Discord stopped accepting the app's token; disabled: the app is turned off; offline: it can't connect to Discord
+             * @enum {string}
+             */
+            reason: "needs_token" | "disabled" | "offline";
+            /** @description When it went down */
+            since: string;
+            /** @description offline: the gateway's reason, in words */
+            detail: string | null;
+            /**
+             * @description back: it cleared after they saw it down; dismissable
+             * @enum {string}
+             */
+            state: "down" | "back";
+        };
         Guild: {
             id: string;
             name: string;
@@ -1480,6 +1541,64 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Me"];
                 };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiMeProblems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerProblem"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeProblemsBy_idDismiss: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error */
             default: {

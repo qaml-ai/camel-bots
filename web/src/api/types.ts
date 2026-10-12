@@ -19,6 +19,21 @@ export const meSchema = z.object({
 export type Me = z.infer<typeof meSchema>;
 
 /**
+ * One of the person's bots on its own Discord app that is down, or back after they saw it down (GET /api/me/problems):
+ * the owner notices' incidents (src/ops/owner-notices.ts). `back` is dismissable; `down` isn't.
+ */
+export const ownerProblemSchema = z.object({
+  id: z.string(),
+  bot: z.object({ id: z.string(), name: z.string() }),
+  app: z.object({ id: z.string(), name: z.string() }),
+  reason: z.enum(["needs_token", "disabled", "offline"]),
+  since: time,
+  detail: z.string().nullable(),
+  state: z.enum(["down", "back"]),
+});
+export type OwnerProblem = z.infer<typeof ownerProblemSchema>;
+
+/**
  * The team's dashboard (`/ops`): what /ops/mcp's tools answer (GET /api/ops/:tool), row for row. Counts, names and
  * times only. Times are ISO strings or null.
  */
@@ -49,6 +64,8 @@ export const opsHealthSchema = z.object({
   summary: z.object({
     open_findings: z.number(), camelrun_spent_usd: z.number().nullable(), camelrun_cap_usd: z.number().nullable(), guilds: z.number().nullable(),
     gateway_closed_24h: z.number(), gateway_stalled_24h: z.number(), gateway_fatal_24h: z.number(), last_deploy: z.object({ sha: z.string().nullable(), at }).nullable(),
+    /** Own apps whose bot is down now, and the owners of those no DM or email reached (they learn it only on the site). */
+    own_apps_down: z.number().optional(), owners_unreached: z.number().optional(),
   }),
 });
 export type OpsHealth = z.infer<typeof opsHealthSchema>;
