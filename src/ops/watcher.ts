@@ -2,6 +2,7 @@ import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import type { Mailer } from "../api/issue-reports.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
+import { providerRefusal } from "../app/refusal.ts";
 import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
 import * as Q from "./queries.ts";
 
@@ -37,6 +38,8 @@ export const THRESHOLDS = Object.freeze({
   funnel: { afterMin: 30, untilMin: 90 },
   /** A bot's mass moderation: `actions` bans, kicks and timeouts in `windowMin` (told, never stopped). */
   massModeration: { windowMin: 10, actions: 50 },
+  /** A bot's sends refused for Missing Permissions (50013): `failures` in `windowMin`. */
+  missingPermissions: { windowMin: 60, failures: 3 },
   /** A drain that took longer than this. */
   drainMs: 90_000,
   /** camelRun's spend this UTC month against the tenant's cap (maxMonthlyCost): warn at `warn`, critical at `critical`. */
@@ -100,7 +103,7 @@ export interface Finding {
 export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date } = {}): Promise<Finding[]> {
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db), massModeration(db), camelRunSpend(db, options.now ?? new Date()), guilds(db)]);
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, options.now ?? new Date()), guilds(db)]);
   return results.flat();
 }
 
@@ -131,6 +134,24 @@ async function massModeration(db: Db): Promise<Finding[]> {
     key: `mass_moderation:${row.bot}`, check: "mass_moderation", severity: "warn",
     summary: `@${row.name ?? row.bot}: ${row.n} bans, kicks and timeouts in ${windowMin} min (${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
     detail: { bot: row.bot, actions: row.actions, guilds: row.guilds },
+  }));
+}
+
+/**
+ * Bots whose sends Discord refused for permissions (50013): their app's role lacks Send Messages, or View Channel, in a
+ * channel, and a channel it can't view sends it no messages either, while slash commands work. An own-app bot's page
+ * names the channel and what to allow (src/discord/reach.ts).
+ */
+async function missingPermissions(db: Db): Promise<Finding[]> {
+  const { windowMin, failures } = THRESHOLDS.missingPermissions;
+  const { rows } = await db.query(`
+    select e.bot, d.name, count(*)::int as n, count(distinct e.channel)::int as channels from bot_events e join discord_bots d using (bot)
+    where e.at > now() - make_interval(mins => $1) and not e.ok and e.error like '%(50013) Missing Permissions%'
+    group by 1, 2 having count(*) >= $2`, [windowMin, failures]);
+  return rows.map(row => ({
+    key: `missing_permissions:${row.bot}`, check: "missing_permissions", severity: "warn" as const,
+    summary: `@${row.name}: ${row.n} sends refused for Missing Permissions in ${row.channels} channel${row.channels === 1 ? "" : "s"} (in ${windowMin} min)`,
+    detail: { bot: row.bot, refused: row.n, channels: row.channels },
   }));
 }
 
@@ -234,18 +255,41 @@ async function builder(db: Db): Promise<Finding[]> {
     key: `builder_tool:${row.tool}`, check: "builder_tool", severity: "warn",
     summary: `camel-builder tool ${row.tool}: ${row.n} errors for ${row.users} people in ${windowMin} min`, detail: { tool: row.tool, errors: row.n, users: row.users, example: row.example },
   }));
-  const { rows: [turns] } = await db.query(`
-    select count(*)::int as n, count(distinct subject)::int as users, (array_agg(detail->>'error' order by id desc))[1] as example
-    from ops_events where kind = 'builder_turn_error' and at > now() - make_interval(mins => $1)`, [windowMin]);
-  if (turns.n >= turnErrors) {
-    findings.push({ key: "builder_turns", check: "builder_turns", severity: "warn", summary: `camel-builder: ${turns.n} turns failed for ${turns.users} people in ${windowMin} min`, detail: { failed: turns.n, users: turns.users, example: turns.example } });
+  // Today's failed turns (UTC), the provider's refusals told apart: those are its safety filter, not our failures.
+  const { rows: turns } = await db.query(`
+    select e.subject, u.name, e.detail, e.at > now() - make_interval(mins => $1) as recent from ops_events e left join users u on u.id = e.subject
+    where e.kind = 'builder_turn_error' and e.at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc' order by e.id desc`, [windowMin]);
+  const failed = turns.filter(row => row.recent && !turnRefused(row.detail));
+  if (failed.length >= turnErrors) {
+    const people = new Set(failed.map(row => row.subject)).size;
+    findings.push({ key: "builder_turns", check: "builder_turns", severity: "warn", summary: `camel-builder: ${failed.length} turns failed for ${people} people in ${windowMin} min`, detail: { failed: failed.length, users: people, example: failed[0].detail?.error ?? null } });
+  }
+  // One per person and day, and only once (so emailed at most once a day each); the digest counts them.
+  const day = new Date().toISOString().slice(0, 10);
+  const refused = new Map<string, { name: string | null; n: number; recent: boolean }>();
+  for (const row of turns.filter(row => turnRefused(row.detail))) {
+    const entry = refused.get(row.subject) ?? { name: row.name ?? null, n: 0, recent: false };
+    entry.n++;
+    entry.recent ||= row.recent;
+    refused.set(row.subject, entry);
+  }
+  for (const [user, entry] of refused) {
+    if (!entry.recent) continue;
+    findings.push({
+      key: `builder_refusals:${user}:${day}`, check: "builder_refusals", severity: "warn", once: true,
+      summary: `camel-builder: the model provider blocked ${entry.n} of ${entry.name ?? user}'s requests today (safety filter)`, detail: { user, blocked: entry.n },
+    });
   }
   return findings;
 }
 
+/** Whether a builder_turn_error event is the provider refusing the turn (flagged when recorded; older ones by their error). */
+const turnRefused = (detail: { refusal?: boolean; error?: string } | null | undefined) => !!detail && (detail.refusal === true || providerRefusal(detail.error));
+
 /**
- * Failed camel-builder turns (stopReason error) of people who sent a message lately, from their histories in camelRun,
- * as `builder_turn_error` events (once each). Bounded: the 20 latest such people, 20 messages each.
+ * Failed camel-builder turns (stopReason error, or refusal) of people who sent a message lately, from their histories in
+ * camelRun, as `builder_turn_error` events (once each; `refusal` when the provider refused it). Bounded: the 20 latest
+ * such people, 20 messages each.
  */
 async function recordBuilderTurnErrors(db: Db, camelRun: CamelRun) {
   const { rows } = await db.query(`
@@ -256,9 +300,12 @@ async function recordBuilderTurnErrors(db: Db, camelRun: CamelRun) {
     const page = await camelRun.history(row.agent, 20, AbortSignal.timeout(10_000)).catch(() => null);
     const messages = (page?.entries ?? []).map(entry => entry.message);
     for (const message of messages) {
-      if (message?.role !== "assistant" || message.stopReason !== "error" || typeof message.timestamp !== "number" || message.timestamp < since) continue;
+      const stopReason: string | undefined = message?.stopReason;
+      if (message?.role !== "assistant" || (stopReason !== "error" && stopReason !== "refusal") || typeof message.timestamp !== "number" || message.timestamp < since) continue;
       const { rowCount } = await db.query("select 1 from ops_events where kind = 'builder_turn_error' and subject = $1 and detail->>'ts' = $2", [row.owner, String(message.timestamp)]);
-      if (!rowCount) await opsEvent(db, "builder_turn_error", row.owner, { ts: String(message.timestamp), error: clip(message.errorMessage ?? "error", 300) });
+      if (!rowCount) await opsEvent(db, "builder_turn_error", row.owner, {
+        ts: String(message.timestamp), error: clip(message.errorMessage ?? stopReason, 300), refusal: providerRefusal(message.errorMessage, stopReason),
+      });
     }
   }
 }
@@ -422,7 +469,7 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
 /** The daily digest's text: users, signups and the funnel, events and top errors, what needs attention. */
 export async function digest(db: Db): Promise<{ subject: string; text: string }> {
   const day = 86400;
-  const [signups, errors, findings, totals, attention] = await Promise.all([
+  const [signups, errors, findings, totals, attention, turnErrors] = await Promise.all([
     Q.signups(db, day), Q.errors(db, day), Q.findings(db, 1),
     db.query(`
       select (select count(*)::int from users) as users,
@@ -434,7 +481,13 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
     db.query(`
       select d.bot, d.name, count(*) filter (where not e.ok)::int as failed, count(*)::int as n from bot_events e join discord_bots d using (bot)
       where e.at > now() - interval '24 hours' group by 1, 2 having count(*) filter (where not e.ok) > 0 order by failed desc limit 10`),
+    // Every failed turn of the day, not errors' latest 20: counted by error, then the provider's refusals told apart.
+    db.query(`
+      select detail->>'refusal' = 'true' as refusal, detail->>'error' as error, count(*)::int as n from ops_events
+      where kind = 'builder_turn_error' and at > now() - interval '24 hours' group by 1, 2`),
   ]);
+  const turnCounts = { failed: 0, blocked: 0 };
+  for (const row of turnErrors.rows) turnCounts[turnRefused({ refusal: row.refusal === true, error: row.error }) ? "blocked" : "failed"] += row.n;
   const t = totals.rows[0];
   const [spend, servers] = await Promise.all([external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend"), external<{ count: number }>(db, "guild_count")]);
   const open = findings.filter(finding => !finding.resolvedAt);
@@ -453,7 +506,7 @@ export async function digest(db: Db): Promise<{ subject: string; text: string }>
     "Top handler errors:",
     ...(errors.handlers.slice(0, 5).map(row => `  ${row.count}x @${row.name ?? row.bot} ${row.kind}: ${row.errorKind || row.reason}`) || []),
     ...(errors.handlers.length ? [] : ["  none"]),
-    `camel-builder tool errors: ${errors.builderTools.reduce((sum, row) => sum + row.count, 0)}; failed turns: ${errors.builderTurns.length}; API 5xx: ${errors.http5xx.reduce((sum, row) => sum + row.count, 0)}; inbox drops: ${errors.inboxDropped.reduce((sum, row) => sum + row.count, 0)}.`,
+    `camel-builder tool errors: ${errors.builderTools.reduce((sum, row) => sum + row.count, 0)}; failed turns: ${turnCounts.failed}; blocked by the provider's safety filter: ${turnCounts.blocked}; API 5xx: ${errors.http5xx.reduce((sum, row) => sum + row.count, 0)}; inbox drops: ${errors.inboxDropped.reduce((sum, row) => sum + row.count, 0)}.`,
     "",
     "Bots that need attention (failures today):",
     ...(attention.rows.length ? attention.rows.map(row => `  @${row.name}: ${row.failed} of ${row.n} events failed`) : ["  none"]),

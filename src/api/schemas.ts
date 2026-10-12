@@ -131,7 +131,7 @@ export const Outcome = z.object({
   cpuMs: z.number().optional(), wallMs: z.number(), logs: z.array(LogLine),
 }).meta({ id: "Outcome" });
 export const PreviewAction = z.object({
-  type: z.enum(["reply", "send", "edit", "react", "agent", "discord"]).describe("agent: a turn agent.send started, whose answer is a run of its own; discord: a thread, channel or permission change, described (`note`), never made"),
+  type: z.enum(["reply", "send", "edit", "delete", "react", "agent", "discord"]).describe("agent: a turn agent.send started, whose answer is a run of its own; discord: a thread, channel or permission change, described (`note`), never made"),
   message: z.record(z.string(), z.unknown()).optional().describe("The message as the bot wrote it, once checked as Discord's would be (files by name, type and size)"),
   id: z.string().optional(), channel: z.string().optional(), messageId: z.string().optional(), emoji: z.string().optional(),
   agent: z.string().optional(), key: z.string().optional(), turn: z.string().optional(), note: z.string().optional(),
@@ -278,6 +278,15 @@ export const BotChanges = z.object({
   capabilities: z.array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "reactions", "members"]), added: z.boolean().describe("Not in the live version") }))
     .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent)"),
 }).meta({ id: "BotChanges" });
+export const BotReach = z.object({
+  blocked: z.array(z.object({
+    guildId: snowflake, channelId: snowflake, channelName: z.string().nullable(),
+    missing: z.array(z.string()).describe("What its app's role lacks there, as Discord's channel settings name it: View Channel (it hears nothing there), Send Messages, Read Message History"),
+  })).describe("Channels it's added to where its own app's role lacks what it needs, as Discord says now"),
+  unheard: z.array(z.object({
+    guildId: snowflake, channelId: snowflake, channelName: z.string().nullable().describe("When the app sees it"), lastAt: z.string().describe("ISO 8601: its owner's latest message there"),
+  })).describe("Channels where its owner wrote in the last day though it isn't added there, so it heard nothing there but mentions (5 at most)"),
+}).meta({ id: "BotReach", description: "Where messages can't reach a bot under its own app; empty for one on the camel app, or while its app isn't ready" });
 export const AppClientSecret = z.object({ secret: z.string().min(1).max(200).describe("From the app's OAuth2 page") }).meta({ id: "AppClientSecret" });
 const image = z.string().max(1_000_000).nullable();
 export const UpdateApp = z.object({

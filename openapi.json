@@ -1653,6 +1653,44 @@
         }
       }
     },
+    "/api/bots/{id}/reach": {
+      "get": {
+        "summary": "Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to",
+        "operationId": "getApiBotsBy_idReach",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotReach"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/changes": {
       "get": {
         "summary": "What publishing now would release: the next version and the code files changed since the live one",
@@ -3103,6 +3141,7 @@
               "reply",
               "send",
               "edit",
+              "delete",
               "react",
               "agent",
               "discord"
@@ -4270,6 +4309,82 @@
           "files",
           "capabilities"
         ]
+      },
+      "BotReach": {
+        "type": "object",
+        "properties": {
+          "blocked": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "guildId": {
+                  "type": "string",
+                  "pattern": "^\\d{15,21}$"
+                },
+                "channelId": {
+                  "type": "string",
+                  "pattern": "^\\d{15,21}$"
+                },
+                "channelName": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "missing": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "What its app's role lacks there, as Discord's channel settings name it: View Channel (it hears nothing there), Send Messages, Read Message History"
+                }
+              },
+              "required": [
+                "guildId",
+                "channelId",
+                "channelName",
+                "missing"
+              ]
+            },
+            "description": "Channels it's added to where its own app's role lacks what it needs, as Discord says now"
+          },
+          "unheard": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "guildId": {
+                  "type": "string",
+                  "pattern": "^\\d{15,21}$"
+                },
+                "channelId": {
+                  "type": "string",
+                  "pattern": "^\\d{15,21}$"
+                },
+                "channelName": {
+                  "nullable": true,
+                  "description": "When the app sees it",
+                  "type": "string"
+                },
+                "lastAt": {
+                  "type": "string",
+                  "description": "ISO 8601: its owner's latest message there"
+                }
+              },
+              "required": [
+                "guildId",
+                "channelId",
+                "channelName",
+                "lastAt"
+              ]
+            },
+            "description": "Channels where its owner wrote in the last day though it isn't added there, so it heard nothing there but mentions (5 at most)"
+          }
+        },
+        "required": [
+          "blocked",
+          "unheard"
+        ],
+        "description": "Where messages can't reach a bot under its own app; empty for one on the camel app, or while its app isn't ready"
       },
       "AppClientSecret": {
         "type": "object",

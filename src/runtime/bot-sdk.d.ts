@@ -243,6 +243,8 @@ declare module "camel-bots" {
       send(channel: Snowflake, message: Message): Promise<{ id: Snowflake }>;
       /** Edit one of the bot's messages: on a component's event, `edit(event.message.id, …)` updates its message. */
       edit(messageId: Snowflake, message: Message, channel?: Snowflake): Promise<void>;
+      /** Delete one of the bot's own messages (never anyone else's): `delete(event.message.id)` removes a component's message. */
+      delete(messageId: Snowflake, channel?: Snowflake): Promise<void>;
       /** React to a message: the event's, by default. */
       react(emoji: string, messageId?: Snowflake, channel?: Snowflake): Promise<void>;
       // Threads and channels need `channels: true` in the manifest; fetchMessages needs `history: true`. "The bot's

@@ -25,6 +25,7 @@ export type PreviewAction =
   | { type: "reply"; id: Snowflake; message: PreviewMessage }
   | { type: "send"; id: Snowflake; channel: Snowflake; message: PreviewMessage; warning?: string }
   | { type: "edit"; channel: Snowflake; messageId: Snowflake; message: PreviewMessage; warning?: string }
+  | { type: "delete"; channel: Snowflake; messageId: Snowflake; warning?: string }
   | { type: "react"; channel: Snowflake; messageId: Snowflake; emoji: string; warning?: string }
   /** A turn its agent.send started, whose answer is a run of its own. */
   | { type: "agent"; agent: string; key: string; turn: string }
@@ -149,6 +150,12 @@ export class RecordingDiscordHost implements DiscordHost {
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
     const target = this.channel(channel);
     this.actions.push({ type: "edit", channel: target, messageId, message: this.message(message, false), ...await this.warning(target) });
+  }
+
+  async delete(channel: Snowflake, messageId: Snowflake) {
+    if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
+    const target = this.channel(channel);
+    this.actions.push({ type: "delete", channel: target, messageId, ...await this.warning(target) });
   }
 
   async react(channel: Snowflake, messageId: Snowflake, emoji: string) {

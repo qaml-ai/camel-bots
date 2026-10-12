@@ -1,7 +1,7 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
   OpsBot, OpsFinding, OpsHealth, OpsHour, OpsSignup, OpsUser,
-  Activity, AppCheck, BotChanges, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
+  Activity, AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -89,6 +89,8 @@ export interface Api {
   installUrl(id: string, guildId?: string): Promise<string>;
   /** What publishing now would release. */
   changes(id: string): Promise<BotChanges>;
+  /** Where messages can't reach it (a bot under its own app). */
+  reach(id: string): Promise<BotReach>;
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;
   unbind(id: string, guildId: string, channelId: string): Promise<void>;
 

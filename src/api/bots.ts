@@ -22,6 +22,8 @@ import { PreviewRuns, type PreviewActor, type PreviewRun, type PreviewRunRequest
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, uniqueName } from "./names.ts";
 import { zip } from "./zip.ts";
 import { notAddedChannel } from "../discord/manage.ts";
+import { channelPermissions, missingIn, type RawOverwrite, type RawRole } from "../discord/reach.ts";
+import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
 
 export const ENTRY = "bot.ts";
@@ -1022,6 +1024,53 @@ export class Bots {
     return channels.filter(channel => channel.type === 0 || channel.type === 5)
       .sort((a, b) => { const [x, y] = [order(a), order(b)]; return x[0] - y[0] || x[1] - y[1]; })
       .map(channel => ({ id: channel.id, name: channel.name, category: (channel.parent_id && categories.get(channel.parent_id)?.name) || null }));
+  }
+
+  /**
+   * Where messages can't reach a bot under its own app though its owner may expect them to (src/discord/reach.ts), for
+   * its page: its channels where that app's role lacks View Channel, Send Messages or Read Message History, as Discord
+   * says now (`blocked`), and channels of its servers where its owner wrote in the last day though it isn't added there
+   * (`unheard`). Nothing for a bot on the camel app, or while its app isn't ready (its page says that instead).
+   */
+  async reach(user: string, bot: string) {
+    const listed = await this.get(user, bot);
+    const blocked: Array<{ guildId: string; channelId: string; channelName: string | null; missing: string[] }> = [];
+    const unheard: Array<{ guildId: string; channelId: string; channelName: string | null; lastAt: string }> = [];
+    if (!listed.app || listed.app.status !== "ready" || !this.deps.admin.apps) return { blocked, unheard };
+    const { rows } = await this.deps.db.query(`
+      select u.guild, u.channel, u.last_at from bot_unheard_channels u
+      where u.bot = $1 and u.last_at > now() - interval '1 day'
+        and not exists (select 1 from discord_bindings g where g.bot = u.bot and g.guild = u.guild and u.channel = any(g.channels))
+      order by u.last_at desc limit 5`, [bot]);
+    let client: AppClient;
+    try { client = await this.deps.admin.apps.client(listed.app.id); }
+    catch { return { blocked, unheard }; }
+    const guilds = new Set([...listed.bindings.map(binding => binding.guildId), ...rows.map(row => row.guild as string)]);
+    for (const guild of guilds) {
+      let channels: Array<{ id: string; name: string; permission_overwrites?: RawOverwrite[] }> = [];
+      try {
+        const [roles, member, found] = await Promise.all([
+          client.rest.get<RawRole[]>(`/guilds/${guild}/roles`),
+          client.rest.get<{ roles: string[] }>(`/guilds/${guild}/members/${client.botUserId}`),
+          client.rest.get<typeof channels>(`/guilds/${guild}/channels`),
+        ]);
+        channels = found;
+        for (const binding of listed.bindings.filter(entry => entry.guildId === guild)) {
+          // A thread, or a channel since deleted: not one to check here.
+          const channel = channels.find(entry => entry.id === binding.channelId);
+          if (!channel) continue;
+          const missing = missingIn(channelPermissions(guild, roles, { id: client.botUserId, roles: member.roles }, channel.permission_overwrites ?? []));
+          if (missing.length) blocked.push({ guildId: guild, channelId: channel.id, channelName: channel.name, missing });
+        }
+      } catch (error) {
+        // Not in that server (its page says so), or Discord failed: nothing to say of its channels there.
+        console.error(JSON.stringify({ type: "reach_failed", bot, guild, error: error instanceof DiscordApiError ? `${error.status} ${error.code ?? ""}`.trim() : (error as Error).name }));
+      }
+      for (const row of rows.filter(entry => entry.guild === guild)) {
+        unheard.push({ guildId: guild, channelId: row.channel, channelName: channels.find(entry => entry.id === row.channel)?.name ?? null, lastAt: iso(row.last_at) });
+      }
+    }
+    return { blocked, unheard };
   }
 
   private async channel(guild: string, channel: string, bot: string) {

@@ -13,6 +13,7 @@ export const keys = {
   bots: ["bots"] as const,
   bot: (id: string) => ["bots", id] as const,
   check: (id: string) => ["bots", id, "check"] as const,
+  reach: (id: string) => ["bots", id, "reach"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
   events: (id: string) => ["bots", id, "events"] as const,
   logs: (id: string) => ["bots", id, "logs"] as const,
@@ -50,7 +51,9 @@ export const useBuilderBudget = () => useQuery({ queryKey: keys.builderBudget, q
 /** The schedules and alarms a bot set in its test channel. */
 export const usePreviewSchedules = (id: string) => useQuery({ queryKey: keys.previewSchedules(id), queryFn: () => api.previewSchedules(id) });
 /** The draft's commands (for the preview's autocomplete) and any problems. */
-export const useCheck = (id: string) => useQuery({ queryKey: keys.check(id), queryFn: () => api.check(id) });
+export const useCheck = (id: string, enabled = true) => useQuery({ queryKey: keys.check(id), queryFn: () => api.check(id), enabled });
+/** Where messages can't reach a bot under its own app, as Discord says now (not retried: the notice just doesn't show). */
+export const useReach = (id: string, enabled = true) => useQuery({ queryKey: keys.reach(id), queryFn: () => api.reach(id), enabled, retry: false });
 export const useVersions = (id: string) => useQuery({ queryKey: keys.versions(id), queryFn: () => api.versions(id) });
 export const useEvents = (id: string) => useQuery({ queryKey: keys.events(id), queryFn: () => api.events(id) });
 

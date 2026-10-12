@@ -269,7 +269,7 @@ export type EventOutcome = z.infer<typeof outcomeSchema>;
 
 export const previewActionSchema = z.object({
   /** agent: a turn the handler's agent.send started, whose answer is a run of its own; discord: a thread or channel change, only described (`note`). */
-  type: z.enum(["reply", "send", "edit", "react", "agent", "discord"]),
+  type: z.enum(["reply", "send", "edit", "delete", "react", "agent", "discord"]),
   /** As Discord would get it; anything the preview can't draw becomes a note instead. */
   message: z.unknown().optional().transform((message): OutgoingMessage | undefined => {
     if (message === undefined) return undefined;
@@ -406,6 +406,16 @@ export const botChangesSchema = z.object({
     .transform((list) => list ?? []),
 });
 export type BotChanges = z.output<typeof botChangesSchema>;
+
+/**
+ * Where messages can't reach a bot under its own app (GET /api/bots/:id/reach): its channels its app's role lacks
+ * View Channel, Send Messages or Read Message History in, and channels its owner wrote in today that it isn't added to.
+ */
+export const botReachSchema = z.object({
+  blocked: z.array(z.object({ guildId: z.string(), channelId: z.string(), channelName: z.string().nullable(), missing: z.array(z.string()) })),
+  unheard: z.array(z.object({ guildId: z.string(), channelId: z.string(), channelName: z.string().nullable(), lastAt: z.string() })),
+});
+export type BotReach = z.output<typeof botReachSchema>;
 
 /** An event the bot handled. */
 export const activitySchema = z.object({
