@@ -356,12 +356,14 @@ test("the servers tool: one row per Discord server, its apps' rows merged, bigge
     ($1, $4, 'Ana''s other place', true, 8, null, null, $7, null, null, ${old}),
     ($1, $8, 'Left too', false, 9, null, null, null, null, null, ${old}),
     ($9, $10, 'Broken app''s', true, 99999, null, null, null, null, null, ${old})`, [DICEY, ZED, big, appOnly, STRANGER, BEN, ANA, guildId(16), BROKEN, guildId(17)]);
-  // Reader one used dice and zed: one person reached, not two.
-  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, at) values
-    ('b1', 1, 'command', true, 1, 'n', '400000000000000001', now() - interval '1 hour'), ('b1', 1, 'message', true, 1, 'n', '400000000000000002', now() - interval '2 days'),
-    ('b1', 1, 'message', false, 1, 'n', '400000000000000001', now() - interval '3 days'), ('b1', 1, 'message', true, 1, 'n', '400000000000000003', now() - interval '10 days'),
-    ('b1', 1, 'schedule', true, 1, 'n', null, now() - interval '1 day'), ('b3', 1, 'command', true, 1, 'n', '400000000000000004', now() - interval '1 hour'),
-    ('b4', 1, 'command', true, 1, 'n', '400000000000000001', now() - interval '1 hour')`);
+  // Reader one used dice and zed: one person reached, not two. Used events only (the bots tool's): a failure, and a
+  // message dice only heard, aren't.
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, acted, at) values
+    ('b1', 1, 'command', true, 1, 'n', '400000000000000001', false, now() - interval '1 hour'), ('b1', 1, 'message', true, 1, 'n', '400000000000000002', true, now() - interval '2 days'),
+    ('b1', 1, 'message', false, 1, 'n', '400000000000000001', false, now() - interval '3 days'), ('b1', 1, 'message', true, 1, 'n', '400000000000000003', true, now() - interval '10 days'),
+    ('b1', 1, 'message', true, 1, 'n', '400000000000000005', false, now() - interval '2 days'),
+    ('b1', 1, 'schedule', true, 1, 'n', null, true, now() - interval '1 day'), ('b3', 1, 'command', true, 1, 'n', '400000000000000004', false, now() - interval '1 hour'),
+    ('b4', 1, 'command', true, 1, 'n', '400000000000000001', false, now() - interval '1 hour')`);
 
   const rows = await dashboardServers(db, [BEN]);
   assert.deepEqual(rows.map(row => [row.guild, row.apps]), [
@@ -372,11 +374,11 @@ test("the servers tool: one row per Discord server, its apps' rows merged, bigge
     guild: big, name: "Big community!", apps: ["shared camel app", "own app: Dicey", "own app: Zed"],
     members: 11990, online: 880, locale: "fr", community: true, verified_or_partnered: true, boost_tier: 3,
     created: new Date(Number((BigInt(big) >> 22n) + 1420070400000n)).toISOString(), joined_at: "2026-09-01T00:00:00.000Z", counted_at: merged.counted_at,
-    owner_is_builder: true, bots: ["dice", "dicey", "zed"], events_7d: 6, people_reached_7d: 3, team: false,
+    owner_is_builder: true, bots: ["dice", "dicey", "zed"], events_7d: 5, people_reached_7d: 3, team: false,
   }, "the freshest name and locale, the latest counted members, features from the row that has them, the first app's join, all bots");
   assert.ok(Date.now() - Date.parse(merged.counted_at!) < 3700_000 && Date.now() - Date.parse(merged.counted_at!) > 3500_000);
   assert.deepEqual([other.bots, other.owner_is_builder, other.events_7d], [["dicey"], true, 1], "the app's bot's owner owns the server");
-  assert.deepEqual([mine.owner_is_builder, mine.community, mine.verified_or_partnered, mine.locale, mine.team, mine.events_7d], [true, false, false, "pt-BR", false, 4]);
+  assert.deepEqual([mine.owner_is_builder, mine.community, mine.verified_or_partnered, mine.locale, mine.team, mine.events_7d], [true, false, false, "pt-BR", false, 3]);
   assert.deepEqual([team.owner_is_builder, team.members, team.community, team.bots, team.team, team.events_7d], [null, null, null, ["teamtest"], true, 0], "an owner not known yet is null");
   const text = JSON.stringify(rows);
   assert.ok(!text.includes(STRANGER) && !text.includes(ANA) && !text.includes(BEN) && !text.includes("SEALED") && !text.includes("400000000000000001"), "no owner ids, tokens or end users");

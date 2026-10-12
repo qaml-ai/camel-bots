@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
-  activityByHour, count, filterBots, filterUsers, funnel, kpis, nextSort, shortAgo, signupsByDay, sortRows, spend, takeaway, userRows, when, type Sort, type UserRow,
+  ACTIVITY_RANGES, activity, count, filterBots, filterUsers, funnel, kpis, nextSort, shortAgo, signupsByDay, sortRows, spend, takeaway, untracked7d, userRows, when,
+  type ActivityRangeKey, type Sort, type UserRow,
 } from "@/lib/ops";
 import { useTabIdentity, type TabIdentity } from "@/lib/use-tab-identity";
 import { cn } from "@/lib/utils";
@@ -22,10 +23,9 @@ import { NotAllowed } from "./not-allowed";
  */
 
 const SIGNUP_RANGES = [30, 90] as const;
-const ACTIVITY_RANGES = [{ hours: 24, label: "24 h" }, { hours: 72, label: "72 h" }, { hours: 168, label: "7 days" }] as const;
 const FINDINGS_DAYS = 7;
 
-const opsKey = (tool: string, arg?: number) => ["ops", tool, arg ?? null] as const;
+const opsKey = (tool: string, arg?: number | string) => ["ops", tool, arg ?? null] as const;
 /** Kept a minute; not retried on 403 (the main client retries only 5xx). */
 const OPTIONS = { staleTime: 60_000 } as const;
 
@@ -36,7 +36,10 @@ const OPS_TAB: TabIdentity = { title: "Ops · Camel", svg: "/favicon-ops.svg", p
 export function OpsPage() {
   const client = useQueryClient();
   const [signupDays, setSignupDays] = useState<number>(30);
-  const [hours, setHours] = useState<number>(72);
+  const [activityRange, setActivityRange] = useState<ActivityRangeKey>("7d");
+  // What bots saw but didn't act on (messages they didn't answer, schedules that posted nothing): hidden unless asked for.
+  const [showHeard, setShowHeard] = useState(false);
+  const { range } = ACTIVITY_RANGES.find((entry) => entry.key === activityRange)!;
   const [users, bots, health, findings] = useQueries({
     queries: [
       { queryKey: opsKey("users"), queryFn: () => api.ops.users(), ...OPTIONS },
@@ -46,7 +49,7 @@ export function OpsPage() {
     ],
   });
   const signups = useQuery({ queryKey: opsKey("signups_daily", signupDays), queryFn: () => api.ops.signupsDaily(signupDays), ...OPTIONS });
-  const events = useQuery({ queryKey: opsKey("events_hourly", hours), queryFn: () => api.ops.eventsHourly(hours), ...OPTIONS });
+  const events = useQuery({ queryKey: opsKey("events_hourly", activityRange), queryFn: () => api.ops.eventsHourly(range), ...OPTIONS });
   const all = [users, bots, health, findings, signups, events];
   const allowed = !all.some(forbidden);
   // Only the dashboard itself: the "not allowed" page keeps the app's icon and title.
@@ -57,6 +60,8 @@ export function OpsPage() {
   const fetching = all.some((query) => query.isFetching);
 
   const figures = users.data && bots.data ? kpis(users.data, bots.data) : null;
+  const used = events.data ? activity(events.data, range) : null;
+  const untracked = bots.data ? untracked7d(bots.data) : 0;
   return (
     <main className="mx-auto grid w-full max-w-6xl gap-4 px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
@@ -83,7 +88,7 @@ export function OpsPage() {
             ["Built a bot", figures?.built],
             ["Published a bot", figures?.published],
             ["Bots used, last 7 days", figures?.activeBots],
-            ["Bot events, last 7 days", figures?.events],
+            ["Times used, last 7 days", figures?.events],
             ["Own apps needing a token", figures?.needsToken],
           ] as const
         ).map(([label, value], index) => (
@@ -92,9 +97,19 @@ export function OpsPage() {
           </Stat>
         ))}
       </section>
+      {untracked ? (
+        <p className="-mt-2 text-xs text-muted-foreground">
+          This week's usage leaves out {count(untracked)} older events: they came before we kept track of whether bots acted on them. They drop out of
+          the count within a week.
+        </p>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Where outside users drop off" note={`Each step counts users who reached it. "Bot in use" means one of their bots handled an event in the last 7 days.`} query={users}>
+        <Card
+          title="Where outside users drop off"
+          note={`Each step counts users who reached it. "Bot in use" means one of their bots did something in the last 7 days: answered a command or button, responded to a message, or posted on schedule.`}
+          query={users}
+        >
           {users.data ? <FunnelChart steps={funnel(users.data)} /> : null}
         </Card>
         <Card
@@ -109,11 +124,28 @@ export function OpsPage() {
 
       <Card
         title="Bot activity"
-        note="Events handled per hour (UTC) by outside users' bots: messages, commands, buttons, schedules. Failed events on top, in red."
+        note={`Events where outside users' bots did something, per ${range.by === "day" ? "day (UTC days)" : "hour (your time)"}: answered a command or button, responded to a message, or posted on schedule. Failed events on top, in red. Events bots saw but didn't act on are hidden unless you turn them on.`}
         query={events}
-        tools={<Choice label="Activity range" options={ACTIVITY_RANGES.map((range) => ({ value: range.hours, label: range.label }))} value={hours} onChange={setHours} />}
+        tools={
+          <div className="flex flex-wrap items-center gap-3">
+            <label htmlFor="activity-heard" className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Switch id="activity-heard" checked={showHeard} onCheckedChange={setShowHeard} />
+              Show events bots saw but didn't act on
+            </label>
+            <Choice label="Activity range" options={ACTIVITY_RANGES.map((entry) => ({ value: entry.key, label: entry.label }))} value={activityRange} onChange={setActivityRange} />
+          </div>
+        }
       >
-        {events.data ? <ActivityChart bars={activityByHour(events.data, hours)} /> : null}
+        {used ? (
+          <>
+            <ActivityChart data={used} by={range.by} heard={showHeard} />
+            {used.untracked ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {count(used.untracked)} older events aren't shown: they came before we tracked whether bots acted on them.
+              </p>
+            ) : null}
+          </>
+        ) : null}
       </Card>
 
       <section aria-labelledby="health-heading" className="grid gap-3">
@@ -129,7 +161,11 @@ export function OpsPage() {
         </div>
       </section>
 
-      <Card title="Who is doing what" note={`One row per account. "People reached" counts distinct Discord users who used that person's bots in the last 7 days.`} query={users}>
+      <Card
+        title="Who is doing what"
+        note={`One row per account. "Used" counts the times their bots did something in the last 7 days, and "People reached" the distinct Discord users they did it for.`}
+        query={users}
+      >
         {users.data ? <UsersTable rows={userRows(users.data)} /> : null}
       </Card>
       <Card title="Bots" note={`Every bot, newest first. "Runs on" is the shared camel app or the owner's own Discord app.`} query={bots}>
@@ -165,7 +201,7 @@ function Card({ title, note, query, tools, children }: { title: string; note: st
 }
 
 /** A few buttons of which one is on (a range). */
-function Choice<T extends number>({ label, options, value, onChange }: { label: string; options: Array<{ value: T; label: string }>; value: T; onChange: (value: T) => void }) {
+function Choice<T extends number | string>({ label, options, value, onChange }: { label: string; options: Array<{ value: T; label: string }>; value: T; onChange: (value: T) => void }) {
   return (
     <div role="group" aria-label={label} className="flex rounded-md border border-input p-0.5 text-xs">
       {options.map((option) => (
@@ -365,7 +401,7 @@ const USER_COLUMNS: ColumnDef<UserRow>[] = [
   { key: "ref", label: "Came from", wide: true, cell: (row) => row.ref || "direct" },
   { key: "bots", label: "Bots", numeric: true, cell: (row) => count(row.bots) },
   { key: "live_bots", label: "Live", numeric: true, cell: (row) => count(row.live_bots) },
-  { key: "events_7d", label: "Events 7d", numeric: true, cell: (row) => count(row.events_7d) },
+  { key: "events_7d", label: "Used 7d", numeric: true, cell: (row) => count(row.events_7d) },
   { key: "failed_7d", label: "Failed 7d", numeric: true, cell: (row) => failedCell(row.failed_7d) },
   { key: "people_reached_7d", label: "People reached", numeric: true, cell: (row) => count(row.people_reached_7d) },
   { key: "last_bot_event", label: "Last bot activity", wide: true, cell: (row) => shortAgo(row.last_bot_event) },
@@ -385,7 +421,7 @@ const BOT_COLUMNS: ColumnDef<OpsBot>[] = [
   { key: "published", label: "Published", wide: true, cell: (row) => (row.published ? `v${row.live_version}, ${shortAgo(row.published)}` : "draft") },
   { key: "runs_on", label: "Runs on", wide: true, cell: (row) => <Pill>{row.runs_on}</Pill> },
   { key: "servers", label: "Servers", numeric: true, cell: (row) => count(row.servers) },
-  { key: "events_7d", label: "Events 7d", numeric: true, cell: (row) => count(row.events_7d) },
+  { key: "events_7d", label: "Used 7d", numeric: true, cell: (row) => count(row.events_7d) },
   { key: "failed_7d", label: "Failed 7d", numeric: true, cell: (row) => failedCell(row.failed_7d) },
   { key: "people_reached_7d", label: "People reached", numeric: true, cell: (row) => count(row.people_reached_7d) },
   { key: "last_event", label: "Last event", wide: true, cell: (row) => shortAgo(row.last_event) },
