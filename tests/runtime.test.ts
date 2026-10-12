@@ -692,7 +692,7 @@ test("files: a message's files cross by handle, uploaded in chunks; images made 
         await refuse(() => ctx.images.generate({ prompt: "x", images: [{ ...photo, url: "https://example.com/a.png" }] }));
         await refuse(() => ctx.images.generate({ prompt: "x", images: [{ name: "a.gif", data: new Uint8Array([1]) }] }));
         await refuse(() => ctx.images.generate({ prompt: "x", images: [image, image, image, image, image] }));
-        await refuse(() => ctx.discord.send("c2", { files: [{ name: "huge.txt", data: new Uint8Array(10 * 1024 * 1024 + 1) }] }));
+        await refuse(() => ctx.discord.send("c2", { files: [{ name: "huge.txt", data: new Uint8Array(20 * 1024 * 1024 + 1) }] }));
       },
     };
   `);
@@ -722,7 +722,7 @@ test("files: a message's files cross by handle, uploaded in chunks; images made 
     "images[0] must be an attachment of a Discord message (its url on cdn.discordapp.com)",
     "images[0] is of no known type; images to edit are PNG, JPEG or WebP (give its contentType)",
     "images takes at most 4",
-    "a file is 10 MiB at most",
+    "a file is 20 MiB at most",
   ]);
 });
 

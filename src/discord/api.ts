@@ -137,6 +137,8 @@ export const Limits = {
   choiceValue: 100,
   /** Every name, description and value of a command, its subcommands, options and choices, added up. */
   commandTotal: 8000,
+  /** An attachment option's file types. */
+  fileTypes: 10,
   modalTitle: 45,
   modalFields: 5,
   modalLabel: 45,
@@ -278,6 +280,8 @@ export interface RawCommandOptionDef {
   choices?: Array<{ name: string; value: string | number }>;
   options?: RawCommandOptionDef[];
   autocomplete?: boolean;
+  /** Attachment options: the file types the picker offers (Discord's groups, or dot-prefixed extensions). */
+  file_types?: string[];
   /** String options: their length limits. */
   min_length?: number;
   max_length?: number;

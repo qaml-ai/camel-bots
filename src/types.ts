@@ -457,7 +457,7 @@ export interface BotManifest {
   commands?: Array<{
     name: string;
     description: string;
-    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }> }>;
+    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "mentionable" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }>; fileTypes?: string[] }>;
     /** Answer privately: only the user who ran the command sees the replies. */
     ephemeral?: boolean;
     /**

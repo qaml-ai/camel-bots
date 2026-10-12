@@ -361,7 +361,7 @@ export const mockApi: Api = {
   async uploadPreviewFile(id, file, options) {
     await latency();
     find(id);
-    if (file.size > 10 * 1024 * 1024) throw new ApiError(413, "file_too_large", "A file is 10 MB at most, as on Discord");
+    if (file.size > 20 * 1024 * 1024) throw new ApiError(413, "file_too_large", "A file is 20 MB at most, as on Discord");
     return mockRuns.upload(file, options);
   },
   // The test data, as a kv table of what the mock bot keeps.

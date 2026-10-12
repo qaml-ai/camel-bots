@@ -85,7 +85,7 @@ export const realApi: Api = {
     });
     if (!response.ok) {
       const value = (await response.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
-      throw new ApiError(response.status, value.error?.code ?? `http_${response.status}`, value.error?.message ?? (response.status === 413 ? "That file is too large: 10 MB at most, as on Discord." : "The file didn't upload. Try again."));
+      throw new ApiError(response.status, value.error?.code ?? `http_${response.status}`, value.error?.message ?? (response.status === 413 ? "That file is too large: 20 MB at most, as on Discord." : "The file didn't upload. Try again."));
     }
     return previewFileSchema.parse(await response.json());
   },

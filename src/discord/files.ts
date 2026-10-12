@@ -1,6 +1,6 @@
 /**
  * Files on a bot's message, uploaded as Discord attachments (multipart `files[n]`, with `attachments` in the payload).
- * Discord takes 10 MiB a file on an unboosted server and 25 MiB a request; a bot gets 10 files of the types below.
+ * Discord takes 20 MiB a file on an unboosted server (10 until 2026-09-03), and a bot gets 10 files of the types below.
  */
 
 import type { OutgoingFile } from "../types.ts";
@@ -9,8 +9,8 @@ import { ValidationError } from "./validate.ts";
 export const FILE_LIMITS = Object.freeze({
   files: 10,
   /** One file: Discord's limit without a server boost. */
-  bytes: 10 * 1024 * 1024,
-  /** All of a message's files: under Discord's 25 MiB a request, with room for the rest of it. */
+  bytes: 20 * 1024 * 1024,
+  /** All of a message's files: what crosses from the sandbox (codemode's totalToolBytes) and to Discord in one request. */
   totalBytes: 24 * 1024 * 1024,
   name: 100,
 });
