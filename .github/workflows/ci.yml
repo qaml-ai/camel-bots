@@ -36,8 +36,14 @@ jobs:
       - run: chmod +x sandbox/v8-exec/target/release/v8-exec
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
-      - if: runner.environment == 'github-hosted'
-        run: sudo apt-get update -q && sudo apt-get install -yq libsqlite3-dev
+      - name: Ensure SQLite development headers
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 2
+        run: |
+          if ! dpkg-query -W -f='${Status}' libsqlite3-dev 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update -q
+            sudo apt-get install -yq libsqlite3-dev
+          fi
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
