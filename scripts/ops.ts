@@ -228,7 +228,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { findings } = await get("findings");
     if (asJson) return void console.log(JSON.stringify(findings, null, 2));
     table(`${findings.filter((finding: any) => !finding.resolvedAt).length} open, ${findings.filter((finding: any) => finding.resolvedAt).length} resolved in 7 days`, findings.map((finding: any) => ({
-      state: finding.resolvedAt ? "resolved" : "OPEN", severity: finding.severity, check: finding.check, summary: finding.summary,
+      state: finding.resolvedAt ? "resolved" : "OPEN", class: finding.class, severity: finding.severity, check: finding.check, summary: finding.summary,
       opened: ago(finding.openedAt), seen: ago(finding.lastSeenAt), resolved: ago(finding.resolvedAt), emailed: finding.emailed,
     })), 90);
   },

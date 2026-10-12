@@ -73,10 +73,11 @@ const node = await createNode({
   // The web app's API, when PUBLIC_URL is set.
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
   ...(vault ? { apps: { vault } } : {}),
-  // camel-builder's bug reports, emailed through SES when ISSUE_REPORT_TO and ISSUE_REPORT_FROM are set; stored either way.
+  // camel-builder's bug reports are stored and listed in the watcher's daily digest, not emailed one by one (no `to`).
+  // ISSUE_REPORT_FROM and SES send the watcher's and the owner notices' email.
   issueReports: {
     release,
-    ...(env.ISSUE_REPORT_TO && env.ISSUE_REPORT_FROM ? { to: env.ISSUE_REPORT_TO, from: env.ISSUE_REPORT_FROM, mailer: sesMailer() } : {}),
+    ...(env.ISSUE_REPORT_FROM ? { from: env.ISSUE_REPORT_FROM, mailer: sesMailer() } : {}),
   },
   // Operations (docs/operations/observability.md): the operator API with OPS_TOKEN; the watcher's alerts to OPS_ALERT_TO.
   // CAMELRUN_MONTHLY_CAP_USD: the camelRun tenant's monthly cap (its maxMonthlyCost), which the watcher compares spend with.

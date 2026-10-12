@@ -291,11 +291,11 @@ export async function health(db: Db) {
 
 export async function findings(db: Db, days = 7) {
   const { rows } = await db.query(`
-    select id, key, "check", severity, summary, detail, opened_at, last_seen_at, resolved_at, emailed_at, resolved_emailed_at
+    select id, key, "check", severity, class, summary, detail, opened_at, last_seen_at, resolved_at, emailed_at, resolved_emailed_at
     from ops_findings where resolved_at is null or resolved_at > now() - make_interval(days => $1)
     order by resolved_at is null desc, opened_at desc limit 100`, [days]);
   return rows.map(row => ({
-    id: Number(row.id), key: row.key as string, check: row.check as string, severity: row.severity as string, summary: row.summary as string,
+    id: Number(row.id), key: row.key as string, check: row.check as string, severity: row.severity as string, class: row.class as string, summary: row.summary as string,
     detail: row.detail as Record<string, unknown> | null, openedAt: iso(row.opened_at), lastSeenAt: iso(row.last_seen_at), resolvedAt: iso(row.resolved_at),
     emailed: Boolean(row.emailed_at),
   }));
