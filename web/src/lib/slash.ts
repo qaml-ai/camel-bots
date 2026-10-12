@@ -28,6 +28,8 @@ function coerce(option: Option, raw: string): string | number | boolean | Error 
       return /^(true|yes|1)$/i.test(raw) ? true : /^(false|no|0)$/i.test(raw) ? false : new Error(`${option.name} needs true or false`);
     case "user":
     case "channel":
+    case "role":
+    case "mentionable":
       return raw.replace(/^[@#]/, "");
     case "attachment":
       return new Error(`${option.name} is a file: attach it (📎) instead of typing it`);

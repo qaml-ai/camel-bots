@@ -211,9 +211,19 @@ export interface RawInteraction {
     component_type?: number;
     values?: string[];
     components?: RawComponent[];
-    /** What option values name: an attachment option's file, by its id. */
-    resolved?: { attachments?: Record<Snowflake, RawAttachment> };
+    /** What option (and select) values name: an attachment option's file, a user, role or channel, by id. */
+    resolved?: RawResolved;
   };
+}
+
+/** An interaction's resolved ids: only the fields we read. */
+export interface RawResolved {
+  attachments?: Record<Snowflake, RawAttachment>;
+  users?: Record<Snowflake, RawUser>;
+  /** Members of `users` in the guild, without their `user`. */
+  members?: Record<Snowflake, Omit<RawMember, "user">>;
+  roles?: Record<Snowflake, { id: Snowflake; name: string }>;
+  channels?: Record<Snowflake, { id: Snowflake; name?: string; type?: number }>;
 }
 
 export interface RawApplicationCommand {

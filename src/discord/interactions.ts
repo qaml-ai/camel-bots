@@ -16,7 +16,7 @@
 import type { KeyObject } from "node:crypto";
 import type { CommandEvent, InteractionEvent, Snowflake } from "../types.ts";
 import { InteractionType, MessageFlags, ResponseType, displayName, isSnowflake, snowflakeTime, type RawComponent, type RawInteraction } from "./api.ts";
-import { modalResponse, parseModalCustomId, readSubcommand, readTopLevel } from "./commands.ts";
+import { deniedCommand, modalResponse, parseModalCustomId, readResolved, readSubcommand, readTopLevel } from "./commands.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
 import { parseCustomId } from "./validate.ts";
@@ -204,13 +204,18 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
     const read = readTopLevel(interaction.data?.name, interaction.data?.options, interaction.data?.resolved);
     const command = read && (await directory.manifest(bot.id))?.commands?.find((c) => c.name === read.name);
     if (!read || !command) return { ok: false, message: NOT_AVAILABLE };
+    const denied = deniedCommand(command, interaction.member);
+    if (denied) return { ok: false, message: denied };
     if (command.modal) return { ok: true, modal: modalResponse(bot.id, command.name, command.modal) };
-    return { ok: true, event: { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command.ephemeral === true }, name: read.name, options: read.options } };
+    const resolved = readResolved(interaction.data?.resolved);
+    return { ok: true, event: { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command.ephemeral === true }, name: read.name, options: read.options, ...(resolved ? { resolved } : {}) } };
   }
   const modal = interaction.type === InteractionType.MODAL_SUBMIT ? parseModalCustomId(interaction.data?.custom_id ?? "") : null;
   if (modal) {
     if (modal.bot !== bot.id) return { ok: false, message: NOT_OURS };
     const command = (await directory.manifest(bot.id))?.commands?.find((c) => c.name === modal.command);
+    const denied = command && deniedCommand(command, interaction.member);
+    if (denied) return { ok: false, message: denied };
     return {
       ok: true,
       event: { kind: "interaction", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: modal.command, fields: modalFields(bot.id, interaction.data?.components ?? []) },
@@ -247,9 +252,16 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     const sub = readSubcommand(interaction.data.options, interaction.data.resolved);
     if (!bot || !sub) return { ok: false, message: NOT_AVAILABLE };
     const command = (await directory.manifest(bot.id))?.commands?.find((c) => c.name === sub.name);
+    // A subcommand's `requires` is only ours to check: Discord hides the shared app's commands as a whole.
+    const denied = command && deniedCommand(command, interaction.member);
+    if (denied) return { ok: false, message: denied };
     await directory.setDmBot(rawUser.id, bot.id);
     if (command?.modal) return { ok: true, modal: modalResponse(bot.id, command.name, command.modal) };
-    const event: CommandEvent = { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, name: sub.name, options: sub.options };
+    const resolved = readResolved(interaction.data.resolved);
+    const event: CommandEvent = {
+      kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, name: sub.name, options: sub.options,
+      ...(resolved ? { resolved } : {}),
+    };
     return { ok: true, event };
   }
 
@@ -258,6 +270,8 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     const bot = await directory.bot(modal.bot);
     if (!bot || (guild && !(await directory.guildBots(guild)).some((b) => b.bot.id === bot.id))) return { ok: false, message: NOT_AVAILABLE };
     const command = (await directory.manifest(bot.id))?.commands?.find((c) => c.name === modal.command);
+    const denied = command && deniedCommand(command, interaction.member);
+    if (denied) return { ok: false, message: denied };
     await directory.setDmBot(rawUser.id, bot.id);
     const event: InteractionEvent = {
       kind: "interaction",

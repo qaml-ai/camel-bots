@@ -183,7 +183,9 @@ Every handler is optional and async. Every event has `bot`, `guild`, `channel`, 
 `scheduledAt`, `firedAt`, `data` and, for an alarm, `once: true`. Up to 25 commands, 25 options each, 25 choices each.
 Command and option names are 1-32 lowercase letters, digits, `-` or `_`; descriptions 1-100 characters. An
 `attachment` option asks for a file: `{ id, name, url, contentType, size }`, which `ctx.fetch`, `ctx.transcribe` and
-`ctx.images` take within their limits.
+`ctx.images` take within their limits. `user`, `channel`, `role` and `mentionable` options give ids, which
+`event.resolved` names (`users`, `roles`, `channels`: `{ id, name }`). A command's `requires: ["manageMessages"]` (role
+permission names, `manageServer`, `administrator`) keeps it to members who have them.
 
 Each event runs on its own in a fresh sandbox: nothing in memory survives between events. Keep state in `ctx.sql` or
 `ctx.kv`. A handler gets 2 s of CPU and 30 s in all.

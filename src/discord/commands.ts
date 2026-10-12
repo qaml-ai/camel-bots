@@ -9,9 +9,13 @@
  * guild).
  */
 
-import type { BotManifest, BotModal, CommandEvent, Snowflake } from "../types.ts";
-import { ComponentType, Limits, OptionType, ResponseType, type RawApplicationCommand, type RawAttachment, type RawCommandOptionDef } from "./api.ts";
+import type { BotManifest, BotModal, CommandEvent, CommandPermission, Resolved, Snowflake } from "../types.ts";
+import {
+  ComponentType, Limits, OptionType, Permissions, ResponseType, displayName,
+  type RawApplicationCommand, type RawCommandOptionDef, type RawMember, type RawResolved,
+} from "./api.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
+import { ROLE_PERMISSION_BITS } from "./manage.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export class ManifestError extends Error {
@@ -36,14 +40,60 @@ const OPTION_TYPES: Record<ManifestOption["type"], number> = {
   boolean: OptionType.BOOLEAN,
   user: OptionType.USER,
   channel: OptionType.CHANNEL,
+  role: OptionType.ROLE,
+  mentionable: OptionType.MENTIONABLE,
   attachment: OptionType.ATTACHMENT,
 };
+
+/** What a command's `requires` names, in Discord's bits: a role's permissions, Manage Server and Administrator. */
+export const COMMAND_PERMISSION_BITS: Readonly<Record<CommandPermission, bigint>> = Object.freeze({
+  ...ROLE_PERMISSION_BITS,
+  manageServer: Permissions.MANAGE_GUILD,
+  administrator: Permissions.ADMINISTRATOR,
+});
+
+/** Each as Discord's apps say it, for "You need … to use it". */
+const PERMISSION_LABELS: Readonly<Record<CommandPermission, string>> = Object.freeze({
+  view: "View Channel", send: "Send Messages", history: "Read Message History", react: "Add Reactions", attach: "Attach Files",
+  embed: "Embed Links", threads: "Send Messages in Threads", createThreads: "Create Public Threads", externalEmojis: "Use External Emojis",
+  useCommands: "Use Application Commands", connect: "Connect", speak: "Speak", mentionEveryone: "Mention Everyone",
+  manageMessages: "Manage Messages", manageThreads: "Manage Threads", manageChannels: "Manage Channels", manageRoles: "Manage Roles",
+  manageNicknames: "Manage Nicknames", changeNickname: "Change Nickname", kick: "Kick Members", ban: "Ban Members",
+  timeout: "Timeout Members", manageServer: "Manage Server", administrator: "Administrator",
+});
+
+/** A command's `requires` as Discord's `default_member_permissions`: null when it has none (everyone may use it). */
+export function requiredPermissions(command: Pick<ManifestCommand, "requires">): string | null {
+  const bits = (command.requires ?? []).reduce((all, name) => all | (COMMAND_PERMISSION_BITS[name] ?? 0n), 0n);
+  return bits ? bits.toString() : null;
+}
+
+/**
+ * What a member (an interaction's: its `permissions` are theirs in the channel, overwrites included) lacks of what a
+ * command requires, as Discord's apps name it (none when they may use it). Administrator has every permission.
+ */
+export function missingPermissions(command: Pick<ManifestCommand, "requires">, member: RawMember | undefined): string[] {
+  const required = command.requires ?? [];
+  if (!required.length) return [];
+  let has = 0n;
+  try { has = BigInt(member?.permissions ?? "0"); } catch { /* none */ }
+  if (has & Permissions.ADMINISTRATOR) return [];
+  return required.filter((name) => (has & COMMAND_PERMISSION_BITS[name]) !== COMMAND_PERMISSION_BITS[name]).map((name) => PERMISSION_LABELS[name]);
+}
+
+/** What to tell a member who may not use a command (missingPermissions), or null when they may. */
+export function deniedCommand(command: Pick<ManifestCommand, "requires">, member: RawMember | undefined): string | null {
+  const missing = missingPermissions(command, member);
+  return missing.length ? `You need ${missing.join(" and ")} to use this command.` : null;
+}
 
 export interface CommandDef {
   type: 1;
   name: string;
   description: string;
   options: RawCommandOptionDef[];
+  /** Who may use it (and sees it): members with all these permission bits; null, everyone. */
+  default_member_permissions: string | null;
 }
 
 /** Every problem with a manifest for Discord (empty when it is fine). The release flow can show these to the builder. */
@@ -97,6 +147,12 @@ export function manifestProblems(manifest: BotManifest): string[] {
       }
     }
     if (command?.ephemeral !== undefined && typeof command.ephemeral !== "boolean") problems.push(`${at}: ephemeral must be a boolean`);
+    if (command?.requires !== undefined) {
+      const known = Object.keys(COMMAND_PERMISSION_BITS);
+      if (!Array.isArray(command.requires) || !command.requires.length || command.requires.some((name) => !known.includes(name))) {
+        problems.push(`${at}: requires must list permissions among ${known.join(", ")}`);
+      } else if (new Set(command.requires).size !== command.requires.length) problems.push(`${at}: requires names a permission twice`);
+    }
     if (command?.modal !== undefined) {
       if (options.length) problems.push(`${at}: a command with a modal has no options`);
       problems.push(...modalProblems(`${at}.modal`, command.modal));
@@ -181,6 +237,17 @@ function characters(def: { name: string; description: string; options?: RawComma
   return n;
 }
 
+/**
+ * The shared app's one command per bot can only be hidden as a whole (Discord sets who may use a command on the
+ * top-level command, not on its subcommands): from those who lack what every subcommand requires. Each subcommand's
+ * own `requires` is the edge's to check (deniedCommand).
+ */
+function sharedPermissions(commands: ManifestCommand[]): string | null {
+  if (!commands.every((c) => c.requires?.length)) return null;
+  const common = commands.reduce((all, c) => all & BigInt(requiredPermissions(c) ?? "0"), ~0n);
+  return common > 0n ? common.toString() : null;
+}
+
 /** A bot's top-level command, or null when its manifest has no commands. Throws `ManifestError`. */
 export function botCommand(profile: BotProfile, manifest: BotManifest): CommandDef | null {
   const problems = manifestProblems(manifest);
@@ -198,6 +265,7 @@ export function botCommand(profile: BotProfile, manifest: BotManifest): CommandD
       // Discord wants required options first; they are matched by name, so the order is free.
       options: [...(c.options ?? [])].sort((a, b) => Number(!!b.required) - Number(!!a.required)).map(optionDef),
     })),
+    default_member_permissions: sharedPermissions(commands),
   };
   const total = characters(def);
   if (total > Limits.commandTotal) throw new ManifestError([`the commands' names, descriptions and choices add up to ${total} characters; Discord's limit is ${Limits.commandTotal}`]);
@@ -216,6 +284,7 @@ export function appCommands(profile: BotProfile, manifest: BotManifest): AppComm
     name: c.name,
     description: c.description,
     options: [...(c.options ?? [])].sort((a, b) => Number(!!b.required) - Number(!!a.required)).map(optionDef),
+    default_member_permissions: requiredPermissions(c),
     contexts: [0],
     integration_types: [0],
   }));
@@ -236,20 +305,33 @@ export async function syncAppCommands(rest: DiscordRest, applicationId: Snowflak
   const desired = manifest ? appCommands(profile, manifest) : [];
   const path = `/applications/${applicationId}/commands`;
   const existing = (await rest.get<RawApplicationCommand[]>(path)) ?? [];
-  const key = (defs: Array<{ name: string; description: string; options?: RawCommandOptionDef[]; type?: number; contexts?: number[] | null }>) =>
+  const key = (defs: Array<{ name: string; description: string; options?: RawCommandOptionDef[]; type?: number; contexts?: number[] | null; default_member_permissions?: string | null }>) =>
     JSON.stringify(defs.map((d) => [d.type ?? 1, JSON.stringify(d.contexts ?? null), canonical(d)]).sort());
   if (key(existing) === key(desired)) return { changed: false };
   await rest.put(path, { body: desired });
   return { changed: true };
 }
 
-/** What an interaction's data resolves its options' ids to: an attachment option's value is its file's id. */
-export interface ResolvedData { attachments?: Record<Snowflake, RawAttachment> }
+/**
+ * The users, roles and channels Discord resolved, as events carry them (`Resolved`): names only (a member's display
+ * name), never more of anyone's profile. Undefined when there are none.
+ */
+export function readResolved(resolved: RawResolved | undefined): Resolved | undefined {
+  if (!resolved) return undefined;
+  const out: Resolved = {};
+  const users = Object.values(resolved.users ?? {});
+  if (users.length) out.users = Object.fromEntries(users.map((user) => [user.id, { id: user.id, name: displayName(user, resolved.members?.[user.id]), ...(user.bot ? { bot: true } : {}) }]));
+  const roles = Object.values(resolved.roles ?? {});
+  if (roles.length) out.roles = Object.fromEntries(roles.map((role) => [role.id, { id: role.id, name: role.name }]));
+  const channels = Object.values(resolved.channels ?? {});
+  if (channels.length) out.channels = Object.fromEntries(channels.map((channel) => [channel.id, { id: channel.id, name: channel.name ?? "" }]));
+  return Object.keys(out).length ? out : undefined;
+}
 
 type OptionValues = CommandEvent["options"];
 
 /** An option's value as `CommandEvent` carries it: an attachment option's, the file it names (its metadata and CDN URL). */
-function optionValue(o: { type: number; value?: unknown }, resolved: ResolvedData | undefined): OptionValues[string] | undefined {
+function optionValue(o: { type: number; value?: unknown }, resolved: RawResolved | undefined): OptionValues[string] | undefined {
   if (o.type === OptionType.ATTACHMENT) {
     const file = typeof o.value === "string" ? resolved?.attachments?.[o.value] : undefined;
     return file ? { id: file.id, name: file.filename, url: file.url, contentType: file.content_type ?? null, size: file.size } : undefined;
@@ -258,7 +340,7 @@ function optionValue(o: { type: number; value?: unknown }, resolved: ResolvedDat
 }
 
 /** A bring-your-own app's command and its options from an interaction's data, in the shape `CommandEvent` carries. */
-export function readTopLevel(name: string | undefined, options: Array<{ name: string; type: number; value?: unknown }> | undefined, resolved?: ResolvedData): { name: string; options: OptionValues } | null {
+export function readTopLevel(name: string | undefined, options: Array<{ name: string; type: number; value?: unknown }> | undefined, resolved?: RawResolved): { name: string; options: OptionValues } | null {
   if (!name) return null;
   const values: OptionValues = {};
   for (const o of options ?? []) {
@@ -270,7 +352,7 @@ export function readTopLevel(name: string | undefined, options: Array<{ name: st
 }
 
 /** The fields that matter for a diff, in a stable shape, so Discord's defaults and extra fields don't look like changes. */
-export function canonical(def: { name: string; description: string; options?: RawCommandOptionDef[] }): string {
+export function canonical(def: { name: string; description: string; options?: RawCommandOptionDef[]; default_member_permissions?: string | null }): string {
   const options = (os: RawCommandOptionDef[] | undefined): unknown =>
     os?.length
       ? os.map((o) => ({
@@ -283,7 +365,7 @@ export function canonical(def: { name: string; description: string; options?: Ra
           options: options(o.options),
         }))
       : undefined;
-  return JSON.stringify({ name: def.name, description: def.description, options: options(def.options) });
+  return JSON.stringify({ name: def.name, description: def.description, options: options(def.options), permissions: def.default_member_permissions ?? null });
 }
 
 export interface SyncResult {
@@ -399,7 +481,7 @@ export class CommandRegistrar {
 }
 
 /** The subcommand and its options from an interaction's data, in the shape `CommandEvent` carries. */
-export function readSubcommand(options: Array<{ name: string; type: number; value?: unknown; options?: unknown[] }> | undefined, resolved?: ResolvedData): { name: string; options: OptionValues } | null {
+export function readSubcommand(options: Array<{ name: string; type: number; value?: unknown; options?: unknown[] }> | undefined, resolved?: RawResolved): { name: string; options: OptionValues } | null {
   const sub = options?.[0];
   if (!sub || sub.type !== OptionType.SUB_COMMAND) return null;
   const values: OptionValues = {};
