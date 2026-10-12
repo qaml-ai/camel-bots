@@ -269,12 +269,12 @@ test("an app's servers are kept from its GUILD_CREATE, GUILD_UPDATE and GUILD_DE
   // An outage: still installed. A GUILD_CREATE marked unavailable writes nothing either.
   send("GUILD_DELETE", { id: GUILD, unavailable: true });
   send("GUILD_CREATE", { id: "100000000000000002", unavailable: true });
-  // Then the bot is removed from the server; a server it was never in changes nothing.
+  // Then the bot is removed from the server; one it had no row for gets one, not installed (a refresh then knows).
   send("GUILD_DELETE", { id: "100000000000000003" });
   send("GUILD_DELETE", { id: GUILD });
-  await eventually(async () => (await row(GUILD)).installed === false);
+  await eventually(async () => (await row(GUILD)).installed === false && !!(await row("100000000000000003")));
   assert.equal(await row("100000000000000002"), undefined);
-  assert.equal(await row("100000000000000003"), undefined);
+  assert.equal((await row("100000000000000003")).installed, false);
   // And back: installed again, its details kept.
   send("GUILD_CREATE", { id: GUILD, name: "Café", member_count: 40 });
   await eventually(async () => (await row(GUILD)).installed === true);

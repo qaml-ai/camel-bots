@@ -9,27 +9,31 @@ import { clip } from "./events.ts";
 import { TEAM_SQL } from "./queries.ts";
 
 /**
- * What the Discord servers bots are in look like, for the team (migrations/049_guild_details.sql;
+ * What the Discord servers bots are in look like, for the team (migrations/061_guild_details.sql;
  * docs/operations/observability.md): the `servers` tool's rows, and the refresh that keeps their counts.
  *
  * The gateways keep each server's details as its events say them (src/discord/guilds.ts), but only GUILD_CREATE says a
  * member count, and a session handed off on a deploy resumes, so no GUILD_CREATE comes again for servers joined before.
- * So every SERVERS_REFRESH_MS, on the watcher's node (src/ops/watcher.ts `refreshExternal`), `refreshServers` asks
+ * So every SERVERS_REFRESH_MS, on the watcher's node and its own timer (src/ops/watcher.ts), `refreshServers` asks
  * Discord for each app's servers with their approximate member and online counts (GET /users/@me/guilds
  * ?with_counts=true): the shared app's with its token, then each ready own app's with its own, one after another with a
  * gap, through the apps' usual REST clients (their rate limits; a 401 marks an own app's token needs_token, as anywhere).
- * Servers the gateway never told us of are added; ones no longer listed are marked not installed, but only from a
- * complete listing, and never a row the gateway wrote since the listing began (its word is newer). Servers whose
- * owner, locale and boost level were never read (no GUILD_CREATE since this was added) are read one by one
- * (GET /guilds/{id}), a few a refresh. Tokens are never logged or stored here; errors are clipped and redacted.
+ *
+ * The shared app's `discord_guilds.installed` is product state (the server picker, the builder's "add it first"): only
+ * its gateway's GUILD_CREATE and GUILD_DELETE change it, never this. The refresh updates the counts, features and names,
+ * and adds a server the gateway never told us of. An own app's app_guilds rows are ours alone: the refresh marks the
+ * ones no longer listed gone, but only from a complete, non-empty listing, never a row the gateway wrote since the
+ * listing began (its word is newer), and not when more than REMOVE_CAP of them would go (Discord answering short).
+ * Servers whose owner, locale and boost level no event said are read one by one (GET /guilds/{id}), the ones checked
+ * longest ago first, a few a refresh. Tokens are never logged or stored here; errors are clipped and redacted.
  */
 export const SERVERS_REFRESH_MS = 6 * 3600_000;
 
 /** Discord's most servers a page of GET /users/@me/guilds. */
 const PAGE = 200;
-/** Pages read for one app before its listing counts as incomplete (10,000 servers). */
-const MAX_PAGES = 50;
 const INT_MAX = 2_147_483_647;
+/** An own app's servers marked gone in one refresh: at most this share of its servers, or `min`. */
+export const REMOVE_CAP = { share: 0.2, min: 5 };
 
 export interface ServersRefreshOptions {
   /** The shared camel app's REST client. */
@@ -40,9 +44,16 @@ export interface ServersRefreshOptions {
   gapMs?: number;
   /** Servers with no owner known read one by one (GET /guilds/{id}), at most this many per app a refresh (default 100). */
   detailsPerApp?: number;
+  /** Pages read for one app before its listing counts as incomplete (default 50: 10,000 servers). */
+  maxPages?: number;
+  /** Stops it between one request and the next (a drain): what it read so far is kept. */
+  signal?: AbortSignal;
 }
 
-/** What a refresh did: apps listed, failed (logged) and skipped (no longer ready), servers listed, marked gone and detailed. */
+/**
+ * What a refresh did: apps listed, failed (logged) and skipped (no longer ready), servers listed, marked gone and
+ * detailed, and whether `signal` stopped it.
+ */
 export interface ServersRefreshed {
   apps: number;
   failed: number;
@@ -50,6 +61,7 @@ export interface ServersRefreshed {
   guilds: number;
   removed: number;
   detailed: number;
+  stopped: boolean;
 }
 
 interface ListedGuild {
@@ -62,12 +74,12 @@ interface ListedGuild {
 
 /**
  * Every server the app's bot is in, with approximate counts: a page of 200 at a time, each `after` the highest id so
- * far. `complete` is false past MAX_PAGES pages, or when a full page doesn't move on: then nothing is marked gone.
+ * far. `complete` is false past `maxPages` pages, or when a full page doesn't move on: then nothing is marked gone.
  */
-export async function listGuilds(rest: DiscordRest): Promise<{ guilds: ListedGuild[]; complete: boolean }> {
+export async function listGuilds(rest: DiscordRest, maxPages = 50): Promise<{ guilds: ListedGuild[]; complete: boolean }> {
   const listed = new Map<Snowflake, ListedGuild>();
   let after: bigint | null = null;
-  for (let page = 0; page < MAX_PAGES; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const guilds: unknown = await rest.get("/users/@me/guilds", { query: { limit: PAGE, with_counts: true, ...(after !== null ? { after: String(after) } : {}) } });
     if (!Array.isArray(guilds)) throw new Error("Discord's list of servers isn't a list");
     let last: bigint | null = after;
@@ -84,54 +96,70 @@ export async function listGuilds(rest: DiscordRest): Promise<{ guilds: ListedGui
 }
 
 const count = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= INT_MAX ? value : null;
+const failed = (app: Snowflake | null, step: string, error: unknown) =>
+  console.error(JSON.stringify({ type: "ops_servers_refresh_failed", app: app ?? "shared", step, error: clip(error, 200) }));
 
 /**
- * One app's servers, its counts read now: `app` null for the shared app (discord_guilds), else an own app's id
- * (app_guilds). The rows the gateway wrote while the listing was read are left to it.
+ * One app's servers, their counts read now: `app` null for the shared app (discord_guilds, whose `installed` it never
+ * changes), else an own app's id (app_guilds). The rows the gateway wrote while the listing was read are left to it.
  */
-async function refreshApp(db: Db, rest: DiscordRest, app: Snowflake | null, detailsPerApp: number): Promise<{ guilds: number; removed: number; detailed: number }> {
+async function refreshApp(db: Db, rest: DiscordRest, app: Snowflake | null, options: ServersRefreshOptions): Promise<{ guilds: number; removed: number; detailed: number }> {
   const table = app ? "app_guilds" : "discord_guilds";
   const keys = app ? "app, guild" : "guild";
   /** The app's rows only (an own app's): `app = $n`, with the app as the last parameter. */
   const scoped = (params: unknown[]) => ({ where: app ? `app = $${params.length + 1} and ` : "", params: app ? [...params, app] : params });
   // Postgres' clock, as updated_at is: a row written after this is the gateway's newer word.
   const { rows: [{ at: began }] } = await db.query("select clock_timestamp() as at");
-  const { guilds, complete } = await listGuilds(rest);
+  const { guilds, complete } = await listGuilds(rest, options.maxPages);
   const rows = guilds.map((guild) => ({
     guild: guild.id, name: typeof guild.name === "string" ? guild.name : null, features: guildDetails({ features: guild.features }).features ?? null,
     members: count(guild.approximate_member_count), online: count(guild.approximate_presence_count),
   }));
   const ids = rows.map((row) => row.guild);
-  const upsert = scoped([JSON.stringify(rows), began]);
+  // A server added here is in it, so `installed`; one the gateway knows keeps its own (and, for the shared app, its time).
+  const installs = app ? `, installed = true, updated_at = case when ${table}.installed then ${table}.updated_at else now() end` : "";
   await db.query(`
     insert into ${table} (${keys}, name, installed, features, member_count, online_count, counted_at)
     select ${app ? "$3, " : ""}g.guild, coalesce(g.name, ''), true, g.features, g.members, g.online, now()
     from jsonb_to_recordset($1::jsonb) as g (guild text, name text, features text[], members integer, online integer)
     on conflict (${keys}) do update set name = coalesce(nullif(excluded.name, ''), ${table}.name), features = coalesce(excluded.features, ${table}.features),
       member_count = coalesce(excluded.member_count, ${table}.member_count), online_count = coalesce(excluded.online_count, ${table}.online_count),
-      counted_at = excluded.counted_at, installed = true, updated_at = case when ${table}.installed then ${table}.updated_at else now() end
-    where ${table}.updated_at < $2`, upsert.params);
+      counted_at = excluded.counted_at${installs}
+    where ${table}.updated_at < $2`, scoped([JSON.stringify(rows), began]).params);
   let removed = 0;
-  if (complete) {
+  if (app && complete && rows.length) {
     const gone = scoped([ids, began]);
-    const { rowCount } = await db.query(`
-      update ${table} set installed = false, updated_at = now()
-      where ${gone.where}installed and updated_at < $2 and not (guild = any($1::text[]))`, gone.params);
-    removed = rowCount ?? 0;
+    const { rows: [{ going, of }] } = await db.query(`
+      select count(*) filter (where updated_at < $2 and not (guild = any($1::text[])))::int as going, count(*)::int as of
+      from app_guilds where ${gone.where}installed`, gone.params);
+    if (going > Math.max(REMOVE_CAP.min, Math.floor(of * REMOVE_CAP.share))) {
+      // Far more gone at once than an app loses in 6 hours: more likely Discord answered short. Kept; said once.
+      console.error(JSON.stringify({ type: "ops_servers_removal_skipped", app, going, of }));
+    } else if (going) {
+      const { rowCount } = await db.query(`
+        update app_guilds set installed = false, updated_at = now()
+        where ${gone.where}installed and updated_at < $2 and not (guild = any($1::text[]))`, gone.params);
+      removed = rowCount ?? 0;
+    }
   }
-  // Owner, locale and boost level, where no GUILD_CREATE said them yet: one GET /guilds/{id} each, a few a refresh.
-  const unread = scoped([ids, Math.max(0, Math.floor(detailsPerApp))]);
+  // Owner, locale and boost level, where no event said them yet: one GET /guilds/{id} each, the longest unchecked first.
+  const unread = scoped([ids, Math.max(0, Math.floor(options.detailsPerApp ?? 100))]);
   const { rows: missing } = await db.query(`
-    select guild from ${table} where ${unread.where}installed and owner_id is null and guild = any($1::text[]) order by guild limit $2`, unread.params);
+    select guild from ${table} where ${unread.where}installed and owner_id is null and guild = any($1::text[])
+    order by details_checked_at nulls first, guild limit $2`, unread.params);
   let detailed = 0;
   for (const { guild } of missing) {
+    if (options.signal?.aborted) break;
+    const checked = scoped([guild]);
+    await db.query(`update ${table} set details_checked_at = now() where ${checked.where}guild = $1`, checked.params);
     let details;
     try {
       details = guildDetails(await rest.get(`/guilds/${guild}`));
     } catch (error) {
-      // Gone, or not allowed: the next one. Anything else (a rate limit, no answer): the rest wait for the next refresh.
+      // One server gone or not ours to read: the next. Anything else (a token refused, a rate limit, no answer): the
+      // rest of this app's wait for the next refresh, starting with them.
       if (error instanceof DiscordApiError && (error.status === 403 || error.status === 404)) continue;
-      console.error(JSON.stringify({ type: "ops_servers_refresh_failed", app: app ?? "shared", step: "details", error: clip(error, 200) }));
+      failed(app, "details", error);
       break;
     }
     const update = scoped([guild, details.locale ?? null, details.features ?? null, details.boostTier ?? null, details.ownerId ?? null]);
@@ -145,32 +173,32 @@ async function refreshApp(db: Db, rest: DiscordRest, app: Snowflake | null, deta
 
 /** Every app's servers and their counts, now: see the top of this file. A failed app is logged and skipped. */
 export async function refreshServers(db: Db, options: ServersRefreshOptions): Promise<ServersRefreshed> {
-  const done: ServersRefreshed = { apps: 0, failed: 0, skipped: 0, guilds: 0, removed: 0, detailed: 0 };
-  const detailsPerApp = options.detailsPerApp ?? 100;
+  const done: ServersRefreshed = { apps: 0, failed: 0, skipped: 0, guilds: 0, removed: 0, detailed: 0, stopped: false };
   const one = async (app: Snowflake | null, rest: () => Promise<DiscordRest | null>) => {
     try {
       const client = await rest();
       if (!client) return void done.skipped++;
-      const read = await refreshApp(db, client, app, detailsPerApp);
+      const read = await refreshApp(db, client, app, options);
       done.apps++;
       done.guilds += read.guilds;
       done.removed += read.removed;
       done.detailed += read.detailed;
     } catch (error) {
       done.failed++;
-      console.error(JSON.stringify({ type: "ops_servers_refresh_failed", app: app ?? "shared", error: clip(error, 200) }));
+      failed(app, "list", error);
     }
   };
   await one(null, async () => options.shared);
-  const { apps } = options;
-  for (const app of apps ? await apps.ready() : []) {
-    await sleep(options.gapMs ?? 1000);
+  const { apps, signal } = options;
+  for (const app of apps && !signal?.aborted ? await apps.ready() : []) {
+    if (signal?.aborted || !(await sleep(options.gapMs ?? 1000, true, signal ? { signal } : {}).catch(() => false))) break;
     // No longer ready (a 401 since, or removed): skipped, its rows left as they are.
     await one(app.applicationId, () => apps!.client(app.applicationId).then((client) => client.rest, (error) => {
       if (error instanceof AppUnavailable) return null;
       throw error;
     }));
   }
+  done.stopped = signal?.aborted === true;
   console.log(JSON.stringify({ type: "metric", name: "ops_servers_refresh", ...done }));
   return done;
 }
@@ -180,35 +208,57 @@ const iso = (value: Date | null | undefined) => value ? value.toISOString() : nu
 const createdAt = (id: string) => isSnowflake(id) ? new Date(Number((BigInt(id) >> 22n) + 1420070400000n)).toISOString() : null;
 
 /**
- * One row per server an app of ours is in (the shared camel app's, and each own app's): its size, language and kind,
- * whether its owner made a bot in it (a personal server), our bots in it and their last 7 days. bot_events has no
- * server, so a bot's events and people count in each server it is in. Never the owner's id, nor anything of a message.
+ * One row per Discord server an app of ours is in, so no server counts twice: the shared camel app's row and each
+ * ready own app's for it (kept apart in discord_guilds and app_guilds) merged by its id. `apps` names each app in it;
+ * its name and details are the freshest row's that has them (a row's freshness: its gateway write or its count, the
+ * later), its member and online counts the latest counted, `joined_at` when the first of our apps joined. Our bots in
+ * it are all of theirs, and their last 7 days: bot_events has no server, so a bot's events and people count in each
+ * server it is in; the week's events are read once, as (bot, person) pairs, and a person reached by two of its bots is
+ * one. Never the owner's id, nor anything of a message.
  */
 export async function dashboardServers(db: Db, team: string[]) {
   const { rows } = await db.query(`
-    with installs as (
-      select null::text as app, g.guild, g.name, g.member_count, g.online_count, g.locale, g.features, g.boost_tier, g.owner_id, g.joined_at, g.counted_at,
+    with installs as materialized (
+      select null::text as app, 'shared camel app' as label, g.guild, g.name, g.member_count, g.online_count, g.locale, g.features, g.boost_tier,
+        g.owner_id, g.joined_at, g.counted_at, greatest(g.updated_at, g.counted_at) as fresh,
         array(select b.bot from discord_bindings b join discord_bots d using (bot) where b.guild = g.guild and d.app is null) as bots
       from discord_guilds g where g.installed
       union all
-      select g.app, g.guild, g.name, g.member_count, g.online_count, g.locale, g.features, g.boost_tier, g.owner_id, g.joined_at, g.counted_at,
-        array(select d.bot from discord_bots d where d.app = g.app) as bots
-      from app_guilds g where g.installed
+      select g.app, 'own app: ' || a.name, g.guild, g.name, g.member_count, g.online_count, g.locale, g.features, g.boost_tier,
+        g.owner_id, g.joined_at, g.counted_at, greatest(g.updated_at, g.counted_at), array(select d.bot from discord_bots d where d.app = g.app)
+      from app_guilds g join discord_apps a on a.application_id = g.app and a.status = 'ready' where g.installed
     ),
-    week as (select bot, count(*)::int as n from bot_events where at > now() - interval '7 days' group by bot)
-    select i.app, a.name as app_name, i.guild, i.name, i.member_count, i.online_count, i.locale, i.features, i.boost_tier, i.joined_at, i.counted_at,
-      array(select d.name from discord_bots d where d.bot = any(i.bots) order by d.name) as bot_names,
-      (select coalesce(sum(w.n), 0)::int from week w where w.bot = any(i.bots)) as events_7d,
-      (select count(distinct e.user_id)::int from bot_events e where e.bot = any(i.bots) and e.at > now() - interval '7 days') as people_reached_7d,
-      case when i.owner_id is null then null else exists (select 1 from app_bots b where b.bot = any(i.bots) and b.owner = i.owner_id) end as owner_is_builder,
-      cardinality(i.bots) > 0 and not exists (
-        select 1 from unnest(i.bots) x (bot) left join app_bots b on b.bot = x.bot where b.owner is null or not ${TEAM_SQL("b.owner")}) as team
-    from installs i left join discord_apps a on a.application_id = i.app
-    order by i.member_count desc nulls last, i.name, i.guild, i.app nulls first`, [team]);
+    servers as (
+      select guild, (array_agg(name order by fresh desc))[1] as name, array_agg(label order by app is not null, label) as apps,
+        (array_agg(member_count order by counted_at desc nulls last, fresh desc) filter (where member_count is not null))[1] as member_count,
+        (array_agg(online_count order by counted_at desc nulls last, fresh desc) filter (where online_count is not null))[1] as online_count,
+        max(counted_at) as counted_at, min(joined_at) as joined_at,
+        (array_agg(locale order by fresh desc) filter (where locale is not null))[1] as locale,
+        (array_agg(boost_tier order by fresh desc) filter (where boost_tier is not null))[1] as boost_tier,
+        (array_agg(owner_id order by fresh desc) filter (where owner_id is not null))[1] as owner_id
+      from installs group by guild
+    ),
+    features as (select distinct on (guild) guild, features from installs where features is not null order by guild, fresh desc),
+    bots as (select i.guild, array_agg(distinct x.bot) as bots from installs i cross join lateral unnest(i.bots) x (bot) group by i.guild),
+    pairs as materialized (
+      select bot, user_id, count(*)::int as n from bot_events where at > now() - interval '7 days' group by bot, user_id
+    ),
+    week as (
+      select b.guild, sum(p.n)::int as events_7d, count(distinct p.user_id)::int as people_reached_7d
+      from bots b cross join lateral unnest(b.bots) x (bot) join pairs p on p.bot = x.bot group by b.guild
+    )
+    select s.*, f.features, coalesce(b.bots, '{}') as bots,
+      array(select d.name from discord_bots d where d.bot = any(b.bots) order by d.name) as bot_names,
+      coalesce(w.events_7d, 0) as events_7d, coalesce(w.people_reached_7d, 0) as people_reached_7d,
+      case when s.owner_id is null then null else exists (select 1 from app_bots o where o.bot = any(b.bots) and o.owner = s.owner_id) end as owner_is_builder,
+      coalesce(cardinality(b.bots), 0) > 0 and not exists (
+        select 1 from unnest(b.bots) x (bot) left join app_bots o on o.bot = x.bot where o.owner is null or not ${TEAM_SQL("o.owner")}) as team
+    from servers s left join features f using (guild) left join bots b using (guild) left join week w using (guild)
+    order by s.member_count desc nulls last, s.name, s.guild`, [team]);
   return rows.map((row) => {
     const features = row.features as string[] | null;
     return {
-      guild: row.guild as string, name: row.name as string, app: row.app ? `own app: ${(row.app_name ?? row.app) as string}` : "shared camel app",
+      guild: row.guild as string, name: row.name as string, apps: row.apps as string[],
       members: row.member_count as number | null, online: row.online_count as number | null, locale: row.locale as string | null,
       community: features ? features.includes("COMMUNITY") : null,
       verified_or_partnered: features ? features.includes("VERIFIED") || features.includes("PARTNERED") : null,

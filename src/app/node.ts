@@ -515,9 +515,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         if (typeof app.approximate_guild_count !== "number") throw new Error("Discord's application has no approximate_guild_count");
         return app.approximate_guild_count;
       },
-      servers: () => refreshServers(db, { shared: rest, ...(apps ? { apps } : {}) }),
       ...(config.ops?.camelRunCapUsd ? { capUsd: config.ops.camelRunCapUsd } : {}),
     },
+    servers: signal => refreshServers(db, { shared: rest, signal, ...(apps ? { apps } : {}) }),
   });
   if (config.ops?.watch !== false) watcher.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
@@ -565,6 +565,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
         appGateways?.handoff().catch(error => console.error(JSON.stringify({ type: "app_gateway_handoff_failed", error: (error as Error).message }))),
       ]);
       await Promise.allSettled([...handling]);
+      // A servers refresh under way stops at its next request (stopTaking), before the pool it writes to closes.
+      await watcher.settled();
       // Its turns go to the other nodes at once; their streams go on from their rows.
       await turns!.stop();
       await builderDm?.stop();

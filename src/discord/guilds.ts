@@ -1,5 +1,5 @@
 /**
- * What the Discord servers bots are in look like, for the team (migrations/049_guild_details.sql; the ops `servers`
+ * What the Discord servers bots are in look like, for the team (migrations/061_guild_details.sql; the ops `servers`
  * tool, src/ops/servers.ts): their size, language, kind and owner, as the gateways' GUILD_CREATE and GUILD_UPDATE say
  * them. The shared app's go to discord_guilds through the directory (`BotDirectory.guildInstalled`), each own app's to
  * app_guilds here (app-gateways.ts).
@@ -90,7 +90,14 @@ export async function appGuildInstalled(db: Db, app: Snowflake, guild: AppGuild)
   );
 }
 
-/** An own app's bot left a server, or was removed (a GUILD_DELETE without `unavailable`). */
+/**
+ * An own app's bot left a server, or was removed (a GUILD_DELETE without `unavailable`). A server with no row yet gets
+ * one, not installed: a refresh listing it from before (src/ops/servers.ts) then sees the gateway's newer word.
+ */
 export async function appGuildRemoved(db: Db, app: Snowflake, guild: Snowflake): Promise<void> {
-  await db.query("update app_guilds set installed = false, updated_at = now() where app = $1 and guild = $2 and installed", [app, guild]);
+  await db.query(
+    `insert into app_guilds (app, guild, name, installed) values ($1, $2, '', false)
+     on conflict (app, guild) do update set installed = false, updated_at = now()`,
+    [app, guild],
+  );
 }

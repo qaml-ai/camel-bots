@@ -138,15 +138,18 @@ retention is sign-ins and camel-builder use only.
 ### The servers bots are in
 
 What the Discord servers our bots are in look like (big communities or small personal servers, in what language), for
-the `servers` tool. One row per app and server: `discord_guilds` for the shared camel app, `app_guilds` for each own
-app (migrations/049_guild_details.sql). Counts, settings and times only:
+the `servers` tool. Stored as one row per app and server: `discord_guilds` for the shared camel app, `app_guilds` for
+each own app (migrations/061_guild_details.sql); the tool merges them into one row per Discord server. Counts, settings
+and times only:
 
 | column | from |
 |---|---|
-| `name`, `installed` | the gateways' GUILD_CREATE, GUILD_UPDATE and GUILD_DELETE (a GUILD_DELETE with `unavailable` is an outage, not a removal), and the refresh |
+| `name` | the gateways' GUILD_CREATE and GUILD_UPDATE, and the refresh |
+| `installed` | the shared app's: its gateway's GUILD_CREATE and GUILD_DELETE only (a GUILD_DELETE with `unavailable` is an outage, not a removal). An own app's: its gateway's, and the refresh (below) |
 | `member_count` | GUILD_CREATE (exact), then the refresh (Discord's approximate count) |
 | `online_count`, `counted_at` | the refresh: approximate online members, and when it read the counts |
-| `locale` (preferred_locale), `boost_tier` (premium_tier), `owner_id` | GUILD_CREATE and GUILD_UPDATE; for a server neither has come for yet, the refresh reads it once (GET /guilds/{id}) |
+| `locale` (preferred_locale), `boost_tier` (premium_tier), `owner_id` | GUILD_CREATE and GUILD_UPDATE; for a server neither has come for yet, the refresh reads it (GET /guilds/{id}) |
+| `details_checked_at` | when the refresh last read it so |
 | `features` (COMMUNITY, VERIFIED, PARTNERED, ...) | GUILD_CREATE, GUILD_UPDATE and the refresh |
 | `joined_at` (when the app joined it) | GUILD_CREATE only |
 
@@ -155,16 +158,28 @@ keeps what was stored. Recording is cheap and can't hurt the gateways: the few f
 once (a big server's GUILD_CREATE carries its channels, roles and members), and a failed write is logged and changes
 nothing else (src/discord/guilds.ts).
 
-**The refresh** (src/ops/servers.ts) runs every 6 hours on the watcher's node, as the first round after it is due
-(kept as `servers_refresh` in `ops_state`; a failed refresh is tried again next round). It lists each app's servers
-with `GET /users/@me/guilds?with_counts=true`, 200 a page: the shared app's with its token, then each own app that is
+**The refresh** (src/ops/servers.ts) runs every 6 hours on the node holding the watcher's lease, on a timer of its own
+beside the checks (every 5 minutes it looks whether one is due), so a slow one holds up no alert; a drain stops it
+between two requests. What it did is kept as `servers_refresh` in `ops_state`. It lists each app's servers with
+`GET /users/@me/guilds?with_counts=true`, 200 a page: the shared app's with its token, then each own app that is
 `ready` (not `needs_token` or `disabled`) with its own, one after another, a second apart, through the usual REST
-clients (their rate limits; a 401 marks an own app `needs_token`, as anywhere). It adds servers the gateway never told us
-of, so servers joined before this existed are there without a reconnect; a session resumed on a deploy gets no
-GUILD_CREATE again. It marks servers no longer listed `installed = false`, but only from a complete listing, and never
-a row the gateway wrote while it ran. Up to 100 servers per app a refresh with no owner known yet are read one by one
-for their owner, locale and boost level. It logs `ops_servers_refresh_failed` (an app, the error, clipped) and a
-`metric` line `ops_servers_refresh` with its totals, never a token.
+clients (their rate limits; a 401 marks an own app `needs_token`, as anywhere). It updates counts, features and names,
+and adds servers the gateway never told us of, so servers joined before this existed are there without a reconnect (a
+session resumed on a deploy gets no GUILD_CREATE again).
+
+- **The shared app's `installed` is never the refresh's to change**: the product reads it (the server picker's
+  `botInstalled`, a bot's `camel_installed`, camel-builder's "add the camel app first"). Only its gateway changes it.
+- **An own app's servers no longer listed are marked gone** (`app_guilds` is ours alone), but only from a complete
+  listing (at most 50 pages) that isn't empty, never a row the gateway wrote while it ran, and not when more than
+  max(5, 20% of the app's servers) would go at once: then none are, and `ops_servers_removal_skipped` is logged.
+- **Owners, locales and boost levels** no event said are read one by one, up to 100 servers per app a refresh, the
+  ones checked longest ago (or never) first. A server Discord refuses (403, 404) is passed; a 401 or a rate limit stops
+  that app's reads until the next refresh.
+
+An app whose listing fails (logged once, as `ops_servers_refresh_failed` with the app and the error, clipped) waits for
+the next refresh, 6 hours on; only a refresh that fails as a whole (the database) or is stopped by a drain isn't kept,
+so the next tick, 5 minutes on, runs it again. Each refresh logs a `metric` line `ops_servers_refresh` with its totals.
+Never a token.
 
 ## The ops MCP connector (claude.ai dashboards)
 
@@ -194,12 +209,15 @@ Every tool answers `{ rows: [...] }` (`health` adds a `summary`), and is annotat
 | `findings` | `days` (1 to 30, default 7) | finding, open first: `id, check, severity, summary, state, opened_at, last_seen_at, resolved_at, emailed` |
 | `health` | none | node seen in the last hour: `node, live, bots, sha, started_at, gateway`; `summary`: open findings, camelRun spend and cap, guilds, gateway closes/stalls/fatal in 24 h, last deploy |
 | `daily` | `days` (1 to 365, default 90) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, signups, builders_active, builder_messages, active_users, bots_created, bots_first_live, versions_published, bots_active, events, failed_events, people_reached` |
-| `servers` | none | installed app and Discord server, biggest first: `guild, name, app` (as `bots`' `runs_on`), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at, counted_at, owner_is_builder, bots, events_7d, people_reached_7d, team`. See "The servers bots are in" |
+| `servers` | none | Discord server our apps are in (one row per server, never one twice), biggest first: `guild, name, apps` (each of our apps in it, as `bots`' `runs_on`; own apps that are ready), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at` (our first app's), `counted_at, owner_is_builder, bots, events_7d, people_reached_7d, team`. See "The servers bots are in" |
 
 `team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). `people_reached_7d`
-counts the distinct Discord users the bots answered; it never names them. In `servers`, `events_7d` and
-`people_reached_7d` are the bots' everywhere (bot_events has no server, so a bot in two servers counts in both),
-`owner_is_builder` is null until Discord said the owner, and `team` means every bot in it is the team's.
+counts the distinct Discord users the bots answered; it never names them. In `servers`, a server's apps' rows are
+merged: its name and details are the freshest that has them, its counts the latest counted; `bots` are all of its
+apps' bots, and `events_7d` and `people_reached_7d` theirs, a person once however many of them they used, and the bots'
+everywhere (bot_events has no server, so a bot in two servers counts in both). `owner_is_builder` is whether the
+server's owner made one of those bots (null until Discord said the owner), and `team` means every bot in it is the
+team's. `bots`' `servers` counts distinct servers (a bot in five channels of one server is in one).
 
 In `users`, the camel-builder figures are `builder_daily`'s, so they go back past `ops_events`' 14 days:
 `builder_messages_total` is every message ever (the backfill's days included), `_7d` and `_30d` the last 7 and 30 UTC

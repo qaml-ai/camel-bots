@@ -166,23 +166,24 @@ function build(now: number): OpsData {
     },
   };
 
-  // The servers the bots are in: mostly small personal ones, a few communities, one the counts haven't reached yet.
-  const SERVERS: Array<[name: string, app: string, members: number | null, locale: string | null, features: string[] | null, boost: number | null, ownerIsBuilder: boolean | null, bots: string[], team?: boolean]> = [
-    ["Pixel Arcade", "own app: Pixel Bot", 18_420, "en-US", ["COMMUNITY", "VERIFIED", "NEWS"], 3, false, ["dice"]],
-    ["Clube do Livro", "shared camel app", 2_310, "pt-BR", ["COMMUNITY"], 1, false, ["quotes", "trivia"]],
-    ["NicoBot Support", "own app: NicoBot", 640, "en-US", ["COMMUNITY"], 0, true, ["pomodoro"]],
-    ["Lernen mit Freunden", "shared camel app", 85, "de", [], 0, false, ["reminders"]],
-    ["juno's server", "shared camel app", 6, "en-US", [], 0, true, ["dice", "welcome"]],
-    ["kit and friends", "shared camel app", 4, "en-GB", [], 0, true, ["polls"]],
-    ["camel test server", "shared camel app", 3, "en-US", [], 0, true, ["team-test"], true],
-    ["New server", "shared camel app", null, null, null, null, null, ["karma"]],
+  // The servers the bots are in, one row each: mostly small personal ones, a few communities (one with three of our
+  // apps), one the counts haven't reached yet.
+  const SERVERS: Array<[name: string, apps: string[], members: number | null, locale: string | null, features: string[] | null, boost: number | null, ownerIsBuilder: boolean | null, bots: string[], team?: boolean]> = [
+    ["Pixel Arcade", ["shared camel app", "own app: NicoBot", "own app: Pixel Bot"], 18_420, "en-US", ["COMMUNITY", "VERIFIED", "NEWS"], 3, false, ["dice", "pomodoro", "trivia"]],
+    ["Clube do Livro", ["shared camel app"], 2_310, "pt-BR", ["COMMUNITY"], 1, false, ["quotes", "trivia"]],
+    ["NicoBot Support", ["own app: NicoBot"], 640, "en-US", ["COMMUNITY"], 0, true, ["pomodoro"]],
+    ["Lernen mit Freunden", ["shared camel app"], 85, "de", [], 0, false, ["reminders"]],
+    ["juno's server", ["shared camel app"], 6, "en-US", [], 0, true, ["dice", "welcome"]],
+    ["kit and friends", ["shared camel app"], 4, "en-GB", [], 0, true, ["polls"]],
+    ["camel test server", ["shared camel app"], 3, "en-US", [], 0, true, ["team-test"], true],
+    ["New server", ["shared camel app"], null, null, null, null, null, ["karma"]],
   ];
-  const servers: OpsServer[] = SERVERS.map(([name, app, members, locale, features, boost, ownerIsBuilder, names, team], index) => {
+  const servers: OpsServer[] = SERVERS.map(([name, apps, members, locale, features, boost, ownerIsBuilder, names, team], index) => {
     const created = now - (400 + index * 97) * DAY;
     const guild = String(((BigInt(Math.floor(created)) - 1_420_070_400_000n) << 22n) + BigInt(index));
     const events = members === null ? 0 : Math.floor(random() * Math.min(members, 600) * 2);
     return {
-      guild, name, app, members, online: members === null ? null : Math.ceil(members * (0.08 + random() * 0.2)), locale,
+      guild, name, apps, members, online: members === null ? null : Math.ceil(members * (0.08 + random() * 0.2)), locale,
       community: features && features.includes("COMMUNITY"), verified_or_partnered: features && (features.includes("VERIFIED") || features.includes("PARTNERED")),
       boost_tier: boost, created: iso(created), joined_at: members === null ? null : iso(now - (index * 11 + 3) * DAY), counted_at: members === null ? null : iso(now - 2 * HOUR),
       owner_is_builder: ownerIsBuilder, bots: names, events_7d: events, people_reached_7d: Math.min(events, Math.floor(1 + random() * 40)), team: team ?? false,

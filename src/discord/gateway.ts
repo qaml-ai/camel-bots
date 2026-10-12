@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { BotEvent, Snowflake } from "../types.ts";
-import { API_VERSION, type RawMessage } from "./api.ts";
+import { API_VERSION, isSnowflake, type RawMessage } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
 import { guildDetails, type GuildDetails } from "./guilds.ts";
 import { MEMBER_TYPES, REACTION_TYPES, routeMember, routeReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
@@ -558,9 +558,16 @@ export function gatewayHandler(options: {
   return (type: string, data: unknown, _shard?: number, meta?: DispatchMeta): Promise<void> => {
     options.threads?.observe(type, data);
     if (type === "GUILD_CREATE" || type === "GUILD_UPDATE") {
-      // Read here, not in `run`: its closure would keep the whole payload until the write is done.
-      const guild = (data ?? {}) as { id: Snowflake; name?: string; unavailable?: boolean };
-      return guild.unavailable ? Promise.resolve() : installed(guild.id, guild.name ?? "", guildDetails(data));
+      // Read here, not in `run`: its closure would keep the whole payload until the write is done. Nothing it reads
+      // can throw out of the handler.
+      let guild: { id: Snowflake; name: string; details: GuildDetails } | null = null;
+      try {
+        const d = (data ?? {}) as { id?: unknown; name?: string; unavailable?: boolean };
+        if (!d.unavailable && isSnowflake(d.id)) guild = { id: d.id, name: d.name ?? "", details: guildDetails(data) };
+      } catch (error) {
+        onError(error);
+      }
+      return guild ? installed(guild.id, guild.name, guild.details) : Promise.resolve();
     }
     const run = async () => {
       switch (type) {

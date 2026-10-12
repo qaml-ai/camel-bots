@@ -256,13 +256,13 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const health = (await call(access_token, "health")).structuredContent;
   assert.equal(health.rows[0].node, "ops-mcp-node");
   assert.equal(health.summary.open_findings, 1);
-  // Servers, biggest first: the community the camel app is in (no bot of ours there yet), and Eve's own server.
+  // Servers, one row each, biggest first: the community the camel app is in (no bot of ours there yet), and Eve's own.
   const servers = (await call(access_token, "servers")).structuredContent.rows;
-  assert.deepEqual(servers.map((entry: any) => [entry.name, entry.app, entry.members, entry.community, entry.owner_is_builder, entry.bots, entry.events_7d, entry.people_reached_7d, entry.team]), [
-    ["Big community", "shared camel app", 5000, true, false, [], 0, 0, false],
-    ["Eve's place", "own app: Mochi App", 12, null, true, ["mochi"], 2, 2, false],
+  assert.deepEqual(servers.map((entry: any) => [entry.name, entry.apps, entry.members, entry.community, entry.owner_is_builder, entry.bots, entry.events_7d, entry.people_reached_7d, entry.team]), [
+    ["Big community", ["shared camel app"], 5000, true, false, [], 0, 0, false],
+    ["Eve's place", ["own app: Mochi App"], 12, null, true, ["mochi"], 2, 2, false],
   ]);
-  assert.deepEqual(Object.keys(servers[0]), ["guild", "name", "app", "members", "online", "locale", "community", "verified_or_partnered", "boost_tier", "created", "joined_at", "counted_at", "owner_is_builder", "bots", "events_7d", "people_reached_7d", "team"]);
+  assert.deepEqual(Object.keys(servers[0]), ["guild", "name", "apps", "members", "online", "locale", "community", "verified_or_partnered", "boost_tier", "created", "joined_at", "counted_at", "owner_is_builder", "bots", "events_7d", "people_reached_7d", "team"]);
   assert.equal((await call(access_token, "nope")).isError, true);
 });
 

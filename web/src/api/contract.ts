@@ -147,7 +147,7 @@ export interface Api {
     health(): Promise<OpsHealth>;
     /** Growth by UTC day, the last `days` (1 to 365). */
     daily(days: number): Promise<OpsDay[]>;
-    /** The Discord servers our apps are in: size, language, kind and our bots there. */
+    /** The Discord servers our apps are in, one row each: size, language, kind, our apps and bots there. */
     servers(): Promise<OpsServer[]>;
   };
 }

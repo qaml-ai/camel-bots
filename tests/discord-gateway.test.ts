@@ -260,8 +260,9 @@ test("GUILD_CREATE and GUILD_UPDATE keep a server's details for the team; failin
   const handled = gatewayHandler({ directory: failing, dispatch: (e) => void events.push(e as MessageEvent), onError: (error) => errors.push(error) });
   await handled("READY", { user: { id: "999000000000000001" } });
   await handled("GUILD_CREATE", { id: GUILD, name: "Cafe", member_count: 3 });
-  await handled("GUILD_UPDATE", null);
-  assert.deepEqual(errors.map((error) => (error as Error).message), ["database down", "database down"]);
+  // Nor does a payload that isn't a server: nothing is written, nothing thrown.
+  for (const data of [null, "x", 7, { id: "not-an-id" }, { id: 100000000000000001 }]) await handled("GUILD_UPDATE", data);
+  assert.deepEqual(errors.map((error) => (error as Error).message), ["database down"]);
   await handled("MESSAGE_CREATE", { id: snowflake(), channel_id: "200000000000000001", guild_id: GUILD, author: { id: "300000000000000001", username: "ana" }, content: "hello" });
   assert.deepEqual(events.map((e) => e.bot), ["mochi1"]);
 });
