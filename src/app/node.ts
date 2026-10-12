@@ -79,6 +79,8 @@ export interface NodeConfig {
      * `model` is ignored), and camel-builder isn't told which it is. camelRun's default without it.
      */
     botModel?: string;
+    /** The model ctx.ai tries once more on when botModel fails a run for credit, rate or a 5xx (BOT_MODEL_FALLBACK); agents have none. */
+    botModelFallback?: string;
     /** What each person may use of their camel-builder (BUILDER_LIMITS by default). */
     builderLimits?: Partial<BuilderLimits>;
   };
@@ -200,7 +202,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
-  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
+  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
   // And their files, served with the web app.

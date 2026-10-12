@@ -40,7 +40,9 @@ Why the manifest and not `ctx.agent(key, options)` options (the target's sketch)
   model it is. Each definition records the model it was made with (`bot_agent_definitions.model`): after `BOT_MODEL`
   changes, a bot's definitions are made again at its next send and applied to its live agents (`followModel`), so
   changing the model is a deploy, with no release of each bot. camelRun refusing the model fails a release, its
-  message naming it only as "the model".
+  message naming it only as "the model" (as are ctx.ai's and previews' errors). Refused at a send, the turn runs on the
+  model it had, the definition records the refusal (`model_failed`, `model_failed_at`), and the bot's sends try again
+  at most once a minute. Agents have no fallback model (`BOT_MODEL_FALLBACK` is `ctx.ai`'s only).
 - The builder agent and the web app can read it, as they read commands and schedules.
 
 Names are 1-32 lowercase letters, digits, `-` or `_`; at most 8 agents per bot.

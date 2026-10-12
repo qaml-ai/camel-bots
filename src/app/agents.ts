@@ -4,7 +4,7 @@ import { AgentRuntime, type Builtin, type DefinitionInput } from "@camelai/run";
 import { transaction } from "../db.ts";
 import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
-import { botDailyUsd, previewBudgetUsed, withTranscripts } from "./ai.ts";
+import { botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
@@ -27,6 +27,9 @@ export const TURN_LIMITS = Object.freeze({
   /** How long a node holds a turn it watches before another may take it. */
   leaseMs: 60_000,
 });
+
+/** How often a bot's sends try again to move its agents onto the bots' model after camelRun refused it (followModel). */
+const FOLLOW_RETRY_MS = 60_000;
 
 /** What a bot is told when camelRun's own spending limit (the tenant's monthly cap), not its daily budget, stops a turn. */
 export const SERVICE_LIMIT = "AI is unavailable right now: the AI service's spending limit has been reached";
@@ -171,6 +174,7 @@ export class BotAgents {
     const builtins = new Set(config.builtins ?? []);
     const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
     const longest = Math.max(0, ...tools.map(tool => tool.timeoutMs ?? 30_000));
+    if (config.model) modelIgnored(bot, `agent:${name}`);
     return {
       name: `${botName}: ${name}`.slice(0, 100),
       systemPrompt: `${preamble(botName, builtins.has("images"))}\n\n${config.instructions}`,
@@ -203,8 +207,8 @@ export class BotAgents {
         definition = await this.runtime.upsertDefinition(this.definitionKey(bot, name), this.definitionInput(bot, botName, name, config, manifest, tenant));
       } catch (error) {
         // The bots' model is never named to the bot or camel-builder.
-        const message = this.model ? (error as Error).message.replaceAll(this.model, "the model") : (error as Error).message;
-        throw new HostError(`camelRun refused agent "${name}": ${message}`);
+        console.error(JSON.stringify({ type: "agent_definition_refused", bot, name, error: (error as Error).message }));
+        throw new HostError(`camelRun refused agent "${name}": ${maskModel((error as Error).message, this.model)}`);
       }
       prepared.push({ name, id: definition.id, revision: definition.revision });
     }
@@ -220,7 +224,8 @@ export class BotAgents {
       const { rows } = await this.options.db.query("select definition_id, revision from bot_agent_definitions where bot = $1 and name = $2", [bot, name]);
       await this.options.db.query(`
         insert into bot_agent_definitions (bot, name, definition_id, revision, model) values ($1, $2, $3, $4, $5)
-        on conflict (bot, name) do update set definition_id = excluded.definition_id, revision = excluded.revision, model = excluded.model`, [bot, name, id, revision, this.model]);
+        on conflict (bot, name) do update set definition_id = excluded.definition_id, revision = excluded.revision, model = excluded.model,
+          model_failed = null, model_failed_at = null`, [bot, name, id, revision, this.model]);
       if (rows[0]?.definition_id === id && rows[0]?.revision === revision) continue;
       const agents = await this.options.db.query("select 1 from bot_agents where bot = $1 and name = $2 limit 1", [bot, name]);
       if (!agents.rowCount) continue;
@@ -236,19 +241,24 @@ export class BotAgents {
   /**
    * The bot's agents onto the bots' model when it changed (BOT_MODEL) since its release made them: its definitions made
    * again from its released manifest, and applied to its live agents, once, at its next send. Failing that, the turn
-   * runs on the model it had, and the next send tries again.
+   * runs on the model it had, the failure is recorded on its definitions (model_failed), and its sends try again at most
+   * once a minute (FOLLOW_RETRY_MS), not each.
    */
   private async followModel(bot: string, manifest: BotManifest) {
     const { db } = this.options;
     const names = Object.keys(manifest.agents ?? {});
-    const { rowCount } = await db.query(
-      "select 1 from bot_agent_definitions where bot = $1 and name = any($2) and model is distinct from $3 limit 1", [bot, names, this.model]);
+    const { rowCount } = await db.query(`
+      select 1 from bot_agent_definitions where bot = $1 and name = any($2) and model is distinct from $3
+        and not (model_failed is not distinct from $3 and model_failed_at > now() - $4 * interval '1 millisecond') limit 1`,
+      [bot, names, this.model, FOLLOW_RETRY_MS]);
     if (!rowCount) return;
     try {
       const profile = await db.query("select name from discord_bots where bot = $1", [bot]);
       await this.apply(bot, await this.prepare(bot, profile.rows[0]?.name ?? bot, manifest));
       console.log(JSON.stringify({ type: "agent_model_followed", bot }));
     } catch (error) {
+      await db.query("update bot_agent_definitions set model_failed = $3, model_failed_at = now() where bot = $1 and name = any($2) and model is distinct from $3",
+        [bot, names, this.model]);
       console.error(JSON.stringify({ type: "agent_model_follow_failed", bot, error: (error as Error).message }));
     }
   }
@@ -460,7 +470,10 @@ export class BotAgents {
     const tenant = await this.tenant();
     // One definition per code (saved, draft), so the person's and the builder's previews don't undo each other's.
     const definition = await this.runtime.upsertDefinition(`${this.definitionKey(bot, name)}-preview-${code}`, this.definitionInput(bot, botName, name, config, manifest, tenant))
-      .catch(error => { throw new HostError(`camelRun refused agent "${name}": ${(error as Error).message}`); });
+      .catch(error => {
+        console.error(JSON.stringify({ type: "agent_definition_refused", bot, name, preview: code, error: (error as Error).message }));
+        throw new HostError(`camelRun refused agent "${name}": ${maskModel((error as Error).message, this.model)}`);
+      });
     const recorded = `preview:${code}:${name}`;
     const { rows: before } = await db.query("select definition_id, revision from bot_agent_definitions where bot = $1 and name = $2", [bot, recorded]);
     await db.query(`

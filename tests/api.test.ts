@@ -664,7 +664,13 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await db.query("update app_bots set draft_volume = $2 where bot = $1", [bot.id, oldDraft]);
   assert.equal((await tool("open_bot", { bot: bot.id })).error, false);
   assert.equal(agent.mounts[0].volumeId, oldDraft);
-  assert.deepEqual((await tool("save", {})).value.saved, true);
+  // A model the code asks ctx.ai for is ignored: the builder's check and save warn of it, and it saves.
+  edit("lib/ask.ts", "export const ask = (ctx: { ai(options: object): unknown }) => ctx.ai({ prompt: \"hi\", model: \"openai/gpt-5\" });");
+  const ignoredModel = ["ctx.ai's model option (in lib/ask.ts) is ignored: camel chooses the model every bot's AI runs on"];
+  const builderChecked = (await tool("check", { bot: bot.id })).value;
+  assert.deepEqual([builderChecked.ok, builderChecked.warnings], [true, ignoredModel]);
+  const savedAsk = (await tool("save", {})).value;
+  assert.deepEqual([savedAsk.saved, savedAsk.warnings], [true, ignoredModel]);
   assert.equal(published().length, 2);
   // Another user's agent, a per-bot agent, or another bot: refused.
   assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
@@ -771,6 +777,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual(own.commands, []);
   assert.equal((await call(ana, "DELETE", `/api/apps/${own.id}`)).status, 204);
   assert.deepEqual((await call(ana, "GET", "/api/apps")).body, []);
+
+  // The saved code's ctx.ai model (saved above): check and a release warn of it, never fail on it.
+  const askChecked = (await call(ana, "POST", `/api/bots/${bot.id}/check`)).body;
+  assert.deepEqual([askChecked.ok, askChecked.warnings], [true, ignoredModel]);
+  const askReleased = (await call(ana, "POST", `/api/bots/${bot.id}/release`, {})).body;
+  assert.deepEqual([askReleased.released, askReleased.warnings], [true, ignoredModel]);
 
   // Pause, then delete.
   assert.equal((await call(ana, "PATCH", `/api/bots/${bot.id}`, { paused: true, avatarEmoji: "🧮" })).body.status, "paused");

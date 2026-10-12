@@ -318,7 +318,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const bot = await botOf(owner, args.bot);
       const version = await bots.release(bot.id, undefined, owner.id);
       console.log(JSON.stringify({ type: "mcp_bot_published", owner: owner.id, bot: bot.id, version: version.version }));
-      return { structured: { published: version.version, ...(await card(owner, await bots.get(owner.id, bot.id))) } };
+      return { structured: { published: version.version, ...(version.warnings ? { warnings: version.warnings } : {}), ...(await card(owner, await bots.get(owner.id, bot.id))) } };
     },
   });
 

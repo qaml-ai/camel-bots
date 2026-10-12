@@ -489,13 +489,33 @@ test("every bot's agents run on the bots' model; a new one reaches them at their
   console.error = () => {};
   try {
     const refused = new BotAgents({ ...a.agents.options, model: "nobody/unknown" });
+    const upserts = () => camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/definitions").length;
+    const before = upserts();
     await send(refused, "still there?");
     assert.equal(live().body.model, "bots/model-b");
     assert.equal(await recorded(), "bots/model-b");
+    assert.equal(upserts(), before + 1);
+    // Refused: the definition records it, and the bot's next sends within a minute don't ask camelRun again.
+    const failure = async () => (await a.db.query("select model_failed from bot_agent_definitions where bot = $1 and name = 'support'", [BOT])).rows[0].model_failed;
+    assert.equal(await failure(), "nobody/unknown");
+    await send(refused, "and now?");
+    assert.equal(upserts(), before + 1);
+    // A minute on, the next send tries once more.
+    await a.db.query("update bot_agent_definitions set model_failed_at = now() - interval '61 seconds' where bot = $1", [BOT]);
+    await send(refused, "a minute on");
+    assert.equal(upserts(), before + 2);
+    // Once a model works, the failure is cleared.
+    await send(new BotAgents({ ...a.agents.options, model: "bots/model-c" }), "on c");
+    assert.equal(await recorded(), "bots/model-c");
+    assert.equal(await failure(), null);
     const manifest = (await a.versions.released(BOT))!.manifest;
-    await assert.rejects(refused.prepare(BOT, "support", manifest), (error: Error) => /camelRun refused agent "support": Unknown model the model/.test(error.message) && !error.message.includes("nobody"));
+    const unnamed = (error: Error) => /camelRun refused agent "support": Unknown model the model/.test(error.message) && !error.message.includes("nobody");
+    await assert.rejects(refused.prepare(BOT, "support", manifest), unnamed);
+    // A preview's definition too.
+    const previewAgentFor = (refused as unknown as { previewAgentFor: (...args: unknown[]) => Promise<string> }).previewAgentFor.bind(refused);
+    await assert.rejects(previewAgentFor(BOT, "support", { generation: 1, code: "saved" }, "support", "k", manifest), unnamed);
   } finally { console.error = errors; }
-  await env.delivered(4);
+  await env.delivered(7);
 });
 
 test("another node takes a turn whose node died, finishes its stream, and the handler runs once", { skip, timeout: 120_000 }, async () => {
@@ -548,7 +568,15 @@ test("a bot's own model is ignored; a changed release reaches its live agents; d
   const files = { "bot.ts": readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace(`builtins: ["web"],`, `builtins: ["web"], model: "nobody/unknown",`) };
   const { script, manifest } = await bundleBot(files, "bot.ts", { pool: env.v8 });
   const own = await a.versions.create(BOT, script, manifest);
-  await a.release(BOT, own.version);
+  // Logged once per bot and place, however often its definition is made; the bot isn't told.
+  const logs = console.log;
+  const ignored: unknown[] = [];
+  console.log = (line: string, ...rest: unknown[]) => { if (typeof line === "string" && line.includes('"ai_model_ignored"')) ignored.push(JSON.parse(line)); else logs(line, ...rest); };
+  try {
+    await a.release(BOT, own.version);
+    await a.agents.prepare(BOT, "support", manifest);
+  } finally { console.log = logs; }
+  assert.deepEqual(ignored, [{ type: "ai_model_ignored", bot: BOT, place: "agent:support" }]);
   assert.equal((await a.versions.released(BOT))!.version, own.version);
   const bots = [...camelRun.definitions.entries()].filter(([key]) => key.startsWith("cb-"));
   assert.ok(bots.length && bots.every(([, definition]) => definition.revision === 1 && !("model" in definition.body)));
