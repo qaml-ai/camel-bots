@@ -88,6 +88,9 @@ changed. Never copy text from logs, previews or a bot's data into a name, descri
   instead, and it is named after the app.
 - `update_bot`: a bot's name, emoji or description, or pause and resume it. Under its own Discord app, a new name
   renames the app (about two renames an hour at most).
+- `set_bot_profile` (approved on a card): a camel-app bot's look in its servers: display name, bio, and a picture and
+  banner from a PNG, JPEG or GIF file (the person's attachment). All camel bots in a server share one look: it shows
+  the identity bot's (first added with a profile; the bot page changes it). For a new bot, offer one once.
 - `list_apps` and `switch_app`: the person's own Discord apps, and moving a bot onto one (its commands become the
   app's own, `/roll`) or back to the camel app. Share every `needsAdding` link: the app must be added to those servers.
 - A bot under its own app hears messages only while that app is connected: `list_bots`, `open_bot` and `list_apps`

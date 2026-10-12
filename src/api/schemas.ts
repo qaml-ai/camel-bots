@@ -296,6 +296,32 @@ export const UpdateApp = z.object({
   name: z.string().trim().min(2).max(32).optional(), avatar: image.optional().describe("A data: URI (PNG, JPEG, GIF or WebP), or null"),
   banner: image.optional(), description: z.string().max(400).optional(), activity: z.string().max(128).nullable().optional(),
 }).meta({ id: "UpdateApp" });
+// A bot's per-server profile on the camel app (src/discord/server-profiles.ts).
+export const UpdateBotProfile = z.object({
+  displayName: z.string().max(64).nullable().optional().describe("Its name in its servers (their member list and its messages): 1-32 characters; null: its own name"),
+  bio: z.string().max(400).nullable().optional().describe("Its About me in its servers: 190 characters at most"),
+  avatar: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's"),
+  banner: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none"),
+}).meta({ id: "UpdateBotProfile", description: "Fields left out stay as they are" });
+export const BotProfile = z.object({
+  displayName: z.string().nullable(), bio: z.string().nullable(), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
+  updatedAt: z.string().describe("ISO 8601"),
+}).meta({ id: "BotProfile" });
+const ServerBot = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean().describe("The signed-in user owns it") });
+export const ServerIdentity = z.object({
+  guildId: snowflake, guildName: z.string().nullable(),
+  identity: ServerBot.extend({ chosen: z.boolean().describe("Chosen there (else it's the first bot added there with a profile)") }).nullable()
+    .describe("The bot whose profile the server shows (or will), or null: camel's own"),
+  others: z.array(ServerBot).describe("The other camel bots there: they reply with the identity's name and picture"),
+  state: z.enum(["applied", "pending", "failed"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error)"),
+  error: z.string().nullable(), appliedAt: z.string().nullable(), retryAt: z.string().nullable().describe("When Discord asked to wait: when it's tried again"),
+}).meta({ id: "ServerIdentity" });
+export const ServerProfile = z.object({
+  profile: BotProfile.nullable().describe("null: none, so its servers show camel's name and picture"),
+  servers: z.array(ServerIdentity).describe("Each server it's in on the camel app"),
+}).meta({ id: "ServerProfile" });
+export const ChooseServerIdentity = z.object({ botId: z.string() }).meta({ id: "ChooseServerIdentity" });
+
 export const AppGuild = z.object({ id: snowflake, name: z.string() }).meta({ id: "AppGuild" });
 export const SetBotApp = z.object({ appId: snowflake.nullable().describe("null: back to the shared camel app") }).meta({ id: "SetBotApp" });
 

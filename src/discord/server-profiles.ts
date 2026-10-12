@@ -1,0 +1,439 @@
+/**
+ * Per-server bot profiles on the shared camel app (docs/discord-ui.md, "Server profile"; migrations/049).
+ *
+ * Every camel bot on the shared app is the same Discord bot user, so in a server they all share one guild member: one
+ * nick, avatar, banner and bio, which the app sets for itself with Modify Current Member
+ * (PATCH /guilds/{guild}/members/@me; `nick` needs Change Nickname, the rest no permission; Discord added `avatar`,
+ * `banner` and `bio` on 2025-09-10). So a profile is a bot's, but what Discord shows is per server: the profile of that
+ * server's identity bot, the one chosen there (by its owner or a server admin), or else the first bot added there that
+ * has a profile. A server whose identity bot has none shows camel's own. Replies, edits and its messages' author in
+ * that server show the identity; the app's name in the command picker and the APP tag don't change.
+ *
+ * Changes are applied through a queue in Postgres (`guild_bot_profiles`): anything that can change what a server
+ * should show (a profile saved, a bot added, removed, renamed or moved, the identity chosen) marks the server due, and
+ * every node's worker claims due servers (skip locked), works out what it should show, and sends Discord only the
+ * fields that differ from what it last applied. A 429 waits Discord's retry_after; a 5xx or a timeout backs off; a
+ * refusal (403, 404, 400) is recorded for the bot page and camel-builder, and tried again on the next change.
+ */
+
+import { createHash } from "node:crypto";
+import type { Db, Sql } from "../db.ts";
+import type { Snowflake } from "../types.ts";
+import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
+
+export const PROFILE_LIMITS = Object.freeze({
+  /** Discord's nick: 1-32 characters. */
+  name: 32,
+  /** A member bio, as a user's "About me" in a server: 190 characters. */
+  bio: 190,
+  /** Each image, decoded: a data URI of it stays under the server's 1 MB body limit (as own apps' images do). */
+  imageBytes: 700 * 1024,
+});
+
+/**
+ * Names a profile can't take: camel's own, and Discord's (which Discord refuses in names). A picture that copies
+ * camel's mark isn't detected: profiles record who set them, for review.
+ */
+const RESERVED = /^(camel|camel[\s_-]*(builder|bots?|ai)|discord|clyde|system)$/i;
+
+/** How long after a change its server waits before applying it, so changes made together go in one request. */
+const DEBOUNCE = "2 seconds";
+/** How long a claimed server is held by one worker before another may take it again. */
+const LEASE = "2 minutes";
+/** Retries after a 5xx or a timeout, backing off from 30 s. */
+const MAX_ATTEMPTS = 6;
+const BACKOFF_MS = 30_000;
+
+export type ImageKind = "avatar" | "banner";
+const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpeg: "image/jpeg", gif: "image/gif" };
+
+/** A profile change; `null` clears a field, absent leaves it. Images are data URIs (PNG, JPEG or GIF). */
+export interface ProfileInput {
+  displayName?: string | null;
+  bio?: string | null;
+  avatar?: string | null;
+  banner?: string | null;
+}
+
+export interface BotProfileView {
+  displayName: string | null;
+  bio: string | null;
+  avatarUrl: string | null;
+  bannerUrl: string | null;
+  updatedAt: string;
+}
+
+/** What a server's member shows: the nick and bio as text, images by their hash. All null: camel's own. */
+export interface MemberProfile {
+  nick: string | null;
+  avatar: string | null;
+  banner: string | null;
+  bio: string | null;
+}
+const FIELDS = ["nick", "avatar", "banner", "bio"] as const;
+export const DEFAULT_MEMBER: Readonly<MemberProfile> = Object.freeze({ nick: null, avatar: null, banner: null, bio: null });
+
+export class ProfileError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(code: string, status: number, message: string) {
+    super(message);
+    this.name = "ProfileError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/** What an image's bytes say it is, of the types Discord takes: image/png, image/jpeg or image/gif (else null). */
+export function imageType(bytes: Uint8Array): string | null {
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return "image/gif";
+  return null;
+}
+
+/** An image data URI as Discord takes it (PNG, JPEG or GIF, as its bytes say too), at most PROFILE_LIMITS.imageBytes. */
+export function parseImage(dataUri: string, field: ImageKind): { bytes: Buffer; type: string; hash: string } {
+  const match = /^data:image\/(png|jpeg|gif);base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUri);
+  if (!match) throw new ProfileError("invalid_image", 400, `The ${field} must be a PNG, JPEG or GIF image`);
+  const bytes = Buffer.from(match[2]!, "base64");
+  if (bytes.byteLength > PROFILE_LIMITS.imageBytes) throw new ProfileError("image_too_large", 413, `The ${field} must be at most ${PROFILE_LIMITS.imageBytes / 1024} KB`);
+  const real = imageType(bytes)?.slice("image/".length);
+  if (real !== match[1]) throw new ProfileError("invalid_image", 400, `The ${field} isn't the ${match[1].toUpperCase()} image it says it is`);
+  return { bytes, type: IMAGE_TYPES[real]!, hash: createHash("sha256").update(bytes).digest("hex").slice(0, 32) };
+}
+
+/** A display name or bio, trimmed (empty: none), within its limit and not camel's or Discord's own name. */
+export function cleanText(value: string | null, field: "displayName" | "bio"): string | null {
+  // A name is one line; a bio keeps its line breaks.
+  const text = (field === "bio" ? value?.replace(/[^\S\n]+/g, " ").replace(/\n{3,}/g, "\n\n") : value?.replace(/\s+/g, " "))?.trim() || null;
+  if (text === null) return null;
+  const limit = field === "bio" ? PROFILE_LIMITS.bio : PROFILE_LIMITS.name;
+  if ([...text].length > limit) throw new ProfileError("invalid_request", 400, `The ${field === "bio" ? "bio" : "display name"} must be at most ${limit} characters`);
+  if (field === "displayName" && RESERVED.test(text)) throw new ProfileError("reserved", 400, `"${text}" is camel's or Discord's own name. Pick another.`);
+  return text;
+}
+
+/** Where a bot's profile image is served (public: Discord shows it to everyone in its servers anyway). */
+export const pictureUrl = (bot: string, hash: string | null) => hash ? `/bot-pictures/${bot}/${hash}` : null;
+export const PICTURE_PATH = /^\/bot-pictures\/(b[0-9a-f]{16})\/([0-9a-f]{32})$/;
+
+/** One camel bot in a server, as the identity is chosen among them. */
+export interface ServerBot {
+  bot: string;
+  name: string;
+  /** When it was first added there. */
+  boundAt: Date;
+  hasProfile: boolean;
+}
+
+/**
+ * The server's identity bot: the chosen one while it is still there (even without a profile: camel's own then), else
+ * the first one added that has a profile, else none.
+ */
+export function identityOf(bots: ServerBot[], chosen: string | null): ServerBot | null {
+  const kept = chosen ? bots.find(entry => entry.bot === chosen) : undefined;
+  if (kept) return kept;
+  return [...bots].filter(entry => entry.hasProfile).sort((a, b) => a.boundAt.getTime() - b.boundAt.getTime() || a.bot.localeCompare(b.bot))[0] ?? null;
+}
+
+/** Mark servers due: what they show is worked out again shortly (a server already due keeps its time). */
+export async function queueGuilds(sql: Sql | Db, guilds: Snowflake[]): Promise<void> {
+  if (!guilds.length) return;
+  await sql.query(`
+    insert into guild_bot_profiles (guild, seq, due_at) select guild, 1, now() + interval '${DEBOUNCE}' from unnest($1::text[]) as g (guild)
+    on conflict (guild) do update set seq = guild_bot_profiles.seq + 1, due_at = coalesce(guild_bot_profiles.due_at, now() + interval '${DEBOUNCE}')`,
+    [[...new Set(guilds)]]);
+}
+
+/** The servers a bot is in (on any app: one that just moved off the shared app leaves its servers' identity). */
+export async function queueBotGuilds(sql: Sql | Db, bot: string): Promise<void> {
+  const { rows } = await sql.query<{ guild: string }>("select guild from discord_bindings where bot = $1", [bot]);
+  await queueGuilds(sql, rows.map(row => row.guild));
+}
+
+/** The app left a server: its member, and so its profile, is gone; a new install starts from camel's own. */
+export async function forgetApplied(sql: Sql | Db, guild: Snowflake): Promise<void> {
+  await sql.query("update guild_bot_profiles set applied = null, applied_bot = null, applied_at = null where guild = $1", [guild]);
+}
+
+export interface ServerStatus {
+  guildId: string;
+  guildName: string | null;
+  /** The bot whose profile the server shows (or should), null for camel's own. */
+  identity: { id: string; name: string; emoji: string; mine: boolean; chosen: boolean } | null;
+  /** The other camel bots there, whoever owns them. */
+  others: Array<{ id: string; name: string; emoji: string; mine: boolean }>;
+  /** applied: Discord shows it; pending: on its way; failed: Discord refused (`error`). */
+  state: "applied" | "pending" | "failed";
+  error: string | null;
+  appliedAt: string | null;
+  /** When Discord asked us to wait (a rate limit), when it is tried again. */
+  retryAt: string | null;
+}
+
+interface Claimed { guild: string; seq: string; attempts: number; applied: MemberProfile | null }
+
+export interface ServerProfilesOptions {
+  db: Db;
+  /** The shared app's REST client. */
+  rest: DiscordRest;
+  /** How often due servers are looked for (5 s). */
+  tickMs?: number;
+  /** Servers applied at once per tick. */
+  batch?: number;
+}
+
+export class ServerProfiles {
+  readonly #db: Db;
+  readonly #rest: DiscordRest;
+  readonly #tickMs: number;
+  readonly #batch: number;
+  #timer: ReturnType<typeof setInterval> | undefined;
+  #running: Promise<number> | null = null;
+
+  constructor(options: ServerProfilesOptions) {
+    this.#db = options.db;
+    this.#rest = options.rest;
+    this.#tickMs = options.tickMs ?? 5_000;
+    this.#batch = options.batch ?? 5;
+  }
+
+  start(): void {
+    this.#timer ??= setInterval(() => {
+      void this.runDue().catch(error => console.error(JSON.stringify({ type: "server_profiles_failed", error: (error as Error).message })));
+    }, this.#tickMs);
+    this.#timer.unref();
+  }
+
+  stop(): void {
+    clearInterval(this.#timer);
+    this.#timer = undefined;
+  }
+
+  // The profile.
+
+  async get(bot: string): Promise<BotProfileView | null> {
+    const { rows } = await this.#db.query("select display_name, bio, avatar_hash, banner_hash, updated_at from bot_profiles where bot = $1", [bot]);
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      displayName: row.display_name, bio: row.bio, avatarUrl: pictureUrl(bot, row.avatar_hash), bannerUrl: pictureUrl(bot, row.banner_hash),
+      updatedAt: new Date(row.updated_at).toISOString(),
+    };
+  }
+
+  /**
+   * Change a bot's profile (its owner's to call: `by` is recorded, for moderation), and queue its servers. Checked
+   * before anything is saved.
+   */
+  async save(bot: string, by: string, input: ProfileInput): Promise<BotProfileView | null> {
+    const displayName = input.displayName === undefined ? undefined : cleanText(input.displayName, "displayName");
+    const bio = input.bio === undefined ? undefined : cleanText(input.bio, "bio");
+    const avatar = input.avatar === undefined ? undefined : input.avatar === null ? null : parseImage(input.avatar, "avatar");
+    const banner = input.banner === undefined ? undefined : input.banner === null ? null : parseImage(input.banner, "banner");
+    const set = (value: unknown) => value === undefined ? 0 : 1;
+    await this.#db.query(`
+      insert into bot_profiles (bot, display_name, bio, avatar, avatar_type, avatar_hash, banner, banner_type, banner_hash, set_by)
+      values ($1, $3, $5, $7, $8, $9, $11, $12, $13, $14)
+      on conflict (bot) do update set
+        display_name = case when $2 = 1 then excluded.display_name else bot_profiles.display_name end,
+        bio = case when $4 = 1 then excluded.bio else bot_profiles.bio end,
+        avatar = case when $6 = 1 then excluded.avatar else bot_profiles.avatar end,
+        avatar_type = case when $6 = 1 then excluded.avatar_type else bot_profiles.avatar_type end,
+        avatar_hash = case when $6 = 1 then excluded.avatar_hash else bot_profiles.avatar_hash end,
+        banner = case when $10 = 1 then excluded.banner else bot_profiles.banner end,
+        banner_type = case when $10 = 1 then excluded.banner_type else bot_profiles.banner_type end,
+        banner_hash = case when $10 = 1 then excluded.banner_hash else bot_profiles.banner_hash end,
+        set_by = excluded.set_by, updated_at = now()`,
+      [bot, set(displayName), displayName ?? null, set(bio), bio ?? null,
+        set(avatar), avatar?.bytes ?? null, avatar?.type ?? null, avatar?.hash ?? null,
+        set(banner), banner?.bytes ?? null, banner?.type ?? null, banner?.hash ?? null, by]);
+    await queueBotGuilds(this.#db, bot);
+    return this.get(bot);
+  }
+
+  /** Back to no profile: its servers show camel's own (or another bot's there). */
+  async clear(bot: string): Promise<void> {
+    await this.#db.query("delete from bot_profiles where bot = $1", [bot]);
+    await queueBotGuilds(this.#db, bot);
+  }
+
+  /** A profile image's bytes, by the hash its URL names (null once replaced). */
+  async picture(bot: string, hash: string): Promise<{ bytes: Buffer; type: string } | null> {
+    const { rows } = await this.#db.query(`
+      select case when avatar_hash = $2 then avatar else banner end as bytes, case when avatar_hash = $2 then avatar_type else banner_type end as type
+      from bot_profiles where bot = $1 and (avatar_hash = $2 or banner_hash = $2)`, [bot, hash]);
+    return rows[0] ? { bytes: rows[0].bytes, type: rows[0].type } : null;
+  }
+
+  // Servers.
+
+  /** The shared app's camel bots in a server, oldest there first. */
+  async #serverBots(sql: Sql | Db, guild: Snowflake): Promise<Array<ServerBot & { owner: string; emoji: string; profile: Record<string, any> | null }>> {
+    const { rows } = await sql.query(`
+      select g.bot, d.name, g.created_at, a.owner, a.avatar_emoji, p.display_name, p.bio, p.avatar_hash, p.banner_hash, p.bot is not null as has_profile
+      from discord_bindings g join discord_bots d using (bot) join app_bots a using (bot) left join bot_profiles p using (bot)
+      where g.guild = $1 and d.app is null order by g.created_at, g.bot`, [guild]);
+    return rows.map(row => ({
+      bot: row.bot, name: row.name, boundAt: row.created_at, hasProfile: row.has_profile, owner: row.owner, emoji: row.avatar_emoji,
+      profile: row.has_profile ? row : null,
+    }));
+  }
+
+  /** What a server should show now: its identity bot and that bot's profile as the member's (camel's own without one). */
+  async desired(guild: Snowflake): Promise<{ bot: string | null; member: MemberProfile }> {
+    const { rows } = await this.#db.query("select chosen_bot from guild_bot_profiles where guild = $1", [guild]);
+    const bots = await this.#serverBots(this.#db, guild);
+    const identity = identityOf(bots, rows[0]?.chosen_bot ?? null);
+    const found = identity && bots.find(entry => entry.bot === identity.bot)!;
+    if (!found?.profile) return { bot: found?.bot ?? null, member: { ...DEFAULT_MEMBER } };
+    const profile = found.profile;
+    return { bot: found.bot, member: { nick: profile.display_name ?? found.name, avatar: profile.avatar_hash, banner: profile.banner_hash, bio: profile.bio } };
+  }
+
+  /** Each server a bot is in on the shared app: who it shows, the other camel bots there, and how applying went. */
+  async servers(bot: string, viewer: string): Promise<ServerStatus[]> {
+    const { rows: guilds } = await this.#db.query(`
+      select g.guild, gu.name as guild_name, p.chosen_bot, p.applied, p.applied_bot, p.applied_at, p.error, p.due_at
+      from discord_bindings g join discord_bots d using (bot) left join discord_guilds gu on gu.guild = g.guild left join guild_bot_profiles p on p.guild = g.guild
+      where g.bot = $1 and d.app is null order by g.created_at, g.guild`, [bot]);
+    const out: ServerStatus[] = [];
+    for (const row of guilds) {
+      const bots = await this.#serverBots(this.#db, row.guild);
+      const identity = identityOf(bots, row.chosen_bot ?? null);
+      const shown = identity && bots.find(entry => entry.bot === identity.bot)!;
+      const { member } = await this.desired(row.guild);
+      const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
+      const done = FIELDS.every(field => applied[field] === member[field]);
+      const waiting = row.due_at && row.error && new Date(row.due_at).getTime() > Date.now();
+      out.push({
+        guildId: row.guild, guildName: row.guild_name ?? null,
+        identity: shown ? { id: shown.bot, name: shown.name, emoji: shown.emoji, mine: shown.owner === viewer, chosen: row.chosen_bot === shown.bot } : null,
+        others: bots.filter(entry => entry.bot !== shown?.bot).map(entry => ({ id: entry.bot, name: entry.name, emoji: entry.emoji, mine: entry.owner === viewer })),
+        state: done && !row.error ? "applied" : row.error && !row.due_at ? "failed" : "pending",
+        error: row.error ?? null,
+        appliedAt: row.applied_at ? new Date(row.applied_at).toISOString() : null,
+        retryAt: waiting ? new Date(row.due_at).toISOString() : null,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Whether `user` may make `bot` the server's identity without Manage Server there: it's their bot, and the server
+   * shows no other person's bot now (none, or one of theirs).
+   */
+  async ownerMayChoose(guild: Snowflake, bot: string, user: string): Promise<boolean> {
+    const bots = await this.#serverBots(this.#db, guild);
+    if (bots.find(entry => entry.bot === bot)?.owner !== user) return false;
+    const { rows } = await this.#db.query("select chosen_bot from guild_bot_profiles where guild = $1", [guild]);
+    const shown = identityOf(bots, rows[0]?.chosen_bot ?? null);
+    return !shown || bots.find(entry => entry.bot === shown.bot)!.owner === user;
+  }
+
+  /**
+   * Make `bot` (a camel bot in the server, on the shared app) the server's identity. Who may is the caller's to check
+   * (the server's admins, or the owner of every camel bot there). Recorded with who chose.
+   */
+  async choose(guild: Snowflake, bot: string, by: string): Promise<void> {
+    const bots = await this.#serverBots(this.#db, guild);
+    if (!bots.some(entry => entry.bot === bot)) throw new ProfileError("not_found", 404, "That bot isn't in that server on Camel's app");
+    await this.#db.query(`
+      insert into guild_bot_profiles (guild, chosen_bot, chosen_by, chosen_at, seq, due_at) values ($1, $2, $3, now(), 1, now())
+      on conflict (guild) do update set chosen_bot = excluded.chosen_bot, chosen_by = excluded.chosen_by, chosen_at = now(),
+        seq = guild_bot_profiles.seq + 1, due_at = coalesce(guild_bot_profiles.due_at, now())`, [guild, bot, by]);
+  }
+
+  // The worker.
+
+  /** Apply the due servers (up to a batch); returns how many it took. One run at a time per process. */
+  runDue(): Promise<number> {
+    this.#running ??= this.#runDue().finally(() => { this.#running = null; });
+    return this.#running;
+  }
+
+  async #runDue(): Promise<number> {
+    const { rows } = await this.#db.query<Claimed>(`
+      update guild_bot_profiles g set due_at = now() + interval '${LEASE}', attempts = g.attempts + 1
+      from (select guild from guild_bot_profiles where due_at <= now() order by due_at limit $1 for update skip locked) due
+      where g.guild = due.guild returning g.guild, g.seq, g.attempts, g.applied`, [this.#batch]);
+    await Promise.all(rows.map(row => this.#apply(row).catch(error => {
+      console.error(JSON.stringify({ type: "server_profile_apply_failed", guild: row.guild, error: (error as Error).message }));
+      return this.#finish(row, { error: "Something went wrong applying the profile; it will be tried again", retryMs: BACKOFF_MS });
+    })));
+    return rows.length;
+  }
+
+  async #apply(claimed: Claimed): Promise<void> {
+    const { guild } = claimed;
+    const { bot, member } = await this.desired(guild);
+    const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(claimed.applied ?? {}) };
+    const changed = FIELDS.filter(field => applied[field] !== member[field]);
+    if (!changed.length) return this.#finish(claimed, { bot, applied: member });
+    const body: Record<string, string | null> = {};
+    for (const field of changed) body[field] = field === "avatar" || field === "banner" ? await this.#dataUri(bot!, member[field]) : member[field];
+    const send = (patch: Record<string, string | null>) =>
+      this.#rest.patch(`/guilds/${guild}/members/@me`, { body: patch, retries: 0, reason: bot ? `camel bot ${bot}'s profile` : "camel's own profile" });
+    try {
+      await send(body);
+      return this.#finish(claimed, { bot, applied: member });
+    } catch (error) {
+      // Without Change Nickname, the rest still goes: everything but the name.
+      if (error instanceof DiscordApiError && error.status === 403 && "nick" in body && Object.keys(body).length > 1) {
+        const { nick: _, ...rest } = body;
+        try {
+          await send(rest);
+          return this.#finish(claimed, { bot, applied: { ...member, nick: applied.nick }, error: "Discord didn't let camel change its name in this server: its role needs Change Nickname" });
+        } catch (again) {
+          return this.#failed(claimed, again);
+        }
+      }
+      return this.#failed(claimed, error);
+    }
+  }
+
+  async #dataUri(bot: string, hash: string | null): Promise<string | null> {
+    if (!hash) return null;
+    const found = await this.picture(bot, hash);
+    if (!found) throw new Error(`profile image ${hash} of ${bot} is gone`);
+    return `data:${found.type};base64,${found.bytes.toString("base64")}`;
+  }
+
+  #failed(claimed: Claimed, error: unknown): Promise<void> {
+    if (error instanceof RateLimitedError) {
+      const minutes = Math.ceil(error.retryAfterMs / 60_000);
+      return this.#finish(claimed, { error: `Discord is limiting profile changes in this server; trying again in ${minutes} minute${minutes === 1 ? "" : "s"}`, retryMs: error.retryAfterMs + 1_000, keepAttempts: true });
+    }
+    if (error instanceof DiscordApiError && error.status < 500) {
+      const said = typeof (error.body as { message?: unknown } | null)?.message === "string" ? (error.body as { message: string }).message : `${error.status}`;
+      const words = error.status === 404 || error.code === 50001 ? "camel isn't in this server anymore"
+        : error.status === 403 ? `Discord didn't let camel change its profile in this server (${said})`
+        : `Discord didn't take the profile (${said})`;
+      return this.#finish(claimed, { error: words });
+    }
+    const transient = error instanceof DiscordTimeoutError || error instanceof DiscordApiError || error instanceof TypeError;
+    if (transient && claimed.attempts < MAX_ATTEMPTS) {
+      return this.#finish(claimed, { error: "Discord didn't answer; trying again", retryMs: BACKOFF_MS * 2 ** (claimed.attempts - 1), keepAttempts: true });
+    }
+    return this.#finish(claimed, { error: `Discord didn't answer${transient ? ` after ${claimed.attempts} tries` : ""}: ${(error as Error).message}` });
+  }
+
+  /**
+   * Record how it went. `applied`: what Discord shows now (and whose). `retryMs`: due again then; else done, unless a
+   * change came in meanwhile (seq moved), which is applied at once.
+   */
+  async #finish(claimed: Claimed, outcome: { bot?: string | null; applied?: MemberProfile; error?: string; retryMs?: number; keepAttempts?: boolean }): Promise<void> {
+    if (outcome.error) console.log(JSON.stringify({ type: "server_profile_error", guild: claimed.guild, error: outcome.error }));
+    await this.#db.query(`
+      update guild_bot_profiles set
+        applied = coalesce($3::jsonb, applied), applied_bot = case when $3::jsonb is null then applied_bot else $4 end,
+        applied_at = case when $3::jsonb is null then applied_at else now() end,
+        error = $5, error_at = case when $5::text is null then null else now() end,
+        attempts = case when $7 then attempts else 0 end,
+        due_at = case when $6::double precision is not null then now() + make_interval(secs => $6::double precision / 1000) when seq = $2 then null else now() end
+      where guild = $1`,
+      [claimed.guild, claimed.seq, outcome.applied ? JSON.stringify(outcome.applied) : null, outcome.bot ?? null, outcome.error ?? null,
+        outcome.retryMs === undefined ? null : Math.ceil(outcome.retryMs), outcome.keepAttempts === true]);
+  }
+}
