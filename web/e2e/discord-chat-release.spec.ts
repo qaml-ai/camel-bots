@@ -16,7 +16,7 @@ const open = async (page: Page) => {
   await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
 };
 
-test("a save offers Publish vN with what changed; publishing a bot in no channel offers Add to Discord, which goes once it's in", async ({ page, context }) => {
+test("a save offers Publish vN with what changed; publishing a bot in no channel offers Add to Discord, which goes once it's in", { tag: "@smoke" }, async ({ page, context }) => {
   await open(page);
   // penny was saved but never published: its card is there already.
   const publish = page.getByRole("button", { name: /^Publish v\d+$/ });
