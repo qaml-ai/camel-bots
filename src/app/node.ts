@@ -504,7 +504,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
   const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({
-    db, ownership, camelRun: opsCamelRun, node: config.node, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
+    db, ownership, camelRun: opsCamelRun, node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     ...(mailer && from && alertTo.length ? { mail: { mailer, from, to: alertTo } } : {}),
     ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
     external: {

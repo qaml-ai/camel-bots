@@ -338,7 +338,7 @@ export function builderTurns(messages: any[], content: boolean): BuilderTurn[] {
 // --- The team's dashboard (src/ops/mcp.ts): flat rows, one per account, bot, day or hour. Counts and names only. ---
 
 /** Whether the user `column` names is the team's: on `$1` (OPS_MCP_USERS), or an operator-made account (pw_). */
-const TEAM_SQL = (column: string) => `(${column} = any($1::text[]) or ${column} like 'pw\\_%')`;
+export const TEAM_SQL = (column: string) => `(${column} = any($1::text[]) or ${column} like 'pw\\_%')`;
 
 /** Today as a UTC date, in SQL. */
 const UTC_TODAY = "(now() at time zone 'utc')::date";

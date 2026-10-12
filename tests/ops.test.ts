@@ -11,7 +11,7 @@ import { BACKFILL_KEY, backfillBuilderHistory } from "../src/ops/activity.ts";
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns } from "../src/ops/queries.ts";
-import { camelRunSpend, detect, digest, guilds, notify, reconcile, refreshExternal, sendDigest, type Finding } from "../src/ops/watcher.ts";
+import { camelRunSpend, detect, digest, guilds, notify, reconcile, refreshExternal, sendDigest, signupsQuiet, type Finding } from "../src/ops/watcher.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -329,6 +329,117 @@ test("a bot's sends refused for Missing Permissions are found: its role can't po
     [`missing_permissions:${BOT}`, "@mochi: 3 sends refused for Missing Permissions in 1 channel (in 60 min)"],
   ]);
   await db.query("delete from bot_events where error like '%(50013)%'");
+});
+
+test("sign-in failing is found: critical while nobody signs in, warn while most fail; cancelled and old ones don't count, and it resolves once sign-ins work", async () => {
+  // Ana's sign-in above may have recorded hers: from nothing here.
+  await db.query("delete from ops_events where kind in ('signin_failed', 'signin_completed')");
+  const found = async () => (await detect(db)).filter(finding => finding.check === "signin_failures");
+  const failed = (code: string, detail: Record<string, unknown>, n = 1, minutesAgo = 1) => db.query(`
+    insert into ops_events (kind, subject, detail, at) select 'signin_failed', $1, $2, now() - make_interval(mins => $3) from generate_series(1, $4)`,
+    [code, JSON.stringify(detail), minutesAgo, n]);
+  const completed = (n: number) => db.query(`
+    insert into ops_events (kind, subject, detail) select 'signin_completed', '30000000000000020' || g, '{"isNew":true,"ref":null}' from generate_series(1, $1) g`, [n]);
+  const refused = { stage: "token", status: 401, discordError: "invalid_client" };
+  // People backing out, and failures from before the window, aren't failing now; nor are two failures.
+  await failed("signin_cancelled", { stage: "callback", discordError: "access_denied" }, 5);
+  await failed("discord_refused", refused, 3, 20);
+  assert.deepEqual(await found(), []);
+  await failed("rate_limited", { stage: "me", status: 429 });
+  await failed("discord_refused", refused);
+  assert.deepEqual(await found(), []);
+  await failed("discord_refused", refused);
+  const [broken] = await found();
+  assert.deepEqual([broken?.key, broken?.severity, broken?.summary], ["signin_failures", "critical", "Sign-in: 3 failed, none succeeded in 15 min (top: discord_refused, invalid_client)"]);
+  assert.deepEqual(broken.detail, { failed: 3, completed: 0, byCode: { discord_refused: 2, rate_limited: 1 }, example: { stage: "token", status: 401, discordError: "invalid_client" } });
+  assert.equal((await reconcile(db, [broken])).opened.length, 1);
+
+  // Someone signs in: most still fail (3 of 4), a warn.
+  await completed(1);
+  const [most] = await found();
+  assert.deepEqual([most?.severity, most?.summary], ["warn", "Sign-in: 3 of 4 failed in 15 min (top: discord_refused, invalid_client)"]);
+  // Half or fewer fail: nothing, and the finding resolves.
+  await completed(2);
+  const fixed = await found();
+  assert.deepEqual(fixed, []);
+  assert.ok((await reconcile(db, fixed, 0)).resolved.some(finding => finding.key === "signin_failures"));
+  await db.query("delete from ops_events where kind in ('signin_failed', 'signin_completed')");
+});
+
+test("sign-in failures before reaching Discord raise nothing, however many and with nobody signing in: anyone can call the callback", async () => {
+  await db.query("delete from ops_events where kind in ('signin_failed', 'signin_completed')");
+  // A burst of garbage callbacks (no code or state), backing out, and unknown or old states.
+  await db.query(`
+    insert into ops_events (kind, subject, detail) select 'signin_failed', code, jsonb_build_object('stage', stage)
+    from (values ('invalid_callback', 'callback'), ('signin_cancelled', 'callback'), ('signin_expired', 'state')) failures (code, stage), generate_series(1, 20)`);
+  assert.deepEqual((await detect(db)).filter(finding => finding.check === "signin_failures"), []);
+  await db.query("delete from ops_events where kind = 'signin_failed'");
+});
+
+// Sign-ups by the hour, in a June of 2025 of their own: before anyone else here signed up, so only these count.
+const QUIET_AT = new Date("2025-06-18T20:00:00Z");
+let signups = 0;
+/** `n` new accounts `hoursAgo` before QUIET_AT (an id of `id` instead, for the team's). */
+const signup = async (hoursAgo: number, n = 1, id?: string) => {
+  for (let i = 0; i < n; i++) {
+    await db.query("insert into users (id, name, created_at) values ($1, 'New', $2)", [id ?? `4000000000000${String(signups++).padStart(5, "0")}`, new Date(QUIET_AT.getTime() - hoursAgo * 3600_000)]);
+  }
+};
+const clearSignups = () => db.query("delete from users where id like '4000000000000%' or id in ('pw_quiet', '300000000000000066')");
+
+test("sign-ups gone quiet are found against the same hours of the last 7 days, once a spell, and close quietly when someone signs up", async () => {
+  const TEAM = "300000000000000066";
+  // The first account 8 days back, then 5 in these hours on each of the 7 days, and the last 5 hours ago.
+  await signup(8 * 24);
+  for (let day = 1; day <= 7; day++) await signup(day * 24 + 2, 5);
+  await signup(5);
+  // The team's new accounts (on the list, or operator-made) aren't sign-ups.
+  await signup(1, 1, TEAM);
+  await signup(1, 1, "pw_quiet");
+  const [quiet] = await signupsQuiet(db, QUIET_AT, [TEAM]);
+  assert.deepEqual([quiet?.key, quiet?.severity, quiet?.once, quiet?.summary], [
+    "signups_quiet:2025-06-18T15:00:00.000Z", "warn", true, "No sign-ups in 4 h; usually ~5 by now (last 2025-06-18 15:00 UTC)",
+  ]);
+  assert.deepEqual(quiet.detail, { lastSignupAt: "2025-06-18T15:00:00.000Z", quietHours: 4, usual: 5, days: 7 });
+  assert.equal((await signupsQuiet(db, QUIET_AT)).length, 0, "without the list, the team's account is a sign-up");
+
+  // Emailed once; found again, nothing more.
+  sent.length = 0;
+  const emails = () => sent.filter(message => message.text.includes("No sign-ups"));
+  assert.equal((await reconcile(db, [quiet])).opened.length, 1);
+  await notify(db, mail);
+  assert.match(emails()[0]?.subject ?? "", /No sign-ups in 4 h/);
+  assert.equal((await reconcile(db, await signupsQuiet(db, QUIET_AT, [TEAM]))).opened.length, 0);
+
+  // Someone signs up: not found, so resolved, without a "resolved" email.
+  await signup(0.2);
+  const back = await signupsQuiet(db, QUIET_AT, [TEAM]);
+  assert.deepEqual(back, []);
+  assert.ok((await reconcile(db, back, 0)).resolved.some(finding => finding.key === quiet.key));
+  await notify(db, mail);
+  assert.equal(emails().length, 1);
+  // Found again in the same spell (as when the usual count dips under 4 and comes back): never opened twice.
+  await db.query("delete from users where id like '4000000000000%' and created_at > $1", [new Date(QUIET_AT.getTime() - 1800_000)]);
+  assert.equal((await reconcile(db, await signupsQuiet(db, QUIET_AT, [TEAM]))).opened.length, 0);
+  await clearSignups();
+});
+
+test("sign-ups gone quiet aren't found at night (few usual), or before 3 days since the first account", async () => {
+  // Night: one a day in these hours.
+  await signup(8 * 24);
+  for (let day = 1; day <= 7; day++) await signup(day * 24 + 2);
+  assert.deepEqual(await signupsQuiet(db, QUIET_AT), []);
+  await clearSignups();
+
+  // Busy hours, but only 2 days since the first account; a third day, and it is found.
+  await signup(2 * 24 + 5);
+  for (const day of [1, 2]) await signup(day * 24 + 2, 6);
+  assert.deepEqual(await signupsQuiet(db, QUIET_AT), []);
+  await signup(3 * 24 + 5);
+  await signup(3 * 24 + 2, 6);
+  const [quiet] = await signupsQuiet(db, QUIET_AT);
+  assert.deepEqual(quiet?.detail, { lastSignupAt: "2025-06-17T18:00:00.000Z", quietHours: 4, usual: 6, days: 3 });
+  await clearSignups();
 });
 
 test("camelRun's monthly spend opens a finding at 50% and at 80% of the cap, with its pace and the day it would hit the cap", async () => {
