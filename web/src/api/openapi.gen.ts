@@ -123,7 +123,7 @@ export interface paths {
         delete: operations["deleteApiAppsBy_appId"];
         options?: never;
         head?: never;
-        /** Change its bot's name, avatar, banner, description or custom status on Discord; the bot it runs follows a new name */
+        /** Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name */
         patch: operations["patchApiAppsBy_appId"];
         trace?: never;
     };
@@ -1306,8 +1306,20 @@ export interface components {
             bannerUrl: string | null;
             /** @description The application's description (its About me) */
             description: string;
-            /** @description Its custom status on Discord */
+            /** @description Its activity's text on Discord: a custom status, or what activityType says it is doing */
             activity: string | null;
+            /**
+             * @description Its status on Discord: online, idle, dnd (Do Not Disturb) or invisible (shown offline)
+             * @enum {string}
+             */
+            presenceStatus: "online" | "idle" | "dnd" | "invisible";
+            /**
+             * @description What the activity text is: custom (a custom status), or Playing, Streaming, Listening to, Watching or Competing in it
+             * @enum {string}
+             */
+            activityType: "custom" | "playing" | "streaming" | "listening" | "watching" | "competing";
+            /** @description The stream's link, for a streaming activity */
+            activityUrl: string | null;
             /**
              * @description needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it
              * @enum {string}
@@ -1404,6 +1416,18 @@ export interface components {
             banner?: string | null;
             description?: string;
             activity?: string | null;
+            /**
+             * @description Its status on Discord: online, idle, dnd (Do Not Disturb) or invisible (shown offline)
+             * @enum {string}
+             */
+            presenceStatus?: "online" | "idle" | "dnd" | "invisible";
+            /**
+             * @description What the activity text is: custom (a custom status), or Playing, Streaming, Listening to, Watching or Competing in it
+             * @enum {string}
+             */
+            activityType?: "custom" | "playing" | "streaming" | "listening" | "watching" | "competing";
+            /** @description An https link, for streaming only (and needed for it); Discord shows the stream only for twitch.tv and youtube.com links. Another type drops it */
+            activityUrl?: string | null;
         };
         AppGuild: {
             id: string;

@@ -4,7 +4,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { DecryptCommand, EncryptCommand } from "@aws-sdk/client-kms";
-import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
+import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, checkPresence, presencePayload, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
 import { Intents } from "../src/discord/api.ts";
 import { FakeApps, FakeRest } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -99,10 +99,58 @@ test("a token is never made public: an app's description or status holding one i
   const app = fakes.add({ owner: ANA });
   await d.connect(ANA, app.token);
   const before = rest.requests.length;
-  for (const input of [{ description: `Token: ${app.token}` }, { activity: app.token }]) {
+  for (const input of [{ description: `Token: ${app.token}` }, { activity: app.token }, { activityType: "streaming" as const, activityUrl: `https://twitch.tv/${app.token}` }]) {
     await assert.rejects(d.updateProfile(ANA, app.id, input), (error: unknown) => error instanceof AppError && error.code === "token_in_text" && error.status === 400);
   }
   assert.equal(rest.requests.length, before);
+});
+
+test("the presence payload: a custom status, another activity type with its text as the name, a stream's link, and a status", () => {
+  assert.deepEqual(presencePayload({ activity: null }), { since: null, status: "online", afk: false, activities: [] });
+  assert.deepEqual(presencePayload({ activity: "Napping" }).activities, [{ name: "Custom Status", type: 4, state: "Napping" }]);
+  const types = { playing: 0, listening: 2, watching: 3, competing: 5 } as const;
+  for (const [type, number] of Object.entries(types)) {
+    assert.deepEqual(presencePayload({ activity: "42 members", type: type as keyof typeof types, url: "https://twitch.tv/kit" }).activities, [{ name: "42 members", type: number }], type);
+  }
+  assert.deepEqual(presencePayload({ activity: "Speedruns", type: "streaming", url: "https://twitch.tv/kit", status: "idle" }),
+    { since: null, status: "idle", afk: false, activities: [{ name: "Speedruns", type: 1, url: "https://twitch.tv/kit" }] });
+  assert.deepEqual(presencePayload({ activity: "", type: "watching", status: "invisible" }), { since: null, status: "invisible", afk: false, activities: [] });
+});
+
+test("presence checks: known statuses and types, and an https link", () => {
+  for (const status of ["online", "idle", "dnd", "invisible", undefined]) checkPresence(status, undefined, undefined);
+  for (const type of ["custom", "playing", "streaming", "listening", "watching", "competing"]) checkPresence(undefined, type, "https://youtube.com/@kit");
+  const refused = (fn: () => void, pattern: RegExp) => assert.throws(fn, (error: unknown) => error instanceof AppError && error.status === 400 && pattern.test(error.message));
+  refused(() => checkPresence("away", undefined, undefined), /status must be one of online, idle, dnd, invisible/);
+  refused(() => checkPresence(undefined, "toString", undefined), /activity type/);
+  refused(() => checkPresence(undefined, undefined, "http://twitch.tv/kit"), /https/);
+  refused(() => checkPresence(undefined, undefined, "twitch.tv/kit"), /https/);
+  refused(() => checkPresence(undefined, undefined, `https://twitch.tv/${"k".repeat(600)}`), /512/);
+});
+
+test("updateProfile saves the presence: a stream needs its link, a link only a stream, and another type drops it", { skip }, async () => {
+  const d = apps();
+  const app = fakes.add({ owner: ANA });
+  await d.connect(ANA, app.token);
+  const fresh = await d.owned(ANA, app.id);
+  assert.deepEqual([fresh.presenceStatus, fresh.activityType, fresh.activityUrl], ["online", "custom", null]);
+  const before = rest.requests.length;
+  const refused = (input: Parameters<typeof d.updateProfile>[2], pattern: RegExp) =>
+    assert.rejects(d.updateProfile(ANA, app.id, input), (error: unknown) => error instanceof AppError && error.status === 400 && pattern.test(error.message));
+  await refused({ activityType: "streaming" }, /needs its stream's link/);
+  await refused({ activityUrl: "https://twitch.tv/kit" }, /Only a streaming activity/);
+  await refused({ activityType: "playing", activityUrl: "https://twitch.tv/kit" }, /Only a streaming activity/);
+  await refused({ presenceStatus: "away" as never }, /status must be/);
+  let saved = await d.updateProfile(ANA, app.id, { presenceStatus: "dnd", activityType: "streaming", activity: "Speedruns", activityUrl: " https://twitch.tv/kit " });
+  assert.deepEqual([saved.presenceStatus, saved.activityType, saved.activity, saved.activityUrl], ["dnd", "streaming", "Speedruns", "https://twitch.tv/kit"]);
+  saved = await d.updateProfile(ANA, app.id, { activity: "More speedruns" });
+  assert.deepEqual([saved.presenceStatus, saved.activityType, saved.activityUrl], ["dnd", "streaming", "https://twitch.tv/kit"], "the rest stays");
+  await refused({ activityUrl: null }, /needs its stream's link/);
+  saved = await d.updateProfile(ANA, app.id, { activityType: "watching" });
+  assert.deepEqual([saved.activityType, saved.activity, saved.activityUrl], ["watching", "More speedruns", null]);
+  saved = await d.updateProfile(ANA, app.id, { activity: null, presenceStatus: "invisible" });
+  assert.deepEqual([saved.presenceStatus, saved.activityType, saved.activity], ["invisible", "watching", null]);
+  assert.equal(rest.requests.length, before, "the presence goes by the gateway, not REST");
 });
 
 test("inspect: what the token belongs to, and only for its owner or team", { skip }, async () => {

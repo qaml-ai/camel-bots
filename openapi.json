@@ -359,7 +359,7 @@
         }
       },
       "patch": {
-        "summary": "Change its bot's name, avatar, banner, description or custom status on Discord; the bot it runs follows a new name",
+        "summary": "Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name",
         "operationId": "patchApiAppsBy_appId",
         "parameters": [
           {
@@ -4099,7 +4099,34 @@
           },
           "activity": {
             "nullable": true,
-            "description": "Its custom status on Discord",
+            "description": "Its activity's text on Discord: a custom status, or what activityType says it is doing",
+            "type": "string"
+          },
+          "presenceStatus": {
+            "type": "string",
+            "enum": [
+              "online",
+              "idle",
+              "dnd",
+              "invisible"
+            ],
+            "description": "Its status on Discord: online, idle, dnd (Do Not Disturb) or invisible (shown offline)"
+          },
+          "activityType": {
+            "type": "string",
+            "enum": [
+              "custom",
+              "playing",
+              "streaming",
+              "listening",
+              "watching",
+              "competing"
+            ],
+            "description": "What the activity text is: custom (a custom status), or Playing, Streaming, Listening to, Watching or Competing in it"
+          },
+          "activityUrl": {
+            "nullable": true,
+            "description": "The stream's link, for a streaming activity",
             "type": "string"
           },
           "status": {
@@ -4168,6 +4195,9 @@
           "bannerUrl",
           "description",
           "activity",
+          "presenceStatus",
+          "activityType",
+          "activityUrl",
           "status",
           "statusDetail",
           "botId",
@@ -4450,6 +4480,34 @@
             "nullable": true,
             "type": "string",
             "maxLength": 128
+          },
+          "presenceStatus": {
+            "type": "string",
+            "enum": [
+              "online",
+              "idle",
+              "dnd",
+              "invisible"
+            ],
+            "description": "Its status on Discord: online, idle, dnd (Do Not Disturb) or invisible (shown offline)"
+          },
+          "activityType": {
+            "type": "string",
+            "enum": [
+              "custom",
+              "playing",
+              "streaming",
+              "listening",
+              "watching",
+              "competing"
+            ],
+            "description": "What the activity text is: custom (a custom status), or Playing, Streaming, Listening to, Watching or Competing in it"
+          },
+          "activityUrl": {
+            "description": "An https link, for streaming only (and needed for it); Discord shows the stream only for twitch.tv and youtube.com links. Another type drops it",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 512
           }
         }
       },

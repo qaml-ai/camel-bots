@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, Download, ExternalLink, Info, Loader2, MoreHorizontal, Trash2, Upload } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { api, type AppPatch, type Bot, type DiscordApp } from "@/api";
+import { ACTIVITY_TYPES, PRESENCE_STATUSES, api, type ActivityType, type AppPatch, type Bot, type DiscordApp, type PresenceStatus } from "@/api";
 import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, useBots, useCheck, useUpdateBot } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
@@ -13,11 +13,13 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { handleProblem } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
 import { imageDataUri } from "@/lib/image";
 import { EMOJI_CHOICES, slugName } from "@/lib/naming";
+import { STATUS_LABELS, TYPE_LABELS, presenceForm, presenceLine, presencePatch, presenceProblem } from "@/lib/presence";
 import { cn } from "@/lib/utils";
 import { useFirstCommand } from "./channels";
 import { small } from "./problems";
@@ -406,7 +408,7 @@ function PictureRow({ bot }: { bot: Bot }) {
   );
 }
 
-/** Its own app's picture, in Discord too, and More profile options (About me, custom status). */
+/** Its own app's picture, in Discord too, and More profile options (About me, presence). */
 function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) {
   const own = bot.app!;
   const locked = own.status !== "ready";
@@ -452,14 +454,22 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
   );
 }
 
-/** About me and custom status, one click away; Save to Discord once something changed. */
+/** About me and presence (status and activity), one click away; Save to Discord once something changed. */
 function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
   const update = useAppUpdate(app.id, bot.id);
   const [about, setAbout] = useState(app.description);
-  const [status, setStatus] = useState(app.activity ?? "");
+  const [presence, setPresence] = useState(() => presenceForm(app));
   const aboutId = useId();
   const statusId = useId();
-  const changed = about !== app.description || status.trim() !== (app.activity ?? "");
+  const typeId = useId();
+  const textId = useId();
+  const urlId = useId();
+  const presenceChange = presencePatch(app, presence);
+  const problem = presenceChange ? presenceProblem(presence) : null;
+  const changed = about !== app.description || presenceChange !== null;
+  const field = "h-8 rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand";
+  const select = "h-8 w-full rounded-md border-input bg-dc-field text-sm text-dc-strong";
+  const line = presenceLine(presence);
   return (
     <Collapsible>
       <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
@@ -479,17 +489,62 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
             className="resize-none rounded-md border border-input bg-dc-field px-2.5 py-2 text-sm text-dc-strong outline-none focus:border-brand"
           />
         </label>
-        <label htmlFor={statusId} className="grid gap-1 text-[13px] text-muted-foreground">
-          Custom status
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-1 text-[13px] text-muted-foreground">
+            <label htmlFor={statusId}>Status</label>
+            <Select value={presence.status} onValueChange={(status) => setPresence({ ...presence, status: status as PresenceStatus })}>
+              <SelectTrigger id={statusId} className={select}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PRESENCE_STATUSES.map((status) => (
+                  <SelectItem key={status} value={status}>{STATUS_LABELS[status]}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid gap-1 text-[13px] text-muted-foreground">
+            <label htmlFor={typeId}>Activity</label>
+            <Select value={presence.type} onValueChange={(type) => setPresence({ ...presence, type: type as ActivityType })}>
+              <SelectTrigger id={typeId} className={select}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ACTIVITY_TYPES.map((type) => (
+                  <SelectItem key={type} value={type}>{TYPE_LABELS[type]}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        <label htmlFor={textId} className="grid gap-1 text-[13px] text-muted-foreground">
+          {presence.type === "custom" ? "Custom status" : "Activity text"}
           <input
-            id={statusId}
+            id={textId}
             maxLength={128}
-            value={status}
-            placeholder="🎯 Playing trivia"
-            onChange={(event) => setStatus(event.target.value)}
-            className="h-8 rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand"
+            value={presence.text}
+            placeholder={presence.type === "custom" ? "🎯 Playing trivia" : "trivia"}
+            onChange={(event) => setPresence({ ...presence, text: event.target.value })}
+            className={field}
           />
         </label>
+        {presence.type === "streaming" ? (
+          <label htmlFor={urlId} className="grid gap-1 text-[13px] text-muted-foreground">
+            Stream link
+            <input
+              id={urlId}
+              type="url"
+              maxLength={512}
+              value={presence.url}
+              placeholder="https://twitch.tv/…"
+              onChange={(event) => setPresence({ ...presence, url: event.target.value })}
+              className={field}
+            />
+            <span className="text-xs">Discord shows the live stream only for twitch.tv and youtube.com links.</span>
+          </label>
+        ) : null}
+        {line ? <p className="text-xs text-muted-foreground">On Discord: {line}</p> : null}
+        {problem ? <p className="text-[13px] text-dc-red-text">{problem}</p> : null}
         {update.isError ? (
           <p role="alert" className="text-[13px] text-dc-red-text">
             {discordSays(update.error)}
@@ -500,9 +555,12 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
             <Button
               variant="blurple"
               className={small}
-              disabled={update.isPending}
+              disabled={update.isPending || problem !== null}
               onClick={() =>
-                update.mutate({ description: about, activity: status.trim() || null }, { onSuccess: (saved) => toast.success(`${saved.name}'s profile is updated in Discord`) })
+                update.mutate(
+                  { ...(about !== app.description ? { description: about } : {}), ...presenceChange },
+                  { onSuccess: (saved) => toast.success(`${saved.name}'s profile is updated in Discord`) },
+                )
               }
             >
               Save to Discord
