@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { AppError, InstallExchangeError, Permissions, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
-import type { Auth, Session } from "./auth.ts";
+import { SigninError, type Auth, type Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
@@ -137,16 +137,22 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   // Sign-in.
   route("GET", "/auth/discord", async request => new Response(null, { status: 302, headers: { location: await auth.start(new URL(request.url).searchParams.get("next") ?? undefined) } }));
+  // Every outcome is logged and recorded (signin_completed, with whether it made the account; or signin_failed, with the
+  // step it failed at), so a drop in sign-ups can be told from sign-ins failing.
   route("GET", "/auth/discord/callback", async request => {
+    let ref: string | null = null;
     try {
-      const { cookie, user, next, idea } = await auth.finish(new URL(request.url));
+      const { cookie, user, isNew, ref: from, next, idea } = await auth.finish(new URL(request.url));
+      ref = from;
       // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
       const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : next ?? "/";
+      auth.signinCompleted(user.id, isNew, ref);
       return new Response(null, { status: 302, headers: { location, "set-cookie": cookie } });
     } catch (error) {
-      const code = error instanceof ApiError ? error.code : "signin_failed";
-      if (!(error instanceof ApiError)) console.error(JSON.stringify({ type: "signin_failed", error: (error as Error).message }));
-      return new Response(null, { status: 302, headers: { location: `/?signinError=${encodeURIComponent(code)}` } });
+      // What fails after finish (the idea's bot) is its save step's.
+      const failure = SigninError.of(error, "save", ref);
+      auth.signinFailed(failure);
+      return new Response(null, { status: 302, headers: { location: `/?signinError=${encodeURIComponent(failure.code)}` } });
     }
   });
   route("POST", "/auth/logout", async request => new Response(null, { status: 204, headers: { "set-cookie": await auth.logout(request) } }));

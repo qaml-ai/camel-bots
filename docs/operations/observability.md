@@ -99,8 +99,12 @@ a log line before is now also an `ops_events` row, kept 14 days:
 | `ai_budget_set` | `budget <user> <usd\|default>` | usd (null: everyone's), before, author |
 | `builder_backfill` | the backfill below, once, when it is done | users, days, messages, pages, truncated, gaveUp (counts only) |
 | `bot_insight` | the bot profiler, once per bot_insights row it writes | version, status, costUsd |
+| `signin_completed` | each sign-in with Discord ([below](#sign-ins-with-discord)) | (the user) isNew, ref |
+| `signin_failed` | each sign-in with Discord that failed | (the code) stage, status, discordError, ref, error |
 
-Writes never fail the request, and each node writes at most 120 a minute (more are dropped).
+Writes never fail the request, and each node writes at most 120 a minute (more are dropped). `signin_failed` has a
+limit of its own within that, 30 a minute (`SIGNIN_FAILED_PER_MINUTE`): anyone can cause one, so past it they are
+dropped before they count, and a flood of them can't crowd out the other kinds.
 
 ### camel-builder use and active days, kept for good
 
@@ -142,6 +146,34 @@ Its limits: a builder agent made again (`forgetAgent`) has only its own history,
 who wrote after it has only those messages counted that day. `user_days` before the deploy is seeded by the migration
 from the sign-ins still on record (`sessions.created_at`) and each user's last-seen day, plus the backfill's days: older
 retention is sign-ins and camel-builder use only.
+
+### Sign-ins with Discord
+
+Every return from Discord's sign-in page (`GET /auth/discord/callback`) is logged and recorded, so fewer sign-ups can
+be told from sign-ins failing (src/api/auth.ts, `signinCompleted` and `signinFailed`). The person sees nothing new: a
+failure still sends them to `/?signinError=<code>`. The event is written after the redirect, never waited for.
+
+- **`signin_completed`**: the subject is the user. `isNew` says this sign-in made their account; `ref` is the link it
+  came from (`/new?…&ref=`), or null. An existing account keeps the ref it signed up with, but the event has this
+  sign-in's. Log line (stdout): `{"type":"signin_completed","user":…,"isNew":…,"ref":…}`.
+- **`signin_failed`**: the subject is the code the person was sent back with. The detail has `stage`, and only what
+  is known: `status` (Discord's HTTP status, when Discord answered), `discordError` (Discord's OAuth `error`, cut to
+  40 characters), `ref` (once the sign-in's state was found) and `error` (an unexpected error's text, clipped; its
+  code is `signin_failed`). Log line (stderr), every field, null when unknown:
+  `{"type":"signin_failed","code":…,"stage":…,"status":…,"discordError":…,"ref":…}`, plus `error` when there is one.
+
+| stage | what failed | codes |
+|---|---|---|
+| `callback` | Discord sent the person back with an `error` (`access_denied`: they pressed Cancel), or without a code or state. | `signin_cancelled` (`discordError` says which), `invalid_callback` |
+| `state` | No sign-in with that state, or one older than 10 minutes: used already (a reload, the back button), or left too long on Discord's page. | `signin_expired` |
+| `token` | Exchanging the code. `invalid_grant` is a used, expired or wrong code. `invalid_client` means our client id or secret is wrong, and every sign-in fails. | `discord_refused`, `signin_failed` (Discord unreachable or too slow) |
+| `me` | Asking Discord who signed in (`GET /users/@me`). | `rate_limited`, `discord_error`, `unauthenticated`, `discord_unavailable` |
+| `save` | Saving their account and session, or the idea's bot after. | `signin_failed` (with `error`) |
+
+Anyone can open the callback, so a few `callback` and `state` failures are normal (an old tab, a crawler). Failures
+at `token` or `me` are Discord's answer to a real sign-in. A node records at most 30 failures a minute (above); the
+log has every one. Never recorded: the code, the state, the PKCE verifier, tokens, the client secret, emails, or the
+rest of Discord's answer.
 
 ### The servers bots are in
 
@@ -438,7 +470,7 @@ Each check yields findings with a key (the check and what it is about), stored i
 - **When it hasn't been found for 15 minutes**, it resolves, with one "resolved" email. The 15-minute wait keeps a
   flapping issue from sending email after email.
 - **Some checks must last before they email** (see "confirm" in the table). One that resolves before then never emails.
-- **One-off findings** (a funnel drop, a budget hit, a slow drain) open once ever per key and close quietly.
+- **One-off findings** (a funnel drop, a budget hit, a slow drain, a quiet spell of sign-ups) open once ever per key and close quietly.
 - **A failed email** is tried again next round, for up to a day.
 
 The emails go from `ISSUE_REPORT_FROM` (camel-bots@mail.camelai.com) through SES to `OPS_ALERT_TO`, which defaults to
@@ -463,6 +495,8 @@ Thresholds are in `THRESHOLDS` in src/ops/watcher.ts. Change them there and here
 | `builder_refusals` (`builder_refusals:<user>:<day>`) | The model provider's safety filter blocked a request of someone's (an error like "This request triggered restrictions on violative ... content", or a refusal stop reason; `src/app/refusal.ts`). The summary counts that person's today. One-off per user per day, so emailed once a day each; the digest counts them. | warn | Not our failure: the person saw "camel-builder can't help with that request." `errors` lists them as "blocked by provider". Many from one person may be someone trying to misuse camel-builder: `users` and `builder <user>` (no content) show what they built. Don't contact the user. |
 | `http_5xx` (`http_5xx`) | 5+ API responses of 500 or more in 10 min (a draining node's 503s excluded). | warn | `errors` (API 5xx) for the route, then the logs (`api_error` lines with the path, in `/ecs/camel-bots`). |
 | `funnel_drop` (`funnel:<user>`) | A user who signed up 30 to 90 min ago has sent camel-builder nothing and has no bot. One-off. | warn | `signups` and `users`. Look for a pattern (one ref, a failing sign-in path, the builder erroring at first open: `errors`). Don't contact the user. |
+| `signin_failures` (`signin_failures`) | Sign-in failed 3+ times in 15 min after reaching Discord, and nobody signed in then (critical); or some did, but the failures were over half the tries (warn). Read from the sign-in callback's `signin_failed` and `signin_completed` events ([Sign-ins with Discord](#sign-ins-with-discord)). Only failures at the `token`, `me` and `save` steps count: they come after a real round trip to Discord. Anyone can call the callback, so failures at its `callback` and `state` steps may be bots or garbage requests, and `signin_cancelled` (also `callback`) is the person backing out on Discord's page. None of those count. The summary names the most common code and what Discord said. The detail counts each code, with the latest one's step, HTTP status and Discord error. It resolves once sign-ins work again. | critical while nobody signs in, else warn | Sign in yourself. Then go by the code. `discord_refused` is Discord refusing our code exchange (`token`): `invalid_client` means the client id or `DISCORD_CLIENT_SECRET` is wrong (say, the secret was reset in the developer portal), and `invalid_grant` means the code was already used or expired. `rate_limited`, `discord_error`, `discord_unavailable` and `unauthenticated` are Discord's answers when we ask who signed in (`me`): check Discord's status. `signin_failed` is our own error, mostly saving the account or session (`save`): see the detail's `error` and the `signin_failed` log lines. |
+| `signups_quiet` (`signups_quiet:<last sign-up's time>`) | No new account outside the team for 4 hours, while the same 4 clock hours on each of the last 7 days averaged 4 or more. Outside the team means as on the dashboard: not on `OPS_MCP_USERS`, and not operator-made (`pw_`). Only days after the first account count, and it waits until there are 3 of them. With 4 expected, getting none by chance happens about 2% of the time (e^-4). Night hours expect fewer, so a night's lull doesn't fire. Checked against 2026-10-09 to 10-12 (about 25 a day, 1 to 2 an hour in US daytime; the usual count for 4 hours peaks near 7.5 in the US afternoon): neither daytime gap (2 h 39 min on 10-11, 3 h 5 min on 10-12) nor the night ones (up to 5 h 20 min) would have fired. One-off per quiet spell: it emails once, and doesn't open again in the same spell (when the usual count dips under 4 and comes back). It closes quietly once someone signs up. | warn | Look for a `signin_failures` finding first (`findings`). That check leaves out failures at the `callback` and `state` steps, so also look for `signin_failed` log lines: many `signin_expired` means sign-ins' states are lost. If there's nothing, sign up yourself in a private window with a Discord account that has no camelBots account yet (it counts as a sign-up and closes this). If that works, it's chance or less traffic: `signups` by ref shows whether one source went quiet. If it fails before Discord's page (the Sign in button, `/auth/discord`), the callback never runs and records nothing, so only this check sees it. |
 | `builder_budget` (`budget:<user>:<day>`) | Someone hit the day's camel-builder budget ($50 by default, `BUILDER_DAILY_USD`; the finding says which). One-off per user per day. | warn | `builder <user>`: are the turns real work, or a loop (the same tool failing again and again)? A loop is a builder bug. |
 | `camelrun_spend` (`camelrun_spend:<month>:50`, `:80`) | camel-bots' camelRun spend this UTC month (GET /v1/usage, read every round) reached 50% (warn) or 80% (critical) of the tenant's cap: `maxMonthlyCost`, $10,000 (raised from $1,000 on 2026-10-10), set as `CAMELRUN_MONTHLY_CAP_USD` when it changes. The email gives the daily pace and the day it would reach the cap at that pace. One-off per month and level. | warn at 50%, critical at 80% | At the cap, camelRun refuses every model call: builder turns, previews and bots' agents and `ctx.ai`. `errors --since 24h` and the digest show where the spend goes (a looping builder: `builder <user>`; a busy bot's agents: `bot <bot>`). Raise the cap in camelRun's tenant config, or lower `AI_DAILY_USD` or `BUILDER_DAILY_USD`. |
 | `guild_count` (`guilds:shared`) | The shared camel app is in 75+ servers (Discord's `approximate_guild_count`, read once a day). | warn, critical at 95 | Request verification in the developer portal (App Verification). An unverified app can't join a 101st server, and verification takes days. |

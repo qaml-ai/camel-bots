@@ -97,7 +97,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
       }
       const [user, challengeKey] = form.get("code")!.split(":");
       verifiers.set(challengeKey, form.get("code_verifier") ?? "");
+      // How Discord refuses a wrong client secret.
+      if (user === "refused") return { status: 401, body: { error: "invalid_client", error_description: "Invalid \"client_secret\" in request." } };
       return { body: { access_token: `token-${user}`, refresh_token: `refresh-${user}`, expires_in: 3600 } };
+    }
+    if (req.path === "/users/@me" && req.headers.authorization === "Bearer token-limited") {
+      return { status: 429, body: { message: "You are being rate limited.", retry_after: 30, global: false } };
     }
     const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
@@ -146,6 +151,21 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     assert.equal(missing.headers.get("cache-control"), "no-store");
   }
 
+  // Each sign-in's outcome is an ops event, written after the redirect: the next one, once it is there.
+  let signins = 0;
+  const signinEvent = async () => {
+    signins++;
+    for (let tries = 0; tries < 250; tries++) {
+      const { rows } = await db.query("select kind, subject, detail from ops_events where kind in ('signin_completed', 'signin_failed') order by id");
+      if (rows.length >= signins) {
+        assert.equal(rows.length, signins, "one event a sign-in");
+        return rows[signins - 1];
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.fail(`sign-in event ${signins} wasn't recorded`);
+  };
+
   // Sign in: the redirect carries a state and a PKCE challenge, the callback exchanges the code with its verifier.
   const signIn = async (user: keyof typeof USERS) => {
     const start = await fetch(`${base}/auth/discord`, { redirect: "manual" });
@@ -161,13 +181,54 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     const cookie = callback.headers.get("set-cookie")!;
     assert.match(cookie, /HttpOnly; Secure; SameSite=Lax; Max-Age=2592000/);
     assert.equal(createHash("sha256").update(verifiers.get(state)!).digest("base64url"), challenges.get(state));
+    // Their first: it made the account. No link's ref.
+    assert.deepEqual(await signinEvent(), { kind: "signin_completed", subject: USERS[user].id, detail: { isNew: true, ref: null } });
     // The state is used up.
     const again = await fetch(`${base}/auth/discord/callback?code=${user}:${state}&state=${state}`, { redirect: "manual" });
     assert.match(again.headers.get("location")!, /signinError=signin_expired/);
+    assert.deepEqual(await signinEvent(), { kind: "signin_failed", subject: "signin_expired", detail: { stage: "state" } });
     return cookie.split(";")[0];
   };
   const ana = await signIn("ana");
   const bo = await signIn("bo");
+
+  // A sign-in that fails sends the person back with its code, as ever, and is logged and recorded with the step it
+  // failed at and what Discord said: never the code, state, verifier, tokens, client secret or the rest of its answer.
+  const started = async () => new URL((await fetch(`${base}/auth/discord`, { redirect: "manual" })).headers.get("location")!).searchParams.get("state")!;
+  const failing = async (query: string) => {
+    const callback = await fetch(`${base}/auth/discord/callback?${query}`, { redirect: "manual" });
+    assert.equal(callback.status, 302);
+    assert.equal(callback.headers.get("set-cookie"), null);
+    const { kind, subject, detail } = await signinEvent();
+    assert.equal(kind, "signin_failed");
+    return { location: callback.headers.get("location"), subject, detail };
+  };
+  const refusedState = await started();
+  const signinLines: string[] = [];
+  const logError = console.error;
+  console.error = (...args: unknown[]) => void signinLines.push(args.join(" "));
+  let badSecret: Awaited<ReturnType<typeof failing>>;
+  try { badSecret = await failing(`code=refused:${refusedState}&state=${refusedState}`); }
+  finally { console.error = logError; }
+  // A wrong client secret, told apart from a bad code by Discord's OAuth error.
+  assert.deepEqual(badSecret, { location: "/?signinError=discord_refused", subject: "discord_refused", detail: { stage: "token", status: 401, discordError: "invalid_client" } });
+  assert.deepEqual(signinLines.filter(line => line.startsWith('{"type":"signin_failed"')).map(line => JSON.parse(line)),
+    [{ type: "signin_failed", code: "discord_refused", stage: "token", status: 401, discordError: "invalid_client", ref: null }]);
+  const limitedState = await started();
+  assert.deepEqual(await failing(`code=limited:${limitedState}&state=${limitedState}`),
+    { location: "/?signinError=rate_limited", subject: "rate_limited", detail: { stage: "me", status: 429 } });
+  assert.deepEqual(await failing(`error=access_denied&error_description=The+resource+owner+or+authorization+server+denied+the+request&state=${await started()}`),
+    { location: "/?signinError=signin_cancelled", subject: "signin_cancelled", detail: { stage: "callback", discordError: "access_denied" } });
+  assert.deepEqual(await failing("state=no-code"), { location: "/?signinError=invalid_callback", subject: "invalid_callback", detail: { stage: "callback" } });
+  assert.deepEqual(await failing("code=ana:never&state=never-started"), { location: "/?signinError=signin_expired", subject: "signin_expired", detail: { stage: "state" } });
+  // Older than 10 minutes: expired too.
+  const oldState = await started();
+  await db.query("update oauth_states set created_at = now() - interval '11 minutes' where state = $1", [oldState]);
+  assert.deepEqual(await failing(`code=ana:${oldState}&state=${oldState}`), { location: "/?signinError=signin_expired", subject: "signin_expired", detail: { stage: "state" } });
+  const recorded = JSON.stringify((await db.query("select subject, detail from ops_events where kind like 'signin_%'")).rows);
+  for (const secret of ["client-secret", "token-", "refresh-", "Invalid", "resource owner", refusedState, limitedState, oldState, ...[...verifiers.values()].filter(Boolean)]) {
+    assert.ok(!recorded.includes(secret), `ops_events has ${secret}`);
+  }
 
   const call = async (cookie: string | null, method: string, path: string, json?: unknown, headers: Record<string, string> = {}) => {
     const response = await fetch(`${base}${path}`, {

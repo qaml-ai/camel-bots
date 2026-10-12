@@ -10,7 +10,7 @@ describe("signing in comes back to the page it started from", () => {
   });
 
   it("drops the last sign-in's error", () => {
-    expect(signInReturn({ pathname: "/", search: "?signinError=access_denied" })).toBe("/");
+    expect(signInReturn({ pathname: "/", search: "?signinError=signin_cancelled" })).toBe("/");
     expect(signInReturn({ pathname: "/new", search: "?signinError=signin_expired&x=1" })).toBe("/new?x=1");
   });
 
