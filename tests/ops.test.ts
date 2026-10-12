@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CamelRun, CamelRunError } from "../src/app/camelrun.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
-import { BACKFILL_KEY, backfillBuilderHistory } from "../src/ops/activity.ts";
+import { BACKFILL_KEY, backfillBuilderHistory, type BackfillResult } from "../src/ops/activity.ts";
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns } from "../src/ops/queries.ts";
@@ -604,11 +604,27 @@ test("the backfill goes on: a drain mid-person stops it for later, two nodes nev
   try {
     // Deleting its row runs it again (its writes are set, not added).
     await db.query("delete from ops_state where key = $1", [BACKFILL_KEY]);
-    // Two nodes at once: one runs it, the other is told it's busy. The one running is drained mid-Ana (her second
-    // page): stopped, not her failure, with its claim let go and nothing of hers marked done.
-    const drain = new AbortController();
-    onRead = (read, signal) => { if (read === 2) { drain.abort(); signal?.throwIfAborted(); } };
-    const raced = await Promise.all([1, 2].map(() => backfillBuilderHistory(db, playing, { ...quick, pageSize: 2, signal: drain.signal })));
+    // Two nodes at once, each with its own drain: one runs it, the other is told it's busy. The one running holds its
+    // first read until the other has answered (so that answer comes while its claim is fresh), then is drained mid-Ana
+    // (her second page): stopped, not her failure, with its claim let go and nothing of hers marked done.
+    /** Each read's signal (the run's drain joined with a timeout) → that run's drain. */
+    const drainOf = new WeakMap<AbortSignal, AbortController>();
+    const node = (drain: AbortController): Pick<CamelRun, "history"> => ({
+      history(id, limit, signal, before) {
+        if (signal) drainOf.set(signal, drain);
+        return playing.history(id, limit, signal, before);
+      },
+    });
+    let runs: Array<Promise<BackfillResult>> = [];
+    onRead = async (read, signal) => {
+      if (read === 1) await Promise.race(runs);
+      if (read === 2) { drainOf.get(signal!)!.abort(); signal!.throwIfAborted(); }
+    };
+    runs = [1, 2].map(() => {
+      const drain = new AbortController();
+      return backfillBuilderHistory(db, node(drain), { ...quick, pageSize: 2, signal: drain.signal });
+    });
+    const raced = await Promise.all(runs);
     assert.deepEqual(raced.map(result => result.state).sort(), ["busy", "stopped"]);
     const stopped = await backfillState();
     assert.deepEqual([stopped.claim, stopped.cursor, stopped.passed, stopped.retry, stopped.counts.users], [undefined, undefined, undefined, {}, 0]);
