@@ -107,6 +107,27 @@ export interface MemberEvent extends Omit<EventBase, "channel" | "guild"> {
   member: { bot: boolean; joinedAt?: number };
 }
 
+/**
+ * Someone edited a message in one of the bot's channels (the manifest's `edits`): its new text as Discord gives it. Its
+ * text before isn't kept anywhere (a bot that wants it keeps its messages itself); edits by bots never arrive.
+ */
+export interface MessageEditedEvent extends EventBase {
+  kind: "messageEdited";
+  /** `editedAt`: epoch ms. */
+  message: { id: Snowflake; content: string; editedAt: number; attachments?: Attachment[] };
+}
+
+/**
+ * Messages deleted in one of the bot's channels (the manifest's `edits`): their ids only (one, or a bulk delete's).
+ * Discord doesn't say who deleted them or what they said.
+ */
+export interface MessageDeletedEvent extends Omit<EventBase, "user" | "guild"> {
+  kind: "messageDeleted";
+  guild: Snowflake;
+  user: null;
+  messages: Snowflake[];
+}
+
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
 /** Where an agent's turn was sent from, and who sent it (null when a schedule or a tool sent it). */
@@ -147,7 +168,7 @@ export interface ToolEvent extends TurnOrigin {
   call: { id: string; agent: { name: string; key: string }; turn: string | null };
 }
 
-export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent;
+export type BotEvent = MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | MessageEditedEvent | MessageDeletedEvent;
 
 /**
  * An event as a bot's handler gets it: without the interaction's token, an alarm's claim, or the event's delivery id. Bots never hold the token (it would let them answer Discord around the host); `ctx.reply` completes the
@@ -157,11 +178,12 @@ export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery"> & { interaction: { id: Snowflake } }
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery"> : Omit<E, "delivery">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
-export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member"] as const;
+export const HANDLERS = ["message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
 export type HandlerName = (typeof HANDLERS)[number] | "tool";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
+  messageEdited: "messageEdited", messageDeleted: "messageDeleted",
 };
 
 /** A Discord message a bot sends (validated by the host: sizes, embed and component shapes, namespaced custom ids). */
@@ -204,6 +226,10 @@ export interface BotHost {
     edit(channel: Snowflake, messageId: Snowflake, message: OutgoingMessage | string): Promise<void>;
     /** Only one of the bot's own messages, as for edit. */
     delete(channel: Snowflake, messageId: Snowflake): Promise<void>;
+    /** Anyone's messages in the bot's channels, and DMs to members of its servers (the manifest's `messages`). */
+    deleteMessage(channel: Snowflake, messageId: Snowflake, options: ModerationOptions): Promise<void>;
+    deleteMessages(channel: Snowflake, messageIds: Snowflake[], options: ModerationOptions): Promise<void>;
+    dm(user: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }>;
     react(channel: Snowflake, messageId: Snowflake, emoji: string): Promise<void>;
     /** Threads and channels (the manifest's `channels`), and history (its `history`): src/discord/host.ts scopes them. */
     createThread(channel: Snowflake, options: ThreadOptions): Promise<{ id: Snowflake }>;
@@ -221,6 +247,8 @@ export interface BotHost {
     unban(guild: Snowflake, user: Snowflake, options: ModerationOptions): Promise<void>;
     /** Seconds from now, an ISO time, or null (or 0) to lift it. */
     timeout(guild: Snowflake, user: Snowflake, until: number | string | null, options: ModerationOptions): Promise<void>;
+    /** null (or "") resets it to their name. */
+    setNickname(guild: Snowflake, user: Snowflake, nick: string | null, options: ModerationOptions): Promise<void>;
     /** Roles (the manifest's `roles`): anyone's roles, and the roles the bot made. */
     addRole(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions): Promise<void>;
     removeRole(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions): Promise<void>;
@@ -432,10 +460,17 @@ export interface BotManifest {
   /** It reads its channels' messages (ctx.discord.fetchMessages), older ones included. */
   history?: boolean;
   /**
-   * It kicks, bans and times out members (ctx.discord.kick and the rest): its servers are asked for Kick Members, Ban
-   * Members and Moderate Members, and the owner sees that when publishing and adding it.
+   * It kicks, bans, times out and renames members (ctx.discord.kick and the rest): its servers are asked for Kick
+   * Members, Ban Members, Moderate Members and Manage Nicknames, and the owner sees that when publishing and adding it.
    */
   moderation?: boolean;
+  /**
+   * It deletes anyone's messages in its channels and DMs members of its servers (ctx.discord.deleteMessage,
+   * deleteMessages and dm): its servers are asked for Manage Messages, and the owner sees that when publishing and adding it.
+   */
+  messages?: boolean;
+  /** It hears messages edited and deleted in its channels (the `messageEdited` and `messageDeleted` handlers). */
+  edits?: boolean;
   /**
    * It gives and takes roles, makes roles, and changes who may use the channels it made (ctx.discord.addRole and the
    * rest): its servers are asked for Manage Roles, and the owner sees that when publishing and adding it.

@@ -257,12 +257,14 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.ok(!sent[0].text.includes(SECRETS.botToken));
 });
 
-test("a bot's mass moderation (50 bans, kicks and timeouts in 10 minutes) is found, to tell us, not to stop it", async () => {
+test("a bot's mass moderation (50 bans, kicks, timeouts, renames, deletes and DMs in 10 minutes) is found, to tell us, not to stop it", async () => {
   const insert = (n: number, action: string, minutesAgo = 1, done = true) => db.query(`
     insert into discord_actions (bot, key, guild, action, target, done, at)
     select 'b0123456789abcdef', $1 || g, $2, $3, '300000000000000050', $4, now() - make_interval(mins => $5) from generate_series(1, $6) g`,
     [`${action}-${minutesAgo}-${done}-`, GUILD, action, done, minutesAgo, n]);
-  await insert(30, "ban");
+  await insert(20, "ban");
+  await insert(5, "dm");
+  await insert(5, "deleteMessages");
   await insert(10, "kick");
   // Neither old ones, nor ones not done, nor role changes count.
   await insert(20, "ban", 30);
@@ -272,7 +274,10 @@ test("a bot's mass moderation (50 bans, kicks and timeouts in 10 minutes) is fou
   assert.ok(!(await detect(db)).some(finding => finding.key === key));
   await insert(10, "timeout");
   const found = (await detect(db)).find(finding => finding.key === key);
-  assert.deepEqual([found?.severity, found?.summary, found?.detail], ["warn", "@mochi: 50 bans, kicks and timeouts in 10 min (1 server)", { bot: "b0123456789abcdef", actions: { ban: 30, kick: 10, timeout: 10 }, guilds: 1 }]);
+  assert.deepEqual([found?.severity, found?.summary, found?.detail], [
+    "warn", "@mochi: 50 moderation actions in 10 min (5 dm, 20 ban, 10 kick, 10 timeout, 5 deleteMessages; 1 server)",
+    { bot: "b0123456789abcdef", actions: { dm: 5, ban: 20, kick: 10, timeout: 10, deleteMessages: 5 }, guilds: 1 },
+  ]);
   await db.query("delete from discord_actions");
 });
 

@@ -2938,7 +2938,9 @@
                 "schedule",
                 "agent",
                 "reaction",
-                "member"
+                "member",
+                "messageEdited",
+                "messageDeleted"
               ]
             }
           },
@@ -2965,7 +2967,9 @@
               "interaction",
               "schedule",
               "reaction",
-              "member"
+              "member",
+              "messageEdited",
+              "messageDeleted"
             ]
           },
           "emoji": {
@@ -2989,7 +2993,7 @@
             "maxLength": 64
           },
           "content": {
-            "description": "message: the message's text",
+            "description": "message: the message's text; messageEdited: its new text",
             "type": "string",
             "maxLength": 4000
           },
@@ -3028,7 +3032,7 @@
             }
           },
           "messageId": {
-            "description": "interaction: the id of the message the component is on; reaction: the message reacted to",
+            "description": "interaction: the id of the message the component is on; reaction: the message reacted to; messageEdited, messageDeleted: the message edited or deleted",
             "type": "string",
             "maxLength": 20
           },
@@ -3246,7 +3250,9 @@
                   "agent",
                   "schedule",
                   "reaction",
-                  "member"
+                  "member",
+                  "messageEdited",
+                  "messageDeleted"
                 ],
                 "description": "agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did"
               },
@@ -4286,8 +4292,10 @@
                     "history",
                     "moderation",
                     "roles",
+                    "messages",
                     "reactions",
-                    "members"
+                    "members",
+                    "edits"
                   ]
                 },
                 "added": {
@@ -4300,7 +4308,7 @@
                 "added"
               ]
             },
-            "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent)"
+            "description": "What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent), edits (hears messages edited and deleted in its channels)"
           }
         },
         "required": [

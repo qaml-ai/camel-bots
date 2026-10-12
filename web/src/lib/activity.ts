@@ -10,6 +10,8 @@ export function eventSubject(bot: ActivityBot, event: Pick<Activity, "kind" | "n
   if (event.kind === "schedule") return event.name ? `its ${event.name} schedule` : "its schedule";
   if (event.kind === "reaction") return "a reaction";
   if (event.kind === "member") return event.name === "leave" ? "someone leaving" : "someone joining";
+  if (event.kind === "messageEdited") return "an edited message";
+  if (event.kind === "messageDeleted") return "a deleted message";
   return "a message";
 }
 
@@ -36,6 +38,9 @@ export function eventLine(bot: ActivityBot, event: Pick<Activity, "kind" | "name
   // A reaction's name is "add ✅" or "remove ✅"; a member event's "join" or "leave".
   if (event.kind === "reaction") return { who, action: event.name?.startsWith("remove") ? "removed a reaction" : "reacted", code: event.name?.replace(/^(add|remove) /, "") ?? null, forWhom: null, where };
   if (event.kind === "member") return { who, action: event.name === "leave" ? "left the server" : "joined the server", code: null, forWhom: null, where: null };
+  if (event.kind === "messageEdited") return { who, action: who ? "edited a message" : "A message was edited", code: null, forWhom: null, where };
+  // A delete's name is how many messages went.
+  if (event.kind === "messageDeleted") return { who: null, action: event.name && event.name !== "1" ? `${event.name} messages were deleted` : "A message was deleted", code: null, forWhom: null, where };
   return { who, action: who ? "sent a message" : "A message", code: null, forWhom: null, where };
 }
 

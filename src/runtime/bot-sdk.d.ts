@@ -108,6 +108,31 @@ declare module "camel-bots" {
     member: { bot: boolean; joinedAt?: number };
   }
 
+  /**
+   * Someone edited a message in the bot's channels (needs `edits: true`): its new text. What it said before isn't kept
+   * anywhere: to log the change, keep messages yourself from the message handler (and tell the server you do). Edits by
+   * bots never arrive. Without Message Content (an own app's), `content` is "" unless it mentions the bot.
+   */
+  export interface MessageEditedEvent extends EventBase {
+    kind: "messageEdited";
+    /** `editedAt`: epoch ms. */
+    message: { id: Snowflake; content: string; editedAt: number; attachments?: Attachment[] };
+  }
+
+  /**
+   * Messages deleted in the bot's channels (needs `edits: true`): their ids (several for a bulk delete). Discord says
+   * neither who deleted them nor what they said: look them up in what the bot kept itself.
+   */
+  export interface MessageDeletedEvent {
+    kind: "messageDeleted";
+    bot: string;
+    at: number;
+    guild: Snowflake;
+    channel: Snowflake;
+    user: null;
+    messages: Snowflake[];
+  }
+
   /** How an agent turn ended (docs: Agents), once, to the `agent` handler. */
   export interface AgentEvent {
     kind: "agent";
@@ -247,6 +272,18 @@ declare module "camel-bots" {
       delete(messageId: Snowflake, channel?: Snowflake): Promise<void>;
       /** React to a message: the event's, by default. */
       react(emoji: string, messageId?: Snowflake, channel?: Snowflake): Promise<void>;
+      // Anyone's messages and DMs need `messages: true` (its servers are asked for Manage Messages). Deletes are in the
+      // bot's channels (and the event's), 60 a minute per bot, in the server's audit log with their reason; never
+      // another camel bot's message. A message already gone counts as deleted.
+      /** Delete anyone's message in the bot's channels: the event's channel by default. */
+      deleteMessage(messageId: Snowflake, channel?: Snowflake, options?: ModerationOptions): Promise<void>;
+      /** Delete up to 100 messages at once (a purge), each under 14 days old (Discord's rule; delete older ones one by one). */
+      deleteMessages(messageIds: Snowflake[], channel?: Snowflake, options?: ModerationOptions): Promise<void>;
+      /**
+       * DM a member of one of the bot's servers (10 a minute per bot). Discord refuses when they turned off DMs from
+       * server members or blocked the app: that throws, with why. Their replies to it reach the bot's message handler.
+       */
+      dm(user: Snowflake, message: Message): Promise<{ id: Snowflake }>;
       // Threads and channels need `channels: true` in the manifest; fetchMessages needs `history: true`. "The bot's
       // channels" are those it is added to, the channels and threads it made, and threads in either.
       /**
@@ -299,6 +336,8 @@ declare module "camel-bots" {
       unban(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
       /** Time a member out: for `until` seconds, or until a Date or ISO time (28 days at most); null or 0 lifts it. */
       timeout(guild: Snowflake, user: Snowflake, until: number | Date | string | null, options?: ModerationOptions): Promise<void>;
+      /** Set a member's nickname (32 characters at most); null or "" resets it (Manage Nicknames, with `moderation`). */
+      setNickname(guild: Snowflake, user: Snowflake, nick: string | null, options?: ModerationOptions): Promise<void>;
       /** Give or take any role below the app's highest (not @everyone, nor a bot's or an integration's). */
       addRole(guild: Snowflake, user: Snowflake, role: Snowflake, options?: ModerationOptions): Promise<void>;
       removeRole(guild: Snowflake, user: Snowflake, role: Snowflake, options?: ModerationOptions): Promise<void>;
@@ -474,6 +513,9 @@ declare module "camel-bots" {
     reaction?: Handler<ReactionEvent>;
     /** Members joining and leaving (with `members: true`). */
     member?: Handler<MemberEvent>;
+    /** Messages edited and deleted in its channels (with `edits: true`). */
+    messageEdited?: Handler<MessageEditedEvent>;
+    messageDeleted?: Handler<MessageDeletedEvent>;
   }
 
   /** A tool for the bot's agents: `export const tools = { name: {...} } satisfies Tools`. */
@@ -538,10 +580,17 @@ declare module "camel-bots" {
     /** It reads its channels' messages, older ones included (ctx.discord.fetchMessages). */
     history?: boolean;
     /**
-     * It kicks, bans and times out members (ctx.discord.kick and the rest): its servers are asked for Kick Members, Ban
-     * Members and Moderate Members, and its owner sees that when publishing it.
+     * It kicks, bans, times out and renames members (ctx.discord.kick and the rest): its servers are asked for Kick
+     * Members, Ban Members, Moderate Members and Manage Nicknames, and its owner sees that when publishing it.
      */
     moderation?: boolean;
+    /**
+     * It deletes anyone's messages in its channels and DMs its servers' members (ctx.discord.deleteMessage,
+     * deleteMessages, dm): its servers are asked for Manage Messages, and its owner sees that when publishing it.
+     */
+    messages?: boolean;
+    /** It hears messages edited and deleted in its channels: the `messageEdited` and `messageDeleted` handlers (either, or neither). */
+    edits?: boolean;
     /**
      * It gives, takes and makes roles, and (with `channels`) changes who may use the channels it made: its servers are
      * asked for Manage Roles, and its owner sees that when publishing it.

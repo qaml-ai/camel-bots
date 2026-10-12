@@ -31,6 +31,8 @@ const events = {
   },
   reaction: { ...base, kind: "reaction", action: "add", emoji: "✅", message: { id: "m9", author: "app" } },
   member: { bot: "b1", at: 0, kind: "member", action: "join", guild: "g1", channel: null, user: { id: "u2", name: "bo" }, member: { bot: false, joinedAt: 5 } },
+  messageEdited: { ...base, kind: "messageEdited", message: { id: "m3", content: "fixed", editedAt: 7 } },
+  messageDeleted: { bot: "b1", at: 0, kind: "messageDeleted", guild: "g1", channel: "c1", user: null, messages: ["m4", "m5"] },
 } satisfies Record<BotEvent["kind"], BotEvent>;
 
 /** A host that records every call, over a real in-memory SQLite database. */
@@ -45,6 +47,10 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       send: async (channel, message) => (record("send", channel, message), { id: "s1" }),
       edit: async (channel, id, message) => record("edit", channel, id, message),
       delete: async (channel, id) => record("delete", channel, id),
+      deleteMessage: async (channel, id, options) => record("deleteMessage", channel, id, options),
+      deleteMessages: async (channel, ids, options) => record("deleteMessages", channel, ids, options),
+      dm: async (user, message) => (record("dm", user, message), { id: "d1" }),
+      setNickname: async (guild, user, nick, options) => record("setNickname", guild, user, nick, options),
       react: async (channel, id, emoji) => record("react", channel, id, emoji),
       createThread: async (channel, options) => (record("createThread", channel, options), { id: "t1" }),
       createChannel: async options => (record("createChannel", options), { id: "c9" }),
@@ -339,6 +345,46 @@ test("reactions and members run their handlers; the manifest asks for each exact
   // Both or neither.
   await assert.rejects(bundleBot({ "bot.ts": "export default { reaction() {} };" }, "bot.ts", { pool }), /the reaction handler needs `reactions: true` in the manifest/);
   await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { members: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.members: true needs a member handler/);
+});
+
+test("edits and deletes run their handlers with `edits`; anyone's messages, DMs and nicknames reach the host", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { edits: true, messages: true, moderation: true };
+    export default {
+      async messageEdited(event, ctx) {
+        await ctx.reply("now: " + event.message.content + " at " + event.message.editedAt);
+        await ctx.discord.deleteMessage(event.message.id, undefined, { reason: "edited into spam" });
+        const { id } = await ctx.discord.dm(event.user.id, "please don't");
+        await ctx.discord.setNickname(event.guild, event.user.id, null);
+        await ctx.discord.setNickname(event.guild, event.user.id, "calm", { reason: "x" });
+        ctx.log("dm", id);
+      },
+      async messageDeleted(event, ctx) {
+        await ctx.discord.deleteMessages(event.messages, "c9");
+        await ctx.discord.send(event.channel, "deleted " + event.messages.join(",") + " " + event.user);
+      },
+    };
+  `);
+  assert.deepEqual([bot.manifest.edits, bot.manifest.messages], [true, true]);
+  const { host, calls, logs } = fakeHost();
+  const edited = await run(bot, events.messageEdited, host);
+  assert.equal(edited.ok, true, edited.error);
+  assert.equal((await run(bot, events.messageDeleted, host)).ok, true);
+  assert.deepEqual(calls, [
+    ["reply", "messageEdited", "now: fixed at 7"],
+    ["deleteMessage", "c1", "m3", { reason: "edited into spam" }],
+    ["dm", "u1", "please don't"],
+    ["setNickname", "g1", "u1", null, {}],
+    ["setNickname", "g1", "u1", "calm", { reason: "x" }],
+    ["deleteMessages", "c9", ["m4", "m5"], {}],
+    ["send", "c1", "deleted m4,m5 null"],
+  ]);
+  assert.deepEqual(logs, ["info: dm d1"]);
+  // `edits` with either handler, or neither.
+  await assert.rejects(bundleBot({ "bot.ts": "export default { messageDeleted() {} };" }, "bot.ts", { pool }), /the messageDeleted handler needs `edits: true` in the manifest/);
+  await assert.rejects(bundleBot({ "bot.ts": "export const manifest = { edits: true }; export default { message() {} };" }, "bot.ts", { pool }), /manifest.edits: true needs a messageEdited or messageDeleted handler/);
+  const one = await bundleBot({ "bot.ts": "export const manifest = { edits: true }; export default { messageEdited() {} };" }, "bot.ts", { pool });
+  assert.deepEqual(one.handlers, ["messageEdited"]);
 });
 
 test("a transaction commits, and rolls back when its function throws", { skip, timeout: 30_000 }, async () => {

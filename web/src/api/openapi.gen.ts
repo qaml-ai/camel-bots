@@ -951,12 +951,12 @@ export interface components {
             ok: boolean;
             manifest?: components["schemas"]["Manifest"];
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
-            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member")[];
+            handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member" | "messageEdited" | "messageDeleted")[];
             problems: components["schemas"]["Problem"][];
         };
         PreviewRequest: {
             /** @enum {string} */
-            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member";
+            kind: "message" | "command" | "interaction" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted";
             /** @description reaction: the emoji ("✅", or <:name:id>) */
             emoji?: string;
             /**
@@ -966,7 +966,7 @@ export interface components {
             action?: "add" | "remove" | "join" | "leave";
             /** @description schedule: which schedule or alarm to fire (one the bot set in the preview, or its manifest's) */
             schedule?: string;
-            /** @description message: the message's text */
+            /** @description message: the message's text; messageEdited: its new text */
             content?: string;
             /** @description command: the subcommand's name */
             command?: string;
@@ -978,7 +978,7 @@ export interface components {
             customId?: string;
             /** @description interaction: a select's values */
             values?: string[];
-            /** @description interaction: the id of the message the component is on; reaction: the message reacted to */
+            /** @description interaction: the id of the message the component is on; reaction: the message reacted to; messageEdited, messageDeleted: the message edited or deleted */
             messageId?: string;
             /** @description The page's own id for the run, echoed in it (so the page knows its own runs) */
             clientId?: string;
@@ -1061,7 +1061,7 @@ export interface components {
                  * @description agent: an agent turn's answer (streamed while it runs), then what the bot's agent handler did
                  * @enum {string}
                  */
-                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member";
+                kind: "message" | "command" | "interaction" | "tool" | "agent" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted";
                 /** @description reaction: its emoji */
                 emoji?: string;
                 /**
@@ -1359,10 +1359,10 @@ export interface components {
                 /** @enum {string} */
                 change: "added" | "changed" | "removed";
             }[];
-            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans and times out members; Kick Members, Ban Members and Moderate Members), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent) */
+            /** @description What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers; Discord's Server Members intent), edits (hears messages edited and deleted in its channels) */
             capabilities: {
                 /** @enum {string} */
-                name: "channels" | "history" | "moderation" | "roles" | "reactions" | "members";
+                name: "channels" | "history" | "moderation" | "roles" | "messages" | "reactions" | "members" | "edits";
                 /** @description Not in the live version */
                 added: boolean;
             }[];

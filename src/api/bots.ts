@@ -28,7 +28,7 @@ import { opsEvent } from "../ops/events.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
-export const CAPABILITIES = ["channels", "history", "moderation", "roles", "reactions", "members"] as const;
+export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "reactions", "members", "edits"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
 export const PREVIEW_CHANNEL = "100000000000000001";
@@ -39,7 +39,7 @@ export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", 
 
 /** An event to preview, as the web app and camel-builder ask for it. */
 export interface PreviewInput {
-  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member";
+  kind: "message" | "command" | "interaction" | "tool" | "schedule" | "reaction" | "member" | "messageEdited" | "messageDeleted";
   /** reaction: the emoji ("✅", or `<:name:id>`); `messageId` the message reacted to. */
   emoji?: string;
   /** reaction: add (the default) or remove; member: join (the default) or leave. */
@@ -60,7 +60,7 @@ export interface PreviewInput {
   options?: Record<string, string | number | boolean>;
   customId?: string;
   values?: string[];
-  /** interaction: the message the component is on. */
+  /** interaction: the message the component is on; messageEdited and messageDeleted: the message edited or deleted. */
   messageId?: string;
   tool?: string;
   args?: Record<string, unknown>;
@@ -620,6 +620,20 @@ export class Bots {
         if (!bundled.manifest.members) throw badRequest("The bot hears no members: its manifest needs `members: true` (and a member handler)");
         const now = Date.now();
         return { kind: "member", bot, action, guild: PREVIEW_GUILD, channel: null, user: base.user, at: now, member: { bot: false, ...(action === "join" ? { joinedAt: now } : {}) } };
+      };
+    } else if (input.kind === "messageEdited" || input.kind === "messageDeleted") {
+      // A message someone edited (to `content`) or deleted: one the preview showed, else one that reads like one.
+      const kind = input.kind;
+      const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
+      const content = input.content ?? "";
+      if (kind === "messageEdited" && !content.trim()) throw badRequest("content: the message's new text");
+      request = { kind, messageId, ...(kind === "messageEdited" ? { content } : {}), ...where };
+      event = bundled => {
+        if (!bundled.manifest.edits) throw badRequest("The bot hears no edits or deletes: its manifest needs `edits: true` (and a messageEdited or messageDeleted handler)");
+        const now = Date.now();
+        return kind === "messageEdited"
+          ? { ...base, kind, message: { id: messageId, content, editedAt: now } }
+          : { kind, bot, guild: PREVIEW_GUILD, channel, user: null, at: now, messages: [messageId] };
       };
     } else if (input.kind === "tool") {
       if (!input.tool) throw badRequest("tool: which of the bot's tools to call");

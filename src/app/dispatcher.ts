@@ -35,8 +35,14 @@ export interface DispatcherOptions {
   /** The bots' camelRun agents (ctx.agent); without them, `ctx.agent` says agents are not set up here. */
   agents?: BotAgents;
   /** `apps`: bring-your-own apps, whose bots act with their own app's token and webhooks. */
-  /** `createLimiter`: the node's cap on the threads and channels each bot makes; `moderationLimiter`, on its moderation and role actions. */
-  discord: { rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; threads?: ThreadMap; apps?: DiscordApps };
+  /**
+   * `createLimiter`: the node's cap on the threads and channels each bot makes; `moderationLimiter`, on its moderation and
+   * role actions; `deleteLimiter` and `dmLimiter`, on its deletes of anyone's messages and its DMs.
+   */
+  discord: {
+    rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter;
+    deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter; threads?: ThreadMap; apps?: DiscordApps;
+  };
   internalSecret: string;
   pool?: CodeExecutor;
   /**
@@ -220,7 +226,9 @@ export class Dispatcher {
   private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"]) {
     const { directory, apps } = this.options.discord;
     const app = (await directory.bot(event.bot))?.app;
-    const capabilities = { channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true };
+    const capabilities = {
+      channels: manifest.channels === true, history: manifest.history === true, moderation: manifest.moderation === true, roles: manifest.roles === true, messages: manifest.messages === true,
+    };
     // Its moderation and role actions go in its logs, with the handler's own.
     const log = (message: string) => { logs.push({ level: "info", message: `camel: ${message}`, at: Date.now() }); };
     if (!app) return new DiscordBotHost({ ...this.options.discord, event, capabilities, log });
@@ -439,7 +447,8 @@ export class Dispatcher {
       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
         event.kind === "command" || event.kind === "tool" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
-          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" ? event.action : null, event.user?.id ?? null, event.user?.name ?? null, event.channel]);
+          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" ? event.action
+          : event.kind === "messageDeleted" ? `${event.messages.length}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel]);
     if (!outcome.logs.length) return;
     const id = rows[0].id;
     await db.query(`

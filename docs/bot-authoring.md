@@ -1,4 +1,4 @@
-# Writing a bot: storage, channels, history, moderation and roles
+# Writing a bot: storage, channels, history, moderation, messages and roles
 
 Every bot has its own SQLite database, reached through `ctx.sql` and `ctx.kv`.
 
@@ -99,11 +99,12 @@ await ctx.discord.deleteChannel(c.id); // channels and threads it made
 - 200 live channels per server (50 per category), 10 creates a minute. A retried create returns the same: store its id.
 - Previews make nothing (the test channel shows what it did); `fetchMessages` reads the test channel.
 
-## Moderation, roles, reactions and members
+## Moderation, messages, roles, reactions and members
 
-Build moderation, verification and role bots; never refuse or fake them. `moderation: true` (kick, ban, timeout;
-servers are asked for Kick Members, Ban Members, Timeout Members) and `roles: true` (Manage Roles). Tell the person to
-grant these and to put the bot's role above the roles and members it manages (Server Settings > Roles).
+Build moderation, logging, verification and role bots; never refuse or fake them. `moderation: true` (kick, ban,
+timeout, nickname: Kick Members, Ban Members, Timeout Members, Manage Nicknames), `roles: true` (Manage Roles) and
+`messages: true` (anyone's messages, DMs: Manage Messages). Tell the person to grant these and to put the bot's role
+above the roles and members it manages (Server Settings > Roles).
 
 ```ts
 await ctx.discord.ban(g, user, { reason: "spam", deleteMessageSeconds: 3600 }); // kick, unban alike; g = event.guild!
@@ -111,14 +112,22 @@ await ctx.discord.timeout(g, user, 600, { reason }); // seconds or a Date; null 
 await ctx.discord.addRole(g, user, roleId, { reason }); // removeRole
 const r = await ctx.discord.createRole({ name: "Verified", permissions: ["view", "send"] }); // editRole, deleteRole: its own
 const roles = await ctx.discord.listRoles(g); const m = await ctx.discord.fetchMember(g, user); // m: { roles, joinedAt } | null
+await ctx.discord.setNickname(g, user, "be nice", { reason }); // null resets it
+await ctx.discord.deleteMessage(event.message.id, event.channel, { reason }); // anyone's, in its channels (messages)
+await ctx.discord.deleteMessages(ids, event.channel); // a purge: 100 at most, under 14 days old
+await ctx.discord.dm(user, "You were warned for spam."); // members of its servers; throws when their DMs are closed
 ```
 
-- 30 a minute; each in the audit log (with its reason) and the bot's logs, once per event. Discord's refusals (a
-  missing permission, with a link to grant it; a role above the bot's) throw: catch them and tell the user.
+- 30 a minute (deletes 60, DMs 10); each in the audit log (with its reason) and the bot's logs, once per event.
+  Discord's refusals (a missing permission, with a link to grant it; a role above the bot's; DMs closed) throw: catch
+  them and tell the user (DM before a kick or ban, in a try).
 - `reactions: true` and a `reaction` handler (both or neither): `event.action` "add" or "remove", `event.emoji` ("✅"
   or `<:name:id>`), `event.message.id`; in its channels and on its messages, never bots'. Reaction roles: keep
   message and emoji → role in `ctx.kv`.
 - `members: true` and a `member` handler: `event.action` "join" or "leave"; no channel. Discord's Server Members
   intent: for an own app, `enable_server_members` (the person approves it; under 100 servers) or its portal (Bot);
   the camel app has it while Discord allows (approval past 100 servers).
+- `edits: true` and a `messageEdited` or `messageDeleted` handler (or both): in its channels. An edit has the new
+  `event.message.content` (bots' edits never arrive); a delete only `event.messages` (ids). Nothing keeps old text: a
+  mod log stores messages from its `message` handler (say so to the server) and looks them up.
 - Previews do nothing (the test channel says what they would do); `listRoles` gives sample roles.

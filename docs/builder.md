@@ -240,9 +240,9 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   },
   ```
 - `ctx.log(...values)` (and `console.log/warn/error`): into the bot's logs, which its owner sees.
-- Threads, channels, history, moderation, roles, reactions and members (`ctx.discord.createThread`, `ban`, `addRole`,
-  the `reaction` and `member` handlers): below. Verification is a button or a reaction that gives a role; tickets,
-  private channels (own `permissions`) or threads.
+- Threads, channels, history, moderation, messages, roles, reactions, members and edits (`createThread`, `ban`,
+  `deleteMessage`, `dm`, `addRole`, the `reaction`, `member`, `messageEdited` handlers): below. Verification is a button
+  or a reaction that gives a role; tickets, private channels (own `permissions`) or threads.
 
 ## Agents: conversations with tools
 
