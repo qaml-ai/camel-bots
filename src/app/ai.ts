@@ -68,6 +68,8 @@ export interface AiOptions {
   dailyUsd: number;
   /** Each person's camel-builder budget per UTC day, as previews' AI tells them it is used (BUILDER_LIMITS by default). */
   previewDailyUsd?: number;
+  /** The model every run uses (BOT_MODEL), whatever the bot asks for; camelRun's default without it. */
+  model?: string;
   /** How long a run may take (within an event's wall time): camelRun ends it then. */
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
@@ -215,7 +217,8 @@ export class CamelRunAi implements Ai {
       run = await this.agents.run({
         input, codeMode: false, spendLimit: { usd: Math.round(left * 1e6) / 1e6 }, runLimits: { maxSeconds: timeoutS },
         ...(request.system ? { instructions: request.system } : {}),
-        ...(request.model ? { model: request.model } : {}),
+        // The bots' model, never the bot's own choice (request.model is ignored).
+        ...(this.options.model ? { model: this.options.model } : {}),
         ...(request.json ? { output: ANY_OBJECT } : {}),
         throwOnError: false,
         // camelRun ends the run at maxSeconds; this only bounds the wait for its answer.

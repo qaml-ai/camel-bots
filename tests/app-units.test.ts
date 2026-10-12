@@ -333,6 +333,12 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     assert.equal(runs.length, 3);
     // Another bot has its own.
     await ai.run("c", { prompt: "hi" });
+    // The model is the bots' (BOT_MODEL), whatever a bot asks for: camelRun's default without one.
+    await ai.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
+    assert.equal(runs.at(-1)!.body.model, undefined);
+    const locked = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, model: "bots/the-model" });
+    await locked.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
+    assert.equal(runs.at(-1)!.body.model, "bots/the-model");
 
     // A preview's come out of its owner's camel-builder budget (what their builder's turns left of it), never the bot's.
     await db.query("insert into users (id, name) values ('ana', 'Ana')");
