@@ -298,6 +298,21 @@ const selectSchema = z.object({
   min: z.number().optional(),
   max: z.number().optional(),
 });
+const mediaSchema = z.object({ url: z.string(), description: z.string().optional(), spoiler: z.boolean().optional() });
+const rowSchema = z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema])) });
+/** A layout's components (Discord's Components V2), as the bot wrote them: a container holds any but another container. */
+const layoutChildSchema = z.discriminatedUnion("type", [
+  rowSchema,
+  z.object({ type: z.literal("text"), content: z.string() }),
+  z.object({ type: z.literal("section"), text: z.union([z.string(), z.array(z.string())]), accessory: z.union([buttonSchema, mediaSchema.extend({ type: z.literal("thumbnail") })]) }),
+  z.object({ type: z.literal("gallery"), items: z.array(mediaSchema) }),
+  z.object({ type: z.literal("file"), url: z.string(), spoiler: z.boolean().optional() }),
+  z.object({ type: z.literal("separator"), divider: z.boolean().optional(), spacing: z.enum(["small", "large"]).optional() }),
+]);
+const layoutComponentSchema = z.union([
+  z.object({ type: z.literal("container"), components: z.array(layoutChildSchema), accentColor: z.number().optional(), spoiler: z.boolean().optional() }),
+  layoutChildSchema,
+]);
 export const outgoingMessageSchema = z.object({
   content: z.string().optional(),
   embeds: z.array(z.object({
@@ -310,7 +325,9 @@ export const outgoingMessageSchema = z.object({
     image: z.object({ url: z.string() }).optional(),
     thumbnail: z.object({ url: z.string() }).optional(),
   })).optional(),
-  components: z.array(z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema])) })).optional(),
+  components: z.array(rowSchema).optional(),
+  /** A layout message's components (no content or embeds then). */
+  layout: z.array(layoutComponentSchema).optional(),
   ephemeral: z.boolean().optional(),
   /** A preview's files: their names, types and sizes, and where they are kept (when they are). */
   files: z.array(z.object({ name: z.string(), contentType: z.string(), size: z.number(), url: z.string().optional(), voice: z.object({ seconds: z.number() }).optional() })).optional(),
@@ -318,6 +335,8 @@ export const outgoingMessageSchema = z.object({
 export type OutgoingMessage = z.infer<typeof outgoingMessageSchema>;
 export type MessageButton = z.infer<typeof buttonSchema>;
 export type MessageSelect = z.infer<typeof selectSchema>;
+export type LayoutComponent = z.infer<typeof layoutComponentSchema>;
+export type LayoutMedia = z.infer<typeof mediaSchema>;
 
 export const outcomeSchema = z.object({
   ok: z.boolean(),
