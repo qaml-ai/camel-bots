@@ -50,7 +50,8 @@ export interface Transcript { text: string; language: string | null; seconds: nu
 export interface CommandEvent extends EventBase {
   kind: "command";
   name: string;
-  options: Record<string, string | number | boolean>;
+  /** By option name; an `attachment` option's is the file (Discord's CDN URL, signed for about a day). */
+  options: Record<string, string | number | boolean | Attachment>;
   /** The interaction this answers (the edge acknowledges it; `ctx.reply` completes it). */
   /** `ephemeral`: the edge deferred privately (the command is `ephemeral` in the manifest), so replies are private. */
   interaction: { id: Snowflake; token: string; ephemeral?: boolean };
@@ -281,9 +282,11 @@ export interface ChannelOptions {
   category?: Snowflake;
   topic?: string;
   private?: boolean;
-  /** 25 at most, with `roles`: set as it is made, and not changed after. */
+  /** Let in as it is made (see, post, read back): 25 at most, with `roles` and `permissions`. */
   members?: Snowflake[];
   roles?: Snowflake[];
+  /** A member's or a role's own allow and deny as it is made (on top of `members` and `roles` for those). */
+  permissions?: Array<PermissionTarget & ChannelPermissions>;
 }
 
 export interface ThreadEdit { name?: string; archived?: boolean; locked?: boolean }
@@ -404,7 +407,7 @@ export interface BotManifest {
   commands?: Array<{
     name: string;
     description: string;
-    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel"; required?: boolean; choices?: Array<{ name: string; value: string | number }> }>;
+    options?: Array<{ name: string; description: string; type: "string" | "integer" | "number" | "boolean" | "user" | "channel" | "attachment"; required?: boolean; choices?: Array<{ name: string; value: string | number }> }>;
     /** Answer privately: only the user who ran the command sees the replies. */
     ephemeral?: boolean;
     /**

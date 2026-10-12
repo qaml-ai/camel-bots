@@ -24,8 +24,9 @@ export function useFirstCommand(bot: Bot): string | null {
 /** Where it is: its channels (open one in Discord, or take it out of one), Add to a channel, and how people use it there. */
 export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
   const client = useQueryClient();
-  // Each server's picture: initials till it comes, or if it doesn't.
-  const icons = useGuildIcons(bot.bindings.length > 0).data;
+  // Each server's picture: a placeholder while the list of servers comes, then the picture, else (not in it, or the list
+  // didn't come) its initials. isLoading, not isPending: off (no channels), the query is pending but never comes.
+  const guilds = useGuildIcons(bot.bindings.length > 0);
   // A channel being taken out keeps its row, marked, until the server says (so a second click can't land on the next).
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
   const pending = useRef(new Set<string>());
@@ -73,7 +74,7 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
           const leaving = removing.has(binding.channelId);
           return (
             <li key={binding.channelId} data-channel={binding.channelId} aria-busy={leaving} className="flex items-center gap-3 border-t px-3.5 py-2.5 text-sm first:border-t-0">
-              <GuildIcon guild={{ name: binding.guildName, iconUrl: icons?.get(binding.guildId) ?? null }} className="size-8 rounded-[30%] text-xs" />
+              <GuildIcon guild={{ name: binding.guildName, iconUrl: guilds.data?.get(binding.guildId) ?? null }} loading={guilds.isLoading} className="size-8 rounded-[30%] text-xs" />
               <div className="grid min-w-0 flex-1">
                 <b className="truncate font-semibold text-dc-strong">#{binding.channelName}</b>
                 <span className="truncate text-[13px] text-muted-foreground">{leaving ? "Removing…" : binding.guildName}</span>

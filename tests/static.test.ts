@@ -37,6 +37,30 @@ test("the web app: files, the SPA fallback, and never the server's own paths", a
   assert.equal(await (await get("/", "HEAD"))?.text(), "");
 });
 
+test("a node that isn't production's answers the icons with the blue ones; production's, with its own", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "web-"));
+  await writeFile(join(dir, "index.html"), "<!doctype html><title>app</title>");
+  const icons = ["/favicon.svg", "/favicon-32.png", "/apple-touch-icon.png"];
+  const staged = (path: string) => path.replace(/\.(svg|png)$/, "-staging.$1");
+  for (const path of icons) {
+    await writeFile(join(dir, path), `prod ${path}`);
+    await writeFile(join(dir, staged(path)), `staging ${path}`);
+  }
+  const production = serveWeb(dir), staging = serveWeb(dir, { staging: true });
+
+  for (const path of icons) {
+    const [mine, theirs] = [await production(new Request(`http://app${path}`)), await staging(new Request(`http://app${path}`))];
+    assert.equal(await mine?.text(), `prod ${path}`);
+    assert.equal(await theirs?.text(), `staging ${path}`);
+    for (const header of ["content-type", "cache-control"]) assert.equal(theirs?.headers.get(header), mine?.headers.get(header));
+    assert.equal(theirs?.headers.get("cache-control"), "no-cache");
+  }
+  assert.equal((await staging(new Request("http://app/favicon.svg")))?.headers.get("content-type"), "image/svg+xml");
+  assert.equal((await staging(new Request("http://app/favicon-32.png")))?.headers.get("content-type"), "image/png");
+  // The page itself is the same.
+  assert.match(await (await staging(new Request("http://app/")))!.text(), /<title>app/);
+});
+
 test("every build's code files stay reachable: kept in the object store as a node starts, and read from there", async () => {
   const objects = new MemoryObjectStore();
   const build = async (files: Record<string, string>) => {

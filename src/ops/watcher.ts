@@ -4,7 +4,9 @@ import type { Mailer } from "../api/issue-reports.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, opsEvent, pruneOpsEvents } from "./events.ts";
+import { backfillBuilderHistory } from "./activity.ts";
 import * as Q from "./queries.ts";
+import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -75,6 +77,26 @@ export async function refreshExternal(db: Db, reads: ExternalReads, now = new Da
       catch (error) { console.error(JSON.stringify({ type: "ops_guild_count_failed", error: (error as Error).message })); }
     }
   }
+}
+
+/**
+ * Every app's servers and their counts (src/ops/servers.ts), once SERVERS_REFRESH_MS has passed since the last one that
+ * finished: kept as 'servers_refresh' in ops_state, with what it did. One stopped by a drain, or that threw, isn't kept,
+ * so the next tick tries again (a failed app inside it waits for the next refresh). Whether one ran.
+ */
+export async function refreshServersDue(db: Db, refresh: (signal: AbortSignal) => Promise<ServersRefreshed>, signal: AbortSignal, now = new Date()): Promise<boolean> {
+  const { rows: [last] } = await db.query("select updated_at from ops_state where key = 'servers_refresh'");
+  if ((last && now.getTime() - (last.updated_at as Date).getTime() < SERVERS_REFRESH_MS - 60_000) || signal.aborted) return false;
+  try {
+    const done = await refresh(signal);
+    if (done.stopped) return true;
+    await db.query(`
+      insert into ops_state (key, value, updated_at) values ('servers_refresh', $1, $2) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+      [JSON.stringify({ ...done, at: now.toISOString() }), now]);
+  } catch (error) {
+    console.error(JSON.stringify({ type: "ops_servers_refresh_failed", error: clip(error, 200) }));
+  }
+  return true;
 }
 
 /** A value refreshExternal keeps. */
@@ -525,28 +547,80 @@ export interface WatcherOptions {
   mail?: WatcherMail;
   camelRun?: CamelRun;
   publicUrl?: string;
+  /** This node, in the backfill's claim and event. */
+  node?: string;
   /** How often it checks (5 minutes). */
   intervalMs?: number;
   /** camelRun's spend and the shared app's server count. */
   external?: ExternalReads;
+  /**
+   * Every app's servers (src/ops/servers.ts `refreshServers`), every SERVERS_REFRESH_MS on the lease's node: on a timer
+   * of its own, so a refresh that takes minutes holds up no check. `stop` stops it between requests.
+   */
+  servers?: (signal: AbortSignal) => Promise<ServersRefreshed>;
 }
 
-/** Runs the checks every `intervalMs` on whichever node holds the `ops:watcher` lease; the others skip their turn. */
+/**
+ * Runs the checks every `intervalMs` on whichever node holds the `ops:watcher` lease; the others skip their turn. The
+ * servers' refresh, when due, ticks as often beside them, on the node holding the lease.
+ */
 export class OpsWatcher {
   private readonly options: WatcherOptions;
   private claim?: Claim;
   private timer?: ReturnType<typeof setInterval>;
+  private serversTimer?: ReturnType<typeof setInterval>;
   private running?: Promise<unknown>;
+  private refreshing?: Promise<boolean>;
   private prunedAt = 0;
+  /** builder_daily's backfill from camelRun's histories (backfillBuilderHistory): running, or done on this node. */
+  private backfill?: Promise<void>;
+  private backfilled = false;
+  private stopping = new AbortController();
 
   constructor(options: WatcherOptions) { this.options = options; }
 
   start() {
-    this.timer ??= setInterval(() => void this.run(), this.options.intervalMs ?? 5 * 60_000);
+    if (this.stopping.signal.aborted) this.stopping = new AbortController();
+    const every = this.options.intervalMs ?? 5 * 60_000;
+    this.timer ??= setInterval(() => void this.run(), every);
     this.timer.unref();
+    if (this.options.servers && !this.serversTimer) {
+      this.serversTimer = setInterval(() => void this.refreshServers(), every);
+      this.serversTimer.unref();
+    }
   }
 
-  stop() { clearInterval(this.timer); this.timer = undefined; }
+  /**
+   * Stop both timers, and the backfill and a servers refresh under way at their next request (`settled` waits for both,
+   * so the backfill saves its progress and lets its claim go before the pool closes).
+   */
+  stop() {
+    clearInterval(this.timer);
+    this.timer = undefined;
+    clearInterval(this.serversTimer);
+    this.serversTimer = undefined;
+    this.stopping.abort();
+  }
+
+  /** Once a servers refresh and the backfill under way are done (stopped, after `stop`). */
+  async settled(): Promise<void> {
+    await Promise.all([this.refreshing, this.backfill]);
+  }
+
+  /**
+   * The servers' refresh if it is due and this node holds the lease (taken by the checks' rounds); whether one ran.
+   * One at a time; never throws.
+   */
+  refreshServers(now = new Date()): Promise<boolean> {
+    const { db, ownership, servers } = this.options;
+    return this.refreshing ??= (async () => {
+      if (!servers || this.stopping.signal.aborted || !this.claim || !ownership.holds(this.claim)) return false;
+      return refreshServersDue(db, servers, this.stopping.signal, now);
+    })().catch(error => {
+      console.error(JSON.stringify({ type: "ops_servers_refresh_failed", error: clip(error, 200) }));
+      return false;
+    }).finally(() => { this.refreshing = undefined; });
+  }
 
   /** One round, if this node holds (or can take) the lease; undefined when another node does. */
   run(): Promise<{ found: number; opened: number; resolved: number; emailed: { opened: number; resolved: number }; digest: boolean } | undefined> {
@@ -564,6 +638,7 @@ export class OpsWatcher {
       this.claim = taken.claim;
     }
     if (this.options.external) await refreshExternal(db, this.options.external);
+    this.startBackfill();
     const found = await detect(db, this.options.camelRun ? { camelRun: this.options.camelRun } : {});
     const { opened, resolved } = await reconcile(db, found);
     let emailed = { opened: 0, resolved: 0 };
@@ -583,7 +658,19 @@ export class OpsWatcher {
     return { found: found.length, opened: opened.length, resolved: resolved.length, emailed, digest: sentDigest };
   }
 
-
+  /**
+   * Once ever, by the lease holder: builder_daily's days before capture, from camelRun's histories. In the background
+   * (minutes, a person a second), never holding up the checks. Over once it is done, here or before; asked again next
+   * round while people are left to try again, while another node runs it (which may die), and after a failure.
+   */
+  private startBackfill() {
+    const { camelRun } = this.options;
+    if (!camelRun || this.backfilled || this.backfill) return;
+    this.backfill = backfillBuilderHistory(this.options.db, camelRun, { signal: this.stopping.signal, node: this.options.node ?? null })
+      .then(result => { if (result.state === "ran" || result.state === "done") this.backfilled = true; })
+      .catch(error => console.error(JSON.stringify({ type: "builder_backfill_failed", error: (error as Error).message })))
+      .finally(() => { this.backfill = undefined; });
+  }
 }
 
 /** The daily digest, once a day from DIGEST_HOUR UTC: claimed in ops_state first, so one node sends it. Whether it did. */

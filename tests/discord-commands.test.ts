@@ -1,7 +1,7 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import type { BotManifest } from "../src/types.ts";
-import { CommandRegistrar, ManifestError, botCommand, manifestProblems } from "../src/discord/commands.ts";
+import { CommandRegistrar, ManifestError, botCommand, manifestProblems, readTopLevel } from "../src/discord/commands.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { bindBot, releaseBot, removeBot, saveBotProfile, unbindBot } from "../src/discord/admin.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
@@ -165,6 +165,20 @@ test("manifest modals and ephemeral flags are checked against Discord's limits",
   assert.match(withModal({ title: "F", fields: [{ id: "a", label: "A" }] }, { options: [{ name: "o", description: "d", type: "string" }] }), /a command with a modal has no options/);
   assert.match(manifestProblems({ commands: [{ name: "c", description: "d", ephemeral: "yes" as never }] }).join(), /ephemeral must be a boolean/);
   assert.deepEqual(manifestProblems({ commands: [{ name: "würfeln", description: "d" }] }), [], "lowercase letters of any script, as Discord and the runtime allow");
+});
+
+test("an attachment option registers as Discord's type 11, without choices, in the manifest schema and the check alike", () => {
+  const upload: BotManifest = { commands: [{ name: "upload", description: "d", options: [{ name: "file", description: "The file", type: "attachment", required: true }] }] };
+  assert.deepEqual(manifestProblems(upload), []);
+  assert.equal(BotManifestSchema.safeParse(upload).success, true);
+  assert.deepEqual(botCommand({ id: "mochi1", name: "mochi" }, upload)!.options[0]!.options, [{ type: 11, name: "file", description: "The file", required: true }]);
+  const choosy = { commands: [{ name: "c", description: "d", options: [{ name: "f", description: "d", type: "attachment" as const, choices: [{ name: "x", value: "y" }] }] }] };
+  assert.match(manifestProblems(choosy).join(), /only string, integer and number options have choices/);
+  // A bring-your-own app's top-level command reads it the same way.
+  const file = { id: "700000000000000001", filename: "a.txt", url: "https://cdn.discordapp.com/a.txt", size: 2 };
+  assert.deepEqual(readTopLevel("upload", [{ name: "file", type: 11, value: file.id }], { attachments: { [file.id]: file } }), {
+    name: "upload", options: { file: { id: file.id, name: "a.txt", url: file.url, contentType: null, size: 2 } },
+  });
 });
 
 test("the runtime's manifest schema takes the same ephemeral and modal shapes", () => {

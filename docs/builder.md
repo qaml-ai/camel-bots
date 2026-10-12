@@ -54,8 +54,7 @@ Discord app of their own, with top-level commands (`/<command>`).
   what changed, or bring old code back into `/bot`). `rollback_bot` puts the live bot back on one (below).
 
 Write the code, run `check` after every change and fix what it reports, `preview` the main paths, `save` once it
-works, and tell the person what the bot does and how to try it. Keep replies short; do not paste whole files into the
-chat.
+works, and tell the person what the bot does and how to try it. Don't paste whole files into the chat.
 
 ## Build first, ask little
 
@@ -119,8 +118,7 @@ version made from an earlier one's code, which becomes the saved code and the dr
 is refused, and its code is put in the draft instead: open the bot, fix it, save, and offer to publish) and
 `delete_bot` (for good: its code, versions and data) take the bot's id. Call one only when the person asks: they
 confirm on a card showing the call, and it runs only once they do. Don't ask in words first, and don't call it again
-after a decline. Save before publishing:
-`publish_bot` leaves out unsaved changes. The app offers publishing after each save, and adding a published bot to
+after a decline. `publish_bot` leaves out unsaved changes: save first. The app offers publishing after each save, and adding a published bot to
 Discord, so don't ask whether to publish. `uninstall` (a bot out of one channel: `bot`, `guild`, `channel` from `list_installs`) waits
 for their click the same way.
 
@@ -183,15 +181,17 @@ Every handler is optional and async. Every event has `bot`, `guild`, `channel`, 
 (ms). A message event has `message: { id, content, mentionsBot, replyTo?, attachments? }`; a voice message has
 `content` "" and one attachment with `voice: { seconds }`. A schedule has no guild, channel or user; it has
 `scheduledAt`, `firedAt`, `data` and, for an alarm, `once: true`. Up to 25 commands, 25 options each, 25 choices each.
-Command and option names are 1-32 lowercase letters, digits, `-` or `_`; descriptions 1-100 characters.
+Command and option names are 1-32 lowercase letters, digits, `-` or `_`; descriptions 1-100 characters. An
+`attachment` option asks for a file: `{ id, name, url, contentType, size }`, which `ctx.fetch`, `ctx.transcribe` and
+`ctx.images` take within their limits.
 
 Each event runs on its own in a fresh sandbox: nothing in memory survives between events. Keep state in `ctx.sql` or
 `ctx.kv`. A handler gets 2 s of CPU and 30 s in all.
 
 ## ctx
 
-- `ctx.reply(message)`: answer the event (a message, a command or a component). For a command it replaces the
-  "thinking…" Discord shows; for a message it replies to it.
+- `ctx.reply(message)`: answer the event (a message, a command or a component); a command's replaces its
+  "thinking…".
 - `ctx.discord.send(channelId, message)` (returns `{ id }`), `.edit(messageId, message, channelId?)`,
   `.delete(messageId, channelId?)`, `.react(emoji, messageId?, channelId?)`: in the bot's own channels (and the
   event's). `edit` and `delete` take only the bot's own messages; on a button's event, `event.message.id` is the
@@ -209,8 +209,8 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
 - `ctx.fetch(url, { method, headers, body })`: https only, to the public internet; 10 s and 1 MB at most; returns
   `{ status, ok, headers, body, text(), json() }`.
 - `ctx.ai(prompt)` or `ctx.ai({ prompt | messages, system, model, json })`: a language model's answer,
-  `{ text, json? }` (`json: true` asks for a JSON object). Billed to the bot's owner, within a daily budget (in a
-  preview, the person's camel-builder budget, never the bot's).
+  `{ text, json? }` (`json: true` asks for a JSON object). Billed to the bot's owner's daily budget (in a preview,
+  the person's camel-builder budget).
 - `ctx.transcribe(attachment, { language?, prompt? })`: what an audio attachment says, `{ text, language, seconds }`
   (25 MB and 30 min at most; billed to the same budget).
   `ctx.ai({ prompt, audio: [attachment] })` and `agent.send(text, { audio: [attachment] })` transcribe it for you (5
@@ -220,8 +220,8 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   `files` (or edit it again) in the same event: `await ctx.reply({ files: [await ctx.images.generate({ prompt })] })`.
 - `ctx.schedule.at(name, when, data?)`: run the `schedule` handler once, later: for reminders, timeouts and
   follow-ups. `when` is a delay in ms, a `Date` or an ISO-8601 string, 1 s to a year ahead (a past time is refused),
-  precise to the second. `data` (JSON, 4 KB at most) comes back as `event.data`. Setting a name again moves that
-  alarm; `ctx.schedule.cancel(name)` stops it. It runs once (late, if missed while the service was down). 200 pending
+  `data` (JSON, 4 KB at most) comes back as `event.data`. Setting a name again moves that
+  alarm; `ctx.schedule.cancel(name)` stops it. It runs once (late, if missed). 200 pending
   at most. Use a name per thing it is for: `remind:${event.user.id}:${id}`.
 - `ctx.schedule.every(name, cron | ms, data?)`: a repeating schedule the bot sets itself (25 at most). Schedules
   and alarms share names: either replaces the other, and `cancel` stops either (not the manifest's).
@@ -241,9 +241,10 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
     if (event.once && data) await ctx.discord.send(data.channel, `<@${data.user}> reminder: ${data.text}`);
   },
   ```
-- `ctx.log(...values)` (and `console.log/warn/error`): into the bot's logs, which its owner sees.
+- `ctx.log(...values)` (and `console.log/warn/error`): into the bot's logs.
 - Threads, channels, history, moderation, roles, reactions and members (`ctx.discord.createThread`, `ban`, `addRole`,
-  the `reaction` and `member` handlers): below. Verification is a button or a reaction that gives a role.
+  the `reaction` and `member` handlers): below. Verification is a button or a reaction that gives a role; tickets,
+  private channels (own `permissions`) or threads.
 
 ## Agents: conversations with tools
 

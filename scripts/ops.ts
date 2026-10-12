@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
-// operator token and prints compact tables. Read-only, but for `reply`. The token is read from
+// operator token and prints compact tables. Read-only, but for `reply` and setting a `budget`. The token is read from
 // ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
@@ -10,6 +10,9 @@
 //   scripts/ops.ts apps                        own Discord apps: status, gateway state, last gateway event
 //   scripts/ops.ts signups [--since 24h]       the funnel: ideas by ref, signups, builder, publish, install
 //   scripts/ops.ts builder <user> [--content --reason "<why>"]   recent camel-builder turns (messages only with --content, which is recorded)
+//   scripts/ops.ts budget <user> [<usd>|default] [--as <name>]   their bots' daily AI budget (each bot's; AI_DAILY_USD
+//                                              unless we gave them their own) and today's spend; with <usd>, give them
+//                                              their own ($50 at most), from their bots' next AI call; default: everyone's
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts findings                    the watcher's open and recent findings
@@ -97,6 +100,13 @@ function table(title: string, rows: Array<Record<string, unknown>>, width?: numb
   console.log(line(columns));
   for (const row of cells) console.log(line(row));
 }
+/** Who is writing: --as, else git's user.name, else the login. */
+function author() {
+  if (as) return as;
+  let name = "";
+  try { name = execFileSync("git", ["config", "user.name"], { encoding: "utf8" }).trim(); } catch {}
+  return name || userInfo().username;
+}
 const kv = (pairs: Record<string, unknown>) => { for (const [key, value] of Object.entries(pairs)) console.log(`${key.padEnd(14)} ${value === null || value === undefined ? "-" : value}`); };
 
 const commands: Record<string, () => Promise<void> | void> = {
@@ -105,7 +115,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { users } = await get("users");
     if (asJson) return void console.log(JSON.stringify(users, null, 2));
     table(`${users.length} users (latest seen first)`, users.map((user: any) => ({
-      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, seen: ago(user.lastSeenAt), turns: user.builderTurns,
+      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, seen: ago(user.lastSeenAt), "builder msgs": user.builderMessages,
       "live/draft": `${user.live}/${user.drafts}`, "events 24h": user.events24h, failed: user.failed24h,
       apps: user.apps.map((app: any) => `${app.name}:${app.status}${app.gateway && app.gateway !== "connected" ? `/${app.gateway}` : ""}`).join(", "),
     })), 40);
@@ -153,7 +163,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     console.log(`Last ${since || "24h"}: ${funnel.signups} signed up -> ${funnel.builder} used the builder -> ${funnel.published} published -> ${funnel.installed} installed`);
     table("ideas from links, by ref", body.ideas.map((row: any) => ({ ref: row.ref, ideas: row.ideas, "bots made": row.made })));
     table("new users", body.users.map((user: any) => ({
-      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, builder: user.firstBuilderAt ? ago(user.firstBuilderAt) : user.builder ? "yes" : "-",
+      user: user.name, id: user.id, signup: ago(user.signedUpAt), ref: user.ref, builder: user.firstBuilderAt ? ago(user.firstBuilderAt) : user.firstBuilderDay ?? (user.builder ? "yes" : "-"),
       published: ago(user.firstPublishAt), installed: user.firstInstallAt ? ago(user.firstInstallAt) : user.installed ? "yes" : "-",
     })));
   },
@@ -162,7 +172,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const query = new URLSearchParams(content ? { content: "1", ...(reason ? { reason } : {}) } : {});
     const body = await get(`builder/${encodeURIComponent(rest[0])}${query.size ? `?${query}` : ""}`);
     if (asJson) return void console.log(JSON.stringify(body, null, 2));
-    kv({ user: `${body.user.name} (${body.user.id})`, agent: body.agent, "open bot": body.openBot, sends: `${body.sends.last24h} in 24h, ${body.sends.total} in all, last ${ago(body.sends.lastAt)}`, "budget hits": body.budgetHits.length ? body.budgetHits.map(ago).join(", ") : "none this week" });
+    kv({ user: `${body.user.name} (${body.user.id})`, agent: body.agent, "open bot": body.openBot, sends: `${body.sends.last24h} in 24h, ${body.sends.total} in all, last ${body.sends.lastAt ? ago(body.sends.lastAt) : body.sends.lastDay ?? "-"}`, "budget hits": body.budgetHits.length ? body.budgetHits.map(ago).join(", ") : "none this week" });
     if (body.turnsError) console.log(`turns: couldn't read them: ${body.turnsError}`);
     if (!body.turns) return;
     table("turns (latest first)", body.turns.map((turn: any) => ({
@@ -173,6 +183,27 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (content) {
       for (const turn of body.turns) console.log(`\n--- ${turn.at}\n> ${turn.prompt ?? ""}\n${turn.reply ?? ""}`);
     }
+  },
+  async budget() {
+    const [user, amount] = rest;
+    if (!user) die("usage: scripts/ops.ts budget <user id|name> [<usd a day for each bot>|default] [--as <name>]");
+    let usd: number | null | undefined;
+    if (amount === "default") usd = null;
+    else if (amount !== undefined) {
+      usd = Number(amount.replace(/^\$/, ""));
+      if (!Number.isFinite(usd) || usd <= 0) die(`${amount}: dollars a day, like 2 or 2.50, or default`);
+    }
+    const body = usd === undefined
+      ? await get(`budget/${encodeURIComponent(user)}`)
+      : await get("budget", { method: "POST", body: { user, usd, author: author() } });
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    const dollars = (value: number | null) => value === null ? "-" : `$${value}`;
+    kv({
+      user: `${body.user.name} (${body.user.id})`,
+      "AI a day": `${dollars(body.dailyUsd)} for each bot (${body.ownUsd === null ? "everyone's" : `their own; everyone's is ${dollars(body.defaultUsd)}`})`,
+    });
+    table("bots: AI spent today (UTC)", body.bots.map((bot: any) => ({ bot: bot.name ?? bot.id, id: bot.id, spent: `$${bot.spentTodayUsd}` })));
+    if (usd !== undefined) console.log(`\nSet. Their bots' next AI calls use it, today's spend included. See it with: scripts/ops.ts budget ${body.user.id}`);
   },
   async inbox() {
     const body = await get("inbox");
@@ -231,10 +262,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const [to, ...words] = rest;
     const text = words.join(" ").trim();
     if (!to || !text) die("usage: scripts/ops.ts reply <report id|user id|user name> \"<text>\" [--as <name>]");
-    let author = as;
-    if (!author) { try { author = execFileSync("git", ["config", "user.name"], { encoding: "utf8" }).trim(); } catch { author = ""; } }
-    author ||= userInfo().username;
-    const { message } = await get("reply", { method: "POST", body: { to, text, author } });
+    const { message } = await get("reply", { method: "POST", body: { to, text, author: author() } });
     if (asJson) return void console.log(JSON.stringify(message, null, 2));
     console.log(`Saved ${message.id} for ${message.user.name} (${message.user.id})${message.report ? `, about report ${message.report.id}: ${message.report.summary}` : ""}.`);
     console.log("Nothing was sent and no AI ran. They see it as the camel team's the next time they open camel-builder (web: when the chat loads; DM: before camel-builder's next reply), and camel-builder gets it with their next message. Track it with: scripts/ops.ts reports");

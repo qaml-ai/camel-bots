@@ -25,7 +25,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
     options: z.array(z.strictObject({
       name,
       description,
-      type: z.enum(["string", "integer", "number", "boolean", "user", "channel"]),
+      type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "attachment"]),
       required: z.boolean().optional(),
       choices: z.array(z.strictObject({ name: z.string().min(1).max(100), value: z.union([z.string().max(100), z.number()]) })).max(25).optional(),
     })).max(25).optional(),

@@ -195,9 +195,10 @@ test("its owner's messages where its bot isn't added are recorded as unheard: id
   await directory.bind("mochi", GUILD, [CHANNEL]);
   const events: MessageEvent[] = [];
   const unheard: string[][] = [];
+  let written = 0;
   const gateways = new AppGateways({
     apps, directory, dispatch: event => { events.push(event as MessageEvent); },
-    unheard: async (bot, guild, channel) => { unheard.push([bot, guild, channel]); await recordUnheard(pg!.db, bot, guild, channel); },
+    unheard: async (bot, guild, channel) => { unheard.push([bot, guild, channel]); await recordUnheard(pg!.db, bot, guild, channel); written++; },
     intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {},
   });
   after(() => gateways.stop());
@@ -220,9 +221,65 @@ test("its owner's messages where its bot isn't added are recorded as unheard: id
   await until(() => unheard.length === 2);
   // Each message is handled as it comes, so the two may finish in either order.
   assert.deepEqual(unheard.sort(), [["mochi", GUILD, OTHER], ["mochi", "100000000000000077", "200000000000000077"]].sort());
+  // A call is noted before its row is written: wait for both rows before reading them.
+  await until(() => written === 2);
   const { rows } = await pg!.db.query("select * from bot_unheard_channels where bot = 'mochi' order by channel");
   assert.deepEqual(rows.map(row => [row.guild, row.channel]), [[GUILD, OTHER], ["100000000000000077", "200000000000000077"]]);
   assert.ok(!JSON.stringify(rows).includes("secret"));
+});
+
+test("an app's servers are kept from its GUILD_CREATE, GUILD_UPDATE and GUILD_DELETE; an outage isn't a removal", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  // GUILDS is among the intents an own app asks for, whatever its flags: without it no GUILD_CREATE comes.
+  assert.equal(appIntents(0) & Intents.GUILDS, Intents.GUILDS);
+  const errors: unknown[] = [];
+  const gateways = new AppGateways({ apps, directory, dispatch: () => {}, intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: error => errors.push(error) });
+  after(() => gateways.stop());
+  await gateways.reconcile();
+  await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 2 && p.d.token === app.token)));
+  const conn = gateway.connections.find(c => c.received.some(p => p.op === 2 && p.d.token === app.token))!;
+  const send = (type: string, data: unknown) => gateway.dispatch(conn, gateway.sessionOf(conn)!, type, data);
+  const row = async (guild: string) => (await pg!.db.query("select * from app_guilds where app = $1 and guild = $2", [app.id, guild])).rows[0];
+  const eventually = async (check: () => Promise<boolean>) => {
+    for (const deadline = Date.now() + 5000; !(await check());) {
+      if (Date.now() > deadline) throw new Error("timed out");
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  };
+
+  send("GUILD_CREATE", {
+    id: GUILD, name: "Cafe", member_count: 42, preferred_locale: "de", features: ["COMMUNITY"], premium_tier: 1, owner_id: ANA,
+    joined_at: "2026-09-01T08:00:00.000000+00:00", channels: [{ id: CHANNEL, type: 0, guild_id: GUILD }], members: [], roles: [],
+  });
+  await eventually(async () => !!(await row(GUILD)));
+  const created = await row(GUILD);
+  assert.deepEqual([created.name, created.installed, created.member_count, created.locale, created.features, created.boost_tier, created.owner_id, created.joined_at.toISOString()],
+    ["Cafe", true, 42, "de", ["COMMUNITY"], 1, ANA, "2026-09-01T08:00:00.000Z"]);
+  send("GUILD_UPDATE", { id: GUILD, name: "Café", preferred_locale: "fr", features: ["COMMUNITY", "VERIFIED"], premium_tier: 2, owner_id: "300000000000000077" });
+  await eventually(async () => (await row(GUILD)).name === "Café");
+  const updated = await row(GUILD);
+  assert.deepEqual([updated.locale, updated.features, updated.boost_tier, updated.owner_id, updated.member_count, updated.joined_at.toISOString()],
+    ["fr", ["COMMUNITY", "VERIFIED"], 2, "300000000000000077", 42, "2026-09-01T08:00:00.000Z"], "what GUILD_UPDATE leaves out is kept");
+
+  // An outage: still installed. A GUILD_CREATE marked unavailable writes nothing either.
+  send("GUILD_DELETE", { id: GUILD, unavailable: true });
+  send("GUILD_CREATE", { id: "100000000000000002", unavailable: true });
+  // Then the bot is removed from the server; one it had no row for gets one, not installed (a refresh then knows).
+  send("GUILD_DELETE", { id: "100000000000000003" });
+  send("GUILD_DELETE", { id: GUILD });
+  await eventually(async () => (await row(GUILD)).installed === false && !!(await row("100000000000000003")));
+  assert.equal(await row("100000000000000002"), undefined);
+  assert.equal((await row("100000000000000003")).installed, false);
+  // And back: installed again, its details kept.
+  send("GUILD_CREATE", { id: GUILD, name: "Café", member_count: 40 });
+  await eventually(async () => (await row(GUILD)).installed === true);
+  assert.deepEqual([(await row(GUILD)).member_count, (await row(GUILD)).locale], [40, "fr"]);
+  assert.deepEqual(errors, []);
 });
 
 test("a drain hands each app's session off and the next holder resumes it; a token reset without a close goes needs_token", { skip, timeout: 60_000 }, async () => {

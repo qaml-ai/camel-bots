@@ -29,6 +29,8 @@ function coerce(option: Option, raw: string): string | number | boolean | Error 
     case "user":
     case "channel":
       return raw.replace(/^[@#]/, "");
+    case "attachment":
+      return new Error(`${option.name} is a file: attach it (📎) instead of typing it`);
     default:
       return raw;
   }
@@ -41,7 +43,11 @@ export function withoutBotName(input: string, botName?: string): string {
   return input.toLowerCase().startsWith(prefix) ? `/${input.slice(prefix.length)}` : input;
 }
 
-export function parseSlash(input: string, commands: CommandSpec[]): Parsed | null {
+/** An option given as a file, from the files attached to the message rather than typed. */
+export const isFile = (option: Option) => option.type === "attachment";
+
+/** `attached`: how many files are attached, which fill its attachment options in order. */
+export function parseSlash(input: string, commands: CommandSpec[], attached = 0): Parsed | null {
   const match = /^\/(\S*)\s*(.*)$/s.exec(input.trim());
   if (!match) return null;
   const name = match[1].toLowerCase();
@@ -74,7 +80,10 @@ export function parseSlash(input: string, commands: CommandSpec[]): Parsed | nul
   } else if (bare) {
     problems.push(`Use name:value for options, like ${specs[0]?.name ?? "option"}:something`);
   }
-  for (const option of specs) if (option.required && !(option.name in options)) problems.push(`${option.name} is required`);
+  for (const option of specs) if (option.required && !isFile(option) && !(option.name in options)) problems.push(`${option.name} is required`);
+  const files = specs.filter(isFile);
+  for (const option of files.slice(attached)) if (option.required) problems.push(`${option.name} needs a file: attach one (📎)`);
+  if (attached > files.length && files.length) problems.push(`/${command.name} takes ${files.length} file${files.length === 1 ? "" : "s"}`);
   return { command, name, options, problems };
 }
 
@@ -98,7 +107,7 @@ export function suggest(input: string, commands: CommandSpec[]): Suggestion[] {
   const typingValue = /\w+:\S*$/.test(input);
   if (typingValue) return [];
   return (command.options ?? [])
-    .filter((option) => !used.has(option.name) && option.name.startsWith(tail))
+    .filter((option) => !isFile(option) && !used.has(option.name) && option.name.startsWith(tail))
     .map((option) => ({ kind: "option", command, option }));
 }
 
@@ -122,6 +131,6 @@ export function enterPicks(input: string, suggestions: Suggestion[], current: nu
   if (!suggestions.length) return false;
   const highlighted = suggestions[current];
   const typed = withoutBotName(input, botName).trim().slice(1).toLowerCase();
-  const complete = highlighted?.kind === "command" && typed === highlighted.command.name && !highlighted.command.options?.some((option) => option.required);
+  const complete = highlighted?.kind === "command" && typed === highlighted.command.name && !highlighted.command.options?.some((option) => option.required && !isFile(option));
   return !complete && suggestions.some((suggestion) => suggestion.kind === "command" || suggestion.option.required);
 }

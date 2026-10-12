@@ -1,5 +1,5 @@
 import type { Api } from "../contract";
-import { ApiError, type OpsBot, type OpsFinding, type OpsHealth, type OpsHour, type OpsSignup, type OpsUser } from "../types";
+import { ApiError, type OpsBot, type OpsDay, type OpsFinding, type OpsHealth, type OpsHour, type OpsServer, type OpsSignup, type OpsUser } from "../types";
 
 /**
  * The team's dashboard in mock mode: made-up rows shaped as /ops/mcp's tools answer them, the same on every load (so
@@ -32,8 +32,27 @@ interface OpsData {
   bots: OpsBot[];
   signups: OpsSignup[];
   hours: OpsHour[];
+  days: OpsDay[];
   findings: OpsFinding[];
   health: OpsHealth;
+  servers: OpsServer[];
+}
+
+type BuilderActivity = "builder_messages_total" | "builder_messages_7d" | "builder_messages_30d" | "first_builder_message_day" | "last_builder_message_day" | "active_days_30d";
+/**
+ * An account's camel-builder use beyond its last 14 days, worked out from those (no draws of `random`, so every other
+ * row stays as it was): more before, the last 7 days about half, a last message within the week (else 40 days ago).
+ */
+function withActivity(user: Omit<OpsUser, BuilderActivity>, index: number, now: number): OpsUser {
+  const recent = user.builder_turns_14d;
+  const total = recent * 3 + (index % 5) * 11;
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  return {
+    ...user, builder_messages_total: total, builder_messages_7d: Math.floor(recent / 2), builder_messages_30d: Math.min(total, recent + (recent ? (index % 4) * 3 : 0)),
+    first_builder_message_day: total && user.joined ? user.joined.slice(0, 10) : null,
+    last_builder_message_day: recent ? day(now - (index % 6) * DAY) : total ? day(now - 40 * DAY) : null,
+    active_days_30d: recent ? Math.min(30, Math.ceil(recent / 3) + (index % 3)) : 0,
+  };
 }
 
 function build(now: number): OpsData {
@@ -65,20 +84,20 @@ function build(now: number): OpsData {
       if (published) live++;
       if (lastEvent !== null) last = Math.max(last ?? 0, lastEvent);
     }
-    users.push({
+    users.push(withActivity({
       id: `u_${name}`, name, joined: iso(joined), ref: REFS[index], team: false, last_signin: iso(joined + DAY), last_seen: iso(now - random() * 5 * DAY),
       bots: made, live_bots: live, events_7d: events, failed_7d: failed, people_reached_7d: reached, last_bot_event: iso(last), own_apps: own,
       dm_turns: Math.floor(random() * 4), builder_turns_14d: Math.floor(random() * 60),
-    });
+    }, index, now));
   });
   // The team's own accounts and bots: off unless asked for.
   for (const [index, name] of ["Rowan", "camelBots reviewer"].entries()) {
     const id = index ? "pw_0123456789abcdef" : "200000000000000001";
-    users.push({
+    users.push(withActivity({
       id, name, joined: iso(now - (120 - index * 40) * DAY), ref: index ? "review" : null, team: true, last_signin: iso(now - HOUR), last_seen: iso(now - HOUR),
       bots: 1 - index, live_bots: 1 - index, events_7d: index ? 0 : 1_240, failed_7d: index ? 0 : 3, people_reached_7d: index ? 0 : 4, last_bot_event: index ? null : iso(now - 20 * 60_000),
       own_apps: [], dm_turns: 0, builder_turns_14d: index ? 2 : 140,
-    });
+    }, index, now));
   }
   bots.push({
     id: "bot_teamtest", name: "team-test", owner: "Rowan", owner_id: "200000000000000001", team: true, created: iso(now - 100 * DAY), live_version: 12, published: iso(now - 3 * DAY),
@@ -113,6 +132,24 @@ function build(now: number): OpsData {
     if (back % 3 === 0) hours.push({ hour: iso(hour)!, kind: "command", ok: 6, failed: 0, team: true });
   }
 
+  // Growth over a year, outside the team: slow, then faster, and the Discord page from 30 days back; quieter weekends.
+  // Its own draws, so the rows above stay as they were.
+  const growth = seeded(11);
+  const days: OpsDay[] = [];
+  for (let back = 364; back >= 0; back--) {
+    const at = today - back * DAY;
+    const weekday = new Date(at).getUTCDay();
+    const lift = (1 + (364 - back) / 90) * (back < 30 ? 2.5 : 1) * (weekday === 0 || weekday === 6 ? 0.7 : 1);
+    const draw = (rate: number) => Math.floor(growth() * rate * lift);
+    const builders = draw(3);
+    const events = draw(500);
+    days.push({
+      day: new Date(at).toISOString().slice(0, 10), signups: draw(2.5), builders_active: builders, builder_messages: builders * (3 + draw(6)),
+      active_users: builders + draw(5), bots_created: draw(1.6), bots_first_live: draw(1.1), versions_published: draw(4), bots_active: draw(5),
+      events, failed_events: Math.floor(events * growth() * 0.05), people_reached: Math.floor(events / (4 + growth() * 6)),
+    });
+  }
+
   const findings: OpsFinding[] = [
     { id: 41, check: "own_app_needs_token", severity: "warn", summary: "2 own apps need a new token: Tamsin's Helper, Nico Mod", state: "open", opened_at: iso(now - 26 * HOUR), last_seen_at: iso(now - 4 * 60_000), resolved_at: null, emailed: true },
     { id: 40, check: "camelrun_spend", severity: "warn", summary: "camelRun spend is at 52% of this month's $1,000 cap", state: "open", opened_at: iso(now - 3 * DAY), last_seen_at: iso(now - 4 * 60_000), resolved_at: null, emailed: true },
@@ -128,7 +165,31 @@ function build(now: number): OpsData {
       last_deploy: { sha: "d751562", at: iso(now - 9 * HOUR) },
     },
   };
-  return { users, bots, signups, hours, findings, health };
+
+  // The servers the bots are in, one row each: mostly small personal ones, a few communities (one with three of our
+  // apps), one the counts haven't reached yet.
+  const SERVERS: Array<[name: string, apps: string[], members: number | null, locale: string | null, features: string[] | null, boost: number | null, ownerIsBuilder: boolean | null, bots: string[], team?: boolean]> = [
+    ["Pixel Arcade", ["shared camel app", "own app: NicoBot", "own app: Pixel Bot"], 18_420, "en-US", ["COMMUNITY", "VERIFIED", "NEWS"], 3, false, ["dice", "pomodoro", "trivia"]],
+    ["Clube do Livro", ["shared camel app"], 2_310, "pt-BR", ["COMMUNITY"], 1, false, ["quotes", "trivia"]],
+    ["NicoBot Support", ["own app: NicoBot"], 640, "en-US", ["COMMUNITY"], 0, true, ["pomodoro"]],
+    ["Lernen mit Freunden", ["shared camel app"], 85, "de", [], 0, false, ["reminders"]],
+    ["juno's server", ["shared camel app"], 6, "en-US", [], 0, true, ["dice", "welcome"]],
+    ["kit and friends", ["shared camel app"], 4, "en-GB", [], 0, true, ["polls"]],
+    ["camel test server", ["shared camel app"], 3, "en-US", [], 0, true, ["team-test"], true],
+    ["New server", ["shared camel app"], null, null, null, null, null, ["karma"]],
+  ];
+  const servers: OpsServer[] = SERVERS.map(([name, apps, members, locale, features, boost, ownerIsBuilder, names, team], index) => {
+    const created = now - (400 + index * 97) * DAY;
+    const guild = String(((BigInt(Math.floor(created)) - 1_420_070_400_000n) << 22n) + BigInt(index));
+    const events = members === null ? 0 : Math.floor(random() * Math.min(members, 600) * 2);
+    return {
+      guild, name, apps, members, online: members === null ? null : Math.ceil(members * (0.08 + random() * 0.2)), locale,
+      community: features && features.includes("COMMUNITY"), verified_or_partnered: features && (features.includes("VERIFIED") || features.includes("PARTNERED")),
+      boost_tier: boost, created: iso(created), joined_at: members === null ? null : iso(now - (index * 11 + 3) * DAY), counted_at: members === null ? null : iso(now - 2 * HOUR),
+      owner_is_builder: ownerIsBuilder, bots: names, events_7d: events, people_reached_7d: Math.min(events, Math.floor(1 + random() * 40)), team: team ?? false,
+    };
+  });
+  return { users, bots, signups, hours, days, findings, health, servers };
 }
 
 let data: OpsData | null = null;
@@ -150,5 +211,7 @@ export function mockOps(latency: () => Promise<unknown>): Api["ops"] {
     eventsHourly: (hours) => answer((from) => from.hours.filter((row) => since(row.hour, hours * HOUR))),
     findings: () => answer((from) => from.findings),
     health: () => answer((from) => from.health),
+    daily: (days) => answer((from) => from.days.slice(-days)),
+    servers: () => answer((from) => from.servers),
   };
 }

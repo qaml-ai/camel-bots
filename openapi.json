@@ -3038,7 +3038,7 @@
             "maxLength": 64
           },
           "attachments": {
-            "description": "message: files uploaded to the test channel (POST …/preview/files), by id",
+            "description": "message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order",
             "maxItems": 10,
             "type": "array",
             "items": {
@@ -3311,7 +3311,7 @@
                 "type": "boolean"
               },
               "attachments": {
-                "description": "A message: its files, as the bot got them",
+                "description": "A message's files, or a command's attachment options', as the bot got them",
                 "type": "array",
                 "items": {
                   "type": "object",
