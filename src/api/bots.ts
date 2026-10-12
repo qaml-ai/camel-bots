@@ -5,8 +5,8 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, BotEvent, BotManifest, CommandEvent, EventOutcome, HandlerName, Resolved, ToolEvent } from "../types.ts";
 import {
   AppError, AppUnavailable, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
-  type AppProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
+  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, containsToken, discordMessage, parseEmoji,
+  type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import type { PreviewTurn } from "../app/agents.ts";
@@ -121,6 +121,8 @@ export interface BotsDeps {
   previewFiles?: PreviewFiles;
   /** Bots' source: their camelRun projects (src/api/drafts.ts), which the saved code and each version are snapshots of. */
   drafts: Drafts;
+  /** Per-server profiles on the shared app (the node's worker applies them); made here when not given. */
+  profiles?: ServerProfiles;
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
@@ -184,10 +186,13 @@ export class Bots {
   readonly runs: PreviewRuns;
   /** Their schedules and alarms. */
   readonly schedules: PreviewSchedules;
+  /** Their per-server profiles on the shared app. */
+  readonly profiles: ServerProfiles;
   constructor(deps: BotsDeps) {
     this.deps = deps;
     this.runs = deps.runs ?? new PreviewRuns(deps.db);
     this.schedules = new PreviewSchedules(deps.db);
+    this.profiles = deps.profiles ?? new ServerProfiles({ db: deps.db, rest: deps.rest });
   }
 
   /** The bot, when `user` owns it; else not found (whether or not it exists). */
@@ -333,6 +338,29 @@ export class Bots {
       update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = coalesce($3, paused), updated_at = now() where bot = $1`,
       [bot, input.avatarEmoji ?? null, input.paused ?? null]);
     return this.get(user, bot);
+  }
+
+  // Its profile in Discord's servers (src/discord/server-profiles.ts): on Camel's app every camel bot in a server is one
+  // member there, so a server shows one bot's profile at a time, its identity bot's.
+
+  /** The bot's profile, and each server it is in: whose profile that server shows, the other camel bots there, and how applying went. */
+  async serverProfile(user: string, bot: string) {
+    await this.owned(user, bot);
+    return { profile: await this.profiles.get(bot), servers: await this.profiles.servers(bot, user) };
+  }
+
+  /** Change its profile (only on Camel's app: under its own app, the app's profile is its own everywhere). */
+  async saveServerProfile(user: string, bot: string, input: ProfileInput | null) {
+    await this.owned(user, bot);
+    if ((await this.deps.admin.directory.bot(bot))?.app) {
+      throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
+    }
+    const text = `${input?.displayName ?? ""} ${input?.bio ?? ""}`;
+    if (containsToken(text)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
+    if (input === null) await this.profiles.clear(bot);
+    else await this.profiles.save(bot, user, input);
+    void opsEvent(this.deps.db, "bot_profile_set", bot, { by: user, fields: input === null ? "cleared" : Object.keys(input).filter(key => input[key as keyof ProfileInput] !== undefined) });
+    return this.serverProfile(user, bot);
   }
 
   /** Delete a bot: its commands leave every guild, and its versions, schedules, files and databases go. */
@@ -1043,11 +1071,13 @@ export class Bots {
 
   /**
    * What the bot asks its servers for on Discord's screen (botPermissions): its newest version's manifest's, the one
-   * an install releases (or has released).
+   * an install releases (or has released); on the shared app, Change Nickname too (its look in Discord). `on`: for
+   * that kind of app (an own app's install link while the bot is still on the shared app), else the one it runs on.
    */
-  async permissions(bot: string): Promise<bigint> {
+  async permissions(bot: string, on?: "shared" | "own"): Promise<bigint> {
     const { rows } = await this.deps.db.query("select manifest from bot_versions where bot = $1 order by version desc limit 1", [bot]);
-    return botPermissions(rows[0]?.manifest);
+    const shared = on ? on === "shared" : !(await this.deps.admin.directory.bot(bot))?.app;
+    return botPermissions(rows[0]?.manifest, { sharedApp: shared });
   }
 
   /** The bots in a channel, whoever owns them and whichever app they run under. */

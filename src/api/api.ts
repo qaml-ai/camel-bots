@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { AppError, InstallExchangeError, Permissions, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
+import { AppError, InstallExchangeError, PICTURE_PATH, Permissions, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
 import { SigninError, type Auth, type Session } from "./auth.ts";
@@ -99,7 +99,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return config.apps;
   };
   /** An app's view: its install link asks for what its bot needs. */
-  const viewOf = async (record: Parameters<typeof appView>[0], interactionsUrl: string) => appView(record, interactionsUrl, record.bot ? await bots.permissions(record.bot) : undefined);
+  const viewOf = async (record: Parameters<typeof appView>[0], interactionsUrl: string) => appView(record, interactionsUrl, record.bot ? await bots.permissions(record.bot, "own") : undefined);
   const app = async (record: Parameters<typeof appView>[0]) => ok(S.DiscordApp, await viewOf(record, appsOn().interactionsUrl(record.applicationId)));
 
   /**
@@ -445,6 +445,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return new Response(null, { status: 204 });
   });
 
+  // Its profile in its servers on the camel app, and which camel bot's look each server shows, and why (src/discord/server-profiles.ts).
+  route("GET", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.serverProfile(signedIn(context).user.id, params.id)));
+  route("PUT", "/api/bots/:id/profile", async (request, params, context) =>
+    ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, await body(request, S.UpdateBotProfile))));
+  route("DELETE", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, null)));
+
   route("PUT", "/api/bots/:id/app", async (request, params, context) =>
     ok(S.Bot, await bots.move(signedIn(context).user.id, params.id, (await body(request, S.SetBotApp)).appId)));
 
@@ -602,6 +608,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       if (path === "/.well-known/openai-apps-challenge" && request.method === "GET") {
         return OPENAI_APPS_CHALLENGE ? new Response(OPENAI_APPS_CHALLENGE, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }) : new Response("not found", { status: 404 });
       }
+      // A bot's profile picture, public as it is on Discord: by its hash, so cached for good.
+      const picture = request.method === "GET" && PICTURE_PATH.exec(path);
+      if (picture) {
+        const found = await bots.profiles.picture(picture[1]!, picture[2]!);
+        if (!found) return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+        return new Response(new Uint8Array(found.bytes), { headers: { "content-type": found.type, "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
+      }
       // /bots/:id/add is a page's address, which this answers with a redirect (the app's other pages are the web's).
       // So are /add, and /new with an idea or a source (without, /new is the web's create flow).
       const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
@@ -620,7 +633,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return await found.route.handler(request, found.params, context);
     } catch (error) {
       if (error instanceof ApiError) return errorResponse(error);
-      if (error instanceof AppError) return errorResponse(new ApiError(error.status, error.code, error.message));
+      if (error instanceof AppError || error instanceof ProfileError) return errorResponse(new ApiError(error.status, error.code, error.message));
       console.error(JSON.stringify({ type: "api_error", method: request.method, path, error: (error as Error).message }));
       return errorResponse(new ApiError(500, "internal", "Something went wrong"));
     }
@@ -658,6 +671,9 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji, pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
+  { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own)", response: S.ServerProfile },
+  { method: "PUT", path: "/api/bots/{id}/profile", summary: "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large", body: S.UpdateBotProfile, response: S.ServerProfile },
+  { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camel's own (or another camel bot's there)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One file of the saved code (path may contain /)", response: S.FileContent },

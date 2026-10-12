@@ -20,6 +20,8 @@ export interface FlowDraft {
   /** Changed on "Name your bot"; unset, it's the suggestion. */
   name?: string;
   emoji?: string;
+  /** On Camel's app: camel takes on its name and picture in its servers (its server profile); unset, yes. */
+  discordLook?: boolean;
   /** Your own app: the one connected (or connected before) on "Connect your Discord app". */
   appId?: string;
   /** It was picked from the apps you connected before, not connected with a token now. */

@@ -1,14 +1,14 @@
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
-import { ApiError, type Activity, type Bot, type BotChanges, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
+import { ApiError, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting } from "./user-builder";
 import { COMMANDS, runInteraction, type RunContext } from "./commands";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
-import { botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, save, sourceFor } from "./db";
+import { BOOK_CLUB, botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
@@ -75,6 +75,45 @@ function versionSources(entry: MockBot, number: number): Record<string, string> 
   if (!version) throw new ApiError(404, "not_found", `No version ${number}`);
   if (!version.files) throw new ApiError(404, "source_not_recorded", `Version ${number}'s source was not recorded`);
   return version.files;
+}
+
+/**
+ * The camel bots in a server, oldest there first (other people's, then Rowan's in the order they were made), and whose
+ * look it shows: the first with a look of its own (as the server picks), else camel's.
+ */
+function serverBots(guildId: string) {
+  const mine = state.bots.filter((entry) => !entry.bot.app && entry.bot.bindings.some((binding) => binding.guildId === guildId)).reverse();
+  return [
+    ...(OTHER_BOTS[guildId] ?? []).map((other) => ({ ...other, mine: false })),
+    ...mine.map((entry) => ({ id: entry.bot.id, name: entry.bot.name, emoji: entry.bot.avatarEmoji, hasProfile: !!entry.profile, mine: true })),
+  ];
+}
+function identityIn(guildId: string) {
+  const bots = serverBots(guildId);
+  return { bots, shown: bots.find((bot) => bot.hasProfile) ?? null };
+}
+/** When each bot was added to a server, as the mock tells it: other people's bots on Oct 1, Rowan's a week later. */
+const addedAt = (bot: { mine: boolean }) => (bot.mine ? "2026-10-08T15:00:00.000Z" : "2026-10-01T15:00:00.000Z");
+function serverIdentity(guildId: string, botId: string): ServerIdentity {
+  const { bots, shown } = identityIn(guildId);
+  const guild = [...GUILDS, BOOK_CLUB].find((candidate) => candidate.id === guildId);
+  const strip = ({ hasProfile: _, ...bot }: (typeof bots)[number]) => bot;
+  const added = shown ? addedAt(shown) : null;
+  return {
+    guildId, guildName: guild?.name ?? null,
+    reason: shown ? "first" : "none", identityAddedAt: added,
+    why: shown ? `the first bot added here with a look (added ${added!.slice(0, 10)})` : "camel's own look: no bot here has one yet",
+    notShown: shown && shown.id !== botId
+      ? `another bot's look is shown here: ${shown.name} was added first; to show this bot's look, ${shown.name}'s look has to be cleared or ${shown.name} removed from the server`
+      : null,
+    identity: shown ? strip(shown) : null,
+    others: bots.filter((bot) => bot !== shown).map(strip),
+    state: "applied", error: null, appliedAt: new Date().toISOString(), retryAt: null,
+  };
+}
+function serverProfileOf(entry: MockBot): ServerProfile {
+  const guilds = [...new Set(entry.bot.bindings.map((binding) => binding.guildId))];
+  return { profile: clone(entry.profile ?? null), servers: entry.bot.app ? [] : guilds.map((guild) => serverIdentity(guild, entry.bot.id)) };
 }
 
 const subscribers = new Map<string, Set<(message: LiveMessage) => void>>();
@@ -436,6 +475,35 @@ export const mockApi: Api = {
     // Adding it to a channel answers that channel's unheard messages, as the server's join does.
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
+  },
+  async serverProfile(id) {
+    await latency();
+    return serverProfileOf(find(id));
+  },
+  async saveServerProfile(id, patch) {
+    await latency();
+    const entry = find(id);
+    if (entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
+    if (patch === null) entry.profile = null;
+    else {
+      const name = patch.displayName?.trim();
+      if (name && /^(camel|camel[\s_-]*(builder|bots?|ai)|discord|clyde|system)$/i.test(name)) throw new ApiError(400, "reserved", `"${name}" is camel's or Discord's own name. Pick another.`);
+      if (name && name.length > 32) throw new ApiError(400, "invalid_request", "The display name must be at most 32 characters");
+      if (patch.bio && patch.bio.trim().length > 190) throw new ApiError(400, "invalid_request", "The bio must be at most 190 characters");
+      for (const image of [patch.avatar, patch.banner]) {
+        if (image && !/^data:image\/(png|jpeg|gif);base64,/.test(image)) throw new ApiError(400, "invalid_image", "The picture must be a PNG, JPEG or GIF image");
+      }
+      const before = entry.profile ?? { displayName: null, bio: null, avatarUrl: null, bannerUrl: null, updatedAt: "" };
+      entry.profile = {
+        displayName: patch.displayName === undefined ? before.displayName : name || null,
+        bio: patch.bio === undefined ? before.bio : patch.bio?.trim() || null,
+        avatarUrl: patch.avatar === undefined ? before.avatarUrl : patch.avatar,
+        bannerUrl: patch.banner === undefined ? before.bannerUrl : patch.banner,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    save(state);
+    return serverProfileOf(entry);
   },
   async bind(id, guildId, channelId) {
     await latency();

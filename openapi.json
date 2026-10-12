@@ -863,6 +863,126 @@
         }
       }
     },
+    "/api/bots/{id}/profile": {
+      "get": {
+        "summary": "Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own)",
+        "operationId": "getApiBotsBy_idProfile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerProfile"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large",
+        "operationId": "putApiBotsBy_idProfile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBotProfile"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerProfile"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove its profile: its servers show camel's own (or another camel bot's there)",
+        "operationId": "deleteApiBotsBy_idProfile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerProfile"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/app": {
       "put": {
         "summary": "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)",
@@ -4510,6 +4630,218 @@
             "maxLength": 512
           }
         }
+      },
+      "UpdateBotProfile": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "description": "Its name in its servers (their member list and its messages): 1-32 characters; null: its own name",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 64
+          },
+          "bio": {
+            "description": "Its About me in its servers: 190 characters at most",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 400
+          },
+          "avatar": {
+            "description": "A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 1000000
+          },
+          "banner": {
+            "description": "A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 1000000
+          }
+        },
+        "description": "Fields left out stay as they are"
+      },
+      "BotProfile": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "bio": {
+            "nullable": true,
+            "type": "string"
+          },
+          "avatarUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "bannerUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "ISO 8601"
+          }
+        },
+        "required": [
+          "displayName",
+          "bio",
+          "avatarUrl",
+          "bannerUrl",
+          "updatedAt"
+        ]
+      },
+      "ServerIdentity": {
+        "type": "object",
+        "properties": {
+          "guildId": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "guildName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "identity": {
+            "nullable": true,
+            "description": "The bot whose profile the server shows (or will): the first added there with one; null: camel's own",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "emoji": {
+                "type": "string"
+              },
+              "mine": {
+                "type": "boolean",
+                "description": "The signed-in user owns it"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "emoji",
+              "mine"
+            ]
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "emoji": {
+                  "type": "string"
+                },
+                "mine": {
+                  "type": "boolean",
+                  "description": "The signed-in user owns it"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "emoji",
+                "mine"
+              ]
+            },
+            "description": "The other camel bots there: they reply with the identity's name and picture"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "first",
+              "none"
+            ],
+            "description": "Why: the first bot added there with a look, or none there has one (camel's own)"
+          },
+          "identityAddedAt": {
+            "nullable": true,
+            "description": "ISO 8601: when the identity bot was added to the server",
+            "type": "string"
+          },
+          "why": {
+            "type": "string",
+            "description": "The reason in words"
+          },
+          "notShown": {
+            "nullable": true,
+            "description": "When this bot isn't the one shown: why, and what would change it, in words",
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "pending",
+              "failed"
+            ],
+            "description": "applied: Discord shows it; pending: on its way; failed: Discord refused (error)"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "appliedAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "retryAt": {
+            "nullable": true,
+            "description": "When Discord asked to wait: when it's tried again",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guildId",
+          "guildName",
+          "identity",
+          "others",
+          "reason",
+          "identityAddedAt",
+          "why",
+          "notShown",
+          "state",
+          "error",
+          "appliedAt",
+          "retryAt"
+        ]
+      },
+      "ServerProfile": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "nullable": true,
+            "description": "null: none, so its servers show camel's name and picture",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BotProfile"
+              }
+            ]
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServerIdentity"
+            },
+            "description": "Each server it's in on the camel app"
+          }
+        },
+        "required": [
+          "profile",
+          "servers"
+        ]
       },
       "AppGuild": {
         "type": "object",

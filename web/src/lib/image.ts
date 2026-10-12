@@ -3,9 +3,10 @@ const MAX_FILE = 10 * 1024 * 1024;
 
 /**
  * An image file, scaled down to fit `width`×`height` (never up) and encoded as a data: URI small enough for the
- * server (700 KB): PNG when it fits, else WebP. Animated GIFs come out still.
+ * server (700 KB): PNG when it fits, else WebP (or `fallback`: JPEG where only PNG, JPEG and GIF are taken). Animated
+ * GIFs come out still.
  */
-export async function imageDataUri(file: File, width: number, height: number, maxBytes = 700 * 1024): Promise<string> {
+export async function imageDataUri(file: File, width: number, height: number, maxBytes = 700 * 1024, fallback: "image/webp" | "image/jpeg" = "image/webp"): Promise<string> {
   if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) throw new Error("Pick a PNG, JPEG, GIF or WebP image.");
   // Not decoded at all past this: a huge image can take the page's memory.
   if (file.size > MAX_FILE) throw new Error("That picture is too big. Pick one under 10 MB.");
@@ -20,7 +21,7 @@ export async function imageDataUri(file: File, width: number, height: number, ma
   let uri = canvas.toDataURL("image/png");
   for (const quality of [0.92, 0.8, 0.65]) {
     if (bytes(uri) <= maxBytes) break;
-    uri = canvas.toDataURL("image/webp", quality);
+    uri = canvas.toDataURL(fallback, quality);
   }
   if (bytes(uri) > maxBytes) throw new Error("That image is too large even after shrinking it. Try a smaller one.");
   return uri;

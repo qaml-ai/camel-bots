@@ -23,6 +23,7 @@ import { STATUS_LABELS, TYPE_LABELS, presenceForm, presenceLine, presencePatch, 
 import { cn } from "@/lib/utils";
 import { useFirstCommand } from "./channels";
 import { small } from "./problems";
+import { ServerProfileRow } from "./server-profile";
 import { useNewToken } from "./use-token";
 
 const PORTAL = "https://discord.com/developers/applications";
@@ -58,8 +59,8 @@ function Row({ title, hint, error, column, children }: { title: string; hint?: R
 }
 
 /**
- * Only settings (docs/discord-ui.md): the Discord app it runs on, its name and picture, More profile options on its own
- * app, and Pause, download or delete. What stops it answering shows above the tabs instead, with its fix.
+ * Only settings (docs/discord-ui.md): the Discord app it runs on, its name and picture, its look in Discord (on Camel's
+ * app) or More profile options (on its own), and Pause, download or delete. What stops it answering shows above the tabs instead, with its fix.
  */
 export function SettingsPanel({ bot, onSwitchApp }: { bot: Bot; onSwitchApp: () => void }) {
   const app = useApp(bot.app?.id ?? null);
@@ -69,6 +70,7 @@ export function SettingsPanel({ bot, onSwitchApp }: { bot: Bot; onSwitchApp: () 
       {bot.app && app.data ? <ClientSecretRow bot={bot} app={app.data} /> : null}
       {bot.app ? <OwnNameRow key={bot.app.name} bot={bot} appId={bot.app.id} /> : <NameRow key={bot.name} bot={bot} />}
       {bot.app ? <OwnPictureRow bot={bot} app={app.data} /> : <PictureRow bot={bot} />}
+      {bot.app ? null : <ServerProfileRow bot={bot} />}
       <MoreRow bot={bot} />
     </div>
   );

@@ -250,6 +250,25 @@ export interface paths {
         patch: operations["patchApiBotsBy_id"];
         trace?: never;
     };
+    "/api/bots/{id}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own) */
+        get: operations["getApiBotsBy_idProfile"];
+        /** Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large */
+        put: operations["putApiBotsBy_idProfile"];
+        post?: never;
+        /** Remove its profile: its servers show camel's own (or another camel bot's there) */
+        delete: operations["deleteApiBotsBy_idProfile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/app": {
         parameters: {
             query?: never;
@@ -1429,6 +1448,71 @@ export interface components {
             /** @description An https link, for streaming only (and needed for it); Discord shows the stream only for twitch.tv and youtube.com links. Another type drops it */
             activityUrl?: string | null;
         };
+        /** @description Fields left out stay as they are */
+        UpdateBotProfile: {
+            /** @description Its name in its servers (their member list and its messages): 1-32 characters; null: its own name */
+            displayName?: string | null;
+            /** @description Its About me in its servers: 190 characters at most */
+            bio?: string | null;
+            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's */
+            avatar?: string | null;
+            /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none */
+            banner?: string | null;
+        };
+        BotProfile: {
+            displayName: string | null;
+            bio: string | null;
+            avatarUrl: string | null;
+            bannerUrl: string | null;
+            /** @description ISO 8601 */
+            updatedAt: string;
+        };
+        ServerIdentity: {
+            guildId: string;
+            guildName: string | null;
+            /** @description The bot whose profile the server shows (or will): the first added there with one; null: camel's own */
+            identity: {
+                id: string;
+                name: string;
+                emoji: string;
+                /** @description The signed-in user owns it */
+                mine: boolean;
+            } | null;
+            /** @description The other camel bots there: they reply with the identity's name and picture */
+            others: {
+                id: string;
+                name: string;
+                emoji: string;
+                /** @description The signed-in user owns it */
+                mine: boolean;
+            }[];
+            /**
+             * @description Why: the first bot added there with a look, or none there has one (camel's own)
+             * @enum {string}
+             */
+            reason: "first" | "none";
+            /** @description ISO 8601: when the identity bot was added to the server */
+            identityAddedAt: string | null;
+            /** @description The reason in words */
+            why: string;
+            /** @description When this bot isn't the one shown: why, and what would change it, in words */
+            notShown: string | null;
+            /**
+             * @description applied: Discord shows it; pending: on its way; failed: Discord refused (error)
+             * @enum {string}
+             */
+            state: "applied" | "pending" | "failed";
+            error: string | null;
+            appliedAt: string | null;
+            /** @description When Discord asked to wait: when it's tried again */
+            retryAt: string | null;
+        };
+        ServerProfile: {
+            /** @description null: none, so its servers show camel's name and picture */
+            profile: components["schemas"]["BotProfile"] | null;
+            /** @description Each server it's in on the camel app */
+            servers: components["schemas"]["ServerIdentity"][];
+        };
         AppGuild: {
             id: string;
             name: string;
@@ -2188,6 +2272,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Bot"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerProfile"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBotProfile"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerProfile"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerProfile"];
                 };
             };
             /** @description An error */

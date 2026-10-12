@@ -304,6 +304,34 @@ export const UpdateApp = z.object({
   presenceStatus: PresenceStatus.optional(), activityType: ActivityType.optional(),
   activityUrl: z.string().max(512).nullable().optional().describe("An https link, for streaming only (and needed for it); Discord shows the stream only for twitch.tv and youtube.com links. Another type drops it"),
 }).meta({ id: "UpdateApp" });
+// A bot's per-server profile on the camel app (src/discord/server-profiles.ts).
+export const UpdateBotProfile = z.object({
+  displayName: z.string().max(64).nullable().optional().describe("Its name in its servers (their member list and its messages): 1-32 characters; null: its own name"),
+  bio: z.string().max(400).nullable().optional().describe("Its About me in its servers: 190 characters at most"),
+  avatar: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's"),
+  banner: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none"),
+}).meta({ id: "UpdateBotProfile", description: "Fields left out stay as they are" });
+export const BotProfile = z.object({
+  displayName: z.string().nullable(), bio: z.string().nullable(), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
+  updatedAt: z.string().describe("ISO 8601"),
+}).meta({ id: "BotProfile" });
+const ServerBot = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean().describe("The signed-in user owns it") });
+export const ServerIdentity = z.object({
+  guildId: snowflake, guildName: z.string().nullable(),
+  identity: ServerBot.nullable().describe("The bot whose profile the server shows (or will): the first added there with one; null: camel's own"),
+  others: z.array(ServerBot).describe("The other camel bots there: they reply with the identity's name and picture"),
+  reason: z.enum(["first", "none"]).describe("Why: the first bot added there with a look, or none there has one (camel's own)"),
+  identityAddedAt: z.string().nullable().describe("ISO 8601: when the identity bot was added to the server"),
+  why: z.string().describe("The reason in words"),
+  notShown: z.string().nullable().describe("When this bot isn't the one shown: why, and what would change it, in words"),
+  state: z.enum(["applied", "pending", "failed"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error)"),
+  error: z.string().nullable(), appliedAt: z.string().nullable(), retryAt: z.string().nullable().describe("When Discord asked to wait: when it's tried again"),
+}).meta({ id: "ServerIdentity" });
+export const ServerProfile = z.object({
+  profile: BotProfile.nullable().describe("null: none, so its servers show camel's name and picture"),
+  servers: z.array(ServerIdentity).describe("Each server it's in on the camel app"),
+}).meta({ id: "ServerProfile" });
+
 export const AppGuild = z.object({ id: snowflake, name: z.string() }).meta({ id: "AppGuild" });
 export const SetBotApp = z.object({ appId: snowflake.nullable().describe("null: back to the shared camel app") }).meta({ id: "SetBotApp" });
 
