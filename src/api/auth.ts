@@ -5,6 +5,13 @@ import { checkPassword } from "./passwords.ts";
 import { recordActiveDay } from "../ops/activity.ts";
 
 /**
+ * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
+ * an earlier UTC day, so each day a user is active gets its write (and its user_days row).
+ */
+export const lastSeenDue = (lastSeen: string, now: string) =>
+  `(${lastSeen} is null or ${lastSeen} < ${now} - interval '5 minutes' or (${lastSeen} at time zone 'utc')::date < (${now} at time zone 'utc')::date)`;
+
+/**
  * Signing in with Discord (OAuth2 with PKCE, scopes identify, guilds and email) and the sessions it starts. The cookie
  * holds a session id with an HMAC (SESSION_SECRET); the session row holds the user's Discord tokens, encrypted with a key
  * derived from the same secret, so a database read alone does not hand them out. Sessions last 30 days.
@@ -154,16 +161,16 @@ export class Auth {
     const id = this.unseal(cookies(request)[SESSION_COOKIE]);
     if (!id) return null;
     // And when the user was last seen (users.last_seen_at, for operations): at most every 5 minutes, and at a new UTC
-    // day's first request. Each time, today is one of their active days (user_days), written after, never waited for.
+    // day's first request (lastSeenDue). Each time, that write's UTC day is one of their active days (user_days),
+    // written after, never waited for.
     const { rows } = await this.config.db.query(`
       with signed as (select u.id, u.name, u.avatar_url from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now()),
       seen as (
-        update users set last_seen_at = now() where id = (select id from signed)
-          and (last_seen_at is null or last_seen_at < now() - interval '5 minutes' or (last_seen_at at time zone 'utc')::date < (now() at time zone 'utc')::date)
-        returning id
+        update users set last_seen_at = now() where id = (select id from signed) and ${lastSeenDue("last_seen_at", "now()")}
+        returning to_char((last_seen_at at time zone 'utc')::date, 'YYYY-MM-DD') as day
       )
-      select signed.*, exists (select 1 from seen) as seen from signed`, [id]);
-    if (rows[0]?.seen) void recordActiveDay(this.config.db, rows[0].id);
+      select signed.*, (select day from seen) as seen_day from signed`, [id]);
+    if (rows[0]?.seen_day) void recordActiveDay(this.config.db, rows[0].id, rows[0].seen_day);
     return rows[0] ? { id, user: { id: rows[0].id, name: rows[0].name, avatarUrl: rows[0].avatar_url } } : null;
   }
 

@@ -6,16 +6,26 @@
 
 export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch }
 
-/** A camelRun answer that was not 2xx: its status, and its code and message when it gave them. */
+/** A camelRun answer that was not 2xx: its status, its code and message when it gave them, and its Retry-After. */
 export class CamelRunError extends Error {
   readonly status: number;
   readonly code?: string;
-  constructor(status: number, message: string, code?: string) {
+  /** How long camelRun asked to wait (Retry-After, on a 429 or 503), in ms. */
+  readonly retryAfterMs?: number;
+  constructor(status: number, message: string, code?: string, retryAfterMs?: number) {
     super(message);
     this.name = "CamelRunError";
     this.status = status;
     if (code) this.code = code;
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
   }
+}
+
+/** A Retry-After header (seconds, or an HTTP date) in ms from now; undefined without one. */
+function retryAfter(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const ms = /^\d+$/.test(header.trim()) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(ms) ? Math.max(0, ms) : undefined;
 }
 
 /** A request's record (GET /v1/agents/:id/requests/:id): `state` running or completed, and its outcome once settled. */
@@ -55,7 +65,10 @@ export class CamelRun {
     const text = await response.text();
     let body: any = null;
     try { body = text ? JSON.parse(text) : null; } catch {}
-    if (!response.ok) throw new CamelRunError(response.status, String(body?.error ?? body?.message ?? `camelRun answered ${response.status}`).slice(0, 500), typeof body?.code === "string" ? body.code : undefined);
+    if (!response.ok) {
+      throw new CamelRunError(response.status, String(body?.error ?? body?.message ?? `camelRun answered ${response.status}`).slice(0, 500), typeof body?.code === "string" ? body.code : undefined,
+        retryAfter(response.headers.get("retry-after")));
+    }
     return body as T;
   }
 

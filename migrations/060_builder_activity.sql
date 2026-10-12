@@ -5,7 +5,8 @@
 --     the web chat ('web'), a Discord DM ('dm') or the ChatGPT app ('mcp'). 'history': rebuilt once from the user's
 --     camel-builder history in camelRun, for the days before their first counted one (backfillBuilderHistory).
 --   user_days: the UTC days a user was active: a signed-in web request (written with users.last_seen_at) or a message
---     to camel-builder (the days rebuilt from history too). For retention.
+--     to camel-builder (the days rebuilt from history too). For retention. Seeded here, once, from what was kept
+--     before: each day a user signed in (sessions.created_at, those not yet pruned) and the day they were last seen.
 
 create table builder_daily (
   owner text not null references users (id) on delete cascade,
@@ -22,3 +23,8 @@ create table user_days (
   primary key (owner, day)
 );
 create index user_days_day on user_days (day);
+insert into user_days (owner, day)
+select user_id, (created_at at time zone 'utc')::date from sessions
+union
+select id, (last_seen_at at time zone 'utc')::date from users where last_seen_at is not null
+on conflict do nothing;

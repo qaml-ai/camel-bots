@@ -14,7 +14,7 @@ For operators, and for agents debugging production from a Claude Code chat. Thre
 - **`/ops`**, the team's dashboard page in the web app: the same rows as `/ops/mcp`, charted, for the same people
   ([below](#the-teams-dashboard-page-ops)).
 
-The code is in src/ops/, and the tables are in migrations/035_ops.sql and migrations/048_builder_activity.sql.
+The code is in src/ops/, and the tables are in migrations/035_ops.sql and migrations/060_builder_activity.sql.
 
 ## Setup
 
@@ -90,7 +90,7 @@ Most of it is the product's own tables: `users`, `app_bots`, `discord_bots`, `di
 | `bot_bound` | a bot put in a channel (`Bots.bind`) | owner, guild |
 | `ops_content_read` | `builder --content` | reason |
 | `ai_budget_set` | `budget <user> <usd\|default>` | usd (null: everyone's), before, author |
-| `builder_backfill` | the backfill below, once, when it is done | users, failed, days, messages, pages (counts only) |
+| `builder_backfill` | the backfill below, once, when it is done | users, days, messages, pages, truncated, gaveUp (counts only) |
 
 Writes never fail the request, and each node writes at most 120 a minute (more are dropped).
 
@@ -105,18 +105,35 @@ never failing the request (src/ops/activity.ts):
   refused ones (too long, a token, the rate or the day's budget) don't count. An answer to camel-builder's question
   counts too, as it does for the rate. `history` is the backfill's.
 - **`user_days`**: the UTC days each user was active: a signed-in request (written with `users.last_seen_at`, so at
-  most every 5 minutes and at a new UTC day's first request) or a message to camel-builder. For retention.
+  most every 5 minutes and at a new UTC day's first request, on the UTC day of that write) or a message to
+  camel-builder. For retention.
 
-**The backfill.** Once ever, on the node holding the watcher's lease, `builder_daily` gets the days before counting began:
-for each user with a camel-builder (`builder_agents`), one a second, their history in camelRun is paged back to its
-start (`GET /v1/agents/:id/history?before=`), their own messages are counted by the UTC day of their timestamp (not
-workers' notices, nor anyone else's), and each day before their first counted one is kept as `history` (and in
-`user_days`). Only the counts are kept; the text is never stored or logged. One user's failure is logged
-(`builder_backfill_user_failed`) and the rest go on. `ops_state` `builder_history_backfill` holds its claim while it
-runs (a node that dies leaves it, and after an hour the next lease holder starts again: the counts are set, not added,
-so a second pass writes the same rows), then `done` with its counts, so it never runs again. Its limits: a builder
-agent made again (`forgetAgent`) has only its own history, and on the day counting began, a user who wrote after it
-has only those messages counted that day.
+**The backfill.** Once, on the node holding the watcher's lease, `builder_daily` gets the days before counting began:
+for each user with a camel-builder (`builder_agents`, in id order), one a second, their history in camelRun is paged back
+to its start (`GET /v1/agents/:id/history?before=`, 150 ms between pages, at most 1,000 pages; a history cut there
+counts as `truncated`), their own messages are counted by the UTC day of their timestamp (not workers' notices, nor
+anyone else's; only entries older than the page before, so a page answered twice is never counted twice), and each day
+before their first counted one is kept as `history` (and in `user_days`). Only the counts are kept; the text is never
+stored or logged.
+
+- **Its state** is `ops_state` `builder_history_backfill`: ids and counts only. While a node runs it, the value holds
+  that node's claim, taken in one transaction (two nodes never both run it) and renewed every 10 pages and after each
+  user; a node whose renewal finds the claim gone (another took it over) stops. A claim not renewed for an hour is a
+  node that died: the next lease holder takes it over and goes on from the last user it finished.
+- **A drain** stops it, mid-user too: it keeps where it got, lets its claim go, and the next lease holder goes on.
+- **A failed read** (`builder_backfill_user_failed`, with the try) doesn't stop the others: that user is tried again on
+  later rounds, 5 tries in all, 5, 10, 20 and 40 minutes apart, then given up on for good. A 429 or 503 waits its
+  Retry-After (up to 10 minutes) before the next user.
+- **Done** once nobody is left to try: the value becomes `done`, with the counts and `gaveUp` (the ids of users given up
+  on), and one `builder_backfill` event says the same in counts. It never runs again.
+- **To run it again** (say, after camelRun was down for the users given up on), delete the `builder_history_backfill`
+  row: it starts over on the next round, and since each day's count is set, not added to, it writes the same rows again
+  and can't double count.
+
+Its limits: a builder agent made again (`forgetAgent`) has only its own history, and on the day counting began, a user
+who wrote after it has only those messages counted that day. `user_days` before the deploy is seeded by the migration
+from the sign-ins still on record (`sessions.created_at`) and each user's last-seen day, plus the backfill's days: older
+retention is sign-ins and camel-builder use only.
 
 ## The ops MCP connector (claude.ai dashboards)
 

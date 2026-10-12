@@ -6,6 +6,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
+import { lastSeenDue } from "../src/api/auth.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { OPS_TOOL_NAMES } from "../src/ops/mcp.ts";
 import { V8Exec } from "../src/runtime/index.ts";
@@ -370,6 +371,50 @@ test("each message camel-builder takes counts for its UTC day and where it came 
     builder_turns_14d: 9, builder_messages_total: 21, builder_messages_7d: 7, builder_messages_30d: 14,
     first_builder_message_day: dayAgo(30), last_builder_message_day: dayAgo(0), active_days_30d: 2,
   });
+});
+
+test("last seen is written every 5 minutes and at a new UTC day's first request, and that day is an active one", async () => {
+  const due = async (lastSeen: string | null, now: string) =>
+    (await db.query(`select ${lastSeenDue("$1::timestamptz", "$2::timestamptz")} as due`, [lastSeen, now])).rows[0].due as boolean;
+  assert.deepEqual([
+    await due(null, "2026-10-12T10:00:00Z"),
+    await due("2026-10-12T09:54:00Z", "2026-10-12T10:00:00Z"),
+    await due("2026-10-12T09:57:00Z", "2026-10-12T10:00:00Z"),
+    // Two minutes before, but yesterday (UTC): a new day's first request.
+    await due("2026-10-11T23:59:00Z", "2026-10-12T00:01:00Z"),
+    await due("2026-10-12T00:00:00Z", "2026-10-12T00:03:00Z"),
+  ], [true, true, false, true, false]);
+  // Written, the UTC day it gave last_seen_at is the user's active day.
+  await db.query("update users set last_seen_at = now() - interval '10 minutes' where id = $1", [EVE.id]);
+  await db.query("delete from user_days where owner = $1 and day = (now() at time zone 'utc')::date", [EVE.id]);
+  assert.equal((await page("/api/me", eve)).status, 200);
+  const days = async () => (await db.query(`
+    select to_char(d.day, 'YYYY-MM-DD') as day, to_char((u.last_seen_at at time zone 'utc')::date, 'YYYY-MM-DD') as seen
+    from user_days d join users u on u.id = d.owner where d.owner = $1 and d.day >= (u.last_seen_at at time zone 'utc')::date`, [EVE.id])).rows;
+  await eventually(async () => (await days()).length === 1);
+  const [written] = await days();
+  assert.equal(written.day, written.seen);
+});
+
+test("a failing builder_daily write never fails the message: it goes to camel-builder, and the failure is logged", async () => {
+  const before = (await db.query("select coalesce(sum(messages), 0)::int as n from builder_daily where owner = $1", [EVE.id])).rows[0].n;
+  const logged: string[] = [];
+  const error = console.error;
+  await db.query("alter table builder_daily add constraint refuse_all check (false) not valid");
+  console.error = (...args: unknown[]) => void logged.push(args.join(" "));
+  try {
+    const sent = await fetch(`${base}${CHAT_PATH}`, {
+      method: "POST", headers: { cookie: eve, "x-requested-with": "fetch", origin: publicUrl, "content-type": "application/json" },
+      body: JSON.stringify({ action: "send", text: "counted or not", clientId: `client-${randomBytes(6).toString("hex")}` }),
+    });
+    assert.equal(sent.status, 200);
+    assert.ok(camelRun.agent(userAgentKey(publicUrl, EVE.id))!.prompts.some(prompt => prompt.text === "counted or not"));
+    await eventually(async () => logged.some(line => /activity_record_failed.*builder_daily/.test(line)));
+  } finally {
+    console.error = error;
+    await db.query("alter table builder_daily drop constraint refuse_all");
+  }
+  assert.equal((await db.query("select coalesce(sum(messages), 0)::int as n from builder_daily where owner = $1", [EVE.id])).rows[0].n, before);
 });
 
 test("daily: one row per UTC day, today the last and a day with nothing all zeros, outside the team only", async () => {

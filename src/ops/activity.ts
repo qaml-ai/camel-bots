@@ -1,11 +1,12 @@
+import { randomBytes } from "node:crypto";
 import { agentNotice } from "@camelai/run";
-import type { Db } from "../db.ts";
+import { transaction, type Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { clip, opsEvent } from "./events.ts";
 
 /**
  * camel-builder's use and people's active days, kept for good for the team's dashboard (builder_daily and user_days,
- * migrations/048_builder_activity.sql): ops_events keeps a builder_send 14 days, builder_sends a day. Counts and UTC
+ * migrations/060_builder_activity.sql): ops_events keeps a builder_send 14 days, builder_sends a day. Counts and UTC
  * days only, never what anyone wrote. Recording never throws and never holds up the request, as opsEvent: callers
  * don't wait for it.
  */
@@ -25,9 +26,12 @@ export function recordBuilderMessage(db: Db, owner: string, source: BuilderSourc
     insert into user_days (owner, day) values ($1, ${TODAY}) on conflict do nothing`, [owner, source]));
 }
 
-/** A signed-in request (as users.last_seen_at is written): today is one of the user's active days. */
-export function recordActiveDay(db: Db, owner: string): Promise<void> {
-  return quietly("user_days", owner, () => db.query(`insert into user_days (owner, day) values ($1, ${TODAY}) on conflict do nothing`, [owner]));
+/**
+ * A signed-in request (as users.last_seen_at is written): `day` (YYYY-MM-DD, the UTC day that write gave last_seen_at,
+ * so a request just before midnight is never put on the next day) is one of the user's active days.
+ */
+export function recordActiveDay(db: Db, owner: string, day: string): Promise<void> {
+  return quietly("user_days", owner, () => db.query("insert into user_days (owner, day) values ($1, $2::date) on conflict do nothing", [owner, day]));
 }
 
 function quietly(table: string, owner: string, write: () => Promise<unknown>): Promise<void> {
@@ -40,26 +44,78 @@ function quietly(table: string, owner: string, write: () => Promise<unknown>): P
   }
 }
 
-/** ops_state's key for the backfill: a claim while it runs, `done` (with its counts) once it ran. */
+/** ops_state's key for the backfill: its progress and claim while it goes on, `done` (with its counts) once over. */
 export const BACKFILL_KEY = "builder_history_backfill";
-/** A claim not renewed for this long is a node that died mid-run: the next to try starts again (the writes repeat safely). */
+/** A claim not renewed for this long is a node that died mid-run: the next to try goes on from its progress. */
 const BACKFILL_STALE_MS = 3600_000;
-/** At most this many pages of one person's history (with 200 a page, 200,000 messages). */
+/** At most this many pages of one person's history (with 200 a page, 200,000 messages): past it, `truncated`. */
 const MAX_PAGES = 1_000;
+/** The claim is renewed every this many pages, as well as after each person. */
+const RENEW_PAGES = 10;
+/** Tries per person before they are given up on for good; the gap before the next try doubles from `retryMs`. */
+const MAX_ATTEMPTS = 5;
+/** The longest a Retry-After is honored before the next person. */
+const MAX_BACKOFF_MS = 10 * 60_000;
 
 export interface BackfillOptions {
   /** Between one person and the next (1 s): camelRun sees a trickle, not a burst. */
   delayMs?: number;
+  /** Between one page of a history and the next (150 ms). */
+  pageDelayMs?: number;
   /** Messages a history page asks for (200). */
   pageSize?: number;
-  /** Stops it between people (a draining node): the claim is let go, and the next lease holder starts again. */
+  /** Before a failed person's second try (5 minutes), doubling with each try after. */
+  retryMs?: number;
+  /** Stops it (a draining node), mid-person too: its progress is kept and its claim let go, for the next lease holder. */
   signal?: AbortSignal;
-  node?: string;
+  /** Who claims it, in the claim and the event. */
+  node?: string | null;
 }
 
-export interface BackfillCounts { users: number; failed: number; days: number; messages: number; pages: number }
-/** ran: here, now; done: before (it never runs again); busy: another node runs it; stopped: by `signal`, the claim let go. */
-export type BackfillResult = { state: "ran"; counts: BackfillCounts } | { state: "done" | "busy" | "stopped" };
+/** What it counted: people read, their days and messages kept, pages read, and histories cut at MAX_PAGES. */
+export interface BackfillCounts { users: number; days: number; messages: number; pages: number; truncated: number }
+
+/** BACKFILL_KEY's value: ids and counts only. */
+interface BackfillState {
+  /** The claim of the node running it now, and when that node started. */
+  claim?: string;
+  node?: string | null;
+  started?: string;
+  /** The first pass, over everyone in owner order: through whom it got, and whether it went through all. */
+  cursor?: string;
+  passed?: boolean;
+  counts: BackfillCounts;
+  /** People whose history failed to read, to try again: how often it failed, and not before when. */
+  retry: Record<string, { attempts: number; at: string }>;
+  /** People given up on after MAX_ATTEMPTS. */
+  gaveUp: string[];
+  done?: string;
+}
+
+/**
+ * ran: over now, here; done: over before; pending: this pass is over (or nobody is due yet) and some are to try again
+ * later; busy: another node runs it; stopped: by `signal`, its progress kept.
+ */
+export type BackfillResult =
+  | { state: "ran"; counts: BackfillCounts; gaveUp: string[] }
+  | { state: "pending"; retry: number }
+  | { state: "done" | "busy" | "stopped" };
+
+/** Another node took the claim over: this one stops. */
+class ClaimLost extends Error {}
+
+const parse = (value: string): BackfillState => {
+  const parsed = JSON.parse(value) as Partial<BackfillState>;
+  return { ...parsed, counts: { users: 0, days: 0, messages: 0, pages: 0, truncated: 0, ...parsed.counts }, retry: parsed.retry ?? {}, gaveUp: parsed.gaveUp ?? [] };
+};
+
+/** `ms`, or less when `signal` aborts first. */
+const pause = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
+  if (ms <= 0 || signal?.aborted) return resolve();
+  const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
+  const timer = setTimeout(done, ms);
+  signal?.addEventListener("abort", done, { once: true });
+});
 
 /** Whether a history message is the person's own: a user message they sent, not a worker's notice nor another sender's. */
 function ownMessage(message: any, owner: string): message is { timestamp: number } {
@@ -68,77 +124,137 @@ function ownMessage(message: any, owner: string): message is { timestamp: number
 }
 
 /**
+ * Take the backfill's claim (BACKFILL_KEY), in one transaction so two nodes never both do: unless it is over, another
+ * node's claim is fresh, or its first pass is over and nobody is due to try again yet.
+ */
+async function claim(db: Db, node: string | null): Promise<{ token: string; state: BackfillState } | BackfillResult> {
+  return transaction(db, async sql => {
+    await sql.query("insert into ops_state (key, value) values ($1, $2) on conflict (key) do nothing", [BACKFILL_KEY, JSON.stringify(parse("{}"))]);
+    const { rows: [row] } = await sql.query(
+      "select value, updated_at > now() - $2 * interval '1 millisecond' as fresh from ops_state where key = $1 for update", [BACKFILL_KEY, BACKFILL_STALE_MS]);
+    const state = parse(row.value);
+    if (state.done) return { state: "done" };
+    if (state.claim && row.fresh) return { state: "busy" };
+    const now = Date.now();
+    if (state.passed && !Object.values(state.retry).some(entry => Date.parse(entry.at) <= now)) return { state: "pending", retry: Object.keys(state.retry).length };
+    const token = randomBytes(9).toString("hex");
+    const claimed: BackfillState = { ...state, claim: token, node, started: new Date().toISOString() };
+    await sql.query("update ops_state set value = $2, updated_at = now() where key = $1", [BACKFILL_KEY, JSON.stringify(claimed)]);
+    return { token, state: claimed };
+  });
+}
+
+/**
  * Once ever: builder_daily for the days before it was counted as messages came (source 'history'), rebuilt from each
  * person's camel-builder history in camelRun. The node holding the watcher's lease runs it (src/ops/watcher.ts), claimed
- * in ops_state (BACKFILL_KEY) so it never runs twice. One person at a time (builder_agents), `delayMs` apart: their
- * history paged back to its start, their own messages counted by the UTC day of their timestamp, and each day before
- * their first counted one kept (and in user_days). Read first, then that first day, so a message counted meanwhile
- * makes its day theirs. Each day's count is set, not added to: run again, it writes the same rows. The text is never
- * kept nor logged, only counts. One person's failure is logged and the rest go on.
+ * in ops_state (BACKFILL_KEY), renewed every RENEW_PAGES pages and after each person; a node whose renewal finds the
+ * claim another's stops. One person at a time (builder_agents, in owner order), `delayMs` apart: their history paged
+ * back to its start, `pageDelayMs` between pages, their own messages counted by the UTC day of their timestamp (only
+ * what is older than the page before it: a page answered twice is never counted twice), and each day before their
+ * first counted one kept (and in user_days). Read first, then that first day, so a message counted meanwhile makes its
+ * day theirs. Each day's count is set, not added to: run again, it writes the same rows.
  *
- * Limits: an agent made again (forgetAgent) has only its own history; and on the day counting began, a person who
- * wrote after it has only those messages counted that day.
+ * A person whose read fails is tried again on later rounds (MAX_ATTEMPTS in all, the gap doubling from `retryMs`), then
+ * given up on (their id kept); a 429 or 503 waits its Retry-After before the next person. It is `done` once nobody is
+ * left to try. Stopped (a drain), it keeps where it got and lets its claim go. The text is never kept nor logged: only
+ * counts and ids. Limits: an agent made again (forgetAgent) has only its own history; and on the day counting began, a
+ * person who wrote after it has only those messages counted that day.
  */
 export async function backfillBuilderHistory(db: Db, camelRun: Pick<CamelRun, "history">, options: BackfillOptions = {}): Promise<BackfillResult> {
-  const claim = JSON.stringify({ started: new Date().toISOString(), node: options.node ?? null });
-  const { rows: claimed } = await db.query(`
-    insert into ops_state (key, value) values ($1, $2)
-    on conflict (key) do update set value = excluded.value, updated_at = now()
-      where ops_state.value::jsonb->>'done' is null and ops_state.updated_at < now() - $3 * interval '1 millisecond'
-    returning key`, [BACKFILL_KEY, claim, BACKFILL_STALE_MS]);
-  if (!claimed.length) {
-    const { rows: [held] } = await db.query("select value::jsonb->>'done' as done from ops_state where key = $1", [BACKFILL_KEY]);
-    return { state: held?.done ? "done" : "busy" };
-  }
-  const release = () => db.query("delete from ops_state where key = $1 and value = $2", [BACKFILL_KEY, claim]);
-  const counts: BackfillCounts = { users: 0, failed: 0, days: 0, messages: 0, pages: 0 };
+  const node = options.node ?? null;
+  const { signal } = options;
+  const claimed = await claim(db, node);
+  if (!("token" in claimed)) return claimed;
+  const { token, state } = claimed;
+  /** Keep the progress, while the claim is still ours (false: another node took it); `release` lets the claim go. */
+  const save = async (release = false) => {
+    const { rowCount } = await db.query("update ops_state set value = $3, updated_at = now() where key = $1 and value::jsonb->>'claim' = $2",
+      [BACKFILL_KEY, token, JSON.stringify(release ? { ...state, claim: undefined } : state)]);
+    return Boolean(rowCount);
+  };
+  const stopped = async (): Promise<BackfillResult> => {
+    await save(true);
+    console.log(JSON.stringify({ type: "builder_backfill_stopped", ...state.counts, retry: Object.keys(state.retry).length }));
+    return { state: "stopped" };
+  };
   try {
-    const { rows: agents } = await db.query("select owner, agent from builder_agents order by owner");
-    for (const [index, { owner, agent }] of agents.entries()) {
-      if (index) await new Promise(resolve => setTimeout(resolve, options.delayMs ?? 1_000));
-      if (options.signal?.aborted) {
-        await release();
-        console.log(JSON.stringify({ type: "builder_backfill_stopped", ...counts, left: agents.length - index }));
-        return { state: "stopped" };
-      }
+    let people: Array<{ owner: string; agent: string }>;
+    if (!state.passed) {
+      people = (await db.query("select owner, agent from builder_agents where owner > $1 order by owner", [state.cursor ?? ""])).rows;
+    } else {
+      const due = Object.entries(state.retry).filter(([, entry]) => Date.parse(entry.at) <= Date.now()).map(([owner]) => owner);
+      people = (await db.query("select owner, agent from builder_agents where owner = any($1) order by owner", [due])).rows;
+      // Gone since (their account deleted): nothing to try again.
+      for (const owner of due) if (!people.some(person => person.owner === owner)) delete state.retry[owner];
+    }
+    let backoff = 0;
+    for (const [index, { owner, agent }] of people.entries()) {
+      if (index) await pause(Math.max(backoff, options.delayMs ?? 1_000), signal);
+      backoff = 0;
+      if (signal?.aborted) return await stopped();
       try {
-        const one = await backfillOne(db, camelRun, owner, agent, options.pageSize ?? 200, options.signal);
-        counts.users++;
-        counts.days += one.days;
-        counts.messages += one.messages;
-        counts.pages += one.pages;
+        const one = await backfillOne(db, camelRun, owner, agent, { pageSize: options.pageSize ?? 200, pageDelayMs: options.pageDelayMs ?? 150, signal, renew: () => save() });
+        state.counts.users++;
+        state.counts.days += one.days;
+        state.counts.messages += one.messages;
+        state.counts.pages += one.pages;
+        if (one.truncated) state.counts.truncated++;
+        delete state.retry[owner];
       } catch (error) {
-        counts.failed++;
-        console.error(JSON.stringify({ type: "builder_backfill_user_failed", owner, error: clip(error, 200) }));
+        if (error instanceof ClaimLost) return { state: "busy" };
+        // A drain, mid-person: not their failure.
+        if (signal?.aborted) return await stopped();
+        const status = (error as { status?: number }).status;
+        if (status === 429 || status === 503) backoff = Math.min((error as { retryAfterMs?: number }).retryAfterMs ?? 30_000, MAX_BACKOFF_MS);
+        const attempts = (state.retry[owner]?.attempts ?? 0) + 1;
+        delete state.retry[owner];
+        if (attempts >= MAX_ATTEMPTS) state.gaveUp.push(owner);
+        else state.retry[owner] = { attempts, at: new Date(Date.now() + (options.retryMs ?? 5 * 60_000) * 2 ** (attempts - 1)).toISOString() };
+        console.error(JSON.stringify({ type: "builder_backfill_user_failed", owner, attempts, gaveUp: attempts >= MAX_ATTEMPTS, error: clip(error, 200) }));
       }
-      // Still ours, and alive: renewed after each person.
-      await db.query("update ops_state set updated_at = now() where key = $1 and value = $2", [BACKFILL_KEY, claim]);
+      if (!state.passed) state.cursor = owner;
+      if (!(await save())) return { state: "busy" };
+    }
+    state.passed = true;
+    delete state.cursor;
+    if (Object.keys(state.retry).length) {
+      if (!(await save(true))) return { state: "busy" };
+      return { state: "pending", retry: Object.keys(state.retry).length };
     }
   } catch (error) {
-    await release().catch(() => undefined);
+    await save(true).catch(() => undefined);
     throw error;
   }
-  await db.query("update ops_state set value = $3, updated_at = now() where key = $1 and value = $2",
-    [BACKFILL_KEY, claim, JSON.stringify({ done: new Date().toISOString(), node: options.node ?? null, ...counts })]);
-  await opsEvent(db, "builder_backfill", null, { ...counts }, options.node ?? null);
-  console.log(JSON.stringify({ type: "builder_backfill_done", ...counts }));
-  return { state: "ran", counts };
+  const { rowCount } = await db.query("update ops_state set value = $3, updated_at = now() where key = $1 and value::jsonb->>'claim' = $2",
+    [BACKFILL_KEY, token, JSON.stringify({ done: new Date().toISOString(), node, counts: state.counts, gaveUp: state.gaveUp })]);
+  if (!rowCount) return { state: "busy" };
+  await opsEvent(db, "builder_backfill", null, { ...state.counts, gaveUp: state.gaveUp.length }, node);
+  console.log(JSON.stringify({ type: "builder_backfill_done", ...state.counts, gaveUp: state.gaveUp.length }));
+  return { state: "ran", counts: state.counts, gaveUp: state.gaveUp };
 }
 
 /** One person's days before their first counted one: read, counted and written (see backfillBuilderHistory). */
-async function backfillOne(db: Db, camelRun: Pick<CamelRun, "history">, owner: string, agent: string, pageSize: number, signal?: AbortSignal) {
+async function backfillOne(db: Db, camelRun: Pick<CamelRun, "history">, owner: string, agent: string,
+  options: { pageSize: number; pageDelayMs: number; signal?: AbortSignal | undefined; renew: () => Promise<boolean> }) {
   const perDay = new Map<string, number>();
   let before: number | undefined;
   let pages = 0;
-  while (pages < MAX_PAGES) {
-    const page = await camelRun.history(agent, pageSize, AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]), before);
+  let truncated = false;
+  for (;;) {
+    if (pages >= MAX_PAGES) { truncated = true; break; }
+    if (pages) await pause(options.pageDelayMs, options.signal);
+    options.signal?.throwIfAborted();
+    const page = await camelRun.history(agent, options.pageSize, AbortSignal.any([AbortSignal.timeout(30_000), ...(options.signal ? [options.signal] : [])]), before);
     pages++;
     const entries = page?.entries ?? [];
-    for (const { message } of entries) {
+    for (const { index, message } of entries) {
+      // Only what is older than the page before it: a page answered twice is never counted twice.
+      if (before !== undefined && !(typeof index === "number" && index < before)) continue;
       if (!ownMessage(message, owner)) continue;
       const day = new Date(message.timestamp).toISOString().slice(0, 10);
       perDay.set(day, (perDay.get(day) ?? 0) + 1);
     }
+    if (pages % RENEW_PAGES === 0 && !(await options.renew())) throw new ClaimLost();
     // `next` is the older page's `before`, null at the start; one that doesn't go back is the end too.
     const next = page?.next;
     if (typeof next !== "number" || !entries.length || (before !== undefined && next >= before)) break;
@@ -156,5 +272,5 @@ async function backfillOne(db: Db, camelRun: Pick<CamelRun, "history">, owner: s
       insert into user_days (owner, day) select $1, day from unnest($2::date[]) as kept (day) on conflict do nothing`,
       [owner, kept.map(([day]) => day), kept.map(([, n]) => n)]);
   }
-  return { days: kept.length, messages: kept.reduce((sum, [, n]) => sum + n, 0), pages };
+  return { days: kept.length, messages: kept.reduce((sum, [, n]) => sum + n, 0), pages, truncated };
 }

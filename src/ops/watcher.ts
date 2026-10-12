@@ -526,6 +526,8 @@ export interface WatcherOptions {
   mail?: WatcherMail;
   camelRun?: CamelRun;
   publicUrl?: string;
+  /** This node, in the backfill's claim and event. */
+  node?: string;
   /** How often it checks (5 minutes). */
   intervalMs?: number;
   /** camelRun's spend and the shared app's server count. */
@@ -592,13 +594,13 @@ export class OpsWatcher {
 
   /**
    * Once ever, by the lease holder: builder_daily's days before capture, from camelRun's histories. In the background
-   * (minutes, a person a second), never holding up the checks. Over once it ran, here or before; tried again next
-   * round while another node runs it (which may die), and after a failure.
+   * (minutes, a person a second), never holding up the checks. Over once it is done, here or before; asked again next
+   * round while people are left to try again, while another node runs it (which may die), and after a failure.
    */
   private startBackfill() {
     const { camelRun } = this.options;
     if (!camelRun || this.backfilled || this.backfill) return;
-    this.backfill = backfillBuilderHistory(this.options.db, camelRun, { signal: this.stopping.signal })
+    this.backfill = backfillBuilderHistory(this.options.db, camelRun, { signal: this.stopping.signal, node: this.options.node ?? null })
       .then(result => { if (result.state === "ran" || result.state === "done") this.backfilled = true; })
       .catch(error => console.error(JSON.stringify({ type: "builder_backfill_failed", error: (error as Error).message })))
       .finally(() => { this.backfill = undefined; });
