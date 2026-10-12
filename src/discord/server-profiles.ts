@@ -1,5 +1,5 @@
 /**
- * Per-server bot profiles on the shared camel app (docs/discord-ui.md, "Server profile"; migrations/051).
+ * Per-server bot profiles on the shared camel app (docs/discord-ui.md, "Server profile"; migrations/053).
  *
  * Every camel bot on the shared app is the same Discord bot user, so in a server they all share one guild member: one
  * nick, avatar, banner and bio, which the app sets for itself with Modify Current Member
