@@ -10,7 +10,7 @@ import { transaction } from "../db.ts";
 import type { AgentEvent, Snowflake } from "../types.ts";
 import type { BotDirectory, DiscordRest } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
-import { previewBudgetUsed } from "./ai.ts";
+import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import type { RequestRecord } from "./camelrun.ts";
@@ -279,7 +279,9 @@ export class Turns {
   /** Record how the turn ended and what it cost (only while this node holds it), then deliver it. */
   private async end(row: TurnRow, record: RequestRecord, stream: TurnStream | undefined) {
     const { db, node, dailyUsd } = this.options;
-    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd, row.preview ? previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd) : undefined);
+    const { costUsd, ...end } = row.preview
+      ? turnEnd(record, Number(row.budget_usd), dailyUsd, previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd))
+      : turnEnd(record, Number(row.budget_usd), await botDailyUsd(db, row.bot, dailyUsd));
     if (stream) {
       const shown = streamNote(end, stream.hasImages);
       await stream.finish(shown.text, shown.note);

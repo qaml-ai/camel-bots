@@ -333,6 +333,13 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, and a daily sp
     assert.equal(runs.length, 3);
     // Another bot has its own.
     await ai.run("c", { prompt: "hi" });
+    // A bot whose owner we gave their own budget (users.ai_daily_usd) has that a day, and is told it once it's used.
+    await db.query("insert into users (id, name, ai_daily_usd) values ('xan', 'Xan', 2)");
+    await db.query("insert into app_bots (bot, owner) values ('d', 'xan')");
+    await ai.run("d", { prompt: "hi" });
+    assert.equal(runs.at(-1)!.body.spendLimit.usd, 2);
+    await db.query("update bot_ai_spend set usd = 2 where bot = 'd'");
+    await assert.rejects(ai.run("d", { prompt: "more" }), /used today's AI budget \(\$2\)/);
 
     // A preview's come out of its owner's camel-builder budget (what their builder's turns left of it), never the bot's.
     await db.query("insert into users (id, name) values ('ana', 'Ana')");
