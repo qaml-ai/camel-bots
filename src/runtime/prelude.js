@@ -183,7 +183,13 @@
         json: async () => JSON.parse(response.body),
       });
     },
-    ai: request => call("ai", typeof request === "string" ? { prompt: request } : request),
+    ai: request => {
+      if (!request || typeof request !== "object" || request.images === undefined) return call("ai", typeof request === "string" ? { prompt: request } : request);
+      // Its images' bytes upload first, as a message's files do.
+      const sent = fileRefs(request.images).then(images => call("ai", { ...request, images }));
+      calls.push(sent);
+      return sent;
+    },
     transcribe: (attachment, options = {}) => call("transcribe", { audio: attachment, options }),
     images: Object.freeze({
       generate: async (request = {}) => Object.freeze(await call("images_generate", {
