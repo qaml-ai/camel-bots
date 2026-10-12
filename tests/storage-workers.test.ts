@@ -12,62 +12,36 @@ test("a bot's slow statement stalls neither the main thread nor a bot on another
   const fast = await a.store.open("fast");
   assert.notEqual(slow.worker, fast.worker);
   await event(slow, () => slow.exec("create table t (id integer primary key)"));
-  await event(fast, () => fast.exec("create table t (id integer primary key, at real)"));
-  const insert = (at: number) => event(fast, () => fast.exec("insert into t (at) values (?)", [at]));
+  await event(fast, () => fast.exec("create table t (id integer primary key)"));
 
-  // The other bot's pace with nothing else running, on this machine as it is now: the yardstick for its pace while the
-  // slow statement runs, so a slow or busy runner slows both alike.
-  let baseline = 0;
-  const baselineStart = performance.now();
-  while (performance.now() - baselineStart < 300) { await insert(performance.now()); baseline++; }
-  const baselineRate = baseline / (performance.now() - baselineStart);
-
-  // How late the main thread runs a 5 ms timer while the slow statement runs.
-  let lag = 0, expected = performance.now() + 5;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    lag = Math.max(lag, now - expected);
-    expected = now + 5;
-  }, 5);
+  // A stall is all or nothing: the two bots on one worker, the other bot's first operation queues behind the statement;
+  // SQLite on the main thread, no timer runs until it returns. Either way nothing happens until the statement ends. So
+  // the test counts what finished before it ended, never how fast: on a busy two-core CI runner, timing bounds (the
+  // longest gap between the other bot's events, its pace against a baseline, a timer's lag) failed with nothing stalled.
+  let ticks = 0;
+  const timer = setInterval(() => { ticks++; }, 5);
   try {
     await slow.beginEvent();
-    lag = 0;
-    expected = performance.now() + 5;
     const started = performance.now();
-    const running = slow.query(forever, []).then(() => assert.fail("the statement should time out"), (error: Error) => error);
-    let done = false;
-    void running.then(() => { done = true; });
-    // When each of the other bot's events finished.
-    const finished: number[] = [];
-    while (!done) {
-      await insert(performance.now());
-      finished.push(performance.now());
+    const ticksAtStart = ticks;
+    let ended: number | undefined, ticksMeanwhile = 0;
+    const running = slow.query(forever, []).then(() => assert.fail("the statement should time out"), (error: Error) => error)
+      .finally(() => { ended = performance.now(); ticksMeanwhile = ticks - ticksAtStart; });
+    let finished = 0;
+    while (ended === undefined) {
+      await event(fast, () => fast.exec("insert into t default values"));
+      if (ended === undefined) finished++;
     }
     const error = await running;
-    const ended = performance.now();
     slow.abortEvent();
-    const ran = ended - started;
     assert.ok(error instanceof StatementTimeout, String(error));
     // The statement held its worker for its whole deadline (1 s by default)...
+    const ran = ended - started;
     assert.ok(ran >= 900, `the slow statement ran ${ran.toFixed(0)} ms`);
-    // ...while the other bot kept going. A stall (the two bots on one worker, or SQLite on the main thread) stops it for
-    // the whole statement: no event finishes until the statement ends. So the test asks for progress, and measures it
-    // against the same bot's pace in this run, never against fixed times: one event includes the commit to Postgres
-    // and three thread hops, and on a two-core CI runner (the slow statement spinning one core, other test files and
-    // Postgres on the other) single events took 370 ms and the median 11 ms with nothing stalled.
-    // - Throughout: the longest stretch with no event finishing, from the statement's start to its end, is under half
-    //   its run.
-    // - Pace: at least a quarter of the baseline's events per ms (the slow statement takes a core; a stall gives none).
-    const gaps = [...finished, ended].map((at, i, all) => at - (i === 0 ? started : all[i - 1]!));
-    const longest = Math.max(...gaps);
-    const rate = finished.length / ran;
-    // Locally: ~500-2000 events, the longest stretch under 10 ms, the pace near the baseline's, timers under 2 ms late.
-    assert.ok(finished.length >= 20, `only ${finished.length} events of the other bot ran meanwhile`);
-    assert.ok(longest < ran / 2, `the other bot finished no event for ${longest.toFixed(0)} ms of the statement's ${ran.toFixed(0)}`);
-    assert.ok(rate >= baselineRate / 4,
-      `the other bot ran ${(rate * 1000).toFixed(0)} events/s meanwhile, against ${(baselineRate * 1000).toFixed(0)}/s on its own`);
-    // The main thread, likewise: a stall there holds every timer for the whole statement.
-    assert.ok(lag < ran / 4, `a main-thread timer ran ${lag.toFixed(1)} ms late (the statement ran ${ran.toFixed(0)} ms)`);
+    // ...while the other bot's events finished and the main thread's timers ran. A stall lets none through, so a few prove
+    // there was none. Locally: ~500-2000 events and ~180 ticks; on two loaded cores, at least 75 events and 100 ticks.
+    assert.ok(finished >= 3, `only ${finished} events of the other bot finished while the statement ran`);
+    assert.ok(ticksMeanwhile >= 3, `a 5 ms main-thread timer ran only ${ticksMeanwhile} times while the statement ran`);
   } finally { clearInterval(timer); }
 });
 
