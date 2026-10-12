@@ -313,6 +313,11 @@ export function seedState(scenario: string | null): MockState {
     pebble.bot.bot.app = { ...pebble.bot.bot.app!, tokenLastedMinutes: 4 };
     add(pebble);
   }
+  // `?mock=not-installed`: penny published, but in no channel yet.
+  if (scenario === "not-installed") {
+    const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;
+    penny.bot = { ...penny.bot, status: "live", releasedVersion: 1 };
+  }
   // Discord apps you connected before that run no bot: one (`free-app`), or five, the most there can be (`apps-full`).
   if (scenario === "free-app") state.apps.push(freeApp(now, "1300000000000000101", "Marble"));
   if (scenario === "apps-full") {
