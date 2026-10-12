@@ -4,7 +4,7 @@ import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
   activitySchema, ApiError, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
-  opsBotSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsServerSchema, opsSignupSchema, opsUserSchema,
+  opsBotSchema, opsBotInsightsSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsServerSchema, opsSignupSchema, opsUserSchema,
   ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema,
 } from "./types";
 
@@ -190,5 +190,9 @@ export const realApi: Api = {
     health: () => json(opsHealthSchema, "GET", "/api/ops/health"),
     daily: async (days) => (await json(rowsOf(opsDaySchema), "GET", `/api/ops/daily?days=${days}`)).rows,
     servers: async () => (await json(rowsOf(opsServerSchema), "GET", "/api/ops/servers")).rows,
+    botInsights: (filter = {}) => {
+      const query = new URLSearchParams(Object.entries(filter).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+      return json(opsBotInsightsSchema, "GET", `/api/ops/bot_insights${query.size ? `?${query}` : ""}`);
+    },
   },
 };

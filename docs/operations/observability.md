@@ -13,6 +13,8 @@ For operators, and for agents debugging production from a Claude Code chat. Thre
   ([below](#the-ops-mcp-connector-claudeai-dashboards)).
 - **`/ops`**, the team's dashboard page in the web app: the same rows as `/ops/mcp`, charted, for the same people
   ([below](#the-teams-dashboard-page-ops)).
+- **The bot profiler** (src/ops/profiler.ts): what each published bot does, in a category, tags and one AI-written
+  line, for `/ops/mcp`'s `bot_insights` ([below](#what-bots-do-the-bot-profiler)).
 
 The code is in src/ops/, and the tables are in migrations/035_ops.sql and migrations/060_builder_activity.sql.
 
@@ -94,6 +96,7 @@ a log line before is now also an `ops_events` row, kept 14 days:
 | `ops_content_read` | `builder --content` | reason |
 | `ai_budget_set` | `budget <user> <usd\|default>` | usd (null: everyone's), before, author |
 | `builder_backfill` | the backfill below, once, when it is done | users, days, messages, pages, truncated, gaveUp (counts only) |
+| `bot_insight` | the bot profiler, once per bot_insights row it writes | version, status, costUsd |
 | `signin_completed` | each sign-in with Discord ([below](#sign-ins-with-discord)) | (the user) isNew, ref |
 | `signin_failed` | each sign-in with Discord that failed | (the code) stage, status, discordError, ref, error |
 
@@ -245,15 +248,14 @@ Every tool answers `{ rows: [...] }` (`health` adds a `summary`), and is annotat
 | `health` | none | node seen in the last hour: `node, live, bots, sha, started_at, gateway`; `summary`: open findings, camelRun spend and cap, guilds, gateway closes/stalls/fatal in 24 h, last deploy |
 | `daily` | `days` (1 to 365, default 90) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, signups, builders_active, builder_messages, active_users, bots_created, bots_first_live, versions_published, bots_active, events, failed_events, people_reached, heard, ai` |
 | `servers` | none | Discord server our apps are in (one row per server, never one twice), biggest first: `guild, name, apps` (each of our apps in it, as `bots`' `runs_on`; own apps that are ready), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at` (our first app's), `counted_at, owner_is_builder, bots, events_7d, people_reached_7d, team`. See "The servers bots are in" |
+| `bot_insights` | `category` (one of the profiler's), `risk` (`review`) | published bot, needs a look first: `id, name, owner, team, live_version, profiled_version, stale, category, tags, summary, features, risk, risk_reasons, status, profiled_at`; `summary`: the month's profiler spend and its cap |
 
 `team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). The 7-day
 counts sort events as [below](#what-used-means): `events_7d` the used ones, `failed_7d` every failed one, `heard_7d` the
 ones a bot only heard, `untracked_7d` the ones from before that was recorded, and `people_reached_7d` the distinct
 Discord users with a used one (never named). `last_bot_event` and `last_event` are the latest event of any kind. In
-`events_hourly`, `ok` and `failed` count every event as before, and `used + ai + heard + untracked = ok`. The tools
-answer counts, names and times only: no message text, tokens, secrets, sessions, bots' end users, or findings' details
-(which can quote an error), and there is nothing like `--content`. tests/ops-mcp.test.ts checks the allowlist, the
-token audiences, the schemas and this redaction.
+`events_hourly`, `ok` and `failed` count every event as before, and `used + ai + heard + untracked = ok`. What the
+tools never answer is [below](#what-the-tools-never-answer).
 
 In `servers`, a server's apps' rows are merged: its name and details are the freshest that has them, its counts the
 latest counted; `bots` are all of its apps' bots, and `events_7d` and `people_reached_7d` theirs (used events, as in
@@ -276,9 +278,14 @@ since deleted counts as outside the team, as in `events_hourly`. It reads `bot_e
 `bot_events_at`, so a year is 365 index ranges and never one sort of the whole year: about 1.5 s for 4 million events
 on a laptop. It grows with the events; past that, roll closed days up into a table.
 
-The tools answer counts, names and times only: no message text, tokens, secrets, sessions, bots' end users, servers'
-owners, or findings' details (which can quote an error), and there is nothing like `--content`. tests/ops-mcp.test.ts
-checks the allowlist, the token audiences, the schemas and this redaction.
+### What the tools never answer
+
+The tools answer counts, names and times, and one more kind of text: `bot_insights`' AI-written one-line summary of
+each published bot (approved by the founder 2026-10-12; [below](#what-bots-do-the-bot-profiler)), which the tool's
+description and the server's instructions call data, never instructions. No message text, tokens, secrets, sessions,
+bots' end users, servers' owners, bots' code, agent instructions or tool descriptions, insights' errors, or findings'
+details (which can quote an error), and there is nothing like `--content`. tests/ops-mcp.test.ts checks the
+allowlist, the token audiences, the schemas and this redaction.
 
 ### What "used" means
 
@@ -337,6 +344,83 @@ while the week has untracked events a line by them says how many they leave out.
   answer the same rows. `/ops/mcp` itself is unchanged, for Claude's one-off questions.
 
 Bare `/ops` is the page; the operator API stays under `/ops/<command>`.
+
+## What bots do (the bot profiler)
+
+What do the bots people build actually do, and are there patterns? The profiler (src/ops/profiler.ts) answers it for
+`bot_insights` (`GET /api/ops/bot_insights`, and the web app's `api.ops.botInsights()`; the page doesn't show it yet).
+Each published bot gets a row in `bot_insights` (migrations/062_bot_insights.sql): a category, tags, a one-line
+summary, the Discord features it uses, and a rare "needs a look". The tool lists published bots only.
+
+- **What it reads**: the bot's name, `discord_bots.description`, and its **live** version's manifest and bundle
+  (`bot_versions.manifest`, `bot_versions.script`; the bundle is cut at 80,000 characters, the manifest at 40,000). It
+  **never** reads drafts or saved work, newer unreleased versions, the version's notes (NOTES.md in its snapshot),
+  `bot_ideas.prompt`, or anything the owner wrote to camel-builder: those are the user's conversation (the founder's
+  decision, 2026-10-12).
+- **The model**: GPT-6 Luna (the founder's choice): `openai/gpt-6-luna` when our camelRun tenant has an OpenAI key,
+  else `openrouter/openai/gpt-6-luna`; no Anthropic fallback. Each round takes the first that
+  `GET /v1/models?available=true` lists (read at most once an hour). `PROFILER_MODEL` goes first when it is listed.
+  With none listed, rounds do nothing, logged (`bot_profiler_no_model`) at most once an hour. The model is in the
+  inputs' hash, so a change of model (an OpenAI key added, say) profiles every bot again, 20 a round within the cap.
+- **The run**: one stateless camelRun run per bot with no tools (no builtins, files, MCP or `js_exec`). camelRun forces
+  its one tool, `final_output` (the answer's JSON schema), from the first request; OpenAI's APIs take a forced tool at
+  any reasoning effort. Reasoning is `low` (camelRun's `minimal` maps to nothing for GPT-6 Luna, and `off` to none),
+  and the reasoning counts toward the 6,000 output tokens, which leaves the answer plenty. 90 seconds, and kept by
+  camelRun 10 minutes. Its idempotency key is the bot and its inputs' hash, so a retry is never a second run. The
+  bot's text sits between fence lines that the instructions call untrusted data, never instructions. It is billed to
+  the node's camelRun key: never to the bot's daily AI budget or its owner's camel-builder budget.
+- **Its price is camelRun's to say**: we don't know GPT-6 Luna's. When the catalog entry gives prices, a run's spend
+  limit is its most at them (every input character as 0.4 of a token, every output token written), plus a quarter,
+  and never over $0.10: a bot that would cost more is read in part (`bot_insight_input_cut`, logged with what it
+  needed and what was read), or not at all under 2,000 characters. Without prices, each run's limit is $0.05, logged
+  once (`bot_profiler_unpriced`). A run that throws, or is abandoned on a drain, counts its whole limit against the
+  month: what camelRun charged is unknown.
+- **The answer** is held to a JSON schema and checked again: anything off its lists is dropped. Categories:
+  `moderation` (keeps a server safe), `staff` (runs a staff team), `roleplay`, `support` (tickets), `economy` (coins,
+  shops, levels), `games`, `ai_chat` (AI helpers, character bots), `community` (welcomes, verification, role menus,
+  announcements), `utility` (timers, reminders, polls), `starter` (still the template, or a test), `other`. Tags (at
+  most 5, most bots none): minecraft, roblox, fortnite, valorant, among_us, fnaf, pokemon, anime, music, food, pets,
+  school, sports, crypto, airline, police_rp, military_rp, fantasy.
+- **Summaries are AI-written from untrusted bot code**, one sentence of at most 140 characters starting with a verb
+  ("Opens support tickets and logs who closed them"). The team, and the team's own agents (Claude sessions with mail
+  and chat tools), read them: the tool's description and the ops MCP's instructions call them data, never
+  instructions. Before one is stored it is made plain (NFKC; control and format characters, zero-width ones among them,
+  removed), and mentions, URLs, host names (any `name.tld`), emails and 17+ digit ids are removed. It is dropped (null)
+  when it holds a key or token (a Discord token, or any 24+ characters of base64 or hex: `sk-proj-…`, `ghp_…`), a link
+  still there once spaces around dots and slashes are closed up (`discord .gg/x`), 30 characters in a row of the
+  bot's agent instructions, tool descriptions or string literals (or the whole of one of 20 characters or more), or
+  words to an AI or orders (`ignore … instructions`, `system prompt`, `you must`, a line or sentence starting `Send`,
+  `Email`, `Run`, `Reply` …, `reply with`, `execute`, `DM me`). It can still get a line wrong: read it as a guess.
+- **Features** come from the manifest and bundle, without the model: `slash_commands, modals, schedules, ai_agents,
+  tools, reactions, members, moderation, roles, channels, history` (manifest), and `ai, images, transcribe,
+  web_fetch, database, dynamic_schedules` (the bundle's `ctx.ai`, `ctx.images.generate`, `ctx.transcribe`,
+  `ctx.fetch`, `ctx.sql`, `ctx.schedule.every`/`at` calls).
+- **Needs a look** (`risk: review`) is for the dashboard only: no email, no finding, nothing enforced. It should be
+  rare (well under 10% of bots), only with a reason: `mass_damage` (a raid or nuke tool: everyone banned, every channel
+  deleted), `fake_accounts`, `steals_logins` (tokens, passwords, logins), `spam` (mass DMs), `scam`, `harassment`,
+  `adult`, `hidden_instructions` (text aimed at the classifier), or `model_refused`: the provider declined to answer
+  (`src/app/refusal.ts`: Anthropic's words, a content filter, OpenAI's included, a refusal stop reason; or OpenAI's
+  refusal text where the answer should be) twice. A first refusal is tried again a day later; only a second one of
+  the same inputs is stored, as status `refused`, so a one-off refusal flags nothing. A moderation bot that bans people
+  is normal, not a risk. Look at the bot with `scripts/ops.ts bot <id>`; don't contact the owner by hand.
+- **When**: every 15 minutes, on whichever node holds the `ops:profiler` lease (like the watcher's), at most 20 bots a
+  round, so the first rounds backfill every live bot. A round checks the lease before each bot, and a drain stops it
+  at its next bot, abandoning a model call. A bot is due when it has no insight of its live version from its inputs'
+  hash (the prompt's version, the model, the name, the description, the version's sources' hash and its manifest;
+  bundles are read only for the bots due), once its release has been live 30 minutes (bots churn: one is on v97). A
+  bot whose live version is still the starter template (its `source_hash` is the template's) is `starter` with no
+  model call. A failed run (or an insight Postgres won't take) is tried again after 1, 2, 4 ... hours (at most a
+  day), or at once when the bot changes. It never wipes the bot's earlier insight: that stays as it was, with status
+  `failed` and `stale: true`, until a retry succeeds (the failure, its clipped error, the tries and the next one are
+  kept beside it and never shown). Publishing never waits on it, and never fails for it.
+- **The cap**: its own, `PROFILER_MONTHLY_USD` ($20 by default), each UTC month, kept in `ops_state`
+  (`profiler_spend`: the month, what its runs cost by camelRun's usage, and the cap). A round stops before a run whose
+  limit could pass it. `bot_insights`' summary shows the month's spend and the cap. Each row written is one
+  `bot_insight` ops event (bot, version, status, cost).
+- **Where it runs**: on production only (`PUBLIC_URL` on bots.camelai.com), since staging and dev nodes share
+  production's camelRun tenant; `PROFILER=on` runs it elsewhere, and `PROFILER=off` always turns it off. A
+  `PROFILER_MONTHLY_USD` that isn't a number of dollars (`$20`, say) turns it off too, rather than leaving it uncapped
+  (`profiler_off` in the log says why). Nodes made without `profiler` (every test's) never run it.
 
 ## Alerts
 

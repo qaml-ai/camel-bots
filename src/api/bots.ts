@@ -136,7 +136,7 @@ export function sourceHash(sources: Record<string, string>): string {
 }
 
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
-const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
+export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 
 /** A draft's code: its files but its notes. */
 const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));

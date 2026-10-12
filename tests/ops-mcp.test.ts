@@ -29,6 +29,11 @@ const SECRETS = {
   instructions: "SECRET INSTRUCTIONS",
   findingExample: "FINDING-EXAMPLE-ERROR-TEXT",
   guildOwner: "800000000000000123",
+  // A live version's agent instructions, tool descriptions and code, and a profile's error (bot_insights).
+  versionInstructions: "SECRET-VERSION-INSTRUCTIONS",
+  toolDescription: "SECRET-TOOL-DESCRIPTION",
+  code: "SECRET-BOT-CODE",
+  profileError: "SECRET-PROFILE-ERROR",
 };
 
 const discord = await new FakeRest().start();
@@ -79,8 +84,14 @@ await db.query("insert into app_bots (bot, owner) values ('b00000000000000e1', $
 await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, client_secret)
   values ('600000000000000001', $1, '600000000000000002', 'Mochi App', 'ab', $2, 'ready', $3)`, [EVE.id, SECRETS.sealed, SECRETS.clientSecret]);
 await db.query("update discord_bots set app = '600000000000000001' where bot = 'b00000000000000e1'");
-await db.query("insert into bot_versions (bot, version, script, manifest) values ('b00000000000000e1', 1, '', '{}')");
+await db.query("insert into bot_versions (bot, version, script, manifest) values ('b00000000000000e1', 1, $1, $2)", [`/* ${SECRETS.code} */`, JSON.stringify({
+  commands: [{ name: "roll", description: "Roll" }], agents: { helper: { instructions: SECRETS.versionInstructions } },
+  tools: [{ name: "lookup", description: SECRETS.toolDescription, input: { type: "object" } }],
+})]);
 await db.query("insert into bot_releases (bot, version) values ('b00000000000000e1', 1)");
+// Its profile (src/ops/profiler.ts): what the team may see, and an error it may not.
+await db.query(`insert into bot_insights (bot, version, input_hash, prompt_version, status, category, tags, summary, features, risk, model, cost_usd, error)
+  values ('b00000000000000e1', 1, 'h', 1, 'done', 'games', '{}', 'Rolls dice for the server', '{slash_commands,ai_agents,tools}', 'none', 'openai/gpt-6-luna', 0.003, $1)`, [SECRETS.profileError]);
 await db.query("insert into discord_bindings (guild, bot, channels) values ('100000000000000001', 'b00000000000000e1', '{200000000000000001}')");
 // Her app's bot is in her own server; the camel app is in someone else's community, with no bot of ours bound there.
 await db.query("insert into app_guilds (app, guild, name, installed, member_count, locale, owner_id) values ('600000000000000001', '100000000000000001', 'Eve''s place', true, 12, 'en-GB', $1)", [EVE.id]);
@@ -286,6 +297,13 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
     ["Eve's place", ["own app: Mochi App"], 12, null, true, ["mochi"], 2, 2, false],
   ]);
   assert.deepEqual(Object.keys(servers[0]), ["guild", "name", "apps", "members", "online", "locale", "community", "verified_or_partnered", "boost_tier", "created", "joined_at", "counted_at", "owner_is_builder", "bots", "events_7d", "people_reached_7d", "team"]);
+  // Published bots only (teambot never was), with what the profiler made of them.
+  const profiles = (await call(access_token, "bot_insights")).structuredContent;
+  assert.deepEqual(profiles.rows.map((entry: any) => [entry.name, entry.owner, entry.category, entry.summary, entry.features, entry.risk, entry.status, entry.stale]),
+    [["mochi", "Eve", "games", "Rolls dice for the server", ["slash_commands", "ai_agents", "tools"], "none", "done", false]]);
+  assert.deepEqual(Object.keys(profiles.summary), ["month", "spent_usd", "cap_usd"]);
+  assert.deepEqual((await call(access_token, "bot_insights", { risk: "review" })).structuredContent.rows, []);
+  assert.equal((await call(access_token, "bot_insights", { category: "spaceship" })).isError, true);
   assert.equal((await call(access_token, "nope")).isError, true);
 });
 
@@ -336,6 +354,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
   const asked: Array<[string, Record<string, number | string>]> = [
     ["users", {}], ["bots", {}], ["signups_daily", {}], ["signups_daily", { days: 30 }], ["events_hourly", {}], ["events_hourly", { hours: 24 }], ["events_hourly", { by: "day", days: 90 }],
     ["findings", {}], ["findings", { days: 30 }], ["health", {}], ["daily", {}], ["daily", { days: 365 }], ["servers", {}],
+    ["bot_insights", {}], ["bot_insights", { category: "games" }], ["bot_insights", { risk: "review" }],
   ];
   for (const [name, args] of asked) {
     const query = new URLSearchParams(Object.entries(args).map(([key, value]) => [key, String(value)]));

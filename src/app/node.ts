@@ -43,6 +43,7 @@ import { opsHandler } from "../ops/api.ts";
 import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
 import { OpsWatcher } from "../ops/watcher.ts";
 import { refreshServers } from "../ops/servers.ts";
+import { BotProfiler } from "../ops/profiler.ts";
 import { OwnerNotices } from "../ops/owner-notices.ts";
 
 /** The route that takes a test channel's file uploads (src/api/api.ts). */
@@ -118,6 +119,12 @@ export interface NodeConfig {
    * /ops/mcp (src/ops/mcp.ts), for the Discord user ids `mcpUsers` (OPS_MCP_USERS; Miguel and Illiana by default).
    */
   ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; mcpUsers?: string[] };
+  /**
+   * What published bots do, for the team's dashboard (src/ops/profiler.ts): every 15 minutes on the node holding
+   * `ops:profiler`, a model run per changed live bot on the node's camelRun key, under `monthlyUsd` (PROFILER_MONTHLY_USD,
+   * $20). Off without it, so tests never run it; main.ts sets it unless PROFILER=off. `model`: PROFILER_MODEL.
+   */
+  profiler?: { model?: string; monthlyUsd?: number; intervalMs?: number };
   /**
    * Telling owners their own app's bot went offline (src/ops/owner-notices.ts), with own apps: DMs from the shared app,
    * and email through issueReports' mailer and sender. Nothing is sent unless `send` (OWNER_NOTICES=send); `watch:
@@ -520,6 +527,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     servers: signal => refreshServers(db, { shared: rest, signal, ...(apps ? { apps } : {}) }),
   });
   if (config.ops?.watch !== false) watcher.start();
+  // Never on publish: a model call must not slow or fail one. Its own lease, so it never holds up the watcher's rounds.
+  const profiler = config.profiler ? new BotProfiler({ db, ownership, ...camelRunConfig, ...config.profiler }) : undefined;
+  profiler?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {
@@ -546,6 +556,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const stopTaking = () => {
     snapshotGc.stop();
     watcher.stop();
+    profiler?.stop();
     ownerNotices?.stop();
     accepting = false;
     clearInterval(prune);
