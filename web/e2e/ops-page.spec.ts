@@ -70,10 +70,19 @@ test("the team: figures, charts, findings, health and the tables, with search, t
 
 test("the team reaches it from the account menu; nobody else sees it there", async ({ page }) => {
   await page.goto("/?mock=seeded&fast&mockOps=team");
+  const icons = () => page.locator('link[rel="icon"]').evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  const appIcons = await icons();
   await page.getByRole("button", { name: "Rowan: your account" }).click();
   await page.getByRole("menuitem", { name: "Team dashboard" }).click();
   await expect(page).toHaveURL(/\/ops$/);
   await expect(page.getByRole("heading", { level: 1, name: "camelBots usage" })).toBeVisible();
+  // Kept open in a tab: an amber icon, and "Ops" first. Leaving it, the app's own again.
+  await expect(page).toHaveTitle("Ops · Camel");
+  await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute("href", "/favicon-ops.svg");
+  await expect(page.locator('link[rel="icon"][sizes="32x32"]')).toHaveAttribute("href", "/favicon-32-ops.png");
+  await page.getByRole("link", { name: "Camel", exact: true }).click();
+  await expect(page).toHaveTitle("Camel");
+  await expect.poll(icons).toEqual(appIcons);
 
   await page.goto("/?mock=seeded&fast");
   await page.getByRole("button", { name: "Rowan: your account" }).click();
@@ -86,6 +95,9 @@ test("anyone off the team: a plain word, and no data", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "This page is for the camelBots team" })).toBeVisible();
   await expect(page.getByText("camelBots usage")).toHaveCount(0);
   await expect(page.getByRole("table")).toHaveCount(0);
+  // The app's own icon and title: only the dashboard has the amber ones.
+  await expect(page).toHaveTitle("Camel");
+  await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute("href", /^\/favicon(-staging)?\.svg$/);
   await page.getByRole("link", { name: "Back to Camel" }).click();
   await expect(page).toHaveURL(/\/(\?.*)?$/);
 });
