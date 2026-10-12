@@ -44,6 +44,10 @@ test("a signed-in install return opens the channel picker, and home still render
       [`/api/bots/${botId}/preview/schedules`]: [],
       [`/api/bots/${botId}/events`]: { items: [], nextCursor: null },
       [`/api/bots/${botId}/logs`]: { items: [], nextCursor: null },
+      [`/api/bots/${botId}/budget`]: {
+        dailyUsd: 1, isDefault: true, usedUsd: 0, leftUsd: 1, defaultUsd: 1, maxUsd: 5, owner: { usedUsd: 0, maxUsd: 20 },
+        resetsAt: "2026-10-13T00:00:00.000Z", stopped: null, usesAi: false,
+      },
       "/api/builder": { endpoint: "/builder", agentId: null, openBot: null },
       "/api/builder/budget": { dailyUsd: 50, spentUsd: 0, previewsUsd: 0 },
     };
