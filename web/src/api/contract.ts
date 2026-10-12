@@ -1,7 +1,7 @@
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type {
   OpsBot, OpsBotInsights, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsServer, OpsSignup, OpsUser,
-  Activity, AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
+  AppCheck, BotChanges, BotReach, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, Channel, EventPage, Guild, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewTables, ProfilePatch, ServerProfile, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -98,7 +98,8 @@ export interface Api {
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;
   unbind(id: string, guildId: string, channelId: string): Promise<void>;
 
-  events(id: string, cursor?: string): Promise<Page<Activity>>;
+  /** Newest first; `hideIgnored` leaves out what the bot ignored (an older server ignores it and returns everything). */
+  events(id: string, cursor?: string, options?: { hideIgnored?: boolean }): Promise<EventPage>;
   logs(id: string, cursor?: string): Promise<Page<LogLine>>;
   /** Streams the bot's events and logs; returns the unsubscribe. */
   live(id: string, onMessage: (message: LiveMessage) => void): () => void;

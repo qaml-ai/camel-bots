@@ -57,7 +57,8 @@ export const Bot = z.object({
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
   releasedVersion: z.number().int().nullable(),
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
-  lastActivityAt: z.string().nullable().describe("ISO 8601: when it was last used: its latest event but one it ignored (an event's `ignored`), or one that failed other than a command or interaction"),
+  lastActivityAt: z.string().nullable().describe("ISO 8601: when it was last used: its latest event that was a use (an event's `used`)"),
+  usesLast24h: z.number().int().describe("How many of its events in the last 24 hours were uses (an event's `used`)"),
   bindings: z.array(Binding),
   notAddedChannels: z.array(z.object({
     channelId: snowflake, channelName: z.string().nullable().describe("When the app could see it"), failures: z.number().int(), lastAt: z.string().describe("ISO 8601"),
@@ -217,17 +218,20 @@ export const CreateBinding = z.object({ guildId: snowflake, channelId: snowflake
 export const BotEventRow = z.object({
   id: z.string(), version: z.number().int(), kind: z.string(), ok: z.boolean(), reason: z.string().nullable(), error: z.string().nullable(),
   wallMs: z.number(), cpuMs: z.number().nullable(), at: z.string(),
-  name: z.string().nullable().describe("A command's name or a component's customId; null for messages and schedules"),
+  name: z.string().nullable().describe("A command's name, a component's customId, or a schedule's name (recorded since its release); null for messages"),
   user: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who did it; null for schedules"),
   channelName: z.string().nullable().describe("Where, when it is a channel the bot is in"),
   ignored: z.boolean().describe("The bot ran on it and did nothing people see in Discord: a message, reaction, member join or leave, or schedule it didn't reply to, post, react or start its AI for. Never a command, button or form, its AI's turns and tool calls, a failure, or an event recorded before this was"),
-  used: z.boolean().describe("It was a use of the bot, as its lastActivityAt counts them: not ignored, and when it failed, only a command or interaction, or an event recorded before `ignored` was"),
+  used: z.boolean().describe("It was a use of the bot, as its lastActivityAt and usesLast24h count them: a command or interaction (failed too), or a message, reaction, member join or leave, or schedule that worked and did something people see (or recorded before `ignored` was). Not its AI's turns and tool calls: what started them counted"),
 }).meta({ id: "BotEvent" });
 export const BotLogRow = z.object({ id: z.string(), eventId: z.string(), level: z.string(), message: z.string(), at: z.string() }).meta({ id: "BotLog" });
 const page = <T extends z.ZodType>(item: T, id: string) => z.object({
   items: z.array(item).describe("Newest first"), nextCursor: z.string().nullable().describe("Pass as ?cursor for older ones"),
 }).meta({ id });
-export const EventPage = page(BotEventRow, "EventPage");
+export const EventPage = z.object({
+  items: z.array(BotEventRow).describe("Newest first"), nextCursor: z.string().nullable().describe("Pass as ?cursor for older ones"),
+  hidden: z.boolean().optional().describe("With ?ignored=hide: whether events it ignored were left out of what this page covers (back to its last row, or to the start on the last page)"),
+}).meta({ id: "EventPage" });
 export const LogPage = page(BotLogRow, "LogPage");
 
 export const BuilderSession = z.object({

@@ -410,18 +410,24 @@ test("Activity hides what the bot saw and didn't respond to, until a switch show
   await expect(everything).not.toContainText("didn't");
   await expect(page.getByText(/^1\d uses$/)).toBeVisible();
 
-  const show = page.getByRole("switch", { name: "Show messages it didn't respond to" });
+  const show = page.getByRole("switch", { name: "Show what it didn't respond to" });
   await expect(show).not.toBeChecked();
   await show.click();
   await expect(show).toBeChecked();
   await expect(everything.getByRole("listitem").filter({ hasText: /^Saw a message, didn't reply in #dice-tower/ })).toHaveCount(2);
   await expect(everything.getByRole("listitem").filter({ hasText: /^Saw a reaction, didn't respond in #dice-tower/ })).toHaveCount(1);
-  await expect(everything.getByRole("listitem").filter({ hasText: /^Saw someone join, didn't respond/ })).toHaveCount(1);
+  const joined = everything.getByRole("listitem").filter({ hasText: /^Saw someone join, didn't respond/ });
+  await expect(joined).toHaveCount(1);
+  // A neutral mark, not the green check: it neither worked nor failed.
+  await expect(joined.getByLabel("Didn't respond")).toBeVisible();
+  await expect(joined.getByLabel("Worked")).toHaveCount(0);
   await expect(page.getByText(/^1\d uses$/)).toBeVisible();
-  // Only problems: never one of these.
+  // Only problems: never one of these, and no switch, which would do nothing there.
   await page.getByRole("button", { name: "1 problem" }).click();
   await expect(page.getByRole("list", { name: "Problems" })).not.toContainText("didn't");
+  await expect(show).toHaveCount(0);
   await page.getByRole("button", { name: "Showing 1 problem" }).click();
+  await expect(show).toBeChecked();
   await show.click();
   await expect(everything).not.toContainText("didn't");
 
@@ -432,6 +438,22 @@ test("Activity hides what the bot saw and didn't respond to, until a switch show
   await page.goto("/bots/bot_nimbus?mock=problems&fast");
   await expect(page.getByRole("list", { name: "Everything it did" })).toBeVisible();
   await expect(show).toHaveCount(0);
+});
+
+test("a bot that ignored its newest 60 messages still shows its uses, in Activity and the day's count", async ({ page }) => {
+  // mochi was used 2 hours ago; since then, 60 messages it didn't reply to: more than a page of events.
+  await page.goto("/bots/bot_mochi?mock=chatty&fast");
+  await expect(page.getByText("Last 24 hours")).toBeVisible();
+  // 14 uses (and the mock's live traffic may add some).
+  await expect(page.getByText(/^1\d uses$/)).toBeVisible();
+  const everything = page.getByRole("list", { name: "Everything it did" });
+  await expect(everything.getByRole("listitem").filter({ hasText: /^kit used \/mochi roll in #dice-tower/ }).first()).toBeVisible();
+  await expect(everything).not.toContainText("didn't");
+  await expect(page.getByText("Nothing yet")).toHaveCount(0);
+  // Every event: the newest page is only what it ignored.
+  await page.getByRole("switch", { name: "Show what it didn't respond to" }).click();
+  await expect(everything.getByRole("listitem").filter({ hasText: /^Saw a message, didn't reply in #dice-tower/ }).first()).toBeVisible();
+  await expect(page.getByText(/^1\d uses$/)).toBeVisible();
 });
 
 test("Activity on a bot's own app shows its commands at the top level", async ({ page }) => {

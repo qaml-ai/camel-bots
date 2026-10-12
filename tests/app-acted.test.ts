@@ -88,3 +88,15 @@ test("record writes whether the handler did something people see (a reply did; r
   ]);
   assert.equal(rest.find("POST", `/channels/${CHANNEL}/messages`).length, 2);
 });
+
+test("record writes a schedule's name, for its owner's Activity to say which one ran", async () => {
+  // A bot of its own: the failed event above may leave the other's database mid-transaction on an older Node.
+  const bot = "scheduled";
+  await node.directory.upsertBot({ id: bot, name: "scheduled", description: "Posts in the morning" });
+  await node.release(bot, (await node.versions.create(bot, "/* scripted */", {})).version);
+  const at = Date.now();
+  const ran = await node.dispatcher.dispatch({ kind: "schedule", bot, name: "morning-post", guild: null, channel: null, user: null, at, scheduledAt: at, firedAt: at });
+  assert.equal(ran.ran, true, JSON.stringify(ran));
+  const { rows } = await node.db.query("select name, ok, acted, guild from bot_events where bot = $1 and kind = 'schedule'", [bot]);
+  assert.deepEqual(rows.map(row => [row.name, row.ok, row.acted, row.guild]), [["morning-post", true, false, null]]);
+});

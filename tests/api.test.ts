@@ -262,7 +262,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const created = await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" });
   assert.equal(created.status, 201);
   const bot = created.body;
-  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, bindings: [], notAddedChannels: [], app: null, updatedAt: undefined });
+  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: null, updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
   assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", delete_bot: "always", uninstall: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always" } } }]);
@@ -1145,7 +1145,7 @@ test("a bot created under its own app: named after it, there from the start, nev
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual({ ...created.body, id: undefined, updatedAt: undefined }, {
     id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", status: "draft", releasedVersion: null, draftChanged: true,
-    lastActivityAt: null, bindings: [], notAddedChannels: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, updatedAt: undefined,
+    lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, updatedAt: undefined,
   });
   const logged = (await db.query("select app from profile_log where bot = $1", [created.body.id])).rows.map(row => row.app);
   assert.ok(logged.length > 0 && logged.every(app => app === pebble.id), JSON.stringify(logged));
@@ -1211,16 +1211,20 @@ test("the web lets a server's owner, an Administrator or Manage Server add bots 
   assert.deepEqual(await camelIn(), [false]);
 });
 
-test("a bot's Last used counts real use: not what it ignored, nor a failed message; commands, its AI, and events from before that was recorded do", { timeout: 60_000 }, async t => {
+test("a bot's Last used and uses count real use: not what it ignored, a failed message, or its AI's work; commands and events from before that was recorded do", { timeout: 60_000 }, async t => {
   const { db, call, create, ana } = await appsNode(t);
   const bot = await create(ana, "mochi");
-  const lastUsed = async () => (await call(ana, "GET", `/api/bots/${bot}`)).body.lastActivityAt;
+  const got = async () => (await call(ana, "GET", `/api/bots/${bot}`)).body;
+  const lastUsed = async () => (await got()).lastActivityAt;
   const now = Date.now();
   const minutesAgo = (minutes: number) => new Date(now - minutes * 60_000);
   /** An event as the dispatcher records it: `acted` null for one recorded before what bots did was (migrations/063). */
   const record = (minutes: number, kind: string, acted: boolean | null, ok = true) => db.query(
     "insert into bot_events (bot, version, kind, ok, wall_ms, node, acted, at) values ($1, 1, $2, $3, 5, 'n', $4, $5)", [bot, kind, ok, acted, minutesAgo(minutes)]);
   assert.equal(await lastUsed(), null);
+  // A use more than a day ago: Last used, but not one of the last 24 hours'.
+  await record(25 * 60, "command", false);
+  assert.deepEqual([await lastUsed(), (await got()).usesLast24h], [minutesAgo(25 * 60).toISOString(), 0]);
 
   // Before acted was recorded: counts as it always did, so an older bot doesn't look never used.
   await record(60, "message", null);
@@ -1238,16 +1242,16 @@ test("a bot's Last used counts real use: not what it ignored, nor a failed messa
   assert.equal(await lastUsed(), minutesAgo(45).toISOString());
   await record(40, "interaction", false);
   assert.equal(await lastUsed(), minutesAgo(40).toISOString());
-  // Its AI answering (an agent turn's end, a tool call) is use too.
+  // Its AI's work (an agent turn's end, a tool call) isn't another use: the message or command that started the turn
+  // counted already, so one question counts once.
   await record(35, "agent", false);
-  assert.equal(await lastUsed(), minutesAgo(35).toISOString());
-  await record(34, "tool", false);
-  assert.equal(await lastUsed(), minutesAgo(34).toISOString());
+  await record(34, "tool", true);
+  assert.equal(await lastUsed(), minutesAgo(40).toISOString());
   // A message, reaction, member join, schedule or AI turn that failed isn't, whatever it did: a bot that crashes on
   // every message doesn't look used.
   const failed = [[33, "message", false], [32, "message", true], [31, "reaction", false], [30, "member", false], [29, "schedule", false], [28, "agent", false], [27, "tool", true]] as const;
   for (const [minutes, kind, acted] of failed) await record(minutes, kind, acted, false);
-  assert.equal(await lastUsed(), minutesAgo(34).toISOString());
+  assert.equal(await lastUsed(), minutesAgo(40).toISOString());
   // A command or interaction that failed is: someone chose to use the bot. So is a failure from before acted was.
   await record(20, "command", false, false);
   assert.equal(await lastUsed(), minutesAgo(20).toISOString());
@@ -1257,18 +1261,41 @@ test("a bot's Last used counts real use: not what it ignored, nor a failed messa
   assert.equal(await lastUsed(), minutesAgo(10).toISOString());
   await record(1, "message", false);
   assert.equal(await lastUsed(), minutesAgo(10).toISOString());
+  // The last 24 hours' uses, by the same rule: the message from before acted was, the command, the message it replied
+  // to, the button, and the failed command, button and old message.
+  assert.equal((await got()).usesLast24h, 7);
   // The bot list says the same.
-  assert.equal((await call(ana, "GET", "/api/bots")).body.find((entry: { id: string }) => entry.id === bot).lastActivityAt, minutesAgo(10).toISOString());
+  const listed = (await call(ana, "GET", "/api/bots")).body.find((entry: { id: string }) => entry.id === bot);
+  assert.deepEqual([listed.lastActivityAt, listed.usesLast24h], [minutesAgo(10).toISOString(), 7]);
 
   // Activity has every event, each saying whether the bot ignored it, for the page to hide them unless asked: only
   // what it ran on and let be, never a failure, which shows as a problem.
-  const events: Array<{ kind: string; ok: boolean; ignored: boolean; used: boolean; at: string }> = (await call(ana, "GET", `/api/bots/${bot}/events`)).body.items;
-  assert.equal(events.length, 21);
+  type Row = { kind: string; ok: boolean; ignored: boolean; used: boolean; at: string };
+  const events: Row[] = (await call(ana, "GET", `/api/bots/${bot}/events`)).body.items;
+  assert.equal(events.length, 22);
   assert.deepEqual(events.filter(event => event.ignored).map(event => [event.kind, event.ok]), [["message", true], ["schedule", true], ["member", true], ["reaction", true], ["message", true]]);
   assert.deepEqual(events.filter(event => !event.ok).map(event => event.ignored), Array(10).fill(false));
-  // And whether each was a use, by the rule Last used reads, for the page's uses card: its newest use is Last used; of
-  // the failures, only the command, the interaction and the one from before acted was.
+  // And whether each was a use, by the rule Last used reads: its newest use is Last used; of the failures, only the
+  // command, the interaction and the one from before acted was; not its AI's work.
   assert.equal(events.find(event => event.used)?.at, minutesAgo(10).toISOString());
   assert.deepEqual(events.filter(event => !event.ok && event.used).map(event => event.kind), ["message", "interaction", "command"]);
-  assert.equal(events.filter(event => event.used).length, 21 - 5 - 7);
+  assert.deepEqual(events.filter(event => event.kind === "agent" || event.kind === "tool").map(event => event.used), [false, false, false, false]);
+  assert.equal(events.filter(event => event.used).length, 8);
+
+  // Its 60 newest events ignored (people chatting): it was still used 10 minutes ago, 7 times in the day. Every event
+  // fills a page of 50 with them; ?ignored=hide leaves them out, so a page holds only what Activity shows, and says
+  // some were left out.
+  for (let index = 0; index < 60; index++) await record(0.9 - index / 100, "message", false);
+  assert.deepEqual([await lastUsed(), (await got()).usesLast24h], [minutesAgo(10).toISOString(), 7]);
+  const everything = (await call(ana, "GET", `/api/bots/${bot}/events`)).body;
+  assert.deepEqual([everything.items.length, everything.items.every((event: Row) => event.ignored), everything.hidden], [50, true, undefined]);
+  const shown = (await call(ana, "GET", `/api/bots/${bot}/events?ignored=hide`)).body;
+  assert.deepEqual([shown.items.length, shown.items.some((event: Row) => event.ignored), shown.items[0].at, shown.nextCursor, shown.hidden], [17, false, minutesAgo(10).toISOString(), null, true]);
+  const older = (await call(ana, "GET", `/api/bots/${bot}/events?ignored=hide&cursor=${everything.nextCursor}`)).body;
+  assert.deepEqual([older.items.length, older.hidden], [17, true]);
+  // A bot that ignored nothing: nothing left out.
+  const dice = await create(ana, "dice");
+  await db.query("insert into bot_events (bot, version, kind, ok, wall_ms, node, acted) values ($1, 1, 'command', true, 5, 'n', true)", [dice]);
+  const diceShown = (await call(ana, "GET", `/api/bots/${dice}/events?ignored=hide`)).body;
+  assert.deepEqual([diceShown.items.length, diceShown.hidden], [1, false]);
 });

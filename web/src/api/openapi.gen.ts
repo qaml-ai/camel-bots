@@ -902,8 +902,10 @@ export interface components {
             releasedVersion: number | null;
             /** @description The draft differs from the released version (true when nothing is released) */
             draftChanged: boolean;
-            /** @description ISO 8601: when it was last used: its latest event but one it ignored (an event's `ignored`), or one that failed other than a command or interaction */
+            /** @description ISO 8601: when it was last used: its latest event that was a use (an event's `used`) */
             lastActivityAt: string | null;
+            /** @description How many of its events in the last 24 hours were uses (an event's `used`) */
+            usesLast24h: number;
             bindings: components["schemas"]["Binding"][];
             /** @description Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code */
             notAddedChannels: {
@@ -1267,7 +1269,7 @@ export interface components {
             wallMs: number;
             cpuMs: number | null;
             at: string;
-            /** @description A command's name or a component's customId; null for messages and schedules */
+            /** @description A command's name, a component's customId, or a schedule's name (recorded since its release); null for messages */
             name: string | null;
             /** @description Who did it; null for schedules */
             user: {
@@ -1278,7 +1280,7 @@ export interface components {
             channelName: string | null;
             /** @description The bot ran on it and did nothing people see in Discord: a message, reaction, member join or leave, or schedule it didn't reply to, post, react or start its AI for. Never a command, button or form, its AI's turns and tool calls, a failure, or an event recorded before this was */
             ignored: boolean;
-            /** @description It was a use of the bot, as its lastActivityAt counts them: not ignored, and when it failed, only a command or interaction, or an event recorded before `ignored` was */
+            /** @description It was a use of the bot, as its lastActivityAt and usesLast24h count them: a command or interaction (failed too), or a message, reaction, member join or leave, or schedule that worked and did something people see (or recorded before `ignored` was). Not its AI's turns and tool calls: what started them counted */
             used: boolean;
         };
         BotLog: {
@@ -1293,6 +1295,8 @@ export interface components {
             items: components["schemas"]["BotEvent"][];
             /** @description Pass as ?cursor for older ones */
             nextCursor: string | null;
+            /** @description With ?ignored=hide: whether events it ignored were left out of what this page covers (back to its last row, or to the start on the last page) */
+            hidden?: boolean;
         };
         LogPage: {
             /** @description Newest first */
@@ -3125,6 +3129,8 @@ export interface operations {
             query?: {
                 /** @description From a page's nextCursor */
                 cursor?: string;
+                /** @description hide: leave out what the bot ignored (an event's `ignored`); everything by default */
+                ignored?: string;
             };
             header?: never;
             path: {

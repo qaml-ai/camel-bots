@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { usesInLastDay, wasUse } from "@/lib/activity";
+import { usesToday } from "@/lib/activity";
 import { botProblem } from "@/lib/bot-problem";
 import { statusLine } from "@/lib/status";
 import { ago } from "@/lib/time";
@@ -71,7 +71,8 @@ function Page({ bot }: { bot: Bot }) {
   useLive(bot.id);
   const search = useSearch({ from: "/bots/$botId" });
   const navigate = useNavigate({ from: "/bots/$botId" });
-  const events = useEvents(bot.id).data?.items ?? [];
+  // Activity's list (without what it ignored): the uses card counts it only from a server that doesn't count them itself.
+  const events = useEvents(bot.id, { hideIgnored: true }).data?.items ?? [];
   const versions = useVersions(bot.id).data ?? [];
   // Back from Discord's install screen: "Add to Discord" opens on what happened (in a channel; in a server, or with
   // what went wrong).
@@ -88,7 +89,7 @@ function Page({ bot }: { bot: Bot }) {
   // Where focus goes once a fix makes the last notice go: the line that now says how it's doing.
   const statusRef = useRef<HTMLParagraphElement>(null);
   const onFixed = useCallback(() => statusRef.current?.focus(), []);
-  const uses = usesInLastDay(events);
+  const uses = usesToday(bot, events);
   // Versions only matter from the second one.
   const sections: Array<[Section, string]> = [["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["channels", "Channels"], ["settings", "Settings"]];
   const shown = sections.some(([id]) => id === section) ? section : "activity";
@@ -137,8 +138,8 @@ function Page({ bot }: { bot: Bot }) {
         </div>
         <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} />
         <NotInDiscord bot={bot} onPick={() => setAdding(true)} />
-        {/* Once it's been used, as "Last used" counts it. */}
-        {events.some(wasUse) ? (
+        {/* Once it's been used, as "Last used" says: never because of what it ignored. */}
+        {bot.lastActivityAt ? (
           <div className="grid gap-3 md:grid-cols-3">
             <div className="grid gap-0.5 rounded-xl border bg-card px-4 py-3">
               <span className="text-xs text-muted-foreground">Last 24 hours</span>

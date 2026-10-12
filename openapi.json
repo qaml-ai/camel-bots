@@ -1974,6 +1974,15 @@
               "type": "string"
             },
             "description": "From a page's nextCursor"
+          },
+          {
+            "name": "ignored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "hide: leave out what the bot ignored (an event's `ignored`); everything by default"
           }
         ],
         "responses": {
@@ -2800,8 +2809,14 @@
           },
           "lastActivityAt": {
             "nullable": true,
-            "description": "ISO 8601: when it was last used: its latest event but one it ignored (an event's `ignored`), or one that failed other than a command or interaction",
+            "description": "ISO 8601: when it was last used: its latest event that was a use (an event's `used`)",
             "type": "string"
+          },
+          "usesLast24h": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "How many of its events in the last 24 hours were uses (an event's `used`)"
           },
           "bindings": {
             "type": "array",
@@ -2865,6 +2880,7 @@
           "releasedVersion",
           "draftChanged",
           "lastActivityAt",
+          "usesLast24h",
           "bindings",
           "notAddedChannels",
           "app",
@@ -4005,7 +4021,7 @@
           },
           "name": {
             "nullable": true,
-            "description": "A command's name or a component's customId; null for messages and schedules",
+            "description": "A command's name, a component's customId, or a schedule's name (recorded since its release); null for messages",
             "type": "string"
           },
           "user": {
@@ -4036,7 +4052,7 @@
           },
           "used": {
             "type": "boolean",
-            "description": "It was a use of the bot, as its lastActivityAt counts them: not ignored, and when it failed, only a command or interaction, or an event recorded before `ignored` was"
+            "description": "It was a use of the bot, as its lastActivityAt and usesLast24h count them: a command or interaction (failed too), or a message, reaction, member join or leave, or schedule that worked and did something people see (or recorded before `ignored` was). Not its AI's turns and tool calls: what started them counted"
           }
         },
         "required": [
@@ -4097,6 +4113,10 @@
             "nullable": true,
             "description": "Pass as ?cursor for older ones",
             "type": "string"
+          },
+          "hidden": {
+            "description": "With ?ignored=hide: whether events it ignored were left out of what this page covers (back to its last row, or to the start on the last page)",
+            "type": "boolean"
           }
         },
         "required": [

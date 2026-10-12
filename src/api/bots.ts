@@ -313,10 +313,14 @@ export class Bots {
 
   async list(user: string, only?: string) {
     const { rows } = await this.deps.db.query(`
+      -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
+      with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
       select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.paused, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
-        -- When it was last used (LAST_USED_SQL): not what it ignored, nor most failures.
+        -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
+        (select count(*)::int from bot_events e where e.bot = b.bot and e.id > (select after from day) and e.at > now() - interval '24 hours'
+          and ${LAST_USED_SQL("e")}) as uses_24h,
         v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
@@ -339,7 +343,7 @@ export class Bots {
       releasedVersion: row.version,
       // Unreleased, or released from sources of unknown hash (scripts/release.ts), counts as changed.
       draftChanged: row.source_hash === null || row.source_hash !== row.draft_hash,
-      lastActivityAt: row.last_activity ? iso(row.last_activity) : null,
+      lastActivityAt: row.last_activity ? iso(row.last_activity) : null, usesLast24h: row.uses_24h,
       bindings: bindings.filter(binding => binding.bot === row.bot)
         .map(binding => ({ guildId: binding.guild, guildName: binding.guild_name, channelId: binding.channel, channelName: binding.channel_name, camelInstalled: binding.camel_installed })),
       notAddedChannels: notAdded.get(row.bot) ?? [],
@@ -1358,13 +1362,24 @@ export class Bots {
 
   // Activity.
 
-  async events(bot: string, cursor?: string) {
+  /**
+   * A page of the bot's events, newest first. `hideIgnored` (?ignored=hide, Activity while its switch is off) leaves out
+   * what it ignored (IGNORED_SQL), so a page holds only rows that show, and says whether it left any out of the span it
+   * covers (`hidden`: back to its last row, or to the start when it's the last page).
+   */
+  async events(bot: string, cursor?: string, { hideIgnored = false } = {}) {
+    const before = cursor ? cursorOf(cursor) : null;
     const { rows } = await this.deps.db.query(`
       select ${EVENT_COLUMNS} from bot_events e left join bot_channels c on c.channel = e.channel
-      where e.bot = $1 and ($2::bigint is null or e.id < $2) order by e.id desc limit 51`,
-      [bot, cursor ? cursorOf(cursor) : null]);
+      where e.bot = $1 and ($2::bigint is null or e.id < $2) and not ($3 and ${IGNORED_SQL("e")}) order by e.id desc limit 51`,
+      [bot, before, hideIgnored]);
     const items = rows.slice(0, 50).map(eventView);
-    return { items, nextCursor: rows.length > 50 ? items.at(-1)!.id : null };
+    const nextCursor = rows.length > 50 ? items.at(-1)!.id : null;
+    if (!hideIgnored) return { items, nextCursor };
+    const { rows: [left] } = await this.deps.db.query(`
+      select exists (select 1 from bot_events e where e.bot = $1 and ($2::bigint is null or e.id < $2) and ($3::bigint is null or e.id > $3)
+        and ${IGNORED_SQL("e")}) as hidden`, [bot, before, nextCursor]);
+    return { items, nextCursor, hidden: left.hidden as boolean };
   }
 
   async logs(bot: string, cursor?: string, limit = 100) {
@@ -1508,13 +1523,15 @@ export const previewStore = (bot: string, generation: number) => `${bot}--previe
 const IGNORED_SQL = (e: string) => `(${USAGE_SQL(e)} = 'heard')`;
 
 /**
- * Whether a bot event is a use, for its owner's page: what moves "Last used" (the bot's lastActivityAt) and what its
- * "Last 24 hours" card counts (an event's `used`), the one rule both read. Not one it ignored (IGNORED_SQL), and when
- * it failed, only a command or interaction (someone chose to use the bot) or one recorded before acted was (as it always
- * did). A message, reaction, member join or leave, schedule, or its AI's turn or tool call that failed isn't, so a bot
- * that crashes on every message doesn't look used; the message or command that started an AI turn counted already.
+ * Whether a bot event is a use, for its owner's page: what moves "Last used" (the bot's lastActivityAt), what its
+ * "Last 24 hours" card counts (usesLast24h) and an event's `used`, the one rule all three read. What the team's figures
+ * call used, or untracked (from before acted was, counted as it always was), as USAGE_SQL says. Not its AI's turns and
+ * tool calls ('ai'): the command or message that started the turn counted already, so one question counts once. Of
+ * failures, only a command or interaction (someone chose to use the bot), or one from before acted was; a message,
+ * reaction, member join or leave, or schedule that failed isn't, so a bot that crashes on every message doesn't look used.
  */
-const LAST_USED_SQL = (e: string) => `(not ${IGNORED_SQL(e)} and (${e}.ok or ${e}.kind in ('command', 'interaction') or ${e}.acted is null))`;
+const LAST_USED_SQL = (e: string) => `(${USAGE_SQL(e)} in ('used', 'untracked')
+  or (not ${e}.ok and (${e}.kind in ('command', 'interaction') or (${e}.acted is null and ${e}.kind not in ('agent', 'tool')))))`;
 
 const EVENT_COLUMNS = `e.id, e.version, e.kind, e.ok, e.reason, e.error, e.wall_ms, e.cpu_ms, e.at, e.name, e.user_id, e.user_name, c.name as channel_name,
   ${IGNORED_SQL("e")} as ignored, ${LAST_USED_SQL("e")} as used`;
