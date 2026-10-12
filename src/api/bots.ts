@@ -850,7 +850,7 @@ export class Bots {
       // likely to get: a label only).
       const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
       const snapshot = await this.deps.drafts.pinRelease(bot, next, saved);
-      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, ...(user ? { releasedBy: user } : {}) })).version;
+      number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers, ...(user ? { releasedBy: user } : {}) })).version;
     } else if (!(await this.deps.versions.get(bot, number))) throw notFound(`No version ${number}`);
     await this.publish(bot, number);
     return (await this.listVersions(bot)).find(entry => entry.version === number)!;
@@ -875,10 +875,13 @@ export class Bots {
     if (!target) throw notFound(`No version ${version}`);
     if (!recorded.snapshot) throw new ApiError(409, "source_not_recorded", `Version ${version}'s source was not recorded, so it can't be rolled back to`);
     // Its script as built then, on the runtime as it is now (whose host API is meant to stay backward compatible): it
-    // must still load, with the manifest it was released with, or nothing is released.
+    // must still load, with the manifest it was released with, or nothing is released. The copy keeps the handlers it
+    // has on this runtime.
+    let handlers: HandlerName[];
     try {
-      const { manifest } = await loadScript(target.script, this.deps.pool ? { pool: this.deps.pool } : {});
-      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
+      const loaded = await loadScript(target.script, this.deps.pool ? { pool: this.deps.pool } : {});
+      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(loaded.manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
+      handlers = loaded.handlers;
     } catch (error) {
       if (!(error instanceof BundleError)) throw error;
       // Its code goes into the builder's draft instead (the saved code stays), so camel-builder can fix it.
@@ -891,7 +894,7 @@ export class Bots {
         : "Ask the builder to bring its code back instead, then publish.";
       throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). ${next}`, error.problems);
     }
-    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version });
+    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers });
     await this.publish(bot, copy.version);
     // Its snapshot is the saved code now, and the draft is restored to it; failing that, the rollback still stands (and
     // the builder's next save would replace it).

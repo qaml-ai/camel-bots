@@ -187,8 +187,15 @@ async function missingPermissions(db: Db): Promise<Finding[]> {
 
 async function silentBots(db: Db): Promise<Finding[]> {
   const { perDay, quietHours } = THRESHOLDS.silentBot;
+  // A bot whose released code has no message handler gets no messages any more (src/discord/messages.ts): the ones it
+  // ran for nothing before don't count, or it would look gone quiet the week it stopped getting them.
   const { rows } = await db.query(`
-    with week as (select bot, count(*)::int as n, max(at) as last_at from bot_events where at > now() - interval '7 days' group by bot)
+    with unanswered as (
+      select r.bot from bot_releases r join bot_versions v using (bot, version) where v.handlers is not null and not ('message' = any (v.handlers))
+    ), week as (
+      select bot, count(*)::int as n, max(at) as last_at from bot_events
+      where at > now() - interval '7 days' and (kind <> 'message' or bot not in (select bot from unanswered)) group by bot
+    )
     select w.bot, d.name, w.n, w.last_at from week w join bot_releases r using (bot) join discord_bots d using (bot)
       left join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
     where w.n >= $1 * 7 and w.last_at < now() - make_interval(hours => $2) and not coalesce(b.paused, false)

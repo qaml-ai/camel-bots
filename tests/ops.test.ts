@@ -452,6 +452,29 @@ test("sign-ups gone quiet aren't found at night (few usual), or before 3 days si
   await clearSignups();
 });
 
+test("a busy bot gone quiet is found; the messages a bot without a message handler ran for nothing don't count", async () => {
+  const BOT = "b00000000000000a5";
+  await db.query("insert into discord_bots (bot, name, manifest) values ($1, 'dice', '{}')", [BOT]);
+  await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [BOT]);
+  await db.query("insert into bot_releases (bot, version) values ($1, 1)", [BOT]);
+  const ran = (kind: string, n: number) => db.query(`
+    insert into bot_events (bot, version, kind, ok, wall_ms, node, at) select $1, 1, $2, true, 5, 'ops-node', now() - interval '8 hours' from generate_series(1, $3)`, [BOT, kind, n]);
+  const silent = async () => (await detect(db)).filter(finding => finding.key === `silent_bot:${BOT}`).map(finding => finding.summary);
+  // 150 messages this week, none for 8 hours: its handlers not known, so they count.
+  await ran("message", 150);
+  assert.deepEqual(await silent(), ["@dice: no events for 6+ hours (21 a day this week)"]);
+  // Slash commands only: those messages never ran anything, and it gets none now.
+  await db.query("update bot_versions set handlers = '{command}' where bot = $1", [BOT]);
+  assert.deepEqual(await silent(), []);
+  // Its commands count.
+  await ran("command", 150);
+  assert.deepEqual(await silent(), ["@dice: no events for 6+ hours (21 a day this week)"]);
+  await db.query("delete from bot_events where bot = $1", [BOT]);
+  await db.query("delete from bot_releases where bot = $1", [BOT]);
+  await db.query("delete from bot_versions where bot = $1", [BOT]);
+  await db.query("delete from discord_bots where bot = $1", [BOT]);
+});
+
 test("camelRun's monthly spend opens a finding at 50% and at 80% of the cap, with its pace and the day it would hit the cap", async () => {
   const now = new Date("2026-10-10T12:00:00Z");
   let spent = 400;

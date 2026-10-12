@@ -485,6 +485,11 @@ export interface BotVersion {
    */
   script: string;
   manifest: BotManifest;
+  /**
+   * Which of the runtime's handlers its code has (`loadScript`): left out for a version made before they were kept, until
+   * its first message works them out (bot_versions.handlers).
+   */
+  handlers?: HandlerName[];
   createdAt: number;
 }
 
