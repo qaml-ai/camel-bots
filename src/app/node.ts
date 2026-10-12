@@ -74,6 +74,11 @@ export interface NodeConfig {
   directory?: BotDirectory;
   camelRun: {
     url: string; apiKey: string; dailyUsd?: number; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string;
+    /**
+     * The model every bot's AI uses (BOT_MODEL): ctx.ai and its agents, live and in previews. A bot can't choose one (its
+     * `model` is ignored), and camel-builder isn't told which it is. camelRun's default without it.
+     */
+    botModel?: string;
     /** What each person may use of their camel-builder (BUILDER_LIMITS by default). */
     builderLimits?: Partial<BuilderLimits>;
   };
@@ -195,7 +200,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
-  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
+  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
   // And their files, served with the web app.
@@ -211,7 +216,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   let fireAlarms: (() => Promise<void>) | undefined;
   const agents = new BotAgents({
     db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio),
-    runs, previewDailyUsd,
+    runs, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}),
     previewTranscribe: (owner, bot, audio) => ai.transcribe({ bot, preview: { owner, budget: () => builderBudget(owner) } }, audio),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
