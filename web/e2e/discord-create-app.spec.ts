@@ -15,8 +15,12 @@ async function toStep2(page: Page) {
   await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
 }
 
-/** A real click on a card's text: the card is the radio's label. */
-const pickCard = (page: Page, title: "Camel's app" | "Your own app") => cards(page).getByText(title, { exact: true }).click();
+const advanced = (page: Page) => page.getByRole("button", { name: "Advanced: use your own Discord app" });
+/** A real click on a card's text: the card is the radio's label. Your own app's is under Advanced until it's opened. */
+async function pickCard(page: Page, title: "Camel's app" | "Your own app") {
+  if (title === "Your own app" && (await advanced(page).isVisible())) await advanced(page).click();
+  await cards(page).getByText(title, { exact: true }).click();
+}
 const progressLine = (page: Page, name: string) => tab(page, name).locator("[data-slot=scene-progress]");
 
 /*
@@ -143,6 +147,20 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await expect(stage(page)).toContainText("straight to Brainy");
   // Never two previews at once.
   await expect(stage(page)).toHaveCount(1);
+});
+
+test("Camel's app is the default and says why; your own app is under Advanced, and stays once shown", async ({ page }) => {
+  await toStep2(page);
+  await expect(cards(page).getByRole("radio")).toHaveCount(1);
+  await expect(cards(page).getByRole("radio", { name: /^Camel's app/ })).toBeChecked();
+  await expect(cards(page)).toContainText("Works instantly, with no bot token to manage");
+  await advanced(page).click();
+  await expect(advanced(page)).toHaveCount(0);
+  await expect(cards(page).getByRole("radio", { name: /^Your own app/ })).toBeFocused();
+  await expect(cards(page).getByRole("radio", { name: /^Camel's app/ })).toBeChecked();
+  await pickCard(page, "Your own app");
+  await pickCard(page, "Camel's app");
+  await expect(cards(page).getByRole("radio")).toHaveCount(2);
 });
 
 test("See every difference: the four that matter, then the rest, with sticky headers; choosing picks it", async ({ page }) => {

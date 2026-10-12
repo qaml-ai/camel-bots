@@ -35,7 +35,8 @@ test("phone: a full-screen sheet with Back and Continue docked on every step, an
   await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
   await docked(page);
   await noSideScroll(page);
-  // The cards stack.
+  // Camel's app is the default; your own app is under Advanced. Opened, the cards stack.
+  await page.getByRole("button", { name: "Advanced: use your own Discord app" }).tap();
   const camel = (await page.getByRole("radio", { name: /^Camel's app/ }).locator("..").boundingBox())!;
   const own = (await page.getByRole("radio", { name: /^Your own app/ }).locator("..").boundingBox())!;
   expect(own.y).toBeGreaterThan(camel.y + camel.height - 1);
@@ -142,6 +143,7 @@ test("phone: connecting your own app and naming it fit, with Back and Continue d
   await page.goto("/new?mock=free-app&fast");
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
   await page.getByRole("button", { name: "Continue" }).tap();
+  await page.getByRole("button", { name: "Advanced: use your own Discord app" }).tap();
   await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).tap();
   await page.getByRole("button", { name: "Continue" }).tap();
   await expect(page.getByRole("heading", { name: "Connect your Discord app" })).toBeVisible();
