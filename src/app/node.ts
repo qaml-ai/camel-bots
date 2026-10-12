@@ -250,7 +250,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
   const inbox = new Inbox({ db, node: config.node, session: () => ownership.sessionId, dispatch: event => dispatcher.dispatch(event), onGiveUp: event => dispatcher.giveUp(event), ...(config.inboxTickMs ? { tickMs: config.inboxTickMs } : {}) });
   const interactionInbox = (event: CommandEvent | InteractionEvent) => inbox.submit(`interaction:${event.interaction.id}`, [event]).then(() => {});
   const dispatch = (event: BotEvent) => dispatcher.dispatch(event).then(result => {
-    if (!result.ran) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
+    if (!result.ran && !result.skipped) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
   });
 
   const release = async (bot: string, version: number) => {

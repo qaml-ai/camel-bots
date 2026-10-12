@@ -101,12 +101,17 @@ Each bot has one SQLite file, written by one node at a time:
   or its name at the start (`m!roll`, `mochi, roll`, `Mochi roll`, also after an @mention), or a reply to that bot's
   message (a ledger records which bot sent each message). A bare @camel mention goes to the channel's only bot, or the
   guild's only bot. DMs go to the bot whose command or component the user used last. Messages from bots and webhooks
-  are ignored. Names and prefixes can't collide in a guild (`checkCollision`, under Postgres advisory locks);
-  `camel`, `help` and `settings` are reserved.
-- **Directory:** Postgres (`discord_*` tables, `migrations/001_discord.sql`): bots' Discord profiles and released
-  manifests, bindings, the sent-message ledger (pruned after 30 days), DM affinity and installs. The app layer changes
-  bots through `src/discord/admin.ts` (`saveBotProfile`, `releaseBot` for releases and rollbacks, `bindBot`, `unbindBot`,
-  `removeBot`), which also re-registers the affected guilds' commands.
+  are ignored. A bot whose released code has no `message` handler gets no message events at all (its handlers are kept
+  with each version, `bot_versions.handlers`, which the directory reads through `bot_releases` in its routing queries,
+  never a copy): routing drops them before the inbox, and the dispatcher drops a DM's before the bot's database or code.
+  A version made before handlers were kept gets its messages as before until the first one works them out. Names and
+  prefixes can't collide in a guild (`checkCollision`, under Postgres advisory locks); `camel`, `help` and `settings`
+  are reserved.
+- **Directory:** Postgres (`discord_*` tables, `migrations/001_discord.sql`): bots' Discord profiles, released
+  manifests (and the released version's handlers, read from `bot_versions`), bindings, the sent-message ledger (pruned
+  after 30 days), DM affinity and installs. The app layer changes bots through `src/discord/admin.ts`
+  (`saveBotProfile`, `releaseBot` for releases and rollbacks, `bindBot`, `unbindBot`, `removeBot`), which also
+  re-registers the affected guilds' commands.
 - **Commands:** one top-level guild command per bot, named after it, with its manifest commands as subcommands
   (`/mochi roll sides:20`). That fits Discord's limits: 100 guild commands per app per guild (so 100 bots per guild), 25
   commands per bot, 25 options per command, 25 choices per option, and 8000 characters for a bot's names, descriptions

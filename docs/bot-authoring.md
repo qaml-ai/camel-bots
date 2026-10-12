@@ -26,6 +26,8 @@ Await each call before the next one (or use `transaction`); calls run one at a t
 - Each handler run (a message, a command, a button, a schedule) is one **event**, and all its SQL is one unit: saved
   together when the handler returns, none when it throws. `ctx.sql.transaction` is a smaller unit inside it (no
   nesting; one left open is rolled back).
+- Messages reach a bot only when its code has a `message` handler: a bot of slash commands alone gets no events, and
+  no Activity rows, for the chat in its channels, its DMs or replies to it.
 - **Discord actions are not transactional.** `ctx.reply`, `ctx.discord.*`, `ctx.fetch`, `ctx.ai` and the like happen
   when called, and stay done if the handler then throws (or, rarely, its writes can't be saved). Write first, then
   reply, when the reply announces a write ("Saved!"). An event whose save fails is not run again.
