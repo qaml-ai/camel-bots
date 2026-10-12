@@ -207,6 +207,12 @@ Each event runs on its own in a fresh sandbox: nothing in memory survives betwee
   "secondary" | "success" | "danger" }` (or `{ type: "button", url, label, style: "link" }`) and selects
   `{ type: "select", customId, placeholder, options: [{ label, value, description }], min, max }`. `ephemeral`
   only on replies to commands and components.
+- Build panels (tickets, rules, role pickers, dashboards, menus) as layouts (Discord's Components V2), not embeds
+  unless asked: `{ layout: [...], files?, ephemeral? }` of `{ type: "container", accentColor, components }`,
+  `{ type: "section", text: [1-3 strings], accessory: { type: "thumbnail", url } or a button }`,
+  `{ type: "text", content }` (markdown: `##`, `-#`), `{ type: "gallery", items: [{ url }] }`,
+  `{ type: "file", url: "attachment://<name>" }`, `{ type: "separator" }` and rows. No content or embeds beside it;
+  40 components (nested count) and 4000 characters of text in all; every file shown by one; edited only with a layout.
 - `files: [{ name, data, contentType? }]` attaches files (`data` a Uint8Array or base64; 10 at most, 10 MiB each,
   24 MiB in all; png, jpg, gif, webp, txt, md, csv, json, pdf, mp3, ogg, wav, mp4 by extension). An embed shows one
   with `image: { url: "attachment://<name>" }`. An edit's files replace the message's.

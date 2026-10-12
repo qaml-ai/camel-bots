@@ -108,9 +108,13 @@ const buttonStyles: Record<NonNullable<MessageButton["style"]>, string> = {
   link: "bg-[#6d6f78]/20 text-dc-text hover:bg-[#6d6f78]/30 dark:bg-[#4e5058] dark:text-white",
 };
 
-export function ComponentsView({ rows, onClick, disabled }: { rows: NonNullable<OutgoingMessage["components"]>; onClick: (customId: string, label: string, values?: string[]) => void; disabled?: boolean }) {
+export function ComponentsView({ rows, onClick, disabled, flush }: {
+  rows: NonNullable<OutgoingMessage["components"]>; onClick: (customId: string, label: string, values?: string[]) => void; disabled?: boolean;
+  /** In a layout: no space above it of its own. */
+  flush?: boolean;
+}) {
   return (
-    <div className="mt-2 space-y-2">
+    <div className={cn("space-y-2", !flush && "mt-2")}>
       {rows.map((row, index) => (
         <div key={index} className="flex flex-wrap gap-2">
           {row.components.map((component, i) =>
@@ -126,7 +130,7 @@ export function ComponentsView({ rows, onClick, disabled }: { rows: NonNullable<
   );
 }
 
-function ButtonView({ button, onClick, disabled }: { button: MessageButton; onClick: (customId: string, label: string) => void; disabled?: boolean }) {
+export function ButtonView({ button, onClick, disabled }: { button: MessageButton; onClick: (customId: string, label: string) => void; disabled?: boolean }) {
   const style = buttonStyles[button.url ? "link" : (button.style ?? "secondary")];
   const content = (
     <>

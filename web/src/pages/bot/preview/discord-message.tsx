@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { Me } from "@/api";
 import { Markdown } from "@/components/markdown";
 import { discordTime } from "@/lib/time";
+import { LayoutView } from "./layout-view";
 import { ComponentsView, EmbedView, FilesView } from "./message-parts";
 import { OutcomeError, OutcomeLogs } from "./outcome";
 import type { PreviewAuthor } from "./author";
@@ -117,7 +118,8 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, fac
           {entry.outcome && !entry.outcome.ok ? <OutcomeError outcome={entry.outcome} on={entry.failedOn ?? "that"} onFix={onFix} /> : null}
           {message.content ? <div className="text-[15px] leading-[1.375rem] break-words whitespace-pre-wrap text-dc-text [&_strong]:font-semibold"><Markdown text={message.content} /></div> : null}
           {message.embeds?.map((embed, index) => <EmbedView key={index} embed={embed} files={message.files} />)}
-          {message.files?.length ? <FilesView files={message.files} /> : null}
+          {message.layout?.length ? <LayoutView layout={message.layout} files={message.files} onClick={(customId, label, values) => onClick(customId, label, values, entry.messageId)} /> : null}
+          {message.files?.length && !message.layout?.length ? <FilesView files={message.files} /> : null}
           {message.components?.length ? <ComponentsView rows={message.components} onClick={(customId, label, values) => onClick(customId, label, values, entry.messageId)} /> : null}
           {entry.reactions?.length ? (
             <div className="mt-1 flex gap-1">

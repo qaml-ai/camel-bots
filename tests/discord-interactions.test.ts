@@ -435,3 +435,67 @@ test("slow routing for an ephemeral command: the late (public) deferral is what 
   await until(() => dispatched.length === 1, 5000);
   assert.equal((dispatched[0] as CommandEvent).interaction.ephemeral, false);
 });
+
+// Layout messages (Discord's Components V2) through interactions.
+
+const V2 = 1 << 15;
+const panel = (label: string) => ({
+  layout: [{ type: "container" as const, accentColor: 0x5865f2, components: [
+    { type: "section" as const, text: "## Tickets", accessory: { type: "button" as const, customId: "ticket:open", label } },
+    { type: "row" as const, components: [{ type: "select" as const, customId: "topic", options: [{ label: "Billing", value: "billing" }, { label: "Bug", value: "bug" }] }] },
+  ] }],
+});
+
+test("a command's layout reply becomes its response by editing 'thinking…' (Discord makes a layout response only so)", async () => {
+  await post(command("mochi", "panel"));
+  await until(() => dispatched.length === 1);
+  const event = dispatched[0] as CommandEvent;
+  const h = host(event);
+  await h.reply(event, panel("Open"));
+  await h.reply(event, { layout: [{ type: "text", content: "and a follow-up" }] });
+  const [edit, follow] = fake.requests;
+  assert.equal(`${edit!.method} ${edit!.path}`, `PATCH /webhooks/${APP}/${event.interaction.token}/messages/@original`);
+  assert.deepEqual([edit!.body.flags, edit!.body.content, edit!.body.embeds], [V2, null, []]);
+  assert.equal(edit!.body.components[0].type, 17);
+  assert.equal(edit!.body.components[0].components[0].accessory.custom_id, "b:mochi1:ticket:open");
+  assert.equal(`${follow!.method} ${follow!.path}`, `POST /webhooks/${APP}/${event.interaction.token}`);
+  assert.equal(follow!.body.flags, V2);
+  assert.equal("content" in follow!.body, false);
+});
+
+test("a layout reply's ephemerality: an ephemeral command's stays private by its deferral; an ephemeral one to a public deferral follows up with both flags", async () => {
+  await post(command("mochi", "whisper"));
+  await until(() => dispatched.length === 1);
+  const quiet = dispatched[0] as CommandEvent;
+  await host(quiet).reply(quiet, panel("Open"));
+  assert.equal(fake.requests[0]!.method, "PATCH");
+  assert.equal(fake.requests[0]!.body.flags, V2, "an edit carries no ephemeral flag: the deferral set it");
+
+  fake.requests.length = 0;
+  dispatched = [];
+  await post(command("mochi", "roll"));
+  await until(() => dispatched.length === 1);
+  const loud = dispatched[0] as CommandEvent;
+  await host(loud).reply(loud, { ...panel("Open"), ephemeral: true });
+  assert.deepEqual(fake.requests.map((r) => r.method), ["DELETE", "POST"]);
+  assert.equal(fake.requests[1]!.body.flags, V2 | 64);
+});
+
+test("a button in a container round-trips to its bot, and edits its layout message through the interaction", async () => {
+  const interaction = component("b:mochi1:ticket:open");
+  await post(interaction);
+  await post({ ...component("b:mochi1:topic"), data: { custom_id: "b:mochi1:topic", component_type: 3, values: ["bug"] } });
+  await until(() => dispatched.length === 2);
+  const [click, pick] = dispatched as InteractionEvent[];
+  assert.equal(click!.customId, "ticket:open");
+  assert.deepEqual([pick!.customId, pick!.values], ["topic", ["bug"]]);
+
+  const h = host(click!);
+  await h.edit(CHANNEL, interaction.message.id, panel("Opened ✓"));
+  await h.reply(click!, { layout: [{ type: "text", content: "Ticket #1 opened" }], ephemeral: true });
+  const [edit, follow] = fake.requests;
+  assert.equal(`${edit!.method} ${edit!.path}`, `PATCH /webhooks/${APP}/${interaction.token}/messages/@original`);
+  assert.deepEqual([edit!.body.flags, edit!.body.content], [V2, null]);
+  assert.equal(edit!.body.components[0].components[0].accessory.label, "Opened ✓");
+  assert.equal(follow!.body.flags, V2 | 64);
+});

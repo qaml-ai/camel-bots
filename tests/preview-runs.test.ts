@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PreviewRest, RecordingDiscordHost, previewMentionsBot, type PreviewAction } from "../src/app/preview.ts";
-import { PREVIEW_KEEP, PreviewRuns, runLine, type PreviewRun } from "../src/app/preview-runs.ts";
+import { PREVIEW_KEEP, PreviewRuns, previewLayout, runLine, type PreviewRun } from "../src/app/preview-runs.ts";
 import type { MessageEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -36,6 +36,47 @@ test("a preview records the bot's messages as it wrote them: its own custom ids,
   await assert.rejects(host.send("100000000000000001", { content: "x".repeat(2001) }), /invalid message/);
 });
 
+test("a preview records a layout as the bot wrote it, refuses what Discord refuses, and won't edit a layout back to content", async () => {
+  const layout = [{
+    type: "container" as const, accentColor: 0xeb459e, spoiler: true, components: [
+      { type: "section" as const, text: ["## Rules", "Be kind"], accessory: { type: "thumbnail" as const, url: "attachment://logo.png", description: "logo" } },
+      { type: "separator" as const, spacing: "large" as const },
+      { type: "gallery" as const, items: [{ url: "https://img.test/a.png", spoiler: true }] },
+      { type: "file" as const, url: "attachment://rules.pdf" },
+      { type: "section" as const, text: ["Pick a role"], accessory: { type: "button" as const, customId: "roles", label: "Roles", style: "secondary" as const } },
+      { type: "row" as const, components: [{ type: "select" as const, customId: "role", options: [{ label: "Red", value: "red" }], placeholder: "Role" }] },
+    ],
+  }, { type: "separator" as const, divider: false }, { type: "text" as const, content: "-# updated daily" }];
+  const host = new RecordingDiscordHost(message("rules"), { sentLayout: async id => id === "500000000000000009" });
+  const files = [{ name: "logo.png", data: new Uint8Array([1]) }, { name: "rules.pdf", data: new Uint8Array([1]) }];
+  const { id } = await host.send("100000000000000001", { layout, files });
+  const sent = host.actions[0];
+  assert.deepEqual(sent.type === "send" && sent.message, {
+    layout: [{
+      type: "container", accentColor: 0xeb459e, spoiler: true, components: [
+        { type: "section", text: ["## Rules", "Be kind"], accessory: { type: "thumbnail", url: "attachment://logo.png", description: "logo" } },
+        { type: "separator", spacing: "large" },
+        { type: "gallery", items: [{ url: "https://img.test/a.png", spoiler: true }] },
+        { type: "file", url: "attachment://rules.pdf" },
+        { type: "section", text: ["Pick a role"], accessory: { type: "button", label: "Roles", style: "secondary", customId: "roles" } },
+        { type: "row", components: [{ type: "select", customId: "role", options: [{ label: "Red", value: "red" }], min: 1, max: 1, placeholder: "Role" }] },
+      ],
+    }, { type: "separator", divider: false }, { type: "text", content: "-# updated daily" }],
+    files: [{ name: "logo.png", contentType: "image/png", size: 1 }, { name: "rules.pdf", contentType: "application/pdf", size: 1 }],
+  });
+  await assert.rejects(host.send("100000000000000001", { layout, files: files.slice(0, 1) }), /invalid message: layout\[0\]\.components\[3\]\.url names no file/);
+  // A layout stays one: this event's, and an earlier run's (sentLayout).
+  await assert.rejects(host.edit("100000000000000001", id, "plain"), /a layout message can't go back to content and embeds/);
+  await assert.rejects(host.edit("100000000000000001", "500000000000000009", { content: "plain" }), /can't go back/);
+  await host.edit("100000000000000001", id, { layout: [{ type: "text", content: "closed" }] });
+  await host.edit("100000000000000001", "500000000000000008", "a content message stays editable");
+  assert.equal(host.actions.length, 3);
+  assert.equal(runLine({ seq: 1, rev: 1, at: 0, actor: "person", kind: "run", code: null, clientId: null, request: { kind: "message", content: "rules", mentionsBot: true }, outcome: { ok: true, wallMs: 1, logs: [] }, actions: host.actions.slice(0, 1), costUsd: 0 }, "builder"),
+    "#1 the person said “rules” [saved code] → sent to channel 100000000000000001 (message " + id + "): layout: container #eb459e (spoiler) [section “## Rules” “Be kind” with thumbnail attachment://logo.png; separator; " +
+    "gallery of https://img.test/a.png; file attachment://rules.pdf; section “Pick a role” with button “Roles” customId roles; select customId role (red)]; space; text “-# updated daily”; " +
+    "files: logo.png, rules.pdf");
+});
+
 test("a message in the test channel addresses the bot as on Discord: its name, prefix or @camel; under its own app, the app's name", () => {
   const shared = { id: "dice", name: "dice", prefix: "d!" };
   for (const content of ["dice, roll", "Dice roll", "d!roll", "@camel roll", "@Camel", "<@1> dice roll"]) assert.equal(previewMentionsBot(shared, content), true, content);
@@ -61,6 +102,26 @@ test("a run reads as a line of the transcript: who, what, what the bot did, erro
   assert.equal(runLine({ ...base, kind: "reset", code: null }, "person"), "#7 the person reset the test data");
 });
 
+test("a test channel's layout messages, sent as one or edited into one, stay layouts for the preview's edits", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ('ana', 'Ana')");
+  await db.query("insert into app_bots (bot, owner) values ('dice', 'ana'), ('quiz', 'ana')");
+  await db.query("insert into discord_bots (bot, name) values ('dice', 'dice'), ('quiz', 'quiz')");
+  const runs = new PreviewRuns(db);
+  const ok = { ok: true, wallMs: 2, logs: [] };
+  const panels = await runs.start({ bot: "dice", owner: "ana", actor: "person", code: "saved", request: { kind: "command", command: "panel", options: {} } });
+  await runs.finish("dice", panels, ok, [
+    { type: "send", id: "700000000000000001", channel: "100000000000000001", message: { layout: [{ type: "text", content: "panel" }] } },
+    { type: "send", id: "700000000000000002", channel: "100000000000000001", message: { content: "plain" } },
+    { type: "edit", channel: "100000000000000001", messageId: "700000000000000003", message: { layout: [{ type: "text", content: "now a panel" }] } },
+  ]);
+  assert.deepEqual(await Promise.all(["700000000000000001", "700000000000000002", "700000000000000003", "2"].map(id => previewLayout(db, "dice", id))), [true, false, true, false]);
+  assert.equal(await previewLayout(db, "quiz", "700000000000000001"), false);
+  const unfinished = await runs.start({ bot: "dice", owner: "ana", actor: "person", code: "saved", request: { kind: "command", command: "panel", options: {} } });
+  assert.equal(await previewLayout(db, "dice", "700000000000000009"), false, `run ${unfinished} has no actions yet`);
+});
+
 test("the transcript: runs as they start and end, news waited for, kept to the newest, and told to the builder once", async () => {
   const { pool } = await testDatabase();
   const db = pool();
@@ -82,6 +143,8 @@ test("the transcript: runs as they start and end, news waited for, kept to the n
   assert.equal((await runs.since("dice", second.rev)).runs.length, 0);
   // Another bot's runs are not this one's.
   assert.equal((await runs.since("quiz", 0)).runs.length, 0);
+
+
 
   // A reader waiting for news gets it as soon as it is written here; one that waits for none gives up at its time.
   const waiting = runs.since("dice", second.rev, { waitMs: 10_000 });

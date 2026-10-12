@@ -1,10 +1,10 @@
 import { randomInt } from "node:crypto";
 import type {
-  BanOptions, BotEvent, BotHost, BotManifest, ChannelOptions, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
-  OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
+  BanOptions, BotEvent, BotHost, BotManifest, ChannelOptions, ChannelPermissions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
+  LayoutComponent, LayoutMedia, MessageButton, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
-  ButtonStyle, ComponentType, HostError, MessageFlags, ValidationError, addresses, addressesOwnBot, isSnowflake, parseCustomId, parseEmoji, toDiscordMessage,
+  ButtonStyle, ComponentType, HostError, MessageFlags, ValidationError, addresses, addressesOwnBot, isLayout, isSnowflake, parseCustomId, parseEmoji, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
 import {
@@ -12,8 +12,11 @@ import {
   checkThreadOptions, checkTimeout, requireCapability, snowflake,
 } from "../discord/manage.ts";
 
-/** A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not their bytes). */
-export type PreviewMessage = Omit<OutgoingMessage, "files"> & { files?: PreviewFileMeta[] };
+/**
+ * A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not
+ * their bytes). Content and embeds, or a layout.
+ */
+export type PreviewMessage = Omit<ContentMessage, "files" | "layout"> & { layout?: LayoutComponent[]; files?: PreviewFileMeta[] };
 /** A previewed message's file: its name, type and size, and once kept (PreviewFiles), where it is. */
 export interface PreviewFileMeta { name: string; contentType: string; size: number; url?: string }
 
@@ -67,16 +70,19 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly labels: Map<Snowflake, string>;
   /** Whether the live bot may use a channel (one it is added to, or made): else its actions there carry a warning. */
   private readonly live: ((channel: Snowflake) => Promise<boolean>) | null;
+  /** Whether an earlier run's message is a layout (sent as one, or edited into one): it can't be edited back. */
+  private readonly sentLayout: ((messageId: Snowflake) => Promise<boolean>) | null;
   /** The channels and roles made in this event. */
   private readonly made = new Set<Snowflake>();
   /** The roles made in this event, for listRoles. */
   private readonly roles: GuildRole[] = [];
   constructor(event: BotEvent, options: {
     manifest?: Pick<BotManifest, "channels" | "history" | "moderation" | "roles">; history?: PreviewHistory; labels?: Record<Snowflake, string>;
-    live?: (channel: Snowflake) => Promise<boolean>;
+    live?: (channel: Snowflake) => Promise<boolean>; sentLayout?: (messageId: Snowflake) => Promise<boolean>;
   } = {}) {
     this.event = event;
     this.live = options.live ?? null;
+    this.sentLayout = options.sentLayout ?? null;
     this.manifest = options.manifest ?? {};
     this.history = options.history ?? null;
     this.labels = new Map(Object.entries(options.labels ?? {}));
@@ -149,7 +155,17 @@ export class RecordingDiscordHost implements DiscordHost {
   async edit(channel: Snowflake, messageId: Snowflake, message: OutgoingMessage | string) {
     if (!isSnowflake(messageId)) throw new HostError("messageId must be a Discord message id");
     const target = this.channel(channel);
-    this.actions.push({ type: "edit", channel: target, messageId, message: this.message(message, false), ...await this.warning(target) });
+    const written = this.message(message, false);
+    if (!written.layout && await this.isLayout(messageId)) {
+      throw new HostError("Discord refuses this edit: that message is a layout (sent with `layout`, or edited into one), and a layout message can't go back to content and embeds. Edit it with `layout` too");
+    }
+    this.actions.push({ type: "edit", channel: target, messageId, message: written, ...await this.warning(target) });
+  }
+
+  /** Whether a message is a layout: one of this event's, or an earlier run's. */
+  private async isLayout(messageId: Snowflake): Promise<boolean> {
+    const here = this.actions.some(action => ((action.type === "reply" || action.type === "send") && action.id === messageId || action.type === "edit" && action.messageId === messageId) && action.message.layout);
+    return here || (await this.sentLayout?.(messageId).catch(() => false) ?? false);
   }
 
   async delete(channel: Snowflake, messageId: Snowflake) {
@@ -385,31 +401,65 @@ export function previewMessages(runs: Array<{ request: Record<string, any> | nul
   return after !== null ? sorted.slice(0, options.limit) : sorted.slice(-options.limit);
 }
 
-const STYLE_NAMES = Object.fromEntries(Object.entries(ButtonStyle).map(([name, style]) => [style, name])) as Record<number, NonNullable<PreviewButton["style"]>>;
-type PreviewButton = Extract<NonNullable<OutgoingMessage["components"]>[number]["components"][number], { type: "button" }>;
+const STYLE_NAMES = Object.fromEntries(Object.entries(ButtonStyle).map(([name, style]) => [style, name])) as Record<number, NonNullable<MessageButton["style"]>>;
 
 const emojiText = (emoji: { name: string; id?: string; animated?: boolean }) => emoji.id ? `<${emoji.animated ? "a" : ""}:${emoji.name}:${emoji.id}>` : emoji.name;
 const ownId = (customId: string) => parseCustomId(customId)?.id ?? customId;
 
+type Built = Record<string, any>;
+
+function writtenButton(item: Built): MessageButton {
+  return {
+    type: "button", label: item.label, style: STYLE_NAMES[item.style],
+    ...(item.custom_id ? { customId: ownId(item.custom_id) } : {}), ...(item.url ? { url: item.url } : {}),
+    ...(item.emoji ? { emoji: emojiText(item.emoji) } : {}), ...(item.disabled ? { disabled: true } : {}),
+  };
+}
+
+function writtenRow(row: Built): MessageRow {
+  return {
+    type: "row",
+    components: (row.components as Built[]).map(item => item.type === ComponentType.BUTTON
+      ? writtenButton(item)
+      : {
+        type: "select" as const, customId: ownId(item.custom_id), options: item.options, min: item.min_values, max: item.max_values,
+        ...(item.placeholder ? { placeholder: item.placeholder } : {}),
+      }),
+  };
+}
+
+const writtenMedia = (item: Built): LayoutMedia => ({ url: item.media.url, ...(item.description ? { description: item.description } : {}), ...(item.spoiler ? { spoiler: true } : {}) });
+
+/** A checked layout component (validate.ts built it, so it is one of these) as the bot wrote it. */
+function writtenLayout(item: Built): LayoutComponent {
+  switch (item.type) {
+    case ComponentType.CONTAINER:
+      return {
+        type: "container", components: (item.components as Built[]).map(writtenLayout) as Array<Exclude<LayoutComponent, { type: "container" }>>,
+        ...(item.accent_color !== undefined ? { accentColor: item.accent_color } : {}), ...(item.spoiler ? { spoiler: true } : {}),
+      };
+    case ComponentType.SECTION:
+      return {
+        type: "section", text: (item.components as Built[]).map(text => text.content as string),
+        accessory: item.accessory.type === ComponentType.BUTTON ? writtenButton(item.accessory) : { type: "thumbnail", ...writtenMedia(item.accessory) },
+      };
+    case ComponentType.TEXT_DISPLAY: return { type: "text", content: item.content };
+    case ComponentType.MEDIA_GALLERY: return { type: "gallery", items: (item.items as Built[]).map(writtenMedia) };
+    case ComponentType.FILE: return { type: "file", url: item.file.url, ...(item.spoiler ? { spoiler: true } : {}) };
+    case ComponentType.SEPARATOR:
+      return { type: "separator", ...(item.divider === false ? { divider: false } : {}), ...(item.spacing ? { spacing: item.spacing === 2 ? "large" : "small" } : {}) };
+    default: return writtenRow(item);
+  }
+}
+
 /** A checked payload as the bot's message again (the shape the panel draws, with the bot's own custom ids). */
 function asWritten(payload: DiscordMessagePayload): PreviewMessage {
   const message: PreviewMessage = {};
-  if (payload.content !== undefined) message.content = payload.content;
+  if (typeof payload.content === "string") message.content = payload.content;
   if (payload.embeds?.length) message.embeds = payload.embeds as PreviewMessage["embeds"];
   if (payload.components?.length) {
-    message.components = (payload.components as Array<{ components: Array<Record<string, any>> }>).map(row => ({
-      type: "row" as const,
-      components: row.components.map(item => item.type === ComponentType.BUTTON
-        ? {
-          type: "button" as const, label: item.label, style: STYLE_NAMES[item.style],
-          ...(item.custom_id ? { customId: ownId(item.custom_id) } : {}), ...(item.url ? { url: item.url } : {}),
-          ...(item.emoji ? { emoji: emojiText(item.emoji) } : {}), ...(item.disabled ? { disabled: true } : {}),
-        }
-        : {
-          type: "select" as const, customId: ownId(item.custom_id), options: item.options, min: item.min_values, max: item.max_values,
-          ...(item.placeholder ? { placeholder: item.placeholder } : {}),
-        }),
-    }));
+    if (isLayout(payload)) message.layout = (payload.components as Built[]).map(writtenLayout);
+    else message.components = (payload.components as Built[]).map(writtenRow);
   }
   if ((payload.flags ?? 0) & MessageFlags.EPHEMERAL) message.ephemeral = true;
   if (payload.files?.length) message.files = payload.files.map(file => ({ name: file.name, contentType: file.contentType, size: file.data.byteLength }));

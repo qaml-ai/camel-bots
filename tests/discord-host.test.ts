@@ -299,3 +299,28 @@ test("acted: set by a send, a reply or a reaction once Discord took it; not by a
   await silent.finalize({ ok: true });
   assert.equal(silent.acted, false);
 });
+
+test("a layout message: sent with IS_COMPONENTS_V2 and its files; an edit keeps the flag and clears content; a content edit Discord refuses says why", async () => {
+  const V2 = 1 << 15;
+  const h = host(messageEvent());
+  const png = new Uint8Array([137, 80, 78, 71]);
+  const { id } = await h.send(BOUND, { layout: [{ type: "gallery", items: [{ url: "attachment://cat.png" }] }], files: [{ name: "cat.png", data: png }] });
+  const [sent] = fake.requests;
+  assert.equal(sent!.body.flags, V2);
+  assert.equal(sent!.body.content, undefined);
+  assert.deepEqual(sent!.body.components, [{ type: 12, items: [{ media: { url: "attachment://cat.png" } }] }]);
+  assert.deepEqual(sent!.files!.map(file => file.name), ["cat.png"]);
+
+  await h.edit(BOUND, id, { layout: [{ type: "text", content: "now text" }] });
+  const edit = fake.requests.at(-1)!;
+  assert.equal(`${edit.method} ${edit.path}`, `PATCH /channels/${BOUND}/messages/${id}`);
+  assert.deepEqual([edit.body.flags, edit.body.content, edit.body.embeds, edit.body.components], [V2, null, [], [{ type: 10, content: "now text" }]]);
+
+  fake.handler = (req) => (req.method === "PATCH" ? { status: 400, body: { code: 50035, message: "Invalid Form Body" } } : undefined);
+  await assert.rejects(h.edit(BOUND, id, "plain again"), refused(/Invalid Form Body.*edit it with `layout` too/));
+  await assert.rejects(h.edit(BOUND, id, { layout: [{ type: "text", content: "x" }] }), (e: unknown) => !(e instanceof HostError) && /Invalid Form Body/.test(String(e)));
+  // Checked before anything is sent.
+  fake.requests.length = 0;
+  await assert.rejects(h.send(BOUND, { layout: [{ type: "text", content: "x" }], content: "both" } as never), refused(/invalid message: a layout message has no content/));
+  assert.equal(fake.requests.length, 0);
+});

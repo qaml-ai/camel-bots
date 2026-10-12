@@ -159,7 +159,7 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
   if (asked.kind === "interaction" && asked.fields) {
     return finish(runPreview(entry, () => [{ type: "reply", message: { content: `Thanks for the feedback, ${speaker}: “${Object.values(asked.fields!).join(" ")}”`, ephemeral: true } }]));
   }
-  if (asked.kind === "interaction") return finish(runPreview(entry, (ctx) => runInteraction(asked.customId, ctx)));
+  if (asked.kind === "interaction") return finish(runPreview(entry, (ctx) => runInteraction(asked.customId, { ...ctx, values: asked.values })));
   if (asked.kind === "schedule") {
     const schedule = mockRuns.schedules(id, entry.kind).find((candidate) => candidate.name === asked.schedule);
     if (!schedule) return finish({ outcome: { ok: false, error: `No schedule or alarm named "${asked.schedule}": the bot hasn't set it, and its manifest has none`, reason: "request", wallMs: 0, logs: [] }, actions: [] });
