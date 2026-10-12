@@ -4,7 +4,8 @@
 #      to them, showing the change;
 #   2. plans against them and lists every resource change;
 #   3. refuses a plan that deletes or replaces anything, unless ALLOW_DESTROY names every such address (space
-#      separated), and refuses to start tasks (node_count or gateway_count above 0) while a secret has no value;
+#      separated), refuses to start tasks (node_count or gateway_count above 0) while a secret has no value, and
+#      refuses to wire an optional secret into the tasks (inject_ops_read_token) before it has one;
 #   4. applies the saved plan only after you type "apply" (or CONFIRM=apply when not at a terminal), and only then
 #      uploads the changed prod.tfvars.
 # Usage: infra/apply.sh                                 plan and apply main's configuration as it is
@@ -57,6 +58,11 @@ done
 counts=$(jq -r '[.variables.node_count.value, .variables.gateway_count.value] | add' "$plan.json")
 if (( counts > 0 )); then
   "$here/secrets.sh" status >/dev/null || { "$here/secrets.sh" status || true; echo "!! node_count/gateway_count above 0 while a secret is missing. Not applying." >&2; exit 1; }
+fi
+
+# Each optional secret is wired into the tasks only once it has a value (infra/terraform/secrets.tf).
+if [[ "$(jq -r '.variables.inject_ops_read_token.value' "$plan.json")" == true ]]; then
+  "$here/secrets.sh" status OPS_READ_TOKEN >/dev/null || { echo "!! inject_ops_read_token=true while OPS_READ_TOKEN has no value (infra/secrets.sh set OPS_READ_TOKEN first). Not applying." >&2; exit 1; }
 fi
 
 if [[ ! -s "$plan.changes" ]] && diff -q "$tfvars.orig" "$tfvars" >/dev/null; then echo "Nothing to do."; exit 0; fi
