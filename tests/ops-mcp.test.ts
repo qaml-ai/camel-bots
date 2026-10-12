@@ -27,13 +27,22 @@ const SECRETS = {
   sealed: "SEALED-TOKEN-CIPHERTEXT",
   clientSecret: "CLIENT-SECRET-VALUE",
   instructions: "SECRET INSTRUCTIONS",
-  findingExample: "FINDING-EXAMPLE-ERROR-TEXT",
   guildOwner: "800000000000000123",
   // A live version's agent instructions, tool descriptions and code, and a profile's error (bot_insights).
   versionInstructions: "SECRET-VERSION-INSTRUCTIONS",
   toolDescription: "SECRET-TOOL-DESCRIPTION",
   code: "SECRET-BOT-CODE",
   profileError: "SECRET-PROFILE-ERROR",
+  // What error text and reports can carry: the tools answer that text with these removed.
+  email: "eve.secret@example.com",
+  apiKey: "sk-ant-api03-SECRETKEYabcdefghijklmnop",
+  bearer: "BEARERVALUE0123456789abcdef",
+  dbPassword: "DBPASSWORD123",
+  githubToken: "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+  jwt: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SIGNATUREVALUE",
+  reportDetails: "REPORT-DETAILS-TEXT",
+  reportContext: "REPORT-CONTEXT-TEXT",
+  replyText: "TEAM-REPLY-TEXT",
 };
 
 const discord = await new FakeRest().start();
@@ -100,7 +109,7 @@ await db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, 
   ('b00000000000000e1', 1, 'command', true, null, 5, 'n', '400000000000000001', 'reader-one', now() - interval '2 hours'),
   ('b00000000000000e1', 1, 'message', false, $1, 5, 'n', '400000000000000002', 'reader-two', now() - interval '1 hour'),
   ('b00000000000000e1', 1, 'message', true, null, 5, 'n', '400000000000000002', 'reader-two', now() - interval '10 days'),
-  ('b00000000000000a1', 1, 'command', true, null, 5, 'n', '400000000000000003', 'reader-three', now() - interval '1 hour')`, [`TypeError: x (with ${SECRETS.botToken})`]);
+  ('b00000000000000a1', 1, 'command', true, null, 5, 'n', '400000000000000003', 'reader-three', now() - interval '1 hour')`, [`TypeError: x (with ${SECRETS.botToken}) mailing ${SECRETS.email}`]);
 await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, user_name, acted, at) values
   ('b00000000000000e1', 1, 'message', true, 5, 'n', '400000000000000004', 'reader-four', true, now() - interval '30 minutes'),
   ('b00000000000000e1', 1, 'agent', true, 5, 'n', '400000000000000001', 'reader-one', false, now() - interval '29 minutes'),
@@ -108,7 +117,18 @@ await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, u
   ('b00000000000000e1', 1, 'schedule', true, 5, 'n', null, null, false, now() - interval '30 minutes'),
   ('b00000000000000e1', 1, 'message', true, 5, 'n', '400000000000000006', 'reader-six', null, now() - interval '3 hours')`);
 await db.query(`insert into ops_findings (key, "check", severity, summary, detail) values ('bot_failures:mochi', 'bot_failures', 'warn', 'Bot mochi: 1 of 2 events failed', $1)`,
-  [JSON.stringify({ example: SECRETS.findingExample })]);
+  [JSON.stringify({ bot: "b00000000000000e1", failed: 1, events: 2, example: `TypeError for ${SECRETS.email} with ${SECRETS.botToken}`, nested: [{ why: `token=${SECRETS.githubToken}` }] })]);
+// A report and a reply (only the summary may show, redacted), and error text carrying secrets, by every source the errors tool reads.
+await db.query(`insert into issue_reports (id, owner, kind, summary, details, context) values ('rpt_0123456789abcd', $1, 'bug', $2, $3, $4)`,
+  [EVE.id, `Deploy fails for ${SECRETS.email} with ${SECRETS.botToken}`, SECRETS.reportDetails, JSON.stringify({ note: SECRETS.reportContext })]);
+await db.query(`insert into team_messages (id, owner, report, author, text) values ('tm_1', $1, 'rpt_0123456789abcd', 'Miguel', $2)`, [EVE.id, SECRETS.replyText]);
+await db.query(`insert into ops_events (kind, subject, detail, node) values
+  ('builder_tool_error', 'deploy', $1, 'n'), ('builder_turn_error', $2, $3, 'n'), ('app_gateway', '600000000000000001', $4, 'n'), ('http_5xx', null, $5, 'n')`, [
+  JSON.stringify({ owner: EVE.id, error: `401 from api: key ${SECRETS.apiKey}, token=${SECRETS.githubToken}` }), EVE.id,
+  JSON.stringify({ ts: "1", error: `Authorization: Bearer ${SECRETS.bearer} refused; jwt ${SECRETS.jwt}` }),
+  JSON.stringify({ state: "failed", detail: `postgres://camel:${SECRETS.dbPassword}@db.internal/bots unreachable` }),
+  JSON.stringify({ method: "GET", route: "/api/bots/:id", status: 502 }),
+]);
 await db.query(`insert into builder_dm_turns (id, owner, agent, channel, request, state) values ('t1', $1, 'agent', 'dm', 'r1', 'ended')`, [EVE.id]);
 
 // One client, as claude.ai registers (a public client with PKCE).
@@ -287,6 +307,10 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
 
   const findings = (await call(access_token, "findings")).structuredContent.rows;
   assert.deepEqual(findings.map((entry: any) => [entry.check, entry.severity, entry.state, entry.summary]), [["bot_failures", "warn", "open", "Bot mochi: 1 of 2 events failed"]]);
+  // Its stable key, to tell the same problem again, and its detail with the text in it redacted.
+  assert.deepEqual([findings[0].key, findings[0].detail], ["bot_failures:mochi", {
+    bot: "b00000000000000e1", failed: 1, events: 2, example: "TypeError for [email removed] with [token removed]", nested: [{ why: "token=[key removed]" }],
+  }]);
   const health = (await call(access_token, "health")).structuredContent;
   assert.equal(health.rows[0].node, "ops-mcp-node");
   assert.equal(health.summary.open_findings, 1);
@@ -305,6 +329,28 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   assert.deepEqual((await call(access_token, "bot_insights", { risk: "review" })).structuredContent.rows, []);
   assert.equal((await call(access_token, "bot_insights", { category: "spaceship" })).isError, true);
   assert.equal((await call(access_token, "nope")).isError, true);
+
+  // Reports: who and what kind, the summary redacted; never the details, the context or the team's reply.
+  const reports = (await call(access_token, "reports")).structuredContent.rows;
+  assert.deepEqual(reports.map((entry: any) => ({ ...entry, at: !!entry.at })), [{
+    id: "rpt_0123456789abcd", at: true, kind: "bug", user_id: EVE.id, user_name: "Eve",
+    summary: "Deploy fails for [email removed] with [token removed]", emailed: false, replies: 1,
+  }]);
+  assert.equal((await call(access_token, "reports", { days: 31 })).isError, true);
+
+  // Errors: one row per group, every source, the text redacted.
+  const errors = (await call(access_token, "errors")).structuredContent.rows;
+  const by = (source: string) => errors.filter((entry: any) => entry.source === source);
+  assert.deepEqual(Object.keys(errors[0]).sort(), ["count", "error", "kind", "last_at", "name", "reason", "source", "subject", "users"]);
+  assert.deepEqual(by("handler").map((entry: any) => [entry.subject, entry.name, entry.kind, entry.count, entry.error]),
+    [["b00000000000000e1", "mochi", "message", 1, "TypeError: x (with [token removed]) mailing [email removed]"]]);
+  assert.deepEqual(by("builder_tool").map((entry: any) => [entry.subject, entry.count, entry.users, entry.error]),
+    [["deploy", 1, 1, "401 from api: key [key removed], token=[key removed]"]]);
+  assert.deepEqual(by("builder_turn").map((entry: any) => [entry.subject, entry.error]), [[EVE.id, "Authorization: Bearer [removed] refused; jwt [token removed]"]]);
+  assert.deepEqual(by("app_gateway").map((entry: any) => [entry.subject, entry.name, entry.reason, entry.error]),
+    [["600000000000000001", "Mochi App", "failed", "postgres://[credentials removed]@db.internal/bots unreachable"]]);
+  assert.deepEqual(by("http_5xx").map((entry: any) => [entry.subject, entry.kind, entry.reason, entry.count]), [["/api/bots/:id", "GET", "502", 1]]);
+  assert.equal((await call(access_token, "errors", { hours: 721 })).isError, true);
 });
 
 test("no tool answers message text, tokens, secrets or sessions", async () => {
@@ -339,6 +385,10 @@ test("GET /api/ops/:tool: signed out 401, anyone off OPS_MCP_USERS 403, the team
     assert.deepEqual(Object.keys(refused), ["error"]);
     assert.equal((await page(`/api/ops/${name}`, miguel)).status, 200, name);
   }
+  // No OPS_READ_TOKEN on this node: a bearer is no way in.
+  const bearer = await fetch(`${base}/api/ops/users`, { headers: { authorization: `Bearer ${"a".repeat(64)}` } });
+  assert.equal(bearer.status, 401);
+  assert.equal((await bearer.json()).error.code, "unauthenticated");
   assert.equal((await page("/api/me", miguel).then(response => response.json())).ops, true);
   assert.equal((await page("/api/me", eve).then(response => response.json())).ops, false);
   // No CORS: nothing lets another site's page read it.
@@ -355,6 +405,7 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     ["users", {}], ["bots", {}], ["signups_daily", {}], ["signups_daily", { days: 30 }], ["events_hourly", {}], ["events_hourly", { hours: 24 }], ["events_hourly", { by: "day", days: 90 }],
     ["findings", {}], ["findings", { days: 30 }], ["health", {}], ["daily", {}], ["daily", { days: 365 }], ["servers", {}],
     ["bot_insights", {}], ["bot_insights", { category: "games" }], ["bot_insights", { risk: "review" }],
+    ["reports", {}], ["reports", { days: 30 }], ["errors", {}], ["errors", { hours: 1 }],
   ];
   for (const [name, args] of asked) {
     const query = new URLSearchParams(Object.entries(args).map(([key, value]) => [key, String(value)]));
@@ -365,7 +416,8 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     assert.deepEqual(answered, (await call(access_token, name, args)).structuredContent, `${name} ${query}`);
   }
   for (const bad of ["/api/ops/events_hourly?hours=169", "/api/ops/events_hourly?hours=0", "/api/ops/events_hourly?by=day&days=91", "/api/ops/events_hourly?by=week", "/api/ops/signups_daily?days=366",
-    "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0"]) {
+    "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0",
+    "/api/ops/reports?days=0", "/api/ops/errors?hours=721"]) {
     const response = await page(bad, miguel);
     assert.equal(response.status, 400, bad);
     assert.equal((await response.json()).error.code, "invalid_request");

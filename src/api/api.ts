@@ -13,6 +13,7 @@ import type { Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
 import type { OAuth } from "./oauth.ts";
 import { opsTools } from "../ops/mcp.ts";
+import type { OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import * as S from "./schemas.ts";
 
@@ -34,9 +35,10 @@ export interface ApiConfig {
   mcp?: { db: Db; oauth: OAuth; camelRun: CamelRun; turnWaitMs?: number };
   /**
    * The team's dashboard (GET /api/ops/:tool, the /ops page): /ops/mcp's tools (src/ops/mcp.ts) for a signed-in member
-   * of `team` (OPS_MCP_USERS). Absent: those routes answer 404.
+   * of `team` (OPS_MCP_USERS), or a request bearing one of `readTokens` (OPS_READ_TOKEN, src/ops/read-tokens.ts), which
+   * opens those routes and nothing else. Absent: those routes answer 404.
    */
-  ops?: { db: Db; team: string[] };
+  ops?: { db: Db; team: string[]; readTokens?: OpsReadTokens | null };
 }
 
 /**
@@ -339,9 +341,36 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)), ops: team.has(user.id) });
   });
 
-  // The team's dashboard: one of /ops/mcp's tools, its arguments from the query (`?days=30`), its answer as is.
+  // The team's dashboard: one of /ops/mcp's tools, its arguments from the query (`?days=30`), its answer as is. For a
+  // signed-in member of the team, or a request bearing an OPS_READ_TOKEN (checked here only: no other route reads it).
   route("GET", "/api/ops/:tool", async (request, params, context) => {
-    teamMember(context);
+    const readTokens = config.ops?.readTokens;
+    const authorization = request.headers.get("authorization");
+    if (!readTokens || authorization === null) {
+      teamMember(context);
+      return await opsTool(request, params);
+    }
+    const started = Date.now();
+    const reader = readTokens.reader(authorization);
+    const log = (status: number) => console.log(JSON.stringify({ type: "ops_read_token", token: reader, route: `/api/ops/${params.tool.slice(0, 40)}`, status, ms: Date.now() - started }));
+    if (!reader) { log(401); throw new ApiError(401, "invalid_token", "That token isn't an OPS_READ_TOKEN"); }
+    if (!readTokens.take(reader)) {
+      log(429);
+      return json({ error: { code: "rate_limited", message: `At most ${readTokens.perMinute} requests a minute per token` } }, 429, { "retry-after": String(60 - new Date().getUTCSeconds()) });
+    }
+    let status = 500;
+    try {
+      const response = await opsTool(request, params);
+      status = response.status;
+      return response;
+    } catch (error) {
+      if (error instanceof ApiError) status = error.status;
+      throw error;
+    } finally {
+      log(status);
+    }
+  });
+  const opsTool = async (request: Request, params: Params) => {
     const tool = tools.find(entry => entry.name === params.tool);
     if (!tool) throw notFound(`No ${params.tool}`);
     const args = Object.fromEntries([...new URL(request.url).searchParams].map(([key, value]) => [key, /^-?\d+$/.test(value) ? Number(value) : value]));
@@ -351,7 +380,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       throw badRequest(`${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`);
     }
     return json(await tool.run(parsed.data));
-  });
+  };
   route("GET", "/api/guilds", async (_request, _params, context) => {
     const guilds = await managed(signedIn(context));
     const result = [];
@@ -598,10 +627,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors), with its arguments from the query",
     query: {
-      days: "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default)",
-      hours: "events_hourly by hour: 1 to 168 (72 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
+      days: "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
+      hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
     },
   },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },

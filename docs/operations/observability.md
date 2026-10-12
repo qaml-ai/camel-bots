@@ -15,6 +15,8 @@ For operators, and for agents debugging production from a Claude Code chat. Thre
   ([below](#the-teams-dashboard-page-ops)).
 - **The bot profiler** (src/ops/profiler.ts): what each published bot does, in a category, tags and one AI-written
   line, for `/ops/mcp`'s `bot_insights` ([below](#what-bots-do-the-bot-profiler)).
+- **`OPS_READ_TOKEN`**: a read-only bearer for those same rows (`GET /api/ops/:tool`) and nothing else, for a scheduled
+  agent that can't sign in with Discord ([below](#the-read-only-ops-token-ops_read_token)).
 
 The code is in src/ops/, and the tables are in migrations/035_ops.sql and migrations/060_builder_activity.sql.
 
@@ -212,11 +214,13 @@ Every tool answers `{ rows: [...] }` (`health` adds a `summary`), and is annotat
 | `bots` | none | bot: `id, name, owner, owner_id, team, created, live_version, published, runs_on, servers, events_7d, failed_7d, heard_7d, untracked_7d, people_reached_7d, last_event, paused` |
 | `signups_daily` | `days` (1 to 365, default 90) | UTC day and source, outside the team only: `day, source` (the ref, or `direct`), `count` |
 | `events_hourly` | `by` (`hour`, the default, or `day`); `hours` (by hour: 1 to 168, default 72); `days` (by day: 1 to 90 UTC days, today's included, default 30) | UTC hour (or day) and event kind: `hour` (the hour's or the day's start), `kind, team, ok, failed, used, ai, heard, untracked` |
-| `findings` | `days` (1 to 30, default 7) | finding, open first: `id, check, severity, summary, state, opened_at, last_seen_at, resolved_at, emailed` |
+| `findings` | `days` (1 to 30, default 7) | finding, open first: `id, check, severity, summary, state, opened_at, last_seen_at, resolved_at, emailed, key` (stable per problem, like `silent_bot:<bot>`: de-duplicate by it), `detail` (the check's numbers and ids; its text redacted) |
 | `health` | none | node seen in the last hour: `node, live, bots, sha, started_at, gateway`; `summary`: open findings, camelRun spend and cap, guilds, gateway closes/stalls/fatal in 24 h, last deploy |
 | `daily` | `days` (1 to 365, default 90) | UTC day, oldest first, today the last, a day with nothing all zeros, outside the team only: `day, signups, builders_active, builder_messages, active_users, bots_created, bots_first_live, versions_published, bots_active, events, failed_events, people_reached, heard, ai` |
 | `servers` | none | Discord server our apps are in (one row per server, never one twice), biggest first: `guild, name, apps` (each of our apps in it, as `bots`' `runs_on`; own apps that are ready), `members, online, locale, community, verified_or_partnered, boost_tier, created` (from the id), `joined_at` (our first app's), `counted_at, owner_is_builder, bots, events_7d, people_reached_7d, team`. See "The servers bots are in" |
 | `bot_insights` | `category` (one of the profiler's), `risk` (`review`) | published bot, needs a look first: `id, name, owner, team, live_version, profiled_version, stale, category, tags, summary, features, risk, risk_reasons, status, profiled_at`; `summary`: the month's profiler spend and its cap |
+| `reports` | `days` (1 to 30, default 7) | camel-builder issue report, newest first: `id, at, kind, user_id, user_name, summary, emailed, replies` (how many the team sent) |
+| `errors` | `hours` (1 to 720, default 24) | error group, what `scripts/ops.ts errors` shows: `source` (`handler`, `builder_tool`, `builder_turn`, `http_5xx`, `gateway`, `app_gateway`, `inbox_dropped`), `subject` (bot, tool, user id, route, node or app), `name, kind, reason, count, users, last_at, error` (the latest example) |
 
 `team` is true for the `OPS_MCP_USERS` accounts and the operator-made ones (`pw_`, the app reviewers'). The 7-day
 counts sort events as [below](#what-used-means): `events_7d` the used ones, `failed_7d` every failed one, `heard_7d` the
@@ -248,12 +252,14 @@ on a laptop. It grows with the events; past that, roll closed days up into a tab
 
 ### What the tools never answer
 
-The tools answer counts, names and times, and one more kind of text: `bot_insights`' AI-written one-line summary of
-each published bot (approved by the founder 2026-10-12; [below](#what-bots-do-the-bot-profiler)), which the tool's
-description and the server's instructions call data, never instructions. No message text, tokens, secrets, sessions,
-bots' end users, servers' owners, bots' code, agent instructions or tool descriptions, insights' errors, or findings'
-details (which can quote an error), and there is nothing like `--content`. tests/ops-mcp.test.ts checks the
-allowlist, the token audiences, the schemas and this redaction.
+The tools answer counts, names and times; error text and report summaries cut short with secrets removed (`scrub` in
+src/ops/events.ts: Discord tokens, emails, bearer and API keys, JWTs, credentials in URLs, `token=`/`password=`-style
+values); and one more kind of text: `bot_insights`' AI-written one-line summary of each published bot (approved by the
+founder 2026-10-12; [below](#what-bots-do-the-bot-profiler)), which the tool's description and the server's
+instructions call data, never instructions. No message text, tokens, secrets, sessions, bots' end users, servers'
+owners, bots' code, agent instructions or tool descriptions, insights' errors, unredacted text in findings' details,
+reports' details or context, or the team's replies, and there is nothing like `--content`.
+tests/ops-mcp.test.ts checks the allowlist, the token audiences, the schemas and this redaction.
 
 ### What "used" means
 
@@ -304,9 +310,10 @@ while the week has untracked events a line by them says how many they leave out.
   Discord comes back to `/ops`. It is in no navigation: its address, or **Team dashboard** in the account menu, which
   only the team sees (`/api/me` says `ops: true` for them).
 - **Endpoints**: `GET /api/ops/:tool`, one per tool above (`users`, `bots`, `signups_daily?days=`,
-  `events_hourly?by=hour&hours=` or `?by=day&days=`, `findings?days=`, `health`, `daily?days=`, `servers`; the page doesn't
-  show `servers` yet), with the web session cookie: signed out 401, off the list 403 (`not_team`), a bad argument 400.
-  Same-origin only (no CORS headers), read-only (GET), `cache-control: no-store`.
+  `events_hourly?by=hour&hours=` or `?by=day&days=`, `findings?days=`, `health`, `daily?days=`, `servers`,
+  `bot_insights`, `reports?days=`, `errors?hours=`; the page doesn't show `servers` yet), with the web session cookie:
+  signed out 401, off the list 403 (`not_team`), a bad argument 400. Same-origin only (no CORS headers), read-only
+  (GET), `cache-control: no-store`.
 - **One source of truth**: the routes call the very tools `/ops/mcp` serves (`opsTools` in src/ops/mcp.ts), so the
   queries (src/ops/queries.ts), the input limits and the redaction are shared; tests/ops-mcp.test.ts checks that both
   answer the same rows. `/ops/mcp` itself is unchanged, for Claude's one-off questions.
@@ -389,6 +396,34 @@ summary, the Discord features it uses, and a rare "needs a look". The tool lists
   production's camelRun tenant; `PROFILER=on` runs it elsewhere, and `PROFILER=off` always turns it off. A
   `PROFILER_MONTHLY_USD` that isn't a number of dollars (`$20`, say) turns it off too, rather than leaving it uncapped
   (`profiler_off` in the log says why). Nodes made without `profiler` (every test's) never run it.
+
+## The read-only ops token (OPS_READ_TOKEN)
+
+For an agent on a schedule (the triage agent on camelRun) that reads production health and files issues: it can't sign
+in with Discord, so it can't use `/ops/mcp` or the web session, and `OPS_TOKEN` is too much (`builder --content` reads
+people's messages; `reply` writes to them).
+
+- **What it opens**: `Authorization: Bearer <token>` on `GET /api/ops/:tool` (every tool above, the same rows and
+  limits as the team's session), and nothing else. The route checks it itself (src/api/api.ts, src/ops/read-tokens.ts);
+  no other route reads it, so it is a 401 on `/ops/<command>` (the operator API, `OPS_TOKEN` only), `/ops/mcp` and
+  `/mcp` (OAuth only), `/api/me` and every other `/api` route, read or write. tests/ops-read-token.test.ts checks each.
+- **Separate from `OPS_TOKEN`**: neither works in the other's place. Rotating one doesn't touch the other.
+- **Answers**: a wrong token (or an `OPS_TOKEN`) 401 `invalid_token`; a bad argument 400; an unknown tool 404; past 60
+  requests a minute per token, 429 `rate_limited` with `Retry-After`.
+- **Logs**: each use is one line, `{"type":"ops_read_token","token":"3fa9c1","route":"/api/ops/errors","status":200,"ms":41}`:
+  `token` is the first 6 hex of the token's sha256 (`null` for a refused one), never the token. To get a token's id:
+  `printf %s "$TOKEN" | shasum -a 256 | cut -c1-6`.
+- **Compared** as sha256 hashes with `timingSafeEqual`, against every token without stopping at a match.
+
+**Setup.** `OPS_READ_TOKEN` is unset by default, and then the feature is off (a bearer on `/api/ops/:tool` is a 401
+like any signed-out request). It is a comma-separated list, so two can be live at once. Each must be at least 32
+characters (shorter ones are ignored and logged as `ops_read_token_too_short`, by id); make one with
+`openssl rand -hex 32`. The nodes read it at startup like `OPS_TOKEN`, so a change takes a deploy (or a roll of the
+service). Give the token to the agent as its secret (never in a prompt, an issue or a repo).
+
+**Rotate** without a gap: generate a new token, set `OPS_READ_TOKEN=<old>,<new>`, roll the nodes, switch the agent to
+the new one, check the logs show only the new id, then set `OPS_READ_TOKEN=<new>` and roll again. To cut one off now,
+remove it and roll.
 
 ## Alerts
 

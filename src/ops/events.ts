@@ -25,6 +25,34 @@ export function clip(error: unknown, chars = ERROR_CHARS): string {
   return text.length > chars ? `${text.slice(0, chars)}…` : text;
 }
 
+/** What else looks like a secret or a person in text, past Discord tokens: what `redactSecrets` removes. */
+const SECRETS_IN_TEXT: Array<[RegExp, string | ((match: string, ...groups: string[]) => string)]> = [
+  [/(\/\/)[^\s/:@]+:[^\s/@]+@/g, "$1[credentials removed]@"],
+  [/[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}/g, "[email removed]"],
+  [/\b(Bearer|Basic|Bot)\s+[\w.~+/=-]{8,}/gi, "$1 [removed]"],
+  [/\beyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]*/g, "[token removed]"],
+  [/\b(?:sk|pk|rk)[-_](?:live_|test_|ant-|proj-)?[\w-]{16,}/g, "[key removed]"],
+  [/\b(?:gh[pousr]_|github_pat_|xox[abposr]-|AKIA|ASIA|AIza|cb[a-z]_)[\w-]{12,}/g, "[key removed]"],
+  [/\b(token|secret|password|passwd|api[_-]?key)(["']?\s*[:=]\s*["']?)[^\s"',;&]{6,}/gi, (_, name, separator) => `${name}${separator}[removed]`],
+];
+
+/**
+ * Text with what could be a secret or a person removed: Discord tokens (`redactTokens`), emails, bearer and API keys,
+ * JWTs, credentials in URLs and `token=...`-style values. For text bound for the team's tools (src/ops/mcp.ts), which a
+ * scheduled agent reads too.
+ */
+export function redactSecrets(text: string): string {
+  return SECRETS_IN_TEXT.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement as string), redactTokens(text));
+}
+
+/**
+ * `clip` for the team's tools: secrets removed (`redactSecrets`) before it's cut, so none is left half cut. Only the
+ * first `chars` and 512 more are read, which keeps the patterns quick on a long stack.
+ */
+export function scrub(value: unknown, chars = ERROR_CHARS): string {
+  return clip(redactSecrets(String(value instanceof Error ? value.message : value).slice(0, chars + 512).replace(/\s+/g, " ")), chars);
+}
+
 /** Record one event; returns once written (or dropped), and never throws. */
 export function opsEvent(db: Db, kind: OpsEventKind, subject: string | null, detail: Record<string, unknown> | null = null, node: string | null = null): Promise<void> {
   const now = Math.floor(Date.now() / 60_000);
