@@ -4,7 +4,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { DecryptCommand, EncryptCommand } from "@aws-sdk/client-kms";
-import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, checkPresence, presencePayload, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
+import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, checkPresence, presencePayload, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
 import { Intents } from "../src/discord/api.ts";
 import { FakeApps, FakeRest } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -394,6 +394,64 @@ test("remove: only an app that serves no bot; its commands and endpoint are clea
   assert.equal(await d.find(app.id), null);
   assert.deepEqual(app.commands, []);
   assert.equal(app.endpoint, null);
+});
+
+test("an own app's About me: Discord gets it with the made-with line, it's read back without it, and one from before is kept", { skip }, async () => {
+  const d = apps();
+  const app = fakes.add({ owner: ANA, description: "A cat" });
+  assert.equal((await d.connect(ANA, app.token)).description, "A cat");
+  assert.equal(app.description, "A cat", "connecting alone changes nothing on Discord");
+  const descriptions = (of: typeof app) =>
+    rest.requests.filter(req => req.method === "PATCH" && req.path === "/applications/@me" && req.body.description !== undefined && req.headers.authorization === `Bot ${of.token}`).length;
+
+  // Saved: Discord gets the text and the line; read back, the text alone, so saving it again never doubles it.
+  let saved = await d.updateProfile(ANA, app.id, { description: "  Purrs on command.  " });
+  assert.equal(app.description, `Purrs on command.\n\n${MADE_WITH_LINE}`);
+  assert.equal(saved.description, "Purrs on command.");
+  saved = await d.updateProfile(ANA, app.id, { description: saved.description });
+  assert.equal(app.description, `Purrs on command.\n\n${MADE_WITH_LINE}`);
+  // Read from Discord again (Update from Discord, a new token): still the text alone.
+  assert.equal((await d.refresh(ANA, app.id)).description, "Purrs on command.");
+  assert.equal((await d.connect(ANA, app.token, app.id)).description, "Purrs on command.");
+  // No text: the line alone.
+  await d.updateProfile(ANA, app.id, { description: "" });
+  assert.equal(app.description, MADE_WITH_LINE);
+  assert.equal((await d.refresh(ANA, app.id)).description, "");
+  // 360 characters, so the line fits in Discord's 400.
+  await d.updateProfile(ANA, app.id, { description: "x".repeat(360) });
+  assert.equal([...app.description].length, 400);
+  await assert.rejects(d.updateProfile(ANA, app.id, { description: "x".repeat(361) }),
+    (error: AppError) => error.status === 400 && error.message === `The About me can be at most 360 characters: Discord adds "${MADE_WITH_LINE}" after it`);
+
+  // Connected before the line: a change to its name or picture adds it (once), the owner's text kept. Its presence
+  // alone goes by the gateway, with no call to Discord.
+  const before = fakes.add({ owner: ANA, description: "Old text" });
+  await d.connect(ANA, before.token);
+  await d.updateProfile(ANA, before.id, { activity: "Napping" });
+  assert.equal(before.description, "Old text");
+  await d.updateProfile(ANA, before.id, { name: "napper" });
+  assert.equal(before.description, `Old text\n\n${MADE_WITH_LINE}`);
+  await d.updateProfile(ANA, before.id, { name: "napper-two" });
+  assert.equal(descriptions(before), 1, "nothing to send once it's there");
+  assert.equal((await d.owned(ANA, before.id)).description, "Old text");
+  // Removed from camel: the line goes, the owner's text stays.
+  await d.remove(ANA, before.id);
+  assert.equal(before.description, "Old text");
+
+  // One from before that no longer fits (379 characters): kept whole here, shortened with … in what Discord gets (as a
+  // bot starts running under it). Sent again as it is, it stays; changed, it has to fit.
+  const long = "x ".repeat(190).trim();
+  const old = fakes.add({ owner: ANA, description: long });
+  await d.connect(ANA, old.token);
+  assert.equal(await d.addMadeWith(old.id), true);
+  assert.ok(old.description.endsWith(`…\n\n${MADE_WITH_LINE}`) && [...old.description].length <= 400);
+  assert.equal(await d.addMadeWith(old.id), false, "nothing to send");
+  assert.equal((await d.refresh(ANA, old.id)).description, long, "Discord's is what camel sent for it: the whole text stays");
+  assert.equal((await d.updateProfile(ANA, old.id, { description: long })).description, long);
+  await assert.rejects(d.updateProfile(ANA, old.id, { description: `${long}y` }), /at most 360 characters/);
+  // Changed in the developer portal: Discord's is taken, without the line.
+  old.description = `New from the portal\n\n${MADE_WITH_LINE}`;
+  assert.equal((await d.refresh(ANA, old.id)).description, "New from the portal");
 });
 
 test("refresh reads the portal's changes; a refused intent switch says what to do instead", { skip }, async () => {

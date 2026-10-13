@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { DiscordApps, LocalTokenVault } from "../src/discord/index.ts";
+import { DiscordApps, LocalTokenVault, MADE_WITH_LINE } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -180,6 +180,8 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   pebble = own.value.bot.id;
   assert.deepEqual([own.value.bot.name, own.value.app], ["pebble", { id: pebbleApp.id, name: "Pebble", status: "ready", messages: "connecting" }]);
   assert.equal(await mountedAt(asAna.agent), await draftVolume(pebble));
+  // A camel bot now runs under the app: its About me on Discord ends with the made-with line (it had none: the line alone).
+  assert.equal(pebbleApp.description, MADE_WITH_LINE);
   // An app that runs a bot already, or someone else's: refused.
   assert.match((await tool("create_bot", { description: "x", app: pebbleApp.id })).value, /already runs another bot/);
   const bosApp = apps.add({ username: "Bo App", owner: USERS.bo.id });
@@ -209,7 +211,7 @@ test("update_bot: name, emoji, description, pause; under its own app a new name 
 });
 
 test("own apps: listed with their bots; a bot switched onto one (renamed, with the servers to add it to) and back", async () => {
-  const diceyApp = apps.add({ username: "Dicey Bot", owner: USERS.ana.id, flags: 0 });
+  const diceyApp = apps.add({ username: "Dicey Bot", owner: USERS.ana.id, flags: 0, description: "Rolls dice." });
   assert.equal((await api(ana, "POST", "/api/apps", { token: diceyApp.token })).status, 200);
   const listed = (await tool("list_apps", {})).value.apps;
   assert.deepEqual(listed.map((app: { id: string; name: string; status: string; messageContent: boolean; bot: unknown }) => [app.id, app.name, app.status, app.messageContent, app.bot]).sort(),
@@ -222,6 +224,8 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   const moved = (await tool("switch_app", { bot: "dicey", app: diceyApp.id })).value;
   assert.deepEqual({ ...moved, needsAdding: undefined }, { bot: { id: dice, name: "dicey-bot" }, renamedFrom: "dicey", app: { id: diceyApp.id, name: "Dicey Bot", status: "ready" }, needsAdding: undefined });
   assert.deepEqual(moved.needsAdding.map((server: { guildId: string; guildName: string }) => [server.guildId, server.guildName]), [[GUILD, "Test server"]]);
+  // Moved onto it: its About me gets the made-with line, its owner's text kept.
+  assert.equal(diceyApp.description, `Rolls dice.\n\n${MADE_WITH_LINE}`);
   const link = new URL(moved.needsAdding[0].installUrl);
   assert.deepEqual([link.searchParams.get("client_id"), link.searchParams.get("guild_id")], [diceyApp.id, GUILD]);
   // Once the app is in that server, nothing to add.
@@ -276,7 +280,10 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   // What Discord shows of it: About me and custom status (empty clears it).
   const profile = (await tool("update_app_profile", { bot: "pebble-rock", description: "A pebble that talks", activity: "Rolling along" })).value;
   assert.deepEqual([profile.bot, profile.app.description, profile.app.activity], [{ id: pebble, name: "pebble-rock" }, "A pebble that talks", "Rolling along"]);
-  assert.equal(pebbleApp.description, "A pebble that talks");
+  // Discord gets the made-with line after it; the tool says the text as written. 360 characters leave room for the line.
+  assert.equal(pebbleApp.description, `A pebble that talks\n\n${MADE_WITH_LINE}`);
+  assert.ok(String((await tool("update_app_profile", { app: pebbleApp.id, description: "x".repeat(361) })).value).endsWith(`: The About me can be at most 360 characters: Discord adds "${MADE_WITH_LINE}" after it`));
+  assert.equal(pebbleApp.description, `A pebble that talks\n\n${MADE_WITH_LINE}`);
   assert.equal((await tool("update_app_profile", { app: pebbleApp.id, activity: "" })).value.app.activity, null);
   assert.match((await tool("update_app_profile", { app: pebbleApp.id })).value, /Nothing to change/);
   // Its presence: status, the activity's kind, and a stream's link.

@@ -12,7 +12,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { openapi } from "../scripts/openapi.ts";
-import { LocalTokenVault, Permissions } from "../src/discord/index.ts";
+import { LocalTokenVault, MADE_WITH_LINE, Permissions } from "../src/discord/index.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
@@ -868,7 +868,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const edited = await call(ana, "PATCH", `/api/apps/${own.id}`, { name: "Counter Max", description: "Counts things", activity: "Counting sheep" });
   assert.equal(edited.status, 200, JSON.stringify(edited.body));
   assert.deepEqual([edited.body.name, edited.body.description, edited.body.activity], ["Counter Max", "Counts things", "Counting sheep"]);
-  assert.deepEqual([own.username, own.description], ["Counter Max", "Counts things"]);
+  // Discord gets the made-with line after the About me; the API gives the text as written.
+  assert.deepEqual([own.username, own.description], ["Counter Max", `Counts things\n\n${MADE_WITH_LINE}`]);
   // Its presence: a status, and an activity of a kind (a stream with its link).
   assert.deepEqual([edited.body.presenceStatus, edited.body.activityType, edited.body.activityUrl], ["online", "custom", null]);
   const streaming = await call(ana, "PATCH", `/api/apps/${own.id}`, { presenceStatus: "idle", activityType: "streaming", activity: "Speedruns", activityUrl: "https://twitch.tv/kit" });

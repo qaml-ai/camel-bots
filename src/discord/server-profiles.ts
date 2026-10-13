@@ -14,18 +14,22 @@
  * every node's worker claims due servers (skip locked), works out what it should show, and sends Discord only the
  * fields that differ from what it last applied. A 429 waits Discord's retry_after; a 5xx or a timeout backs off; a
  * refusal (403, 404, 400) is recorded for the bot page and camel-builder, and tried again on the next change.
+ *
+ * The bio Discord gets ends with the made-with line (made-with.ts), added when it is sent: a profile keeps the bio as
+ * its owner wrote it. A server whose look was set before the line is queued once when a node starts (`backfill`).
  */
 
 import { createHash } from "node:crypto";
 import type { Db, Sql } from "../db.ts";
 import type { Snowflake } from "../types.ts";
+import { ABOUT_ME_MAX, aboutMeForDiscord, MADE_WITH_LINE, ownAboutMe } from "./made-with.ts";
 import { DiscordApiError, DiscordTimeoutError, RateLimitedError, type DiscordRest } from "./rest.ts";
 
 export const PROFILE_LIMITS = Object.freeze({
   /** Discord's nick: 1-32 characters. */
   name: 32,
-  /** A member bio, as a user's "About me" in a server: 190 characters. */
-  bio: 190,
+  /** A member bio, as a user's "About me" in a server: Discord's 190 characters, less the made-with line. */
+  bio: ABOUT_ME_MAX.camelApp,
   /** Each image, decoded: a data URI of it stays under the server's 1 MB body limit (as own apps' images do). */
   imageBytes: 700 * 1024,
 });
@@ -36,6 +40,8 @@ export const PROFILE_LIMITS = Object.freeze({
  */
 const RESERVED = /^(camel|camel[\s_-]*(builder|bots?|ai)|discord|clyde|system)$/i;
 
+/** Why a bio was refused: too long to fit before the made-with line. */
+const BIO_TOO_LONG = `The About me can be at most ${ABOUT_ME_MAX.camelApp} characters: Discord adds "${MADE_WITH_LINE}" after it`;
 /** How long after a change its server waits before applying it, so changes made together go in one request. */
 const DEBOUNCE = "2 seconds";
 /** How long a claimed server is held by one worker before another may take it again. */
@@ -109,7 +115,7 @@ export function cleanText(value: string | null, field: "displayName" | "bio"): s
   const text = (field === "bio" ? value?.replace(/[^\S\n]+/g, " ").replace(/\n{3,}/g, "\n\n") : value?.replace(/\s+/g, " "))?.trim() || null;
   if (text === null) return null;
   const limit = field === "bio" ? PROFILE_LIMITS.bio : PROFILE_LIMITS.name;
-  if ([...text].length > limit) throw new ProfileError("invalid_request", 400, `The ${field === "bio" ? "bio" : "display name"} must be at most ${limit} characters`);
+  if ([...text].length > limit) throw new ProfileError("invalid_request", 400, field === "bio" ? BIO_TOO_LONG : `The display name must be at most ${limit} characters`);
   if (field === "displayName" && RESERVED.test(text)) throw new ProfileError("reserved", 400, `"${text}" is camel's or Discord's own name. Pick another.`);
   return text;
 }
@@ -202,6 +208,9 @@ export class ServerProfiles {
   }
 
   start(): void {
+    if (!this.#timer) {
+      void this.backfill().catch(error => console.error(JSON.stringify({ type: "server_profiles_backfill_failed", error: (error as Error).message })));
+    }
     this.#timer ??= setInterval(() => {
       void this.runDue().catch(error => console.error(JSON.stringify({ type: "server_profiles_failed", error: (error as Error).message })));
     }, this.#tickMs);
@@ -220,7 +229,7 @@ export class ServerProfiles {
     const row = rows[0];
     if (!row) return null;
     return {
-      displayName: row.display_name, bio: row.bio, avatarUrl: pictureUrl(bot, row.avatar_hash), bannerUrl: pictureUrl(bot, row.banner_hash),
+      displayName: row.display_name, bio: row.bio === null ? null : ownAboutMe(row.bio) || null, avatarUrl: pictureUrl(bot, row.avatar_hash), bannerUrl: pictureUrl(bot, row.banner_hash),
       updatedAt: new Date(row.updated_at).toISOString(),
     };
   }
@@ -231,7 +240,10 @@ export class ServerProfiles {
    */
   async save(bot: string, by: string, input: ProfileInput): Promise<BotProfileView | null> {
     const displayName = input.displayName === undefined ? undefined : cleanText(input.displayName, "displayName");
-    const bio = input.bio === undefined ? undefined : cleanText(input.bio, "bio");
+    // A bio from before the made-with line that no longer fits stays when it's sent again as it is (with the rest of
+    // the form): Discord gets it shortened, ending in "…".
+    const kept = input.bio === undefined ? null : (await this.#db.query<{ bio: string | null }>("select bio from bot_profiles where bot = $1", [bot])).rows[0]?.bio ?? null;
+    const bio = input.bio === undefined ? undefined : kept !== null && input.bio?.trim() === kept ? kept : cleanText(input.bio, "bio");
     const avatar = input.avatar === undefined ? undefined : input.avatar === null ? null : parseImage(input.avatar, "avatar");
     const banner = input.banner === undefined ? undefined : input.banner === null ? null : parseImage(input.banner, "banner");
     const set = (value: unknown) => value === undefined ? 0 : 1;
@@ -283,14 +295,17 @@ export class ServerProfiles {
     }));
   }
 
-  /** What a server should show now: its identity bot and that bot's profile as the member's (camel's own without one). */
+  /**
+   * What a server should show now: its identity bot and that bot's profile as the member's (camel's own without one).
+   * Its bio ends with the made-with line, the line alone when it has none.
+   */
   async desired(guild: Snowflake): Promise<{ bot: string | null; member: MemberProfile }> {
     const bots = await this.#serverBots(this.#db, guild);
     const identity = identityOf(bots);
     const found = identity && bots.find(entry => entry.bot === identity.bot)!;
     if (!found?.profile) return { bot: found?.bot ?? null, member: { ...DEFAULT_MEMBER } };
     const profile = found.profile;
-    return { bot: found.bot, member: { nick: profile.display_name ?? found.name, avatar: profile.avatar_hash, banner: profile.banner_hash, bio: profile.bio } };
+    return { bot: found.bot, member: { nick: profile.display_name ?? found.name, avatar: profile.avatar_hash, banner: profile.banner_hash, bio: aboutMeForDiscord(profile.bio, "camelApp") } };
   }
 
   /** Each server a bot is in on the shared app: who it shows, the other camel bots there, and how applying went. */
@@ -325,6 +340,35 @@ export class ServerProfiles {
       });
     }
     return out;
+  }
+
+  /**
+   * Queue the servers whose look Discord shows without the made-with line: those with a bot's look whose bio, as
+   * applied, doesn't end with it (set before the line, or never applied) and that differ from what they should show
+   * now. Run when a node starts, so they're all sent once after the deploy that brought the line; after that it finds
+   * none but a server that refused it, once per start. Due in `delayMs` (5 minutes): by then a node still running the
+   * code before this one has stopped (a deploy starts the new task first), so this code applies them. Returns how
+   * many it queued.
+   */
+  async backfill({ delayMs = 5 * 60_000 }: { delayMs?: number } = {}): Promise<number> {
+    const { rows } = await this.#db.query<{ guild: string; applied: MemberProfile | null }>(`
+      select g.guild, (array_agg(q.applied))[1] as applied
+      from discord_bindings g join discord_bots d using (bot) join bot_profiles p using (bot) left join guild_bot_profiles q on q.guild = g.guild
+      where d.app is null and q.due_at is null and right(coalesce(q.applied->>'bio', ''), $1) is distinct from $2
+      group by g.guild`, [MADE_WITH_LINE.length, MADE_WITH_LINE]);
+    const due: Snowflake[] = [];
+    for (const row of rows) {
+      const { member } = await this.desired(row.guild);
+      const applied: MemberProfile = { ...DEFAULT_MEMBER, ...(row.applied ?? {}) };
+      if (FIELDS.some(field => applied[field] !== member[field])) due.push(row.guild);
+    }
+    if (!due.length) return 0;
+    await this.#db.query(`
+      insert into guild_bot_profiles (guild, seq, due_at) select guild, 1, now() + make_interval(secs => $2) from unnest($1::text[]) as g (guild)
+      on conflict (guild) do update set seq = guild_bot_profiles.seq + 1, due_at = coalesce(guild_bot_profiles.due_at, excluded.due_at)`,
+      [due, delayMs / 1000]);
+    console.log(JSON.stringify({ type: "server_profiles_backfill", servers: due.length, dueInMs: delayMs }));
+    return due.length;
   }
 
   // The worker.

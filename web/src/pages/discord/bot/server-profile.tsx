@@ -6,16 +6,18 @@ import { api, type Bot, type ProfilePatch, type ServerIdentity, type ServerProfi
 import { errorText, keys, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
+import { AboutMeNotes, AboutMeText } from "@/components/discord/made-with";
 import { Button } from "@/components/ui/button";
 import { PICTURE_COLORS } from "@/lib/create-flow";
 import { emojiPicture, imageDataUri } from "@/lib/image";
 import { cn } from "@/lib/utils";
+import { ABOUT_ME_MAX } from "@made-with";
 import { small } from "./problems";
 import { AppTag } from "./settings";
 
-/** Discord's limits for a member's nick and bio. */
+/** Discord's limit for a member's nick; a bio's is less the made-with line Discord shows after it (@made-with). */
 const NAME_MAX = 32;
-const BIO_MAX = 190;
+const BIO_MAX = ABOUT_ME_MAX.camelApp;
 const field = "rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand";
 
 /** A picture file as Discord takes a member's: PNG when it fits, else JPEG (no WebP), 700 KB at most. */
@@ -77,6 +79,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   const bannerFile = useRef<HTMLInputElement>(null);
   const nameId = useId();
   const bioId = useId();
+  const bioNotesId = useId();
   const textChanged = name.trim() !== (saved?.displayName ?? "") || bio.trim() !== (saved?.bio ?? "");
   const send = (patch: ProfilePatch | null, done: string) => {
     setProblem(null);
@@ -114,7 +117,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
             <strong className="truncate font-semibold text-dc-strong">{saved ? shownName : "camel"}</strong>
             <AppTag />
           </div>
-          {saved?.bio ? <p className="text-[13px] whitespace-pre-line text-muted-foreground">{saved.bio}</p> : null}
+          {saved ? <AboutMeText text={saved.bio} app="camelApp" className="text-[13px] text-muted-foreground" /> : null}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -153,18 +156,22 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           Display name
           <input id={nameId} value={name} maxLength={NAME_MAX} placeholder={bot.name} autoComplete="off" onChange={(event) => setName(event.target.value)} className={cn(field, "h-8")} />
         </label>
-        <label htmlFor={bioId} className="grid gap-1 text-[13px] text-muted-foreground">
-          About me
-          <textarea
-            id={bioId}
-            rows={3}
-            maxLength={BIO_MAX}
-            value={bio}
-            placeholder="What it does, in a line or two."
-            onChange={(event) => setBio(event.target.value)}
-            className={cn(field, "resize-none py-2")}
-          />
-        </label>
+        <div className="grid gap-1">
+          <label htmlFor={bioId} className="grid gap-1 text-[13px] text-muted-foreground">
+            About me
+            <textarea
+              id={bioId}
+              rows={3}
+              maxLength={BIO_MAX}
+              value={bio}
+              placeholder="What it does, in a line or two."
+              aria-describedby={bioNotesId}
+              onChange={(event) => setBio(event.target.value)}
+              className={cn(field, "resize-none py-2")}
+            />
+          </label>
+          <AboutMeNotes id={bioNotesId} text={bio} app="camelApp" />
+        </div>
         {problem ? (
           <p role="alert" className="text-[13px] text-dc-red-text">
             {problem}

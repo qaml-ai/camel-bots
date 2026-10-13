@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Me } from "@/api";
 import { CamelAvatar } from "@/components/discord/camel-mark";
+import { AboutMeText } from "@/components/discord/made-with";
 import { Markdown } from "@/components/markdown";
 import type { KindInfo } from "@/lib/create-flow";
 import { chattingTimes, commandsTimes, dmsTimes, profileTimes, typed, type SceneId } from "@/lib/scene-tour";
@@ -272,7 +273,11 @@ function Profile(props: SceneProps) {
               {who.name} <AppTag />
             </div>
             <div className="text-[13px] text-foreground">{own ? kind.profile.status : "Camel's shared bot"}</div>
-            <div className="text-[13px] text-foreground">{own ? kind.profile.about : "Every Camel bot replies as me."}</div>
+            {own ? (
+              <AboutMeText text={kind.profile.about} app="ownApp" className="text-[13px] text-foreground" />
+            ) : (
+              <div className="text-[13px] text-foreground">Every Camel bot replies as me.</div>
+            )}
           </div>
         </div>
       ) : null}

@@ -446,6 +446,7 @@ export class Bots {
         .catch(cleanup => console.error(JSON.stringify({ type: "bot_create_cleanup_failed", bot, error: (cleanup as Error).message })));
       throw this.refused(error, bot);
     }
+    if (input.appId) await this.madeWith(input.appId);
     await this.deps.onCreate?.(bot, user);
     return this.get(user, bot);
   }
@@ -532,6 +533,7 @@ export class Bots {
     }
     // Renamed once it is under the app, where no guild's other bots constrain its name.
     if (app) await this.nameAfterApp(user, bot, app, { keep: false });
+    if (app) await this.madeWith(app);
     await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
     return this.get(user, bot);
   }
@@ -583,6 +585,15 @@ export class Bots {
   private apps() {
     if (!this.deps.admin.apps) throw new ApiError(503, "apps_unavailable", "Bring-your-own Discord apps are not configured on this server");
     return this.deps.admin.apps;
+  }
+
+  /**
+   * A camel bot now runs under the app: its About me on Discord gets the made-with line (src/discord/made-with.ts). A
+   * failure doesn't undo anything: it's logged, and the next save of the app's profile adds the line.
+   */
+  private async madeWith(app: string): Promise<void> {
+    await this.apps().addMadeWith(app)
+      .catch(error => console.error(JSON.stringify({ type: "app_made_with_failed", app, error: (error as Error).message })));
   }
 
   /** After its name may have changed on Discord: the bot the app runs, if any, follows it. */

@@ -1363,7 +1363,7 @@ export interface components {
             name: string;
             avatarUrl: string | null;
             bannerUrl: string | null;
-            /** @description The application's description (its About me) */
+            /** @description The application's description (its About me), as its owner wrote it: Discord shows "Made with camelBots · bots.camelai.com" after it */
             description: string;
             /** @description Its activity's text on Discord: a custom status, or what activityType says it is doing */
             activity: string | null;
@@ -1473,6 +1473,7 @@ export interface components {
             /** @description A data: URI (PNG, JPEG, GIF or WebP), or null */
             avatar?: string | null;
             banner?: string | null;
+            /** @description Its About me: 360 characters at most, since Discord adds "Made with camelBots · bots.camelai.com" after it (one it has already may be longer: Discord gets it shortened) */
             description?: string;
             activity?: string | null;
             /**
@@ -1492,7 +1493,7 @@ export interface components {
         UpdateBotProfile: {
             /** @description Its name in its servers (their member list and its messages): 1-32 characters; null: its own name */
             displayName?: string | null;
-            /** @description Its About me in its servers: 190 characters at most */
+            /** @description Its About me in its servers: 150 characters at most, since Discord adds "Made with camelBots · bots.camelai.com" after it (one it has already may be longer: Discord gets it shortened) */
             bio?: string | null;
             /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's */
             avatar?: string | null;

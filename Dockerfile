@@ -41,6 +41,8 @@ WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web ./
+# The made-with line and the About me limits: one file the server and the web app share (web/vite.config.ts, "@made-with").
+COPY src/discord/made-with.ts /app/src/discord/made-with.ts
 RUN npm run build
 
 FROM public.ecr.aws/docker/library/node:22-bookworm-slim

@@ -329,6 +329,12 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(page.getByText("mochi's look is saved")).toBeVisible();
   await expect(look.getByLabel("Preview")).toContainText("Mochi the Dice Goblin");
   await expect(look.getByLabel("Preview")).toContainText("Rolls dice for the table.");
+  // Discord shows the made-with line after the About me: the preview too, and a hint under the field says so. 150
+  // characters leave it room.
+  await expect(look.getByLabel("Preview")).toContainText("Made with camelBots · bots.camelai.com");
+  await expect(look.getByLabel("About me")).toHaveAttribute("maxlength", "150");
+  await expect(look.getByLabel("About me")).toHaveAccessibleDescription("Discord shows “Made with camelBots · bots.camelai.com” after it.");
+  await expect(look.getByLabel("About me")).toHaveValue("Rolls dice for the table.");
   await expect(look.getByRole("button", { name: "Save" })).toHaveCount(0);
 
   // A look of its own doesn't change whose shows there: goblin-gm was added first.
@@ -342,6 +348,34 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // A server where no camel bot has a look: camel's own, and why.
   const quizzy = (await open(page, "bot_quizzy", "seeded", "Settings")).getByRole("region", { name: "Look in Discord" });
   await expect(quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" })).toContainText("Cozy Corner shows camel's own look: no bot here has one yet.");
+});
+
+test("Look in Discord: an About me from before the made-with line that no longer fits is kept, and shown shortened", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await expect(page.getByRole("tab", { name: "Settings" })).toBeVisible();
+  const long = `${"Rolls dice for the table, ".repeat(6)}and keeps score.`;
+  await page.evaluate((bio) => {
+    const state = JSON.parse(sessionStorage.getItem("camel-bots:mock")!);
+    state.bots.find((entry: { bot: { id: string } }) => entry.bot.id === "bot_mochi").profile = { displayName: "Mochi", bio, avatarUrl: null, bannerUrl: null, updatedAt: new Date().toISOString() };
+    sessionStorage.setItem("camel-bots:mock", JSON.stringify(state));
+  }, long);
+  await page.goto("/bots/bot_mochi");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  const look = page.getByRole("tabpanel").getByRole("region", { name: "Look in Discord" });
+  await expect(look.getByLabel("About me")).toHaveValue(long);
+  await expect(look).toContainText("Discord shows this cut short, ending in “…”: the camelBots line needs the room. Shorten it to 150 characters to show it all.");
+  // The preview as Discord shows it: the start of it, …, then the line.
+  await expect(look.getByLabel("Preview")).toContainText(`${long.slice(0, 140)}`);
+  await expect(look.getByLabel("Preview")).toContainText(/…\s+Made with camelBots · bots\.camelai\.com$/);
+  await expect(look.getByLabel("Preview")).not.toContainText("and keeps score.");
+  // Saved again as it is, with a new name: kept.
+  await look.getByLabel("Display name").fill("Mochi the Goblin");
+  await look.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("mochi's look is saved")).toBeVisible();
+  await expect(look.getByLabel("About me")).toHaveValue(long);
+  // Shortened, the notice goes.
+  await look.getByLabel("About me").fill("Rolls dice.");
+  await expect(look.getByText(/cut short/)).toHaveCount(0);
 });
 
 test("Settings on its own app: the ⋯ menu, Message Content, a name and picture in Discord, more profile options", async ({ page }) => {
@@ -389,6 +423,9 @@ test("Settings on its own app: the ⋯ menu, Message Content, a name and picture
   await panel.getByRole("button", { name: "More profile options" }).click();
   await expect(panel.getByRole("button", { name: "Save to Discord" })).toHaveCount(0);
   await panel.getByLabel("About me").fill("I welcome people.");
+  // 360 characters: Discord adds the made-with line after it, as the hint says.
+  await expect(panel.getByLabel("About me")).toHaveAttribute("maxlength", "360");
+  await expect(panel.getByLabel("About me")).toHaveAccessibleDescription("Discord shows “Made with camelBots · bots.camelai.com” after it.");
   await panel.getByLabel("Custom status").fill("👋 Saying hi");
   await panel.getByRole("button", { name: "Save to Discord" }).click();
   await expect(page.getByText("Juniper Three's profile is updated in Discord")).toBeVisible();

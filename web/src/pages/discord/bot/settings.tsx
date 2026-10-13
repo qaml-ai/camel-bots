@@ -8,6 +8,7 @@ import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, 
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
+import { AboutMeNotes } from "@/components/discord/made-with";
 import { TokenField } from "@/components/discord/token-field";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ import { imageDataUri } from "@/lib/image";
 import { EMOJI_CHOICES, slugName } from "@/lib/naming";
 import { STATUS_LABELS, TYPE_LABELS, presenceForm, presenceLine, presencePatch, presenceProblem } from "@/lib/presence";
 import { cn } from "@/lib/utils";
+import { ABOUT_ME_MAX } from "@made-with";
 import { useFirstCommand } from "./channels";
 import { small } from "./problems";
 import { ServerProfileRow } from "./server-profile";
@@ -462,6 +464,7 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
   const [about, setAbout] = useState(app.description);
   const [presence, setPresence] = useState(() => presenceForm(app));
   const aboutId = useId();
+  const aboutNotesId = useId();
   const statusId = useId();
   const typeId = useId();
   const textId = useId();
@@ -479,18 +482,22 @@ function ProfileMore({ bot, app }: { bot: Bot; app: DiscordApp }) {
         <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-1 grid gap-3">
-        <label htmlFor={aboutId} className="grid gap-1 text-[13px] text-muted-foreground">
-          About me
-          <textarea
-            id={aboutId}
-            rows={3}
-            maxLength={400}
-            value={about}
-            placeholder="What it does, in a line or two."
-            onChange={(event) => setAbout(event.target.value)}
-            className="resize-none rounded-md border border-input bg-dc-field px-2.5 py-2 text-sm text-dc-strong outline-none focus:border-brand"
-          />
-        </label>
+        <div className="grid gap-1">
+          <label htmlFor={aboutId} className="grid gap-1 text-[13px] text-muted-foreground">
+            About me
+            <textarea
+              id={aboutId}
+              rows={3}
+              maxLength={ABOUT_ME_MAX.ownApp}
+              value={about}
+              placeholder="What it does, in a line or two."
+              aria-describedby={aboutNotesId}
+              onChange={(event) => setAbout(event.target.value)}
+              className="resize-none rounded-md border border-input bg-dc-field px-2.5 py-2 text-sm text-dc-strong outline-none focus:border-brand"
+            />
+          </label>
+          <AboutMeNotes id={aboutNotesId} text={about} app="ownApp" />
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="grid gap-1 text-[13px] text-muted-foreground">
             <label htmlFor={statusId}>Status</label>

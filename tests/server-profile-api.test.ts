@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { LocalTokenVault, PROFILE_LIMITS } from "../src/discord/index.ts";
+import { LocalTokenVault, MADE_WITH_LINE, PROFILE_LIMITS } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -102,6 +102,9 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.deepEqual(await refused({ displayName: "Camel" }), [400, "reserved"]);
   assert.deepEqual(await refused({ bio: `my token ${Buffer.from("700000000000000099").toString("base64url")}.GaBcDe.${"x".repeat(31)}` }), [400, "token_in_text"]);
   assert.deepEqual(await refused({ displayName: "x".repeat(33) }), [400, "invalid_request"]);
+  // 150 characters: Discord adds the made-with line after it.
+  const long = await api(ana, "PUT", `/api/bots/${dice}/profile`, { bio: "x".repeat(151) });
+  assert.deepEqual([long.status, long.body.error.message], [400, `The About me can be at most 150 characters: Discord adds "${MADE_WITH_LINE}" after it`]);
   assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.profile, null);
 
   // Saved: its picture is public, by its hash, and cached for good.
@@ -121,7 +124,9 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal((await api(ana, "POST", `/api/bots/${dice}/release`, {})).status, 200);
   assert.equal((await api(ana, "POST", `/api/bots/${dice}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
   await apply();
-  assert.deepEqual(patches(), [{ nick: "Dice Goblin", avatar: png(), bio: "Rolls dice." }]);
+  // The bio with the made-with line after it; the profile keeps it as written.
+  assert.deepEqual(patches(), [{ nick: "Dice Goblin", avatar: png(), bio: `Rolls dice.\n\n${MADE_WITH_LINE}` }]);
+  assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.profile.bio, "Rolls dice.");
   const servers = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers;
   assert.deepEqual(servers.map((server: { guildName: string; identity: { name: string } | null; state: string; others: unknown[] }) => [server.guildName, server.identity?.name, server.state, server.others]),
     [["Test server", "dice", "applied", []]]);
@@ -175,6 +180,8 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.equal((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1" })).asked, true);
   assert.match(String((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1", approvedBy: { via: "api", from: USERS.bo.id } })).value), /needs the person's own approval/);
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/notes.md" }, { key: "p-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /a PNG, JPEG or GIF image/);
+  assert.ok(String((await call("set_bot_profile", { bot: dice, bio: "x".repeat(151) }, { key: "p-2b", approvedBy: { via: "api", from: USERS.ana.id } })).value)
+    .endsWith(`: The About me can be at most 150 characters: Discord adds "${MADE_WITH_LINE}" after it`));
   const set = (await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif", bio: "" }, { key: "p-3", approvedBy: { via: "api", from: USERS.ana.id } })).value;
   assert.deepEqual([set.bot, set.profile.displayName, set.profile.bio, typeof set.profile.bannerUrl], [{ id: dice, name: "dice" }, "Dice Goblin", null, "string"]);
   assert.deepEqual([set.servers[0].identity.name, set.servers[0].others[0].name, set.servers[0].notShown], ["dice", "quiz", null]);
