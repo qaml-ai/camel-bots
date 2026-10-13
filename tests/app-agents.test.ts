@@ -15,7 +15,7 @@ import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
-import { toolsAudience } from "../src/app/agents.ts";
+import { BotAgents, toolsAudience } from "../src/app/agents.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 
@@ -26,7 +26,7 @@ const USER = { id: "300000000000000001", username: "ana", global_name: "Ana" };
 const BOT = "support";
 const PUBLIC_URL = "https://bots.example.test";
 
-async function setup() {
+async function setup(options: { botModel?: string } = {}) {
   const rest = await new FakeRest().start();
   rest.handler = req => (req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined);
   const camelRun = await fakeAgentRuntime();
@@ -34,11 +34,11 @@ async function setup() {
   const { pool } = await testDatabase();
   const v8 = new V8Exec({ prespawn: 2 });
   const nodes: BotsNode[] = [];
-  const start = async (name: string) => {
+  const start = async (name: string, botModel = options.botModel) => {
     const node = await createNode({
       node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
-      camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
+      camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, ...(botModel ? { botModel } : {}) },
       web: { publicUrl: PUBLIC_URL, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
       turnsTickMs: 100,
     });
@@ -528,6 +528,72 @@ test("the tool endpoint: only this bot's agents, in this tenant, for its owner, 
   assert.deepEqual(listed.result.tools.map((tool: { name: string }) => tool.name), ["lookup_order"]);
 });
 
+test("every bot's agents run on the bots' model; a new one reaches them at their next send; one camelRun refuses isn't named", { skip, timeout: 120_000 }, async () => {
+  const env = await setup({ botModel: "bots/model-a" });
+  after(env.cleanup);
+  const { camelRun, a } = env;
+  // The bot's agent's definition (its key: cb-<bot>-<name>-<environment>).
+  const live = () => [...camelRun.definitions.entries()].find(([key]) => key.startsWith(`cb-${BOT}-support-`) && !key.includes("-preview-"))![1];
+  const { id } = live();
+  const recorded = async () => (await a.db.query("select model from bot_agent_definitions where bot = $1 and name = 'support'", [BOT])).rows[0].model;
+  const applied = () => camelRun.calls.filter(call => call.method === "PATCH" && call.path === `/v1/definitions/${id}`).map(call => call.body);
+  assert.equal(live().body.model, "bots/model-a");
+  assert.equal(await recorded(), "bots/model-a");
+  await a.dispatcher.dispatch(env.message("hello"));
+  await env.delivered(1);
+  assert.deepEqual(applied(), []);
+
+  // BOT_MODEL changed (a deploy): the bot's next send makes its definition again on the new model and applies it to its
+  // live agents, once; no release of the bot.
+  // Each send waits for its turn to be delivered: sent back to back, they could reach the bot's 4 running turns.
+  let turns = 1;
+  const send = async (agents: BotAgents, text: string) => {
+    await agents.send({ bot: BOT, event: env.message(text), name: null, key: CHANNEL, text, options: {} });
+    await env.delivered(++turns);
+  };
+  const moved = new BotAgents({ ...a.agents.options, model: "bots/model-b" });
+  await send(moved, "again");
+  assert.equal(live().body.model, "bots/model-b");
+  assert.equal(live().revision, 2);
+  assert.deepEqual(applied(), [{ revision: 2, apply: "all" }]);
+  assert.equal(await recorded(), "bots/model-b");
+  await send(moved, "and again");
+  assert.equal(applied().length, 1);
+
+  // A model camelRun refuses: sends go on, on the model the agents have; a release is refused without naming it.
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const refused = new BotAgents({ ...a.agents.options, model: "nobody/unknown" });
+    const upserts = () => camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/definitions").length;
+    const before = upserts();
+    await send(refused, "still there?");
+    assert.equal(live().body.model, "bots/model-b");
+    assert.equal(await recorded(), "bots/model-b");
+    assert.equal(upserts(), before + 1);
+    // Refused: the definition records it, and the bot's next sends within a minute don't ask camelRun again.
+    const failure = async () => (await a.db.query("select model_failed from bot_agent_definitions where bot = $1 and name = 'support'", [BOT])).rows[0].model_failed;
+    assert.equal(await failure(), "nobody/unknown");
+    await send(refused, "and now?");
+    assert.equal(upserts(), before + 1);
+    // A minute on, the next send tries once more.
+    await a.db.query("update bot_agent_definitions set model_failed_at = now() - interval '61 seconds' where bot = $1", [BOT]);
+    await send(refused, "a minute on");
+    assert.equal(upserts(), before + 2);
+    // Once a model works, the failure is cleared.
+    await send(new BotAgents({ ...a.agents.options, model: "bots/model-c" }), "on c");
+    assert.equal(await recorded(), "bots/model-c");
+    assert.equal(await failure(), null);
+    const manifest = (await a.versions.released(BOT))!.manifest;
+    const unnamed = (error: Error) => /camelRun refused agent "support": Unknown model the model/.test(error.message) && !error.message.includes("nobody");
+    await assert.rejects(refused.prepare(BOT, "support", manifest), unnamed);
+    // A preview's definition too.
+    const previewAgentFor = (refused as unknown as { previewAgentFor: (...args: unknown[]) => Promise<string> }).previewAgentFor.bind(refused);
+    await assert.rejects(previewAgentFor(BOT, "support", { generation: 1, code: "saved" }, "support", "k", manifest), unnamed);
+  } finally { console.error = errors; }
+  await env.delivered(7);
+});
+
 test("another node takes a turn whose node died, finishes its stream, and the handler runs once", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   after(env.cleanup);
@@ -567,18 +633,29 @@ test("another node takes a turn whose node died, finishes its stream, and the ha
   assert.equal((await b.db.query("select count(*)::int as n from bot_events where bot = $1 and kind = 'agent'", [BOT])).rows[0].n, 1);
 });
 
-test("a release with a model camelRun refuses changes nothing; deleting a bot deletes its agents and definitions", { skip, timeout: 120_000 }, async () => {
+test("a bot's own model is ignored; a changed release reaches its live agents; deleting a bot deletes its agents and definitions", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   after(env.cleanup);
   const { camelRun, a } = env;
   await a.dispatcher.dispatch(env.message("hello"));
   await env.delivered(1);
 
+  // A manifest naming a model (one camelRun doesn't know, even): released as if it named none, changing nothing.
   const files = { "bot.ts": readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace(`builtins: ["web"],`, `builtins: ["web"], model: "nobody/unknown",`) };
   const { script, manifest } = await bundleBot(files, "bot.ts", { pool: env.v8 });
-  const bad = await a.versions.create(BOT, script, manifest);
-  await assert.rejects(a.release(BOT, bad.version), /camelRun refused agent "support": Unknown model/);
-  assert.equal((await a.versions.released(BOT))!.version, env.version.version);
+  const own = await a.versions.create(BOT, script, manifest);
+  // Logged once per bot and place, however often its definition is made; the bot isn't told.
+  const logs = console.log;
+  const ignored: unknown[] = [];
+  console.log = (line: string, ...rest: unknown[]) => { if (typeof line === "string" && line.includes('"ai_model_ignored"')) ignored.push(JSON.parse(line)); else logs(line, ...rest); };
+  try {
+    await a.release(BOT, own.version);
+    await a.agents.prepare(BOT, "support", manifest);
+  } finally { console.log = logs; }
+  assert.deepEqual(ignored, [{ type: "ai_model_ignored", bot: BOT, place: "agent:support" }]);
+  assert.equal((await a.versions.released(BOT))!.version, own.version);
+  const bots = [...camelRun.definitions.entries()].filter(([key]) => key.startsWith("cb-"));
+  assert.ok(bots.length && bots.every(([, definition]) => definition.revision === 1 && !("model" in definition.body)));
 
   // A changed release applies its new revision to the bot's live agents.
   const changed = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace("maxSeconds: 300", "maxSeconds: 120");

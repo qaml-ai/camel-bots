@@ -211,7 +211,7 @@ Every call's options and limits are in `read_sdk_reference`.
   embed shows one as `attachment://<name>`. An edit's files replace the message's.
 - `ctx.sql` and `ctx.kv`: the bot's own SQLite database (below).
 - `ctx.fetch(url, { method, headers, body })`: https only, to the public internet; 10 s and 1 MB at most.
-- `ctx.ai(prompt)` or `ctx.ai({ prompt | messages, system, model, json })`: a language model's answer,
+- `ctx.ai(prompt)` or `ctx.ai({ prompt | messages, system, json })`: a language model's answer,
   `{ text, json? }` (`json: true` asks for a JSON object). Billed to the bot's owner's daily budget (in a preview,
   the person's camel-builder budget).
 - `ctx.transcribe(attachment)`: what audio says (same budget). `ctx.ai` and `agent.send` take `audio: [attachment]`

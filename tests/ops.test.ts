@@ -135,7 +135,7 @@ test("every command answers metadata, never tokens, secrets, sessions or message
   assert.ok(user.lastSeenAt, "signing in counts as being seen");
   assert.deepEqual(user.apps.map((app: any) => app.status), ["needs_token"]);
   const { bot } = bodies["bots/mochi"];
-  assert.deepEqual(bot.manifest, { commands: ["roll"], schedules: [], agents: ["helper (fast)"], tools: [] });
+  assert.deepEqual(bot.manifest, { commands: ["roll"], schedules: [], agents: ["helper"], tools: [] });
   assert.equal(bot.app.status, "needs_token");
   assert.deepEqual(bot.last24h, { used: 0, quiet: 0, failed: 1, heard: 0 });
   assert.match(bot.events[0].error, /TypeError: x is undefined \(with \[token removed\]\)/);

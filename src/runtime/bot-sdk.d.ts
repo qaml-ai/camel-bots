@@ -310,6 +310,7 @@ declare module "camel-bots" {
     prompt?: string;
     messages?: Array<{ role: "user" | "assistant"; content: string }>;
     system?: string;
+    /** @deprecated Ignored: every bot's AI runs on the model camelBots picks. */
     model?: string;
     /** Ask for a JSON object: it comes back as `json`. */
     json?: boolean;
@@ -588,6 +589,7 @@ declare module "camel-bots" {
 
   export interface AgentConfig {
     instructions: string;
+    /** @deprecated Ignored: every bot's AI runs on the model camelBots picks. */
     model?: string;
     thinking?: "off" | "minimal" | "low" | "medium" | "high";
     /** images: `generate_image`; an image the agent presents is attached to its streamed reply. */

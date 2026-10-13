@@ -20,7 +20,6 @@ export const manifest = {
   agents: {
     support: {
       instructions: "You are Acme's support agent. Look orders up with lookup_order before answering about one.",
-      model: "anthropic/claude-sonnet-5",      // optional: camelRun's default otherwise
       thinking: "low",                          // optional: off | minimal | low | medium | high
       builtins: ["web"],                        // optional: web (search + fetch), code (js_exec), files (file tools), images
       tools: ["lookup_order"],                  // optional: which of the bot's tools; all of them by default
@@ -35,8 +34,15 @@ Why the manifest and not `ctx.agent(key, options)` options (the target's sketch)
   and applied to the bot's live agents on release (and on rollback). Options given at each call would mean an upsert per
   call (camelRun counts a changed upsert as an agent create), configurations that differ between handlers for the
   same key, and nothing a release could re-apply.
-- Release checks it: names, instruction length (32,000), known built-ins, tools that exist, limits in range, and the
-  model (camelRun refuses an unknown one when the definition is saved, which fails the release with its message).
+- Release checks it: names, instruction length (32,000), known built-ins, tools that exist, and limits in range.
+- The model is ours, not the bot's: every bot's agents (and `ctx.ai`) run on `BOT_MODEL` (camelRun's default without
+  it). A manifest's `model` is accepted, for bots that still have one, and ignored; camel-builder isn't told which
+  model it is. Each definition records the model it was made with (`bot_agent_definitions.model`): after `BOT_MODEL`
+  changes, a bot's definitions are made again at its next send and applied to its live agents (`followModel`), so
+  changing the model is a deploy, with no release of each bot. camelRun refusing the model fails a release, its
+  message naming it only as "the model" (as are ctx.ai's and previews' errors). Refused at a send, the turn runs on the
+  model it had, the definition records the refusal (`model_failed`, `model_failed_at`), and the bot's sends try again
+  at most once a minute. Agents have no fallback model (`BOT_MODEL_FALLBACK` is `ctx.ai`'s only).
 - The builder agent and the web app can read it, as they read commands and schedules.
 
 Names are 1-32 lowercase letters, digits, `-` or `_`; at most 8 agents per bot.

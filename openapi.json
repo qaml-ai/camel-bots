@@ -3132,6 +3132,13 @@
             "items": {
               "$ref": "#/components/schemas/Problem"
             }
+          },
+          "warnings": {
+            "description": "What it accepts but ignores (a model the bot names: camel chooses the model). Never fails it",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -3960,6 +3967,13 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "warnings": {
+            "description": "On a release: what it accepted but ignores (a model the bot names: camel chooses the model)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [

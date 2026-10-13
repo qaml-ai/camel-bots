@@ -108,6 +108,7 @@ export const CheckResult = z.object({
   handlers: z.array(z.enum(HANDLERS)).optional()
     .describe("When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot"),
   problems: z.array(Problem),
+  warnings: z.array(z.string()).optional().describe("What it accepts but ignores (a model the bot names: camel chooses the model). Never fails it"),
 }).meta({ id: "CheckResult" });
 
 export const PreviewRequest = z.object({
@@ -209,6 +210,7 @@ export const Version = z.object({
   releasedBy: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who released it; null when unknown (released before this was recorded)"),
   hasSources: z.boolean().describe("Whether its source was recorded: its files can be read, downloaded and rolled back to"),
   rolledBackFrom: z.number().int().nullable().describe("The version a rollback copied into this one"),
+  warnings: z.array(z.string()).optional().describe("On a release: what it accepted but ignores (a model the bot names: camel chooses the model)"),
 }).meta({ id: "Version" });
 export const Release = z.object({ version: z.number().int().positive().optional() }).meta({ id: "Release" });
 

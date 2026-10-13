@@ -980,6 +980,8 @@ export interface components {
             /** @description When it bundles: which handlers its default export has, in the order listed. A `message` handler may read ordinary messages, whose text needs the app's Message Content intent unless they mention the bot */
             handlers?: ("message" | "command" | "interaction" | "schedule" | "agent" | "reaction" | "member")[];
             problems: components["schemas"]["Problem"][];
+            /** @description What it accepts but ignores (a model the bot names: camel chooses the model). Never fails it */
+            warnings?: string[];
         };
         PreviewRequest: {
             /** @enum {string} */
@@ -1248,6 +1250,8 @@ export interface components {
             hasSources: boolean;
             /** @description The version a rollback copied into this one */
             rolledBackFrom: number | null;
+            /** @description On a release: what it accepted but ignores (a model the bot names: camel chooses the model) */
+            warnings?: string[];
         };
         Release: {
             version?: number;

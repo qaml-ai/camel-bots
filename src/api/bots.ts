@@ -148,6 +148,21 @@ export function sourceHash(sources: Record<string, string>): string {
   return hash.digest("hex");
 }
 
+/** A `model` in a ctx.ai call's options (`ai({ prompt, model: … })`, or shorthand), as the code says it. */
+const AI_MODEL_OPTION = /\bai\s*\(\s*\{[^{}]*\bmodel\b\s*[:,}]/;
+const MODEL_IGNORED = "is ignored: camel chooses the model every bot's AI runs on";
+
+/**
+ * What check, save and a release warn of (never fail on): a `model` the bot names, for ctx.ai in its code (`code`: its
+ * sources, or a version's script) or a manifest agent. It is accepted, so bots that still have one release, and ignored.
+ */
+export function modelWarnings(manifest: BotManifest | undefined, code: Record<string, string>): string[] {
+  return [
+    ...Object.entries(code).filter(([, content]) => AI_MODEL_OPTION.test(content)).map(([path]) => `ctx.ai's model option (in ${path}) ${MODEL_IGNORED}`),
+    ...Object.entries(manifest?.agents ?? {}).filter(([, config]) => config.model !== undefined).map(([name]) => `Agent "${name}"'s model ${MODEL_IGNORED}`),
+  ];
+}
+
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
 export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 
@@ -735,7 +750,11 @@ export class Bots {
     const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", sources);
     const types = bundled.ok ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
-    return { ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems, ...(draft.ignored.length ? { ignored: draft.ignored } : {}) };
+    const warnings = bundled.ok ? modelWarnings(bundled.manifest, sources) : [];
+    return {
+      ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems,
+      ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: draft.ignored } : {}),
+    };
   }
 
   /**
@@ -1079,6 +1098,7 @@ export class Bots {
    */
   async release(bot: string, version?: number, user?: string) {
     let number = version;
+    let warnings: string[];
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
       const saved = await this.saved(bot);
@@ -1094,9 +1114,15 @@ export class Bots {
       const next = (await this.deps.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
       const snapshot = await this.deps.drafts.pinRelease(bot, next, saved);
       number = (await this.deps.versions.create(bot, bundled.script, bundled.manifest, { sourceHash: sourceHash(sources), snapshot, handlers: bundled.handlers, ...(user ? { releasedBy: user } : {}) })).version;
-    } else if (!(await this.deps.versions.get(bot, number))) throw notFound(`No version ${number}`);
+      warnings = modelWarnings(bundled.manifest, sources);
+    } else {
+      const found = await this.deps.versions.get(bot, number);
+      if (!found) throw notFound(`No version ${number}`);
+      warnings = modelWarnings(found.manifest, { [`version ${number}`]: found.script });
+    }
     await this.publish(bot, number);
-    return (await this.listVersions(bot)).find(entry => entry.version === number)!;
+    const released = (await this.listVersions(bot)).find(entry => entry.version === number)!;
+    return { ...released, ...(warnings.length ? { warnings } : {}) };
   }
 
   private async publish(bot: string, version: number) {

@@ -90,7 +90,7 @@ export function manifestSummary(manifest: BotManifest | null) {
   return {
     commands: (manifest.commands ?? []).map(command => command.name),
     schedules: (manifest.schedules ?? []).map(schedule => `${schedule.name} (${schedule.every})`),
-    agents: Object.entries(manifest.agents ?? {}).map(([name, agent]) => `${name}${agent.model ? ` (${agent.model})` : ""}`),
+    agents: Object.keys(manifest.agents ?? {}),
     tools: (manifest.tools ?? []).map(tool => tool.name),
   };
 }
