@@ -112,7 +112,11 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
     },
     onError: (error) => toast.error(errorText(error)),
   });
-  const replies = own ? own.name : "camel";
+  const commandPart = command ? (
+    <>
+      , with <code className="font-mono text-[13px] text-foreground">{commandText(bot, command)}</code>
+    </>
+  ) : null;
   const readsMessages = check.data?.handlers?.includes("message") ?? false;
   return (
     <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
@@ -126,13 +130,17 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
             {own ? <StatusChip status={own.status} /> : null}
           </div>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {own ? "Your app" : "Camel's app"}. Replies as {replies}
-            {command ? (
+            {/* On Camel's app, its servers show its look (Look in Discord, below), or another bot's there: never "Replies as camel". */}
+            {own ? (
               <>
-                , with <code className="font-mono text-[13px] text-foreground">{commandText(bot, command)}</code>
+                Your app. Replies as {own.name}
+                {commandPart}.
               </>
-            ) : null}
-            .
+            ) : (
+              <>
+                Camel's app{commandPart}. Its name and picture in its servers are set in Look in Discord, below. DMs show camel.
+              </>
+            )}
           </p>
         </div>
         <div className="flex flex-none items-center gap-2 max-md:basis-full max-md:pl-[52px]">
@@ -383,11 +391,11 @@ function useAppUpdate(appId: string, botId: string) {
   });
 }
 
-/** Its picture on Camel's app: an emoji, shown in Camel only. It saves on click. */
+/** Its picture on Camel's app: an emoji, shown in Camel only (its picture in Discord is its look's). It saves on click. */
 function PictureRow({ bot }: { bot: Bot }) {
   const update = useUpdateBot(bot.id);
   return (
-    <Row title="Picture" hint="Shown in Camel." column>
+    <Row title="Picture" hint="Shown in Camel only. Its picture in Discord is set in Look in Discord, below." column>
       <div role="radiogroup" aria-label={`Picture for ${bot.name}`} className="flex flex-wrap gap-1.5">
         {EMOJI_CHOICES.map((emoji) => (
           <button

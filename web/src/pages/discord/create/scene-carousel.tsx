@@ -5,7 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { AppChoice, KindInfo } from "@/lib/create-flow";
 import { advance, FADE_MS, playScene, progress, sceneLengths, SCENES, startTour, TICK_MS, type SceneId } from "@/lib/scene-tour";
 import { cn } from "@/lib/utils";
-import { author, SCENE_VIEWS, type Look } from "./scenes";
+import { appAuthor, SCENE_VIEWS, type Look } from "./scenes";
 
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -14,9 +14,9 @@ const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("
  * (also with the arrow keys); the active tab's underline is the progress. It plays the four scenes once, then rests on
  * Commands; a clicked tab plays its scene once. During the tour, hovering or focusing it holds on the current scene.
  * Reduced motion: no autoplay, each tab shows its scene's last frame. Picking the other card switches the window to it,
- * keeping the scene.
+ * keeping the scene. `camelLook`: the bot's look on Camel's app.
  */
-export function SceneCarousel({ app, name, appName, look, kind, me }: { app: AppChoice; name: string; appName: string; look: Look; kind: KindInfo; me: Me }) {
+export function SceneCarousel({ app, name, appName, look, camelLook, kind, me }: { app: AppChoice; name: string; appName: string; look: Look; camelLook: Look; kind: KindInfo; me: Me }) {
   const [reduce] = useState(reducedMotion);
   const [tour, setTour] = useState(() => startTour(reduce));
   // During the tour, pointing at it or focusing it holds on the current scene; each lets go on its own.
@@ -86,8 +86,8 @@ export function SceneCarousel({ app, name, appName, look, kind, me }: { app: App
                 key={item.id + app}
                 className="relative flex min-h-0 animate-in flex-col overflow-hidden rounded-[10px] border border-dc-window-border bg-dc-window text-[13px] leading-[1.35] duration-300 fade-in select-none"
               >
-                <SceneBar id={item.id} channel={kind.channel} who={author({ own, appName, look }).name} />
-                <View own={own} name={name} appName={appName} look={look} kind={kind} me={me} t={tour.t} />
+                <SceneBar id={item.id} channel={kind.channel} who={appAuthor({ own, appName, look }).name} />
+                <View own={own} name={name} appName={appName} look={look} camelLook={camelLook} kind={kind} me={me} t={tour.t} />
               </div>
             </div>
           ) : null}

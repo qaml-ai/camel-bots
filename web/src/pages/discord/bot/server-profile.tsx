@@ -45,8 +45,10 @@ export function ServerProfileRow({ bot }: { bot: Bot }) {
         </b>
         <span className="text-[13px] text-muted-foreground">
           In its servers, camel takes on this name and picture, so people see {bot.name}, not camel. The command stays{" "}
-          <code className="font-mono text-foreground">/{bot.name}</code> and Discord keeps the APP tag.
+          <code className="font-mono text-foreground">/{bot.name}</code> and Discord keeps the APP tag. DMs, Discord's add screen and its command list still
+          show camel.
         </span>
+        <span className="text-[13px] text-muted-foreground">Don't make it look like another bot, a person or Discord: Discord's rules don't allow it.</span>
       </div>
       {profile.isPending ? (
         <span className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -60,7 +62,7 @@ export function ServerProfileRow({ bot }: { bot: Bot }) {
       ) : (
         <>
           <ProfileForm key={profile.data.profile?.updatedAt ?? "none"} bot={bot} data={profile.data} />
-          {profile.data.servers.length ? <ServerList bot={bot} servers={profile.data.servers} /> : null}
+          <ServerList bot={bot} servers={profile.data.servers} />
         </>
       )}
     </section>
@@ -190,8 +192,18 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
 /** Names in a list, as people say them: "a", "a and b", "a, b and c". */
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
-/** Each of its servers: whose look shows there, and for a shared server, who shares it and how to change it. */
+/**
+ * Each of its servers: whose look shows there, and for a shared server, who shares it and how to change it. In none
+ * yet: where its look will show.
+ */
 function ServerList({ bot, servers }: { bot: Bot; servers: ServerIdentity[] }) {
+  if (!servers.length)
+    return (
+      <div className="grid gap-1">
+        <b className="text-[13px] font-semibold text-dc-strong">In its servers</b>
+        <p className="text-[13px] text-muted-foreground">{bot.name} isn't in a server yet. Its look shows once you add it to one.</p>
+      </div>
+    );
   return (
     <div className="grid gap-2">
       <b className="text-[13px] font-semibold text-dc-strong">In its servers</b>

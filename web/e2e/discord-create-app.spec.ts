@@ -54,7 +54,7 @@ test("the preview plays the four scenes once, rests on Commands, and a clicked t
   await page.clock.runFor(10_000);
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
   await expect(carousel).toHaveAttribute("data-mode", "rest");
-  await expect(stage(page)).toContainText("camel replies");
+  await expect(stage(page)).toContainText("its name and picture in this server");
   await expect(progressLine(page, "Commands")).toHaveAttribute("style", /scaleX\(1\)/);
   // Once is enough: it stays.
   await page.clock.runFor(30_000);
@@ -72,7 +72,7 @@ test("the preview plays the four scenes once, rests on Commands, and a clicked t
   await tab(page, "Profile").click();
   await expect(carousel).toHaveAttribute("data-mode", "one");
   await page.clock.runFor(2000);
-  await expect(stage(page)).toContainText("the same for every Camel bot");
+  await expect(stage(page)).toContainText("its profile in this server");
   await page.clock.runFor(10_000);
   await expect(tab(page, "Profile")).toHaveAttribute("aria-selected", "true");
   await expect(carousel).toHaveAttribute("data-mode", "rest");
@@ -88,7 +88,7 @@ test("clicking the scene that's playing on the tour plays it again from its star
   await expect(page.locator("[data-mode]")).toHaveAttribute("data-mode", "one");
   // From its start again: 1 s in, the reply (at 2 s) hasn't come yet, though it had before the click.
   await page.clock.runFor(1000);
-  await expect(stage(page)).not.toContainText("camel replies");
+  await expect(stage(page)).not.toContainText("its name and picture in this server");
   await page.clock.runFor(10_000);
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("[data-mode]")).toHaveAttribute("data-mode", "rest");
@@ -122,8 +122,10 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await toStep2(page);
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
-  await expect(stage(page)).toContainText("camel replies");
-  await expect(stage(page)).toContainText("/brainy trivia");
+  // On Camel's app: the picker lists it under camel, and the reply comes with its look, brainy.
+  await expect(stage(page)).toContainText("its name and picture in this server");
+  // (Its picture, its emoji, comes between.)
+  await expect(stage(page)).toContainText(/used \/brainy trivia\S*brainy\s*APP/u);
   await page.clock.runFor(30_000);
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("[data-mode]")).toHaveAttribute("data-mode", "rest");
@@ -133,7 +135,14 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await page.keyboard.press("ArrowRight");
   await expect(tab(page, "Profile")).toBeFocused();
   await expect(tab(page, "Profile")).toHaveAttribute("aria-selected", "true");
-  await expect(stage(page)).toContainText("the same for every Camel bot");
+  // Its look in this server, with camel, its username, in small print, its About me, and no status of its own.
+  await expect(stage(page)).toContainText("its profile in this server");
+  await expect(stage(page)).toContainText(/brainy\s*APP\s*camel\s*Posts trivia questions and keeps score\./);
+  await expect(stage(page)).not.toContainText("🎯 Playing trivia");
+  // DMs are with camel: a look is per server.
+  await tab(page, "DMs").click();
+  await expect(stage(page)).toContainText(/camel\s*APP.*passed to brainy, the bot used last/);
+  await tab(page, "Profile").click();
 
   await pickCard(page, "Your own app");
   await expect(stage(page)).toHaveAccessibleName("Profile, with your own app");
@@ -153,7 +162,9 @@ test("See every difference: the four that matter, then the rest, with sticky hea
   // It opens on its title.
   await expect(dialog.getByRole("heading", { name: "Camel's app or your own?" })).toBeFocused();
   const rows = dialog.getByRole("heading", { level: 3 });
-  await expect(rows).toHaveText(["Who replies", "Slash commands", "Talking to it", "Setup and upkeep"]);
+  await expect(rows).toHaveText(["Who replies", "Its profile", "Slash commands", "Setup and upkeep"]);
+  // On Camel's app, its look in its servers; camel in DMs.
+  await expect(dialog.getByRole("region", { name: "Who replies" })).toContainText("In its servers, replies show its own name and picture. In DMs, it's camel.");
   const commands = dialog.getByRole("region", { name: "Slash commands" });
   await expect(commands).toContainText("/brainy trivia");
   await expect(commands).toContainText("/trivia");
@@ -162,9 +173,22 @@ test("See every difference: the four that matter, then the rest, with sticky hea
   await expect(commands).toContainText("Your own app");
   await expect(dialog.getByRole("button", { name: "Use Camel's app" })).toHaveAttribute("aria-current", "true");
 
-  await dialog.getByRole("button", { name: "More differences (4)" }).click();
-  await expect(rows).toHaveText(["Who replies", "Slash commands", "Talking to it", "Setup and upkeep", "Its profile", "Direct messages", "Adding it to a server", "Sharing a server with other Camel bots"]);
-  await expect(dialog.getByRole("heading", { name: "Its profile" })).toBeFocused();
+  await dialog.getByRole("button", { name: "More differences (5)" }).click();
+  await expect(rows).toHaveText([
+    "Who replies",
+    "Its profile",
+    "Slash commands",
+    "Setup and upkeep",
+    "Talking to it",
+    "Direct messages",
+    "Adding it to a server",
+    "Letting others add it",
+    "Sharing a server with other Camel bots",
+  ]);
+  await expect(dialog.getByRole("heading", { name: "Talking to it" })).toBeFocused();
+  const others = dialog.getByRole("region", { name: "Letting others add it" });
+  await expect(others).toContainText("Only you can add it to servers.");
+  await expect(others).toContainText("Anyone with its invite link can add it to a server they manage");
   const head = dialog.locator("[data-slot=compare-head]");
   const before = (await head.boundingBox())!;
   await head.evaluate((element) => element.parentElement!.scrollTo(0, 10_000));

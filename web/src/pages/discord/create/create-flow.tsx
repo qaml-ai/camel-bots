@@ -218,7 +218,7 @@ export function CreateFlow({ me }: { me: Me }) {
         >
           {step === "describe" ? <DescribeStep words={draft.words} onWords={(words) => patch({ words })} onNext={primary.go} /> : null}
           {step === "app" ? (
-            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName} look={ownLook} connected={!!appConnected} kind={kind} me={me} nav={nav} />
+            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName} look={ownLook} emoji={emoji} connected={!!appConnected} kind={kind} me={me} nav={nav} />
           ) : null}
           {step === "connect" ? (
             <ConnectStep

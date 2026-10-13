@@ -2,7 +2,7 @@ import { Check, ChevronRight } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Me } from "@/api";
 import { Button } from "@/components/ui/button";
-import type { AppChoice, KindInfo } from "@/lib/create-flow";
+import { PICTURE_COLORS, type AppChoice, type KindInfo } from "@/lib/create-flow";
 import { cn } from "@/lib/utils";
 import { CompareDialog } from "./compare-dialog";
 import { Pill } from "./discord-bits";
@@ -14,14 +14,17 @@ import { StepHead } from "./step-head";
  * Step 2, "Choose how your bot appears in Discord": Camel's app (recommended) or the bot's own app, three short facts
  * each, "See every difference", and one preview showing only the picked option. From 1100 px the cards (with Back and
  * Continue, `nav`) sit on the left and the preview on the right; narrower, the cards come first, then the preview.
+ * On Camel's app the examples show the bot with its look (on by default): its name and its emoji as its picture.
  */
-export function AppStep({ app, onApp, name, appName, look, connected, kind, me, nav }: {
+export function AppStep({ app, onApp, name, appName, look, emoji, connected, kind, me, nav }: {
   app: AppChoice;
   onApp: (app: AppChoice) => void;
   /** The suggested name, cleaned as a command (`mochi`), and its own app's name (`Mochi`) and look. */
   name: string;
   appName: string;
   look: Look;
+  /** Its picture: on Camel's app, its look in its servers is this emoji on its colour, as Create draws it. */
+  emoji: string;
   /** Your own app is connected already (after "Connect your Discord app"): its card says so. */
   connected: boolean;
   kind: KindInfo;
@@ -29,6 +32,7 @@ export function AppStep({ app, onApp, name, appName, look, connected, kind, me, 
   nav: ReactNode;
 }) {
   const [comparing, setComparing] = useState(false);
+  const camelLook: Look = { emoji, color: PICTURE_COLORS[emoji] ?? "#5865f2" };
   return (
     <>
       <StepHead title="Choose how your bot appears in Discord" focus>This changes how your bot looks and how people talk to it in Discord. You can switch later.</StepHead>
@@ -41,7 +45,7 @@ export function AppStep({ app, onApp, name, appName, look, connected, kind, me, 
             onOpenChange={setComparing}
             app={app}
             onChoose={onApp}
-            who={{ name, appName, look }}
+            who={{ name, appName, look, camelLook }}
             kind={kind}
             trigger={
               <Button variant="grey" size="sm" className="mt-0.5 mb-2 h-7 justify-self-start gap-1 px-2.5 text-[13px]">
@@ -54,7 +58,7 @@ export function AppStep({ app, onApp, name, appName, look, connected, kind, me, 
             {nav}
           </div>
         </div>
-        <SceneCarousel app={app} name={name} appName={appName} look={look} kind={kind} me={me} />
+        <SceneCarousel app={app} name={name} appName={appName} look={look} camelLook={camelLook} kind={kind} me={me} />
       </div>
     </>
   );
@@ -66,7 +70,7 @@ const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; li
     title: "Camel's app",
     recommended: true,
     lines: (name, command) => [
-      "Replies as camel",
+      "Custom name and picture in your servers",
       <>
         Commands like <Pill>{`/${name} ${command}`}</Pill>
       </>,
@@ -77,7 +81,7 @@ const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; li
     kind: "own",
     title: "Your own app",
     lines: (_name, command, connected) => [
-      "Replies with its own name and picture",
+      "Custom name and picture everywhere, DMs too",
       <>
         Commands like <Pill>/{command}</Pill>
       </>,
