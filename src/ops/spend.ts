@@ -14,7 +14,8 @@ import { TEAM_SQL, USAGE_SQL } from "./queries.ts";
  * with no word of which agent spent it. What it went to comes from our own records, each dollar in one of them:
  *  - camel-builder: a person's builder turns and its workers' (builder_spend_daily), read from their agent's spend
  *    limit, which camelRun counts and which is set afresh each day (Builder.admit), so it is read before it resets.
- *  - previews: a person's test runs' AI, ctx.ai and their preview agents' turns (builder_preview_spend).
+ *  - previews: a person's test runs' AI, ctx.ai and their preview agents' turns (builder_preview_spend), and the pictures
+ *    their camel-builder drew (draw_picture charges them on the same row).
  *  - bots: each bot's own AI in production, ctx.ai and its agents' turns (bot_ai_spend).
  *  - the profiler (profiler_spend_daily), reading published bots for the dashboard.
  * The rest of the day's total is "other" ("not matched to anyone"): staging's and dev's, which share the tenant; turns
