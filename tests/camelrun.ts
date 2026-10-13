@@ -176,6 +176,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   let delayOf: (method: string, path: string, body: any) => number = () => 0;
   /** How long each answer waits once the request has taken effect (none by default): to reorder what callers see. */
   let answerDelayOf: (method: string, path: string, body: any) => number = () => 0;
+  /** Requests held before they take effect until a test lets them go (`hold`). */
+  const holds: Array<{ method: string; path: RegExp; arrived: () => void; released: Promise<void> }> = [];
   const agentById = (id: string) => [...agents.values()].find(agent => agent.id === id);
   /** Long polls waiting on an agent's events or a request's end. */
   const waiters = new Set<() => void>();
@@ -580,6 +582,12 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     calls.push({ method: req.method!, path: req.url!, body, text: raw.toString(), headers: req.headers });
     const wait = delayOf(req.method!, req.url!.split("?")[0], body);
     if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    const held = holds.findIndex(entry => entry.method === req.method && entry.path.test(req.url!.split("?")[0]!));
+    if (held >= 0) {
+      const [entry] = holds.splice(held, 1);
+      entry!.arrived();
+      await entry!.released;
+    }
     const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     try {
       const answer = await route(req, raw, body);
@@ -720,6 +728,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     delay: (delay: (method: string, path: string, body: any) => number) => { delayOf = delay; },
     /** Answer each request `delay(method, path, body)` milliseconds after it took effect (0: at once). */
     delayAnswer: (delay: (method: string, path: string, body: any) => number) => { answerDelayOf = delay; },
+    /** Hold the next request of `method` to a path matching `path` until `release()`, before it takes effect (`arrived`: once it came). */
+    hold: (method: string, path: RegExp) => {
+      let release!: () => void;
+      const released = new Promise<void>(resolve => { release = resolve; });
+      const arrived = new Promise<void>(resolve => { holds.push({ method, path, arrived: resolve, released }); });
+      return { arrived, release };
+    },
     /**
      * Whether `text` reached camelRun: in any request camel-bots made to it (path, headers, body), or in any tool call's
      * request or answer through `runtime` (what the model would read).

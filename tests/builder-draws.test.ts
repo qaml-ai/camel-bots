@@ -238,6 +238,27 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.equal(camelRun.images.length - asked, 1);
   assert.equal(micro(await day() - charged), 0.0132);
 
+  // The same call again between the charge and the save (drawn and charged, the workspace not yet written): it waits
+  // for the first's answer, as while it draws, never "not saved" while the picture is still being saved.
+  await newTurn();
+  asked = camelRun.images.length;
+  const saving = camelRun.hold("PUT", /^\/v1\/volumes\/vol_[0-9a-f]+\/files\/drawings\//);
+  const held = call("draw_picture", { prompt: "Held", kind: "picture" }, { key: "held-save" });
+  await saving.arrived;
+  assert.equal((await db.query("select result->>'saving' as saving from builder_calls where key = $1", [`${agentId}:held-save`])).rows[0].saving, "true");
+  const looked = camelRun.calls.length;
+  let retried: Awaited<typeof held> | undefined;
+  const retry = call("draw_picture", { prompt: "Held", kind: "picture" }, { key: "held-save", at: other.url }).then(answer => retried = answer);
+  // It looks at least twice (reading camelRun's counter each time) and answers nothing meanwhile.
+  const counterReads = () => camelRun.calls.slice(looked).filter(entry => entry.method === "GET" && entry.path === `/v1/agents/${agentId}`).length;
+  while (!retried && counterReads() < 2) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(retried, undefined, JSON.stringify(retried));
+  saving.release();
+  const [heldAnswer] = await Promise.all([held, retry]);
+  assert.equal(typeof heldAnswer.value.path, "string", JSON.stringify(heldAnswer));
+  assert.deepEqual(retried!.value, heldAnswer.value);
+  assert.equal(camelRun.images.length - asked, 1);
+
   // Billed, then not saved (the workspace refused it): charged, and it keeps its slot: the same call answers the same,
   // never drawing (and billing) again.
   await newTurn();
@@ -259,6 +280,14 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   asked = camelRun.images.length;
   assert.equal(typeof (await call("draw_picture", { prompt: "Taken over", kind: "picture" }, { key: "stale-call" })).value.path, "string");
   assert.equal(camelRun.images.length - asked, 1);
+  // One that died once its drawing was charged, before it was saved: once stale, the same call answers as not saved,
+  // never drawing (and charging) again.
+  const unsavedAnswer = { billed: true, costUsd: 0.0132, day: new Date().toISOString().slice(0, 10), error: "That picture was drawn but not saved: draw it again.", saving: true };
+  await db.query(`insert into builder_calls (key, owner, tool, claim, result, created_at) values ($1, $2, 'draw_picture', 'dead', $3, now() - make_interval(secs => $4))`, [`${agentId}:died-saving`, USERS.ana.id, JSON.stringify(unsavedAnswer), DRAW_LIMITS.staleMs / 1000 + 1]);
+  asked = camelRun.images.length;
+  const owedBefore = await owed();
+  assert.equal((await call("draw_picture", { prompt: "Died saving", kind: "picture" }, { key: "died-saving" })).value, "Error: That picture was drawn but not saved: draw it again.");
+  assert.deepEqual([camelRun.images.length - asked, await owed()], [0, owedBefore]);
 
   // The day's budget: what's left, less the drawings under way, pays for each; asked for together, no more are drawn.
   await newTurn();
