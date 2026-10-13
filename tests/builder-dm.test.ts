@@ -345,6 +345,21 @@ test("a picture camel-builder draws in a DM is attached to its answer, before th
   assert.deepEqual(latestCard()!.files!.map(file => [file.name, file.type, file.data.equals(png)]), [["new-picture.jpg", "image/jpeg", true]]);
   assert.deepEqual(latestCard()!.body.attachments, [{ id: 0, filename: "new-picture.jpg" }]);
 
+  // A picture too large for a look (refused when the call runs) and a path out of the agent's files: the card posts,
+  // with neither, and nothing outside the agent's files is asked for.
+  camelRun.workspace(agent.id).put("/uploads/r0/huge.jpg", Buffer.concat([png, randomBytes(800 * 1024)]));
+  dm("gu", "use the big one");
+  const big = await prompted("gu", "use the big one");
+  const asked = camelRun.calls.length;
+  camelRun.suspend(agent.id, big.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__set_app_pictures", arguments: { bot: "b00000000000000a7", avatar: "/workspace/uploads/r0/huge.jpg", banner: "/workspace/../../v1/volumes/vol_x/files/a.png" } } }]);
+  const bigCard = () => posts("gu").find(request => request.body.content?.startsWith("**Change @pebble's picture and banner in Discord?**"));
+  const quiet = console.error;
+  console.error = () => {};
+  try { await until(() => !!bigCard(), 8000); }
+  finally { console.error = quiet; }
+  assert.equal(bigCard()!.files, undefined);
+  assert.ok(!camelRun.calls.slice(asked).some(entry => entry.text.includes("..") || entry.path.includes("..")), "nothing outside the agent's files is asked for");
+
   // An answer that was only an image, which couldn't be fetched at all: it says so.
   dm("gu", "show me the old one");
   const lost = await prompted("gu", "show me the old one");

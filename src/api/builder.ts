@@ -17,6 +17,7 @@ import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent } from "../app/ai.ts";
+import { agentFilePath } from "../app/camelrun.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
@@ -179,10 +180,12 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  */
 const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
 /**
- * draw_picture: what it draws (a JPEG, which comes out well under a look's 700 KB), where (the agent's own workspace,
- * which set_bot_profile and set_app_pictures read), and how many pictures one run of camel-builder may draw.
+ * draw_picture: what it draws (a JPEG, at medium quality unless asked for low, which comes out smaller: camelRun takes
+ * no compression level), where (the agent's own workspace, which set_bot_profile and set_app_pictures read), how many
+ * pictures camel-builder may draw in one turn (since the person's latest message), and how long camelRun is waited
+ * for: as long as it gives the provider (ctx.images waits as long), so a picture it bills is charged.
  */
-export const DRAW_LIMITS = Object.freeze({ perRun: 4, format: "jpeg", quality: "medium", folder: "drawings", promptCharacters: 4_000, timeoutMs: 110_000 } as const);
+export const DRAW_LIMITS = Object.freeze({ perTurn: 4, format: "jpeg", quality: "medium", folder: "drawings", promptCharacters: 4_000, timeoutMs: 200_000 } as const);
 const DRAW_SIZES = { picture: "1024x1024", banner: "1536x1024" } as const;
 /** Where the agent's own files are drawn into: its workspace, at /workspace. */
 const WORKSPACE = "/workspace";
@@ -221,6 +224,12 @@ function capped<T extends { problems: unknown[]; ignored?: string[] }>(result: T
  * Browsers read the conversation with a short-lived browser token and send through `chat`, the SDK's agent handler at
  * /api/builder/chat, which checks the session on every request.
  */
+/** What the owner's previews (and drawings owed) spent today (builder_preview_spend), read on `sql`. */
+async function previewsToday(sql: Pick<Sql, "query">, owner: string): Promise<number> {
+  const { rows } = await sql.query("select usd from builder_preview_spend where owner = $1 and day = (now() at time zone 'utc')::date", [owner]);
+  return Number(rows[0]?.usd ?? 0);
+}
+
 export class Builder {
   private readonly config: BuilderConfig;
   readonly agents: Agents;
@@ -236,6 +245,8 @@ export class Builder {
   private prunedAt = 0;
   /** Each owner's turn at their lock in this process, by owner (forOwner): the last turn's end. */
   private readonly ownerQueues = new Map<string, Promise<void>>();
+  /** Each owner's turn at their spend lock in this process (spendLocked): the last turn's end. */
+  private readonly spendQueues = new Map<string, Promise<void>>();
   readonly limits: Readonly<BuilderLimits>;
   /** The per-bot workers camel-builder hands tasks to (work_on_bot). */
   readonly workers: BotWorkers;
@@ -478,7 +489,7 @@ export class Builder {
    * One of the agent's files, at the path it sees it (`/workspace/cat.png`, `/bot/…`), with its type: at most `maxBytes`.
    */
   private async agentFile(agent: string, path: string, maxBytes: number): Promise<{ data: Uint8Array; contentType: string }> {
-    if (!/^\/(workspace|bot)\/[^\0]+$/.test(path) || path.split("/").includes("..")) throw new Error(`${path}: attach a file under /workspace or /bot`);
+    if (!agentFilePath(path)) throw new Error(`${path}: attach a file under /workspace or /bot`);
     // The volume mounted there, as camelRun has the agent's mounts now: an agent's own files route is for its token only.
     const mounts = await this.agents.runtime.mounts(agent);
     const mount = mounts.filter(entry => path.startsWith(`${entry.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
@@ -514,7 +525,7 @@ export class Builder {
     catch (error) {
       if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
       const limit = `${Math.floor(maxBytes / 1024)} KB`;
-      if (path.startsWith(`${WORKSPACE}/${DRAW_LIMITS.folder}/`)) throw new Error(`This drawing is over ${limit}: draw it again with draw_picture (it draws a smaller one)`);
+      if (path.startsWith(`${WORKSPACE}/${DRAW_LIMITS.folder}/`)) throw new Error(`This drawing is over ${limit}: draw it again with draw_picture and quality "low", which comes out smaller`);
       const what = kind === "picture" ? "That picture" : "That banner";
       // Settings: Look in Discord on the camel app (both); under its own app, Picture (no banner there).
       if (!options.own) throw new Error(`${what} is over ${limit}. Upload it in Settings → Look in Discord instead: it's shrunk to fit there.`);
@@ -527,28 +538,62 @@ export class Builder {
   }
 
   /**
-   * What camel-builder spent outside its agent's own spend limit (a picture it drew: camelRun bills an image made with
-   * images.generate to the tenant, not to an agent), counted in the person's day as admit counts a budget change: what
-   * the limit counted so far and `usd` are kept in spend_before, and the limit is set again to what is left of the day,
-   * so the turn it is in stops at the day's budget too. Never throws: a failure is logged.
+   * `work` holding the owner's spend lock (a transaction-scoped advisory lock, its key naming the schema as forOwner's
+   * does): what reads the day's spend (builder_agents.spend_*, the agent's counter) and writes it again never
+   * interleaves, though camelRun runs one step's tool calls at once (three drawings asked for together).
+   */
+  private spendLocked<T>(owner: string, work: (sql: Sql) => Promise<T>): Promise<T> {
+    // Callers in this process wait their turn in a queue per owner, not in Postgres, where each would hold one of the
+    // pool's connections (as forOwner's do); `work` uses `sql` alone, never another connection, while it holds the lock.
+    const turn = (this.spendQueues.get(owner) ?? Promise.resolve()).then(() => transaction(this.config.db, async sql => {
+      await sql.query("select pg_advisory_xact_lock(hashtext('camel-builder-spend:' || coalesce(current_schema(), '')), hashtext($1))", [owner]);
+      return work(sql);
+    }));
+    const done = turn.then(() => undefined, () => undefined);
+    this.spendQueues.set(owner, done);
+    void done.then(() => { if (this.spendQueues.get(owner) === done) this.spendQueues.delete(owner); });
+    return turn;
+  }
+
+  /**
+   * What camel-builder spent outside its agent's own spend limit, counted in the person's day: a picture it drew
+   * (camelRun bills an image made with images.generate to the tenant, and has no way to bill it to an agent's limit).
+   * Under the owner's spend lock, as admit counts a budget change: what the limit counted so far (read now) and `usd`
+   * go into spend_before, written first, then the limit is set again to what is left of the day, so the turn it is in
+   * stops at the day's budget too. Whatever fails, `usd` is counted: a limit that couldn't be set again counts its
+   * spend twice (over, never under); a counter that couldn't be read adds `usd` alone; a day whose limit isn't today's
+   * (the turn crossed midnight) has it on today's previews' row, which the next admit counts. Never throws.
    */
   private async chargeOutsideLimit(owner: string, agent: string, usd: number): Promise<void> {
     if (!(usd > 0)) return;
-    const { db } = this.config;
     try {
-      const { rows: [limit] } = await db.query(`
-        select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, to_char(spend_day, 'YYYY-MM-DD') as spend_day, spend_before
-        from builder_agents where owner = $1`, [owner, agent]);
-      // Set on each day's first message (admit): a turn drawing has had one.
-      if (!limit?.current) {
-        console.error(JSON.stringify({ type: "builder_spend_uncounted", owner, usd }));
-        return;
-      }
-      const [spent, previews] = await Promise.all([this.agentSpent(agent), previewSpent(db, owner)]);
-      const before = Number(limit.spend_before) + spent + usd;
-      await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.max(0, Math.round((this.limits.dailyUsd - previews - before) * 1e6) / 1e6) } }, INPUTS_CALL_MS, "set the agent's spend limit");
-      await db.query("update builder_agents set spend_before = $3 where owner = $1 and spend_agent = $2", [owner, agent, before]);
-      void recordBuilderSpend(db, owner, agent, limit.spend_day, before);
+      const day = await this.spendLocked(owner, async sql => {
+        const { rows: [limit] } = await sql.query(`
+          select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, to_char(spend_day, 'YYYY-MM-DD') as spend_day, spend_before
+          from builder_agents where owner = $1`, [owner, agent]);
+        if (!limit?.current) {
+          await sql.query(`
+            insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
+            on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [owner, usd]);
+          console.log(JSON.stringify({ type: "builder_spend_owed", owner, usd, why: "no limit today" }));
+          return null;
+        }
+        let spent: number | null = null;
+        try { spent = await this.agentSpent(agent); }
+        catch (error) { console.error(JSON.stringify({ type: "builder_spend_counter_unread", owner, error: clipError(error, 200) })); }
+        const before = Number(limit.spend_before) + (spent ?? 0) + usd;
+        await sql.query("update builder_agents set spend_before = $3 where owner = $1 and spend_agent = $2", [owner, agent, before]);
+        // The counter unread: it counts on, beside what was added.
+        if (spent === null) return { day: limit.spend_day as string, before };
+        const previews = await previewsToday(sql, owner);
+        try {
+          await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.max(0, Math.round((this.limits.dailyUsd - previews - before) * 1e6) / 1e6) } }, INPUTS_CALL_MS, "set the agent's spend limit");
+        } catch (error) {
+          console.error(JSON.stringify({ type: "builder_spend_limit_unset", owner, error: clipError(error, 200) }));
+        }
+        return { day: limit.spend_day as string, before };
+      });
+      if (day) void recordBuilderSpend(this.config.db, owner, agent, day.day, day.before);
     } catch (error) {
       console.error(JSON.stringify({ type: "builder_spend_charge_failed", owner, usd, error: clipError(error, 200) }));
     }
@@ -556,53 +601,90 @@ export class Builder {
 
   /**
    * draw_picture: a bot's picture or banner drawn by camelRun (images.generate) as a JPEG, written into the agent's own
-   * workspace (/workspace/drawings/), its cost counted in the person's day (chargeOutsideLimit). Refused past
-   * DRAW_LIMITS.perRun in one run of the agent, or when the day's budget can't pay for it. Made once per call:
-   * camelRun's retry of the same call answers what was drawn.
+   * workspace (/workspace/drawings/), its cost counted in the person's day (chargeOutsideLimit). Each call claims its
+   * slot first, under the owner's spend lock and by its call's key (so camelRun's retry of it answers what was drawn,
+   * never draws again): at most DRAW_LIMITS.perTurn since the person's latest message (a turn, resumed after a card or
+   * not), and only while the day's budget, less the drawings still under way, pays for one more. A drawing that fails
+   * gives its slot back.
    */
-  private async drawPicture(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner" }, context: ToolContext) {
+  private async drawPicture(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner"; quality?: "low" | "medium" | undefined }, context: ToolContext) {
     const { db } = this.config;
-    const key = `${caller.agent}:${context.idempotencyKey}`;
-    const done = (await db.query("select result from builder_calls where key = $1 and result is not null", [key])).rows[0];
-    if (done) return done.result;
-    const run = context.identity?.requestId ?? "run";
-    const tool = `draw_picture:${run}`.slice(0, 200);
-    const { rows: [{ n }] } = await db.query("select count(*)::int as n from builder_calls where owner = $1 and tool = $2 and result is not null", [caller.owner, tool]);
-    if (n >= DRAW_LIMITS.perRun) throw new Error(`That's ${DRAW_LIMITS.perRun} pictures in this turn, enough for now: show the person what you drew, and ask what to change before drawing more.`);
     const prompt = args.prompt.trim().slice(0, DRAW_LIMITS.promptCharacters);
     if (!prompt) throw new Error("Say what to draw: a prompt");
-    const left = this.limits.dailyUsd - await this.builderSpent(caller.owner) - await previewSpent(db, caller.owner);
-    if (left < imageEstimate({ prompt, quality: DRAW_LIMITS.quality })) throw new Error(`${dailyBuilderLimit(this.limits.dailyUsd)} No more pictures until then.`);
+    const quality = args.quality ?? DRAW_LIMITS.quality;
+    const key = `${caller.agent}:${context.idempotencyKey}`;
+    const claim = randomBytes(12).toString("base64url");
+    const estimate = imageEstimate({ prompt, quality });
+    for (const until = Date.now() + ONCE_WAIT_MS * 3; ; await new Promise(resolve => setTimeout(resolve, ONCE_POLL_MS * 2))) {
+      const got = await this.spendLocked(caller.owner, async sql => {
+        const { rows: [known] } = await sql.query(`select result, created_at < now() - interval '${ONCE_STALE}' as stale from builder_calls where key = $1`, [key]);
+        if (known?.result) return { done: known.result };
+        // The same call again while it draws: wait for it (a claim left by a process that died is taken over).
+        if (known && !known.stale) return { busy: true as const };
+        const since = "coalesce((select max(at) from builder_sends where owner = $1), now() - interval '1 hour')";
+        const { rows: [taken] } = await sql.query(`
+          select count(*)::int as n, count(*) filter (where result is null)::int as drawing from builder_calls
+          where owner = $1 and tool = 'draw_picture' and key <> $2 and created_at >= ${since}`, [caller.owner, key]);
+        if (taken.n >= DRAW_LIMITS.perTurn) throw new Error(`That's ${DRAW_LIMITS.perTurn} pictures in this turn, enough for now: show the person what you drew, and ask what to change before drawing more.`);
+        const left = this.limits.dailyUsd - await this.builderSpent(caller.owner, sql) - await previewsToday(sql, caller.owner) - taken.drawing * estimate;
+        if (left < estimate) throw new Error(`${dailyBuilderLimit(this.limits.dailyUsd)} No more pictures until then.`);
+        await sql.query(`
+          insert into builder_calls (key, owner, tool, claim) values ($1, $2, 'draw_picture', $3)
+          on conflict (key) do update set claim = excluded.claim, created_at = now()`, [key, caller.owner, claim]);
+        return { drawing: taken.n + 1 };
+      });
+      if ("done" in got) return got.done;
+      if ("drawing" in got) return this.drawClaimed(caller, { prompt, kind: args.kind, quality }, key, claim, got.drawing);
+      if (Date.now() > until) throw new Error("This picture is still being drawn: wait for it, then look in /workspace/drawings");
+    }
+  }
+
+  /** A drawing whose slot is claimed (drawPicture): drawn, charged, written into the workspace, and kept for its call. */
+  private async drawClaimed(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner"; quality: "low" | "medium" }, key: string, claim: string, drawing: number) {
+    const { db } = this.config;
+    const release = () => db.query("delete from builder_calls where key = $1 and claim = $2 and result is null", [key, claim]).catch(() => {});
     let made;
     try {
-      made = await this.agents.images.generate(prompt, {
-        format: DRAW_LIMITS.format, quality: DRAW_LIMITS.quality, size: DRAW_SIZES[args.kind],
+      made = await this.agents.images.generate(args.prompt, {
+        format: DRAW_LIMITS.format, quality: args.quality, size: DRAW_SIZES[args.kind],
         subject: caller.owner, context: { builder: "user", agent: caller.agent }, signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
       });
     } catch (error) {
+      await release();
       const { status, code } = error as { status?: number; code?: string };
       console.error(JSON.stringify({ type: "builder_draw_failed", owner: caller.owner, status, code, error: clipError(error, 200) }));
       // camelRun's words for a refusal name the categories, never the prompt.
       if (code === "IMAGE_REFUSED") throw new Error(`The picture was refused: ${(error as Error).message}. Draw something else.`);
-      if (code === "IMAGE_UNAVAILABLE") throw new Error("Drawing pictures isn't available right now");
+      if (code === "IMAGE_UNAVAILABLE" || status === 402) throw new Error("Drawing pictures isn't available right now.");
+      if (status === 429) throw new Error("camelRun is busy; try again in a moment");
       throw new Error("Drawing the picture failed; try again in a moment");
     }
+    // Billed once camelRun answers: charged whatever comes next.
     await this.chargeOutsideLimit(caller.owner, caller.agent, Number(made.costUsd ?? 0));
-    const image = made.images[0];
-    if (typeof image?.data !== "string") throw new Error("Drawing the picture failed; try again in a moment");
-    const data = Buffer.from(image.data, "base64");
-    // Into its own workspace, where it presents it and the look tools read it.
-    const mount = (await this.agents.runtime.mounts(caller.agent)).find(entry => entry.path === WORKSPACE);
-    if (!mount) throw new Error("No workspace to draw into");
-    const name = `${createHash("sha256").update(key).digest("hex").slice(0, 12)}-${args.kind}.jpg`;
-    const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), DRAW_LIMITS.folder, name].join("/");
-    await this.agents.runtime.volume(mount.volumeId).write(inVolume, data, { contentType: image.contentType || "image/jpeg" });
-    const result = { path: `${WORKSPACE}/${DRAW_LIMITS.folder}/${name}`, kind: args.kind, size: DRAW_SIZES[args.kind], kb: Math.ceil(data.byteLength / 1024), costUsd: made.costUsd, drawnThisTurn: n + 1, perTurn: DRAW_LIMITS.perRun };
-    await db.query("insert into builder_calls (key, owner, tool, claim, result) values ($1, $2, $3, 'drawn', $4) on conflict (key) do nothing", [key, caller.owner, tool, JSON.stringify(result)]);
-    this.pruneCalls();
-    return result;
+    try {
+      const image = made.images[0];
+      if (typeof image?.data !== "string") throw new Error("Drawing the picture failed; try again in a moment");
+      const data = Buffer.from(image.data, "base64");
+      // Into its own workspace, where it presents it and the look tools read it.
+      const mount = (await this.agents.runtime.mounts(caller.agent)).find(entry => entry.path === WORKSPACE);
+      if (!mount) throw new Error("No workspace to draw into");
+      const name = `${createHash("sha256").update(key).digest("hex").slice(0, 12)}-${args.kind}.jpg`;
+      const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), DRAW_LIMITS.folder, name].join("/");
+      await this.agents.runtime.volume(mount.volumeId).write(inVolume, data, { contentType: image.contentType || "image/jpeg" });
+      const fits = data.byteLength <= PROFILE_LIMITS.imageBytes;
+      const result = {
+        path: `${WORKSPACE}/${DRAW_LIMITS.folder}/${name}`, kind: args.kind, size: DRAW_SIZES[args.kind], quality: args.quality, kb: Math.ceil(data.byteLength / 1024),
+        costUsd: made.costUsd, drawnThisTurn: drawing, perTurn: DRAW_LIMITS.perTurn,
+        ...(fits ? {} : { tooLarge: `Over the ${PROFILE_LIMITS.imageBytes / 1024} KB a look takes: draw it again with quality "low", which comes out smaller` }),
+      };
+      await db.query("update builder_calls set result = $3 where key = $1 and claim = $2", [key, claim, JSON.stringify(result)]);
+      this.pruneCalls();
+      return result;
+    } catch (error) {
+      await release();
+      throw error;
+    }
   }
-
   /**
    * GET /api/builder: the user's chat route, their agent's id (null until the chat is first opened: this does not make
    * it) and the bot open in it.
@@ -637,29 +719,36 @@ export class Builder {
       const wait = Math.max(1, Math.ceil((new Date(recent.first).getTime() + windowMs - Date.now()) / 60_000));
       return `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`;
     }
-    const { rows: [limit] } = await db.query(`
-      select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, to_char(spend_day, 'YYYY-MM-DD') as spend_day, spend_agent,
-        spend_usd, spend_before
+    // The day before's last reading (or a previous agent's), before a reset below starts its counter again: outside the
+    // lock, as it waits on camelRun (SPEND_LIMITS.closeReadMs at most) and records with a connection of its own.
+    const { rows: [last] } = await db.query(`
+      select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, to_char(spend_day, 'YYYY-MM-DD') as spend_day, spend_agent, spend_before
       from builder_agents where owner = $1`, [owner, agent]);
-    const closing = limit && !limit.current && limit.spend_agent && limit.spend_day ? this.closeSpendDay(owner, limit) : null;
-    const previews = await previewSpent(db, owner);
-    // Today's spend under earlier limits: kept when the budget changed mid-day, gone on a new day (or a new agent).
-    let before = 0;
-    if (limit?.current) {
-      before = Number(limit.spend_before);
-      const spent = await this.agentSpent(agent);
-      void recordBuilderSpend(db, owner, agent, limit.spend_day, before + spent);
-      if (before + spent + previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
-      if (Number(limit.spend_usd) === dailyUsd) return this.counted(owner, source);
-      // The budget changed since the limit was set (a deploy raised or lowered it): set again, counting on from here.
-      before += spent;
-    } else if (previews >= dailyUsd) return this.overBudget(owner, dailyUsd);
-    // The day before's last reading, before the reset below starts its counter again.
-    await closing;
-    // The limit set again, counting from zero, to what previews and today's earlier limits left of the day's.
-    await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.round((dailyUsd - previews - before) * 1e6) / 1e6 } }, INPUTS_CALL_MS, "set the agent's spend limit");
-    await db.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2, spend_usd = $3, spend_before = $4 where owner = $1", [owner, agent, dailyUsd, before]);
-    return this.counted(owner, source);
+    if (last && !last.current && last.spend_agent && last.spend_day) await this.closeSpendDay(owner, last);
+    // Under the owner's spend lock: a drawing charged meanwhile (chargeOutsideLimit) is never lost to a reset here.
+    const admitted = await this.spendLocked(owner, async sql => {
+      const { rows: [limit] } = await sql.query(`
+        select spend_day = (now() at time zone 'utc')::date and spend_agent = $2 as current, to_char(spend_day, 'YYYY-MM-DD') as spend_day, spend_agent,
+          spend_usd, spend_before
+        from builder_agents where owner = $1`, [owner, agent]);
+      const previews = await previewsToday(sql, owner);
+      // Today's spend under earlier limits: kept when the budget changed mid-day, gone on a new day (or a new agent).
+      let before = 0;
+      if (limit?.current) {
+        before = Number(limit.spend_before);
+        const spent = await this.agentSpent(agent);
+        void recordBuilderSpend(db, owner, agent, limit.spend_day, before + spent);
+        if (before + spent + previews >= dailyUsd) return "over" as const;
+        if (Number(limit.spend_usd) === dailyUsd) return "counted" as const;
+        // The budget changed since the limit was set (a deploy raised or lowered it): set again, counting on from here.
+        before += spent;
+      } else if (previews >= dailyUsd) return "over" as const;
+      // The limit set again, counting from zero, to what previews and today's earlier limits left of the day's.
+      await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(agent)}/configuration`, { spendLimit: { usd: Math.round((dailyUsd - previews - before) * 1e6) / 1e6 } }, INPUTS_CALL_MS, "set the agent's spend limit");
+      await sql.query("update builder_agents set spend_day = (now() at time zone 'utc')::date, spend_agent = $2, spend_usd = $3, spend_before = $4 where owner = $1", [owner, agent, dailyUsd, before]);
+      return "counted" as const;
+    });
+    return admitted === "over" ? this.overBudget(owner, dailyUsd) : this.counted(owner, source);
   }
 
   /**
@@ -703,8 +792,8 @@ export class Builder {
   }
 
   /** What the owner's camel-builder turns spent today: none until its limit is set for the day (admit). */
-  private async builderSpent(owner: string): Promise<number> {
-    const { rows: [row] } = await this.config.db.query(
+  private async builderSpent(owner: string, sql: Pick<Sql, "query"> = this.config.db): Promise<number> {
+    const { rows: [row] } = await sql.query(
       "select agent, spend_before from builder_agents where owner = $1 and spend_agent = agent and spend_day = (now() at time zone 'utc')::date", [owner]);
     return row ? Number(row.spend_before) + await this.agentSpent(row.agent) : 0;
   }
@@ -1708,12 +1797,14 @@ export class Builder {
         },
       }),
       draw_picture: tool({
-        description: `Draw a bot's picture (\`kind: "picture"\`, square) or banner (\`"banner"\`, wide: Discord shows about 5:2 of it, so keep what matters in the middle) from a \`prompt\`: a JPEG in your workspace, small enough for its look. Show it to the person with present_file, then set it by its \`path\` (set_bot_profile on the camel app, set_app_pictures under its own app). Each costs 1-5¢ of the person's daily budget; ${DRAW_LIMITS.perRun} at most in one turn. Never other bots' logos, real people, brands or Discord's marks.`,
+        description: `Draw a bot's picture (\`kind: "picture"\`, square) or banner (\`"banner"\`, wide: Discord shows about 5:2 of it, so keep what matters in the middle) from a \`prompt\`: a JPEG in your workspace, small enough for its look. Show it to the person with present_file, then set it by its \`path\` (set_bot_profile on the camel app, set_app_pictures under its own app). Each costs 1-5¢ of the person's daily budget; ${DRAW_LIMITS.perTurn} at most in one turn. \`quality: "low"\` draws a smaller file (for one too large to set). Never other bots' logos, real people, brands or Discord's marks.`,
         input: schema.Object({
           prompt: schema.String({ description: "What to draw, in words", maxLength: DRAW_LIMITS.promptCharacters }),
           kind: schema.Union([schema.Literal("picture"), schema.Literal("banner")]),
+          quality: schema.Optional(schema.Union([schema.Literal("medium"), schema.Literal("low")])),
         }),
-        // camelRun honours a remote tool's own deadline (120 s at most): a picture takes about 10 s, a complex one longer.
+        // camelRun honours a remote tool's own deadline (120 s at most): a picture takes about 10 s, a complex one longer
+        // (past that, the drawing goes on here and is charged; camelRun's retry of the call answers it).
         timeoutMs: 120_000,
         execute: async (args, context) => this.drawPicture(await this.caller(context.identity), args, context),
       }),

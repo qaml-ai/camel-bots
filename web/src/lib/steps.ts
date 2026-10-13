@@ -38,8 +38,8 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
     const [verb, doing, did] = args.clear === true ? ["remove", "Removing", "Removed"] : ["change", "Changing", "Changed"];
     return part.state === "input_required" ? `Waiting for you to ${verb} its look` : failed ? `Didn't ${verb} its look` : done ? `${did} its look in Discord` : `${doing} its look in Discord`;
   }
-  // Its drawing tool (and camelRun's image builtin), and how it shows what it drew (the image then shows in its message).
-  if (name === "draw_picture" || name === "generate_image") return failed ? "Didn't draw an image" : done ? "Drew an image" : "Drawing an image";
+  // Its drawing tool, and how it shows what it drew (the image then shows in its message).
+  if (name === "draw_picture") return failed ? "Didn't draw an image" : done ? "Drew an image" : "Drawing an image";
   if (name === "present_file") {
     const what = /\.(png|jpe?g|gif|webp)$/i.test(raw ?? "") ? "the image" : "a file";
     return failed ? `Didn't show you ${what}` : done ? `Showed you ${what}` : `Showing you ${what}`;

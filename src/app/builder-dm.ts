@@ -24,7 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, FILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, containsToken, imageType, MessageFlags, ResponseType, type BotDirectory, type DiscordRest, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
 import { MAX_MESSAGE, dailyBuilderLimit, led, type Builder } from "../api/builder.ts";
 import { ownWords, releaseTeamMessages, teamMessageDm } from "../api/team-messages.ts";
 import type { Bots } from "../api/bots.ts";
@@ -73,6 +73,8 @@ const APPROVALS: Record<string, { verb: string; yes: string; no: string; danger?
   set_bot_profile: { verb: "Change the look of", yes: "Change it", no: "Not now" },
   set_app_pictures: { verb: "Change", yes: "Change it", no: "Not now" },
 };
+/** The most a look's picture or banner can be (PROFILE_LIMITS.imageBytes, MAX_IMAGE_BYTES). */
+const LOOK_BYTES = Math.max(PROFILE_LIMITS.imageBytes, MAX_IMAGE_BYTES);
 
 /**
  * What a set_app_pictures call changes, in words: "picture", "banner" or "picture and banner", and whether it only
@@ -501,7 +503,13 @@ export class BuilderDm {
     for (const input of pending) {
       if (turn.inputs[input.id]) continue;
       const { content, components, tool, bot } = await this.card(turn.owner, input);
-      const sent = await this.say(turn.channel, content, components, await this.cardPictures(turn, input, shown));
+      // With the pictures it sets; if Discord won't take them, the card all the same.
+      const pictures = await this.cardPictures(turn, input, shown);
+      const sent = await this.say(turn.channel, content, components, pictures).catch(error => {
+        if (!pictures.length) throw error;
+        console.error(JSON.stringify({ type: "builder_dm_card_pictures_failed", turn: turn.id, error: (error as Error).message }));
+        return this.say(turn.channel, content, components);
+      });
       turn.inputs[input.id] = { message: sent.id, content, ...(tool ? { tool } : {}), ...(bot ? { bot } : {}) };
       await this.options.db.query("update builder_dm_turns set inputs = jsonb_set(inputs, array[$2], $3::jsonb), updated_at = now() where id = $1", [turn.id, input.id, JSON.stringify(turn.inputs[input.id])]);
     }
@@ -520,7 +528,8 @@ export class BuilderDm {
     for (const [kind, path] of [["picture", args.avatar], ["banner", args.banner]] as const) {
       if (typeof path !== "string" || path === "none" || shown.has(path)) continue;
       try {
-        const data = await this.options.camelRun.download(turn.agent, { path }, FILE_LIMITS.bytes);
+        // A look's picture is 700 KB at most (LOOK_BYTES): one larger is refused when the call runs, so isn't shown.
+        const data = await this.options.camelRun.download(turn.agent, { path }, LOOK_BYTES);
         const type = imageType(data) ?? (data.length > 12 && Buffer.from(data.subarray(8, 12)).toString("latin1") === "WEBP" ? "image/webp" : null);
         if (!type) continue;
         files.push({ name: `new-${kind}.${type.split("/")[1]!.replace("jpeg", "jpg")}`, data, contentType: type });
