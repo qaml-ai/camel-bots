@@ -1557,6 +1557,8 @@ export interface components {
                 emoji: string;
                 /** @description The signed-in user owns it */
                 mine: boolean;
+                /** @description Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji */
+                picture?: string | null;
             } | null;
             /** @description The other camel bots there: they reply with the identity's name and picture */
             others: {
@@ -1565,6 +1567,8 @@ export interface components {
                 emoji: string;
                 /** @description The signed-in user owns it */
                 mine: boolean;
+                /** @description Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji */
+                picture?: string | null;
             }[];
             /**
              * @description Why: the first bot added there with a look, or none there has one (camel's own)

@@ -4970,6 +4970,11 @@
               "mine": {
                 "type": "boolean",
                 "description": "The signed-in user owns it"
+              },
+              "picture": {
+                "description": "Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji",
+                "nullable": true,
+                "type": "string"
               }
             },
             "required": [
@@ -4996,6 +5001,11 @@
                 "mine": {
                   "type": "boolean",
                   "description": "The signed-in user owns it"
+                },
+                "picture": {
+                  "description": "Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji",
+                  "nullable": true,
+                  "type": "string"
                 }
               },
               "required": [

@@ -87,8 +87,9 @@ function versionSources(entry: MockBot, number: number): Record<string, string> 
 function serverBots(guildId: string) {
   const mine = state.bots.filter((entry) => !entry.bot.app && entry.bot.bindings.some((binding) => binding.guildId === guildId)).reverse();
   return [
-    ...(OTHER_BOTS[guildId] ?? []).map((other) => ({ ...other, mine: false })),
-    ...mine.map((entry) => ({ id: entry.bot.id, name: entry.bot.name, emoji: entry.bot.avatarEmoji, hasProfile: !!entry.profile, mine: true })),
+    ...(OTHER_BOTS[guildId] ?? []).map((other) => ({ ...other, mine: false, picture: null as string | null })),
+    // Its look's picture, else its uploaded one, as the server gives a row's picture.
+    ...mine.map((entry) => ({ id: entry.bot.id, name: entry.bot.name, emoji: entry.bot.avatarEmoji, hasProfile: !!entry.profile, mine: true, picture: entry.profile?.avatarUrl ?? entry.bot.picture ?? null })),
   ];
 }
 function identityIn(guildId: string) {

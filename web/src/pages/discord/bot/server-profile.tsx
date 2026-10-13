@@ -338,12 +338,16 @@ function ServerLine({ bot, profile, server, onSwitchApp }: { bot: Bot; profile: 
   const ownApp = shown && !isMe;
   return (
     <li className="grid gap-1.5 rounded-md bg-muted px-3 py-2.5 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        {shown ? <span aria-hidden>{shown.emoji}</span> : <CamelAvatar className="size-5" />}
-        <span className="min-w-0 flex-1">
+      {/* On a phone, its chip goes under the heading, so the heading keeps the row's width. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {/* The bot that shows: its picture (its look's, or one uploaded), else its emoji. */}
+        {shown ? shown.picture ? <BotPicture picture={shown.picture} emoji={shown.emoji} className="size-5 text-[20px]" /> : <span aria-hidden>{shown.emoji}</span> : <CamelAvatar className="size-5" />}
+        <span className="min-w-0 flex-1 max-sm:basis-[calc(100%-1.75rem)]">
           <strong className="font-semibold text-dc-strong">{where}:</strong> {headline}
         </span>
-        <StateChip server={server} />
+        <span className="contents max-sm:block max-sm:pl-7">
+          <StateChip server={server} />
+        </span>
       </div>
       {detail ? (
         <p className="text-[13px] text-muted-foreground">
@@ -352,9 +356,20 @@ function ServerLine({ bot, profile, server, onSwitchApp }: { bot: Bot; profile: 
             <>
               {" "}
               Or{" "}
-              <button type="button" onClick={onSwitchApp} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+              {/* Words in the sentence that wrap with it (a <button> can't), so its "." never sits alone on a line. */}
+              <span
+                role="button"
+                tabIndex={0}
+                onClick={onSwitchApp}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  onSwitchApp();
+                }}
+                className="cursor-pointer rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
                 connect your own Discord app for {bot.name}
-              </button>
+              </span>
               .
             </>
           ) : null}

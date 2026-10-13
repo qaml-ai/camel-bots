@@ -380,7 +380,8 @@ export const botProfileSchema = z.object({
   updatedAt: z.string(),
 });
 export type BotProfile = z.infer<typeof botProfileSchema>;
-const serverBotSchema = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean() });
+/** `picture`: its look's picture, else (yours) its uploaded one; null or absent (an older API): its emoji. */
+const serverBotSchema = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean(), picture: z.string().nullable().optional() });
 export const serverIdentitySchema = z.object({
   guildId: z.string(),
   guildName: z.string().nullable(),

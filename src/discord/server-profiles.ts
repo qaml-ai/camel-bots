@@ -229,9 +229,9 @@ export interface ServerStatus {
   guildId: string;
   guildName: string | null;
   /** The bot whose profile the server shows (or should), null for camel's own. */
-  identity: { id: string; name: string; emoji: string; mine: boolean } | null;
+  identity: { id: string; name: string; emoji: string; mine: boolean; picture?: string | null } | null;
   /** The other camel bots there, whoever owns them. */
-  others: Array<{ id: string; name: string; emoji: string; mine: boolean }>;
+  others: Array<{ id: string; name: string; emoji: string; mine: boolean; picture?: string | null }>;
   /** Why: the `first` bot added there with a look (on `identityAddedAt`), or `none` there has one (camel's own). */
   reason: "first" | "none";
   /** When the identity bot was added there; null: not known (added before such times were kept). */
@@ -256,6 +256,14 @@ export interface ServerStatus {
   retryAt: string | null;
   /** partial: the link that grants camel what every camel bot there asks for, Change Nickname with it, for someone who manages it. */
   grantUrl: string | null;
+}
+
+/**
+ * A server's bot's picture, for its row: its look's picture (what Discord shows, public anyway), else, for the
+ * viewer's own bot, its uploaded picture in Camel; null: its emoji.
+ */
+function pictureOf(entry: { bot: string; owner: string; pictureHash: string | null; profile: Record<string, any> | null }, viewer: string): string | null {
+  return pictureUrl(entry.bot, entry.profile?.avatar_hash ?? null) ?? (entry.owner === viewer ? pictureUrl(entry.bot, entry.pictureHash) : null);
 }
 
 /** Names in a list, as people say them: "a", "a and b", "a, b and c". */
@@ -382,13 +390,13 @@ export class ServerProfiles {
   // Servers.
 
   /** The shared app's camel bots in a server, oldest there first (byAdded). */
-  async #serverBots(sql: Sql | Db, guild: Snowflake): Promise<Array<ServerBot & { owner: string; emoji: string; profile: Record<string, any> | null }>> {
+  async #serverBots(sql: Sql | Db, guild: Snowflake): Promise<Array<ServerBot & { owner: string; emoji: string; pictureHash: string | null; profile: Record<string, any> | null }>> {
     const { rows } = await sql.query(`
-      select g.bot, d.name, case when g.added_known then g.created_at end as created_at, a.created_at as made_at, a.owner, a.avatar_emoji, p.display_name, p.bio, p.avatar_hash, p.banner_hash, p.bot is not null as has_profile
+      select g.bot, d.name, case when g.added_known then g.created_at end as created_at, a.created_at as made_at, a.owner, a.avatar_emoji, a.picture_hash, p.display_name, p.bio, p.avatar_hash, p.banner_hash, p.bot is not null as has_profile
       from discord_bindings g join discord_bots d using (bot) join app_bots a using (bot) left join bot_profiles p using (bot)
       where g.guild = $1 and d.app is null`, [guild]);
     return rows.map(row => ({
-      bot: row.bot, name: row.name, boundAt: row.created_at, madeAt: row.made_at, hasProfile: row.has_profile, owner: row.owner, emoji: row.avatar_emoji,
+      bot: row.bot, name: row.name, boundAt: row.created_at, madeAt: row.made_at, hasProfile: row.has_profile, owner: row.owner, emoji: row.avatar_emoji, pictureHash: row.picture_hash ?? null,
       profile: row.has_profile ? row : null,
     })).sort(byAdded);
   }
@@ -440,9 +448,9 @@ export class ServerProfiles {
             ? `remove ${shown.name}'s look (that changes ${shown.name} in all its servers), or remove ${shown.name} from this server`
             : `${shown.name}'s owner can remove its look, or someone who manages this server can remove ${shown.name}`}. Or connect your own Discord app for this bot.`
           : null,
-        identity: shown ? { id: shown.bot, name: shown.name, emoji: shown.emoji, mine: shown.owner === viewer } : null,
+        identity: shown ? { id: shown.bot, name: shown.name, emoji: shown.emoji, mine: shown.owner === viewer, picture: pictureOf(shown, viewer) } : null,
         withLook: ahead ? { id: ahead.bot, name: ahead.name } : null,
-        others: bots.filter(entry => entry.bot !== shown?.bot).map(entry => ({ id: entry.bot, name: entry.name, emoji: entry.emoji, mine: entry.owner === viewer })),
+        others: bots.filter(entry => entry.bot !== shown?.bot).map(entry => ({ id: entry.bot, name: entry.name, emoji: entry.emoji, mine: entry.owner === viewer, picture: pictureOf(entry, viewer) })),
         state: done && !row.error ? "applied" : partial ? "partial" : row.error && !row.due_at ? "failed" : "pending",
         error: partial ? nameRefused(member) : row.error ?? null,
         appliedAt: row.applied_at ? new Date(row.applied_at).toISOString() : null,

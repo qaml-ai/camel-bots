@@ -126,7 +126,8 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     const picture = await profiles.picture(pebble, view!.avatarUrl!.split("/").pop()!);
     assert.equal(`data:${picture!.type};base64,${picture!.bytes.toString("base64")}`, avatar);
     const [server] = await profiles.servers(pebble, ANA);
-    assert.deepEqual([server.identity, server.state, server.error], [{ id: pebble, name: "pebble", emoji: "🪨", mine: true }, "applied", null]);
+    // Its row's picture is its look's.
+    assert.deepEqual([server.identity, server.state, server.error], [{ id: pebble, name: "pebble", emoji: "🪨", mine: true, picture: view!.avatarUrl }, "applied", null]);
     assert.equal((await row(G1)).applied_bot, pebble);
     // Why it's shown: the first bot added there with a look (when, as data; the words say no date).
     const addedAt = (await db.query("select created_at from discord_bindings where guild = $1 and bot = $2", [G1, pebble])).rows[0].created_at.toISOString();
@@ -147,7 +148,9 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     await run();
     assert.equal(patches(G1).length, 2);
     const shared = (await profiles.servers(mochi, BO))[0];
-    assert.deepEqual([shared.identity?.id, shared.identity?.mine, shared.others], [pebble, false, [{ id: mochi, name: "mochi", emoji: "🎲", mine: true }]]);
+    // Each with its look's picture (pebble's is public in Discord anyway).
+    assert.deepEqual([shared.identity?.id, shared.identity?.mine, shared.others.map(({ picture: _, ...other }) => other)], [pebble, false, [{ id: mochi, name: "mochi", emoji: "🎲", mine: true }]]);
+    assert.match(shared.others[0]!.picture!, /^\/bot-pictures\/b0000000000000002\//);
     // Why, on each bot's page: pebble was added first with a look; mochi isn't shown, and what would change that.
     // Someone else's bot: its owner can remove its look, or a server manager the bot (never who owns it).
     const notShown = "This bot shows as pebble here, because pebble was added here first. To show this bot's look here, pebble's owner can remove its look, or someone who manages this server can remove pebble. Or connect your own Discord app for this bot.";
@@ -174,7 +177,7 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     assert.match(mochiAvatar, /^data:image\/gif;base64,/);
     assert.equal((await row(G1)).applied_bot, mochi);
     const now = (await profiles.servers(pebble, ANA))[0];
-    assert.deepEqual([now.identity, now.reason], [{ id: mochi, name: "mochi", emoji: "🎲", mine: false }, "first"]);
+    assert.deepEqual([{ ...now.identity, picture: undefined }, now.reason], [{ id: mochi, name: "mochi", emoji: "🎲", mine: false, picture: undefined }, "first"]);
     // A look again for pebble: added first, so it's pebble's again (no one picks).
     await profiles.save(pebble, ANA, { displayName: "Pebble the Scorekeeper", avatar, bio: "I keep score." });
     await run();

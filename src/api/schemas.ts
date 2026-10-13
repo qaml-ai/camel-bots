@@ -356,7 +356,7 @@ export const BotProfile = z.object({
   displayName: z.string().nullable(), bio: z.string().nullable(), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "BotProfile" });
-const ServerBot = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean().describe("The signed-in user owns it") });
+const ServerBot = z.object({ id: z.string(), name: z.string(), emoji: z.string(), mine: z.boolean().describe("The signed-in user owns it"), picture: z.string().nullable().optional().describe("Its look's picture, else (yours) its uploaded picture in Camel; null: its emoji") });
 export const ServerIdentity = z.object({
   guildId: snowflake, guildName: z.string().nullable(),
   identity: ServerBot.nullable().describe("The bot whose profile the server shows (or will): the first added there with one; null: camel's own"),
