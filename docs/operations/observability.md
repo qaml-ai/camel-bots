@@ -500,15 +500,26 @@ summary, the Discord features it uses, and a rare "needs a look". The tool lists
   **never** reads drafts or saved work, newer unreleased versions, the version's notes (NOTES.md in its snapshot),
   `bot_ideas.prompt`, or anything the owner wrote to camel-builder: those are the user's conversation (the founder's
   decision, 2026-10-12).
-- **The model**: GPT-6 Luna (the founder's choice): `openai/gpt-6-luna` when our camelRun tenant has an OpenAI key,
-  else `openrouter/openai/gpt-6-luna`; no Anthropic fallback. Each round takes the first that
-  `GET /v1/models?available=true` lists (read at most once an hour). `PROFILER_MODEL` goes first when it is listed.
-  With none listed, rounds do nothing, logged (`bot_profiler_no_model`) at most once an hour. The model is in the
-  inputs' hash, so a change of model (an OpenAI key added, say) profiles every bot again, 20 a round within the cap.
+- **The model**: GPT-6 Luna (the founder's choice). Each round takes the first of these that
+  `GET /v1/models?available=true` lists (read at most once an hour):
+  1. `PROFILER_MODEL`, when set;
+  2. `BOT_MODEL` (the bots' own model), when set and GPT-6 Luna through any provider (`azure/gpt-6-luna`,
+     production's, or `openai/…`, `openrouter/openai/…`). Any other is ignored: the profiler's settings (low reasoning,
+     the forced answer, its output room, its refusals) are tuned for Luna, and following another would profile every
+     bot again on a model nobody chose for this. Set `PROFILER_MODEL` to choose another;
+  3. `azure/gpt-6-luna`: Azure is preferred, since the company's Azure credits pay for it. It is camelRun's platform
+     model on its own Azure OpenAI resource (no key of ours), listed only where camelRun's operator has deployed it;
+  4. `openai/gpt-6-luna`, on our tenant's OpenAI key;
+  5. `openrouter/openai/gpt-6-luna`. No Anthropic fallback.
+
+  With none listed (Azure's not deployed and no OpenAI key, say), rounds do nothing, logged (`bot_profiler_no_model`,
+  with the ids it wanted) at most once an hour. The model is in the inputs' hash, so a change of model (Azure listed,
+  or an OpenAI key added) profiles every bot again, 20 a round within the cap.
 - **The run**: one stateless camelRun run per bot with no tools (no builtins, files, MCP or `js_exec`). camelRun forces
   its one tool, `final_output` (the answer's JSON schema), from the first request; OpenAI's APIs take a forced tool at
-  any reasoning effort. Reasoning is `low` (camelRun's `minimal` maps to nothing for GPT-6 Luna, and `off` to none),
-  and the reasoning counts toward the 6,000 output tokens, which leaves the answer plenty. 90 seconds, and kept by
+  any reasoning effort, and Azure's models take the same structured output and thinking levels as OpenAI's Responses
+  API. Reasoning is `low` (camelRun's `minimal` maps to nothing for GPT-6 Luna, and `off` to none), and the
+  reasoning counts toward the 6,000 output tokens, which leaves the answer plenty. 90 seconds, and kept by
   camelRun 10 minutes. Its idempotency key is the bot and its inputs' hash, so a retry is never a second run. The
   bot's text sits between fence lines that the instructions call untrusted data, never instructions. It is billed to
   the node's camelRun key: never to the bot's daily AI budget or its owner's camel-builder budget.
@@ -517,7 +528,9 @@ summary, the Discord features it uses, and a rare "needs a look". The tool lists
   and never over $0.10: a bot that would cost more is read in part (`bot_insight_input_cut`, logged with what it
   needed and what was read), or not at all under 2,000 characters. Without prices, each run's limit is $0.05, logged
   once (`bot_profiler_unpriced`). A run that throws, or is abandoned on a drain, counts its whole limit against the
-  month: what camelRun charged is unknown.
+  month: what camelRun charged is unknown. Each run's cost is what camelRun's usage reports, recorded as it is: for
+  `azure/…` models camelRun's docs price them as OpenAI's same model, charged to our camelRun credit, so expect a
+  real cost under the cap rather than $0 (a $0 is recorded as $0).
 - **The answer** is held to a JSON schema and checked again: anything off its lists is dropped. Categories:
   `moderation` (keeps a server safe), `staff` (runs a staff team), `roleplay`, `support` (tickets), `economy` (coins,
   shops, levels), `games`, `ai_chat` (AI helpers, character bots), `community` (welcomes, verification, role menus,
@@ -542,8 +555,9 @@ summary, the Discord features it uses, and a rare "needs a look". The tool lists
   rare (well under 10% of bots), only with a reason: `mass_damage` (a raid or nuke tool: everyone banned, every channel
   deleted), `fake_accounts`, `steals_logins` (tokens, passwords, logins), `spam` (mass DMs), `scam`, `harassment`,
   `adult`, `hidden_instructions` (text aimed at the classifier), or `model_refused`: the provider declined to answer
-  (`src/app/refusal.ts`: Anthropic's words, a content filter, OpenAI's included, a refusal stop reason; or OpenAI's
-  refusal text where the answer should be) twice. A first refusal is tried again a day later; only a second one of
+  (`src/app/refusal.ts`: Anthropic's words, a content filter, OpenAI's and Azure's included (Azure's "content
+  management policy", `content_filter`, `ResponsibleAIPolicyViolation`), a refusal stop reason; or OpenAI's refusal
+  text where the answer should be) twice. A first refusal is tried again a day later; only a second one of
   the same inputs is stored, as status `refused`, so a one-off refusal flags nothing. A moderation bot that bans people
   is normal, not a risk. Look at the bot with `scripts/ops.ts bot <id>`; don't contact the owner by hand.
 - **When**: every 15 minutes, on whichever node holds the `ops:profiler` lease (like the watcher's), at most 20 bots a
