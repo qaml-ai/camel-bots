@@ -671,7 +671,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PUT", path: "/api/apps/{appId}/client-secret", summary: "Set the app's OAuth2 client secret (checked with Discord): Add to Discord is then one Discord screen for its bot, once installRedirectUri is under its OAuth2 Redirects", body: S.AppClientSecret, response: S.DiscordApp },
   { method: "DELETE", path: "/api/apps/{appId}/client-secret", summary: "Remove the app's client secret: its bot's page picks channels itself", response: S.DiscordApp },
   { method: "POST", path: "/api/apps/{appId}/refresh", summary: "Read the app's profile and intents from Discord again; the bot it runs follows its name", response: S.DiscordApp },
-  { method: "POST", path: "/api/apps/{appId}/message-content", summary: "Switch the Message Content intent on (apps in fewer than 100 servers)", response: S.DiscordApp },
+  { method: "POST", path: "/api/apps/{appId}/message-content", summary: "Switch the Message Content intent on (until the app needs Discord's privileged-intent review)", response: S.DiscordApp },
   { method: "GET", path: "/api/apps/{appId}/guilds", summary: "The servers the app's bot is in", response: S.AppGuild.array() },
   { method: "DELETE", path: "/api/apps/{appId}", summary: "Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history", status: 204 },
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },

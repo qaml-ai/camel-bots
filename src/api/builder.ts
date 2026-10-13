@@ -1748,7 +1748,7 @@ export class Builder {
         },
       }),
       enable_message_content: tool({
-        description: "Switch on the Message Content intent of a bot's own Discord app (or `app`'s), so it can read ordinary messages: needed when the bot has a message handler for more than mentions. Discord lets an app do it itself while it is in fewer than 100 servers. Bots on the camel app have it already.",
+        description: "Switch on the Message Content intent of a bot's own Discord app (or `app`'s), so it can read ordinary messages: needed when the bot has a message handler for more than mentions. Discord lets an app do it itself until it needs Discord's privileged-intent review; then the person applies in the Developer Portal. Bots on the camel app have it already.",
         input: schema.Object({ bot: schema.Optional(bot), app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
@@ -1758,7 +1758,7 @@ export class Builder {
         },
       }),
       enable_server_members: tool({
-        description: "Switch on the Server Members intent of a bot's own Discord app, so it hears members join and leave (a bot with `members: true` and a member handler: welcomes, auto-roles). It lets the app see who is in its servers, so the person approves it in a card that shows this call; call it rather than asking in words, and don't call it again after a decline. Discord lets an app do it itself while it is in fewer than 100 servers; past that, the person asks Discord (the app's Bot page). Bots on the camel app can't: it has the intent only while Discord allows it. Takes the bot's id (list_bots).",
+        description: "Switch on the Server Members intent of a bot's own Discord app, so it hears members join and leave (a bot with `members: true` and a member handler: welcomes, auto-roles). It lets the app see who is in its servers, so the person approves it in a card that shows this call; call it rather than asking in words, and don't call it again after a decline. Discord lets an app do it itself until it needs Discord's privileged-intent review; then the person applies in the Developer Portal. Bots on the camel app can't: it has the intent only while Discord allows it. Takes the bot's id (list_bots).",
         input: schema.Object({ bot: botId }),
         needsApproval: true,
         execute: async (args, context) => {
