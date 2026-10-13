@@ -126,7 +126,7 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
             {own ? <StatusChip status={own.status} /> : null}
           </div>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {own ? "Your app" : "Camel's app"}. Replies as {replies}
+            {own ? "Your own app" : "Camel's app"}. Replies as {replies}
             {command ? (
               <>
                 , with <code className="font-mono text-[13px] text-foreground">{commandText(bot, command)}</code>
@@ -197,7 +197,11 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
         ) : null}
       </div>
       {own && pasting ? (
-        <div ref={tokenBox}>
+        <div ref={tokenBox} className="grid gap-2">
+          {/* Needing one, the notice above the tabs has said what a token is. */}
+          {own.status === "ready" ? (
+            <p className="text-[13px] text-muted-foreground">A token is the key Discord gives you for your app. Paste a new one here after you reset it on Discord.</p>
+          ) : null}
           <TokenField
             appId={own.id}
             submitLabel="Save"
@@ -210,10 +214,13 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
           />
         </div>
       ) : null}
+      {/* The notice above the tabs leaves Message Content to this row while Settings is open, so it shows once. */}
       {own?.status === "ready" && app && !app.messageContent && readsMessages ? (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm">
           <Info aria-hidden className="size-[18px] shrink-0 text-dc-blurple-text" />
-          <p className="min-w-[200px] flex-1">Message Content is off, so {own.name} only reads messages that mention it, reply to it, or are DMs.</p>
+          <p className="min-w-[200px] flex-1">
+            {own.name} can only read messages that mention it, reply to it, or are DMs. Discord's Message Content setting lets it read every message in its channels.
+          </p>
           <Button variant="grey" className={small} disabled={content.isPending} onClick={() => content.mutate()}>
             Turn it on
           </Button>
@@ -225,7 +232,8 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
 
 /**
  * An own app's client secret: with it, Add to Discord is one Discord screen that picks the server and the channel (its
- * code grant needs the secret, and our redirect under the app's OAuth2 Redirects). Without it, the page picks.
+ * code grant needs the secret, and our redirect under the app's OAuth2 Redirects). Without it, the page picks. It's
+ * optional, and its steps on Discord's developer site stay behind Set it up.
  */
 function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
   const client = useQueryClient();
@@ -247,13 +255,17 @@ function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
       </Row>
     );
   return (
-    <Row
-      column
-      title="Add to Discord in one screen"
-      hint={`Optional. With ${app.name}'s client secret, Discord's own screen picks the server and the channel; without it, you pick the channel here.`}
-      error={save.isError ? errorText(save.error) : null}
-    >
-      <ClientSecretForm appName={app.name} oauthPortalUrl={app.oauthPortalUrl} installRedirectUri={app.installRedirectUri} busy={save.isPending} onSecret={(secret) => save.mutateAsync(secret)} />
+    <Row column title="Add to Discord in one screen" hint="Optional. Without it, Add to Discord still works: you pick the channel here." error={save.isError ? errorText(save.error) : null}>
+      <Collapsible>
+        <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+          Set it up<span className="sr-only"> (Add to Discord in one screen)</span>
+          <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="mt-1 grid gap-3">
+          <p className="text-[13px] text-muted-foreground">Then Discord's own screen picks the server and the channel. It takes two steps on Discord's developer site:</p>
+          <ClientSecretForm appName={app.name} oauthPortalUrl={app.oauthPortalUrl} installRedirectUri={app.installRedirectUri} busy={save.isPending} onSecret={(secret) => save.mutateAsync(secret)} />
+        </CollapsibleContent>
+      </Collapsible>
     </Row>
   );
 }
@@ -322,6 +334,10 @@ function NameRow({ bot }: { bot: Bot }) {
 /** Discord's own words when it says no, as the server passes them on ("Try again in 58 minutes"). */
 const discordSays = (error: unknown) => errorText(error);
 
+/** Why its own app's name and picture can't change now (its app isn't ready). */
+const lockedHint = (status: DiscordApp["status"]) =>
+  status === "needs_token" ? "You can change it after you paste a new token." : status === "disabled" ? "You can't change it while its Discord app is turned off." : "You can't change it: its Discord app was deleted.";
+
 /** On its own app the name is the app's, and changes it in Discord too; the bot's name in Camel follows. */
 function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
   const id = useId();
@@ -334,7 +350,7 @@ function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
   return (
     <Row
       title="Name"
-      hint={locked ? "You can change it once Discord accepts its token again." : "Changes it in Discord too. Discord allows about two name changes an hour."}
+      hint={locked ? lockedHint(own.status) : "Changes it in Discord too. Discord allows about two name changes an hour."}
       error={update.isError ? discordSays(update.error) : null}
     >
       <form
@@ -420,7 +436,7 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
   return (
     <Row
       title="Picture"
-      hint={locked ? "You can change it once Discord accepts its token again." : "Changes it in Discord too."}
+      hint={locked ? lockedHint(own.status) : "Changes it in Discord too."}
       error={problem ?? (update.isError ? discordSays(update.error) : null)}
       column
     >
