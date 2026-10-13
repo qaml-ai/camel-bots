@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { toast } from "sonner";
 import { errorText } from "@/lib/errors";
 import { api } from "./index";
-import { ApiError, CAMEL_BOT, CAMEL_PROFILE, type Bot, type BotPatch, type CamelBotProfile, type CamelProfile, type DiscordApp, type Guild } from "./types";
+import { ApiError, CAMEL_BOT, type Bot, type BotPatch, type CamelBotProfile, type DiscordApp, type Guild } from "./types";
 
 /** Server state: query keys and the hooks the screens use. */
 
@@ -15,7 +15,6 @@ export const keys = {
   check: (id: string) => ["bots", id, "check"] as const,
   reach: (id: string) => ["bots", id, "reach"] as const,
   serverProfile: (id: string) => ["bots", id, "profile"] as const,
-  camelProfile: ["camel", "profile"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
   /** Its events: all of them, or (`hideIgnored`) only what Activity shows while its switch is off. */
   events: (id: string, hideIgnored = false) => ["bots", id, "events", hideIgnored ? "shown" : "all"] as const,
@@ -65,15 +64,6 @@ export const usePreviewSchedules = (id: string) => useQuery({ queryKey: keys.pre
 export const useCheck = (id: string, enabled = true) => useQuery({ queryKey: keys.check(id), queryFn: () => api.check(id), enabled });
 /** Where messages can't reach a bot under its own app, as Discord says now (not retried: the notice just doesn't show). */
 export const useReach = (id: string, enabled = true) => useQuery({ queryKey: keys.reach(id), queryFn: () => api.reach(id), enabled, retry: false });
-/**
- * camelBot, the shared app's own profile on Discord (its name, username#number, avatar, banner and About me): what a
- * server shows where no camel bot has a look, and behind a look's empty banner and About me. Always a profile: until
- * Discord's answer is in, or from an API without it, CAMEL_PROFILE (its name, no pictures).
- */
-export function useCamelGlobalProfile(): CamelProfile {
-  return useQuery({ queryKey: keys.camelProfile, queryFn: () => api.camelProfile(), staleTime: 10 * 60_000, retry: false }).data ?? CAMEL_PROFILE;
-}
-
 /** Its look in its servers on Camel's app; re-read every few seconds while a server's change is on its way. */
 export const useServerProfile = (id: string, enabled = true) =>
   useQuery({

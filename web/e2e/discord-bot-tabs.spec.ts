@@ -323,14 +323,14 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(server.getByRole("button")).toHaveCount(0);
 
   // Its emoji as its picture, then a name and an About me.
-  await look.getByRole("button", { name: "Use its 🎲" }).click();
+  await look.getByRole("button", { name: "Use mochi's 🎲 picture" }).click();
   await expect(page.getByText("mochi's picture is its 🎲")).toBeVisible();
   await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
-  await look.getByLabel("Display name").fill("Camel");
+  await look.getByLabel("Name people see in its servers").fill("Camel");
   await look.getByLabel("About me").fill("Rolls dice for the table.");
   await look.getByRole("button", { name: "Save" }).click();
   await expect(look.getByRole("alert")).toHaveText(`"Camel" is camel's or Discord's own name. Pick another.`);
-  await look.getByLabel("Display name").fill("Mochi the Dice Goblin");
+  await look.getByLabel("Name people see in its servers").fill("Mochi the Dice Goblin");
   await look.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("mochi's look is saved")).toBeVisible();
   await expect(look.getByLabel("Preview")).toContainText("Mochi the Dice Goblin");
@@ -347,7 +347,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
   await expect(panel.getByRole("radio", { name: "The picture you uploaded" })).toBeChecked();
   // Its 🎲 again: in Camel too.
-  await look.getByRole("button", { name: "Use its 🎲" }).click();
+  await look.getByRole("button", { name: "Use mochi's 🎲 picture" }).click();
   await expect(rail.locator("img")).toHaveCount(0);
   await expect(rail).toHaveText("🎲");
   await look.locator("input[type=file]").first().setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: PNG });

@@ -38,11 +38,6 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
     await Promise.all([discord.stop(), camelRun.close()]);
   });
   discord.handler = async req => {
-    // The shared app's own bot user and application, asked with its token.
-    if (req.headers.authorization === "Bot bot-token" && req.path === "/users/@me") {
-      return { body: { id: "500000000000000009", username: "camelBot", discriminator: "8972", global_name: null, avatar: "a1b2", banner: "c3d4", bot: true } };
-    }
-    if (req.headers.authorization === "Bot bot-token" && req.path === "/applications/@me") return { body: { id: APP, description: "The easiest way to build a Discord bot." } };
     const app = await apps.handle(req);
     if (app) return app;
     if (req.method === "POST" && req.path === "/oauth2/token") {
@@ -79,19 +74,6 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
     return { status: response.status, body: response.status === 204 ? null : await response.json() };
   };
   const listed = async (id: string) => ((await api(ana, "GET", "/api/bots")).body as Array<{ id: string; avatarEmoji: string; avatarColor: string | null; picture: string | null }>).find(bot => bot.id === id)!;
-
-  // The shared app's own profile, behind a look's empty fields: public, from Discord, and kept (asked once).
-  const camelAsked = () => discord.find("GET", "/users/@me").filter(req => req.headers.authorization === "Bot bot-token").length;
-  const before = camelAsked();
-  const camel = await fetch(`${base}/api/camel/profile`);
-  assert.equal(camel.status, 200);
-  assert.deepEqual(await camel.json(), {
-    name: "camelBot", username: "camelBot", discriminator: "8972",
-    avatarUrl: "https://cdn.discordapp.com/avatars/500000000000000009/a1b2.png?size=256", bannerUrl: "https://cdn.discordapp.com/banners/500000000000000009/c3d4.png?size=600",
-    bio: "The easiest way to build a Discord bot.",
-  });
-  assert.equal((await (await fetch(`${base}/api/camel/profile`)).json()).name, "camelBot");
-  assert.equal(camelAsked() - before, 1);
 
   // Made with an emoji on a colour, and an uploaded picture: the list has both, and the picture is public by its hash.
   const made = await api(ana, "POST", "/api/bots", { name: "dice", description: "Rolls dice", avatarEmoji: "🎲", avatarColor: "#9B59B6", picture: uri(PNG) });

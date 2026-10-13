@@ -2,9 +2,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ImagePlus, Loader2, Smile } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, usernameOf, type Bot, type ProfilePatch, type ServerIdentity, type ServerProfile } from "@/api";
-import { errorText, keys, storeBot, useCamelGlobalProfile, useServerProfile } from "@/api/queries";
+import { api, type Bot, type ProfilePatch, type ServerIdentity, type ServerProfile } from "@/api";
+import { errorText, keys, storeBot, useCamelBot, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { ProfileCard } from "@/components/discord/profile-card";
 import { Button } from "@/components/ui/button";
@@ -70,7 +71,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   const client = useQueryClient();
   const save = useSaveProfile(bot.id);
   const saved = data.profile;
-  const camel = useCamelGlobalProfile();
+  const camel = useCamelBot();
   const color = pictureColor(bot.avatarEmoji, bot.avatarColor) ?? "#5865f2";
   const [name, setName] = useState(saved?.displayName ?? "");
   const [bio, setBio] = useState(saved?.bio ?? "");
@@ -120,19 +121,11 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         aria-label="Preview"
         className="rounded-lg border sm:max-w-sm"
         banner={saved?.bannerUrl ?? camel.bannerUrl}
-        bannerColor={saved ? color : "var(--color-brand)"}
-        face={
-          saved?.avatarUrl ? (
-            <BotPicture picture={saved.avatarUrl} emoji={bot.avatarEmoji} className="size-14 text-[56px]" />
-          ) : camel.avatarUrl ? (
-            <img src={camel.avatarUrl} alt="" className="size-14 rounded-full object-cover" />
-          ) : (
-            <CamelAvatar className="size-14" />
-          )
-        }
+        bannerColor="var(--color-brand)"
+        face={saved?.avatarUrl ? <BotPicture picture={saved.avatarUrl} emoji={bot.avatarEmoji} className="size-14 text-[56px]" /> : <CamelBotFace camel={camel} size={56} />}
         name={saved ? shownName : camel.name}
         tag={<AppTag />}
-        username={usernameOf(camel)}
+        username={camel.tag}
         bio={saved?.bio ?? camel.bio}
       />
       <div className="flex flex-wrap items-center gap-2">
@@ -149,7 +142,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           onClick={() => send({ avatar: emojiPicture(bot.avatarEmoji, color) }, `${bot.name}'s picture is its ${bot.avatarEmoji}`, () => pictureInCamel(null))}
         >
           <Smile aria-hidden />
-          Use its {bot.avatarEmoji}
+          Use {bot.name}'s {bot.avatarEmoji} picture
         </Button>
         <Button variant="grey" className={small} disabled={save.isPending} onClick={() => bannerFile.current?.click()}>
           {saved?.bannerUrl ? "Change the banner" : "Add a banner"}
@@ -168,7 +161,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
         }}
       >
         <label htmlFor={nameId} className="grid gap-1 text-[13px] text-muted-foreground">
-          Display name
+          Name people see in its servers
           <input id={nameId} value={name} maxLength={NAME_MAX} placeholder={bot.name} autoComplete="off" onChange={(event) => setName(event.target.value)} className={cn(field, "h-8")} />
         </label>
         <label htmlFor={bioId} className="grid gap-1 text-[13px] text-muted-foreground">

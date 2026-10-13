@@ -112,22 +112,6 @@ function serverIdentity(guildId: string, botId: string): ServerIdentity {
     state: "applied", error: null, appliedAt: new Date().toISOString(), retryAt: null,
   };
 }
-/**
- * camelBot's own profile in demo mode: its real name and About me, and a stand-in for its pixel-art banner (pixel
- * dunes under a sun), drawn here so nothing is fetched from Discord.
- */
-const MOCK_CAMEL_BANNER = `data:image/svg+xml,${encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 12" shape-rendering="crispEdges">` +
-    `<rect width="30" height="12" fill="#f2a65a"/><rect width="30" height="3" fill="#e9875a"/><rect y="3" width="30" height="2" fill="#efa06a"/>` +
-    `<rect x="21" y="2" width="4" height="4" fill="#ffe08a"/><rect x="20" y="3" width="6" height="2" fill="#ffe08a"/>` +
-    `<path fill="#d98a3d" d="M0 8h4V7h5v1h3v1h4V8h5V7h4v1h5v4H0z"/><path fill="#b8692c" d="M0 10h6V9h6v1h5v1h6v-1h7v2H0z"/>` +
-    `<path fill="#5a3a22" d="M8 6h2v1h1V5h2v1h1v2h-1v1h-1V8h-2v1H9V7H8z"/></svg>`,
-)}`;
-const MOCK_CAMEL_PROFILE = {
-  name: "camelBot", username: "camelBot", discriminator: "8972", avatarUrl: null, bannerUrl: MOCK_CAMEL_BANNER,
-  bio: "The easiest way to build a full scale Discord bot. Get started bots.camelai.com",
-};
-
 /** A bot's uploaded picture, checked as the server checks it: a PNG, JPEG or GIF data: URI. */
 function mockPicture(picture: string) {
   if (!/^data:image\/(png|jpeg|gif);base64,/.test(picture)) throw new ApiError(400, "invalid_image", "The avatar must be a PNG, JPEG or GIF image");
@@ -518,10 +502,6 @@ export const mockApi: Api = {
     // Adding it to a channel answers that channel's unheard messages, as the server's join does.
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
-  },
-  async camelProfile() {
-    await latency();
-    return { ...MOCK_CAMEL_PROFILE };
   },
   async serverProfile(id) {
     await latency();

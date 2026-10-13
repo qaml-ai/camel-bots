@@ -341,8 +341,6 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   // The user.
-  // The shared app's own profile on Discord, for the web's previews: public, as on Discord.
-  route("GET", "/api/camel/profile", async () => ok(S.CamelProfile, await bots.camelProfile()));
   route("GET", "/api/me", async (_request, _params, context) => {
     const { user } = signedIn(context);
     return ok(S.Me, { ...user, ...await auth.account(user.id), ops: team.has(user.id) });
@@ -664,7 +662,6 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
-  { method: "GET", path: "/api/camel/profile", summary: "The shared camel app's own profile on Discord (its bot user's name, avatar and banner, and its About me), read from Discord at most every 10 minutes: what a server shows where no camel bot has a look, and behind a look's empty banner and About me. No sign-in needed", response: S.CamelProfile },
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
   { method: "GET", path: "/api/camel-bot", summary: "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say", response: S.CamelBot },

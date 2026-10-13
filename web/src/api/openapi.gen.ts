@@ -4,23 +4,6 @@
  */
 
 export interface paths {
-    "/api/camel/profile": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The shared camel app's own profile on Discord (its bot user's name, avatar and banner, and its About me), read from Discord at most every 10 minutes: what a server shows where no camel bot has a look, and behind a look's empty banner and About me. No sign-in needed */
-        get: operations["getApiCamelProfile"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/me": {
         parameters: {
             query?: never;
@@ -1555,18 +1538,6 @@ export interface components {
             /** @description A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none */
             banner?: string | null;
         };
-        /** @description The shared camel app's own profile on Discord: what a server shows where no camel bot has a look, and behind a look's empty fields (its banner and About me) */
-        CamelProfile: {
-            /** @description Its display name: camelBot */
-            name: string;
-            username: string;
-            /** @description Its username's number (camelBot#8972); null without one */
-            discriminator: string | null;
-            avatarUrl: string | null;
-            bannerUrl: string | null;
-            /** @description Its About me */
-            bio: string | null;
-        };
         BotProfile: {
             displayName: string | null;
             bio: string | null;
@@ -1689,35 +1660,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    getApiCamelProfile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CamelProfile"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     getApiMe: {
         parameters: {
             query?: never;

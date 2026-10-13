@@ -472,6 +472,10 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       queue = queue.then(() => turn(messageId, message.text, viewing, message.createdAt));
     },
     loadOlder: async () => false,
+    // The contract's file links (from #166's camelBot commit); this mock keeps no workspace files yet.
+    async fileUrl(path) {
+      throw new Error(`${path}: no such file`);
+    },
     async stop() {
       stopped = true;
       if (waiting) settle({ closed: ABORTED });

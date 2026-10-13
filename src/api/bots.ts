@@ -15,7 +15,7 @@ import { PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction
 import { PreviewSchedules, type PreviewSchedule } from "../app/preview-schedules.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
-import { appHealth, avatarUrl, bannerUrl } from "./apps.ts";
+import { appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
 import type { Draft, Drafts } from "./drafts.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
@@ -109,22 +109,6 @@ export function filePath(path: string): string {
   if (!FILE_TYPES.test(path)) throw badRequest("A bot's files are .ts, .js, .mjs, .mts, .json or .md");
   return path;
 }
-
-/** The shared app's own profile on Discord (Bots.camelProfile). */
-export interface CamelProfile {
-  /** Its display name (its global name, else its username): camelBot. */
-  name: string;
-  username: string;
-  /** Its username's number (camelBot#8972); null without one. */
-  discriminator: string | null;
-  avatarUrl: string | null;
-  bannerUrl: string | null;
-  /** Its About me. */
-  bio: string | null;
-}
-/** What the shared app's profile is while Discord hasn't said. */
-const CAMEL_PROFILE: CamelProfile = Object.freeze({ name: "camelBot", username: "camelBot", discriminator: null, avatarUrl: null, bannerUrl: null, bio: null });
-const CAMEL_PROFILE_MS = 10 * 60_000;
 
 export interface BotsDeps {
   db: Db;
@@ -337,38 +321,6 @@ export class Bots {
     this.schedules = new PreviewSchedules(deps.db);
     this.profiles = deps.profiles ?? new ServerProfiles({ db: deps.db, rest: deps.rest });
     this.camelBot = new CamelBot(deps.rest);
-  }
-
-  #camel: { at: number; profile: Promise<CamelProfile> } | null = null;
-
-  /**
-   * The shared app's own profile on Discord (its bot user, GET /users/@me, and its About me, the application's
-   * description), as a server shows it where no bot has a look, and behind a look's empty fields. Asked of Discord at
-   * most every 10 minutes; while Discord doesn't answer, the last answer (or just its name).
-   */
-  camelProfile(): Promise<CamelProfile> {
-    const now = Date.now();
-    if (this.#camel && now - this.#camel.at < CAMEL_PROFILE_MS) return this.#camel.profile;
-    const last = this.#camel?.profile;
-    const profile = (async (): Promise<CamelProfile> => {
-      const [user, app] = await Promise.all([
-        this.deps.rest.get<{ id: string; username: string; discriminator?: string; global_name?: string | null; avatar?: string | null; banner?: string | null; bio?: string }>("/users/@me"),
-        this.deps.rest.get<{ description?: string }>("/applications/@me").catch(() => ({ description: "" })),
-      ]);
-      return {
-        name: user.global_name || user.username, username: user.username,
-        discriminator: user.discriminator && user.discriminator !== "0" ? user.discriminator : null,
-        avatarUrl: avatarUrl(user.id, user.avatar ?? null), bannerUrl: bannerUrl(user.id, user.banner ?? null),
-        bio: user.bio || app.description || null,
-      };
-    })().catch(async error => {
-      console.error(JSON.stringify({ type: "camel_profile_failed", error: (error as Error).message }));
-      // Asked again a minute later, not at once.
-      this.#camel = { at: now - CAMEL_PROFILE_MS + 60_000, profile: last ?? Promise.resolve(CAMEL_PROFILE) };
-      return last ?? CAMEL_PROFILE;
-    });
-    this.#camel = { at: now, profile };
-    return profile;
   }
 
   /** The bot, when `user` owns it; else not found (whether or not it exists). */

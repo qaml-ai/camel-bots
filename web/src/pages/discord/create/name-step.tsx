@@ -1,14 +1,13 @@
 import { useEffect, useId, useRef } from "react";
-import { usernameOf, type Me } from "@/api";
-import { useCamelGlobalProfile } from "@/api/queries";
+import type { Me } from "@/api";
+import { useCamelBot } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
-import { CamelAvatar } from "@/components/discord/camel-mark";
+import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { PicturePicker } from "@/components/discord/picture-picker";
 import { Input } from "@/components/ui/input";
 import type { EmojiPicture, KindInfo } from "@/lib/create-flow";
 import { LOOK_LIMITS } from "@/lib/look";
 import { slugName } from "@/lib/naming";
-import { cn } from "@/lib/utils";
 import type { Refusal } from "./create-flow";
 import { Callout, Mark, PeekMessage, SlashRow, Tag, UserFace } from "./discord-bits";
 import { LookFields } from "./look-fields";
@@ -169,12 +168,11 @@ function NamePreviews({ me, name, emoji, color, picture, kind, look, banner, abo
   banner: string | undefined;
   about: string;
 }) {
-  const camel = useCamelGlobalProfile();
+  const camel = useCamelBot();
   const slug = slugName(name) || "…";
   const command = kind.command.name;
   const itsFace = (px: number) => <BotPicture picture={picture} emoji={emoji} color={color} className={SIZED[px]} />;
-  const camelFace = (px: number) =>
-    camel.avatarUrl ? <img src={camel.avatarUrl} alt="" className={cn("flex-none rounded-full object-cover", SIZED[px])} /> : <CamelAvatar style={{ width: px, height: px }} />;
+  const camelFace = (px: number) => <CamelBotFace camel={camel} size={px} />;
   const face = look ? itsFace : camelFace;
   const shownAs = look ? slug : camel.name;
   return (
@@ -216,9 +214,10 @@ function NamePreviews({ me, name, emoji, color, picture, kind, look, banner, abo
             label={look ? "its profile" : `${camel.name}'s profile`}
             face={face(48)}
             name={shownAs}
-            username={usernameOf(camel)}
+            username={camel.tag}
             banner={(look && banner) || camel.bannerUrl}
-            bannerColor={look ? color : "#5865f2"}
+            // Without a banner of its own or camelBot's: Camel's blue.
+            bannerColor="#5865f2"
             about={(look && about.trim()) || camel.bio}
           />
         </div>

@@ -6,34 +6,6 @@
     "description": "Signed in with a session cookie (GET /auth/discord). Mutations need an X-Requested-With header. Errors are { error: { code, message } }."
   },
   "paths": {
-    "/api/camel/profile": {
-      "get": {
-        "summary": "The shared camel app's own profile on Discord (its bot user's name, avatar and banner, and its About me), read from Discord at most every 10 minutes: what a server shows where no camel bot has a look, and behind a look's empty banner and About me. No sign-in needed",
-        "operationId": "getApiCamelProfile",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CamelProfile"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/me": {
       "get": {
         "summary": "The signed-in user",
@@ -4936,45 +4908,6 @@
           }
         },
         "description": "Fields left out stay as they are"
-      },
-      "CamelProfile": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "Its display name: camelBot"
-          },
-          "username": {
-            "type": "string"
-          },
-          "discriminator": {
-            "nullable": true,
-            "description": "Its username's number (camelBot#8972); null without one",
-            "type": "string"
-          },
-          "avatarUrl": {
-            "nullable": true,
-            "type": "string"
-          },
-          "bannerUrl": {
-            "nullable": true,
-            "type": "string"
-          },
-          "bio": {
-            "nullable": true,
-            "description": "Its About me",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "username",
-          "discriminator",
-          "avatarUrl",
-          "bannerUrl",
-          "bio"
-        ],
-        "description": "The shared camel app's own profile on Discord: what a server shows where no camel bot has a look, and behind a look's empty fields (its banner and About me)"
       },
       "BotProfile": {
         "type": "object",

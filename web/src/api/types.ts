@@ -371,25 +371,6 @@ export type AppGuild = z.infer<typeof appGuildSchema>;
 export type AppPatch = { name?: string; avatar?: string | null; banner?: string | null; description?: string; activity?: string | null;
   presenceStatus?: PresenceStatus; activityType?: ActivityType; activityUrl?: string | null };
 
-/**
- * The shared app's own profile on Discord (GET /api/camel/profile): what a server shows where no camel bot has a look,
- * and behind a look's empty banner and About me. Every field is optional: an API from before it answers without them
- * (or 404s), and the previews then use CAMEL_PROFILE.
- */
-export const camelProfileSchema = z.object({
-  name: z.string().optional().catch(undefined),
-  username: z.string().optional().catch(undefined),
-  discriminator: z.string().nullable().optional().catch(undefined),
-  avatarUrl: z.string().nullable().optional().catch(undefined),
-  bannerUrl: z.string().nullable().optional().catch(undefined),
-  bio: z.string().nullable().optional().catch(undefined),
-});
-export type CamelProfile = { name: string; username: string; discriminator: string | null; avatarUrl: string | null; bannerUrl: string | null; bio: string | null };
-/** camelBot as the previews show it until Discord's answer is in, or when there's none. */
-export const CAMEL_PROFILE: Readonly<CamelProfile> = Object.freeze({ name: "camelBot", username: "camelBot", discriminator: null, avatarUrl: null, bannerUrl: null, bio: null });
-/** Its username as Discord writes it under its name: camelBot#8972. */
-export const usernameOf = (profile: Pick<CamelProfile, "username" | "discriminator">) => `${profile.username}${profile.discriminator ? `#${profile.discriminator}` : ""}`;
-
 /** A bot's look in its servers on Camel's app (all its camel bots there share one: the server's identity bot's). */
 export const botProfileSchema = z.object({
   displayName: z.string().nullable(),

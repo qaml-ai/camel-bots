@@ -3,7 +3,7 @@ import { signInUrl } from "@/lib/sign-in";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, CAMEL_PROFILE, camelProfileSchema, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsBlockerDaysSchema, opsBlockersSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema,
   opsUserSchema,
   ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, serverProfileSchema,
@@ -182,10 +182,6 @@ export const realApi: Api = {
   },
   async disconnectApp(appId) {
     await request("DELETE", `/api/apps/${enc(appId)}`);
-  },
-  camelProfile: async () => {
-    const found = await json(camelProfileSchema, "GET", "/api/camel/profile");
-    return { name: found.name ?? CAMEL_PROFILE.name, username: found.username ?? CAMEL_PROFILE.username, discriminator: found.discriminator ?? null, avatarUrl: found.avatarUrl ?? null, bannerUrl: found.bannerUrl ?? null, bio: found.bio ?? null };
   },
   serverProfile: (id) => json(serverProfileSchema, "GET", `/api/bots/${enc(id)}/profile`),
   saveServerProfile: (id, patch) =>

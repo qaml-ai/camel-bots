@@ -366,7 +366,9 @@ test("its look in Discord can have a banner and an About me: shown only while it
   await expect(profile).toContainText("clatter");
   await expect(profile).toContainText("camelBot#8972");
   await expect(profile).toContainText(CAMEL_BIO);
-  await expect(banner).toHaveCSS("background-image", /data:image\/svg\+xml/);
+  // camelBot's own banner: demo mode doesn't know it, so Camel's blue.
+  await expect(banner).toHaveCSS("background-image", "none");
+  await expect(banner).toHaveCSS("background-color", "rgb(88, 101, 242)");
 
   // A banner, shrunk as Settings does, then an About me: its profile shows both in camelBot's place.
   await page.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
@@ -387,10 +389,10 @@ test("its look in Discord can have a banner and an About me: shown only while it
   await expect(about).toHaveValue("Rolls dice for the table.");
   await expect(button(page, "Remove the banner")).toBeVisible();
 
-  // Removed, camelBot's banner shows in its place.
+  // Removed, camelBot's banner (here, Camel's blue) shows in its place.
   await button(page, "Remove the banner").click();
   await expect(button(page, "Add a banner")).toBeVisible();
-  await expect(banner).toHaveCSS("background-image", /data:image\/svg\+xml/);
+  await expect(banner).toHaveCSS("background-image", "none");
   await page.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
 
   await button(page, "Create clatter").click();

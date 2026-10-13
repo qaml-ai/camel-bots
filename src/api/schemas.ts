@@ -346,11 +346,6 @@ export const UpdateBotProfile = z.object({
   avatar: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's"),
   banner: image.optional().describe("A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none"),
 }).meta({ id: "UpdateBotProfile", description: "Fields left out stay as they are" });
-export const CamelProfile = z.object({
-  name: z.string().describe("Its display name: camelBot"), username: z.string(),
-  discriminator: z.string().nullable().describe("Its username's number (camelBot#8972); null without one"),
-  avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(), bio: z.string().nullable().describe("Its About me"),
-}).meta({ id: "CamelProfile", description: "The shared camel app's own profile on Discord: what a server shows where no camel bot has a look, and behind a look's empty fields (its banner and About me)" });
 export const BotProfile = z.object({
   displayName: z.string().nullable(), bio: z.string().nullable(), avatarUrl: z.string().nullable(), bannerUrl: z.string().nullable(),
   updatedAt: z.string().describe("ISO 8601"),

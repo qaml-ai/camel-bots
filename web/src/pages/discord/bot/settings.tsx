@@ -411,7 +411,7 @@ function PictureRow({ bot }: { bot: Bot }) {
   const bots = useBots();
   const used = usedPictures((bots.data ?? []).filter((other) => other.id !== bot.id));
   return (
-    <Row title="Picture" hint="Shown in Camel." column>
+    <Row title="Picture" hint="Its picture here in Camel. To use a picture of your own here and in Discord, upload it under Look in Discord, below." column>
       <PicturePicker
         label={`Picture for ${bot.name}`}
         value={bot.picture ? null : { emoji: bot.avatarEmoji, color: pictureColor(bot.avatarEmoji, bot.avatarColor) ?? "#4f545c" }}
