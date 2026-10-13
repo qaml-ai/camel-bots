@@ -1,3 +1,4 @@
+import { ABOUT_ME_MAX } from "@made-with";
 import type { AppPatch, ProfilePatch } from "@/api";
 import { imageDataUri } from "./image";
 
@@ -7,16 +8,10 @@ import { imageDataUri } from "./image";
  */
 
 /**
- * Characters of every About me kept for a line camelBots adds after it in Discord: none yet. (A fixed "Made with
- * camelBots" line is planned: set its length, and its separator, here, and every About me box takes that much less.)
+ * What can be typed: Discord's limit for a server profile's nick, and for an About me, what fits before the line
+ * Camel adds at its end (@made-with's ABOUT_ME_MAX: 150 on Camel's app, 360 on an own app).
  */
-export const ABOUT_ME_RESERVED = 0;
-
-/**
- * What can be typed: Discord's limits for a server profile's nick and bio (190), and for an own app's About me, its
- * application's description (400), less what's kept for that line.
- */
-export const LOOK_LIMITS = Object.freeze({ name: 32, bio: 190 - ABOUT_ME_RESERVED, appAbout: 400 - ABOUT_ME_RESERVED });
+export const LOOK_LIMITS = Object.freeze({ name: 32, bio: ABOUT_ME_MAX.camelApp, appAbout: ABOUT_ME_MAX.ownApp });
 
 /** The sizes pictures and banners are shrunk to: square, and Discord's 5:2 for a banner. */
 const SIZES = { avatar: [512, 512], banner: [960, 384] } as const;

@@ -1,4 +1,4 @@
-import { ABOUT_ME_MAX, aboutMeForDiscord, type AboutMeApp, MADE_WITH_LINE, ownAboutMe } from "@made-with";
+import { ABOUT_ME_MAX, aboutMeFits, aboutMeForDiscord, type AboutMeApp, MADE_WITH_LINE, ownAboutMe } from "@made-with";
 import { cn } from "@/lib/utils";
 
 /** The line as a preview shows it: never broken at the "·" (non-breaking spaces around it). */
@@ -21,8 +21,12 @@ export function AboutMeText({ text, app, className }: { text: string | null | un
   );
 }
 
-/** The same, without its paragraph: for a card that draws its own (ProfileCard's `bio`). */
+/**
+ * The same, without its paragraph: for a card that draws its own (ProfileCard's `bio`). An own app's About me too long
+ * for the line (written in Discord's developer portal) shows as Discord has it: as it is, without the line (apps.ts).
+ */
 export function AboutMeLines({ text, app }: { text: string | null | undefined; app: AboutMeApp }) {
+  if (app === "ownApp" && !aboutMeFits(text, app)) return <>{ownAboutMe(text)}</>;
   const own = ownAboutMe(aboutMeForDiscord(text, app));
   return (
     <>

@@ -1,13 +1,13 @@
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import type { DiscordApp } from "@/api";
+import { AboutMeLines } from "@/components/discord/made-with";
 import { PicturePicker } from "@/components/discord/picture-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { newNameRefusal } from "@known-names";
 import { appNameProblem, pictureColor, type AppPicture, type KindInfo } from "@/lib/create-flow";
 import { emojiPicture } from "@/lib/image";
-import { LOOK_LIMITS } from "@/lib/look";
 import { Callout, PeekMessage, SlashRow, Tag } from "./discord-bits";
 import { LookFields } from "./look-fields";
 import { PreviewProfile } from "./preview-profile";
@@ -99,7 +99,7 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
         onBanner={onBanner}
         about={shownAbout}
         onAbout={onAbout}
-        aboutMax={LOOK_LIMITS.appAbout}
+        app="ownApp"
         // camel-builder changes its name (update_bot) and About me (update_app_profile), not its picture or banner.
         later="You can change these anytime in Settings, or ask camel-builder to change the name or About me."
       />
@@ -148,7 +148,7 @@ export function OwnNameStep({ app, name, onName, picture, onPicture, banner, onB
             name={shown}
             banner={shownBanner}
             bannerColor={picture?.emoji ? (picture.color ?? pictureColor(picture.emoji) ?? "#4e5058") : "#4e5058"}
-            about={shownAbout}
+            about={<AboutMeLines text={shownAbout} app="ownApp" />}
           />
         </div>
       </section>

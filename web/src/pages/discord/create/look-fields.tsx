@@ -1,6 +1,8 @@
+import { ABOUT_ME_MAX, type AboutMeApp } from "@made-with";
 import { ImagePlus } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { errorText } from "@/api/queries";
+import { AboutMeNotes } from "@/components/discord/made-with";
 import { Button } from "@/components/ui/button";
 import { profileImage } from "@/lib/look";
 import { cn } from "@/lib/utils";
@@ -18,17 +20,19 @@ function OptionalLabel({ id, children }: { id?: string; children: ReactNode }) {
 
 /**
  * "Name your bot"'s optional part of its look in Discord, under its name and picture: a banner and an About me, which
- * its profile shows when someone clicks its name. The same upload, shrinking and limits as Settings. `later` says where
- * they change afterwards.
+ * its profile shows when someone clicks its name. The same upload, shrinking and limits as Settings: the About me's is
+ * a hard stop (ABOUT_ME_MAX, what fits before the line Camel adds at its end), with the made-with hint and a quiet
+ * count near it (AboutMeNotes). `later` says where they change afterwards.
  */
-export function LookFields({ banner, onBanner, about, onAbout, aboutMax, later, fieldClassName }: {
+export function LookFields({ banner, onBanner, about, onAbout, app, later, fieldClassName }: {
   /** The banner it will have (a picked one, or its own app's in Discord now), or none. */
   banner: string | null;
   /** A picked banner, or null for none. */
   onBanner: (banner: string | null) => void;
   about: string;
   onAbout: (about: string) => void;
-  aboutMax: number;
+  /** Which limit its About me has: Camel's app's or an own app's. */
+  app: AboutMeApp;
   later: ReactNode;
   /** The About me box's colours, as the step's Name field has them. */
   fieldClassName?: string;
@@ -36,6 +40,7 @@ export function LookFields({ banner, onBanner, about, onAbout, aboutMax, later, 
   const file = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const bannerId = useId();
+  const aboutNotesId = useId();
   return (
     <>
       <div className="grid gap-1.5">
@@ -80,20 +85,24 @@ export function LookFields({ banner, onBanner, about, onAbout, aboutMax, later, 
           {problem}
         </p>
       </div>
-      <label className="grid gap-1.5">
-        <OptionalLabel>About me</OptionalLabel>
-        <textarea
-          rows={2}
-          maxLength={aboutMax}
-          value={about}
-          placeholder="What it does, in a line or two."
-          onChange={(event) => onAbout(event.target.value)}
-          className={cn(
-            "resize-none rounded-lg border border-input bg-dc-field px-2.5 py-2 text-base text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-brand",
-            fieldClassName,
-          )}
-        />
-      </label>
+      <div className="grid gap-1">
+        <label className="grid gap-1.5">
+          <OptionalLabel>About me</OptionalLabel>
+          <textarea
+            rows={2}
+            maxLength={ABOUT_ME_MAX[app]}
+            value={about}
+            placeholder="What it does, in a line or two."
+            aria-describedby={aboutNotesId}
+            onChange={(event) => onAbout(event.target.value)}
+            className={cn(
+              "resize-none rounded-lg border border-input bg-dc-field px-2.5 py-2 text-base text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-brand",
+              fieldClassName,
+            )}
+          />
+        </label>
+        <AboutMeNotes id={aboutNotesId} text={about} app={app} />
+      </div>
       <p className="-mt-1 text-[13px] text-muted-foreground">{later}</p>
     </>
   );

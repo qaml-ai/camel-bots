@@ -12,6 +12,8 @@ const radio = (page: Page, label: RegExp) => page.getByRole("radio", { name: lab
 const footer = (page: Page) => page.locator("main footer");
 /** camelBot's own About me, as demo mode has it. */
 const CAMEL_BIO = "The easiest way to build a full scale Discord bot. Get started bots.camelai.com";
+/** The line Camel adds at the end of every bot's About me (src/discord/made-with.ts). */
+const MADE_WITH = "Made with camelBots · bots.camelai.com";
 /** An emoji's choice in the picture picker, as drawn: on the colour picking it gives. */
 const chip = (page: Page, emoji: string) => page.getByRole("radio", { name: `Picture ${emoji}` }).locator("xpath=following-sibling::span");
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -373,13 +375,17 @@ test("its look in Discord can have a banner and an About me: shown only while it
   await expect(look).toBeChecked();
   await expect(button(page, "Add a banner")).toBeVisible();
   await expect(about).toHaveValue("");
+  // The About me's limit is a hard stop: what fits before the line Camel adds, said under it.
+  await expect(about).toHaveAttribute("maxlength", "150");
+  await expect(about).toHaveAccessibleDescription(`Camel adds “${MADE_WITH}” at the end of every bot's About me.`);
   await expect(page.getByText("You can change these anytime in Settings, or ask camel-builder.")).toBeVisible();
-  // Its profile, as Discord shows it: its name and picture, camelBot's username, and where the look has no banner or
-  // About me, camelBot's own.
+  // Its profile, as Discord shows it: its name and picture, camelBot's username, camelBot's banner where the look has
+  // none, and an About me that's the made-with line alone while it has none (not camelBot's).
   const banner = profile.locator("div").first();
   await expect(profile).toContainText("clatter");
   await expect(profile).toContainText("camelBot#8972");
-  await expect(profile).toContainText(CAMEL_BIO);
+  await expect(profile).toContainText(MADE_WITH);
+  await expect(profile).not.toContainText(CAMEL_BIO);
   // camelBot's own banner: demo mode doesn't know it, so Camel's blue.
   await expect(banner).toHaveCSS("background-image", "none");
   await expect(banner).toHaveCSS("background-color", "rgb(88, 101, 242)");
@@ -389,8 +395,12 @@ test("its look in Discord can have a banner and an About me: shown only while it
   await expect(button(page, "Change the banner")).toBeVisible();
   await expect(banner).toHaveCSS("background-image", /data:image\/png;base64,/);
   await about.fill("Rolls dice for the table.");
-  await expect(profile).toContainText("Rolls dice for the table.");
+  await expect(profile).toContainText(/Rolls dice for the table\.\s+Made with camelBots/);
   await expect(profile).not.toContainText(CAMEL_BIO);
+  // Near the limit, a quiet count.
+  await about.fill("x".repeat(140));
+  await expect(page.getByText("140/150")).toBeVisible();
+  await about.fill("Rolls dice for the table.");
 
   // They're part of that look: off, they go, and camelBot's own profile shows in Discord; on again, they're kept.
   await look.uncheck();

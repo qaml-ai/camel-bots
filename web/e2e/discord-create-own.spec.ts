@@ -271,10 +271,14 @@ test("your own app's banner and About me, optional, go to Discord at Create, and
   await button(page, "Continue").click();
   const about = page.getByRole("textbox", { name: /About me/ });
   const profile = page.getByRole("region", { name: "In Discord" }).getByRole("group", { name: "Its profile in Discord" });
-  // As Discord has them: none yet. Its profile shows its own name and picture, and no banner or About me.
+  // As Discord has them: none yet. Its profile shows its own name and picture, no banner, and an About me that's the
+  // line Camel adds alone.
   await expect(about).toHaveValue("");
+  await expect(about).toHaveAttribute("maxlength", "360");
+  await expect(about).toHaveAccessibleDescription("Camel adds “Made with camelBots · bots.camelai.com” at the end of every bot's About me.");
   await expect(button(page, "Add a banner")).toBeVisible();
   await expect(profile).toContainText("Marble");
+  await expect(profile).toContainText("Made with camelBots · bots.camelai.com");
   await expect(profile.locator("div").first()).toHaveCSS("background-image", "none");
   // camel-builder changes its name and About me, not its picture or banner: the line says only that.
   await expect(page.getByText("You can change these anytime in Settings, or ask camel-builder to change the name or About me.")).toBeVisible();
@@ -282,7 +286,7 @@ test("your own app's banner and About me, optional, go to Discord at Create, and
   await page.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
   await about.fill("Rolls marbles for you.");
   await expect(profile).toContainText("Marble");
-  await expect(profile).toContainText("Rolls marbles for you.");
+  await expect(profile).toContainText(/Rolls marbles for you\.\s+Made with camelBots/);
   await expect(profile.locator("div").first()).toHaveCSS("background-image", /data:image\/png;base64,/);
   // Nothing goes to Discord until Create.
   const before = (await page.evaluate(async () => (await (window as unknown as MockWindow).api.apps()).find((app) => app.id === "1300000000000000101")))!;

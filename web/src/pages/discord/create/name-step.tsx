@@ -2,11 +2,11 @@ import { useEffect, useId, useRef } from "react";
 import type { Me } from "@/api";
 import { useCamelBot } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { AboutMeLines } from "@/components/discord/made-with";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { PicturePicker } from "@/components/discord/picture-picker";
 import { Input } from "@/components/ui/input";
 import { isKnownName, type EmojiPicture, type KindInfo } from "@/lib/create-flow";
-import { LOOK_LIMITS } from "@/lib/look";
 import { slugName } from "@/lib/naming";
 import type { Refusal } from "./create-flow";
 import { Callout, Mark, PeekMessage, SlashRow, Tag, UserFace } from "./discord-bits";
@@ -131,7 +131,7 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
               onBanner={(value) => onBanner(value ?? undefined)}
               about={about}
               onAbout={onAbout}
-              aboutMax={LOOK_LIMITS.bio}
+              app="camelApp"
               later="You can change these anytime in Settings, or ask camel-builder."
               fieldClassName="bg-[#0b0b0d]"
             />
@@ -218,7 +218,8 @@ function NamePreviews({ me, name, emoji, color, picture, kind, look, banner, abo
             banner={(look && banner) || camel.bannerUrl}
             // Without a banner of its own or camelBot's: Camel's blue.
             bannerColor="#5865f2"
-            about={(look && about.trim()) || camel.bio}
+            // With the look, its About me ends with the made-with line (the line alone without one); without, camelBot's.
+            about={look ? <AboutMeLines text={about} app="camelApp" /> : camel.bio}
           />
         </div>
       </section>

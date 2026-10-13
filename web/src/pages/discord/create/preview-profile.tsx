@@ -4,9 +4,9 @@ import { AppTag, Tag } from "./discord-bits";
 
 /**
  * Its profile in "Name your bot"'s Discord preview, as it opens when someone clicks its name: under the reply, with a
- * label on its edge (`label`). What it shows is what Discord shows: a look's empty banner and About me are its app's
- * own (camelBot's on Camel's app), so callers pass those in their place. Discord's proportions: a banner is about
- * 300 × 105.
+ * label on its edge (`label`). What it shows is what Discord shows: a look's empty banner is its app's own (camelBot's
+ * on Camel's app), so callers pass that in its place; its About me ends with the made-with line, the line alone when
+ * it has none (AboutMeLines, @made-with). Discord's proportions: a banner is about 300 × 105.
  */
 export function PreviewProfile({ label, face, name, username, banner, bannerColor, about }: {
   label: string;
@@ -15,7 +15,7 @@ export function PreviewProfile({ label, face, name, username, banner, bannerColo
   username?: string;
   banner: string | null | undefined;
   bannerColor: string;
-  about: string | null;
+  about: ReactNode;
 }) {
   return (
     <div className="relative mt-2.5 ml-11 w-[min(260px,calc(100%-44px))]">
@@ -32,7 +32,7 @@ export function PreviewProfile({ label, face, name, username, banner, bannerColo
         name={name}
         tag={<AppTag />}
         username={username}
-        bio={about?.trim()}
+        bio={typeof about === "string" ? about.trim() : about}
       />
     </div>
   );

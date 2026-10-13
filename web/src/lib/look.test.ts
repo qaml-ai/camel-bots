@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ABOUT_ME_RESERVED, camelLook, LOOK_LIMITS, ownLookChanges } from "./look";
+import { camelLook, LOOK_LIMITS, ownLookChanges } from "./look";
 
 describe("a new bot's look on Camel's app", () => {
   it("is its picture, with a banner and an About me only when there are any, one image a save", () => {
@@ -12,9 +12,8 @@ describe("a new bot's look on Camel's app", () => {
     expect(camelLook("data:image/png;base64,AA", { about: "   " })).toEqual([{ avatar: "data:image/png;base64,AA" }]);
   });
 
-  it("keeps Discord's limits, less what's kept for camelBots' own line (none yet)", () => {
-    expect(ABOUT_ME_RESERVED).toBe(0);
-    expect(LOOK_LIMITS).toEqual({ name: 32, bio: 190, appAbout: 400 });
+  it("keeps Discord's limits, less the made-with line Camel adds at the end of an About me", () => {
+    expect(LOOK_LIMITS).toEqual({ name: 32, bio: 150, appAbout: 360 });
   });
 });
 
