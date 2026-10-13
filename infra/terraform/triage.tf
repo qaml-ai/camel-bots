@@ -43,13 +43,13 @@ locals {
     TRIAGE_WRITES = var.triage_writes
     TRIAGE_DIGEST = var.triage_digest ? "email" : "off"
   }, local.triage_alarms ? { TRIAGE_ALARM_PREFIXES = var.triage_alarm_prefixes } : {}) : {}
-  # DescribeAlarms has no resource-level permissions (AWS takes only "*" for it), so this lets the nodes read the
-  # state and configuration of every alarm in the account and region. Reading is all: no alarm can be changed with it.
+  # Neither action has resource-level permissions (AWS takes only "*" for them), so this lets the nodes read the
+  # state, configuration and history of state changes of every alarm in the account and region. Reading is all: no alarm can be changed with it.
   # Which alarms the app follows is the prefixes' to say.
   triage_alarm_statements = local.triage_alarms ? [{
     Sid      = "TriageReadAlarms"
     Effect   = "Allow"
-    Action   = "cloudwatch:DescribeAlarms"
+    Action   = ["cloudwatch:DescribeAlarms", "cloudwatch:DescribeAlarmHistory"]
     Resource = "*"
   }] : []
 }

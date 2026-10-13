@@ -65,6 +65,10 @@ const whole = (value: string | undefined) => value && /^[1-9]\d{0,5}$/.test(valu
 const triageLimits = {
   ...(whole(env.TRIAGE_USER_FAULT_BOTS) ? { userFaultBots: whole(env.TRIAGE_USER_FAULT_BOTS)! } : {}),
   ...(whole(env.TRIAGE_USER_FAULT_HOURS) ? { userFaultHours: whole(env.TRIAGE_USER_FAULT_HOURS)! } : {}),
+  // TRIAGE_ALARM_BLIP_TIMES (3) and TRIAGE_ALARM_BLIP_MINUTES (10): an alarm that cleared by itself gets an issue once
+  // it fired that many times in a day, or stayed in ALARM that long.
+  ...(whole(env.TRIAGE_ALARM_BLIP_TIMES) ? { alarmBlipTimes: whole(env.TRIAGE_ALARM_BLIP_TIMES)! } : {}),
+  ...(whole(env.TRIAGE_ALARM_BLIP_MINUTES) ? { alarmBlipMinutes: whole(env.TRIAGE_ALARM_BLIP_MINUTES)! } : {}),
 };
 // TRIAGE_ALARM_PREFIXES: the name prefixes (comma separated, 3 characters or more each) of the CloudWatch alarms the
 // triage tools read on each tick, in AWS_REGION, with the task's role (cloudwatch:DescribeAlarms). Unset: none is read.
