@@ -125,9 +125,10 @@ export interface NodeConfig {
   /**
    * Get help (src/api/help.ts), with the web API: requests are stored, and emailed `to` the team (HELP_TO;
    * support@camelai.com by default) through issueReports' mailer and sender, as are the codes that confirm an email a
-   * person adds (src/api/contact-email.ts). `retryMs`: how long after a failed email it is tried again.
+   * person adds (src/api/contact-email.ts). `retryMs`: the wait after each failed email, the last repeating; `intervalMs`:
+   * how often the node looks for unsent ones (and as it starts), whichever node stored them.
    */
-  help?: { to?: string; retryMs?: number };
+  help?: { to?: string; retryMs?: number[]; intervalMs?: number };
   /**
    * The apps' gateway connections: `run` says whether this node holds them (by default, when it holds the shared app's
    * shard 0); the rest is how they reconcile and reconnect (tests use short intervals).
@@ -451,6 +452,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     help = new Help({
       db, bots, builder, publicUrl, to: config.help?.to ?? HELP_TO_DEFAULT, ...mail, node: config.node,
       ...(config.issueReports?.release ? { release: config.issueReports.release } : {}), ...(config.help?.retryMs ? { retryMs: config.help.retryMs } : {}),
+      ...(config.help?.intervalMs ? { intervalMs: config.help.intervalMs } : {}),
     });
     api = createApi({ auth, bots, ideas: new Ideas(db), builder, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute) }, ...(apps ? { apps } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails });
   }
@@ -614,6 +616,9 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
     : undefined;
   profiler?.start();
   if (config.ownerNotices?.watch !== false) ownerNotices?.start();
+  // Help requests' emails a node stored but didn't send (it stopped, or the send failed): every node looks, now and on
+  // a timer; each email is claimed, so one node sends it.
+  help?.start();
   if (config.triage?.spend !== false) triage?.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {

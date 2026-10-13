@@ -3,8 +3,17 @@
 --     coalesce(contact_email, email). users.username: Discord's @handle, written at sign-in.
 --   email_codes: 6-digit codes, HMAC-hashed (key from SESSION_SECRET); 15 min, 5 tries; latest live one per user.
 --     address: as typed (where the code went); address_key: its mailbox for the limits (lower case, no +tag).
+--     sent_at: when its email went; null while it is being sent, when confirm never takes it.
 --   issue_reports kind 'help': id is the public HR-XXXX; client_key the page's requestId; reply_email(_source) the
 --     effective email when sent (null: none); emailed_at = internal email, confirm_emailed_at = confirmation.
+
+-- migrate() (src/db.ts) applies every pending file in one transaction, each statement under the pool's 30 s
+-- statement_timeout. The alter tables below take access exclusive locks on users and issue_reports; one waiting
+-- behind a long transaction holds up every read and write of that table queued behind it, for up to those 30 s.
+-- Waiting 5 s at most, the deploy fails fast instead: the batch rolls back, the new task fails to start, and ECS
+-- tries again (or its circuit breaker rolls the deploy back). `local`: until the batch commits.
+set local lock_timeout = '5s';
+
 alter table users
   add column username text,
   add column contact_email text,
@@ -20,6 +29,7 @@ create table email_codes (
   attempts integer not null default 0,
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
+  sent_at timestamptz,
   used_at timestamptz,
   superseded_at timestamptz
 );

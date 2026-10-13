@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import type { z } from "zod";
-import { transaction, type Db } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import { scrub } from "../ops/events.ts";
 import { emailCodeEmail } from "./help-emails.ts";
 import { ApiError, tooMany } from "./http.ts";
@@ -13,10 +13,11 @@ import type { MeEmail as MeEmailSchema } from "./schemas.ts";
  * users.email, never changes it. It wins over Discord's: help replies and offline notices go to the effective email,
  * coalesce(contact_email, email).
  *
- * Codes (email_codes) are stored as an HMAC keyed from SESSION_SECRET, never as sent. A code works 15 minutes, until 5
- * wrong tries or until the user asks for a newer one (once that one was sent). The limits keep it from being used to
- * mail someone else much: one code a minute per address, 3 an hour and 10 a day per address (whoever asks), and 10 an
- * hour per user. An address counts as its mailbox (addressKey: any case, any +tag), though the code goes to it as typed.
+ * Codes (email_codes) are stored as an HMAC keyed from SESSION_SECRET, never as sent. A code works once its email went
+ * (sent_at), for 15 minutes, until 5 wrong tries or until a newer one of the user's was sent. The limits keep it from
+ * being used to mail someone else much: one code a minute per address, 3 an hour and 10 a day per address (whoever
+ * asks), and 10 an hour per user. An address counts as its mailbox (addressKey: any case, any +tag), though the code
+ * goes to it as typed.
  */
 export const CODE_LIMITS = {
   lifeSeconds: 900,
@@ -78,9 +79,16 @@ export class ContactEmails {
     return createHmac("sha256", this.key).update(`${user}\0${addressKey}\0${code}`).digest("hex");
   }
 
+  /** One at a time per user (sendCode's counts and insert, and a sent code's activation); always taken first. */
+  private lockUser(sql: Sql, user: string) {
+    return sql.query("select pg_advisory_xact_lock(hashtext('email-codes:' || coalesce(current_schema(), '')), hashtext($1))", [`user:${user}`]);
+  }
+
   /**
-   * Email a new code to `address` for `user`, within the limits. It is kept only once it was sent, and only then
-   * replaces their older codes: a send that fails leaves the code they have working.
+   * Email a new code to `address` for `user`, within the limits. It works only once it was sent, and only then
+   * replaces their older codes: a send that fails leaves the code they have working, and one still being sent can't be
+   * confirmed. Sends that overlap each replace only the codes asked for before them, so the newest sent one wins
+   * whichever email goes first.
    */
   async sendCode(user: string, address: string): Promise<{ address: string; expiresInSeconds: number; resendInSeconds: number }> {
     const { db, mailer, from } = this.config;
@@ -89,7 +97,7 @@ export class ContactEmails {
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     const id = await transaction(db, async sql => {
       // One at a time per user and per address, so the counts hold until the insert (always user first: no deadlock).
-      await sql.query("select pg_advisory_xact_lock(hashtext('email-codes:' || coalesce(current_schema(), '')), hashtext($1))", [`user:${user}`]);
+      await this.lockUser(sql, user);
       await sql.query("select pg_advisory_xact_lock(hashtext('email-codes:' || coalesce(current_schema(), '')), hashtext($1))", [`address:${addressKey}`]);
       await sql.query("delete from email_codes where created_at < now() - interval '1 day'");
       // Each count, and how long until the oldest in its window leaves it.
@@ -130,19 +138,24 @@ export class ContactEmails {
       console.error(JSON.stringify({ type: "email_code_failed", user, error: scrub(error, 200) }));
       throw new ApiError(502, "email_send_failed", "We couldn't send the code. Try again in a moment.");
     }
-    // Sent: it replaces their older ones.
-    await db.query("update email_codes set superseded_at = now() where user_id = $1 and id <> $2 and used_at is null and superseded_at is null", [user, id]);
+    // Sent: it works now, and replaces the ones asked for before it (ids grow under the user's lock), sent or still
+    // being sent, never a newer one: that one replaces this when it goes. A newer one sent already replaced this.
+    await transaction(db, async sql => {
+      await this.lockUser(sql, user);
+      await sql.query("update email_codes set sent_at = now() where id = $1", [id]);
+      await sql.query("update email_codes set superseded_at = now() where user_id = $1 and id < $2 and used_at is null and superseded_at is null", [user, id]);
+    });
     console.log(JSON.stringify({ type: "email_code_sent", user }));
     return { address, expiresInSeconds: CODE_LIMITS.lifeSeconds, resendInSeconds: CODE_LIMITS.resendSeconds };
   }
 
-  /** Check `code` against the user's latest live one: right, its address becomes their email. */
+  /** Check `code` against the user's latest live one (sent, unused, not replaced): right, its address becomes their email. */
   async confirm(user: string, code: string): Promise<void> {
     // The outcome is decided inside, and thrown after, so a wrong try's count is committed.
     const outcome = await transaction(this.config.db, async sql => {
       const { rows: [row] } = await sql.query(`
         select id, address, address_key, code_hash, attempts, expires_at <= now() as expired from email_codes
-        where user_id = $1 and used_at is null and superseded_at is null order by created_at desc, id desc limit 1 for update`, [user]);
+        where user_id = $1 and sent_at is not null and used_at is null and superseded_at is null order by id desc limit 1 for update`, [user]);
       if (!row || row.expired) return "expired" as const;
       if (row.attempts >= CODE_LIMITS.tries) return "locked" as const;
       const given = Buffer.from(this.hash(user, row.address_key, code)), expected = Buffer.from(row.code_hash);

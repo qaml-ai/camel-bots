@@ -111,7 +111,7 @@ test("sign-in keeps the email Discord verified, and /api/me turns the notices of
     { id: USERS.bo.id, email: null, notify_offline: true },
     { id: USERS.cy.id, email: null, notify_offline: true },
   ]);
-  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: { address: "ana@example.com", source: "discord" }, notifyOffline: true, ops: false });
+  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", emailSource: "discord", notifyOffline: true, ops: false });
   assert.equal((await me(cookies.ana, { notifyOffline: false })).notifyOffline, false);
   assert.equal((await me(cookies.ana)).notifyOffline, false);
   assert.equal((await me(cookies.ana, { notifyOffline: true })).notifyOffline, true);

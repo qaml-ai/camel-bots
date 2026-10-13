@@ -22,15 +22,27 @@ import type { HelpRequest, HelpSent as HelpSentSchema } from "./schemas.ts";
  *    CC'd and replies to the team, so the conversation is one thread.
  * A request is stored once per requestId (the page's, reused when it sends again: the same request answers again, a
  * changed one is refused), and at most HELP_PER_HOUR an hour.
- * An email that fails is logged (`help_email_failed`, no addresses) and tried again once a while later, and with the
- * next request (EMAIL_ATTEMPTS in all). Without a mailer the request is only stored (`help_email_skipped`).
+ * What is unsent is in the row, so it goes whatever happens to the node that stored it: every node looks as it starts
+ * and every intervalMs (`start`), and with each request, and a request sent again looks too. Each try claims the row,
+ * so one node sends each email; a node that stops mid-send leaves its claim to expire, and another takes it over.
+ * An email that fails is logged (`help_email_failed`, no addresses) and tried again later, by whichever node looks
+ * first: 1, 5, 15 and 30 minutes on, then hourly (RETRY_MS), about 6 hours in all (EMAIL_ATTEMPTS). Past that it is
+ * logged once as `help_email_given_up`, and only the digest lists the request. Without a mailer the request is only
+ * stored (`help_email_skipped`).
  */
 export const HELP_PER_HOUR = 5;
 /** Where requests go without HELP_TO. */
 export const HELP_TO_DEFAULT = "support@camelai.com";
-const EMAIL_ATTEMPTS = 3;
+/** Tries at a request's emails: the first and 9 more, RETRY_MS apart, so an SES outage of about 6 hours loses none. */
+const EMAIL_ATTEMPTS = 10;
+/** How long a node holds a request it is sending: no other sends it meanwhile, and one that stops lets it go then. */
 const EMAIL_CLAIM = "2 minutes";
 const EMAIL_TIMEOUT_MS = 15_000;
+/** The wait after each failed try, the last repeating: soon for a blip, then hourly (1+5+15+30+5×60 min = 5 h 51). */
+const RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000];
+const INTERVAL_MS = 60_000;
+/** A help row with an email still to send: the team's, or the confirmation when there is an address for it. */
+const UNSENT_SQL = "(emailed_at is null or (reply_email is not null and confirm_emailed_at is null))";
 /** How long the request waits for today's AI usage (camelRun) before going without it. */
 const USAGE_WAIT_MS = 3_000;
 const SUMMARY_MAX = 200;
@@ -56,8 +68,10 @@ export interface HelpConfig {
   publicUrl: string;
   release?: { version: string; sha: string | null };
   node?: string;
-  /** How long after a failed email it is tried again (once). */
-  retryMs?: number;
+  /** The wait after each failed try, the last repeating (RETRY_MS): no node takes it again before. */
+  retryMs?: number[];
+  /** How often `start` looks for unsent emails (60 s). */
+  intervalMs?: number;
 }
 
 /** A new request's id: HR- and 4 characters (HR-7KQ2). */
@@ -94,9 +108,11 @@ export class Help {
   private readonly config: HelpConfig;
   private readonly to: string[];
   private readonly origin: string;
-  private retry?: NodeJS.Timeout;
+  private timer?: ReturnType<typeof setInterval>;
   /** The emails being sent now (tests wait for them). */
   private sending = Promise.resolve();
+  /** Whether a round waits behind the one under way: it sends whatever is unsent when it starts, so one is enough. */
+  private queued = false;
 
   constructor(config: HelpConfig) {
     this.config = config;
@@ -116,13 +132,13 @@ export class Help {
   async submit(owner: string, input: HelpInput, request: { userAgent?: string | null } = {}): Promise<HelpSent> {
     const { db } = this.config;
     const known = await replayOf(db, owner, input);
-    if (known) return known;
+    if (known) return this.again(known);
     // Refused before the context is read (a dozen queries and camelRun); checked again under the lock below.
     await underLimit(db, owner);
     const context = redactContext(await this.gather(owner, input, request.userAgent));
     const details = redactTokens(input.description.trim());
     const summary = firstLine(details);
-    const sent = await transaction(db, async sql => {
+    const stored = await transaction(db, async (sql): Promise<Replay> => {
       // One at a time per user, so the replay and the count hold until the insert.
       await sql.query("select pg_advisory_xact_lock(hashtext('help:' || coalesce(current_schema(), '')), hashtext($1))", [owner]);
       const again = await replayOf(sql, owner, input);
@@ -138,20 +154,40 @@ export class Help {
           insert into issue_reports (id, owner, kind, summary, details, context, client_key, reply_email, reply_email_source)
           values ($1, $2, 'help', $3, $4, $5, $6, $7, $8) on conflict (id) do nothing`,
         [id, owner, summary, details, JSON.stringify(context), input.requestId, reply?.address ?? null, reply?.source ?? null]);
-        if (rowCount) return { id, replyEmail: reply?.address ?? null, created: true };
+        if (rowCount) return { sent: { id, replyEmail: reply?.address ?? null, created: true }, unsent: true };
       }
       throw new Error(`No free help request id in ${ID_TRIES} tries`);
     });
-    if (!sent.created) return sent;
+    if (!stored.sent.created) return this.again(stored);
+    const { sent } = stored;
     console.log(JSON.stringify({ type: "help_request", report: sent.id, user: owner, topic: input.topic, blocking: input.blocking, bot: context.bot?.id ?? null, replyEmail: sent.replyEmail !== null }));
     if (this.emailing) void this.deliver();
     else console.log(JSON.stringify({ type: "help_email_skipped", report: sent.id }));
     return sent;
   }
 
+  /** A request sent again: its emails, if any is unsent (its node stopped before they went, say), go now. */
+  private again({ sent, unsent }: Replay): HelpSent {
+    if (unsent && this.emailing) void this.deliver();
+    return sent;
+  }
+
+  /**
+   * Send what is unsent now, then every intervalMs, on every node: requests whose node stopped (or whose email failed)
+   * before their emails went. The claims keep each email to one node.
+   */
+  start() {
+    if (!this.emailing || this.timer) return;
+    void this.deliver();
+    this.timer = setInterval(() => void this.deliver(), this.config.intervalMs ?? INTERVAL_MS);
+    this.timer.unref();
+  }
+
   /** Send what is unsent, in the background; never throws. */
   deliver(): Promise<void> {
-    return this.sending = this.sending.then(() => this.sendPending()).catch(error =>
+    if (this.queued) return this.sending;
+    this.queued = true;
+    return this.sending = this.sending.then(() => { this.queued = false; return this.sendPending(); }).catch(error =>
       console.error(JSON.stringify({ type: "help_email_failed", error: scrub(error, 200) })));
   }
 
@@ -161,22 +197,23 @@ export class Help {
   }
 
   close() {
-    clearTimeout(this.retry);
+    clearInterval(this.timer);
+    this.timer = undefined;
   }
 
   private async sendPending() {
     const { db, mailer, from } = this.config;
     if (!mailer || !from || !this.to.length) return;
-    // Claimed, so two nodes don't send the same one; each claim is a try (of whichever email is still unsent).
+    // Claimed, so two nodes don't send the same one (a claim past its time, or a failure's wait over, is free again);
+    // each claim is a try (of whichever email is still unsent).
     const { rows } = await db.query<HelpRow & { emailed_at: Date | null; confirm_emailed_at: Date | null; email_attempts: number }>(`
       update issue_reports set email_attempts = email_attempts + 1, email_claimed_until = now() + interval '${EMAIL_CLAIM}'
       where id in (
         select id from issue_reports
         where kind = 'help' and email_attempts < ${EMAIL_ATTEMPTS} and (email_claimed_until is null or email_claimed_until < now())
-          and (emailed_at is null or (reply_email is not null and confirm_emailed_at is null))
+          and ${UNSENT_SQL}
         order by created_at limit 10 for update skip locked)
       returning id, summary, details, context, created_at, reply_email, reply_email_source, emailed_at, confirm_emailed_at, email_attempts`);
-    let retry = false;
     for (const row of rows) {
       const tags = { product: "camel-bots-help", help_request: row.id };
       const sender = camelBotsFrom(from);
@@ -194,16 +231,16 @@ export class Help {
         }
         await db.query("update issue_reports set email_claimed_until = null, email_error = null where id = $1", [row.id]);
       } catch (error) {
-        retry ||= row.email_attempts === 1;
         // No addresses in the log (scrub removes them); the row keeps the error.
         console.error(JSON.stringify({ type: "help_email_failed", report: row.id, mail, attempt: row.email_attempts, error: scrub(error, 200) }));
-        await db.query("update issue_reports set email_claimed_until = null, email_error = $2 where id = $1", [row.id, `${mail}: ${(error as Error).message}`.slice(0, 500)]);
+        if (row.email_attempts >= EMAIL_ATTEMPTS) {
+          console.error(JSON.stringify({ type: "help_email_given_up", report: row.id, mail, attempts: row.email_attempts, error: scrub(error, 200) }));
+        }
+        // Held for its wait on every node, so the rounds don't spend its tries at once.
+        const waits = this.config.retryMs ?? RETRY_MS;
+        await db.query("update issue_reports set email_claimed_until = now() + make_interval(secs => $3), email_error = $2 where id = $1",
+          [row.id, `${mail}: ${(error as Error).message}`.slice(0, 500), waits[Math.min(row.email_attempts, waits.length) - 1] / 1000]);
       }
-    }
-    // A first failure is tried once more a while later; the next request tries too.
-    if (retry && !this.retry) {
-      this.retry = setTimeout(() => { this.retry = undefined; void this.deliver(); }, this.config.retryMs ?? 300_000);
-      this.retry.unref();
     }
   }
 
@@ -316,18 +353,21 @@ export class Help {
   }
 }
 
+/** A stored request, as its call answers, and whether an email of it is still to send. */
+interface Replay { sent: HelpSent; unsent: boolean }
+
 /**
  * The request this user stored with `input.requestId` already, if any. One that asked something else (its topic, bot,
  * blocking or description) is refused: the page sends a changed request with a new requestId.
  */
-async function replayOf(db: Db | Sql, owner: string, input: HelpInput): Promise<HelpSent | null> {
-  const { rows: [row] } = await db.query("select id, reply_email, details, context from issue_reports where owner = $1 and client_key = $2", [owner, input.requestId]);
+async function replayOf(db: Db | Sql, owner: string, input: HelpInput): Promise<Replay | null> {
+  const { rows: [row] } = await db.query(`select id, reply_email, details, context, ${UNSENT_SQL} as unsent from issue_reports where owner = $1 and client_key = $2`, [owner, input.requestId]);
   if (!row) return null;
   const asked = row.context as Partial<HelpContext>;
   const same = asked.topic === input.topic && asked.blocking === input.blocking && (asked.botId ?? null) === input.botId
     && row.details === redactTokens(input.description.trim());
   if (!same) throw new ApiError(409, "request_changed", "This request changed since it was sent. Send it again as a new request.");
-  return { id: row.id, replyEmail: row.reply_email, created: false };
+  return { sent: { id: row.id, replyEmail: row.reply_email, created: false }, unsent: row.unsent };
 }
 
 /** 429 when the user sent HELP_PER_HOUR in the last hour, until the oldest of them is an hour old. */

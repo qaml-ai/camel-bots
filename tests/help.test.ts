@@ -3,12 +3,14 @@
 // hour per user; then the team's email (To and Reply-To HELP_TO, [NO EMAIL] when they have none) and, when they have an
 // email, a confirmation to the team with them CC'd; a failed send tried again. The same requestId sent again changed is
 // refused (409). `ops reply hr-…` reaches them; the digest and the ops reports tool list them. A real node on Postgres,
-// with Discord, camelRun and the mailer faked.
+// with Discord, camelRun and the mailer faked. Then delivery on its own (a schema no node looks at): emails a stopped
+// node left unsent go when the next starts, or when the request is sent again; claims and the tries' limit hold, and
+// nodes looking at once send each email once.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { Help, browserOf, firstLine, helpId } from "../src/api/help.ts";
+import { Help, browserOf, firstLine, helpId, type HelpConfig, type HelpInput } from "../src/api/help.ts";
 import { notFound } from "../src/api/http.ts";
 import { reportEmail } from "../src/api/issue-reports.ts";
 import type { OutgoingMail } from "../src/api/mail.ts";
@@ -62,7 +64,8 @@ const node: BotsNode = await createNode({
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   // Bug reports are emailed one by one here (`to`): help requests never go that way.
   issueReports: { to: "team@example.com", from: "camel-bots@mail.example.com", mailer, release: { version: "0.0.0", sha: "0123456789ab" }, retryMs: 50 },
-  help: { to: "help@example.com", retryMs: 50 },
+  // Its rounds every 50 ms: a failed email goes again 200 ms on.
+  help: { to: "help@example.com", retryMs: [200], intervalMs: 50 },
 });
 const help = node.help!;
 after(async () => {
@@ -98,6 +101,27 @@ const until = async (check: () => Promise<boolean>) => {
 };
 
 const anaBot = (await call(cookies.ana, "POST", "/api/bots", { name: "dice", description: "Rolls dice" })).body.id as string;
+
+/** Delivery on its own: a second schema, which no node looks at. */
+const quietDb = await testDatabase();
+const qdb = quietDb.pool();
+let quietUsers = 0;
+/** A user there, with `email` from Discord (or none). */
+const quietUser = async (email: string | null) => {
+  const id = `3100000000000000${String(quietUsers++).padStart(2, "0")}`;
+  await qdb.query("insert into users (id, name, username, email) values ($1, 'Gil', 'gil', $2)", [id, email]);
+  return id;
+};
+const quietRow = async (id: string) => (await qdb.query("select * from issue_reports where id = $1", [id])).rows[0];
+/** A Help there (a node's), sending through `send`; null: no mailer, so requests are only stored. */
+const helpOn = (send: ((message: OutgoingMail) => Promise<void>) | null, options: Partial<HelpConfig> = {}) => new Help({
+  db: qdb, bots: { get: async () => { throw notFound("No such bot"); } }, to: "help@example.com", publicUrl,
+  ...(send ? { mailer: { send }, from: "camel-bots@mail.example.com" } : {}), ...options,
+});
+const input = (): HelpInput => ({ ...request(), topic: "other", blocking: "low", botId: null }) as HelpInput;
+/** Each request's emails, as sent: "internal" or "confirmation". */
+const kinds = (mails: OutgoingMail[]) => mails.map(message => `${message.tags?.help_request} ${message.cc ? "confirmation" : "internal"}`).sort();
+const failingSend = async () => { throw new Error("SES said no"); };
 
 test("ids, first lines and browsers", () => {
   for (let i = 0; i < 200; i++) assert.match(helpId(), /^HR-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/);
@@ -203,7 +227,8 @@ test("no email: the team's email only, marked [NO EMAIL], with how to reach them
 
 test("the effective email: one they added wins over Discord's, and is kept with the request", async () => {
   await db.query("update users set contact_email = 'cy.added@example.com', contact_email_verified_at = now() where id = $1", [USERS.cy.id]);
-  assert.deepEqual((await call(cookies.cy, "GET", "/api/me")).body.email, { address: "cy.added@example.com", source: "added" });
+  const { email, emailSource } = (await call(cookies.cy, "GET", "/api/me")).body;
+  assert.deepEqual({ email, emailSource }, { email: "cy.added@example.com", emailSource: "added" });
   const sentNow = await ask("cy", request());
   assert.equal(sentNow.body.replyEmail, "cy.added@example.com");
   assert.equal((await row(sentNow.body.id)).reply_email_source, "added");
@@ -274,7 +299,7 @@ test("five an hour per user, then 429 help_rate_limited with Retry-After; sendin
   await help.settled();
 });
 
-test("a send that fails is tried again later; an email that went isn't sent twice", async () => {
+test("a send that fails is tried again later, by the node's round; an email that went isn't sent twice", async () => {
   // The first try fails outright: both go on the retry.
   mail.failing = 1;
   const first = await ask("eve", request());
@@ -368,17 +393,163 @@ test("signed out, cross-site and bad requests are refused; without a mailer a re
     assert.match(refused.body.error.message, message);
   }
 
+  // On a schema of its own: the node's rounds would send it.
   const logged: string[] = [];
   const log = console.log;
   console.log = (line: string) => { logged.push(line); };
   try {
-    const quiet = new Help({ db, bots: { get: async () => { throw notFound("No such bot"); } }, to: "help@example.com", publicUrl });
-    const stored = await quiet.submit(USERS.cy.id, { ...request(), topic: "other", blocking: "low", botId: "x" } as Parameters<Help["submit"]>[1]);
+    const owner = await quietUser(null);
+    const quiet = helpOn(null);
+    const stored = await quiet.submit(owner, { ...input(), botId: "x" });
     assert.equal(stored.created, true);
-    assert.equal((await row(stored.id)).emailed_at, null);
+    assert.equal((await quietRow(stored.id)).emailed_at, null);
     assert.ok(logged.some(line => line.includes('"type":"help_email_skipped"') && line.includes(stored.id)));
+    quiet.start();
     await quiet.settled();
+    assert.equal((await quietRow(stored.id)).email_attempts, 0);
   } finally {
     console.log = log;
   }
+});
+
+test("restart: a request whose email failed goes when the next node starts, with no new request; not before its wait", async () => {
+  const owner = await quietUser("gil@example.com");
+  // The node that stored it: its send failed, and it stopped before trying again.
+  const stopped = helpOn(failingSend);
+  const { id } = await stopped.submit(owner, input());
+  await stopped.settled();
+  stopped.close();
+  const failed = await quietRow(id);
+  assert.deepEqual([failed.emailed_at, failed.confirm_emailed_at, failed.email_attempts], [null, null, 1]);
+  assert.match(failed.email_error, /^internal: SES said no/);
+  // A node starting within its wait (a minute, after a first failure) leaves it be.
+  const got: OutgoingMail[] = [];
+  const early = helpOn(async message => { got.push(message); });
+  early.start();
+  await early.settled();
+  early.close();
+  assert.equal(got.length, 0);
+  // Past it, the next node to start sends both.
+  await qdb.query("update issue_reports set email_claimed_until = now() - interval '1 second' where id = $1", [id]);
+  const next = helpOn(async message => { got.push(message); });
+  next.start();
+  await next.settled();
+  next.close();
+  assert.deepEqual(kinds(got), [`${id} confirmation`, `${id} internal`]);
+  const sent = await quietRow(id);
+  assert.ok(sent.emailed_at && sent.confirm_emailed_at);
+  assert.deepEqual([sent.email_attempts, sent.email_claimed_until, sent.email_error], [2, null, null]);
+});
+
+test("a request sent again whose emails didn't go sends them; once sent, sending it again sends nothing", async () => {
+  const owner = await quietUser("gil@example.com");
+  const body = input();
+  // Stored by a node that stopped before sending (none at all here: it had no mailer).
+  const stored = await helpOn(null).submit(owner, body);
+  const got: OutgoingMail[] = [];
+  const live = helpOn(async message => { got.push(message); });
+  assert.deepEqual(await live.submit(owner, body), { id: stored.id, replyEmail: "gil@example.com", created: false });
+  await live.settled();
+  assert.deepEqual(kinds(got), [`${stored.id} confirmation`, `${stored.id} internal`]);
+  assert.equal((await live.submit(owner, body)).created, false);
+  await live.settled();
+  assert.equal(got.length, 2);
+});
+
+test("a claim a node left when it stopped mid-send is taken over once it expires; a live one isn't", async () => {
+  const owner = await quietUser(null);
+  const { id } = await helpOn(null).submit(owner, input());
+  // A node claimed it (a try), then stopped mid-send.
+  await qdb.query("update issue_reports set email_attempts = 1, email_claimed_until = now() + interval '1 minute' where id = $1", [id]);
+  const got: OutgoingMail[] = [];
+  const other = helpOn(async message => { got.push(message); });
+  await other.deliver();
+  assert.equal(got.length, 0);
+  // Its claim expired: the next round takes it over.
+  await qdb.query("update issue_reports set email_claimed_until = now() - interval '1 second' where id = $1", [id]);
+  await other.deliver();
+  assert.deepEqual(kinds(got), [`${id} internal`]);
+  assert.equal((await quietRow(id)).email_attempts, 2);
+});
+
+/** The JSON error lines logged while `work` runs, parsed. */
+const errorsOf = async (work: () => Promise<void>) => {
+  const lines: Array<Record<string, unknown>> = [];
+  const error = console.error;
+  console.error = (line: unknown) => { try { lines.push(JSON.parse(String(line))); } catch { /* not ours */ } };
+  try { await work(); } finally { console.error = error; }
+  return lines;
+};
+
+test("ten tries at most: emails that keep failing are given up on once, logged as such (the digest still lists the request)", async () => {
+  const owner = await quietUser("gil@example.com");
+  let tries = 0;
+  // No wait between tries here.
+  const failing = helpOn(async () => { tries++; throw new Error("SES said no"); }, { retryMs: [0] });
+  const body = input();
+  let id = "";
+  const logged = await errorsOf(async () => {
+    ({ id } = await failing.submit(owner, body));
+    for (let round = 0; round < 12; round++) await failing.deliver();
+  });
+  assert.equal(tries, 10);
+  const left = await quietRow(id);
+  assert.deepEqual([left.emailed_at, left.email_attempts], [null, 10]);
+  assert.match(left.email_error, /^internal: SES said no/);
+  assert.equal(logged.filter(line => line.type === "help_email_failed" && line.report === id).length, 10);
+  assert.deepEqual(logged.filter(line => line.type === "help_email_given_up" && line.report === id), [{ type: "help_email_given_up", report: id, mail: "internal", attempts: 10, error: "SES said no" }]);
+  // Nor does a working node, or the request sent again, try an eleventh time.
+  const got: OutgoingMail[] = [];
+  const next = helpOn(async message => { got.push(message); });
+  await next.deliver();
+  await qdb.query("update issue_reports set email_claimed_until = null where id = $1", [id]);
+  await next.deliver();
+  assert.equal((await next.submit(owner, body)).created, false);
+  await next.settled();
+  assert.equal(got.length, 0);
+});
+
+test("a failed email waits longer each time: 1, 5, 15 and 30 minutes, then hourly, about 6 hours in all", async () => {
+  const owner = await quietUser(null);
+  const failing = helpOn(async () => { throw new Error("SES said no"); });
+  const { id } = await failing.submit(owner, input());
+  const waits: number[] = [];
+  await errorsOf(async () => {
+    await failing.settled();
+    for (;;) {
+      const { rows: [held] } = await qdb.query("select email_attempts, round(extract(epoch from email_claimed_until - now()))::int as wait from issue_reports where id = $1", [id]);
+      waits.push(held.wait / 60);
+      if (held.email_attempts === 10) break;
+      // Not before its wait is over...
+      await failing.deliver();
+      assert.equal((await quietRow(id)).email_attempts, held.email_attempts);
+      // ...and then, by the next round.
+      await qdb.query("update issue_reports set email_claimed_until = now() - interval '1 second' where id = $1", [id]);
+      await failing.deliver();
+    }
+  });
+  // The wait after each of the 10 tries (the last's is moot: none follows).
+  assert.deepEqual(waits, [1, 5, 15, 30, 60, 60, 60, 60, 60, 60]);
+  assert.equal(waits.slice(0, -1).reduce((sum, wait) => sum + wait, 0), 351);
+});
+
+test("two nodes looking at once send each email once", async () => {
+  // 12 requests (more than a round's 10), each with both emails.
+  const ids: string[] = [];
+  for (let user = 0; user < 3; user++) {
+    const owner = await quietUser(`gil${user}@example.com`);
+    for (let i = 0; i < 4; i++) ids.push((await helpOn(null).submit(owner, input())).id);
+  }
+  const got: OutgoingMail[] = [];
+  const slowly = async (message: OutgoingMail) => { await new Promise(resolve => setTimeout(resolve, 5)); got.push(message); };
+  // Each node on a pool of its own, as two ECS tasks are.
+  const nodes = [0, 1].map(() => new Help({
+    db: quietDb.pool(), bots: { get: async () => { throw notFound("No such bot"); } }, to: "help@example.com", publicUrl,
+    mailer: { send: slowly }, from: "camel-bots@mail.example.com",
+  }));
+  await Promise.all(nodes.map(each => each.deliver()));
+  await Promise.all(nodes.map(each => each.deliver()));
+  assert.deepEqual(kinds(got), ids.flatMap(id => [`${id} confirmation`, `${id} internal`]).sort());
+  const { rows } = await qdb.query("select email_attempts, count(*)::int as n from issue_reports where id = any($1) group by 1", [ids]);
+  assert.deepEqual(rows, [{ email_attempts: 1, n: 12 }]);
 });

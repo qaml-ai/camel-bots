@@ -48,7 +48,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm the latest code: its address becomes the user's email (source added), which signing in again never changes. 400 code_wrong; 410 code_expired when it expired or none is pending; 410 code_locked after 5 wrong tries */
+        /** Confirm the latest code: its address becomes the user's email (emailSource added), which signing in again never changes. 400 code_wrong; 410 code_expired when it expired or none is pending; 410 code_locked after 5 wrong tries */
         post: operations["postApiMeEmailConfirm"];
         delete?: never;
         options?: never;
@@ -871,20 +871,17 @@ export interface components {
                 retryAfter?: number;
             };
         };
-        MeEmail: {
-            address: string;
-            /**
-             * @description discord: Discord's verified email; added: added and confirmed by code (wins; sign-in never changes it)
-             * @enum {string}
-             */
-            source: "discord" | "added";
-        };
         Me: {
             id: string;
             name: string;
             avatarUrl: string | null;
-            /** @description The effective email: help replies and offline notices */
-            email: components["schemas"]["MeEmail"] | null;
+            /** @description The effective email, or null: the one they added and confirmed, else the verified one Discord gave at sign-in. Help replies and offline notices go to it */
+            email: string | null;
+            /**
+             * @description Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's
+             * @enum {string|null}
+             */
+            emailSource?: "discord" | "added" | null;
             /** @description Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline */
             notifyOffline: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */

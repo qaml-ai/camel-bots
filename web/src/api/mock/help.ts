@@ -1,7 +1,7 @@
 import { addressProblem } from "@/lib/email-code";
 import { DESCRIPTION_MAX } from "@/lib/help";
 import type { Api } from "../contract";
-import { ApiError, HELP_BLOCKING, HELP_TOPICS, type HelpRequest, type HelpSent, type Me, type MeEmail } from "../types";
+import { ApiError, HELP_BLOCKING, HELP_TOPICS, meSchema, type HelpRequest, type HelpSent, type Me, type MeEmail, type MeResponse } from "../types";
 import { ME, save, type MockState } from "./db";
 
 /**
@@ -27,8 +27,16 @@ export function mockEmailOf(state: MockState, search: string): MeEmail | null {
   return state.email === undefined ? DISCORD_EMAIL : state.email;
 }
 
-/** The signed-in person, with their email as the mock has it. */
-export const mockMe = (state: MockState, extra: Partial<Me> = {}): Me => ({ ...structuredClone(ME), email: state.email === undefined ? DISCORD_EMAIL : state.email, ...extra });
+/**
+ * The signed-in person as the server answers /api/me (the address in `email`, where it came from in `emailSource`),
+ * with their email as the mock has it.
+ */
+export function mockMeResponse(state: MockState, extra: Partial<MeResponse> = {}): MeResponse {
+  const email = state.email === undefined ? DISCORD_EMAIL : state.email;
+  return { ...structuredClone(ME), email: email?.address ?? null, emailSource: email?.source ?? null, ...extra };
+}
+/** That answer, read as the real client reads it. */
+export const mockMe = (state: MockState, extra: Partial<MeResponse> = {}): Me => meSchema.parse(mockMeResponse(state, extra));
 
 export function mockHelp(state: MockState, latency: () => Promise<unknown>, me: () => Me, search: string): Pick<Api, "requestEmailCode" | "confirmEmailCode" | "sendHelp"> {
   mockEmailOf(state, search);

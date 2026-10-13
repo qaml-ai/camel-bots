@@ -36,13 +36,13 @@ export interface BuilderChat {
 /** Everything the web app asks of the server; `real.ts` calls it, `mock.ts` imitates it. */
 export interface Api {
   mode: "mock" | "real";
-  /** null when signed out. */
+  /** null when signed out. Its `email` is /api/me's `email` and `emailSource` read as one (types.ts, meSchema). */
   me(): Promise<Me | null>;
   /** Change the account's settings: whether they're told when a bot goes offline. */
   updateMe(patch: { notifyOffline?: boolean }): Promise<Me>;
   /** Email a 6-digit code to an address the person wants to add (429 with `retryAfter` when asked too often). */
   requestEmailCode(address: string): Promise<EmailCodeSent>;
-  /** Confirm the latest code: its address becomes their email (`source: "added"`). */
+  /** Confirm the latest code: its address becomes their email (`email.source` "added"). */
   confirmEmailCode(code: string): Promise<Me>;
   /** A help request for the camel bots team; again with the same `requestId`, that same request (`created: false`). */
   sendHelp(request: HelpRequest): Promise<HelpSent>;

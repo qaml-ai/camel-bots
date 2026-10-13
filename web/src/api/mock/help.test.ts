@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, emailCodeSentSchema, helpSentSchema, meSchema, type HelpRequest } from "../types";
+import { ApiError, emailCodeSentSchema, helpSentSchema, type HelpRequest } from "../types";
 
 // The mock reads the page's address and keeps what's sent in `window.mockHelp`; it saves to sessionStorage (off here).
 vi.stubGlobal("window", { location: { search: "" } });
-const { mockEmailOf, mockHelp, mockMe } = await import("./help");
+const { mockEmailOf, mockHelp, mockMe, mockMeResponse } = await import("./help");
 const { seedState } = await import("./db");
 
 const instant = async () => {};
@@ -32,14 +32,19 @@ beforeEach(() => {
 });
 
 describe("the email on file", () => {
-  it("is Discord's by default, or as ?mockEmail says, and the me it makes parses", () => {
+  it("is Discord's by default, or as ?mockEmail says, and /api/me answers it as the server does", () => {
     const state = seedState("seeded");
     expect(mockEmailOf(state, "")).toEqual({ address: "rowan@example.com", source: "discord" });
     expect(mockEmailOf(state, "?mockEmail=none")).toBeNull();
     // Kept: the next page without the parameter still has none.
     expect(mockEmailOf(state, "")).toBeNull();
     expect(mockEmailOf(state, "?mockEmail=added")).toEqual({ address: "pat@example.com", source: "added" });
-    expect(meSchema.parse(mockMe(state)).email).toEqual({ address: "pat@example.com", source: "added" });
+    expect(mockMeResponse(state)).toMatchObject({ email: "pat@example.com", emailSource: "added" });
+    expect(mockMe(state).email).toEqual({ address: "pat@example.com", source: "added" });
+    expect(mockMeResponse(seedState("seeded"))).toMatchObject({ email: "rowan@example.com", emailSource: "discord" });
+    state.email = null;
+    expect(mockMeResponse(state)).toMatchObject({ email: null, emailSource: null });
+    expect(mockMe(state).email).toBeNull();
   });
 });
 

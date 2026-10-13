@@ -15,13 +15,14 @@ export const ApiErrorBody = z.object({
   }),
 }).meta({ id: "Error" });
 
-export const MeEmail = z.object({
-  address: z.string(),
-  source: z.enum(["discord", "added"]).describe("discord: Discord's verified email; added: added and confirmed by code (wins; sign-in never changes it)"),
-}).meta({ id: "MeEmail" });
+const EmailSource = z.enum(["discord", "added"]);
+/** The effective email and where it came from (src/api/contact-email.ts): Me sends them as `email` and `emailSource`. */
+export const MeEmail = z.object({ address: z.string(), source: EmailSource });
 export const Me = z.object({
   id: z.string(), name: z.string(), avatarUrl: z.string().nullable(),
-  email: MeEmail.nullable().describe("The effective email: help replies and offline notices"),
+  // A string, as it always was: a page loaded before emailSource parses /api/me as one, and anything else fails it whole.
+  email: z.string().nullable().describe("The effective email, or null: the one they added and confirmed, else the verified one Discord gave at sign-in. Help replies and offline notices go to it"),
+  emailSource: EmailSource.nullable().optional().describe("Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"),
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
 }).meta({ id: "Me" });

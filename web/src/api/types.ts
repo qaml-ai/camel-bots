@@ -9,24 +9,32 @@ const time = z.union([z.string(), z.number()]).transform((value) => (typeof valu
  * The person's email: Discord's verified one (`discord`), or one they added and confirmed with a code (`added`, which
  * wins, and signing in again never changes it).
  */
-export const meEmailSchema = z.object({ address: z.string(), source: z.enum(["discord", "added"]) });
-export type MeEmail = z.infer<typeof meEmailSchema>;
+export const EMAIL_SOURCES = ["discord", "added"] as const;
+export type MeEmail = { address: string; source: (typeof EMAIL_SOURCES)[number] };
 
-export const meSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  avatarUrl: z.string().nullable().optional(),
-  /**
-   * Where help replies and offline notices go, besides a DM. An older node sends Discord's address as a string: a
-   * half-done deploy still signs people in.
-   */
-  email: z.union([meEmailSchema, z.string().transform((address): MeEmail => ({ address, source: "discord" }))]).nullable().optional(),
-  /** Whether they're told when a bot of theirs on its own Discord app goes offline. */
-  notifyOffline: z.boolean().optional(),
-  /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
-  ops: z.boolean().optional(),
-});
+/**
+ * The signed-in person (/api/me), their email read as one `MeEmail` (or null). It comes as two fields: `email`, the
+ * address, a string as it always was (a page loaded before `emailSource` reads it as one, and anything else would fail
+ * its whole account), and `emailSource`, where it came from. A node from before `emailSource` sends none: its address
+ * is Discord's. A source this page doesn't know (a later node's) doesn't fail it either: it's not said to be Discord's.
+ */
+export const meSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    avatarUrl: z.string().nullable().optional(),
+    /** Where help replies and offline notices go, besides a DM: one they added, else Discord's. */
+    email: z.string().nullable().optional(),
+    emailSource: z.enum(EMAIL_SOURCES).nullable().optional().catch("added"),
+    /** Whether they're told when a bot of theirs on its own Discord app goes offline. */
+    notifyOffline: z.boolean().optional(),
+    /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
+    ops: z.boolean().optional(),
+  })
+  .transform(({ email, emailSource, ...me }) => ({ ...me, email: (email ? { address: email, source: emailSource ?? "discord" } : null) satisfies MeEmail | null }));
 export type Me = z.infer<typeof meSchema>;
+/** /api/me as the server sends it (the mock answers it so too). */
+export type MeResponse = z.input<typeof meSchema>;
 
 /**
  * The team's dashboard (`/ops`): what /ops/mcp's tools answer (GET /api/ops/:tool), row for row. Counts, names and

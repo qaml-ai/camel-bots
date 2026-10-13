@@ -1,4 +1,4 @@
-import type { Activity, Binding, Bot, BotProfile, BotReach, Channel, DiscordApp, Guild, LogLine, Me, MeEmail, TeamMessage, TokenRequest } from "../types";
+import type { Activity, Binding, Bot, BotProfile, BotReach, Channel, DiscordApp, Guild, LogLine, MeEmail, MeResponse, TeamMessage, TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
 import { usesInLastDay } from "@/lib/activity";
 
@@ -71,7 +71,8 @@ export function kindOf(description: string): Kind {
   return "general";
 }
 
-export const ME: Me = { id: "200000000000000001", name: "Rowan", avatarUrl: null, email: { address: "rowan@example.com", source: "discord" }, notifyOffline: true };
+/** The signed-in person, as /api/me answers (mock/help.ts puts their email in). */
+export const ME: MeResponse = { id: "200000000000000001", name: "Rowan", avatarUrl: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true };
 /** A made-up server's picture, in the page itself (mock mode and its tests call nothing outside). */
 const serverPicture = (fill: string, art: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${art}</svg>`)}`;

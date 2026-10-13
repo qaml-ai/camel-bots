@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import type { components } from "./openapi.gen";
 import type {
   activitySchema, appCheckSchema, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, builderBudgetSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, HelpRequest, helpSentSchema, logSchema,
@@ -16,6 +17,8 @@ type Check<T extends true> = T;
 
 export type Contract = [
   Check<Fits<S["Me"], z.input<typeof meSchema>>>,
+  // A page loaded before emailSource (8654006) reads /api/me until it is reloaded: what the server says still fits it.
+  Check<Fits<S["Me"], z.input<typeof productionMeSchema>>>,
   Check<Fits<S["Guild"], z.input<typeof guildSchema>>>,
   Check<Fits<S["Channel"], z.input<typeof channelSchema>>>,
   Check<Fits<S["Bot"], z.input<typeof botSchema>>>,

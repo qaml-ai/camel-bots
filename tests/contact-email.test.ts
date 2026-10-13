@@ -84,9 +84,11 @@ const codeSentTo = (address: string) => /^Your camel bots code: (\d{6})$/.exec(s
 const other = (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, "0");
 /** As if `name`'s codes were asked for `minutes` ago (past the one-a-minute wait). */
 const age = (name: string, minutes: number) => db.query("update email_codes set created_at = created_at - make_interval(mins => $2) where user_id = $1", [USERS[name].id, minutes]);
+/** A Me's email, and where it came from. */
+const emailIn = (me: { email: unknown; emailSource?: unknown }) => ({ email: me.email, emailSource: me.emailSource });
 
 test("a code to the address, then the code back: it's their email (added), shown on /api/me, and only its hash is kept", async () => {
-  assert.deepEqual((await call(cookies.ana, "GET", "/api/me")).body.email, { address: "ana@example.com", source: "discord" });
+  assert.deepEqual(emailIn((await call(cookies.ana, "GET", "/api/me")).body), { email: "ana@example.com", emailSource: "discord" });
   assert.equal((await call(cookies.bo, "GET", "/api/me")).body.email, null);
 
   const asked = await askCode("ana", "  Ana.New@Example.com ");
@@ -109,8 +111,8 @@ test("a code to the address, then the code back: it's their email (added), shown
   assert.deepEqual(wrong.body, { error: { code: "code_wrong", message: "That code isn't right." } });
   const confirmed = await confirm("ana", code);
   assert.equal(confirmed.status, 200);
-  assert.deepEqual(confirmed.body, { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: { address: "Ana.New@Example.com", source: "added" }, notifyOffline: true, ops: false });
-  assert.deepEqual((await call(cookies.ana, "GET", "/api/me")).body.email, { address: "Ana.New@Example.com", source: "added" });
+  assert.deepEqual(confirmed.body, { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "Ana.New@Example.com", emailSource: "added", notifyOffline: true, ops: false });
+  assert.deepEqual(emailIn((await call(cookies.ana, "GET", "/api/me")).body), { email: "Ana.New@Example.com", emailSource: "added" });
   const { rows: [user] } = await db.query("select email, contact_email, contact_email_verified_at from users where id = $1", [USERS.ana.id]);
   assert.equal(user.email, "ana@example.com");
   assert.equal(user.contact_email, "Ana.New@Example.com");
@@ -124,7 +126,7 @@ test("signing in again never changes an email they added (Discord's own still fo
   cookies.ana = await signIn("ana");
   const { rows: [user] } = await db.query("select email, contact_email, username from users where id = $1", [USERS.ana.id]);
   assert.deepEqual(user, { email: "ana.changed@example.com", contact_email: "Ana.New@Example.com", username: "ana" });
-  assert.deepEqual((await call(cookies.ana, "GET", "/api/me")).body.email, { address: "Ana.New@Example.com", source: "added" });
+  assert.deepEqual(emailIn((await call(cookies.ana, "GET", "/api/me")).body), { email: "Ana.New@Example.com", emailSource: "added" });
 });
 
 test("five wrong tries lock the code: even the right one is refused then", async () => {
@@ -219,7 +221,7 @@ test("a new code replaces the user's older one", async () => {
   await askCode("eve", "eve.b@example.com");
   const second = codeSentTo("eve.b@example.com");
   if (first !== second) assert.equal((await confirm("eve", first)).body.error.code, "code_wrong");
-  assert.deepEqual((await confirm("eve", second)).body.email, { address: "eve.b@example.com", source: "added" });
+  assert.deepEqual(emailIn((await confirm("eve", second)).body), { email: "eve.b@example.com", emailSource: "added" });
   const { rows } = await db.query("select address, superseded_at is not null as superseded, used_at is not null as used from email_codes where user_id = $1 order by id", [USERS.eve.id]);
   assert.deepEqual(rows, [{ address: "eve.a@example.com", superseded: true, used: false }, { address: "eve.b@example.com", superseded: false, used: true }]);
 });
@@ -232,7 +234,113 @@ test("a resend that fails leaves the code they have working", async () => {
   assert.equal((await askCode("gus", "gus.other@example.com")).status, 502);
   const confirmed = await confirm("gus", first);
   assert.equal(confirmed.status, 200);
-  assert.deepEqual(confirmed.body.email, { address: "gus@example.com", source: "added" });
+  assert.deepEqual(emailIn(confirmed.body), { email: "gus@example.com", emailSource: "added" });
+});
+
+/**
+ * A ContactEmails whose sends wait until the test lets each go (or fails it), so sends can overlap: `waiting` has each
+ * send that reached the mailer, with its code.
+ */
+const gated = () => {
+  const waiting: Array<{ code: string; pass: () => void; fail: () => void }> = [];
+  const mailer = {
+    send: (message: OutgoingMail) => new Promise<void>((resolve, reject) => {
+      waiting.push({ code: /(\d{6})$/.exec(message.subject)![1], pass: resolve, fail: () => reject(new Error("SES said no")) });
+    }),
+  };
+  const emails = new ContactEmails({ db, secret: "a-session-secret-of-at-least-32-characters", mailer, from: "camel-bots@mail.example.com" });
+  /** Until `count` sends are waiting. */
+  const reached = async (count: number) => {
+    for (const end = Date.now() + 5_000; waiting.length < count;) {
+      if (Date.now() > end) throw new Error("timed out");
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+  };
+  return { waiting, emails, reached };
+};
+/** A user of their own (never signed in: codes need only the row), and an address of theirs. */
+let made = 0;
+const newUser = async () => {
+  const n = made++;
+  const id = `4000000000000000${String(n).padStart(2, "0")}`;
+  await db.query("insert into users (id, name) values ($1, 'Hal')", [id]);
+  return { id, address: (tag: string) => `hal${n}.${tag}@example.com` };
+};
+/** The error code a call is refused with, or "ok". */
+const outcome = (call: Promise<unknown>) => call.then(() => "ok", (error: ApiError) => error.code);
+const codesOf = async (user: string) => (await db.query(
+  "select address, sent_at is not null as sent, superseded_at is not null as superseded, used_at is not null as used from email_codes where user_id = $1 order by id", [user])).rows;
+const contactEmailOf = async (user: string) => (await db.query("select contact_email from users where id = $1", [user])).rows[0].contact_email;
+
+test("sends that overlap: the newer code wins, whichever email goes first; the older one is replaced", async () => {
+  for (const order of ["older first", "newer first"]) {
+    const { waiting, emails, reached } = gated();
+    const user = await newUser();
+    const older = emails.sendCode(user.id, user.address("a"));
+    await reached(1);
+    const newer = emails.sendCode(user.id, user.address("b"));
+    await reached(2);
+    const [a, b] = waiting;
+    if (order === "older first") { a.pass(); await older; b.pass(); await newer; }
+    else { b.pass(); await newer; a.pass(); await older; }
+    // Both were sent (200), and the newer code is the live one.
+    if (a.code !== b.code) assert.equal(await outcome(emails.confirm(user.id, a.code)), "code_wrong", order);
+    assert.equal(await outcome(emails.confirm(user.id, b.code)), "ok", order);
+    assert.equal(await contactEmailOf(user.id), user.address("b"));
+    assert.deepEqual(await codesOf(user.id), [
+      { address: user.address("a"), sent: true, superseded: true, used: false },
+      { address: user.address("b"), sent: true, superseded: false, used: true },
+    ], order);
+  }
+});
+
+test("sends that overlap, one failing: the other's code works, and the code from before is replaced", async () => {
+  for (const failing of ["older", "newer"]) {
+    const { waiting, emails, reached } = gated();
+    const user = await newUser();
+    const before = emails.sendCode(user.id, user.address("before"));
+    await reached(1);
+    waiting[0].pass();
+    await before;
+    const older = emails.sendCode(user.id, user.address("a"));
+    await reached(2);
+    const newer = emails.sendCode(user.id, user.address("b"));
+    await reached(3);
+    const [, a, b] = waiting;
+    // The newer one's email goes (or fails) first.
+    if (failing === "older") { b.pass(); await newer; a.fail(); assert.equal(await outcome(older), "email_send_failed"); }
+    else { b.fail(); assert.equal(await outcome(newer), "email_send_failed"); a.pass(); await older; }
+    const kept = failing === "older" ? { tag: "b", code: b.code } : { tag: "a", code: a.code };
+    assert.equal(await outcome(emails.confirm(user.id, kept.code)), "ok", failing);
+    assert.equal(await contactEmailOf(user.id), user.address(kept.tag));
+    // The one that failed isn't kept.
+    assert.deepEqual(await codesOf(user.id), [
+      { address: user.address("before"), sent: true, superseded: true, used: false },
+      { address: user.address(kept.tag), sent: true, superseded: false, used: true },
+    ], failing);
+  }
+});
+
+test("a code still being sent can't be confirmed: until it goes, the one before it is the live one", async () => {
+  const { waiting, emails, reached } = gated();
+  const user = await newUser();
+  const first = emails.sendCode(user.id, user.address("a"));
+  await reached(1);
+  // Its email hasn't gone: no code is pending, and the try counts against none.
+  assert.equal(await outcome(emails.confirm(user.id, waiting[0].code)), "code_expired");
+  assert.deepEqual(await codesOf(user.id), [{ address: user.address("a"), sent: false, superseded: false, used: false }]);
+  waiting[0].pass();
+  await first;
+  // A new code under way: the sent one still answers (a wrong try is its), never the one being sent.
+  const second = emails.sendCode(user.id, user.address("b"));
+  await reached(2);
+  if (waiting[1].code !== waiting[0].code) assert.equal(await outcome(emails.confirm(user.id, waiting[1].code)), "code_wrong");
+  const { rows } = await db.query("select address, attempts from email_codes where user_id = $1 order by id", [user.id]);
+  assert.deepEqual(rows.at(-1), { address: user.address("b"), attempts: 0 });
+  waiting[1].pass();
+  await second;
+  assert.equal(await outcome(emails.confirm(user.id, waiting[1].code)), "ok");
+  assert.equal(await contactEmailOf(user.id), user.address("b"));
 });
 
 test("a send that fails: 502, and the code isn't kept, so it holds up nothing", async () => {

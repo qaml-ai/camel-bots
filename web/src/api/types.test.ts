@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activitySchema, ApiError, botSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, meSchema, previewRunSchema, versionSchema } from "./types";
+import { activitySchema, ApiError, botSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, previewRunSchema, versionSchema } from "./types";
 
 // Payloads shaped as the server's openapi.json describes them.
 
@@ -43,14 +43,6 @@ it("reads versions, events and logs", () => {
   expect(event.ignored).toBeUndefined();
   expect(activitySchema.parse({ id: "8", kind: "message", ok: true, wallMs: 3, at: "2026-10-07T12:00:00Z", name: null, user: null, channelName: null, ignored: true }).ignored).toBe(true);
   expect(logSchema.parse({ id: "1", eventId: "7", level: "debug", message: "m", at: "2026-10-07T12:00:00Z" }).level).toBe("info");
-});
-
-it("reads the person's email: where it came from, none, or (from an older node) Discord's as a string", () => {
-  const me = { id: "1", name: "Pat", avatarUrl: null, notifyOffline: true, ops: false };
-  expect(meSchema.parse({ ...me, email: { address: "pat@example.com", source: "added" } }).email).toEqual({ address: "pat@example.com", source: "added" });
-  expect(meSchema.parse({ ...me, email: null }).email).toBeNull();
-  expect(meSchema.parse({ ...me, email: "pat@example.com" }).email).toEqual({ address: "pat@example.com", source: "discord" });
-  expect(() => meSchema.parse({ ...me, email: { address: "pat@example.com", source: "guessed" } })).toThrow();
 });
 
 it("reads a code on its way and a help request sent, and keeps a 429's wait", () => {

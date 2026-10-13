@@ -684,7 +684,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "POST", path: "/api/me/email/confirm", body: S.EmailConfirm, response: S.Me,
-    summary: "Confirm the latest code: its address becomes the user's email (source added), which signing in again never changes. 400 code_wrong; 410 code_expired when it expired or none is pending; 410 code_locked after 5 wrong tries",
+    summary: "Confirm the latest code: its address becomes the user's email (emailSource added), which signing in again never changes. 400 code_wrong; 410 code_expired when it expired or none is pending; 410 code_locked after 5 wrong tries",
   },
   {
     method: "POST", path: "/api/help", body: S.HelpRequest, response: S.HelpSent, status: 201,
