@@ -37,15 +37,18 @@ export function camelLook(avatar: string, extras: { banner?: string; about?: str
 }
 
 /**
- * What changes on your own app's profile at Create, against the app as Discord has it: the bot user's name, picture and
- * banner (one request), and its About me (another). Unchanged ones are left out.
+ * What changes on your own app's profile at Create, against the app as Discord has it: the bot user's name and picture
+ * (one request), its banner (another: each request carries one image at most, as the server takes 1 MB a request),
+ * and its About me (another). Unchanged ones are left out.
  */
-export function ownLookChanges(app: { name: string; description: string }, draft: { name: string; avatar?: string; banner?: string | null; about?: string }): { user: AppPatch; about?: string } {
+export function ownLookChanges(
+  app: { name: string; description: string },
+  draft: { name: string; avatar?: string; banner?: string | null; about?: string },
+): { user: AppPatch; banner?: string | null; about?: string } {
   const user: AppPatch = {};
   const name = draft.name.trim();
   if (name !== app.name) user.name = name;
   if (draft.avatar !== undefined) user.avatar = draft.avatar;
-  if (draft.banner !== undefined) user.banner = draft.banner;
   const about = draft.about?.trim();
-  return { user, ...(about !== undefined && about !== app.description ? { about } : {}) };
+  return { user, ...(draft.banner !== undefined ? { banner: draft.banner } : {}), ...(about !== undefined && about !== app.description ? { about } : {}) };
 }

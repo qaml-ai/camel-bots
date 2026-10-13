@@ -3,7 +3,7 @@ import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router"
 import { Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
-import { api, ApiError, type Bot, type DiscordApp, type Me } from "@/api";
+import { api, ApiError, type AppPatch, type Bot, type DiscordApp, type Me } from "@/api";
 import { errorText, keys, storeApp, useApps, useBots } from "@/api/queries";
 import { CamelMark } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
@@ -221,7 +221,7 @@ export function CreateFlow({ me }: { me: Me }) {
         <div
           key={step}
           className={cn(
-            "mx-auto grid w-full max-w-[720px] flex-none animate-in content-start gap-3 px-6 pt-[clamp(24px,7vh,80px)] pb-2 duration-300 fade-in slide-in-from-bottom-[6px] max-md:gap-2.5 max-md:px-4 max-md:pt-3 max-md:pb-6",
+            "mx-auto grid w-full max-w-[720px] flex-none animate-in content-start gap-3 px-6 pt-[clamp(24px,7vh,80px)] pb-8 duration-300 fade-in slide-in-from-bottom-[6px] max-md:gap-2.5 max-md:px-4 max-md:pt-3 max-md:pb-10",
             wide && "min-[1100px]:max-w-[968px]",
           )}
         >
@@ -394,6 +394,9 @@ type NewBotInput = { emoji: string; color: string; words: string } & (
   | { appId: string; changes: ReturnType<typeof ownLookChanges> }
 );
 
+/** What of a new bot's look in Discord didn't save: all of it (the first save), only its banner, or nothing. */
+type LookFailed = "look" | "banner" | null;
+
 /**
  * "Create <name>": makes the bot, then opens it with the build kicked off. On Camel's app, a name the server turns down
  * (409: one you have already, or one Camel keeps) shows under the name; its look in Discord is saved once it's made, and
@@ -406,44 +409,47 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
   const navigate = useNavigate();
   const [refused, setRefused] = useState<Refusal | null>(null);
   const [tooSoon, setTooSoon] = useState<TooSoon | null>(null);
+  // On your own app, which change to Discord a failure came from: what "too soon" offers to keep follows it.
+  const pushing = useRef<"user" | "banner" | "about" | null>(null);
   const mutation = useMutation({
-    mutationFn: async (input: NewBotInput) => {
+    mutationFn: async (input: NewBotInput): Promise<{ bot: Bot; words: string; lookFailed: LookFailed }> => {
       const description = shortDescription(input.words);
       if ("name" in input) {
         // Its picture in Camel: its emoji on its colour, or the one uploaded.
         const bot = await api.createBot({ name: input.name, description, avatarEmoji: input.emoji, avatarColor: input.color, ...(input.picture ? { picture: input.picture } : {}) });
-        // Its look in Discord: the same picture (its name is its own), with its banner and About me, one image a request
-        // (the server takes 1 MB). The bot stands without it: a notice says it didn't save, and Settings has it too.
-        let lookSaved = true;
+        // Its look in Discord: the same picture (its name is its own) with its About me, then its banner, one image a
+        // request (the server takes 1 MB). The bot stands without them: a notice says what didn't save, and Settings has
+        // it too.
+        let lookFailed: LookFailed = null;
         if (input.look) {
-          try {
-            for (const patch of camelLook(input.picture ?? emojiPicture(input.emoji, input.color), input)) await api.saveServerProfile(bot.id, patch);
-          } catch {
-            lookSaved = false;
-          }
+          const [look, banner] = camelLook(input.picture ?? emojiPicture(input.emoji, input.color), input);
+          lookFailed = await api.saveServerProfile(bot.id, look).then(
+            () => (banner ? api.saveServerProfile(bot.id, banner).then(() => null, () => "banner" as const) : null),
+            () => "look" as const,
+          );
         }
-        return { bot, words: input.words, lookSaved };
+        return { bot, words: input.words, lookFailed };
       }
-      // Its name, picture and banner (the bot user's), then its About me (the application's): each one, once Discord
-      // has it, isn't sent again by a second try.
-      const { user, about } = input.changes;
-      if (Object.keys(user).length) {
-        const pushed = await api.updateApp(input.appId, user);
+      // Its name and picture (the bot user's), its banner, then its About me (the application's), one image a request:
+      // each one, once Discord has it, isn't sent again by a second try.
+      const { user, banner, about } = input.changes;
+      const push = async (step: "user" | "banner" | "about", patch: AppPatch, sent: Partial<FlowDraft>) => {
+        pushing.current = step;
+        const pushed = await api.updateApp(input.appId, patch);
         storeApp(client, pushed);
-        onPushed(pushed, { appName: undefined, appPicture: undefined, appBanner: undefined, emoji: input.emoji });
-      }
-      if (about !== undefined) {
-        const pushed = await api.updateApp(input.appId, { description: about });
-        storeApp(client, pushed);
-        onPushed(pushed, { appAbout: undefined });
-      }
-      return { bot: await api.createBot({ appId: input.appId, description, avatarEmoji: input.emoji, avatarColor: input.color }), words: input.words, lookSaved: true };
+        onPushed(pushed, sent);
+      };
+      if (Object.keys(user).length) await push("user", user, { appName: undefined, appPicture: undefined, emoji: input.emoji });
+      if (banner !== undefined) await push("banner", { banner }, { appBanner: undefined });
+      if (about !== undefined) await push("about", { description: about }, { appAbout: undefined });
+      pushing.current = null;
+      return { bot: await api.createBot({ appId: input.appId, description, avatarEmoji: input.emoji, avatarColor: input.color }), words: input.words, lookFailed: null };
     },
     onMutate: () => {
       setRefused(null);
       setTooSoon(null);
     },
-    onSuccess: async ({ bot, words, lookSaved }) => {
+    onSuccess: async ({ bot, words, lookFailed }) => {
       // camel-builder starts on what was asked (all of it, not the short description), once, in the person's chat:
       // "@mochi <what it should do>" (the chat page sends it, and forgets it once sent).
       try {
@@ -459,21 +465,30 @@ function useCreate(onRefused: (name: string) => void, onPushed: (app: DiscordApp
       client.setQueryData<Bot[]>(keys.bots, (list) => list && [bot, ...list.filter((other) => other.id !== bot.id)]);
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
       if (bot.app) void client.invalidateQueries({ queryKey: keys.apps });
-      // Made, but without its look in Discord: say so plainly, and where to set it, until it's dismissed or a while.
-      if (!lookSaved) {
-        toast.error(`${bot.name}'s look in Discord didn't save`, {
-          description: `${bot.name} is made, but replies as camel for now. Try again in Settings, under Look in Discord.`,
-          action: { label: "Open Settings", onClick: () => void navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { tab: "settings" } }) },
-          duration: 20_000,
-        });
+      // Made, but without all of its look in Discord: say what didn't save, plainly, and where to set it, until it's
+      // dismissed or a while.
+      if (lookFailed) {
+        const settings = { label: "Open Settings", onClick: () => void navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { tab: "settings" } }) };
+        if (lookFailed === "look") {
+          toast.error(`${bot.name}'s look didn't save`, {
+            description: `${bot.name} is made, but replies as camelBot for now. Try again in Settings, under Look in Discord.`,
+            action: settings,
+            duration: 20_000,
+          });
+        } else {
+          toast.error(`${bot.name}'s banner didn't save`, { description: "The rest of its look did. Try again in Settings, under Look in Discord.", action: settings, duration: 20_000 });
+        }
       }
     },
     onError: (error, input) => {
       if (!("name" in input)) {
-        // Discord limits how often a bot's profile changes: say so, with a way to keep what it has.
+        // Discord limits how often a bot's profile changes: say so, with a way to keep what that change was about.
         const { user } = input.changes;
-        if (error instanceof ApiError && error.status === 429)
-          return void setTooSoon({ text: errorText(error), name: user.name !== undefined, picture: user.avatar !== undefined, banner: user.banner !== undefined });
+        const step = pushing.current;
+        pushing.current = null;
+        if (error instanceof ApiError && error.status === 429) {
+          return void setTooSoon({ text: errorText(error), name: step === "user" && user.name !== undefined, picture: step === "user" && user.avatar !== undefined, banner: step === "banner" });
+        }
         return void toast.error(errorText(error));
       }
       const name = input.name;

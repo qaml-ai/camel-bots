@@ -119,11 +119,11 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
           <span className="grid gap-0.5">
             <span className="font-semibold text-dc-strong">Use this name and picture in Discord</span>
             <span className="text-[13px] text-muted-foreground">
-              In its servers, camel replies as {slugName(shown) || "your bot"}, with its picture.
+              In its servers, camelBot replies as {slugName(shown) || "your bot"}, with its picture.
             </span>
           </span>
         </label>
-        {/* A banner and an About me are part of that look: without it, camel's own show. */}
+        {/* A banner and an About me are part of that look: without it, camelBot's own show. */}
         {look ? (
           <div className="grid gap-3 border-t border-input py-3 pr-3 pl-[38px]">
             <LookFields
@@ -139,11 +139,10 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
         ) : null}
       </div>
       <NamePreviews me={me} name={shown} emoji={emoji} color={color} picture={picture} kind={kind} look={look} banner={banner} about={about} />
-      <p className="-mt-1 mb-1 text-[13px] text-muted-foreground">
-        {look
-          ? "In a server with other camel bots, they share one look: the first one added there with a look."
-          : `Your picture shows in Camel. In Discord, ${slugName(shown) || "your bot"}'s replies come from camel.`}
-      </p>
+      {/* A new bot is in no server yet: how servers share a look is explained where it applies (the comparison, Settings). */}
+      {look ? null : (
+        <p className="-mt-1 mb-1 text-[13px] text-muted-foreground">Your picture shows in Camel. In Discord, {slugName(shown) || "your bot"}'s replies come from camelBot.</p>
+      )}
     </>
   );
 }

@@ -295,6 +295,36 @@ test("your own app's banner and About me, optional, go to Discord at Create, and
   expect(after.description).toBe("Rolls marbles for you.");
 });
 
+test("your own app's new picture and banner go to Discord in requests of their own, as the server takes 1 MB each", async ({ page }) => {
+  await toConnect(page, "free-app");
+  await page.getByRole("group", { name: "Apps you connected before" }).getByRole("button", { name: "Marble" }).click();
+  await button(page, "Continue").click();
+  // What each change to the app carries, as the page sends it.
+  await page.evaluate(() => {
+    const { api } = window as unknown as MockWindow & { sent?: string[][] };
+    const w = window as unknown as { sent: string[][] };
+    w.sent = [];
+    const update = api.updateApp.bind(api);
+    api.updateApp = async (appId, patch) => {
+      w.sent.push(Object.keys(patch).sort());
+      return update(appId, patch);
+    };
+  });
+  await page.getByRole("textbox", { name: "Name" }).fill("Marbles");
+  await page.locator("input[name=picture]").setInputFiles({ name: "face.png", mimeType: "image/png", buffer: PNG });
+  await page.locator("input[name=banner]").setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: PNG });
+  await page.getByRole("textbox", { name: /About me/ }).fill("Rolls marbles for you.");
+  await button(page, "Create Marbles").click();
+  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { sent: string[][] }).sent)).toEqual([["avatar", "name"], ["banner"], ["description"]]);
+  // A body over 1 MB is refused, as the server refuses it.
+  const tooBig = await page.evaluate(async () => {
+    const { api } = window as unknown as MockWindow;
+    return api.updateApp("1300000000000000101", { banner: `data:image/png;base64,${"A".repeat(1_100_000)}` }).then(() => null, (error: { status?: number }) => error.status);
+  });
+  expect(tooBig).toBe(413);
+});
+
 test("a bot token in the name is caught: names are public", async ({ page }) => {
   await toConnect(page, "free-app");
   await page.getByRole("group", { name: "Apps you connected before" }).getByRole("button", { name: "Marble" }).click();

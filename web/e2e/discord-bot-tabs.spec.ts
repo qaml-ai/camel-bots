@@ -288,6 +288,8 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
   await expect(rail.locator("[data-slot=avatar]")).toHaveCSS("background-color", "rgb(155, 89, 182)");
   const saved = await page.evaluate(async () => (await (window as unknown as MockWindow).api.bot("bot_mochi")));
   expect([saved.avatarEmoji, saved.avatarColor]).toEqual(["🧠", "#9b59b6"]);
+  // Without a look in Discord, only Camel changes: no look is made.
+  expect(await page.evaluate(async () => (await (window as unknown as MockWindow).api.serverProfile("bot_mochi")).profile)).toBeNull();
 
   // Pause, download or delete.
   await panel.getByRole("button", { name: "Pause, download or delete" }).click();
@@ -343,13 +345,31 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // An uploaded picture is its picture everywhere: in Discord, and in Camel (the rail, and Settings' Picture).
   const rail = page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^mochi,/ });
   await look.locator("input[type=file]").first().setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: PNG });
-  await expect(page.getByText("mochi's picture is saved")).toBeVisible();
+  await expect(page.getByText("mochi's picture is saved, in Camel and Discord")).toBeVisible();
   await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
   await expect(panel.getByRole("radio", { name: "The picture you uploaded" })).toBeChecked();
-  // Its 🎲 again: in Camel too.
-  await look.getByRole("button", { name: "Use mochi's 🎲 picture" }).click();
+  // Its 🎲 again, which reads as going back: in Camel too.
+  await look.getByRole("button", { name: "Use mochi's 🎲 instead" }).click();
+  await expect(page.getByText("mochi's picture is its 🎲, in Camel and Discord").first()).toBeVisible();
   await expect(rail.locator("img")).toHaveCount(0);
   await expect(rail).toHaveText("🎲");
+  await expect(look.getByRole("button", { name: "Use mochi's 🎲 picture" })).toBeVisible();
+
+  // With a look, an emoji picked in Picture is its picture in Discord too (drawn on its colour): one picture.
+  const lookPicture = () => page.evaluate(async () => (await (window as unknown as MockWindow).api.serverProfile("bot_mochi")).profile?.avatarUrl ?? null);
+  const before = await lookPicture();
+  await panel.getByRole("radio", { name: "Picture 🐙" }).locator("xpath=following-sibling::span").click();
+  await expect(rail).toHaveText("🐙");
+  await expect.poll(lookPicture).not.toBe(before);
+  expect(await lookPicture()).toMatch(/^data:image\/png;base64,/);
+  await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", (await lookPicture())!);
+  // The latest choice wins: an upload again, then an emoji in Picture, replaces it in Camel and Discord.
+  await look.locator("input[type=file]").first().setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: PNG });
+  await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  const uploaded = await lookPicture();
+  await panel.getByRole("radio", { name: "Picture 🎲" }).locator("xpath=following-sibling::span").click();
+  await expect(rail.locator("img")).toHaveCount(0);
+  await expect.poll(lookPicture).not.toBe(uploaded);
   await look.locator("input[type=file]").first().setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: PNG });
   await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
 

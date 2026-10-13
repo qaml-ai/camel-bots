@@ -4,9 +4,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type Bot, type CommandModal, type Me, type PreviewPlace } from "@/api";
-import { errorText, keys, useBuilderBudget, useCheck, usePreviewSchedules } from "@/api/queries";
+import { errorText, keys, useBuilderBudget, useCamelBot, useCheck, usePreviewSchedules, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
-import { CamelAvatar } from "@/components/discord/camel-mark";
+import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -118,8 +118,16 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
     }
   };
   const navigate = useNavigate();
-  // Under its own Discord app, its replies come from that app; else from camel, as Discord will show them.
-  const author: PreviewAuthor = bot.app ? { name: bot.app.name, avatar: bot.app.avatarUrl ? { url: bot.app.avatarUrl } : { emoji: bot.avatarEmoji } } : CAMEL_APP;
+  // Its replies come from who Discord shows: its own app; else, on Camel's app, its look there (camelBot taking on
+  // its name, and its picture or camelBot's), or camelBot itself without one.
+  const camel = useCamelBot();
+  const look = useServerProfile(bot.id, !bot.app).data?.profile ?? null;
+  const author: PreviewAuthor = bot.app
+    ? { name: bot.app.name, avatar: bot.app.avatarUrl ? { url: bot.app.avatarUrl } : { emoji: bot.avatarEmoji } }
+    : look
+      ? { name: look.displayName ?? bot.name, avatar: look.avatarUrl ? { url: look.avatarUrl } : CAMEL_APP.avatar }
+      : { name: camel.name, avatar: CAMEL_APP.avatar };
+  const authorFace = bot.app || look?.avatarUrl ? undefined : <CamelBotFace camel={camel} size={40} />;
   const replied = preview.entries.some((entry) => entry.author === "bot" && !entry.pending);
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -263,7 +271,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
                 setForm({ customId, from: `“${label}”`, modal: spec, opened: { modal, ...(messageId ? { messageId } : {}) } });
               }}
               onReply={setReplying}
-              face={bot.app ? undefined : <CamelAvatar className="size-10" />}
+              face={authorFace}
             />
           ))}
         </div>

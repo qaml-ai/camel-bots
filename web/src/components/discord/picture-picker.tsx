@@ -39,10 +39,12 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
   const [problem, setProblem] = useState<string | null>(null);
   const free = freePictures(used).map((choice) => (choice.emoji === value?.emoji ? value : choice));
   const all = value && !free.some((choice) => choice.emoji === value.emoji) ? [value, ...free] : free;
-  const quick = all.slice(0, QUICK);
-  const shown = more ? all : value && !quick.includes(value) ? [value, ...quick.slice(0, QUICK - 1)] : quick;
+  // One emoji fewer for each picture beside them (its own app's, an upload), so the row stays one line: nothing jumps.
+  const room = QUICK - (current ? 1 : 0) - (upload ? 1 : 0);
+  const quick = all.slice(0, room);
+  const shown = more ? all : value && !quick.includes(value) ? [value, ...quick.slice(0, room - 1)] : quick;
   return (
-    <div className="grid gap-2.5">
+    <div className="grid gap-2">
       <div className="flex flex-wrap items-center gap-2">
         {onUpload ? (
           <>
@@ -98,37 +100,48 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
             </label>
           ))}
         </div>
-        {all.length > QUICK ? (
+        {all.length > room ? (
           <Button variant="ghost" aria-expanded={more} className="h-10 rounded-full px-3 text-[13px] text-muted-foreground hover:text-dc-strong" onClick={() => setMore(!more)}>
             {more ? "Fewer emoji" : "More emoji"}
           </Button>
         ) : null}
       </div>
-      {value ? (
-        <div role="radiogroup" aria-label={`Colour behind ${value.emoji}`} className="flex flex-wrap items-center gap-2">
-          {PICTURE_PALETTE.map(({ color, name }) => {
-            const taken = color !== value.color && used.includes(pictureKey(value.emoji, color));
-            return (
-              <label key={color} className="relative" title={taken ? "Another of your bots has this picture" : name}>
-                <input
-                  type="radio"
-                  name={`${id}-color`}
-                  className="peer sr-only"
-                  aria-label={taken ? `${name}: another of your bots has this picture` : name}
-                  checked={value.color === color}
-                  disabled={taken}
-                  onChange={() => onEmoji({ emoji: value.emoji, color })}
-                />
-                <span
-                  aria-hidden
-                  className="block size-6 cursor-pointer rounded-full outline-2 outline-offset-2 outline-transparent transition-transform peer-checked:outline-white peer-focus-visible:outline-ring peer-disabled:cursor-not-allowed peer-disabled:opacity-25 hover:-translate-y-px peer-disabled:hover:translate-y-0"
-                  style={{ background: color }}
-                />
-              </label>
-            );
-          })}
-        </div>
-      ) : null}
+      {/* The emoji's background, right under the emoji; with a picture instead, how to go back, in the same room. */}
+      <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1.5">
+        {value ? (
+          <>
+            <span id={`${id}-background`} className="mr-1 text-[13px] text-muted-foreground">
+              Background
+            </span>
+            <div role="radiogroup" aria-labelledby={`${id}-background`} className="flex flex-wrap items-center gap-2">
+              {PICTURE_PALETTE.map(({ color, name }) => {
+                const taken = color !== value.color && used.includes(pictureKey(value.emoji, color));
+                return (
+                  <label key={color} className="relative" title={taken ? "Another of your bots has this picture" : name}>
+                    <input
+                      type="radio"
+                      name={`${id}-color`}
+                      className="peer sr-only"
+                      aria-label={taken ? `${name}: another of your bots has this picture` : name}
+                      checked={value.color === color}
+                      disabled={taken}
+                      onChange={() => onEmoji({ emoji: value.emoji, color })}
+                    />
+                    {/* A faint ring, so the darker ones (Grey) don't sink into the page. */}
+                    <span
+                      aria-hidden
+                      className="block size-6 cursor-pointer rounded-full shadow-[inset_0_0_0_1px_rgb(255_255_255/0.28)] outline-2 outline-offset-2 outline-transparent transition-transform peer-checked:outline-white peer-focus-visible:outline-ring peer-disabled:cursor-not-allowed peer-disabled:opacity-25 hover:-translate-y-px peer-disabled:hover:translate-y-0"
+                      style={{ background: color }}
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <span className="text-[13px] text-muted-foreground">Pick an emoji to use it instead.</span>
+        )}
+      </div>
       <p role="alert" className={cn("text-[13px] text-dc-red-text empty:hidden")}>
         {problem}
       </p>

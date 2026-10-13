@@ -464,7 +464,8 @@ export class Bots {
 
   /**
    * A new name only for a bot on Camel's app (free among the owner's bots): under its own app, it has the app's. So is an
-   * uploaded picture (`picture`; null: its emoji again). `avatarColor` null: its emoji's own colour.
+   * uploaded picture (`picture`; null: its emoji again). `avatarColor` null: its emoji's own colour. Its picture is one
+   * choice, the latest: an emoji or a colour picked without a picture replaces an uploaded one.
    */
   async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean }) {
     await this.owned(user, bot);
@@ -473,6 +474,8 @@ export class Bots {
       throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose picture it has everywhere: change it in Settings.");
     }
     const picture = input.picture == null ? null : parseImage(input.picture, "avatar");
+    // An emoji (or its colour) picked now is its picture: an uploaded one goes.
+    const pictureChanges = input.picture !== undefined || input.avatarEmoji !== undefined || input.avatarColor !== undefined;
     if (input.name !== undefined || input.description !== undefined) {
       const current = (await this.deps.admin.directory.bot(bot))!;
       if (input.name !== undefined && input.name !== current.name) {
@@ -489,7 +492,7 @@ export class Bots {
         picture_hash = case when $6 then $9 else picture_hash end, updated_at = now()
       where bot = $1`,
       [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
-        input.picture !== undefined, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null]);
+        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null]);
     return this.get(user, bot);
   }
 
@@ -519,9 +522,12 @@ export class Bots {
     const text = `${input?.displayName ?? ""} ${input?.bio ?? ""}`;
     if (containsToken(text)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
     if (input === null) {
+      // Back to camel's look: in Camel it shows its emoji again, so its uploaded picture goes too when it's the look's
+      // (one picked with its look off, which the look never showed, stays).
+      await this.deps.db.query(`
+        update app_bots b set picture = null, picture_type = null, picture_hash = null
+        from bot_profiles p where b.bot = $1 and p.bot = b.bot and p.avatar_hash = b.picture_hash`, [bot]);
       await this.profiles.clear(bot);
-      // Back to camel's look: in Camel it shows its emoji again, so an uploaded picture goes too.
-      await this.deps.db.query("update app_bots set picture = null, picture_type = null, picture_hash = null where bot = $1", [bot]);
     } else await this.profiles.save(bot, user, input);
     void opsEvent(this.deps.db, "bot_profile_set", bot, { by: user, fields: input === null ? "cleared" : Object.keys(input).filter(key => input[key as keyof ProfileInput] !== undefined) });
     return this.serverProfile(user, bot);

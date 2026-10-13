@@ -9,7 +9,7 @@ import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
 import { teamMessageBlock } from "@/lib/preview-news";
-import { BOOK_CLUB, botView, CHANNELS, countCall, fast, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
+import { BOOK_CLUB, botView, CHANNELS, countCall, fast, fitsRequest, GUILDS, kindOf, load, ME, type MockBot, type MockVersion, OTHER_BOTS, save, sourceFor } from "./db";
 
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
@@ -302,6 +302,7 @@ export const mockApi: Api = {
   },
   async createBot({ name: picked, description, avatarEmoji, avatarColor, picture, appId }) {
     await latency();
+    fitsRequest({ name: picked, description, avatarEmoji, avatarColor, picture, appId });
     if (picture !== undefined && appId) throw new ApiError(409, "own_app", "Under its own Discord app, a bot's picture is the app's: change it with PATCH /api/apps/{id}.");
     if (picture !== undefined) mockPicture(picture);
     // With appId, under that app from the start and named after it (numbered when taken), as the server does.
@@ -341,6 +342,7 @@ export const mockApi: Api = {
   },
   async updateBot(id, patch) {
     await latency();
+    fitsRequest(patch);
     const entry = find(id);
     const { paused, ...rest } = patch;
     if (rest.picture !== undefined && entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose picture it has everywhere: change it in Settings.");
@@ -353,6 +355,8 @@ export const mockApi: Api = {
       if (state.bots.some((other) => other !== entry && other.bot.name === rest.name)) throw new ApiError(409, "name_taken", `You already have a bot called ${rest.name}. Pick another name.`);
     }
     Object.assign(entry.bot, rest);
+    // Its picture is the latest choice, as the server has it: an emoji or a colour picked replaces an upload.
+    if ((rest.avatarEmoji !== undefined || rest.avatarColor !== undefined) && rest.picture === undefined) entry.bot.picture = null;
     if (paused !== undefined) entry.bot.status = paused ? "paused" : "draft";
     entry.bot.status = statusOf(entry);
     touch(entry);
@@ -509,12 +513,13 @@ export const mockApi: Api = {
   },
   async saveServerProfile(id, patch) {
     await latency();
+    fitsRequest(patch);
     const entry = find(id);
     if (entry.bot.app) throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
     if (patch === null) {
+      // Back to camel's look, as the server does: in Camel it shows its emoji again when its picture was the look's.
+      if (entry.bot.picture && entry.bot.picture === entry.profile?.avatarUrl) entry.bot.picture = null;
       entry.profile = null;
-      // Back to camel's look, as the server does: in Camel it shows its emoji again.
-      entry.bot.picture = null;
     } else {
       const name = patch.displayName?.trim();
       if (name && /^(camel|camel[\s_-]*(builder|bots?|ai)|discord|clyde|system)$/i.test(name)) throw new ApiError(400, "reserved", `"${name}" is camel's or Discord's own name. Pick another.`);

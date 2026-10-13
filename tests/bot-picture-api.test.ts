@@ -104,10 +104,14 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
   assert.equal(changed.avatarColor, null);
   assert.equal((await fetch(`${base}${made.body.picture}`)).status, 404);
   assert.equal((await fetch(`${base}${changed.picture}`)).headers.get("content-type"), "image/jpeg");
-  // Changing anything else leaves the picture.
-  assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { avatarEmoji: "🎯", avatarColor: "#c0392b" })).body.picture, changed.picture);
-  assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: null })).body.picture, null);
+  // Its picture is the latest choice: anything else leaves it, an emoji or a colour picked replaces it.
+  assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { description: "Rolls all the dice" })).body.picture, changed.picture);
+  assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { avatarEmoji: "🎯", avatarColor: "#c0392b" })).body.picture, null);
   assert.deepEqual([(await listed(dice)).avatarEmoji, (await listed(dice)).avatarColor], ["🎯", "#c0392b"]);
+  assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: uri(PNG) })).status, 200);
+  assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { avatarColor: "#9b59b6" })).body.picture, null);
+  assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: uri(PNG) })).status, 200);
+  assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: null })).body.picture, null);
 
   // Removing its look in Discord ("Use camel's look") takes its uploaded picture too: Camel shows its emoji again.
   assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: uri(PNG) })).status, 200);
@@ -116,6 +120,12 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
   assert.match((await listed(dice)).picture!, /^\/bot-pictures\//);
   assert.equal((await api(ana, "DELETE", `/api/bots/${dice}/profile`)).status, 200);
   assert.equal((await listed(dice)).picture, null);
+  // One picked with its look off isn't the look's: removing a look (of its name only) leaves it.
+  assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: uri(JPEG, "image/jpeg") })).status, 200);
+  assert.equal((await api(ana, "PUT", `/api/bots/${dice}/profile`, { displayName: "Dice Goblin" })).status, 200);
+  assert.equal((await api(ana, "DELETE", `/api/bots/${dice}/profile`)).status, 200);
+  assert.match((await listed(dice)).picture!, /^\/bot-pictures\//);
+  assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: null })).status, 200);
 
   // Under its own app, the app's picture is its picture: none to upload here.
   const own = apps.add({ username: "Pebble" });
@@ -125,7 +135,9 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
   assert.deepEqual([pebble.avatarColor, pebble.picture], ["#16a085", null]);
   assert.deepEqual(await refused("PATCH", `/api/bots/${pebble.id}`, { picture: uri(PNG) }), [409, "own_app"]);
 
-  // camel-builder's set_bot_profile: its picture is the bot's in Camel too; "none" is its emoji again.
+  // camel-builder: set_bot_profile's picture is the bot's in Camel too, and update_bot's emoji replaces it, but only
+  // while the bot has no look in Discord: there its emoji is drawn by the web app, so camel-builder leaves it to the
+  // person (and won't take the picture away there either). Its picture stays one.
   const tools = `${publicUrl}/builder/mcp`;
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; approvedBy?: Record<string, unknown> } = {}) => {
@@ -143,12 +155,23 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
     const text = (result.content[0] as { text: string }).text;
     return result.isError ? text : JSON.parse(text);
   };
+  // No look: an emoji replaces an uploaded picture, on its own colour (the old one's could copy another bot's picture).
+  assert.equal((await api(ana, "PATCH", `/api/bots/${dice}`, { picture: uri(PNG), avatarColor: "#16a085" })).status, 200);
+  assert.equal((await call("update_bot", { bot: "dice", emoji: "🎲" })).emoji, "🎲");
+  assert.deepEqual([(await listed(dice)).picture, (await listed(dice)).avatarColor], [null, null]);
+  // A picture from its files: its look's and its picture in Camel.
   await call("open_bot", { bot: "dice" });
   const draft = (await db.query("select draft_volume from app_bots where bot = $1", [dice])).rows[0].draft_volume as string;
   camelRun.volumes.get(draft)!.files.set("/face.png", { content: PNG, version: 1 });
   await call("set_bot_profile", { bot: dice, avatar: "/bot/face.png" }, { key: "s-1", approvedBy: { via: "api", from: USERS.ana.id } });
   const picture = (await listed(dice)).picture!;
   assert.deepEqual(Buffer.from(await (await fetch(`${base}${picture}`)).arrayBuffer()), PNG);
-  await call("set_bot_profile", { bot: dice, avatar: "none" }, { key: "s-2", approvedBy: { via: "api", from: USERS.ana.id } });
-  assert.equal((await listed(dice)).picture, null);
+  assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.profile.avatarUrl !== null, true);
+  // With that look, an emoji or no picture would split it: refused, saying what the person can do; nothing changes.
+  assert.match(String(await call("update_bot", { bot: "dice", emoji: "🐙" })), /has a look in Discord, and camel-builder can't draw an emoji as its picture there.*Settings, under Picture/);
+  assert.match(String(await call("set_bot_profile", { bot: dice, avatar: "none" }, { key: "s-2", approvedBy: { via: "api", from: USERS.ana.id } })), /Use dice's 🎲 picture/);
+  assert.deepEqual([(await listed(dice)).avatarEmoji, (await listed(dice)).picture], ["🎲", picture]);
+  // Its emoji as it is, or anything else, still goes.
+  assert.equal((await call("update_bot", { bot: "dice", emoji: "🎲", description: "Rolls dice for the table" })).description, "Rolls dice for the table");
+  assert.equal((await listed(dice)).picture, picture);
 });

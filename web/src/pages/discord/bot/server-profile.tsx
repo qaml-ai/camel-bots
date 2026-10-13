@@ -105,7 +105,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
     if (!file) return;
     try {
       const uri = await profileImage(file, kind);
-      if (kind === "avatar") send({ avatar: uri }, `${bot.name}'s picture is saved`, () => pictureInCamel(uri));
+      if (kind === "avatar") send({ avatar: uri }, `${bot.name}'s picture is saved, in Camel and Discord`, () => pictureInCamel(uri));
       else send({ banner: uri }, `${bot.name}'s banner is saved`);
     } catch (error) {
       setProblem(errorText(error));
@@ -114,8 +114,7 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
   const shownName = name.trim() || bot.name;
   return (
     <div className="grid gap-3">
-      {/* What people see on its profile card in a server it shows in. */}
-      {/* What the look leaves empty shows camelBot's own, as Discord does. */}
+      {/* What people see on its profile card in a server it shows in: what the look leaves empty shows camelBot's own. */}
       <ProfileCard
         role="group"
         aria-label="Preview"
@@ -139,10 +138,11 @@ function ProfileForm({ bot, data }: { bot: Bot; data: ServerProfile }) {
           variant="grey"
           className={small}
           disabled={save.isPending}
-          onClick={() => send({ avatar: emojiPicture(bot.avatarEmoji, color) }, `${bot.name}'s picture is its ${bot.avatarEmoji}`, () => pictureInCamel(null))}
+          onClick={() => send({ avatar: emojiPicture(bot.avatarEmoji, color) }, `${bot.name}'s picture is its ${bot.avatarEmoji}, in Camel and Discord`, () => pictureInCamel(null))}
         >
           <Smile aria-hidden />
-          Use {bot.name}'s {bot.avatarEmoji} picture
+          {/* With an uploaded picture, it's going back to its emoji. */}
+          {bot.picture ? `Use ${bot.name}'s ${bot.avatarEmoji} instead` : `Use ${bot.name}'s ${bot.avatarEmoji} picture`}
         </Button>
         <Button variant="grey" className={small} disabled={save.isPending} onClick={() => bannerFile.current?.click()}>
           {saved?.bannerUrl ? "Change the banner" : "Add a banner"}

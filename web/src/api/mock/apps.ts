@@ -1,7 +1,7 @@
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
 import type { Api } from "../contract";
 import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
-import { appPicture, botView, countCall, GUILDS, oauthFields, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";
+import { appPicture, botView, countCall, fitsRequest, GUILDS, oauthFields, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";
 
 /**
  * Bring your own Discord app, imitated: a pasted token stands for an application whose id is the token's first part
@@ -156,6 +156,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
     },
     async updateApp(appId, patch) {
       await latency();
+      fitsRequest(patch);
       const entry = get(appId);
       ready(entry);
       if (patch.name !== undefined && patch.name !== entry.app.name) {
