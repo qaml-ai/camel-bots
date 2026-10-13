@@ -6,6 +6,8 @@ import { SigninError, type Auth, type Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
+import type { ContactEmails } from "./contact-email.ts";
+import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import type { CamelRun } from "../app/camelrun.ts";
@@ -39,6 +41,10 @@ export interface ApiConfig {
    * opens those routes and nothing else. Absent: those routes answer 404.
    */
   ops?: { db: Db; team: string[]; readTokens?: OpsReadTokens | null };
+  /** Get help (src/api/help.ts): absent, POST /api/help answers 503. */
+  help?: Help;
+  /** Emails people add themselves, confirmed by code (src/api/contact-email.ts): absent, their routes answer 503. */
+  emails?: ContactEmails;
 }
 
 /**
@@ -346,6 +352,28 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { user } = signedIn(context);
     return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)), ops: team.has(user.id) });
   });
+  // An email of their own: a code to it, then the code back (it becomes their email, which sign-in never changes).
+  const emails = () => {
+    if (!config.emails) throw new ApiError(503, "email_unavailable", "This server can't send email");
+    return config.emails;
+  };
+  route("POST", "/api/me/email/code", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    return ok(S.EmailCodeSent, await emails().sendCode(user.id, (await body(request, S.EmailCodeRequest)).address));
+  });
+  route("POST", "/api/me/email/confirm", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    await emails().confirm(user.id, (await body(request, S.EmailConfirm)).code);
+    return ok(S.Me, { ...user, ...await auth.account(user.id), ops: team.has(user.id) });
+  });
+
+  // Get help: a request to the team, stored once per requestId (201, then 200 for the same one again).
+  route("POST", "/api/help", async (request, _params, context) => {
+    const { user } = signedIn(context);
+    if (!config.help) throw new ApiError(503, "help_unavailable", "Get help is not configured on this server");
+    const sent = await config.help.submit(user.id, await body(request, S.HelpRequest), { userAgent: request.headers.get("user-agent") });
+    return ok(S.HelpSent, sent, sent.created ? 201 : 200);
+  });
 
   // The team's dashboard: one of /ops/mcp's tools, its arguments from the query (`?days=30`), its answer as is. For a
   // signed-in member of the team, or a request bearing an OPS_READ_TOKEN (checked here only: no other route reads it).
@@ -650,6 +678,18 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
   { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
+  {
+    method: "POST", path: "/api/me/email/code", body: S.EmailCodeRequest, response: S.EmailCodeSent,
+    summary: "Email a 6-digit code to an address the user wants to add (it works 15 minutes; once sent, it replaces the user's older ones). An address counts as its mailbox for the limits (any case, any +tag). 429 code_cooldown within 60 s of the last code for that address; 429 code_limit past 3 codes an hour or 10 a day for the address (whoever asked), or 10 an hour for the user (both with retryAfter); 502 email_send_failed when it couldn't be sent (an older code still works); 503 email_unavailable when this server sends no email",
+  },
+  {
+    method: "POST", path: "/api/me/email/confirm", body: S.EmailConfirm, response: S.Me,
+    summary: "Confirm the latest code: its address becomes the user's email (emailSource added), which signing in again never changes. 400 code_wrong; 410 code_expired when it expired or none is pending; 410 code_locked after 5 wrong tries",
+  },
+  {
+    method: "POST", path: "/api/help", body: S.HelpRequest, response: S.HelpSent, status: 201,
+    summary: "Send the camel bots team a help request, with what the app knows about the user and the bot attached for the team. 201 with created true; again with the same requestId and the same request, 200 with that request; 409 request_changed when that requestId was sent with another topic, bot, blocking or description (send a changed request with a new requestId). The team is emailed; the user is CC'd on a confirmation when they have an email (replyEmail). 429 help_rate_limited past 5 an hour (with retryAfter)",
+  },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
     summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend and blockers): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts, spend, blockers), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone)",

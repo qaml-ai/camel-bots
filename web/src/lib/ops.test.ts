@@ -6,7 +6,7 @@ import {
 } from "@/api/types";
 import {
   ACTIVITY_RANGES, FAILING, activity, appStatus, blockerTiles, botRows, builderRows, cameFrom, chatty, cohortGrid, dailySeries, duration, failingBots, filterBotRows, filterBots, filterBuilders,
-  filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, kpis, languages, lastUntrackedDay, nextSort, outsideReports, percent,
+  filterFlagged, filterStuck, filterUsers, firstLive, flaggedBots, funnel, growthTiles, hourLabel, hourTick, insightRollup, kpis, languages, lastUntrackedDay, nextSort, outsideReports, percent, reportKind,
   runsOn, serverKind, serverKinds, serversPerBot, serversWithOutsideBot, shortAgo, signupsByDay, sizeBuckets, sortRows, spend, stuckPeople, takeaway, tokensLine, uniqueServers, untracked7d,
   usedIn, userRows, weekChange, windowStart,
 } from "./ops";
@@ -482,6 +482,9 @@ describe("Support: what blocks builders", () => {
       report("4", "a", "2026-10-06T20:00:00Z"), report("5", "a", "2026-10-07T00:00:00Z"),
     ];
     expect(outsideReports(reports, users, since).map((row) => row.id)).toEqual(["1", "5"]);
+  });
+  it("names each report's kind, Get help's requests too", () => {
+    expect(["bug", "feedback", "help", "other"].map(reportKind)).toEqual(["Bug", "Feedback", "Help request", "other"]);
   });
 });
 

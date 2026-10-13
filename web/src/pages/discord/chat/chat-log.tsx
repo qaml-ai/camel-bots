@@ -241,9 +241,9 @@ function NoticeRow({ row }: { row: Extract<Row, { kind: "notice" }> }) {
 }
 
 /**
- * A message from the camel team (the people who run camel bots), usually a reply to a report: never camel-builder's
- * words, so never in its style. It waits in the chat until the person's next message, which takes it to camel-builder;
- * after that it shows just before that message.
+ * A message from the camel team (the people who run camel bots), usually a reply to a report or a help request (HR-…):
+ * never camel-builder's words, so never in its style. It waits in the chat until the person's next message, which
+ * takes it to camel-builder; after that it shows just before that message.
  */
 export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
   return (
@@ -262,7 +262,7 @@ export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
         <div className="mt-0.5 max-w-[640px] rounded-md border border-l-4 border-input border-l-brand bg-dc-embed px-3 py-2">
           {note.report ? (
             <p className="mb-1 text-xs text-muted-foreground">
-              About your report <code className="font-mono">{note.report.id}</code>
+              {/^HR-/i.test(note.report.id) ? "About your help request" : "About your report"} <code className="font-mono">{note.report.id}</code>
               {note.report.summary ? `: ${note.report.summary}` : null}
             </p>
           ) : null}

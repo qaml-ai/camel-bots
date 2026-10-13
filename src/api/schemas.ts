@@ -9,12 +9,20 @@ const snowflake = z.string().regex(/^\d{15,21}$/, "a Discord id");
 
 export const Problem = z.object({ file: z.string().optional(), line: z.number().int().optional(), message: z.string() }).meta({ id: "Problem" });
 export const ApiErrorBody = z.object({
-  error: z.object({ code: z.string(), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found") }),
+  error: z.object({
+    code: z.string(), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found"),
+    retryAfter: z.number().int().optional().describe("A 429: whole seconds until asking again works (also the Retry-After header)"),
+  }),
 }).meta({ id: "Error" });
 
+const EmailSource = z.enum(["discord", "added"]);
+/** The effective email and where it came from (src/api/contact-email.ts): Me sends them as `email` and `emailSource`. */
+export const MeEmail = z.object({ address: z.string(), source: EmailSource });
 export const Me = z.object({
   id: z.string(), name: z.string(), avatarUrl: z.string().nullable(),
-  email: z.string().nullable().describe("The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline"),
+  // A string, as it always was: a page loaded before emailSource parses /api/me as one, and anything else fails it whole.
+  email: z.string().nullable().describe("The effective email, or null: the one they added and confirmed, else the verified one Discord gave at sign-in. Help replies and offline notices go to it"),
+  emailSource: EmailSource.nullable().optional().describe("Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's"),
   notifyOffline: z.boolean().describe("Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline"),
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
 }).meta({ id: "Me" });
@@ -25,6 +33,32 @@ export const OpsRows = z.object({
   bots: z.array(z.record(z.string(), z.unknown())).optional().describe("spend only: the bots whose own AI cost the most"),
 }).meta({ id: "OpsRows" });
 export const UpdateMe = z.object({ notifyOffline: z.boolean().optional() }).meta({ id: "UpdateMe" });
+
+// An email the user adds themselves, confirmed with a 6-digit code (src/api/contact-email.ts).
+export const EmailCodeRequest = z.object({ address: z.string().trim().max(254).pipe(z.email("Enter a valid email address")) }).meta({ id: "EmailCodeRequest" });
+export const EmailCodeSent = z.object({
+  address: z.string(), expiresInSeconds: z.number().int().describe("How long the code works (900)"),
+  resendInSeconds: z.number().int().describe("When another code for this address can be asked for (60)"),
+}).meta({ id: "EmailCodeSent" });
+export const EmailConfirm = z.object({ code: z.string().regex(/^\d{6}$/, "The code is 6 digits") }).meta({ id: "EmailConfirm" });
+
+// Get help (src/api/help.ts): a request to the camel bots team.
+export const HELP_TOPICS = ["bot_not_working", "builder_stuck", "adding_to_discord", "account_usage", "feedback", "other"] as const;
+export const HELP_BLOCKING = ["low", "medium", "high"] as const;
+export const HelpRequest = z.object({
+  requestId: z.uuid().describe("One per draft, reused when it is sent again unchanged: a request is stored once per requestId (sent again changed: 409 request_changed)"),
+  topic: z.enum(HELP_TOPICS),
+  botId: z.string().max(64).nullable().describe("The bot it's about; one that isn't the user's (or was deleted) counts as null"),
+  blocking: z.enum(HELP_BLOCKING).describe("low: Just a question; medium: It's slowing me down; high: I'm blocked"),
+  description: z.string().trim().min(1).max(4000),
+  page: z.string().max(2000).optional().describe("The page's location.href; kept as origin and path, and only when it is this app's"),
+  screen: z.string().regex(/^\d{1,5}x\d{1,5}$/).optional().describe("innerWidth x innerHeight"),
+}).meta({ id: "HelpRequest" });
+export const HelpSent = z.object({
+  id: z.string().describe("The request's id, HR- and 4 characters (HR-7KQ2)"),
+  replyEmail: z.string().nullable().describe("Where the team replies (CC'd on the confirmation); null: in the camel-builder chat"),
+  created: z.boolean().describe("false: an earlier call with this requestId stored it, and this is that request"),
+}).meta({ id: "HelpSent" });
 
 export const Guild = z.object({
   id: snowflake, name: z.string(), iconUrl: z.string().nullable(),

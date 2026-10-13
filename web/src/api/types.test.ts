@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activitySchema, botSchema, checkSchema, logSchema, previewRunSchema, versionSchema } from "./types";
+import { activitySchema, ApiError, botSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, previewRunSchema, versionSchema } from "./types";
 
 // Payloads shaped as the server's openapi.json describes them.
 
@@ -43,4 +43,11 @@ it("reads versions, events and logs", () => {
   expect(event.ignored).toBeUndefined();
   expect(activitySchema.parse({ id: "8", kind: "message", ok: true, wallMs: 3, at: "2026-10-07T12:00:00Z", name: null, user: null, channelName: null, ignored: true }).ignored).toBe(true);
   expect(logSchema.parse({ id: "1", eventId: "7", level: "debug", message: "m", at: "2026-10-07T12:00:00Z" }).level).toBe("info");
+});
+
+it("reads a code on its way and a help request sent, and keeps a 429's wait", () => {
+  expect(emailCodeSentSchema.parse({ address: "pat@example.com", expiresInSeconds: 900, resendInSeconds: 60 }).resendInSeconds).toBe(60);
+  expect(helpSentSchema.parse({ id: "HR-7KQ2", replyEmail: null, created: true })).toEqual({ id: "HR-7KQ2", replyEmail: null, created: true });
+  expect(new ApiError(429, "code_cooldown", "You can ask for another code in 42 s.", 42).retryAfter).toBe(42);
+  expect(new ApiError(400, "code_wrong", "That code isn't right.").retryAfter).toBeUndefined();
 });

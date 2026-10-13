@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
+import { emailOf, type MeEmail } from "./contact-email.ts";
 import { ApiError, cookies } from "./http.ts";
 import { checkPassword } from "./passwords.ts";
 import { recordActiveDay } from "../ops/activity.ts";
@@ -191,14 +192,15 @@ export class Auth {
         avatarUrl: me.avatar ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png` : null,
       };
       // signup_ref only on the account's first sign-in: an existing account keeps its own. The email only when Discord
-      // says it's verified, and only to tell them their bot went offline (src/ops/owner-notices.ts); a sign-in without the
-      // email scope keeps the one there.
+      // says it's verified: it is where help replies and offline notices go (src/api/help.ts, src/ops/owner-notices.ts)
+      // unless they added one of their own (contact_email, src/api/contact-email.ts), which sign-in never changes. A
+      // sign-in without the email scope keeps the one there. username: their Discord @handle, for the team.
       const email = "email" in me ? (me.verified && me.email ? me.email : null) : undefined;
       const { rows: [saved] } = await this.config.db.query(`
-        insert into users (id, name, avatar_url, signup_ref, email) values ($1, $2, $3, $4, $5)
-        on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, updated_at = now(),
+        insert into users (id, name, avatar_url, signup_ref, email, username) values ($1, $2, $3, $4, $5, $7)
+        on conflict (id) do update set name = excluded.name, avatar_url = excluded.avatar_url, username = excluded.username, updated_at = now(),
           email = case when $6 then excluded.email else users.email end
-        returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined]);
+        returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null]);
       const id = base64url(randomBytes(32));
       await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
         [id, user.id, this.encrypt(tokens), SESSION_MS / 1000]);
@@ -265,14 +267,17 @@ export class Auth {
   }
 
   /**
-   * What /api/me adds to the user: the verified email Discord gave (or null), and whether they're told when a bot of
-   * theirs goes offline (src/ops/owner-notices.ts). `notifyOffline` changes it first.
+   * What /api/me adds to the user: their effective email (one they added, else the verified one Discord gave; or null),
+   * where help replies and offline notices go, and where it came from; and whether they're told when a bot of theirs
+   * goes offline (src/ops/owner-notices.ts). `notifyOffline` changes it first. The email stays a plain address, as
+   * before its source was sent: a page already open still reads it.
    */
-  async account(user: string, change: { notifyOffline?: boolean } = {}): Promise<{ email: string | null; notifyOffline: boolean }> {
+  async account(user: string, change: { notifyOffline?: boolean } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean }> {
     const { rows } = change.notifyOffline === undefined
-      ? await this.config.db.query("select email, notify_offline from users where id = $1", [user])
-      : await this.config.db.query("update users set notify_offline = $2, updated_at = now() where id = $1 returning email, notify_offline", [user, change.notifyOffline]);
-    return { email: rows[0]?.email ?? null, notifyOffline: rows[0]?.notify_offline ?? true };
+      ? await this.config.db.query("select email, contact_email, notify_offline from users where id = $1", [user])
+      : await this.config.db.query("update users set notify_offline = $2, updated_at = now() where id = $1 returning email, contact_email, notify_offline", [user, change.notifyOffline]);
+    const email = emailOf(rows[0]);
+    return { email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true };
   }
 
   async logout(request: Request) {

@@ -40,6 +40,14 @@ output "alerts_topic_arn" {
   value = aws_sns_topic.alerts.arn
 }
 
+output "mail_feedback" {
+  description = "Where the nodes' bounces and complaints go (mail.tf): SES_CONFIGURATION_SET's value, and the topic support subscribes to."
+  value = {
+    configuration_set = aws_sesv2_configuration_set.mail.configuration_set_name
+    topic_arn         = aws_sns_topic.mail_feedback.arn
+  }
+}
+
 output "vpc_id" {
   value = aws_vpc.main.id
 }

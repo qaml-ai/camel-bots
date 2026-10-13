@@ -88,7 +88,7 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
   const menu = page.getByRole("menu");
   await expect(menu).toContainText("Rowan");
   await expect(menu).toContainText("Signed in with Discord");
-  expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Sign out"]);
+  expect(await menu.getByRole("menuitem").allTextContents()).toEqual(["Email · rowan@example.com", "Sign out"]);
   // Offline notices: on, and turned off and on again right here (the menu stays open).
   const notices = menu.getByRole("menuitemcheckbox", { name: /Tell me when a bot goes offline/ });
   await expect(notices).toContainText("A DM from camel, and an email to rowan@example.com");
@@ -104,7 +104,11 @@ test("the account menu: who you are, closes on Escape, and signs out", { tag: "@
   // By keyboard: focus lands on the sign-in page's button, not lost on <body> as the menu and the rail go.
   await page.keyboard.press("Enter");
   await expect(menu).toBeVisible();
+  // Opened by keyboard, its first item has the focus (the email); Sign out is two down. Each move lands a moment
+  // after its key (Radix moves the focus in a timeout), so each is waited for.
+  await expect(menu.getByRole("menuitem", { name: "Email · rowan@example.com" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
+  await expect(notices).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
   await page.keyboard.press("Enter");

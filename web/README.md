@@ -13,7 +13,11 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
   the most one account can have); `?fast` shortens every delay, `?mockBots=slow` or `=fail` makes the list of your bots
   slow or fail, and `?fail=switch` moves a bot on its first switch of app but says Discord refused its commands (a 502;
   switching again retries), `?fail=switch-manifest` the same with its commands at fault (a 422); `?mockApps=off` is a
-  server without people's own Discord apps, and `?mockApps=fail` one whose list of them fails.
+  server without people's own Discord apps, and `?mockApps=fail` one whose list of them fails. `?mockEmail=discord`
+  (the default), `=added` or `=none` is the person's email, for Get help; a code to add one is always 123456 (000000 has
+  expired; `bounce@…` can't be sent one, `limit@example.com` has had too many). `?mockHelp=fail` fails the first help
+  request, `?mockHelp=limited` all of them, and `?mockHelp=changed` answers the first with a 409 request_changed (the app
+  sends it again as a new request); what's sent is in `window.mockHelp`. `?mockTeam=help` is a team reply to one.
   In every seeded state, Dice Goblins also has another person's camel bot (goblin-gm) with a look of its own, so a
   bot's Settings show a shared server's identity (Look in Discord).
   "Use your own Discord app" offers a sample

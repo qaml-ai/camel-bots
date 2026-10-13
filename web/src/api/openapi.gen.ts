@@ -22,6 +22,57 @@ export interface paths {
         patch: operations["patchApiMe"];
         trace?: never;
     };
+    "/api/me/email/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email a 6-digit code to an address the user wants to add (it works 15 minutes; once sent, it replaces the user's older ones). An address counts as its mailbox for the limits (any case, any +tag). 429 code_cooldown within 60 s of the last code for that address; 429 code_limit past 3 codes an hour or 10 a day for the address (whoever asked), or 10 an hour for the user (both with retryAfter); 502 email_send_failed when it couldn't be sent (an older code still works); 503 email_unavailable when this server sends no email */
+        post: operations["postApiMeEmailCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/email/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm the latest code: its address becomes the user's email (emailSource added), which signing in again never changes. 400 code_wrong; 410 code_expired when it expired or none is pending; 410 code_locked after 5 wrong tries */
+        post: operations["postApiMeEmailConfirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/help": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send the camel bots team a help request, with what the app knows about the user and the bot attached for the team. 201 with created true; again with the same requestId and the same request, 200 with that request; 409 request_changed when that requestId was sent with another topic, bot, blocking or description (send a changed request with a new requestId). The team is emailed; the user is CC'd on a confirmation when they have an email (replyEmail). 429 help_rate_limited past 5 an hour (with retryAfter) */
+        post: operations["postApiHelp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/{tool}": {
         parameters: {
             query?: never;
@@ -816,14 +867,21 @@ export interface components {
                 message: string;
                 /** @description draft_invalid: what check found */
                 problems?: components["schemas"]["Problem"][];
+                /** @description A 429: whole seconds until asking again works (also the Retry-After header) */
+                retryAfter?: number;
             };
         };
         Me: {
             id: string;
             name: string;
             avatarUrl: string | null;
-            /** @description The verified email Discord gave at sign-in, or null: used only to tell them a bot went offline */
+            /** @description The effective email, or null: the one they added and confirmed, else the verified one Discord gave at sign-in. Help replies and offline notices go to it */
             email: string | null;
+            /**
+             * @description Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's
+             * @enum {string|null}
+             */
+            emailSource?: "discord" | "added" | null;
             /** @description Whether they're told (a DM from camel, and an email) when a bot of theirs on their own Discord app goes offline */
             notifyOffline: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
@@ -849,6 +907,48 @@ export interface components {
         };
         UpdateMe: {
             notifyOffline?: boolean;
+        };
+        EmailCodeRequest: {
+            address: string;
+        };
+        EmailCodeSent: {
+            address: string;
+            /** @description How long the code works (900) */
+            expiresInSeconds: number;
+            /** @description When another code for this address can be asked for (60) */
+            resendInSeconds: number;
+        };
+        EmailConfirm: {
+            code: string;
+        };
+        HelpRequest: {
+            /**
+             * Format: uuid
+             * @description One per draft, reused when it is sent again unchanged: a request is stored once per requestId (sent again changed: 409 request_changed)
+             */
+            requestId: string;
+            /** @enum {string} */
+            topic: "bot_not_working" | "builder_stuck" | "adding_to_discord" | "account_usage" | "feedback" | "other";
+            /** @description The bot it's about; one that isn't the user's (or was deleted) counts as null */
+            botId: string | null;
+            /**
+             * @description low: Just a question; medium: It's slowing me down; high: I'm blocked
+             * @enum {string}
+             */
+            blocking: "low" | "medium" | "high";
+            description: string;
+            /** @description The page's location.href; kept as origin and path, and only when it is this app's */
+            page?: string;
+            /** @description innerWidth x innerHeight */
+            screen?: string;
+        };
+        HelpSent: {
+            /** @description The request's id, HR- and 4 characters (HR-7KQ2) */
+            id: string;
+            /** @description Where the team replies (CC'd on the confirmation); null: in the camel-builder chat */
+            replyEmail: string | null;
+            /** @description false: an earlier call with this requestId stored it, and this is that request */
+            created: boolean;
         };
         Guild: {
             id: string;
@@ -1670,6 +1770,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeEmailCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailCodeSent"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiMeEmailConfirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailConfirm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiHelp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HelpRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelpSent"];
                 };
             };
             /** @description An error */
