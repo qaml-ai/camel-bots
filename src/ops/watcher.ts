@@ -47,6 +47,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   app_gateway: "user_fault",
   app_loop: "user_fault",
   mass_moderation: "user_fault",
+  /** On the shared camel app, a platform_fault: what it did was done as camel, which Discord holds the app to. */
+  moderation_breaker: "user_fault",
   missing_permissions: "user_fault",
   hidden_channels: "user_fault",
   funnel_drop: "product_signal",
@@ -207,7 +209,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
+  const results = await Promise.all([botFailures(db), silentBots(db), ownApps(db), gateway(db), inbox(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), missingPermissions(db), camelRunSpend(db, now), guilds(db), reach(db), hiddenChannels(db)]);
   return results.flat();
 }
 
@@ -243,6 +245,21 @@ async function massModeration(db: Db): Promise<Finding[]> {
     key: `mass_moderation:${row.bot}`, check: "mass_moderation", severity: "warn",
     summary: `@${row.name ?? row.bot}: ${row.n} bans, kicks and timeouts in ${windowMin} min (${row.guilds} server${row.guilds === 1 ? "" : "s"})`,
     detail: { bot: row.bot, actions: row.actions, guilds: row.guilds },
+  }));
+}
+
+/**
+ * Bots whose moderation breaker is tripped (src/discord/breaker.ts; moderation_breakers): the host is refusing their
+ * destructive actions until it lifts. A runaway, or someone using the bot to wreck a server (a nuke).
+ */
+async function moderationBreakers(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`
+    select m.bot, d.name, d.app, m.kind, m.count, m.max, m.guild, m.until, m.trips
+    from moderation_breakers m left join discord_bots d using (bot) where m.until > now()`);
+  return rows.map(row => ({
+    key: `moderation_breaker:${row.bot}`, check: "moderation_breaker", severity: "warn", ...(row.app ? {} : { class: "platform_fault" as const }),
+    summary: `@${row.name ?? row.bot}: stopped from destructive actions until ${(row.until as Date).toISOString().slice(11, 16)} UTC (${row.count} ${row.kind} against a limit of ${row.max}${row.app ? "" : "; on the camel app"})`,
+    detail: { bot: row.bot, kind: row.kind, count: row.count, max: row.max, guild: row.guild, until: (row.until as Date).toISOString(), trips: row.trips },
   }));
 }
 
@@ -705,7 +722,7 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
 export function fixFor(check: string, detail: Record<string, unknown> | null): string {
   const about = (key: string) => typeof detail?.[key] === "string" ? ` ${detail[key]}` : "";
   switch (check) {
-    case "bot_failures": case "silent_bot": case "mass_moderation": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
+    case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "missing_permissions": case "hidden_channels": return `scripts/ops.ts bot${about("bot")}`;
     case "app_status": case "app_gateway": case "app_loop": return "scripts/ops.ts apps";
     case "funnel_drop": case "signups_quiet": return "scripts/ops.ts signups";
     case "builder_budget": case "builder_refusals": return `scripts/ops.ts builder${about("user")}`;

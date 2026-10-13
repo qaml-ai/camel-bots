@@ -1,5 +1,6 @@
 import type { Db } from "../db.ts";
 import type { Mailer } from "../api/issue-reports.ts";
+import { BREAKER_DEFAULTS, stoppedActions, tripReason, type BreakerTrip } from "../discord/breaker.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
@@ -115,6 +116,24 @@ export function recoveredNotice(down: { botName: string; appName: string }, publ
   };
 }
 
+/**
+ * What the owner of a bot whose moderation breaker tripped is told (src/discord/breaker.ts): once per trip, by DM and
+ * email, one try each (moderation_breakers.notified_at and notice).
+ */
+export function breakerNotice(bot: { id: string; name: string }, trip: Pick<BreakerTrip, "kind" | "max" | "until">, publicUrl: string, windowMin = BREAKER_DEFAULTS.windowMin): { subject: string; text: string } {
+  const until = `${trip.until.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return {
+    subject: `@${bot.name}: its ${stoppedActions()} are stopped until ${until}`,
+    text: [
+      `Your bot @${bot.name} went past camel bots' limit: ${tripReason(trip, windowMin)}. Its ${stoppedActions()} are refused until ${until}. Everything else it does still works.`,
+      "",
+      `If a command or a loop went wrong, its logs show each action: ${new URL(`/bots/${bot.id}`, publicUrl).toString()} (camel-builder can fix it). If you meant it, it works again after that time.`,
+      "",
+      `You get this because you run @${bot.name} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "Tell me when a bot goes offline".`,
+    ].join("\n"),
+  };
+}
+
 export interface OwnerNoticesOptions {
   db: Db;
   ownership: Ownership;
@@ -190,7 +209,7 @@ export class OwnerNotices {
     }
     const { down, opened, resolved } = await this.track();
     let sent = 0;
-    if (this.options.send) sent = await this.deliver();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -250,6 +269,40 @@ export class OwnerNotices {
         if (!told[channel].includes("sent") || finished(tried[channel]) || (channel === "email" && (!row.email || !this.options.mail))) continue;
         if (await this.attempt(row.id, row.owner, row.app, "recovered", channel, recoveredNotice({ botName: row.bot_name, appName: row.app_name }, publicUrl), row.email)) sent++;
       }
+    }
+    return sent;
+  }
+
+  /**
+   * Tell the owner of each bot whose moderation breaker tripped (in the last day), once per trip: claimed first, so a
+   * crash never tells them twice, then a DM and an email, one try each. How many went.
+   */
+  async deliverBreakers(): Promise<number> {
+    const { db, publicUrl, mail } = this.options;
+    const { rows } = await db.query(`
+      update moderation_breakers m set notified_at = now()
+      from discord_bots d, app_bots b, users u
+      where m.notified_at is null and m.tripped_at > now() - interval '1 day' and d.bot = m.bot and b.bot = m.bot and u.id = b.owner
+      returning m.bot, m.kind, m.max, m.until, d.name, b.owner, u.email, u.notify_offline`);
+    let sent = 0;
+    for (const row of rows) {
+      const notice = breakerNotice({ id: row.bot, name: row.name }, row as BreakerTrip, publicUrl);
+      const results: string[] = [];
+      for (const channel of ["dm", "email"] as const) {
+        if (channel === "email" && (!row.email || !mail)) continue;
+        if (!row.notify_offline) { results.push(`${channel}: opted out`); continue; }
+        try {
+          if (channel === "dm") await this.dm(row.owner, notice.text);
+          else await mail!.mailer.send({ to: [row.email], from: mail!.from, subject: notice.subject, text: `${notice.text}\n` }, AbortSignal.timeout(15_000));
+          results.push(`${channel}: sent`);
+          sent++;
+          console.log(JSON.stringify({ type: "owner_notice_sent", user: row.owner, bot: row.bot, kind: "moderation_breaker", channel }));
+        } catch (error) {
+          results.push(`${channel}: ${clip(error, 120)}`);
+          console.error(JSON.stringify({ type: "owner_notice_failed", user: row.owner, bot: row.bot, kind: "moderation_breaker", channel, error: clip(error, 200) }));
+        }
+      }
+      await db.query("update moderation_breakers set notice = $2 where bot = $1", [row.bot, results.join("; ")]);
     }
     return sent;
   }

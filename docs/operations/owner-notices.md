@@ -32,6 +32,12 @@ Owners turn the notices off in the account menu (click the avatar: "Tell me when
 The message links to the app's Bot page in the developer portal (to reset the token) and to the bot's page here with
 the token card open (`/bots/<bot>?fix=token`). camel-builder's `list_apps` gives the same link (`tokenPage`).
 
+## A bot stopped by the moderation breaker
+
+The same round tells the owner of a bot whose moderation breaker tripped (docs/operations/moderation-breaker.md): one
+DM and one email per trip, one try each, with what tripped it and until when. `moderation_breakers.notified_at` and
+`notice` record it ("dm: sent; email: sent"). Owners who turned the notices off aren't told.
+
 ## Sending is off by default
 
 `OWNER_NOTICES (on unless set to off)` turns sending on. Without it, incidents are still kept, and nothing is sent or recorded in

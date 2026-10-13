@@ -1,0 +1,90 @@
+import type { Snowflake } from "../types.ts";
+
+/**
+ * The moderation breaker: a hard stop on a bot's destructive actions, in the host at call time (host.ts `#act`). A bot
+ * that destroys more than `max` of a kind in `windowMin` minutes is refused every destructive action for `cooloffMin`:
+ * the call throws a HostError (the bot can catch it; its owner sees it in the logs), the owner is told once
+ * (src/ops/owner-notices.ts), and the watcher opens a `moderation_breaker` finding (src/ops/watcher.ts). Everything
+ * else it does goes on working: sends, replies, timeouts, roles.
+ *
+ * It counts the ledger (discord_actions, summing `n`), from before Discord is asked. What a kind costs:
+ *   members: each member banned or kicked;
+ *   channels: each channel deleted that the bot didn't make;
+ *   messages: each of other people's messages deleted (a bulk delete counts every message).
+ * An action counts once its name is in DESTRUCTIVE.
+ *
+ * The limits stop a nuke while a moderation bot never reaches them (docs/operations/moderation-breaker.md has the
+ * reasoning). Each has an env override: MODERATION_BREAKER_MEMBERS, _CHANNELS, _MESSAGES and _COOLOFF_MIN.
+ */
+export type DestructiveKind = "members" | "channels" | "messages";
+
+/** The ledger's actions that destroy something, and what kind. */
+export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.freeze({
+  ban: "members",
+  kick: "members",
+});
+
+export interface BreakerLimits {
+  /** The rolling window the counts are over. */
+  windowMin: number;
+  /** How long a tripped bot's destructive actions are refused. */
+  cooloffMin: number;
+  /** The most of each kind in the window: one more trips it. */
+  max: Record<DestructiveKind, number>;
+}
+
+export const BREAKER_DEFAULTS: BreakerLimits = Object.freeze({
+  windowMin: 10,
+  cooloffMin: 30,
+  max: Object.freeze({ members: 20, channels: 5, messages: 500 }),
+});
+
+/** The limits, with the environment's overrides (positive whole numbers; anything else keeps the default). */
+export function breakerLimits(env: Record<string, string | undefined> = {}): BreakerLimits {
+  const over = (name: string, fallback: number) => {
+    const value = Number(env[name]);
+    return Number.isInteger(value) && value > 0 ? value : fallback;
+  };
+  const { windowMin, cooloffMin, max } = BREAKER_DEFAULTS;
+  return {
+    windowMin,
+    cooloffMin: over("MODERATION_BREAKER_COOLOFF_MIN", cooloffMin),
+    max: {
+      members: over("MODERATION_BREAKER_MEMBERS", max.members),
+      channels: over("MODERATION_BREAKER_CHANNELS", max.channels),
+      messages: over("MODERATION_BREAKER_MESSAGES", max.messages),
+    },
+  };
+}
+
+/** A tripped breaker: what tripped it, and until when the bot's destructive actions are refused. */
+export interface BreakerTrip {
+  kind: DestructiveKind;
+  /** What the bot had destroyed in the window, with the action that tripped it. */
+  count: number;
+  max: number;
+  guild: Snowflake;
+  until: Date;
+}
+
+/** The ledger's actions of one kind. */
+export const actionsOf = (kind: DestructiveKind): string[] => Object.keys(DESTRUCTIVE).filter(action => DESTRUCTIVE[action] === kind);
+
+const STOPPED: Record<DestructiveKind, string> = { members: "bans and kicks", channels: "deletes of channels", messages: "deletes of other people's messages" };
+const DID: Record<DestructiveKind, string> = { members: "members banned or kicked", channels: "channels deleted", messages: "messages deleted" };
+
+/** "bans and kicks", or with the other kinds the ledger has: what a tripped bot is refused. */
+export function stoppedActions(): string {
+  const kinds = (Object.keys(STOPPED) as DestructiveKind[]).filter(kind => actionsOf(kind).length).map(kind => STOPPED[kind]);
+  return kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)}` : kinds[0] ?? "destructive actions";
+}
+
+/** What tripped it: "more than 20 members banned or kicked in 10 minutes". */
+export const tripReason = (trip: Pick<BreakerTrip, "kind" | "max">, windowMin: number) => `more than ${trip.max} ${DID[trip.kind]} in ${windowMin} minutes`;
+
+/** What the bot (and its owner, in its logs) is told while its breaker is tripped. */
+export function breakerMessage(trip: BreakerTrip, limits: BreakerLimits, now = Date.now()): string {
+  const minutes = Math.max(1, Math.ceil((trip.until.getTime() - now) / 60_000));
+  return `camel bots stopped this bot's ${stoppedActions()} for ${minutes} more min (until ${trip.until.toISOString()}): ${tripReason(trip, limits.windowMin)}, ` +
+    "its limit against runaway bots. Everything else still works (messages, timeouts, roles)";
+}
