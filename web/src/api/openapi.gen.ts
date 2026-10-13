@@ -551,7 +551,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What publishing now would release: the next version and the code files changed since the live one */
+        /** What publishing now would release: the next version, and the code files and commands changed since the live one */
         get: operations["getApiBotsBy_idChanges"];
         put?: never;
         post?: never;
@@ -1443,6 +1443,11 @@ export interface components {
                 /** @description Not in the live version */
                 added: boolean;
             }[];
+            /** @description Its commands (manifest names, in manifest order) the saved code adds and removes since the live version: all added when nothing is live, none either way when the saved code doesn't bundle or the live manifest isn't kept */
+            commands: {
+                added: string[];
+                removed: string[];
+            };
         };
         /** @description Where messages can't reach a bot under its own app; empty for one on the camel app, or while its app isn't ready */
         BotReach: {

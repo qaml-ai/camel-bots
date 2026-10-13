@@ -653,7 +653,7 @@ export const versionSchema = z.object({
 });
 export type Version = z.output<typeof versionSchema>;
 
-/** What publishing now would release: the next version, and the code files changed since the live one. */
+/** What publishing now would release: the next version, and the code files and commands changed since the live one. */
 export const botChangesSchema = z.object({
   live: z.number().nullable(),
   nextVersion: z.number(),
@@ -663,6 +663,11 @@ export const botChangesSchema = z.object({
     .array(z.object({ name: z.enum(["channels", "history", "moderation", "roles", "messages", "manageChannels", "reactions", "members", "edits"]), added: z.boolean() }))
     .optional()
     .transform((list) => list ?? []),
+  /** Its commands (manifest names) the saved code adds and removes since the live version; none from an older server. */
+  commands: z
+    .object({ added: z.array(z.string()), removed: z.array(z.string()) })
+    .optional()
+    .transform((commands) => commands ?? { added: [], removed: [] }),
 });
 export type BotChanges = z.output<typeof botChangesSchema>;
 
