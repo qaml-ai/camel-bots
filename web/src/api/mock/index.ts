@@ -112,7 +112,7 @@ function serverIdentity(guildId: string, botId: string): ServerIdentity {
   return {
     guildId, guildName: guild?.name ?? null,
     reason: shown ? "first" : "none", identityAddedAt: added,
-    why: shown ? "it was added here before any other bot with a look" : "camel's own look: no bot here has one yet",
+    why: shown ? "it was added here before any other bot with a look" : "camelBot's own look: no bot here has one yet",
     notShown: shown && shown.id !== botId
       ? `This bot shows as ${shown.name} here, because ${shown.name} was added first. To show this bot's look, ${shown.mine
         ? `remove ${shown.name}'s look, or remove ${shown.name} from the server`
@@ -121,7 +121,7 @@ function serverIdentity(guildId: string, botId: string): ServerIdentity {
     identity: shown ? strip(shown) : null,
     others: bots.filter((bot) => bot !== shown).map(strip),
     state: partial ? "partial" : "applied",
-    error: partial ? `${updatedHere(shown!.id)} Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.` : null,
+    error: partial ? `${updatedHere(shown!.id)} Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.` : null,
     appliedAt: new Date().toISOString(), retryAt: null,
     grantUrl: partial ? `https://discord.com/oauth2/authorize?client_id=1100000000000000001&scope=bot+applications.commands&permissions=274945100864&integration_type=0&guild_id=${guildId}&disable_guild_select=true` : null,
   };

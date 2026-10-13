@@ -346,7 +346,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
 
   // A server where no camel bot has a look: camel's own, and why.
   const quizzy = (await open(page, "bot_quizzy", "seeded", "Settings")).getByRole("region", { name: "Look in Discord" });
-  await expect(quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" })).toContainText("Cozy Corner: camel's own look shows here. No bot here has a look yet.");
+  await expect(quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" })).toContainText("Cozy Corner: camelBot's own look shows here. No bot here has a look yet.");
 });
 
 test("Look in Discord: no dates, the bots that show as this one, and a server where only the name didn't change", async ({ page }) => {
@@ -362,8 +362,8 @@ test("Look in Discord: no dates, the bots that show as this one, and a server wh
   await expect(book).toContainText("Book Club: picture and About me updated, name not yet.");
   await expect(book).toContainText("Name not updated");
   await expect(book).not.toContainText("Not updated");
-  await expect(book).toContainText("Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.");
-  const grant = book.getByRole("link", { name: "Let camel change its name (opens Discord in a new tab)" });
+  await expect(book).toContainText("Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.");
+  const grant = book.getByRole("link", { name: "Let camelBot change its name (opens Discord in a new tab)" });
   await expect(grant).toHaveAttribute("target", "_blank");
   await expect(grant).toHaveAttribute("href", /^https:\/\/discord\.com\/oauth2\/authorize\?.*guild_id=900000000000000005/);
   await expect(line("Cozy Corner").getByRole("link")).toHaveCount(0);

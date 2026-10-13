@@ -235,7 +235,7 @@ const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${name
 export function nameRefused(member: MemberProfile): string {
   const parts = [member.avatar && "picture", member.banner && "banner", member.bio && "About me"].filter((part): part is string => !!part);
   const done = parts.length ? `${listed(parts).replace(/^./, first => first.toUpperCase())} updated here, name not yet.` : "Name not updated here yet.";
-  return `${done} Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.`;
+  return `${done} Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.`;
 }
 
 interface Claimed { guild: string; seq: string; attempts: number; applied: MemberProfile | null }
@@ -391,7 +391,7 @@ export class ServerProfiles {
       out.push({
         guildId: row.guild, guildName: row.guild_name ?? null,
         reason: shown ? "first" : "none", identityAddedAt: addedAt,
-        why: shown ? "it was added here before any other bot with a look" : "camel's own look: no bot here has one yet",
+        why: shown ? "it was added here before any other bot with a look" : "camelBot's own look: no bot here has one yet",
         notShown: shown && shown.bot !== bot
           ? `This bot shows as ${shown.name} here, because ${shown.name} was added first. To show this bot's look, ${shown.owner === viewer
             ? `remove ${shown.name}'s look, or remove ${shown.name} from the server`
@@ -474,8 +474,8 @@ export class ServerProfiles {
     }
     if (error instanceof DiscordApiError && error.status < 500) {
       const said = typeof (error.body as { message?: unknown } | null)?.message === "string" ? (error.body as { message: string }).message : `${error.status}`;
-      const words = error.status === 404 || error.code === 50001 ? "camel isn't in this server anymore"
-        : error.status === 403 ? `Discord didn't let camel change its profile in this server (${said})`
+      const words = error.status === 404 || error.code === 50001 ? "camelBot isn't in this server anymore"
+        : error.status === 403 ? `Discord didn't let camelBot change its profile in this server (${said})`
         : `Discord didn't take the profile (${said})`;
       return this.#finish(claimed, { error: words });
     }

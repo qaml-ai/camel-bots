@@ -38,7 +38,7 @@ it("shows preview messages it can't draw as a note instead of failing", () => {
 it("reads a server's look from an API older or newer than the page (a deploy runs both for a while)", () => {
   const server = {
     guildId: "900000000000000001", guildName: "Cozy Corner", identity: null, others: [], reason: "none", identityAddedAt: null,
-    why: "camel's own look: no bot here has one yet", notShown: null, state: "partial", error: "About me updated here, name not yet.", appliedAt: null, retryAt: null,
+    why: "camelBot's own look: no bot here has one yet", notShown: null, state: "partial", error: "About me updated here, name not yet.", appliedAt: null, retryAt: null,
     grantUrl: "https://discord.com/oauth2/authorize?client_id=1",
   };
   expect(serverIdentitySchema.parse(server).state).toBe("partial");

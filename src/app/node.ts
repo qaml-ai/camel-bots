@@ -5,7 +5,7 @@ import pg from "pg";
 import { createPool, migrate, transaction } from "../db.ts";
 import type { AgentEvent, BotEvent, CommandEvent, InteractionEvent } from "../types.ts";
 import {
-  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ServerProfiles, ThreadMap, bindBot, sharedAppPermissions, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents,
+  AppGateways, CommandRegistrar, DiscordApps, DiscordRest, Gateway, PgBotDirectory, PgGatewayState, SendLimiter, ServerProfiles, ThreadMap, bindBot, createLimiter, moderationLimiter, deleteLimiter, dmLimiter, botCommand, createAppInteractionHandler, sharedIntents,
   createInteractionHandler, gatewayHandler, nodeListener, releaseBot, saveBotProfile, type BotDirectory, type BreakerLimits, type RawMessage, type TokenVault, appInstallUrl,
   HostError, InteractionType, MessageFlags, ResponseType,
 } from "../discord/index.ts";
@@ -421,7 +421,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
       add: async (user, bot, guild, channel) => { await bots.add(user, bot, guild, channel); },
       inChannel: (guild, channel) => bots.inChannel(guild, channel),
       remove: (bot, guild, channel) => bots.unbind(bot, guild, channel),
-      appInstallUrl, permissions: (bot, on) => bots.permissions(bot, on), serverPermissions: (guild, bot) => sharedAppPermissions(db, guild, [bot]),
+      appInstallUrl, permissions: (bot, on) => bots.permissions(bot, on), serverPermissions: (guild, bot) => bots.serverPermissions(guild, bot),
       sharedAppId: config.discord.applicationId, publicUrl: config.web.publicUrl,
     };
     const subcommands: CamelSubcommand[] = [createCommand(builderDm), addCommand(channelBots), removeCommand(channelBots)];

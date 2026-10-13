@@ -116,7 +116,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
     const start = guild ?? (await bots.lastGuild(user)) ?? undefined;
     const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: user, e: Date.now() + INSTALL_MS, ...(app ? { a: app.id } : {}), ...(request ? { r: request } : {}) })).toString("base64url"));
-    return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, permissions: await bots.permissions(bot), ...(start ? { guildId: start, lockGuild: !!guild } : {}) });
+    // On the shared app, the server it starts on: every camel bot's there too (Discord sets camel's role there to what
+    // is ticked). A server picked on Discord's screen instead isn't known here.
+    const permissions = !app && start ? await bots.serverPermissions(start, bot) : await bots.permissions(bot);
+    return installUrl({ clientId: app?.id ?? config.discord.clientId, redirectUri: installRedirect, state, permissions, ...(start ? { guildId: start, lockGuild: !!guild } : {}) });
   };
 
   const team = new Set(config.ops?.team ?? []);

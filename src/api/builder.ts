@@ -1282,7 +1282,7 @@ export class Builder {
       for (const look of looks.get(entry.id) ?? []) {
         const server = servers.get(look.guildId);
         // Only when a bot's profile is involved: camel's own look, applied, goes without saying.
-        if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camel", why: look.why, ...(look.notShown ? { notShown: look.notShown } : {}), state: look.state, ...(look.error ? { error: look.error } : {}), ...(look.grantUrl ? { grantUrl: look.grantUrl } : {}) };
+        if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camelBot's own", why: look.why, ...(look.notShown ? { notShown: look.notShown } : {}), state: look.state, ...(look.error ? { error: look.error } : {}), ...(look.grantUrl ? { grantUrl: look.grantUrl } : {}) };
       }
       return { id: entry.id, name: entry.name, status: entry.status, app: entry.app ? entry.app.name : "camel", servers: [...servers.values()] };
     });

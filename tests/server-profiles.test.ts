@@ -93,7 +93,7 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     await run();
     assert.deepEqual(patches(G1), []);
     assert.deepEqual((await profiles.servers(pebble, ANA)).map(server => [server.guildId, server.identity, server.reason, server.why, server.state]),
-      [[G1, null, "none", "camel's own look: no bot here has one yet", "applied"]]);
+      [[G1, null, "none", "camelBot's own look: no bot here has one yet", "applied"]]);
 
     // A profile: its server gets the name (its own when no display name), picture and bio, and the bytes Discord takes.
     const avatar = png();
@@ -194,7 +194,7 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     const g2 = async () => (await profiles.servers(pebble, ANA)).find(entry => entry.guildId === G2)!;
     status = await g2();
     assert.deepEqual([status.state, status.error, status.retryAt], ["partial",
-      "Picture and About me updated here, name not yet. Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.", null]);
+      "Picture and About me updated here, name not yet. Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.", null]);
     const grant = new URL(status.grantUrl!);
     assert.deepEqual([grant.origin, grant.searchParams.get("client_id"), grant.searchParams.get("guild_id"), grant.searchParams.get("disable_guild_select")], ["https://discord.com", APP, G2, "true"]);
     const asked = BigInt(grant.searchParams.get("permissions")!);
@@ -212,7 +212,7 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     answers.set(G2, [{ status: 404, body: { message: "Unknown Guild", code: 10004 } }]);
     await run();
     status = await g2();
-    assert.deepEqual([status.state, status.error, status.grantUrl], ["failed", "camel isn't in this server anymore", null]);
+    assert.deepEqual([status.state, status.error, status.grantUrl], ["failed", "camelBot isn't in this server anymore", null]);
     await profiles.save(pebble, ANA, { bio: "Scores." });
     answers.set(G2, [{ status: 403, body: { message: "Missing Permissions", code: 50013 } }]);
     await run();
@@ -245,7 +245,7 @@ test("profiles reach Discord through the queue: only what changed, the identity 
     const servers = await profiles.servers(pebble, ANA);
     assert.deepEqual(servers.map(entry => [entry.guildId, entry.state, entry.error]), [
       [G1, "failed", "Discord didn't take the profile (Invalid Form Body)"],
-      [G2, "failed", "camel isn't in this server anymore"],
+      [G2, "failed", "camelBot isn't in this server anymore"],
     ]);
     assert.equal((await row(G1)).due_at, null);
 

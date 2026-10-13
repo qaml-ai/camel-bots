@@ -221,7 +221,7 @@ function ServerLine({ bot, profile, server }: { bot: Bot; profile: BotProfile | 
   let headline: string;
   let detail: string | null = null;
   if (!shown) {
-    headline = "camel's own look shows here. No bot here has a look yet.";
+    headline = "camelBot's own look shows here. No bot here has a look yet.";
   } else if (isMe) {
     headline = server.state === "partial" ? updatedButName(profile) : `${bot.name}'s look shows here.`;
     if (others.length) detail = `${listed(others)} ${others.length === 1 ? "is in this server too, so it also shows" : "are in this server too, so they also show"} as ${bot.name}.`;
@@ -243,11 +243,11 @@ function ServerLine({ bot, profile, server }: { bot: Bot; profile: BotProfile | 
       {detail ? <p className="text-[13px] text-muted-foreground">{detail}</p> : null}
       {server.state === "partial" ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted-foreground">
-          <p className="min-w-0 flex-1 basis-64">Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.</p>
+          <p className="min-w-0 flex-1 basis-64">Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.</p>
           {server.grantUrl ? (
             <Button asChild variant="grey" className={small}>
               <a href={server.grantUrl} target="_blank" rel="noreferrer">
-                Let camel change its name
+                Let camelBot change its name
                 <ExternalLink aria-hidden className="size-3.5" />
                 <span className="sr-only"> (opens Discord in a new tab)</span>
               </a>

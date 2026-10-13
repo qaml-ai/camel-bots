@@ -209,7 +209,7 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   await apply();
   assert.deepEqual(patches().slice(-2), [{ nick: "Dice!", bio: "Rolls." }, { bio: "Rolls." }]);
   const partial = (await api(ana, "GET", `/api/bots/${dice}/profile`)).body.servers[0];
-  const nameRefused = "About me updated here, name not yet. Someone who manages this server needs to let camel change its nickname. Then the name updates on its own.";
+  const nameRefused = "About me updated here, name not yet. Someone who manages this server needs to let camelBot change its nickname. Then the name updates on its own.";
   assert.deepEqual([partial.state, partial.error], ["partial", nameRefused]);
   const grant = new URL(partial.grantUrl);
   assert.deepEqual([grant.searchParams.get("client_id"), grant.searchParams.get("guild_id"), (BigInt(grant.searchParams.get("permissions")!) & (1n << 26n)) !== 0n], [APP, GUILD, true]);
