@@ -14,7 +14,7 @@ nothing reaches GitHub, and every write is recorded as what it would have been.
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
 | AWS alarms (optional) | src/ops/triage-alarms.ts, read on each tick | CloudWatch alarms by name prefix, kept as occurrences. See [AWS alarms](#aws-alarms). |
 | Reading the code (optional) | GitHub's hosted MCP server, a second source of the definition | Read-only: seven tools over our repositories' files, commits and pull requests. Off unless added. See [Reading the code](#reading-the-code). |
-| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067_triage.sql, 068_triage_problems.sql, 069_triage_alarms.sql, 070_triage_status.sql) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
+| The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state` (migrations/067 to 071: triage, problems, alarms, status, alarm history) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker and the last tick. |
 
 **Who is answered.** camelRun signs each tool call. The server takes a token only from the tenant of the nodes' own
 `CAMELRUN_API_KEY`, for the audience `urn:camelrun:<tenant>:camel-triage`, unexpired: anything else is a 401. Then the
@@ -102,6 +102,8 @@ one alone (setting it again would start it from zero).
 | `TRIAGE_USER_FAULT_BOTS` | `3` | A user's fault gets an issue once this many distinct bots have it open. |
 | `TRIAGE_USER_FAULT_HOURS` | `24` | Or once one occurrence has been open this long. |
 | `TRIAGE_ALARM_PREFIXES` | unset | The name prefixes (comma separated) of the CloudWatch alarms read on each tick, in `AWS_REGION`. Unset, none is. |
+| `TRIAGE_ALARM_BLIP_TIMES` | `3` | An alarm that cleared by itself gets an issue once it fired this many times in 24 hours. |
+| `TRIAGE_ALARM_BLIP_MINUTES` | `10` | Or once it stayed in ALARM this many minutes. |
 
 In production these come from Terraform (infra/terraform/triage.tf): `triage`, `triage_writes` (only `dry-run` or
 `off` are accepted today) and `triage_digest`, `triage_alarms` and `triage_alarm_prefixes`, and `inject_github_app` (secrets.tf) for the credentials. The two lines for a user's fault have no
@@ -172,13 +174,33 @@ both products' alarms are in the same account and region), and keeps them in `tr
 - At most 300 alarms are read a tick, 100 a page (`triage_alarm_poll_cut` past that, and nothing unseen is resolved).
 - An alarm's name, AWS's reason and our description are data like any other: cleaned, cut, never instructions.
 
-**What it misses.** An alarm that goes to ALARM and back to OK between two ticks is never seen (its email still
-went out). Our alarms evaluate every 1 to 5 minutes, so a blip shorter than 15 minutes can pass unrecorded. Reading
-the alarms' history (`DescribeAlarmHistory`) would close that; it is not built.
+**Short alarms are seen too.** Besides each alarm's state now, the tick reads what changed since the last one
+(`DescribeAlarmHistory`), so an alarm that went to ALARM and back to OK between two ticks is recorded: an occurrence
+that arrives already resolved, opened and resolved at the alarm's own times. Several flaps between two ticks are one
+occurrence whose "Times" counts each. A state set by hand (`set-alarm-state`) is a change like any other.
 
-**The permission.** `cloudwatch:DescribeAlarms` on the nodes' task role. AWS has no resource-level scoping for it
-(`Resource` must be `*`), so the nodes can read the state and configuration of every alarm in the account and
-region; they can change none. Which alarms are followed is the prefixes' to say.
+- **Which history is read.** `DescribeAlarmHistory` takes one alarm or the whole account, never a prefix. `DescribeAlarms`
+  already says when each alarm's state last changed, so the history is asked only for the alarms that changed since
+  the mark and whose latest change is not applied yet: on a quiet tick no call at all, and never another product's
+  alarms. At most 40 alarms a tick (the rest at the next), 300 changes an alarm.
+- **The mark** (`triage_state.alarms_polled_at`) is in Postgres: a redeploy and the other node go on from it. It is set
+  two minutes before each poll began, so a change CloudWatch showed late is read at the next; the first poll ever
+  looks back 30 minutes. Each change is applied once (`triage_alarm_events`: the alarm, the time, the state), however
+  often it is read.
+- **The history failing** is logged (`triage_alarm_history_failed`): none of it is applied, the mark stays, and the
+  states read are still brought in step as before.
+- **A brief alarm does not wake the model.** One that is over when it is read gets an issue only when it is a pattern
+  or was an outage: it fired 3 times in 24 hours (`TRIAGE_ALARM_BLIP_TIMES`), or stayed in ALARM 10 minutes
+  (`TRIAGE_ALARM_BLIP_MINUTES`). Our alarms evaluate every 1 to 5 minutes: one period over a threshold that clears
+  by itself is noise, three in a day is not, and ten minutes is two or more periods in a row. Below the line it is
+  recorded and shown (`scripts/ops.ts triage`: `nothing: a brief alarm, over by itself (1 in 24 hours); recorded`),
+  and the digest's run reads it with the other findings. An alarm still in ALARM gets its issue at once, as before.
+  After its issue closes, only what fires afterwards counts.
+
+**The permissions.** `cloudwatch:DescribeAlarms` and `cloudwatch:DescribeAlarmHistory` on the nodes' task role. AWS
+has no resource-level scoping for either (`Resource` must be `*`), so the nodes can read the state, configuration and
+history of state changes of every alarm in the account and region; they can change none. Which alarms are followed
+is the prefixes' to say.
 
 ### Turning alarms on
 
@@ -193,20 +215,25 @@ The plan must list exactly the two task definitions replaced (they gain `TRIAGE_
 `update aws_iam_role_policy.task` (the statement `TriageReadAlarms`). Then roll the services
 (docs/operations/manual-secrets.md, step 6). `infra/apply.sh` refuses `triage_alarms=true` without `triage=true`.
 
-**Check.** After the first tick the log has `{"type":"triage_alarm_poll","first":true,"prefixes":[…],"alarms":N}`
-with N the number of alarms both products have, and no `triage_alarm_poll_failed`.
+With alarms already on, the release that reads the history needs one more action in that statement: a plain
+`infra/apply.sh`, whose plan is `update aws_iam_role_policy.task` alone, and no roll (the role's policy applies to
+running tasks). Until it is applied the history is refused (`triage_alarm_history_failed`, access denied) and the
+states are followed as before.
 
-**Test end to end**, in dry-run. A hand-set state lasts only until the alarm's next evaluation (5 minutes for most of
-ours), so set it just before a tick: `scripts/ops.ts triage` shows the last tick, and the next is 15 minutes after.
+**Check.** After the first tick ever the log has `{"type":"triage_alarm_poll","first":true,"prefixes":[…],"alarms":N}`
+(once, not after each redeploy), and there is no `triage_alarm_poll_failed` or `triage_alarm_history_failed`.
+
+**Test end to end**, in dry-run, at any time: it need not be in ALARM when the tick comes.
 
 ```sh
 aws cloudwatch set-alarm-state --region us-west-2 --alarm-name camel-bots-database-storage \
   --state-value ALARM --state-reason "Set by hand to test triage's alarm polling"
 ```
 
-Its email goes out as usual. After the tick, `scripts/ops.ts triage --since 1h` shows the problem
-`alarm:camel-bots-database-storage` with `next: upsert_issue`, a `prompt`, and then a `would open`. CloudWatch sets
-the alarm back to OK by itself; the tick after that resolves the occurrence.
+Its email goes out as usual, and CloudWatch sets it back to OK at its next evaluation. Within one tick (15 minutes),
+`scripts/ops.ts triage --since 1h` shows the problem `alarm:camel-bots-database-storage` with one occurrence, opened
+and resolved, and `next: nothing: a brief alarm, over by itself (1 in 24 hours); recorded`. No run is started for one
+blip; a third within a day starts one.
 
 **Turn alarms off**: `infra/apply.sh triage_alarms=false` with the same `ALLOW_DESTROY`, and roll. Open alarm
 occurrences stay as they were; their issues are closed by hand.
