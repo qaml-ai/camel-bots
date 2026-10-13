@@ -674,7 +674,7 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   await prompted("di", "hello");
   agentOf("di")!.spendLimit!.spent = 5;
   dm("di", "hello again");
-  await until(() => posts("di").some(request => request.body.content === "You've used today's camel-builder budget ($5). It resets at midnight UTC."), 5000);
+  await until(() => posts("di").some(request => /^camel-builder's own daily limit \(\$5, separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\.$/.test(request.body.content ?? "")), 5000);
   const di = await signIn("di");
   const refused = await call(di, "POST", CHAT_PATH, { action: "send", text: "from the web", clientId: `client-${randomBytes(6).toString("hex")}` });
   assert.equal(refused.status, 429);
@@ -756,7 +756,7 @@ test("a worker's status line says how it ended", () => {
   const ended = (result: Record<string, unknown>, extra: Record<string, unknown> = {}) => BuilderDm.workerStatus("dice", { id: "r", state: "completed", status: "completed", outcome: { result }, ...extra });
   assert.equal(ended({ output: { checks: "failed", saved: false } }), "⚠️ **@dice** updated · checks failed");
   assert.equal(ended({ code: "aborted" }), "⏹ **@dice**: stopped");
-  assert.equal(ended({ stopped: "spend_limit" }), "⏹ **@dice**: stopped, today's camel-builder budget is used");
+  assert.equal(ended({ stopped: "spend_limit" }), "⏹ **@dice**: stopped, camel-builder's own daily limit is used up");
   assert.equal(ended({ error: "boom" }, { status: "failed" }), "❌ **@dice**: couldn't finish");
   assert.equal(builderToolStatus("bot__work_on_bot", { bot: "dice" }), "🧑‍🔧 handing @dice to its worker");
 });

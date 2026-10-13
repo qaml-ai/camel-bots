@@ -942,7 +942,7 @@ export class BuilderDm {
     const output = (result?.output ?? {}) as { checks?: string; saved?: boolean };
     const stopped = result?.stopped ?? record.stopped;
     if (result?.code === "aborted" || result?.code === "cancelled" || stopped === "aborted") return `⏹ **@${bot}**: stopped`;
-    if (stopped === "spend_limit" || result?.code === "spend_limit") return `⏹ **@${bot}**: stopped, today's camel-builder budget is used`;
+    if (stopped === "spend_limit" || result?.code === "spend_limit") return `⏹ **@${bot}**: stopped, camel-builder's own daily limit is used up`;
     if (record.status === "failed" || record.outcome?.error || result?.error) return `❌ **@${bot}**: couldn't finish`;
     const done = [output.checks === "passed" ? "checks passed" : output.checks === "failed" ? "checks failed" : null, output.saved ? "saved" : null].filter(Boolean);
     return `${output.checks === "failed" ? "⚠️" : "✅"} **@${bot}** updated${done.length ? ` · ${done.join(" · ")}` : ""}`;
@@ -964,7 +964,7 @@ export class BuilderDm {
     const text = result?.reply || streamed;
     const failed = record.outcome?.error || (result?.error && !["aborted", "cancelled"].includes(String(result.code)));
     const shown = stopped === "spend_limit" || result?.code === "spend_limit"
-      ? { text: text ? text : dailyBuilderLimit(this.options.builder.limits.dailyUsd), note: text ? "stopped: today's camel-builder budget is used" : "" }
+      ? { text: text ? text : dailyBuilderLimit(this.options.builder.limits.dailyUsd), note: text ? "stopped: camel-builder's own daily limit is used up" : "" }
       : stopped === "turn_limit" || result?.code === "turn_limit" ? { text, note: "stopped: this answer reached its time limit" }
       : result?.code === "aborted" || result?.code === "cancelled" ? { text, note: "Stopped." }
       : failed && providerRefusal(result?.error) ? { text, note: REFUSAL_MESSAGE }

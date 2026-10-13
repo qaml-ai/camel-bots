@@ -30,7 +30,20 @@ interface Wallet {
 }
 
 /** What a preview is told once its owner's camel-builder budget is used. */
-export const previewBudgetUsed = (usd: number) => `You've used today's camel-builder budget ($${usd}), which pays for AI in previews; it resets at midnight UTC`;
+/**
+ * When a day's budget starts again, from now, as people say it: "in 5 hours" (days are UTC days, but a time zone's
+ * midnight isn't the person's, so it's said in hours from now).
+ */
+export function resetsIn(now = Date.now()): string {
+  const midnight = new Date(now);
+  midnight.setUTCHours(24, 0, 0, 0);
+  const hours = Math.ceil((midnight.getTime() - now) / 3_600_000);
+  return hours <= 1 ? "in about an hour" : `in ${hours} hours`;
+}
+
+/** camel-builder's own daily limit, used up by AI in previews: what it is, apart from the bots' AI budget, and when it starts again. */
+export const previewBudgetUsed = (usd: number, now = Date.now()) =>
+  `camel-builder's own daily limit ($${usd}, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets ${resetsIn(now)}.`;
 
 /** camelRun's price for transcription (gpt-transcribe, $0.0045 a minute), to refuse audio the budget left can't pay for. */
 const USD_PER_AUDIO_SECOND = 0.0045 / 60;

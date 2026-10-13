@@ -450,7 +450,7 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   agent.spendLimit = { usd: 10, spent: 9.98 };
   const asked = camelRun.runs.length;
   const refused = (await tool("preview", { bot: "counter-bot", kind: "command", command: "ask" })).value;
-  assert.match(refused.outcome.error, /You've used today's camel-builder budget \(\$10\), which pays for AI in previews/);
+  assert.match(refused.outcome.error, /camel-builder's own daily limit \(\$10, separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
   assert.equal(camelRun.runs.length, asked);
   const blocked = await send(ana, CHAT_PATH, "why did it stop?");
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);

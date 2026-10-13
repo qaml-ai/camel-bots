@@ -16,7 +16,7 @@ import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, typ
 import type { Bots } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import * as S from "./schemas.ts";
-import { imageEstimate, previewSpent } from "../app/ai.ts";
+import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
@@ -62,7 +62,8 @@ export interface BuilderConfig {
 export interface BuilderLimits { dailyUsd: number; messages: number; windowMs: number }
 export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd: 50, messages: 120, windowMs: 10 * 60_000 });
 /** Why a message is refused when the day's spend is used: also what a turn stopped by the limit says. */
-export const dailyBuilderLimit = (usd: number) => `You've used today's camel-builder budget ($${usd}). It resets at midnight UTC.`;
+/** camel-builder's own daily limit, used up: what it is, apart from the bots' AI budget, and when it starts again. */
+export const dailyBuilderLimit = (usd: number, now = Date.now()) => `camel-builder's own daily limit ($${usd}, separate from your bots' AI budget) is used up. It resets ${resetsIn(now)}.`;
 
 /** The chat's route: @camelai/run's agent handler, for the chat client's sends, answers, stops and tokens. */
 export const CHAT_PATH = "/api/builder/chat";

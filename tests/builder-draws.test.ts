@@ -269,7 +269,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   asked = camelRun.images.length;
   const tight = await Promise.all(Array.from({ length: 4 }, (_, n) => call("draw_picture", { prompt: `Budget ${n + 1}`, kind: "picture" }, { at: n % 2 ? other.url : base })));
   assert.equal(camelRun.images.length - asked, 2, JSON.stringify(tight));
-  assert.match(String(tight.find(answer => typeof answer.value === "string")!.value), /^Error: You've used today's camel-builder budget \(\$5\)\. It resets at midnight UTC\. No more pictures until then\./);
+  assert.match(String(tight.find(answer => typeof answer.value === "string")!.value), /^Error: camel-builder's own daily limit \(\$5, separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\. No more pictures until then\./);
   await db.query("update builder_agents set spend_before = 0 where owner = $1", [USERS.ana.id]);
 
   // camelRun's refusal names its categories, never the prompt; out of credit (402), drawing isn't available. Neither
