@@ -339,9 +339,10 @@ function ServerLine({ bot, profile, server, onSwitchApp }: { bot: Bot; profile: 
   return (
     <li className="grid gap-1.5 rounded-md bg-muted px-3 py-2.5 text-sm">
       {/* On a phone, its chip goes under the heading, so the heading keeps the row's width. */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
         {/* The bot that shows: its picture (its look's, or one uploaded), else its emoji. */}
-        {shown ? shown.picture ? <BotPicture picture={shown.picture} emoji={shown.emoji} className="size-5 text-[20px]" /> : <span aria-hidden>{shown.emoji}</span> : <CamelAvatar className="size-5" />}
+        {/* At the first line's height, however many lines the heading takes. */}
+        {shown ? shown.picture ? <BotPicture picture={shown.picture} emoji={shown.emoji} className="size-5 text-[20px]" /> : <span aria-hidden className="flex h-5 w-5 items-center justify-center">{shown.emoji}</span> : <CamelAvatar className="size-5" />}
         <span className="min-w-0 flex-1 max-sm:basis-[calc(100%-1.75rem)]">
           <strong className="font-semibold text-dc-strong">{where}:</strong> {headline}
         </span>
