@@ -1,14 +1,15 @@
 /**
  * Where the edge looks up which bot an event belongs to: bots' names and prefixes, their guild and channel bindings,
- * released manifests, which bot sent a message, and DM affinity. The real implementation is in Postgres
+ * released manifests and handlers, which bot sent a message, and DM affinity. The real implementation is in Postgres
  * (pg-directory.ts); the in-memory one here is for tests and local runs. Both use `checkCollision`, so bots in one guild
  * never collide. The app layer changes bots through admin.ts, which also keeps Discord's commands in step.
  */
 
-import type { BotManifest, Snowflake } from "../types.ts";
+import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { Limits, isSnowflake } from "./api.ts";
 import type { GuildDetails } from "./guilds.ts";
 import { BOT_ID } from "./validate.ts";
+import type { ChannelVisibility } from "./visibility.ts";
 
 export interface BotProfile {
   /** The id used in events and custom-id namespaces. */
@@ -33,6 +34,17 @@ export interface GuildBot {
   channels: Snowflake[];
   /** Its released manifest (null: none): whether it hears reactions and members. */
   manifest: BotManifest | null;
+  /**
+   * The handlers of the version it runs, when known (left out: no release, or a version made before they were kept),
+   * read with it, never copied (bot_versions.handlers): one without `message` hears no messages (messages.ts
+   * `hearsMessages`).
+   */
+  handlers?: HandlerName[];
+}
+
+/** A bring-your-own app's bot, with the handlers of the version it runs as `GuildBot` has them: what its gateway routes by. */
+export interface AppBot extends BotProfile {
+  handlers?: HandlerName[];
 }
 
 export interface BotDirectory extends CreatedChannels, ModerationActions {
@@ -51,8 +63,13 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    * prefix are checked against every guild it is in. Throws `BindingConflict`.
    */
   setApp(bot: string, app: Snowflake | null): Promise<void>;
-  /** The bot a bring-your-own app serves. */
-  appBot(app: Snowflake): Promise<BotProfile | null>;
+  /**
+   * Take a bot off its bring-your-own app, which is being removed: back on the shared app, in no guild (its bindings
+   * were the app's servers, where the shared app may not be). Its profile and manifest stay. Returns the guilds it left.
+   */
+  leaveApp(bot: string): Promise<Snowflake[]>;
+  /** The bot a bring-your-own app serves, with the handlers of the version it runs. */
+  appBot(app: Snowflake): Promise<AppBot | null>;
   /** Forget a bot and its bindings; returns the guilds it was in. */
   removeBot(bot: string): Promise<Snowflake[]>;
   /** The released version's manifest (null: no release). */
@@ -81,6 +98,11 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    */
   guildInstalled(guild: Snowflake, name: string, details?: GuildDetails): Promise<void>;
   guildRemoved(guild: Snowflake): Promise<void>;
+  /**
+   * Which channels an app's gateway sent obfuscated (it can't view them) and which in full (visibility.ts), for the
+   * channels bots are added to: `app` null for the shared app.
+   */
+  channelVisibility?(app: Snowflake | null, seen: ChannelVisibility): Promise<void>;
 }
 
 /** A channel, thread or role a bot made (or is making: `channel` null until Discord answers). */
@@ -187,6 +209,8 @@ export function checkCollision(others: BotProfile[], candidate: BotProfile): voi
 export class MemoryBotDirectory implements BotDirectory {
   readonly #bots = new Map<string, BotProfile>();
   readonly #manifests = new Map<string, BotManifest>();
+  /** The handlers of the versions bots run, where known: Postgres reads them from bot_versions; tests set them here. */
+  readonly #handlers = new Map<string, HandlerName[]>();
   /** guild → bot → channels */
   readonly #bindings = new Map<Snowflake, Map<string, Snowflake[]>>();
   readonly #sent = new Map<string, string>();
@@ -235,8 +259,24 @@ export class MemoryBotDirectory implements BotDirectory {
     this.#bots.set(bot, { ...fields, ...(app ? { app } : {}) });
   }
 
-  async appBot(app: Snowflake) {
-    return [...this.#bots.values()].find((b) => b.app === app) ?? null;
+  async leaveApp(bot: string): Promise<Snowflake[]> {
+    const profile = this.#bots.get(bot);
+    if (!profile) throw new BindingConflict(`unknown bot ${bot}`);
+    const guilds = await this.botGuilds(bot);
+    for (const guild of guilds) await this.unbind(bot, guild);
+    const { app: _, ...fields } = profile;
+    this.#bots.set(bot, fields);
+    return guilds;
+  }
+
+  async appBot(app: Snowflake): Promise<AppBot | null> {
+    const bot = [...this.#bots.values()].find((b) => b.app === app);
+    return bot ? { ...bot, ...this.#handlersOf(bot.id) } : null;
+  }
+
+  #handlersOf(bot: string): { handlers?: HandlerName[] } {
+    const handlers = this.#handlers.get(bot);
+    return handlers ? { handlers: [...handlers] } : {};
   }
 
   async channels(bot: string, guild: Snowflake): Promise<Snowflake[]> {
@@ -248,6 +288,7 @@ export class MemoryBotDirectory implements BotDirectory {
     for (const guild of guilds) await this.unbind(bot, guild);
     this.#bots.delete(bot);
     this.#manifests.delete(bot);
+    this.#handlers.delete(bot);
     return guilds;
   }
 
@@ -257,12 +298,18 @@ export class MemoryBotDirectory implements BotDirectory {
     else this.#manifests.delete(bot);
   }
 
+  /** The handlers of the version a bot runs (null: not known), as a release (or a first message) leaves them. */
+  setHandlers(bot: string, handlers: HandlerName[] | null): void {
+    if (handlers) this.#handlers.set(bot, [...handlers]);
+    else this.#handlers.delete(bot);
+  }
+
   async bot(id: string) {
     return this.#bots.get(id) ?? null;
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
-    return [...(this.#bindings.get(guild) ?? [])].filter(([id]) => !this.#bots.get(id)!.app).map(([id, channels]) => ({ bot: this.#bots.get(id)!, channels: [...channels], manifest: this.#manifests.get(id) ?? null }));
+    return [...(this.#bindings.get(guild) ?? [])].filter(([id]) => !this.#bots.get(id)!.app).map(([id, channels]) => ({ bot: this.#bots.get(id)!, channels: [...channels], manifest: this.#manifests.get(id) ?? null, ...this.#handlersOf(id) }));
   }
 
   async botGuilds(bot: string): Promise<Snowflake[]> {

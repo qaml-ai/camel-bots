@@ -25,6 +25,10 @@ describe("parseSlash", () => {
     expect(parseSlash("/nope", commands)).toMatchObject({ command: null, name: "nope" });
     expect(parseSlash("/roll colour:red", commands)?.problems).toEqual(["/roll has no colour option"]);
   });
+  it("takes users, roles, mentionables and channels by name or id, without their @ or #", () => {
+    const give: CommandSpec = { name: "give", description: "Give", options: [{ name: "role", description: "Role", type: "role" }, { name: "who", description: "Who", type: "mentionable" }, { name: "to", description: "To", type: "user" }] };
+    expect(parseSlash("/give role:@Moderator who:@sam to:123456789012345678", [give])?.options).toEqual({ role: "Moderator", who: "sam", to: "123456789012345678" });
+  });
   it("takes an attachment option's file from what's attached, never from typing", () => {
     const upload: CommandSpec = { name: "upload", description: "Upload", options: [{ name: "file", description: "File", type: "attachment", required: true }, { name: "note", description: "Note", type: "string" }] };
     expect(parseSlash("/upload", [upload], 1)).toMatchObject({ options: {}, problems: [] });

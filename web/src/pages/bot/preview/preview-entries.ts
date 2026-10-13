@@ -1,4 +1,5 @@
 import type { EventOutcome, OutgoingMessage, PreviewRequest, PreviewRun } from "@/api";
+import { layoutControls, layoutWords } from "./layout";
 
 /**
  * The test channel's messages, from its runs (the person's and camel-builder's, as the server keeps them) and the
@@ -64,16 +65,14 @@ export const plain = (text: string) => text.replace(/[*_`~|]+/g, "").replace(/\s
 function labelOf(entries: readonly PreviewEntry[], customId: string, messageId?: string): string | undefined {
   const candidates = messageId ? entries.filter((entry) => entry.messageId === messageId) : entries;
   for (const entry of [...candidates].reverse()) {
-    for (const row of entry.message.components ?? []) {
-      for (const component of row.components) {
-        if (component.customId === customId) return component.type === "button" ? component.label : (component.placeholder ?? "a menu");
-      }
+    for (const component of [...(entry.message.components ?? []).flatMap((row) => row.components), ...layoutControls(entry.message.layout)]) {
+      if (component.customId === customId) return component.type === "button" ? component.label : (component.placeholder ?? "a menu");
     }
   }
   return undefined;
 }
 
-type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member"; emoji?: string; action?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; attachments?: ReadonlyArray<string | { name: string }> };
+type Asked = { kind: PreviewRequest["kind"] | "tool" | "agent" | "reaction" | "member"; emoji?: string; action?: string; agent?: string; schedule?: string; once?: boolean; auto?: boolean; fields?: Record<string, string>; content?: string; command?: string; customId?: string; values?: string[]; messageId?: string; modal?: string; attachments?: ReadonlyArray<string | { name: string }> };
 
 /** What the run asked, as its answer's header says it, and as an error names it. */
 function described(request: Asked, entries: readonly PreviewEntry[], words: EntryWords, label?: string) {
@@ -82,6 +81,12 @@ function described(request: Asked, entries: readonly PreviewEntry[], words: Entr
     // Its attachment options' files: by name once the server has them (a local run's are only ids).
     const files = (request.attachments ?? []).map((file) => (typeof file === "string" ? "a file" : file.name));
     return { trigger: `used ${command}${files.length ? ` with ${files.join(", ")}` : ""}`, failedOn: command };
+  }
+  if (request.kind === "interaction" && request.fields && request.modal) {
+    // A form a button opened: named by its button.
+    const shown = label ?? (request.customId ? labelOf(entries, request.customId, request.messageId) : undefined);
+    const form = shown ? `“${shown}”'s form` : `the ${request.modal} form`;
+    return { trigger: `filled in ${form}`, failedOn: form };
   }
   if (request.kind === "interaction" && request.fields) {
     const command = words.command(request.customId ?? "");
@@ -140,7 +145,7 @@ export function previewEntries(runs: readonly PreviewRun[], locals: readonly Loc
       own = push({
         id: `${run.seq}-me`, at: run.at, author: "me", message: { content: request.content ?? "", ...(files.length ? { files } : {}) }, messageId: request.messageId,
         ...(request.as ? { as: request.as } : {}), ...(request.channel ? { channel: request.channel } : {}), ...(request.blank ? { blank: true } : {}),
-        ...(request.replyTo ? { replyTo: { id: request.replyTo, author: replied ? (replied.author === "bot" ? "bot" : replied.as ?? "you") : "", text: plain(replied?.message.content ?? "").slice(0, 80) } } : {}),
+        ...(request.replyTo ? { replyTo: { id: request.replyTo, author: replied ? (replied.author === "bot" ? "bot" : replied.as ?? "you") : "", text: plain(replied?.message.content || layoutWords(replied?.message.layout)).slice(0, 80) } } : {}),
       });
     }
     const { trigger: said, failedOn } = described(request, out, words);

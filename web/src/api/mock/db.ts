@@ -1,5 +1,6 @@
-import type { Activity, Binding, Bot, BotReach, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
+import type { Activity, Binding, Bot, BotProfile, BotReach, Channel, DiscordApp, Guild, LogLine, Me, TeamMessage, TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
+import { usesInLastDay } from "@/lib/activity";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
 
@@ -19,6 +20,8 @@ export interface MockBot {
   logs: LogLine[];
   /** Where messages can't reach it (`?mock=reach`, `?mock=unheard`). */
   reach?: BotReach;
+  /** Its look in its servers on Camel's app (images as data: URIs). */
+  profile?: BotProfile | null;
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */
   turns: Array<{ user: string; steps: Array<{ name: string; args: Record<string, unknown>; result: string }>; reply: string; at: number }>;
 }
@@ -89,11 +92,23 @@ export const GUILDS: Guild[] = [
  */
 export const BOOK_CLUB = { id: "900000000000000005", name: "Book Club", botInstalled: true };
 
+/**
+ * Other people's camel bots in Rowan's servers, added before any of theirs: Dice Goblins has goblin-gm, with a look of its
+ * own, so a bot of Rowan's there shares goblin-gm's look (goblin-gm was added first).
+ */
+export const OTHER_BOTS: Record<string, Array<{ id: string; name: string; emoji: string; hasProfile: boolean }>> = {
+  "900000000000000002": [{ id: "b00000000000000aa", name: "goblin-gm", emoji: "🧙", hasProfile: true }],
+};
+
 /** Whether camel is in a server: from the start, or added since. */
 const camelIn = (state: MockState, guildId: string) => state.installed.includes(guildId) || [...GUILDS, BOOK_CLUB].some((guild) => guild.id === guildId && guild.botInstalled);
-/** A bot as the server sends it, with whether camel is in each of its channels' servers now. */
+/** A bot as the server sends it, with whether camel is in each of its channels' servers now, and its uses of the day. */
 export function botView(state: MockState, bot: StoredBot): Bot {
-  return structuredClone({ ...bot, notAddedChannels: bot.notAddedChannels ?? [], bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })) });
+  const events = state.bots.find((entry) => entry.bot.id === bot.id)?.events ?? [];
+  return structuredClone({
+    ...bot, usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [],
+    bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
+  });
 }
 export const CHANNELS: Record<string, Channel[]> = {
   "900000000000000001": [
@@ -162,6 +177,20 @@ function seedActivity(bot: string, commands: string[], now: number, count: numbe
   return { events, logs };
 }
 
+/**
+ * What a bot saw in its channel and let be (`ignored`), among its uses: people chatting, a reaction, someone joining. Not
+ * uses, so its "Last used" stays its latest command's.
+ */
+function withIgnored(entry: MockBot, now: number, channelName: string): MockBot {
+  const [kit, ozzie, marlowe] = [{ id: "300000000000000001", name: "kit" }, { id: "300000000000000002", name: "ozzie" }, { id: "300000000000000003", name: "marlowe" }];
+  const seen = (index: number, at: number, kind: string, user: { id: string; name: string }, name: string | null = null): Activity => ({
+    id: `${entry.bot.id}-seen-${index}`, at, version: entry.bot.releasedVersion, kind, name, user, channelName: kind === "member" ? null : channelName, ok: true, wallMs: 3, ignored: true, used: false,
+  });
+  const ignored = [seen(0, now - 2 * MIN, "message", ozzie), seen(1, now - 4 * MIN, "message", marlowe), seen(2, now - 11 * MIN, "reaction", kit, "add 🎲"), seen(3, now - 25 * MIN, "member", marlowe, "join")];
+  entry.events = [...entry.events, ...ignored].sort((a, b) => b.at - a.at);
+  return entry;
+}
+
 function seedBot(id: string, name: string, emoji: string, description: string, kind: Kind, versionCount: number, now: number, extra: Partial<StoredBot>): MockBot {
   const features = KIND_FEATURES[kind];
   const versions: MockVersion[] = Array.from({ length: versionCount }, (_, index) => {
@@ -207,7 +236,7 @@ type SeedApp = { id: string; name: string; picture: string | null; status: Disco
 /** One of the person's Discord apps, connected (`botId`: the bot it runs, if any). */
 function seedApp(now: number, app: SeedApp, botId: string | null): MockApp {
   const discordApp: DiscordApp = {
-    id: app.id, botUserId: app.id, name: app.name, avatarUrl: app.picture, bannerUrl: null, description: "", activity: null,
+    id: app.id, botUserId: app.id, name: app.name, avatarUrl: app.picture, bannerUrl: null, description: "", activity: null, presenceStatus: "online", activityType: "custom", activityUrl: null,
     status: app.status, statusDetail: app.statusDetail ?? null, botId, messageContent: false,
     interactionsUrl: `${window.location.origin}/interactions/${app.id}`,
     installUrl: `https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
@@ -272,7 +301,7 @@ export function appPicture(id: string, name: string) {
 /** A Discord app connected before, running no bot. */
 function freeApp(now: number, id: string, name: string, status: DiscordApp["status"] = "ready"): MockApp {
   const app: DiscordApp = {
-    id, botUserId: id, name, avatarUrl: appPicture(id, name), bannerUrl: null, description: "", activity: null, status,
+    id, botUserId: id, name, avatarUrl: appPicture(id, name), bannerUrl: null, description: "", activity: null, presenceStatus: "online", activityType: "custom", activityUrl: null, status,
     statusDetail: status === "needs_token" ? "Discord stopped accepting its token. It may have been reset." : null, botId: null, messageContent: false,
     interactionsUrl: `${window.location.origin}/interactions/${id}`,
     installUrl: `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
@@ -292,7 +321,8 @@ const seedPebble = (now: number) =>
 
 /**
  * `?mock=seeded`: mochi (live, with a failed event), quizzy (paused) and penny (a draft). `?mock=needs-token` adds
- * pebble (above); `?mock=token-soon` too, its token refused 4 minutes after it was added. `?mock=problems` adds pebble,
+ * pebble (above); `?mock=token-soon` too, its token refused 4 minutes after it was added; `?mock=app-deleted` too, its
+ * app deleted on Discord, with four other apps (the deleted one doesn't count toward five). `?mock=problems` adds pebble,
  * nimbus, whose own app isn't in its server yet, and juniper, whose own app is turned off. `?mock=reach` and
  * `?mock=unheard` add nimbus answering on its own app, with a channel it can't see or one its owner wrote in that it
  * isn't added to. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
@@ -317,7 +347,34 @@ export function seedState(scenario: string | null): MockState {
     pebble.bot.bot.app = { ...pebble.bot.bot.app!, tokenLastedMinutes: 4 };
     add(pebble);
   }
+  // `?mock=app-deleted`: pebble's app was deleted on Discord; four more apps, so it's what keeps the owner under five.
+  if (scenario === "app-deleted") {
+    const pebble = seedPebble(now);
+    const detail = "This Discord app was deleted on Discord (in the Developer Portal), so its bot can't come back under it.";
+    pebble.app.app = { ...pebble.app.app, status: "deleted", statusDetail: detail };
+    pebble.bot.bot.app = { ...pebble.bot.bot.app!, status: "deleted", messages: "not arriving", problem: detail };
+    add(pebble);
+    state.apps.push(
+      freeApp(now, "1300000000000000101", "Marble"),
+      freeApp(now, "1300000000000000102", "Lantern"),
+      freeApp(now, "1300000000000000103", "Tinsel"),
+      freeApp(now, "1300000000000000104", "Pinecone"),
+    );
+  }
   // `?mock=not-installed`: penny published, but in no channel yet.
+  // `?mock=chatty`: mochi last used 2 hours ago, and since then people chatted in #dice-tower: 60 messages it didn't
+  // reply to, more than a page of events.
+  if (scenario === "chatty") {
+    const mochi = state.bots.find((entry) => entry.bot.id === "bot_mochi")!;
+    const people = [{ id: "300000000000000002", name: "ozzie" }, { id: "300000000000000003", name: "marlowe" }];
+    const chat = Array.from({ length: 60 }, (_, index): Activity => ({
+      id: `bot_mochi-chat-${index}`, at: now - 30_000 * (index + 1), version: 2, kind: "message", name: null, user: people[index % 2], channelName: "dice-tower", ok: true, wallMs: 3, ignored: true, used: false,
+    }));
+    const earlier = mochi.events.map((event) => ({ ...event, at: event.at - 120 * MIN }));
+    mochi.events = [...chat, ...earlier];
+    mochi.logs = mochi.logs.map((line) => ({ ...line, at: line.at - 120 * MIN }));
+    mochi.bot.lastActivityAt = earlier.find((event) => !event.ignored)?.at ?? null;
+  }
   if (scenario === "not-installed") {
     const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;
     penny.bot = { ...penny.bot, status: "live", releasedVersion: 1 };
@@ -395,10 +452,14 @@ function seeded(now: number): MockState {
     apps: [],
     seq: 10,
     bots: [
-      seedBot("bot_mochi", "mochi", "🎲", "Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.", "dice", 2, now, {
-        status: "live", releasedVersion: 2,
-        bindings: [{ guildId: GUILDS[1].id, guildName: GUILDS[1].name, channelId: "920000000000000002", channelName: "dice-tower" }],
-      }),
+      withIgnored(
+        seedBot("bot_mochi", "mochi", "🎲", "Rolls dice for our D&D group, with a button to roll again and stats for who's luckiest.", "dice", 2, now, {
+          status: "live", releasedVersion: 2,
+          bindings: [{ guildId: GUILDS[1].id, guildName: GUILDS[1].name, channelId: "920000000000000002", channelName: "dice-tower" }],
+        }),
+        now,
+        "dice-tower",
+      ),
       seedBot("bot_quizzy", "quizzy", "🧠", "Posts a trivia question when asked and keeps score.", "trivia", 3, now, {
         status: "paused", releasedVersion: 3,
         bindings: [{ guildId: GUILDS[0].id, guildName: GUILDS[0].name, channelId: "910000000000000002", channelName: "bot-playground" }],

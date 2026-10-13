@@ -1,8 +1,8 @@
 import type { z } from "zod";
-import { AppError, InstallExchangeError, Permissions, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
+import { AppError, InstallExchangeError, PICTURE_PATH, Permissions, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { installPage } from "./install-page.ts";
-import type { Auth, Session } from "./auth.ts";
+import { SigninError, type Auth, type Session } from "./auth.ts";
 import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
@@ -13,6 +13,7 @@ import type { Db } from "../db.ts";
 import { createMcp } from "./mcp.ts";
 import type { OAuth } from "./oauth.ts";
 import { opsTools } from "../ops/mcp.ts";
+import type { OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import * as S from "./schemas.ts";
 
@@ -34,9 +35,10 @@ export interface ApiConfig {
   mcp?: { db: Db; oauth: OAuth; camelRun: CamelRun; turnWaitMs?: number };
   /**
    * The team's dashboard (GET /api/ops/:tool, the /ops page): /ops/mcp's tools (src/ops/mcp.ts) for a signed-in member
-   * of `team` (OPS_MCP_USERS). Absent: those routes answer 404.
+   * of `team` (OPS_MCP_USERS), or a request bearing one of `readTokens` (OPS_READ_TOKEN, src/ops/read-tokens.ts), which
+   * opens those routes and nothing else. Absent: those routes answer 404.
    */
-  ops?: { db: Db; team: string[] };
+  ops?: { db: Db; team: string[]; readTokens?: OpsReadTokens | null };
 }
 
 /**
@@ -97,7 +99,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return config.apps;
   };
   /** An app's view: its install link asks for what its bot needs. */
-  const viewOf = async (record: Parameters<typeof appView>[0], interactionsUrl: string) => appView(record, interactionsUrl, record.bot ? await bots.permissions(record.bot) : undefined);
+  const viewOf = async (record: Parameters<typeof appView>[0], interactionsUrl: string) => appView(record, interactionsUrl, record.bot ? await bots.permissions(record.bot, "own") : undefined);
   const app = async (record: Parameters<typeof appView>[0]) => ok(S.DiscordApp, await viewOf(record, appsOn().interactionsUrl(record.applicationId)));
 
   /**
@@ -135,16 +137,22 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   // Sign-in.
   route("GET", "/auth/discord", async request => new Response(null, { status: 302, headers: { location: await auth.start(new URL(request.url).searchParams.get("next") ?? undefined) } }));
+  // Every outcome is logged and recorded (signin_completed, with whether it made the account; or signin_failed, with the
+  // step it failed at), so a drop in sign-ups can be told from sign-ins failing.
   route("GET", "/auth/discord/callback", async request => {
+    let ref: string | null = null;
     try {
-      const { cookie, user, next, idea } = await auth.finish(new URL(request.url));
+      const { cookie, user, isNew, ref: from, next, idea } = await auth.finish(new URL(request.url));
+      ref = from;
       // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
       const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : next ?? "/";
+      auth.signinCompleted(user.id, isNew, ref);
       return new Response(null, { status: 302, headers: { location, "set-cookie": cookie } });
     } catch (error) {
-      const code = error instanceof ApiError ? error.code : "signin_failed";
-      if (!(error instanceof ApiError)) console.error(JSON.stringify({ type: "signin_failed", error: (error as Error).message }));
-      return new Response(null, { status: 302, headers: { location: `/?signinError=${encodeURIComponent(code)}` } });
+      // What fails after finish (the idea's bot) is its save step's.
+      const failure = SigninError.of(error, "save", ref);
+      auth.signinFailed(failure);
+      return new Response(null, { status: 302, headers: { location: `/?signinError=${encodeURIComponent(failure.code)}` } });
     }
   });
   route("POST", "/auth/logout", async request => new Response(null, { status: 204, headers: { "set-cookie": await auth.logout(request) } }));
@@ -339,9 +347,36 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.Me, { ...user, ...await auth.account(user.id, await body(request, S.UpdateMe)), ops: team.has(user.id) });
   });
 
-  // The team's dashboard: one of /ops/mcp's tools, its arguments from the query (`?days=30`), its answer as is.
+  // The team's dashboard: one of /ops/mcp's tools, its arguments from the query (`?days=30`), its answer as is. For a
+  // signed-in member of the team, or a request bearing an OPS_READ_TOKEN (checked here only: no other route reads it).
   route("GET", "/api/ops/:tool", async (request, params, context) => {
-    teamMember(context);
+    const readTokens = config.ops?.readTokens;
+    const authorization = request.headers.get("authorization");
+    if (!readTokens || authorization === null) {
+      teamMember(context);
+      return await opsTool(request, params);
+    }
+    const started = Date.now();
+    const reader = readTokens.reader(authorization);
+    const log = (status: number) => console.log(JSON.stringify({ type: "ops_read_token", token: reader, route: `/api/ops/${params.tool.slice(0, 40)}`, status, ms: Date.now() - started }));
+    if (!reader) { log(401); throw new ApiError(401, "invalid_token", "That token isn't an OPS_READ_TOKEN"); }
+    if (!readTokens.take(reader)) {
+      log(429);
+      return json({ error: { code: "rate_limited", message: `At most ${readTokens.perMinute} requests a minute per token` } }, 429, { "retry-after": String(60 - new Date().getUTCSeconds()) });
+    }
+    let status = 500;
+    try {
+      const response = await opsTool(request, params);
+      status = response.status;
+      return response;
+    } catch (error) {
+      if (error instanceof ApiError) status = error.status;
+      throw error;
+    } finally {
+      log(status);
+    }
+  });
+  const opsTool = async (request: Request, params: Params) => {
     const tool = tools.find(entry => entry.name === params.tool);
     if (!tool) throw notFound(`No ${params.tool}`);
     const args = Object.fromEntries([...new URL(request.url).searchParams].map(([key, value]) => [key, /^-?\d+$/.test(value) ? Number(value) : value]));
@@ -351,7 +386,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       throw badRequest(`${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`);
     }
     return json(await tool.run(parsed.data));
-  });
+  };
   route("GET", "/api/guilds", async (_request, _params, context) => {
     const guilds = await managed(signedIn(context));
     const result = [];
@@ -396,7 +431,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await appsOn().enableMessageContent(signedIn(context).user.id, params.app)));
   route("GET", "/api/apps/:app/guilds", async (_request, params, context) => json(await appsOn().botGuilds(signedIn(context).user.id, params.app)));
   route("DELETE", "/api/apps/:app", async (_request, params, context) => {
-    await appsOn().remove(signedIn(context).user.id, params.app);
+    await bots.removeApp(signedIn(context).user.id, params.app);
     return new Response(null, { status: 204 });
   });
 
@@ -409,6 +444,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     await bots.remove(signedIn(context).user.id, params.id);
     return new Response(null, { status: 204 });
   });
+
+  // Its profile in its servers on the camel app, and which camel bot's look each server shows, and why (src/discord/server-profiles.ts).
+  route("GET", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.serverProfile(signedIn(context).user.id, params.id)));
+  route("PUT", "/api/bots/:id/profile", async (request, params, context) =>
+    ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, await body(request, S.UpdateBotProfile))));
+  route("DELETE", "/api/bots/:id/profile", async (_request, params, context) => ok(S.ServerProfile, await bots.saveServerProfile(signedIn(context).user.id, params.id, null)));
 
   route("PUT", "/api/bots/:id/app", async (request, params, context) =>
     ok(S.Bot, await bots.move(signedIn(context).user.id, params.id, (await body(request, S.SetBotApp)).appId)));
@@ -483,8 +524,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return new Response(null, { status: 204 });
   });
 
-  route("GET", "/api/bots/:id/events", async (request, params, context) =>
-    ok(S.EventPage, await bots.events((await owned(context, params)).bot, new URL(request.url).searchParams.get("cursor") ?? undefined)));
+  route("GET", "/api/bots/:id/events", async (request, params, context) => {
+    const query = new URL(request.url).searchParams;
+    return ok(S.EventPage, await bots.events((await owned(context, params)).bot, query.get("cursor") ?? undefined, { hideIgnored: query.get("ignored") === "hide" }));
+  });
   route("GET", "/api/bots/:id/logs", async (request, params, context) =>
     ok(S.LogPage, await bots.logs((await owned(context, params)).bot, new URL(request.url).searchParams.get("cursor") ?? undefined)));
   route("GET", "/api/bots/:id/live", async (request, params, context) => live(request, (await owned(context, params)).bot));
@@ -567,6 +610,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       if (path === "/.well-known/openai-apps-challenge" && request.method === "GET") {
         return OPENAI_APPS_CHALLENGE ? new Response(OPENAI_APPS_CHALLENGE, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }) : new Response("not found", { status: 404 });
       }
+      // A bot's profile picture, public as it is on Discord: by its hash, so cached for good.
+      const picture = request.method === "GET" && PICTURE_PATH.exec(path);
+      if (picture) {
+        const found = await bots.profiles.picture(picture[1]!, picture[2]!);
+        if (!found) return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+        return new Response(new Uint8Array(found.bytes), { headers: { "content-type": found.type, "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
+      }
       // /bots/:id/add is a page's address, which this answers with a redirect (the app's other pages are the web's).
       // So are /add, and /new with an idea or a source (without, /new is the web's create flow).
       const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
@@ -585,7 +635,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return await found.route.handler(request, found.params, context);
     } catch (error) {
       if (error instanceof ApiError) return errorResponse(error);
-      if (error instanceof AppError) return errorResponse(new ApiError(error.status, error.code, error.message));
+      if (error instanceof AppError || error instanceof ProfileError) return errorResponse(new ApiError(error.status, error.code, error.message));
       console.error(JSON.stringify({ type: "api_error", method: request.method, path, error: (error as Error).message }));
       return errorResponse(new ApiError(500, "internal", "Something went wrong"));
     }
@@ -598,31 +648,35 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline", body: S.UpdateMe, response: S.Me },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts), with its arguments from the query",
     query: {
-      days: "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default)",
-      hours: "events_hourly by hour: 1 to 168 (72 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
+      days: "signups_daily and daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
+      hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
+      weeks: "cohorts: 1 to 12 sign-up weeks (12 by default)", category: "bot_insights: only this category", risk: "bot_insights: review, only bots that need a look",
     },
   },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },
   { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
   { method: "GET", path: "/api/apps", summary: "The user's own Discord apps", response: S.DiscordApp.array() },
   { method: "POST", path: "/api/apps/check", summary: "What a bot token belongs to, and what connecting it would change (nothing is saved)", body: S.AppToken, response: S.AppCheck },
-  { method: "POST", path: "/api/apps", summary: "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5). Connected again, its name is read from Discord, and the bot it runs follows it", body: S.AppToken, response: S.DiscordApp },
+  { method: "POST", path: "/api/apps", summary: "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it", body: S.AppToken, response: S.DiscordApp },
   { method: "GET", path: "/api/apps/{appId}", summary: "One app", response: S.DiscordApp },
-  { method: "PATCH", path: "/api/apps/{appId}", summary: "Change its bot's name, avatar, banner, description or custom status on Discord; the bot it runs follows a new name", body: S.UpdateApp, response: S.DiscordApp },
+  { method: "PATCH", path: "/api/apps/{appId}", summary: "Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name", body: S.UpdateApp, response: S.DiscordApp },
   { method: "PUT", path: "/api/apps/{appId}/token", summary: "Give the app a new bot token (after a reset in the developer portal); the bot it runs follows its name", body: S.AppToken, response: S.DiscordApp },
   { method: "PUT", path: "/api/apps/{appId}/client-secret", summary: "Set the app's OAuth2 client secret (checked with Discord): Add to Discord is then one Discord screen for its bot, once installRedirectUri is under its OAuth2 Redirects", body: S.AppClientSecret, response: S.DiscordApp },
   { method: "DELETE", path: "/api/apps/{appId}/client-secret", summary: "Remove the app's client secret: its bot's page picks channels itself", response: S.DiscordApp },
   { method: "POST", path: "/api/apps/{appId}/refresh", summary: "Read the app's profile and intents from Discord again; the bot it runs follows its name", response: S.DiscordApp },
   { method: "POST", path: "/api/apps/{appId}/message-content", summary: "Switch the Message Content intent on (apps in fewer than 100 servers)", response: S.DiscordApp },
   { method: "GET", path: "/api/apps/{appId}/guilds", summary: "The servers the app's bot is in", response: S.AppGuild.array() },
-  { method: "DELETE", path: "/api/apps/{appId}", summary: "Disconnect an app that runs no bot (its commands and endpoint are cleared)", status: 204 },
+  { method: "DELETE", path: "/api/apps/{appId}", summary: "Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history", status: 204 },
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
   { method: "POST", path: "/api/bots", summary: "Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off)", body: S.CreateBot, response: S.Bot, status: 201 },
   { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji, pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
+  { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own)", response: S.ServerProfile },
+  { method: "PUT", path: "/api/bots/{id}/profile", summary: "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large", body: S.UpdateBotProfile, response: S.ServerProfile },
+  { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camel's own (or another camel bot's there)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One file of the saved code (path may contain /)", response: S.FileContent },
@@ -634,7 +688,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "POST", path: "/api/bots/{id}/preview/files", status: 201, response: S.PreviewFile,
-    summary: "A file for the bot's test channel (the request's body, 10 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
+    summary: "A file for the bot's test channel (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
   },
   { method: "GET", path: "/api/bots/{id}/preview/data", summary: "The bot's test data: its tables, their columns and how many rows", response: S.PreviewTables },
   { method: "POST", path: "/api/bots/{id}/preview/data", summary: "Read the bot's test data: one SELECT statement, run and rolled back (nothing it does is kept)", body: S.PreviewQuery, response: S.PreviewQueryResult },
@@ -651,7 +705,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/changes", summary: "What publishing now would release: the next version and the code files changed since the live one", response: S.BotChanges },
   { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel", body: S.CreateBinding, response: S.Bot, status: 201 },
   { method: "DELETE", path: "/api/bots/{id}/bindings/{guildId}/{channelId}", summary: "Take the bot out of a channel", status: 204 },
-  { method: "GET", path: "/api/bots/{id}/events", summary: "Recent events, newest first", query: { cursor: "From a page's nextCursor" }, response: S.EventPage },
+  { method: "GET", path: "/api/bots/{id}/events", summary: "Recent events, newest first", query: { cursor: "From a page's nextCursor", ignored: "hide: leave out what the bot ignored (an event's `ignored`); everything by default" }, response: S.EventPage },
   { method: "GET", path: "/api/bots/{id}/logs", summary: "Recent logs, newest first", query: { cursor: "From a page's nextCursor" }, response: S.LogPage },
   { method: "GET", path: "/api/bots/{id}/live", summary: "Server-sent events: `event` (a BotEvent) and `log` (a BotLog) as they are recorded", produces: "text/event-stream" },
   { method: "GET", path: "/api/bots/{id}/export", summary: "The bot's live SQLite database", produces: "application/vnd.sqlite3" },

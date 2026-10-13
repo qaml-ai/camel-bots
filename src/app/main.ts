@@ -7,6 +7,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { sesMailer } from "../api/issue-reports.ts";
 import { vaultFromEnv } from "../discord/index.ts";
 import { FsObjectStore, S3ObjectStore } from "../storage/index.ts";
+import { profilerFromEnv } from "../ops/profiler.ts";
 import { createNode } from "./node.ts";
 
 const env = process.env;
@@ -47,6 +48,11 @@ const release = {
   version: (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version,
   sha: env.GIT_SHA || ecsMetadata?.Image?.split(":").pop() || null,
 };
+// What published bots do, for the team's dashboard (src/ops/profiler.ts): on production (PUBLIC_URL on bots.camelai.com)
+// or with PROFILER=on; PROFILER=off always turns it off, as does a PROFILER_MONTHLY_USD that isn't a number of dollars
+// (its own monthly cap, $20 by default). PROFILER_MODEL: used when camelRun lists it, GPT-6 Luna otherwise.
+const profiler = profilerFromEnv(env);
+if ("off" in profiler) console.log(JSON.stringify({ type: "profiler_off", reason: profiler.off }));
 // Bring-your-own Discord apps, when there is a vault for their tokens and the web API.
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 const node = await createNode({
@@ -67,19 +73,23 @@ const node = await createNode({
   // The web app's API, when PUBLIC_URL is set.
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET") } } : {}),
   ...(vault ? { apps: { vault } } : {}),
-  // camel-builder's bug reports, emailed through SES when ISSUE_REPORT_TO and ISSUE_REPORT_FROM are set; stored either way.
+  // camel-builder's bug reports are stored and listed in the watcher's daily digest, not emailed one by one (no `to`).
+  // ISSUE_REPORT_FROM and SES send the watcher's and the owner notices' email.
   issueReports: {
     release,
-    ...(env.ISSUE_REPORT_TO && env.ISSUE_REPORT_FROM ? { to: env.ISSUE_REPORT_TO, from: env.ISSUE_REPORT_FROM, mailer: sesMailer() } : {}),
+    ...(env.ISSUE_REPORT_FROM ? { from: env.ISSUE_REPORT_FROM, mailer: sesMailer() } : {}),
   },
   // Operations (docs/operations/observability.md): the operator API with OPS_TOKEN; the watcher's alerts to OPS_ALERT_TO.
   // CAMELRUN_MONTHLY_CAP_USD: the camelRun tenant's monthly cap (its maxMonthlyCost), which the watcher compares spend with.
   // OPS_MCP_USERS: the Discord user ids (comma separated) who may use /ops/mcp; Miguel and Illiana by default.
+  // OPS_READ_TOKEN: read-only bearer tokens (comma separated, to rotate) for GET /api/ops/:tool only (src/ops/read-tokens.ts).
   ops: {
     ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}), ...(env.OPS_ALERT_TO ? { alertTo: env.OPS_ALERT_TO } : {}),
     ...(env.OPS_MCP_USERS ? { mcpUsers: env.OPS_MCP_USERS.split(",").map(id => id.trim()).filter(Boolean) } : {}),
+    ...(env.OPS_READ_TOKEN ? { readTokens: env.OPS_READ_TOKEN.split(",").map(token => token.trim()).filter(Boolean) } : {}),
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
   },
+  ...("settings" in profiler ? { profiler: profiler.settings } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   ownerNotices: { send: env.OWNER_NOTICES !== "off" },
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.

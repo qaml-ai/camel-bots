@@ -222,6 +222,24 @@ test("the dispatch handler routes messages to bots and tracks installs", async (
   assert.ok(directory.installed.has("100000000000000001"), "an outage isn't a removal");
   await handle("GUILD_DELETE", { id: "100000000000000001" });
   assert.ok(!directory.installed.has("100000000000000001"));
+
+  // Its member count (the shared app's reach), and which channels came obfuscated (it can't view them), go to the
+  // directory as the shared app's (null).
+  const installs: unknown[][] = [];
+  const seen: unknown[][] = [];
+  const watching = Object.assign(directory, {
+    guildInstalled: async (...args: unknown[]) => void installs.push(args),
+    channelVisibility: async (...args: unknown[]) => void seen.push(args),
+  });
+  const watched = gatewayHandler({ directory: watching, dispatch: () => {} });
+  const hidden = { id: "200000000000000002", guild_id: "100000000000000001", type: 0, name: "___hidden___", flags: 1 << 17 };
+  await watched("GUILD_CREATE", { id: "100000000000000001", name: "Cafe", member_count: 42, channels: [hidden] });
+  await watched("CHANNEL_UPDATE", { ...hidden, name: "staff", flags: 0 });
+  assert.deepEqual(installs, [["100000000000000001", "Cafe", { memberCount: 42 }]]);
+  assert.deepEqual(seen, [
+    [null, { guild: "100000000000000001", complete: true, hidden: [hidden.id], visible: [] }],
+    [null, { guild: "100000000000000001", complete: false, hidden: [], visible: [hidden.id] }],
+  ]);
 });
 
 test("GUILD_CREATE and GUILD_UPDATE keep a server's details for the team; failing to record one fails nothing else", async () => {

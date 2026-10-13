@@ -11,7 +11,7 @@ import type { ObjectStore } from "../storage/index.ts";
  */
 
 /** One file at most (Discord's without a boost), a message's files, and how long they are kept. */
-export const PREVIEW_FILE_LIMITS = Object.freeze({ bytes: 10 * 1024 * 1024, files: 10, keepDays: 7 });
+export const PREVIEW_FILE_LIMITS = Object.freeze({ bytes: 20 * 1024 * 1024, files: 10, keepDays: 7 });
 
 export interface PreviewFile {
   id: string;

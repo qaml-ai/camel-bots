@@ -21,7 +21,8 @@ import { DiscordMessage, dollars } from "../../bot/preview/discord-message";
 import { SlashInput } from "../../bot/preview/slash-input";
 import { Timers } from "../../bot/preview/timers";
 import { AttachButton, StagedFiles, VoiceButton, useStaged } from "../../bot/preview/attachments";
-import { CommandForm, PlacePicker, ReplyingTo } from "../../bot/preview/place";
+import { FormDialog } from "../../bot/preview/form-dialog";
+import { PlacePicker, ReplyingTo } from "../../bot/preview/place";
 import { TestData } from "../../bot/preview/test-data";
 import type { PreviewEntry } from "../../bot/preview/use-preview";
 import { plain } from "../../bot/preview/preview-entries";
@@ -90,7 +91,9 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   // Who and where you talk to it as, what you reply to, and a command's form while it's open.
   const [place, setPlace] = useState<PreviewPlace>({});
   const [replying, setReplying] = useState<PreviewEntry | null>(null);
-  const [form, setForm] = useState<{ command: string; modal: CommandModal } | null>(null);
+  // A form while it's open: a command's (customId its name), or one a button opened (modal, its message).
+  const [form, setForm] = useState<{ customId: string; from: string; modal: CommandModal; opened?: { modal: string; messageId?: string } } | null>(null);
+  const modals = check.data?.manifest?.modals ?? {};
   const [looking, setLooking] = useState(false);
   const sendText = (text: string) => {
     void preview.sendText(text, staged.files, { ...place, ...(replying?.messageId ? { replyTo: replying.messageId } : {}) });
@@ -99,7 +102,8 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   };
   const sendCommand = (command: string, options: Record<string, string | number | boolean>) => {
     const spec = commands.find((candidate) => candidate.name === command);
-    if (spec?.modal) return setForm({ command, modal: spec.modal });
+    const modal = typeof spec?.modal === "string" ? modals[spec.modal] : spec?.modal;
+    if (spec?.modal) return modal ? setForm({ customId: command, from: commandText(bot, command), modal }) : toast.error(`/${command}'s form "${spec.modal}" isn't in the manifest`);
     // The attached files are its attachment options' (as Discord's file pickers), when it has any.
     const files = spec?.options?.some(isFile) ? staged.files : [];
     void preview.sendCommand(command, options, place, files);
@@ -250,7 +254,13 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
               entry={entry}
               author={author}
               me={me}
-              onClick={(customId, label, values, messageId) => void preview.click(customId, label, values, messageId, place)}
+              onClick={(customId, label, values, messageId, modal) => {
+                if (!modal) return void preview.click(customId, label, values, messageId, place);
+                // A button that opens a form: the form, then its submit is the bot's (as the live edge opens it).
+                const spec = modals[modal];
+                if (!spec) return void toast.error(`“${label}” opens the form "${modal}", which the manifest doesn't have`);
+                setForm({ customId, from: `“${label}”`, modal: spec, opened: { modal, ...(messageId ? { messageId } : {}) } });
+              }}
               onReply={setReplying}
               face={bot.app ? undefined : <CamelAvatar className="size-10" />}
             />
@@ -283,12 +293,13 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
       />
       <TestData botId={bot.id} botName={bot.name} open={looking} onOpenChange={setLooking} />
       {form ? (
-        <CommandForm
-          command={commandText(bot, form.command)}
+        <FormDialog
+          from={form.from}
           modal={form.modal}
+          botId={bot.id}
           onClose={() => setForm(null)}
-          onSubmit={(fields) => {
-            void preview.submitForm(form.command, fields, place);
+          onSubmit={(answers) => {
+            void preview.submitForm(form.customId, answers, place, form.opened);
             setForm(null);
           }}
         />

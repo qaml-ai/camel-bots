@@ -55,10 +55,10 @@ try {
   const source = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8")
     .replace(`builtins: ["web"],`, `builtins: ["web"], model: "${env.AGENT_MODEL ?? "anthropic/claude-haiku-4-5"}", limits: { maxSeconds: 120, maxUsd: 0.05 },`)
     .replace(`      limits: { maxSeconds: 300 },\n`, "");
-  const { script, manifest } = await bundleBot({ "bot.ts": source }, "bot.ts", { pool: v8 });
+  const { script, manifest, handlers } = await bundleBot({ "bot.ts": source }, "bot.ts", { pool: v8 });
   await node.directory.upsertBot({ id: BOT, name: BOT, description: "agents live check" });
   await node.directory.bind(BOT, "100000000000000001", [CHANNEL]);
-  const version = await node.versions.create(BOT, script, manifest);
+  const version = await node.versions.create(BOT, script, manifest, { handlers });
   await node.release(BOT, version.version);
 
   const started = Date.now();

@@ -69,14 +69,44 @@ export const ResponseType = {
 
 export const OptionType = { SUB_COMMAND: 1, SUB_COMMAND_GROUP: 2, STRING: 3, INTEGER: 4, BOOLEAN: 5, USER: 6, CHANNEL: 7, ROLE: 8, MENTIONABLE: 9, NUMBER: 10, ATTACHMENT: 11 } as const;
 
-export const ComponentType = { ACTION_ROW: 1, BUTTON: 2, STRING_SELECT: 3, TEXT_INPUT: 4, LABEL: 18 } as const;
+export const ComponentType = {
+  ACTION_ROW: 1, BUTTON: 2, STRING_SELECT: 3, TEXT_INPUT: 4, SECTION: 9, TEXT_DISPLAY: 10, THUMBNAIL: 11, MEDIA_GALLERY: 12, FILE: 13, SEPARATOR: 14,
+  CONTAINER: 17, LABEL: 18,
+  /** Filled by Discord with the server's members, roles, both, or channels. */
+  USER_SELECT: 5, ROLE_SELECT: 6, MENTIONABLE_SELECT: 7, CHANNEL_SELECT: 8,
+  /** Modals only. */
+  FILE_UPLOAD: 19, RADIO_GROUP: 21, CHECKBOX_GROUP: 22, CHECKBOX: 23,
+} as const;
+
+/** The channel kinds a channel select may offer, as Discord's channel types. */
+export const CHANNEL_KINDS = {
+  text: [0], voice: [2], category: [4], announcement: [5], thread: [10, 11, 12], stage: [13], forum: [15], media: [16],
+} as const satisfies Record<string, readonly number[]>;
 
 /** Channel types that are threads (their messages carry the thread's id, not the channel's). */
 export const THREAD_TYPES = new Set([10, 11, 12]);
 
+/**
+ * A channel the app can't view, as the gateway sends it (mandatory for every bot from 2026-11-16): only `id`, `type`,
+ * `position` and `parent_id` are real; its name is `___hidden___` and its overwrites a lone @everyone deny of View
+ * Channel. REST never sends one: GET /guilds/{id}/channels leaves such channels out, and GET /channels/{id} is 403
+ * (https://docs.discord.com/developers/resources/channel, CHANNEL_OBFUSCATED).
+ */
+export const CHANNEL_OBFUSCATED = 1 << 17;
+export const HIDDEN_CHANNEL_NAME = "___hidden___";
+
+/** Discord sent this channel obfuscated (by its flag, or, should the flag be missing, by its placeholder name). */
+export function isObfuscated(channel: { flags?: number | null; name?: string | null } | null | undefined): boolean {
+  return !!channel && ((((channel.flags ?? 0) & CHANNEL_OBFUSCATED) !== 0) || channel.name === HIDDEN_CHANNEL_NAME);
+}
+
 export const ButtonStyle = { primary: 1, secondary: 2, success: 3, danger: 4, link: 5 } as const;
 
-export const MessageFlags = { EPHEMERAL: 1 << 6 } as const;
+/**
+ * IS_COMPONENTS_V2: the message is its components only (no content, embeds, stickers or poll; files show only where a
+ * component names them), and once set the flag can't be removed: such a message is edited with components only.
+ */
+export const MessageFlags = { EPHEMERAL: 1 << 6, IS_COMPONENTS_V2: 1 << 15 } as const;
 
 /** Discord's documented limits that the host validates against before a request is made. */
 export const Limits = {
@@ -99,6 +129,14 @@ export const Limits = {
   selectOptions: 25,
   selectOptionText: 100,
   selectPlaceholder: 150,
+  /** A select's min and max values (a member, role or channel select's), and its defaults. */
+  selectValues: 25,
+  /** A layout message (IS_COMPONENTS_V2): its components, nested ones included, and its text displays' characters. */
+  layoutComponents: 40,
+  layoutText: 4000,
+  sectionTexts: 3,
+  galleryItems: 10,
+  mediaDescription: 1024,
   /** Chat-input commands per guild, per application. */
   guildCommands: 100,
   /** Subcommands (or options) per command, options per subcommand, choices per option. */
@@ -110,11 +148,21 @@ export const Limits = {
   choiceValue: 100,
   /** Every name, description and value of a command, its subcommands, options and choices, added up. */
   commandTotal: 8000,
+  /** An attachment option's file types. */
+  fileTypes: 10,
+  /** A manifest's named modals (ours, not Discord's: they ride in every release's manifest). */
+  modals: 25,
   modalTitle: 45,
   modalFields: 5,
   modalLabel: 45,
   textInputPlaceholder: 100,
   textInputValue: 4000,
+  /** A modal field's description (under its label). */
+  modalDescription: 100,
+  /** A radio group's options (2 at least), a checkbox group's, and a file upload's files. */
+  radioOptions: 10,
+  checkboxOptions: 10,
+  uploadFiles: 10,
 } as const;
 
 /** Discord's epoch, for the time inside a snowflake. */
@@ -183,7 +231,8 @@ export interface RawCommandOption {
 export interface RawComponent {
   type: number;
   custom_id?: string;
-  value?: string;
+  /** A text input's text, a radio group's choice (null: none), a checkbox's state. */
+  value?: string | boolean | null;
   values?: string[];
   components?: RawComponent[];
   component?: RawComponent;
@@ -211,10 +260,27 @@ export interface RawInteraction {
     component_type?: number;
     values?: string[];
     components?: RawComponent[];
-    /** What option values name: an attachment option's file, by its id. */
-    resolved?: { attachments?: Record<Snowflake, RawAttachment> };
+    /** What option (and select) values name: an attachment option's file, a user, role or channel, by id. */
+    resolved?: RawResolved;
   };
 }
+
+/** An interaction's resolved ids: only the fields we read. */
+export interface RawResolved {
+  attachments?: Record<Snowflake, RawAttachment>;
+  users?: Record<Snowflake, RawUser>;
+  /** Members of `users` in the guild, without their `user`. */
+  members?: Record<Snowflake, Omit<RawMember, "user">>;
+  roles?: Record<Snowflake, { id: Snowflake; name: string }>;
+  channels?: Record<Snowflake, { id: Snowflake; name?: string; type?: number }>;
+}
+
+/** Application command types (https://discord.com/developers/docs/interactions/application-commands). */
+export const CommandType = {
+  CHAT_INPUT: 1,
+  /** An app's Activity entry point, which Discord makes when Activities are switched on; a bulk overwrite must keep it. */
+  PRIMARY_ENTRY_POINT: 4,
+} as const;
 
 export interface RawApplicationCommand {
   id: Snowflake;
@@ -234,6 +300,8 @@ export interface RawCommandOptionDef {
   choices?: Array<{ name: string; value: string | number }>;
   options?: RawCommandOptionDef[];
   autocomplete?: boolean;
+  /** Attachment options: the file types the picker offers (Discord's groups, or dot-prefixed extensions). */
+  file_types?: string[];
   /** String options: their length limits. */
   min_length?: number;
   max_length?: number;

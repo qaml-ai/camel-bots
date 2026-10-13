@@ -611,6 +611,92 @@ test("ai: images through camelRun (ctx.images.generate), billed to the bot's day
   } finally { console.error = errors; server.close(); }
 });
 
+test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run; over its limits, refused in words for people first", async () => {
+  // POST /v1/transcriptions hears a question; /v1/runs answers the next scripted reply, or a finished run.
+  const replies: Array<{ status: number; body: unknown }> = [];
+  const calls: Array<{ path: string; body: any }> = [];
+  const server = await serve(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    calls.push({ path: req.url!, body: JSON.parse(text) });
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/v1/transcriptions") return res.end(JSON.stringify({ text: "What is this?", language: "en", durationSeconds: 5, model: "openai/gpt-transcribe", costUsd: 0.000375 }));
+    const reply = replies.shift() ?? { status: 200, body: { id: "run_1", status: "completed", text: "a cat", output: undefined, error: null, usage: { costUsd: 0.004 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } };
+    res.statusCode = reply.status;
+    res.end(JSON.stringify(reply.body));
+  });
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const { pool } = await testDatabase();
+    const db = pool();
+    await migrate(db);
+    const spent = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1", [bot])).rows[0]?.usd ?? 0);
+    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
+    const url = "https://cdn.discordapp.com/attachments/1/2/image.png?ex=1";
+    const other = "https://cdn.discordapp.com/attachments/1/3/image.png?ex=1";
+    const png = { url, name: "image.png", contentType: "image/png", size: 1_000 };
+
+    // Attachments by URL (camelRun fetches them), images made and bytes inline; a type from the name when none is
+    // given, and pasted images' one name made two.
+    assert.deepEqual(await ai.run("b", { prompt: "Describe it", images: [png, { url: other, name: "image.png", size: 2_000 }, { data: new Uint8Array([1, 2, 3]), name: "image-1.png", contentType: "image/png" }, { data: new Uint8Array([4, 5]), name: "Photo.JPG" }] }), { text: "a cat" });
+    assert.deepEqual(calls[0], { path: "/v1/runs", body: {
+      input: [
+        { type: "text", text: "Describe it" },
+        { type: "file", url, name: "image.png", contentType: "image/png" },
+        { type: "file", url: other, name: "image-2.png", contentType: "image/png" },
+        { type: "file", name: "image-1.png", data: "AQID", contentType: "image/png" },
+        { type: "file", name: "Photo.JPG", data: "BAU=", contentType: "image/jpeg" },
+      ],
+      codeMode: false, spendLimit: { usd: 1 }, runLimits: { maxSeconds: 25 }, wait: true,
+    } });
+    // Their tokens are the run's: its cost on the day, and the next run's limit what is left.
+    assert.equal(await spent("b"), 0.004);
+    // Audio says what to do with them, without a prompt.
+    await ai.run("b", { audio: [{ url: "https://cdn.discordapp.com/attachments/1/4/voice-message.ogg", name: "voice-message.ogg" }], images: [png] });
+    assert.deepEqual(calls[2].body.input, [{ type: "text", text: "[Audio voice-message.ogg (0:05, en), transcript:\nWhat is this?\n]" }, { type: "file", url, name: "image.png", contentType: "image/png" }]);
+    assert.equal(calls[2].body.spendLimit.usd, 0.995625);
+    // A type's parameters and case dropped; none, or octet-stream (a preview's file from a camelRun volume may say
+    // so), is the name's; a pasted image's name made apart from one already taken too.
+    await ai.run("b", { prompt: "x", images: [
+      { url, name: "image.png", contentType: "image/PNG; charset=binary" },
+      { url: other, name: "image.png" },
+      { data: new Uint8Array([1]), name: "image-2.png", contentType: "application/octet-stream" },
+      { url, name: "image.png", contentType: "image/png" },
+    ] });
+    assert.deepEqual(calls.at(-1)!.body.input.slice(1).map((file: any) => [file.name, file.contentType]), [
+      ["image.png", "image/png"], ["image-2.png", "image/png"], ["image-2-2.png", "image/png"], ["image-3.png", "image/png"],
+    ]);
+
+    // Over camelRun's limits, or with nothing said: refused before it is asked.
+    const asked = calls.length;
+    await assert.rejects(ai.run("b", { prompt: "x", images: [png, png, png, png, png] }), /^HostError: ctx.ai takes 4 images at most$/);
+    await assert.rejects(ai.run("b", { prompt: "x", images: [{ url, name: "scan.bmp", contentType: "image/bmp" }] }), /^HostError: images\[0\] is image\/bmp; the model sees PNG, JPEG, GIF or WebP images$/);
+    await assert.rejects(ai.run("b", { prompt: "x", images: [png, { url, name: "photo" }] }), /^HostError: images\[1\] is of no known type; the model sees PNG, JPEG, GIF or WebP images$/);
+    await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array([1]), name: "notes.bin", contentType: "application/octet-stream" }] }), /^HostError: images\[0\] is of no known type/);
+    await assert.rejects(ai.run("b", { prompt: "x", images: [{ ...png, size: 5 * 1024 * 1024 + 1 }] }), /^HostError: images\[0\] is over 5 MiB, the most an image the model sees may be$/);
+    // Bytes go with the run, 4 MiB in all: one over that is too large alone.
+    await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array(4.5 * 1024 * 1024), name: "big.png" }] }), /^HostError: images\[0\] is over 4 MiB, the most an image made or bytes may be: make it smaller, or pass a message's attachment$/);
+    await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array(6 * 1024 * 1024), name: "big.png" }] }), /images\[0\] is over 4 MiB/);
+    const half = { data: new Uint8Array(2.5 * 1024 * 1024), name: "half.png" };
+    await assert.rejects(ai.run("b", { prompt: "x", images: [half, half] }), /^HostError: ctx.ai's files \(images made or bytes\) are 4 MiB in all at most: pass fewer, or a message's attachments$/);
+    await assert.rejects(ai.run("b", { images: [png] }), /^HostError: ctx.ai needs a prompt with its images, saying what to do with them \(or messages or audio\)$/);
+    await assert.rejects(ai.run("b", { prompt: " ", images: [png] }), /needs a prompt with its images/);
+    assert.equal(calls.length, asked);
+
+    // camelRun's own words for images it won't take.
+    replies.push({ status: 415, body: { error: "images[0] could not be fetched (404)", code: "FILE_UNREADABLE" } });
+    await assert.rejects(ai.run("b", { prompt: "x", images: [png] }), /^HostError: The AI request was refused: images\[0\] could not be fetched \(404\)$/);
+    // Without images, a refusal is a failure as before.
+    replies.push({ status: 400, body: { error: "input is invalid", code: "INVALID_REQUEST" } });
+    await assert.rejects(ai.run("b", { prompt: "x" }), /^HostError: The AI request failed; try again$/);
+    // A used-up day refuses images as any request.
+    await db.query("update bot_ai_spend set usd = 1 where bot = 'b'");
+    await assert.rejects(ai.run("b", { prompt: "x", images: [png] }), /used today's AI budget/);
+    assert.equal(calls.length, asked + 2);
+  } finally { console.error = errors; server.close(); }
+});
+
 test("a failed commit's reason: what the bot's writes ran into is code, losing the bot is host", () => {
   const failed = (code?: string) => Object.assign(new Error("x"), code ? { code } : {});
   assert.deepEqual(["quota", "timeout", "refused", "ERR_SQLITE_ERROR", "lost_claim", undefined].map(code => commitReason(failed(code))), ["code", "code", "code", "code", "host", "host"]);

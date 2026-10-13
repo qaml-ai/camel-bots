@@ -72,7 +72,7 @@
     },
     "/api/ops/{tool}": {
       "get": {
-        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health), with its arguments from the query",
+        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute): what /ops/mcp's tool of that name answers (users, bots, signups_daily, events_hourly, findings, health, daily, servers, bot_insights, reports, errors, cohorts), with its arguments from the query",
         "operationId": "getApiOpsBy_tool",
         "parameters": [
           {
@@ -90,7 +90,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "signups_daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default)"
+            "description": "signups_daily and daily: 1 to 365 (90 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)"
           },
           {
             "name": "hours",
@@ -99,7 +99,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "events_hourly by hour: 1 to 168 (72 by default)"
+            "description": "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)"
           },
           {
             "name": "by",
@@ -109,6 +109,33 @@
               "type": "string"
             },
             "description": "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)"
+          },
+          {
+            "name": "weeks",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "cohorts: 1 to 12 sign-up weeks (12 by default)"
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "bot_insights: only this category"
+          },
+          {
+            "name": "risk",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "bot_insights: review, only bots that need a look"
           }
         ],
         "responses": {
@@ -247,7 +274,7 @@
         }
       },
       "post": {
-        "summary": "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5). Connected again, its name is read from Discord, and the bot it runs follows it",
+        "summary": "Connect an app with its bot token: camel becomes its interactions endpoint (at most 5, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it",
         "operationId": "postApiApps",
         "requestBody": {
           "required": true,
@@ -359,7 +386,7 @@
         }
       },
       "patch": {
-        "summary": "Change its bot's name, avatar, banner, description or custom status on Discord; the bot it runs follows a new name",
+        "summary": "Change its bot's name, avatar, banner, description or presence (status and activity) on Discord; the bot it runs follows a new name",
         "operationId": "patchApiAppsBy_appId",
         "parameters": [
           {
@@ -405,7 +432,7 @@
         }
       },
       "delete": {
-        "summary": "Disconnect an app that runs no bot (its commands and endpoint are cleared)",
+        "summary": "Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history",
         "operationId": "deleteApiAppsBy_appId",
         "parameters": [
           {
@@ -863,6 +890,126 @@
         }
       }
     },
+    "/api/bots/{id}/profile": {
+      "get": {
+        "summary": "Its profile in its servers on the camel app (name, picture, banner, bio), and each server's camel identity: every camel bot in a server shares camel's one member there, so a server shows one bot's profile: the first added there with a profile (else camel's own)",
+        "operationId": "getApiBotsBy_idProfile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerProfile"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, reserved; 413 image_too_large",
+        "operationId": "putApiBotsBy_idProfile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBotProfile"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerProfile"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove its profile: its servers show camel's own (or another camel bot's there)",
+        "operationId": "deleteApiBotsBy_idProfile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerProfile"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/app": {
       "put": {
         "summary": "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)",
@@ -1169,7 +1316,7 @@
     },
     "/api/bots/{id}/preview/files": {
       "post": {
-        "summary": "A file for the bot's test channel (the request's body, 10 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
+        "summary": "A file for the bot's test channel (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
         "operationId": "postApiBotsBy_idPreviewFiles",
         "parameters": [
           {
@@ -1854,6 +2001,15 @@
               "type": "string"
             },
             "description": "From a page's nextCursor"
+          },
+          {
+            "name": "ignored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "hide: leave out what the bot ignored (an event's `ignored`); everything by default"
           }
         ],
         "responses": {
@@ -2470,7 +2626,7 @@
               "type": "object",
               "additionalProperties": {}
             },
-            "description": "One per account, bot, day, hour, finding or node: counts, names and times only"
+            "description": "One per account, bot, day, hour, finding, node, issue report or error group: counts, names, times and error text with secrets removed"
           },
           "summary": {
             "description": "health only: open findings, camelRun spend and cap, guilds, gateway closes and the last deploy",
@@ -2593,7 +2749,8 @@
             "enum": [
               "ready",
               "needs_token",
-              "disabled"
+              "disabled",
+              "deleted"
             ]
           },
           "oneScreenInstall": {
@@ -2618,6 +2775,18 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "commandsProblem": {
+            "description": "When its slash commands and buttons don't reach it: what is wrong and what to do",
+            "type": "string"
+          },
+          "commandsFixUrl": {
+            "description": "With commandsProblem, when the fix is its owner's: the app's page in Discord's Developer Portal",
+            "type": "string"
+          },
+          "entryPoint": {
+            "description": "The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)",
+            "type": "string"
           }
         },
         "required": [
@@ -2667,8 +2836,14 @@
           },
           "lastActivityAt": {
             "nullable": true,
-            "description": "ISO 8601: its latest event",
+            "description": "ISO 8601: when it was last used: its latest event that was a use (an event's `used`)",
             "type": "string"
+          },
+          "usesLast24h": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "How many of its events in the last 24 hours were uses (an event's `used`)"
           },
           "bindings": {
             "type": "array",
@@ -2732,6 +2907,7 @@
           "releasedVersion",
           "draftChanged",
           "lastActivityAt",
+          "usesLast24h",
           "bindings",
           "notAddedChannels",
           "app",
@@ -3054,7 +3230,7 @@
             "maxLength": 64
           },
           "attachments": {
-            "description": "message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order",
+            "description": "message: files uploaded to the test channel (POST …/preview/files), by id; command: the files for its attachment options, in order; interaction: a form's file fields', in order",
             "maxItems": 10,
             "type": "array",
             "items": {
@@ -3068,12 +3244,36 @@
             "maxLength": 20
           },
           "fields": {
-            "description": "interaction: a command's form, submitted (customId: the command's name), by field id",
+            "description": "interaction: a form, submitted (a command's: customId its name; a button's: modal its name, customId the button's): text inputs and radio groups by field id",
             "type": "object",
             "additionalProperties": {
               "type": "string",
               "maxLength": 4000
             }
+          },
+          "selected": {
+            "description": "interaction: a form's selects and checkbox groups (a member, role or channel select's by name or id), by field id",
+            "type": "object",
+            "additionalProperties": {
+              "maxItems": 25,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 100
+              }
+            }
+          },
+          "checked": {
+            "description": "interaction: a form's checkboxes, by field id",
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "modal": {
+            "description": "interaction: the manifest modal a button opened (customId: the button's own, messageId: its message)",
+            "type": "string",
+            "maxLength": 32
           },
           "as": {
             "description": "Say it as someone else in the server, not the bot's owner",
@@ -3377,11 +3577,32 @@
                 "type": "boolean"
               },
               "fields": {
-                "description": "interaction: a command's form, submitted",
+                "description": "interaction: a form, submitted",
                 "type": "object",
                 "additionalProperties": {
                   "type": "string"
                 }
+              },
+              "selected": {
+                "description": "interaction: a form's selects and checkbox groups",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "checked": {
+                "description": "interaction: a form's checkboxes",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "boolean"
+                }
+              },
+              "modal": {
+                "description": "interaction: the manifest modal a button opened",
+                "type": "string"
               },
               "as": {
                 "description": "Who said it, when not the owner",
@@ -3841,7 +4062,7 @@
           },
           "name": {
             "nullable": true,
-            "description": "A command's name or a component's customId; null for messages and schedules",
+            "description": "A command's name, a component's customId, or a schedule's name (recorded since its release); null for messages",
             "type": "string"
           },
           "user": {
@@ -3865,6 +4086,14 @@
             "nullable": true,
             "description": "Where, when it is a channel the bot is in",
             "type": "string"
+          },
+          "ignored": {
+            "type": "boolean",
+            "description": "The bot ran on it and did nothing people see in Discord: a message, reaction, member join or leave, or schedule it didn't reply to, post, react or start its AI for. Never a command, button or form, its AI's turns and tool calls, a failure, or an event recorded before this was"
+          },
+          "used": {
+            "type": "boolean",
+            "description": "It was a use of the bot, as its lastActivityAt and usesLast24h count them: a command or interaction (failed too), or a message, reaction, member join or leave, or schedule that worked and did something people see (or recorded before `ignored` was). Not its AI's turns and tool calls: what started them counted"
           }
         },
         "required": [
@@ -3879,7 +4108,9 @@
           "at",
           "name",
           "user",
-          "channelName"
+          "channelName",
+          "ignored",
+          "used"
         ]
       },
       "BotLog": {
@@ -3923,6 +4154,10 @@
             "nullable": true,
             "description": "Pass as ?cursor for older ones",
             "type": "string"
+          },
+          "hidden": {
+            "description": "With ?ignored=hide: whether events it ignored were left out of what this page covers (back to its last row, or to the start on the last page)",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4100,7 +4335,34 @@
           },
           "activity": {
             "nullable": true,
-            "description": "Its custom status on Discord",
+            "description": "Its activity's text on Discord: a custom status, or what activityType says it is doing",
+            "type": "string"
+          },
+          "presenceStatus": {
+            "type": "string",
+            "enum": [
+              "online",
+              "idle",
+              "dnd",
+              "invisible"
+            ],
+            "description": "Its status on Discord: online, idle, dnd (Do Not Disturb) or invisible (shown offline)"
+          },
+          "activityType": {
+            "type": "string",
+            "enum": [
+              "custom",
+              "playing",
+              "streaming",
+              "listening",
+              "watching",
+              "competing"
+            ],
+            "description": "What the activity text is: custom (a custom status), or Playing, Streaming, Listening to, Watching or Competing in it"
+          },
+          "activityUrl": {
+            "nullable": true,
+            "description": "The stream's link, for a streaming activity",
             "type": "string"
           },
           "status": {
@@ -4108,9 +4370,10 @@
             "enum": [
               "ready",
               "needs_token",
-              "disabled"
+              "disabled",
+              "deleted"
             ],
-            "description": "needs_token: Discord stopped accepting its token; paste a new one"
+            "description": "needs_token: Discord stopped accepting its token; paste a new one. deleted: the app was deleted on Discord; it doesn't count toward the 5, and DELETE removes it"
           },
           "statusDetail": {
             "nullable": true,
@@ -4168,6 +4431,9 @@
           "bannerUrl",
           "description",
           "activity",
+          "presenceStatus",
+          "activityType",
+          "activityUrl",
           "status",
           "statusDetail",
           "botId",
@@ -4450,8 +4716,248 @@
             "nullable": true,
             "type": "string",
             "maxLength": 128
+          },
+          "presenceStatus": {
+            "type": "string",
+            "enum": [
+              "online",
+              "idle",
+              "dnd",
+              "invisible"
+            ],
+            "description": "Its status on Discord: online, idle, dnd (Do Not Disturb) or invisible (shown offline)"
+          },
+          "activityType": {
+            "type": "string",
+            "enum": [
+              "custom",
+              "playing",
+              "streaming",
+              "listening",
+              "watching",
+              "competing"
+            ],
+            "description": "What the activity text is: custom (a custom status), or Playing, Streaming, Listening to, Watching or Competing in it"
+          },
+          "activityUrl": {
+            "description": "An https link, for streaming only (and needed for it); Discord shows the stream only for twitch.tv and youtube.com links. Another type drops it",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 512
           }
         }
+      },
+      "UpdateBotProfile": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "description": "Its name in its servers (their member list and its messages): 1-32 characters; null: its own name",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 64
+          },
+          "bio": {
+            "description": "Its About me in its servers: 190 characters at most",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 400
+          },
+          "avatar": {
+            "description": "A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for camel's",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 1000000
+          },
+          "banner": {
+            "description": "A data: URI (PNG, JPEG or GIF, 700 KB at most), or null for none",
+            "nullable": true,
+            "type": "string",
+            "maxLength": 1000000
+          }
+        },
+        "description": "Fields left out stay as they are"
+      },
+      "BotProfile": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "bio": {
+            "nullable": true,
+            "type": "string"
+          },
+          "avatarUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "bannerUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "ISO 8601"
+          }
+        },
+        "required": [
+          "displayName",
+          "bio",
+          "avatarUrl",
+          "bannerUrl",
+          "updatedAt"
+        ]
+      },
+      "ServerIdentity": {
+        "type": "object",
+        "properties": {
+          "guildId": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "guildName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "identity": {
+            "nullable": true,
+            "description": "The bot whose profile the server shows (or will): the first added there with one; null: camel's own",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "emoji": {
+                "type": "string"
+              },
+              "mine": {
+                "type": "boolean",
+                "description": "The signed-in user owns it"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "emoji",
+              "mine"
+            ]
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "emoji": {
+                  "type": "string"
+                },
+                "mine": {
+                  "type": "boolean",
+                  "description": "The signed-in user owns it"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "emoji",
+                "mine"
+              ]
+            },
+            "description": "The other camel bots there: they reply with the identity's name and picture"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "first",
+              "none"
+            ],
+            "description": "Why: the first bot added there with a look, or none there has one (camel's own)"
+          },
+          "identityAddedAt": {
+            "nullable": true,
+            "description": "ISO 8601: when the identity bot was added to the server",
+            "type": "string"
+          },
+          "why": {
+            "type": "string",
+            "description": "The reason in words"
+          },
+          "notShown": {
+            "nullable": true,
+            "description": "When this bot isn't the one shown: why, and what would change it, in words",
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "pending",
+              "failed"
+            ],
+            "description": "applied: Discord shows it; pending: on its way; failed: Discord refused (error)"
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          },
+          "appliedAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "retryAt": {
+            "nullable": true,
+            "description": "When Discord asked to wait: when it's tried again",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guildId",
+          "guildName",
+          "identity",
+          "others",
+          "reason",
+          "identityAddedAt",
+          "why",
+          "notShown",
+          "state",
+          "error",
+          "appliedAt",
+          "retryAt"
+        ]
+      },
+      "ServerProfile": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "nullable": true,
+            "description": "null: none, so its servers show camel's name and picture",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BotProfile"
+              }
+            ]
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServerIdentity"
+            },
+            "description": "Each server it's in on the camel app"
+          }
+        },
+        "required": [
+          "profile",
+          "servers"
+        ]
       },
       "AppGuild": {
         "type": "object",
@@ -4531,7 +5037,8 @@
                 "enum": [
                   "ready",
                   "needs_token",
-                  "disabled"
+                  "disabled",
+                  "deleted"
                 ]
               }
             },

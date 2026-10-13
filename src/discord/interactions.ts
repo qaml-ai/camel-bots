@@ -14,12 +14,13 @@
  */
 
 import type { KeyObject } from "node:crypto";
-import type { CommandEvent, InteractionEvent, Snowflake } from "../types.ts";
-import { InteractionType, MessageFlags, ResponseType, displayName, isSnowflake, snowflakeTime, type RawComponent, type RawInteraction } from "./api.ts";
-import { modalResponse, parseModalCustomId, readSubcommand, readTopLevel } from "./commands.ts";
+import type { BotModal, CommandEvent, InteractionEvent, Snowflake } from "../types.ts";
+import { InteractionType, MessageFlags, ResponseType, displayName, isSnowflake, snowflakeTime, type RawInteraction } from "./api.ts";
+import { deniedCommand, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel } from "./commands.ts";
+import { commandModal, modalResponse, readModalSubmit } from "./modals.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
-import { parseCustomId } from "./validate.ts";
+import { ValidationError, parseCustomId, parseFormCustomId } from "./validate.ts";
 import { interactionPublicKey, verifyInteraction } from "./verify.ts";
 
 export interface InteractionsOptions {
@@ -45,7 +46,8 @@ type Routed =
 
 export const NOT_AVAILABLE = "This command isn't available here any more.";
 export const NOT_OURS = "This button doesn't belong to a camel bot.";
-export const TOO_SLOW = "That took too long to open. Try the command again.";
+export const TOO_SLOW = "That took too long to open. Try again.";
+export const FORM_GONE = "This form isn't available any more.";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const ephemeral = (content: string) => json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content, flags: MessageFlags.EPHEMERAL } });
@@ -202,34 +204,24 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
   if (!base) return { ok: false, message: NOT_AVAILABLE };
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
     const read = readTopLevel(interaction.data?.name, interaction.data?.options, interaction.data?.resolved);
-    const command = read && (await directory.manifest(bot.id))?.commands?.find((c) => c.name === read.name);
-    if (!read || !command) return { ok: false, message: NOT_AVAILABLE };
-    if (command.modal) return { ok: true, modal: modalResponse(bot.id, command.name, command.modal) };
-    return { ok: true, event: { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command.ephemeral === true }, name: read.name, options: read.options } };
+    const manifest = read && (await directory.manifest(bot.id));
+    const command = read && manifest?.commands?.find((c) => c.name === read.name);
+    if (!read || !manifest || !command) return { ok: false, message: NOT_AVAILABLE };
+    const denied = deniedCommand(command, interaction.member);
+    if (denied) return { ok: false, message: denied };
+    if (command.modal) return opened(modalCustomId(bot.id, command.name), commandModal(manifest, command.modal));
+    const resolved = readResolved(interaction.data?.resolved);
+    return { ok: true, event: { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command.ephemeral === true }, name: read.name, options: read.options, ...(resolved ? { resolved } : {}) } };
   }
   const modal = interaction.type === InteractionType.MODAL_SUBMIT ? parseModalCustomId(interaction.data?.custom_id ?? "") : null;
   if (modal) {
     if (modal.bot !== bot.id) return { ok: false, message: NOT_OURS };
-    const command = (await directory.manifest(bot.id))?.commands?.find((c) => c.name === modal.command);
-    return {
-      ok: true,
-      event: { kind: "interaction", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: modal.command, fields: modalFields(bot.id, interaction.data?.components ?? []) },
-    };
+    return commandSubmit(directory, bot.id, base, interaction, modal.command);
   }
-  const parsed = parseCustomId(interaction.data?.custom_id ?? "");
-  if (!parsed || parsed.bot !== bot.id) return { ok: false, message: NOT_OURS };
-  return {
-    ok: true,
-    event: {
-      kind: "interaction",
-      bot: bot.id,
-      ...base,
-      customId: parsed.id,
-      ...(interaction.data?.values ? { values: interaction.data.values.map(String) } : {}),
-      ...(interaction.type === InteractionType.MODAL_SUBMIT ? { fields: modalFields(bot.id, interaction.data?.components ?? []) } : {}),
-      ...(interaction.message ? { message: { id: interaction.message.id } } : {}),
-    },
-  };
+  const customId = interaction.data?.custom_id ?? "";
+  const owner = parseFormCustomId(customId)?.bot ?? parseCustomId(customId)?.bot;
+  if (owner !== bot.id) return { ok: false, message: NOT_OURS };
+  return component(directory, bot.id, base, interaction);
 }
 
 /** Which bot of the shared app an interaction is for, as the event its handler gets. */
@@ -246,10 +238,18 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     const bot = bots.find((b) => b.bot.name === interaction.data!.name)?.bot;
     const sub = readSubcommand(interaction.data.options, interaction.data.resolved);
     if (!bot || !sub) return { ok: false, message: NOT_AVAILABLE };
-    const command = (await directory.manifest(bot.id))?.commands?.find((c) => c.name === sub.name);
+    const manifest = await directory.manifest(bot.id);
+    const command = manifest?.commands?.find((c) => c.name === sub.name);
+    // A subcommand's `requires` is only ours to check: Discord hides the shared app's commands as a whole.
+    const denied = command && deniedCommand(command, interaction.member);
+    if (denied) return { ok: false, message: denied };
     await directory.setDmBot(rawUser.id, bot.id);
-    if (command?.modal) return { ok: true, modal: modalResponse(bot.id, command.name, command.modal) };
-    const event: CommandEvent = { kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, name: sub.name, options: sub.options };
+    if (manifest && command?.modal) return opened(modalCustomId(bot.id, command.name), commandModal(manifest, command.modal));
+    const resolved = readResolved(interaction.data.resolved);
+    const event: CommandEvent = {
+      kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, name: sub.name, options: sub.options,
+      ...(resolved ? { resolved } : {}),
+    };
     return { ok: true, event };
   }
 
@@ -257,22 +257,14 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
   if (modal) {
     const bot = await directory.bot(modal.bot);
     if (!bot || (guild && !(await directory.guildBots(guild)).some((b) => b.bot.id === bot.id))) return { ok: false, message: NOT_AVAILABLE };
-    const command = (await directory.manifest(bot.id))?.commands?.find((c) => c.name === modal.command);
     await directory.setDmBot(rawUser.id, bot.id);
-    const event: InteractionEvent = {
-      kind: "interaction",
-      bot: bot.id,
-      ...base,
-      interaction: { ...base.interaction, ephemeral: command?.ephemeral === true },
-      customId: modal.command,
-      fields: modalFields(bot.id, interaction.data?.components ?? []),
-    };
-    return { ok: true, event };
+    return commandSubmit(directory, bot.id, base, interaction, modal.command);
   }
 
-  const parsed = parseCustomId(interaction.data?.custom_id ?? "");
-  if (!parsed) return { ok: false, message: NOT_OURS };
-  const bot = await directory.bot(parsed.bot);
+  const customId = interaction.data?.custom_id ?? "";
+  const owner = parseFormCustomId(customId)?.bot ?? parseCustomId(customId)?.bot;
+  if (!owner) return { ok: false, message: NOT_OURS };
+  const bot = await directory.bot(owner);
   if (!bot) return { ok: false, message: NOT_AVAILABLE };
   if (guild && !(await directory.guildBots(guild)).some((b) => b.bot.id === bot.id)) return { ok: false, message: NOT_AVAILABLE };
   // Defense in depth: if we know which bot sent the message, it must be this one.
@@ -281,29 +273,53 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     if (sender && sender !== bot.id) return { ok: false, message: NOT_OURS };
   }
   await directory.setDmBot(rawUser.id, bot.id);
+  return component(directory, bot.id, base, interaction);
+}
+
+type Base = NonNullable<ReturnType<typeof eventBase>>;
+
+/** Open a form (the interaction's first answer); one its version no longer has is gone. */
+function opened(customId: string, modal: BotModal | undefined): Routed {
+  if (!modal) return { ok: false, message: FORM_GONE };
+  try {
+    return { ok: true, modal: modalResponse(customId, modal) };
+  } catch (error) {
+    // A release's forms were checked; one that isn't fine anyway is never sent to Discord half-made.
+    if (error instanceof ValidationError) return { ok: false, message: FORM_GONE };
+    throw error;
+  }
+}
+
+/** A command's form, submitted: private when the command is; refused to whoever may no longer use it. */
+async function commandSubmit(directory: BotDirectory, bot: string, base: Base, interaction: RawInteraction, name: string): Promise<Routed> {
+  const command = (await directory.manifest(bot))?.commands?.find((c) => c.name === name);
+  const denied = command && deniedCommand(command, interaction.member);
+  if (denied) return { ok: false, message: denied };
+  const values = readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved);
+  return { ok: true, event: { kind: "interaction", bot, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: name, ...values } };
+}
+
+/**
+ * A component of the bot's (already checked as its): a button that opens one of the manifest's forms is answered with
+ * it; a form's submit carries the button's id, the form's name and its values; anything else, its id and a select's
+ * values (with who and what a member, role or channel select's ids name).
+ */
+async function component(directory: BotDirectory, bot: string, base: Base, interaction: RawInteraction): Promise<Routed> {
+  const customId = interaction.data?.custom_id ?? "";
+  const form = parseFormCustomId(customId);
+  const submit = interaction.type === InteractionType.MODAL_SUBMIT;
+  if (form && !submit) return opened(customId, (await directory.manifest(bot))?.modals?.[form.modal]);
+  const resolved = !submit ? readResolved(interaction.data?.resolved) : undefined;
   const event: InteractionEvent = {
     kind: "interaction",
-    bot: bot.id,
+    bot,
     ...base,
-    customId: parsed.id,
+    customId: form?.id ?? parseCustomId(customId)!.id,
+    ...(form ? { modal: form.modal } : {}),
     ...(interaction.data?.values ? { values: interaction.data.values.map(String) } : {}),
-    ...(interaction.type === InteractionType.MODAL_SUBMIT ? { fields: modalFields(bot.id, interaction.data?.components ?? []) } : {}),
+    ...(submit ? readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved) : {}),
+    ...(resolved ? { resolved } : {}),
     ...(interaction.message ? { message: { id: interaction.message.id } } : {}),
   };
   return { ok: true, event };
-}
-
-/** A modal's text inputs by their (un-namespaced) ids; inputs sit in action rows, or in labels in newer modals. */
-function modalFields(bot: string, components: RawComponent[]): Record<string, string> {
-  const fields: Record<string, string> = {};
-  const visit = (c: RawComponent) => {
-    if (c.custom_id && typeof c.value === "string") {
-      const parsed = parseCustomId(c.custom_id);
-      fields[parsed?.bot === bot ? parsed.id : c.custom_id] = c.value;
-    }
-    for (const child of c.components ?? []) visit(child);
-    if (c.component) visit(c.component);
-  };
-  for (const c of components) visit(c);
-  return fields;
 }

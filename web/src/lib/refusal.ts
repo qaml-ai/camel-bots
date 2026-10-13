@@ -12,6 +12,8 @@ const REFUSAL = [
   /output blocked by content filtering/i,
   /provider stopped with: (?:sensitive|safety|prohibited_content|blocklist|spii|image_safety|image_prohibited_content)\b/i,
   /finish_reason: content_filter\b/i,
+  // OpenAI's Responses API (direct or through OpenRouter) ending on its content filter, as pi words it.
+  /\bincomplete: content_filter\b/i,
   /stop_reason"?\s*[:=]\s*"?refusal\b/i,
 ];
 

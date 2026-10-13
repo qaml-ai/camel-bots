@@ -4,7 +4,7 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { DecryptCommand, EncryptCommand } from "@aws-sdk/client-kms";
-import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
+import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LocalTokenVault, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, checkPresence, presencePayload, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
 import { Intents } from "../src/discord/api.ts";
 import { FakeApps, FakeRest } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -99,10 +99,58 @@ test("a token is never made public: an app's description or status holding one i
   const app = fakes.add({ owner: ANA });
   await d.connect(ANA, app.token);
   const before = rest.requests.length;
-  for (const input of [{ description: `Token: ${app.token}` }, { activity: app.token }]) {
+  for (const input of [{ description: `Token: ${app.token}` }, { activity: app.token }, { activityType: "streaming" as const, activityUrl: `https://twitch.tv/${app.token}` }]) {
     await assert.rejects(d.updateProfile(ANA, app.id, input), (error: unknown) => error instanceof AppError && error.code === "token_in_text" && error.status === 400);
   }
   assert.equal(rest.requests.length, before);
+});
+
+test("the presence payload: a custom status, another activity type with its text as the name, a stream's link, and a status", () => {
+  assert.deepEqual(presencePayload({ activity: null }), { since: null, status: "online", afk: false, activities: [] });
+  assert.deepEqual(presencePayload({ activity: "Napping" }).activities, [{ name: "Custom Status", type: 4, state: "Napping" }]);
+  const types = { playing: 0, listening: 2, watching: 3, competing: 5 } as const;
+  for (const [type, number] of Object.entries(types)) {
+    assert.deepEqual(presencePayload({ activity: "42 members", type: type as keyof typeof types, url: "https://twitch.tv/kit" }).activities, [{ name: "42 members", type: number }], type);
+  }
+  assert.deepEqual(presencePayload({ activity: "Speedruns", type: "streaming", url: "https://twitch.tv/kit", status: "idle" }),
+    { since: null, status: "idle", afk: false, activities: [{ name: "Speedruns", type: 1, url: "https://twitch.tv/kit" }] });
+  assert.deepEqual(presencePayload({ activity: "", type: "watching", status: "invisible" }), { since: null, status: "invisible", afk: false, activities: [] });
+});
+
+test("presence checks: known statuses and types, and an https link", () => {
+  for (const status of ["online", "idle", "dnd", "invisible", undefined]) checkPresence(status, undefined, undefined);
+  for (const type of ["custom", "playing", "streaming", "listening", "watching", "competing"]) checkPresence(undefined, type, "https://youtube.com/@kit");
+  const refused = (fn: () => void, pattern: RegExp) => assert.throws(fn, (error: unknown) => error instanceof AppError && error.status === 400 && pattern.test(error.message));
+  refused(() => checkPresence("away", undefined, undefined), /status must be one of online, idle, dnd, invisible/);
+  refused(() => checkPresence(undefined, "toString", undefined), /activity type/);
+  refused(() => checkPresence(undefined, undefined, "http://twitch.tv/kit"), /https/);
+  refused(() => checkPresence(undefined, undefined, "twitch.tv/kit"), /https/);
+  refused(() => checkPresence(undefined, undefined, `https://twitch.tv/${"k".repeat(600)}`), /512/);
+});
+
+test("updateProfile saves the presence: a stream needs its link, a link only a stream, and another type drops it", { skip }, async () => {
+  const d = apps();
+  const app = fakes.add({ owner: ANA });
+  await d.connect(ANA, app.token);
+  const fresh = await d.owned(ANA, app.id);
+  assert.deepEqual([fresh.presenceStatus, fresh.activityType, fresh.activityUrl], ["online", "custom", null]);
+  const before = rest.requests.length;
+  const refused = (input: Parameters<typeof d.updateProfile>[2], pattern: RegExp) =>
+    assert.rejects(d.updateProfile(ANA, app.id, input), (error: unknown) => error instanceof AppError && error.status === 400 && pattern.test(error.message));
+  await refused({ activityType: "streaming" }, /needs its stream's link/);
+  await refused({ activityUrl: "https://twitch.tv/kit" }, /Only a streaming activity/);
+  await refused({ activityType: "playing", activityUrl: "https://twitch.tv/kit" }, /Only a streaming activity/);
+  await refused({ presenceStatus: "away" as never }, /status must be/);
+  let saved = await d.updateProfile(ANA, app.id, { presenceStatus: "dnd", activityType: "streaming", activity: "Speedruns", activityUrl: " https://twitch.tv/kit " });
+  assert.deepEqual([saved.presenceStatus, saved.activityType, saved.activity, saved.activityUrl], ["dnd", "streaming", "Speedruns", "https://twitch.tv/kit"]);
+  saved = await d.updateProfile(ANA, app.id, { activity: "More speedruns" });
+  assert.deepEqual([saved.presenceStatus, saved.activityType, saved.activityUrl], ["dnd", "streaming", "https://twitch.tv/kit"], "the rest stays");
+  await refused({ activityUrl: null }, /needs its stream's link/);
+  saved = await d.updateProfile(ANA, app.id, { activityType: "watching" });
+  assert.deepEqual([saved.activityType, saved.activity, saved.activityUrl], ["watching", "More speedruns", null]);
+  saved = await d.updateProfile(ANA, app.id, { activity: null, presenceStatus: "invisible" });
+  assert.deepEqual([saved.presenceStatus, saved.activityType, saved.activity], ["invisible", "watching", null]);
+  assert.equal(rest.requests.length, before, "the presence goes by the gateway, not REST");
 });
 
 test("inspect: what the token belongs to, and only for its owner or team", { skip }, async () => {
@@ -223,6 +271,114 @@ test("client: one REST client per token generation; a 401 marks only the generat
   finally { rest.handler = req => fakes.handle(req); }
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal((await d.find(app.id))!.status, "ready");
+});
+
+test("checkGone: deleted on Discord takes a refused token and Unknown Application; a token reset stays needs_token", { skip }, async () => {
+  const d = apps();
+  const status = async (id: string) => (await d.find(id))!.status;
+  // Deleted in the portal: its token is refused and the lookup doesn't know it. A ready app (no bot, so no gateway
+  // checked its token) is found out by asking with its token.
+  const gone = fakes.add({ owner: ANA });
+  await d.connect(ANA, gone.token);
+  fakes.deleteApp(gone);
+  assert.equal(await d.checkGone(gone.id), "deleted");
+  const marked = (await d.find(gone.id))!;
+  assert.equal(marked.status, "deleted");
+  assert.match(marked.statusDetail!, /deleted on Discord/);
+  await assert.rejects(d.client(gone.id), (error: Error) => error instanceof AppUnavailable && /was deleted on Discord/.test(error.message));
+  assert.ok(rest.requests.some(request => request.path === `/applications/${gone.id}/rpc` && !request.headers.authorization), "the lookup goes without a token");
+
+  // Reset Token: refused too, but the app is still there. It stays needs_token, for a new token.
+  const reset = fakes.add({ owner: ANA });
+  await d.connect(ANA, reset.token);
+  const before = (await d.client(reset.id)).rest;
+  fakes.resetToken(reset);
+  await assert.rejects(before.get("/users/@me"), { status: 401 });
+  for (let i = 0; i < 200 && (await status(reset.id)) === "ready"; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(await status(reset.id), "needs_token");
+  assert.equal(await d.checkGone(reset.id), "exists");
+  assert.equal(await status(reset.id), "needs_token");
+
+  // A ready app whose token works: Unknown Application alone is not enough (Discord contradicting itself).
+  const working = fakes.add({ owner: ANA });
+  await d.connect(ANA, working.token);
+  fakes.deleted.add(working.id);
+  assert.equal(await d.checkGone(working.id), "unsure");
+  assert.equal(await status(working.id), "ready");
+  fakes.deleted.delete(working.id);
+
+  // Unclear answers change nothing, even with the token refused: a 404 without 10002, a 5xx, a 429, no JSON.
+  const unclear = fakes.add({ owner: ANA });
+  await d.connect(ANA, unclear.token);
+  fakes.deleteApp(unclear);
+  await pg!.db.query("update discord_apps set status = 'needs_token' where application_id = $1", [unclear.id]);
+  const handler = rest.handler;
+  try {
+    for (const answer of [{ status: 404, body: { message: "404: Not Found", code: 0 } }, { status: 500, body: { message: "oops" } }, { status: 429, body: { retry_after: 1 } }, { status: 404, body: null }]) {
+      rest.handler = req => req.path.endsWith("/rpc") ? answer : handler(req);
+      assert.equal(await d.checkGone(unclear.id), "unsure", JSON.stringify(answer));
+      assert.equal(await status(unclear.id), "needs_token");
+    }
+  } finally { rest.handler = handler; }
+  assert.equal(await d.checkGone(unclear.id), "deleted");
+
+  // A deleted app the lookup finds again goes back to needs_token (nothing was removed meanwhile).
+  fakes.deleted.delete(gone.id);
+  assert.equal(await d.checkGone(gone.id), "exists");
+  assert.equal(await status(gone.id), "needs_token");
+  assert.ok(await d.find(gone.id));
+});
+
+test("the limit counts only apps not deleted on Discord; at the limit, connecting checks the owner's apps first", { skip }, async () => {
+  const d = apps();
+  const made = [];
+  for (let i = 0; i < MAX_APPS_PER_OWNER; i++) made.push(fakes.add({ owner: ANA }));
+  for (const app of made) await d.connect(ANA, app.token);
+  const sixth = fakes.add({ owner: ANA });
+  await assert.rejects(d.connect(ANA, sixth.token), (error: AppError) => error.code === "limit" && /deleted on Discord doesn't count/.test(error.message));
+  // One is deleted on Discord, though nothing has noticed yet: the sixth connects all the same.
+  fakes.deleteApp(made[2]!);
+  const connected = await d.connect(ANA, sixth.token);
+  assert.equal(connected.status, "ready");
+  assert.equal((await d.find(made[2]!.id))!.status, "deleted");
+  assert.equal(await d.counted(ANA), MAX_APPS_PER_OWNER);
+  assert.equal((await d.list(ANA)).length, MAX_APPS_PER_OWNER + 1);
+  // Full again: a seventh is refused, and removing the deleted one doesn't make room (it didn't count).
+  await assert.rejects(d.connect(ANA, fakes.add({ owner: ANA }).token), (error: AppError) => error.code === "limit");
+  await d.remove(ANA, made[2]!.id);
+  assert.equal(await d.find(made[2]!.id), null);
+  await assert.rejects(d.connect(ANA, fakes.add({ owner: ANA }).token), (error: AppError) => error.code === "limit");
+  // Removing one that counted does.
+  await d.remove(ANA, made[0]!.id);
+  assert.equal((await d.connect(ANA, fakes.add({ owner: ANA }).token)).status, "ready");
+});
+
+test("checkDue: apps whose token was refused and ready ones with no bot, each once per interval; deleted ones found", { skip }, async () => {
+  const d = apps();
+  const served = fakes.add({ owner: ANA });
+  const idle = fakes.add({ owner: ANA });
+  const refused = fakes.add({ owner: ANA });
+  for (const app of [served, idle, refused]) await d.connect(ANA, app.token);
+  await pg!.db.query("insert into discord_bots (bot, name, app) values ('mochi', 'mochi', $1)", [served.id]);
+  await pg!.db.query("update discord_apps set status = 'needs_token' where application_id = $1", [refused.id]);
+  for (const app of [served, idle, refused]) fakes.deleteApp(app);
+  const looked = () => rest.requests.filter(request => request.path.endsWith("/rpc")).map(request => request.path.split("/")[2]).sort();
+  rest.requests.length = 0;
+  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 2);
+  assert.deepEqual(looked(), [idle.id, refused.id].sort(), "a ready app that runs a bot is its gateway's to check");
+  assert.deepEqual([(await d.find(idle.id))!.status, (await d.find(refused.id))!.status, (await d.find(served.id))!.status], ["deleted", "deleted", "ready"]);
+  // Deleted ones are looked at again only after the interval.
+  rest.requests.length = 0;
+  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 0);
+  await pg!.db.query("update discord_apps set gone_checked_at = now() - interval '2 minutes'");
+  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 1 }), 1, "at most `limit` at a time");
+  // Its token refused (the gateway's check): due at once.
+  await pg!.db.query("update discord_apps set gone_checked_at = now()");
+  assert.equal(await d.markNeedsToken(served.id, 1, "refused"), true);
+  rest.requests.length = 0;
+  assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 1);
+  assert.deepEqual(looked(), [served.id]);
+  assert.equal((await d.find(served.id))!.status, "deleted");
 });
 
 test("remove: only an app that serves no bot; its commands and endpoint are cleared", { skip }, async () => {

@@ -40,6 +40,7 @@ export function stepLabel(part: ToolPart, words: StepWords = {}): string {
   // Closed without running (not now, a new message) or failed: it didn't happen.
   if (name === "publish_bot") return part.state === "input_required" ? "Waiting for you to publish" : failed ? "Didn't publish" : done ? "Published" : "Publishing";
   if (name === "rollback_bot") return part.state === "input_required" ? "Waiting for you to roll back" : failed ? "Didn't roll back" : done ? "Rolled back" : "Rolling back";
+  if (name === "remove_app") return part.state === "input_required" ? "Waiting for you to remove the app" : failed ? "Didn't remove the app" : done ? "Removed the Discord app" : "Removing the Discord app";
   if (name === "delete_bot") return part.state === "input_required" ? "Waiting for you to delete" : failed ? "Didn't delete" : done ? "Deleted" : "Deleting";
   if (name === "versions" || name === "read_version_file") return done ? "Looked at its versions" : "Looking at its versions";
   // The bot SDK's types, which it reads before writing code: not the bot's code.

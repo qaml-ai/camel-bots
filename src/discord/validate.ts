@@ -5,7 +5,7 @@
  */
 
 import type { OutgoingFile, OutgoingMessage } from "../types.ts";
-import { ButtonStyle, ComponentType, Limits, MessageFlags } from "./api.ts";
+import { ButtonStyle, CHANNEL_KINDS, ComponentType, Limits, MessageFlags } from "./api.ts";
 import { checkFiles } from "./files.ts";
 
 export class ValidationError extends Error {
@@ -29,6 +29,31 @@ export function namespaceCustomId(bot: string, id: string): string {
   return namespaced;
 }
 
+/**
+ * A button that opens one of the manifest's modals (`modal: "<name>"`): `f:<bot>:<modal>:<id>`, so the edge can open
+ * it straight from the click (a modal must be the first answer, before the bot could run). The modal it opens has the
+ * same custom id, so its submit names the modal and the button.
+ */
+const FORM_PREFIX = "f:";
+/** A manifest modal's name, as a command's: lowercase letters, digits, - and _. */
+export const MODAL_NAME = /^[-_\p{Ll}\p{N}]{1,32}$/u;
+
+export function formCustomId(bot: string, modal: string, id: string): string {
+  if (!BOT_ID.test(bot)) throw new ValidationError(`invalid bot id`);
+  if (typeof id !== "string" || id.length === 0) throw new ValidationError("customId must be a non-empty string");
+  const namespaced = `${FORM_PREFIX}${bot}:${modal}:${id}`;
+  if (namespaced.length > Limits.customId) {
+    throw new ValidationError(`customId is too long: a button that opens "${modal}" takes at most ${Limits.customId - FORM_PREFIX.length - bot.length - modal.length - 2} characters`);
+  }
+  return namespaced;
+}
+
+/** The bot, the modal and the button's own id from a form's custom id, or null when it isn't one. */
+export function parseFormCustomId(customId: string): { bot: string; modal: string; id: string } | null {
+  const m = /^f:([A-Za-z0-9_-]{1,64}):([-_\p{Ll}\p{N}]{1,32}):(.+)$/su.exec(customId);
+  return m ? { bot: m[1]!, modal: m[2]!, id: m[3]! } : null;
+}
+
 /** The bot and its own id from a namespaced custom id, or null when it isn't one of ours. */
 export function parseCustomId(customId: string): { bot: string; id: string } | null {
   if (!customId.startsWith(CUSTOM_ID_PREFIX)) return null;
@@ -42,7 +67,8 @@ export function parseCustomId(customId: string): { bot: string; id: string } | n
 }
 
 export interface DiscordMessagePayload {
-  content?: string;
+  /** null only in an edit's body: a message becoming a layout clears its content. */
+  content?: string | null;
   embeds?: unknown[];
   components?: unknown[];
   flags?: number;
@@ -57,18 +83,19 @@ export interface DiscordMessagePayload {
 /** Bot output may ping users it names, never roles, @everyone or @here. */
 export const ALLOWED_MENTIONS = { parse: ["users"], replied_user: true };
 
-type Context = { bot: string; allowEphemeral: boolean };
+/** `modals`: the names of the manifest's modals, which a button may open (unknown: not checked here). */
+type Context = { bot: string; allowEphemeral: boolean; modals?: ReadonlySet<string> };
 /** The message's file names, which an embed's image or thumbnail may show as `attachment://<name>`. */
 type Attached = ReadonlySet<string>;
 
-function str(value: unknown, field: string, max: number, { min = 1 } = {}): string {
+export function str(value: unknown, field: string, max: number, { min = 1 } = {}): string {
   if (typeof value !== "string") throw new ValidationError(`${field} must be a string`);
   if (value.length < min) throw new ValidationError(`${field} must not be empty`);
   if (value.length > max) throw new ValidationError(`${field} is ${value.length} characters; the limit is ${max}`);
   return value;
 }
 
-function optStr(value: unknown, field: string, max: number): string | undefined {
+export function optStr(value: unknown, field: string, max: number): string | undefined {
   return value === undefined ? undefined : str(value, field, max);
 }
 
@@ -84,19 +111,19 @@ function httpsUrl(value: unknown, field: string, max: number = Limits.url): stri
   return raw;
 }
 
-function bool(value: unknown, field: string): boolean | undefined {
+export function bool(value: unknown, field: string): boolean | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "boolean") throw new ValidationError(`${field} must be a boolean`);
   return value;
 }
 
-function array(value: unknown, field: string, max: number): unknown[] {
+export function array(value: unknown, field: string, max: number): unknown[] {
   if (!Array.isArray(value)) throw new ValidationError(`${field} must be an array`);
   if (value.length > max) throw new ValidationError(`${field} has ${value.length} items; the limit is ${max}`);
   return value;
 }
 
-function object(value: unknown, field: string): Record<string, unknown> {
+export function object(value: unknown, field: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new ValidationError(`${field} must be an object`);
   return value as Record<string, unknown>;
 }
@@ -154,90 +181,335 @@ function embed(value: unknown, i: number, total: { chars: number }, attached: At
   return out;
 }
 
-function components(value: unknown, ctx: Context): unknown[] {
+/** A component's custom id as Discord gets it: namespaced to the bot, and used once in its message. */
+type CustomIds = (raw: unknown, field: string, modal?: string) => string;
+
+function customIds(ctx: Context): CustomIds {
   const seen = new Set<string>();
-  const customId = (raw: unknown, field: string) => {
-    const id = namespaceCustomId(ctx.bot, str(raw, field, Limits.customId));
+  return (raw, field, modal) => {
+    const own = str(raw, field, Limits.customId);
+    const id = modal === undefined ? namespaceCustomId(ctx.bot, own) : formCustomId(ctx.bot, modal, own);
     if (seen.has(id)) throw new ValidationError(`${field} "${raw as string}" is used twice in this message`);
     seen.add(id);
     return id;
   };
-  return array(value, "components", Limits.actionRows).map((r, i) => {
-    const row = object(r, `components[${i}]`);
-    if (row.type !== "row") throw new ValidationError(`components[${i}].type must be "row"`);
-    const items = array(row.components, `components[${i}].components`, Limits.buttonsPerRow);
-    if (items.length === 0) throw new ValidationError(`components[${i}] is empty`);
-    const hasSelect = items.some((c) => (c as { type?: unknown })?.type === "select");
-    if (hasSelect && items.length > 1) throw new ValidationError(`components[${i}]: a select must be alone in its row`);
-    return {
-      type: ComponentType.ACTION_ROW,
-      components: items.map((c, j) => {
-        const at = `components[${i}].components[${j}]`;
-        const item = object(c, at);
-        if (item.type === "button") {
-          const style = item.style ?? (item.url !== undefined ? "link" : "primary");
-          if (typeof style !== "string" || !(style in ButtonStyle)) throw new ValidationError(`${at}.style must be one of ${Object.keys(ButtonStyle).join(", ")}`);
-          const button: Record<string, unknown> = {
-            type: ComponentType.BUTTON,
-            style: ButtonStyle[style as keyof typeof ButtonStyle],
-            label: str(item.label, `${at}.label`, Limits.buttonLabel),
-          };
-          if (style === "link") {
-            if (item.customId !== undefined) throw new ValidationError(`${at}: a link button has a url, not a customId`);
-            button.url = httpsUrl(item.url, `${at}.url`, Limits.buttonUrl);
-          } else {
-            if (item.url !== undefined) throw new ValidationError(`${at}: only link buttons have a url`);
-            button.custom_id = customId(item.customId, `${at}.customId`);
-          }
-          if (item.emoji !== undefined) button.emoji = parseEmoji(item.emoji, `${at}.emoji`);
-          if (bool(item.disabled, `${at}.disabled`)) button.disabled = true;
-          return button;
-        }
-        if (item.type === "select") {
-          const options = array(item.options, `${at}.options`, Limits.selectOptions);
-          if (options.length === 0) throw new ValidationError(`${at}.options must not be empty`);
-          const values = new Set<string>();
-          const select: Record<string, unknown> = {
-            type: ComponentType.STRING_SELECT,
-            custom_id: customId(item.customId, `${at}.customId`),
-            options: options.map((o, k) => {
-              const option = object(o, `${at}.options[${k}]`);
-              const value = str(option.value, `${at}.options[${k}].value`, Limits.selectOptionText);
-              if (values.has(value)) throw new ValidationError(`${at}.options: the value "${value}" is used twice`);
-              values.add(value);
-              const description = optStr(option.description, `${at}.options[${k}].description`, Limits.selectOptionText);
-              return { label: str(option.label, `${at}.options[${k}].label`, Limits.selectOptionText), value, ...(description ? { description } : {}) };
-            }),
-          };
-          const placeholder = optStr(item.placeholder, `${at}.placeholder`, Limits.selectPlaceholder);
-          if (placeholder) select.placeholder = placeholder;
-          const min = item.min ?? 1;
-          const max = item.max ?? 1;
-          if (!Number.isInteger(min) || (min as number) < 0 || (min as number) > options.length) throw new ValidationError(`${at}.min must be an integer from 0 to the number of options`);
-          if (!Number.isInteger(max) || (max as number) < 1 || (max as number) > options.length || (max as number) < (min as number)) {
-            throw new ValidationError(`${at}.max must be an integer from max(1, min) to the number of options`);
-          }
-          select.min_values = min;
-          select.max_values = max;
-          return select;
-        }
-        throw new ValidationError(`${at}.type must be "button" or "select"`);
-      }),
-    };
-  });
 }
+
+/** A button's `modal`: the name of one of the manifest's modals (undefined: it opens none). */
+function modalName(value: unknown, at: string, ctx: Context): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !MODAL_NAME.test(value)) throw new ValidationError(`${at} must name one of the manifest's modals (lowercase letters, digits, - or _)`);
+  if (ctx.modals && !ctx.modals.has(value)) {
+    throw new ValidationError(`${at}: the manifest has no modal "${value}" (${ctx.modals.size ? `its modals: ${[...ctx.modals].join(", ")}` : "add it to manifest.modals"})`);
+  }
+  return value;
+}
+
+function button(item: Record<string, unknown>, at: string, customId: CustomIds, ctx: Context): Record<string, unknown> {
+  const style = item.style ?? (item.url !== undefined ? "link" : "primary");
+  if (typeof style !== "string" || !(style in ButtonStyle)) throw new ValidationError(`${at}.style must be one of ${Object.keys(ButtonStyle).join(", ")}`);
+  const out: Record<string, unknown> = {
+    type: ComponentType.BUTTON,
+    style: ButtonStyle[style as keyof typeof ButtonStyle],
+    label: str(item.label, `${at}.label`, Limits.buttonLabel),
+  };
+  if (style === "link") {
+    if (item.customId !== undefined) throw new ValidationError(`${at}: a link button has a url, not a customId`);
+    if (item.modal !== undefined) throw new ValidationError(`${at}: a link button opens its url, not a modal`);
+    out.url = httpsUrl(item.url, `${at}.url`, Limits.buttonUrl);
+  } else {
+    if (item.url !== undefined) throw new ValidationError(`${at}: only link buttons have a url`);
+    out.custom_id = customId(item.customId, `${at}.customId`, modalName(item.modal, `${at}.modal`, ctx));
+  }
+  if (item.emoji !== undefined) out.emoji = parseEmoji(item.emoji, `${at}.emoji`);
+  if (bool(item.disabled, `${at}.disabled`)) out.disabled = true;
+  return out;
+}
+
+function select(item: Record<string, unknown>, at: string, customId: CustomIds): Record<string, unknown> {
+  const options = array(item.options, `${at}.options`, Limits.selectOptions);
+  if (options.length === 0) throw new ValidationError(`${at}.options must not be empty`);
+  const values = new Set<string>();
+  const out: Record<string, unknown> = {
+    type: ComponentType.STRING_SELECT,
+    custom_id: customId(item.customId, `${at}.customId`),
+    options: options.map((o, k) => {
+      const option = object(o, `${at}.options[${k}]`);
+      const value = str(option.value, `${at}.options[${k}].value`, Limits.selectOptionText);
+      if (values.has(value)) throw new ValidationError(`${at}.options: the value "${value}" is used twice`);
+      values.add(value);
+      const description = optStr(option.description, `${at}.options[${k}].description`, Limits.selectOptionText);
+      return { label: str(option.label, `${at}.options[${k}].label`, Limits.selectOptionText), value, ...(description ? { description } : {}) };
+    }),
+  };
+  const placeholder = optStr(item.placeholder, `${at}.placeholder`, Limits.selectPlaceholder);
+  if (placeholder) out.placeholder = placeholder;
+  const min = item.min ?? 1;
+  const max = item.max ?? 1;
+  if (!Number.isInteger(min) || (min as number) < 0 || (min as number) > options.length) throw new ValidationError(`${at}.min must be an integer from 0 to the number of options`);
+  if (!Number.isInteger(max) || (max as number) < 1 || (max as number) > options.length || (max as number) < (min as number)) {
+    throw new ValidationError(`${at}.max must be an integer from max(1, min) to the number of options`);
+  }
+  out.min_values = min;
+  out.max_values = max;
+  return out;
+}
+
+/** The selects Discord fills itself (the server's members, roles, both, or channels): what a row may hold besides "select". */
+export const PICKER_SELECTS = { userSelect: ComponentType.USER_SELECT, roleSelect: ComponentType.ROLE_SELECT, mentionableSelect: ComponentType.MENTIONABLE_SELECT, channelSelect: ComponentType.CHANNEL_SELECT } as const;
+const SELECTS = ["select", ...Object.keys(PICKER_SELECTS)];
+const SNOWFLAKE_ID = /^\d{15,21}$/;
+
+/**
+ * A member, role, mentionable or channel select: Discord lists the server's, and its `values` are their ids. `defaults`
+ * are picked to start with (a mentionable's as `{ user }` or `{ role }`), within min and max; `channelTypes` narrow a
+ * channel select.
+ */
+export function pickerSelect(item: Record<string, unknown>, at: string, customId: string, { modal = false } = {}): Record<string, unknown> {
+  const kind = item.type as keyof typeof PICKER_SELECTS;
+  const out: Record<string, unknown> = { type: PICKER_SELECTS[kind], custom_id: customId };
+  const placeholder = optStr(item.placeholder, `${at}.placeholder`, Limits.selectPlaceholder);
+  if (placeholder) out.placeholder = placeholder;
+  const { min, max } = range(item, at, Limits.selectValues, modal);
+  out.min_values = min;
+  out.max_values = max;
+  if (item.defaults !== undefined) {
+    const defaults = array(item.defaults, `${at}.defaults`, Limits.selectValues).map((value, i) => {
+      const where = `${at}.defaults[${i}]`;
+      if (kind === "mentionableSelect") {
+        const entry = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+        const [type, id] = "user" in entry ? ["user", entry.user] : "role" in entry ? ["role", entry.role] : [null, null];
+        if (!type || typeof id !== "string" || !SNOWFLAKE_ID.test(id)) throw new ValidationError(`${where} must be { user: id } or { role: id }`);
+        return { id, type };
+      }
+      if (typeof value !== "string" || !SNOWFLAKE_ID.test(value)) throw new ValidationError(`${where} must be a Discord id`);
+      return { id: value, type: kind === "userSelect" ? "user" : kind === "roleSelect" ? "role" : "channel" };
+    });
+    if (defaults.length < min || defaults.length > max) throw new ValidationError(`${at}.defaults has ${defaults.length}; it takes ${min === max ? min : `${min} to ${max}`} (min and max)`);
+    if (new Set(defaults.map((entry) => entry.id)).size !== defaults.length) throw new ValidationError(`${at}.defaults names one twice`);
+    out.default_values = defaults;
+  }
+  if (item.channelTypes !== undefined) {
+    if (kind !== "channelSelect") throw new ValidationError(`${at}: only a channelSelect has channelTypes`);
+    const kinds = array(item.channelTypes, `${at}.channelTypes`, Object.keys(CHANNEL_KINDS).length);
+    if (!kinds.length || kinds.some((k) => typeof k !== "string" || !(k in CHANNEL_KINDS))) throw new ValidationError(`${at}.channelTypes must list some of ${Object.keys(CHANNEL_KINDS).join(", ")}`);
+    out.channel_types = [...new Set(kinds.flatMap((k) => CHANNEL_KINDS[k as keyof typeof CHANNEL_KINDS]))];
+  }
+  if (!modal && bool(item.disabled, `${at}.disabled`)) out.disabled = true;
+  return out;
+}
+
+/** A select's min and max (1 and 1 by default): 0 only where a value may be left out (a message's, or a modal's not required). */
+export function range(item: Record<string, unknown>, at: string, most: number, modal: boolean, defaults = { min: 1, max: 1 }): { min: number; max: number } {
+  const min = item.min ?? defaults.min;
+  const max = item.max ?? defaults.max;
+  const floor = modal && item.required !== false ? 1 : 0;
+  if (!Number.isInteger(min) || (min as number) < floor || (min as number) > most) {
+    throw new ValidationError(`${at}.min must be an integer from ${floor} to ${most}${floor ? " (0 only when it isn't required)" : ""}`);
+  }
+  if (!Number.isInteger(max) || (max as number) < 1 || (max as number) > most || (max as number) < (min as number)) {
+    throw new ValidationError(`${at}.max must be an integer from max(1, min) to ${most}`);
+  }
+  return { min: min as number, max: max as number };
+}
+
+/** An action row: up to 5 buttons, or one select. */
+function row(value: unknown, at: string, customId: CustomIds, ctx: Context): { type: number; components: Array<Record<string, unknown>> } {
+  const r = object(value, at);
+  if (r.type !== "row") throw new ValidationError(`${at}.type must be "row"`);
+  const items = array(r.components, `${at}.components`, Limits.buttonsPerRow);
+  if (items.length === 0) throw new ValidationError(`${at} is empty`);
+  const hasSelect = items.some((c) => SELECTS.includes((c as { type?: string })?.type ?? ""));
+  if (hasSelect && items.length > 1) throw new ValidationError(`${at}: a select must be alone in its row`);
+  return {
+    type: ComponentType.ACTION_ROW,
+    components: items.map((c, j) => {
+      const item = object(c, `${at}.components[${j}]`);
+      if (item.type === "button") return button(item, `${at}.components[${j}]`, customId, ctx);
+      if (item.type === "select") return select(item, `${at}.components[${j}]`, customId);
+      if (typeof item.type === "string" && item.type in PICKER_SELECTS) return pickerSelect(item, `${at}.components[${j}]`, customId(item.customId, `${at}.components[${j}].customId`));
+      throw new ValidationError(`${at}.components[${j}].type must be "button", or a select: ${SELECTS.map((type) => `"${type}"`).join(", ")}`);
+    }),
+  };
+}
+
+function components(value: unknown, ctx: Context): unknown[] {
+  const customId = customIds(ctx);
+  return array(value, "components", Limits.actionRows).map((r, i) => row(r, `components[${i}]`, customId, ctx));
+}
+
+// Layout messages (Discord's Components V2, IS_COMPONENTS_V2): the message is its components. Bots write them with
+// string types; Discord gets its numeric ones. Each is checked for its own fields only: a misspelt one is an error
+// rather than dropped.
+
+/** A layout's walk: its custom ids, its files (by name: their types) and which a component shows, and what it adds up to. */
+interface LayoutState {
+  customId: CustomIds;
+  ctx: Context;
+  files: ReadonlyMap<string, string>;
+  shown: Set<string>;
+  components: number;
+  chars: number;
+}
+
+const LAYOUT_TYPES = ["container", "section", "text", "gallery", "file", "separator", "row"] as const;
+const IN_CONTAINER = LAYOUT_TYPES.filter((type) => type !== "container");
+
+function fields(value: Record<string, unknown>, at: string, allowed: readonly string[]): void {
+  for (const key of Object.keys(value)) {
+    if (value[key] !== undefined && !allowed.includes(key)) throw new ValidationError(`${at} has no "${key}" (it takes ${allowed.join(", ")})`);
+  }
+}
+
+/** A thumbnail's or gallery item's media: https, or one of the message's files of a type it shows. */
+function media(value: unknown, at: string, state: LayoutState, kinds: { types: RegExp; what: string }): Record<string, unknown> {
+  const item = object(value, at);
+  const url = str(item.url, `${at}.url`, Limits.url);
+  let out: Record<string, unknown>;
+  if (url.startsWith("attachment://")) {
+    const name = url.slice("attachment://".length);
+    const type = state.files.get(name);
+    if (type === undefined) throw new ValidationError(`${at}.url names no file of this message (its files: ${[...state.files.keys()].join(", ") || "none"})`);
+    if (!kinds.types.test(type)) throw new ValidationError(`${at}.url is ${name} (${type}); it shows ${kinds.what}`);
+    state.shown.add(name);
+    out = { media: { url } };
+  } else {
+    out = { media: { url: httpsUrl(url, `${at}.url`) } };
+  }
+  const description = optStr(item.description, `${at}.description`, Limits.mediaDescription);
+  if (description) out.description = description;
+  if (bool(item.spoiler, `${at}.spoiler`)) out.spoiler = true;
+  return out;
+}
+
+const IMAGES = { types: /^image\//, what: "images" };
+const IMAGES_OR_VIDEOS = { types: /^(image|video)\//, what: "images and videos" };
+
+function text(content: unknown, at: string, state: LayoutState): Record<string, unknown> {
+  const value = str(content, at, Limits.layoutText);
+  state.chars += value.length;
+  return { type: ComponentType.TEXT_DISPLAY, content: value };
+}
+
+function layoutComponent(value: unknown, at: string, state: LayoutState, inContainer: boolean): Record<string, unknown> {
+  const item = object(value, at);
+  const allowed: readonly string[] = inContainer ? IN_CONTAINER : LAYOUT_TYPES;
+  if (item.type === "container" && inContainer) throw new ValidationError(`${at}: a container can't hold another container`);
+  if (item.type === "thumbnail") throw new ValidationError(`${at}: a thumbnail goes only in a section, as its accessory`);
+  if (item.type === "button" || SELECTS.includes(item.type as string)) throw new ValidationError(`${at}: a ${item.type} goes in a row ({ type: "row", components: [...] }) or, a button, as a section's accessory`);
+  if (typeof item.type !== "string" || !allowed.includes(item.type)) throw new ValidationError(`${at}.type must be one of ${allowed.map((type) => `"${type}"`).join(", ")}`);
+  state.components++;
+  switch (item.type) {
+    case "row": {
+      const built = row(item, at, state.customId, state.ctx);
+      state.components += built.components.length;
+      return built;
+    }
+    case "text":
+      fields(item, at, ["type", "content"]);
+      return text(item.content, `${at}.content`, state);
+    case "container": {
+      fields(item, at, ["type", "components", "accentColor", "spoiler"]);
+      const children = array(item.components, `${at}.components`, Limits.layoutComponents);
+      if (children.length === 0) throw new ValidationError(`${at}.components must not be empty`);
+      const out: Record<string, unknown> = { type: ComponentType.CONTAINER, components: children.map((c, i) => layoutComponent(c, `${at}.components[${i}]`, state, true)) };
+      if (item.accentColor !== undefined) {
+        const color = item.accentColor;
+        if (!Number.isInteger(color) || (color as number) < 0 || (color as number) > 0xffffff) throw new ValidationError(`${at}.accentColor must be an integer from 0 to 0xFFFFFF`);
+        out.accent_color = color;
+      }
+      if (bool(item.spoiler, `${at}.spoiler`)) out.spoiler = true;
+      return out;
+    }
+    case "section": {
+      fields(item, at, ["type", "text", "accessory"]);
+      const texts = typeof item.text === "string" ? [item.text] : array(item.text, `${at}.text`, Limits.sectionTexts);
+      if (texts.length === 0) throw new ValidationError(`${at}.text must not be empty`);
+      const out: Record<string, unknown> = {
+        type: ComponentType.SECTION,
+        components: texts.map((t, i) => text(t, typeof item.text === "string" ? `${at}.text` : `${at}.text[${i}]`, state)),
+      };
+      state.components += texts.length;
+      if (item.accessory === undefined) throw new ValidationError(`${at}.accessory is missing: a section has a thumbnail or a button beside its text (without one, use { type: "text" })`);
+      const accessory = object(item.accessory, `${at}.accessory`);
+      state.components++;
+      if (accessory.type === "button") out.accessory = button(accessory, `${at}.accessory`, state.customId, state.ctx);
+      else if (accessory.type === "thumbnail") {
+        fields(accessory, `${at}.accessory`, ["type", "url", "description", "spoiler"]);
+        out.accessory = { type: ComponentType.THUMBNAIL, ...media(accessory, `${at}.accessory`, state, IMAGES) };
+      } else throw new ValidationError(`${at}.accessory.type must be "thumbnail" or "button"`);
+      return out;
+    }
+    case "gallery": {
+      fields(item, at, ["type", "items"]);
+      const items = array(item.items, `${at}.items`, Limits.galleryItems);
+      if (items.length === 0) throw new ValidationError(`${at}.items must not be empty`);
+      return {
+        type: ComponentType.MEDIA_GALLERY,
+        items: items.map((m, i) => {
+          if (typeof m === "object" && m !== null) fields(m as Record<string, unknown>, `${at}.items[${i}]`, ["url", "description", "spoiler"]);
+          return media(m, `${at}.items[${i}]`, state, IMAGES_OR_VIDEOS);
+        }),
+      };
+    }
+    case "file": {
+      fields(item, at, ["type", "url", "spoiler"]);
+      const url = str(item.url, `${at}.url`, Limits.url);
+      const name = url.startsWith("attachment://") ? url.slice("attachment://".length) : null;
+      if (name === null) throw new ValidationError(`${at}.url must be attachment://<name> of one of the message's files (a file component shows only uploaded files)`);
+      if (!state.files.has(name)) throw new ValidationError(`${at}.url names no file of this message (its files: ${[...state.files.keys()].join(", ") || "none"})`);
+      state.shown.add(name);
+      return { type: ComponentType.FILE, file: { url }, ...(bool(item.spoiler, `${at}.spoiler`) ? { spoiler: true } : {}) };
+    }
+    case "separator": {
+      fields(item, at, ["type", "divider", "spacing"]);
+      const out: Record<string, unknown> = { type: ComponentType.SEPARATOR };
+      if (bool(item.divider, `${at}.divider`) === false) out.divider = false;
+      if (item.spacing !== undefined) {
+        if (item.spacing !== "small" && item.spacing !== "large") throw new ValidationError(`${at}.spacing must be "small" or "large"`);
+        out.spacing = item.spacing === "small" ? 1 : 2;
+      }
+      return out;
+    }
+  }
+  throw new ValidationError(`${at}.type is not a layout component`);
+}
+
+/** A layout message's components, as Discord takes them, with their limits: 40 components and 4000 characters of text in all. */
+function layout(value: unknown, ctx: Context, files: ReadonlyArray<Required<OutgoingFile>>): unknown[] {
+  const state: LayoutState = { customId: customIds(ctx), ctx, files: new Map(files.map((file) => [file.name, file.contentType])), shown: new Set(), components: 0, chars: 0 };
+  const top = array(value, "layout", Limits.layoutComponents);
+  if (top.length === 0) throw new ValidationError("layout must not be empty");
+  const built = top.map((c, i) => layoutComponent(c, `layout[${i}]`, state, false));
+  if (state.components > Limits.layoutComponents) throw new ValidationError(`layout has ${state.components} components (nested ones, a section's texts and accessory, a row's buttons count); the limit is ${Limits.layoutComponents}`);
+  if (state.chars > Limits.layoutText) throw new ValidationError(`layout's texts have ${state.chars} characters in all; the limit is ${Limits.layoutText}`);
+  files.forEach((file, i) => {
+    if (!state.shown.has(file.name)) throw new ValidationError(`files[${i}] "${file.name}" isn't shown: a layout message shows a file only where a file, gallery or thumbnail names it as attachment://${file.name}`);
+  });
+  return built;
+}
+
+/** For modals.ts: a component's fields, only those it takes. */
+export { fields as onlyFields };
 
 /** Validate a bot's message and build the Discord payload. Throws `ValidationError` with a message meant for the bot. */
 export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context): DiscordMessagePayload {
   const message: Record<string, unknown> = typeof input === "string" ? { content: input } : object(input, "message");
   const out: DiscordMessagePayload = { allowed_mentions: ALLOWED_MENTIONS };
-  if (message.content !== undefined) out.content = str(message.content, "content", Limits.content, { min: 0 });
-  if (message.files !== undefined) {
-    const files = checkFiles(message.files);
-    if (files.length) {
-      out.files = files;
-      out.attachments = files.map((file, id) => ({ id, filename: file.name }));
+  if (message.layout !== undefined) {
+    for (const field of ["content", "embeds", "components"]) {
+      if (message[field] !== undefined) throw new ValidationError(`a layout message has no ${field}: it is its layout only (text goes in { type: "text", content }, rows of buttons and selects in the layout)`);
     }
+  }
+  if (message.content !== undefined) out.content = str(message.content, "content", Limits.content, { min: 0 });
+  const files = message.files !== undefined ? checkFiles(message.files) : [];
+  if (files.length) {
+    out.files = files;
+    out.attachments = files.map((file, id) => ({ id, filename: file.name }));
+  }
+  if (message.layout !== undefined) {
+    out.components = layout(message.layout, ctx, files);
+    out.flags = MessageFlags.IS_COMPONENTS_V2;
   }
   if (message.embeds !== undefined) {
     const total = { chars: 0 };
@@ -248,8 +520,20 @@ export function toDiscordMessage(input: OutgoingMessage | string, ctx: Context):
   if (message.components !== undefined) out.components = components(message.components, ctx);
   if (bool(message.ephemeral, "ephemeral")) {
     if (!ctx.allowEphemeral) throw new ValidationError("ephemeral is only for replies to commands and interactions");
-    out.flags = MessageFlags.EPHEMERAL;
+    out.flags = (out.flags ?? 0) | MessageFlags.EPHEMERAL;
   }
-  if (!out.content && !out.embeds?.length && !out.components?.length && !out.files?.length) throw new ValidationError("a message needs content, embeds, components or files");
+  if (!out.content && !out.embeds?.length && !out.components?.length && !out.files?.length) throw new ValidationError("a message needs content, embeds, components or files (or a layout)");
   return out;
+}
+
+/** Whether a payload is a layout message's (IS_COMPONENTS_V2). */
+export const isLayout = (payload: Pick<DiscordMessagePayload, "flags">) => ((payload.flags ?? 0) & MessageFlags.IS_COMPONENTS_V2) !== 0;
+
+/**
+ * A payload as an edit's body. Whether it is ephemeral was settled when it was sent; a layout keeps its flag (setting
+ * it turns a message into a layout for good) and clears content and embeds, as Discord asks of a message becoming one.
+ */
+export function editBody(payload: Omit<DiscordMessagePayload, "files">): Omit<DiscordMessagePayload, "files"> {
+  const { flags: _, ...body } = payload;
+  return isLayout(payload) ? { ...body, content: null, embeds: [], flags: MessageFlags.IS_COMPONENTS_V2 } : body;
 }

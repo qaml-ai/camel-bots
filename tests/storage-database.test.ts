@@ -263,10 +263,47 @@ test("a call that arrives while the event commits is refused, and never reaches 
   await assert.rejects(db.exec("insert into kv values ('late', '1')"), /still running \(the event is committing\)/);
   await assert.rejects(db.begin(), /still running/);
   await assert.rejects(db.commitEvent(), /already committing/);
-  assert.deepEqual(await committing, { seq: 2 });
+  assert.deepEqual(await committing, { seq: 2, wrote: true });
   await takeover("bot");
   assert.equal(dump(file(b.dir, "bot")), dump(file(a.dir, "bot")));
   assert.doesNotMatch(dump(file(b.dir, "bot")), /late/);
+});
+
+test("a commit while a statement runs is refused and ends the event: the statement's writes are not kept", async () => {
+  const { a } = await single({ limits: { statementMs: 200 } });
+  const db = await a.store.open("bot");
+  await event(db, () => db.exec("create table t (id integer primary key, v text)"));
+  await db.beginEvent();
+  await db.exec("insert into t (v) values ('before')");
+  const slow = db.exec("insert into t (v) select 'slow' where (with recursive c(x) as (select 1 union all select x + 1 from c) select count(*) from c) > 0");
+  await assert.rejects(db.commitEvent(), /cannot commit while a statement runs/);
+  await assert.rejects(slow, StatementTimeout);
+  // The next event begins (it would wait forever on one left open).
+  assert.deepEqual((await event(db, () => db.query("select v from t", []))).result, []);
+});
+
+test("a delivery is recorded as its event commits, after a transaction the bot left open is rolled back, and a new owner reads it", async () => {
+  const { a, b, takeover } = await single();
+  const db = await a.store.open("bot");
+  await db.beginEvent();
+  assert.equal(await db.delivered("inbox:1"), false);
+  await db.exec("create table t (id integer primary key, v text)");
+  await db.exec("insert into t (v) values ('kept')");
+  await db.begin();
+  await db.exec("insert into t (v) values ('left open')");
+  assert.notEqual((await db.commitEvent({ delivery: "inbox:1" })).seq, null);
+  // Recorded alone, by an event that wrote nothing else; and again, which changes nothing and writes no record.
+  await db.beginEvent();
+  assert.notEqual((await db.commitEvent({ delivery: "turn:1" })).seq, null);
+  await db.beginEvent();
+  assert.equal((await db.commitEvent({ delivery: "inbox:1" })).seq, null);
+
+  const copy = await takeover("bot");
+  await event(copy, async () => {
+    assert.deepEqual([await copy.delivered("inbox:1"), await copy.delivered("turn:1"), await copy.delivered("inbox:2")], [true, true, false]);
+    assert.deepEqual(await copy.query("select v from t", []), [{ v: "kept" }]);
+  });
+  assert.equal(dump(file(b.dir, "bot")), dump(file(a.dir, "bot")));
 });
 
 test("storage errors carry their code; the bot's own SQL errors carry none of them", async () => {
@@ -295,4 +332,41 @@ test("a schema statement that changes nothing (create table if not exists) write
   assert.equal(seq, 2);
   const copy = await takeover("noop");
   await event(copy, async () => assert.deepEqual(await copy.query("select key, value from kv", []), [{ key: "a", value: "1" }]));
+});
+
+test("wrote: whether the event's own statements changed rows its commit kept (bot_events.worked), told by the commit; never its delivery's row, a schema change alone, a rolled-back or still-open transaction's rows, nor rows changed back", async () => {
+  const { a, takeover } = await single();
+  const db = await a.store.open("worker");
+  // Every event with a delivery, as the dispatcher's are: its row is camel's, and never makes the event one that wrote.
+  let delivered = 0;
+  const wrote = async (work: () => Promise<unknown>) => {
+    await db.beginEvent();
+    try { await work(); }
+    catch (error) { db.abortEvent(); throw error; }
+    return (await db.commitEvent({ delivery: `inbox:${++delivered}` })).wrote;
+  };
+  assert.equal(await wrote(async () => {}), false, "nothing but the delivery (its table made, its first row)");
+  assert.equal(await wrote(() => db.exec("create table xp (user text primary key not null, n integer not null)")), false, "a table made");
+  assert.equal(await wrote(() => db.query("select * from xp", [])), false, "a read");
+  assert.equal(await wrote(() => db.exec("insert into xp values (?, 1) on conflict (user) do update set n = n + 1", ["ana"])), true, "a row saved");
+  assert.equal(await wrote(() => db.exec("update xp set n = n where user = ?", ["ana"])), false, "a row set to what it was");
+  assert.equal(await wrote(async () => { await db.exec("insert into xp values ('bo', 1)"); await db.exec("delete from xp where user = 'bo'"); }), false, "a row made and gone again");
+  assert.equal(await wrote(async () => { await db.begin(); await db.exec("update xp set n = 50"); await db.rollback(); }), false, "a transaction rolled back");
+  assert.equal(await wrote(async () => { await db.begin(); await db.exec("update xp set n = 60"); }), false, "a transaction still open, which the commit rolls back");
+  assert.equal(await wrote(async () => { await db.begin(); await db.exec("update xp set n = 2"); await db.commit(); }), true, "a transaction committed");
+  // Rows before a schema change are a step of their own: they count too.
+  assert.equal(await wrote(async () => { await db.exec("update xp set n = 3"); await db.exec("create table other (id integer primary key)"); }), true, "rows, then a table");
+  assert.equal(await wrote(async () => { await db.exec("update xp set n = 4"); await db.begin(); await db.exec("update xp set n = 70"); }), true, "rows, then a transaction left open");
+  // Without a delivery too; and an event that wrote nothing at all has no record.
+  await db.beginEvent();
+  await db.exec("update xp set n = 5", []);
+  assert.deepEqual((await db.commitEvent()).wrote, true);
+  await db.beginEvent();
+  assert.deepEqual(await db.commitEvent(), { seq: null, wrote: false });
+  // What each kept is what replays: the rows and every delivery, on a new owner.
+  const copy = await takeover("worker");
+  await event(copy, async () => {
+    assert.deepEqual(await copy.query("select user, n from xp", []), [{ user: "ana", n: 5 }]);
+    assert.equal((await copy.query("select count(*) as n from _camel_deliveries", []))[0].n, delivered);
+  });
 });

@@ -165,7 +165,8 @@
 /*
  * The team's dashboard's charts (/ops): categorical slots in a fixed order, a status red for failures, and recessive
  * grid and axis lines. Each mode has its own steps (checked for colour-blind separation against its card surface);
- * the app shows the dark ones, on Discord's dark card.
+ * the app shows the dark ones, on Discord's dark card. --chart-6 (violet) is stacked between 2 and 3 in Bot activity
+ * ("Worked quietly"): the stack's order checked too; a green there failed beside orange and aqua.
  */
 :root {
   --chart-1: #2a78d6;
@@ -173,6 +174,7 @@
   --chart-3: #1baf7a;
   --chart-4: #eda100;
   --chart-5: #e87ba4;
+  --chart-6: #4a3aa7;
   --chart-other: #898781;
   --chart-critical: #d03b3b;
   --chart-grid: oklch(0.92 0.004 286.32);
@@ -184,6 +186,7 @@
   --chart-3: #199e70;
   --chart-4: #c98500;
   --chart-5: #d55181;
+  --chart-6: #9085e9;
   --chart-other: #898781;
   --chart-critical: #d03b3b;
   --chart-grid: rgb(255 255 255 / 7%);

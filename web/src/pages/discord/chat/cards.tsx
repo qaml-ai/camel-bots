@@ -8,7 +8,7 @@ import { BotPicture } from "@/components/discord/bot-picture";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { approvalWords, closedWords } from "@/lib/approval";
-import { botById, findBot } from "@/lib/cards";
+import { appBot, botById, findBot } from "@/lib/cards";
 import { type CardKind, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
@@ -207,8 +207,8 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
   const input = part.state === "input_required" ? part.input : undefined;
   const args = (input?.detail.arguments ?? part.args ?? {}) as Record<string, unknown>;
   const data = part.result?.data as Record<string, unknown> | undefined;
-  const bot = botById(bots, args.bot) ?? botById(bots, (data?.bot as { id?: unknown } | undefined)?.id);
   const tool = input?.detail.tool ?? part.name;
+  const bot = botById(bots, args.bot) ?? appBot(bots, args.app) ?? botById(bots, (data?.bot as { id?: unknown } | undefined)?.id);
   const words = approvalWords(tool, args, bot, data);
   const outcome = inputOutcome(part);
   const { problem, answer } = useAnswer(chat);

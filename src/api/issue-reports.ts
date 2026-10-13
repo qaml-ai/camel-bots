@@ -5,9 +5,10 @@ import { redactTokens } from "../discord/apps.ts";
 
 /**
  * Bug reports and feedback about camel-bots itself, which camel-builder sends for its person (report_issue,
- * src/api/builder.ts). Each is stored first (issue_reports), then emailed to the team (ISSUE_REPORT_TO) through a
- * Mailer: the email never holds up or fails the call. One that fails is logged (`issue_report_email_failed`) and tried
- * again once a while later, and with the next report (EMAIL_ATTEMPTS in all). Without a mailer, reports are stored only.
+ * src/api/builder.ts). Each is stored first (issue_reports), and the watcher's daily digest lists it (src/ops/watcher.ts).
+ * With `to` set (production leaves it unset), each is also emailed through a Mailer: the email never holds up or fails
+ * the call. One that fails is logged (`issue_report_email_failed`) and tried again once a while later, and with the next
+ * report (EMAIL_ATTEMPTS in all).
  *
  * What a report carries beyond what the agent wrote is attached here, never taken from the call's arguments: the user,
  * the bot (when the agent named one of theirs), the agent, the release and node, and the turn's recent tool calls.
@@ -45,7 +46,7 @@ export function sesMailer(client = new SESv2Client({})): Mailer {
 
 export interface IssueReportsConfig {
   db: Db;
-  /** Where reports are emailed (ISSUE_REPORT_TO, comma separated), from whom (ISSUE_REPORT_FROM), and how. */
+  /** Where each report is emailed (comma separated; unset in production, where the daily digest lists them), from whom (ISSUE_REPORT_FROM), and how. */
   to?: string;
   from?: string;
   mailer?: Mailer;

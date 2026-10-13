@@ -2,8 +2,9 @@
 // roles' and the member's own overwrites; and what of View Channel, Send Messages and Read Message History it lacks.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Permissions } from "../src/discord/api.ts";
+import { Permissions, isObfuscated } from "../src/discord/api.ts";
 import { channelPermissions, missingIn } from "../src/discord/reach.ts";
+import { channelVisibility } from "../src/discord/visibility.ts";
 
 const GUILD = "100000000000000001";
 const ROLE = "800000000000000001";
@@ -32,4 +33,19 @@ test("a bot's channel permissions follow Discord's order", () => {
   assert.deepEqual(missing([role(GUILD, all)], [overwrite("700000000000000002", 1, 0n, HISTORY)]), []);
   // Administrator passes every overwrite.
   assert.deepEqual(missing([role(GUILD, 0n), role(ROLE, ADMINISTRATOR)], [hidden, overwrite(ME.id, 1, 0n, all)]), []);
+});
+
+test("channels sent obfuscated (from 2026-11-16, for channels the app can't view) are told by their flag, never by a name read from them", () => {
+  const hidden = { id: "200000000000000001", guild_id: GUILD, type: 0, name: "___hidden___", flags: 1 << 17 };
+  const open = { id: "200000000000000002", guild_id: GUILD, type: 0, name: "general", flags: 0 };
+  assert.equal(isObfuscated(hidden), true);
+  assert.equal(isObfuscated({ ...hidden, flags: 0 }), true, "the placeholder name, should the flag be missing");
+  assert.equal(isObfuscated({ ...open, flags: 1 << 4 }), false);
+  assert.equal(isObfuscated(null), false);
+  assert.deepEqual(channelVisibility("GUILD_CREATE", { id: GUILD, channels: [hidden, open] }), { guild: GUILD, complete: true, hidden: [hidden.id], visible: [open.id] });
+  assert.equal(channelVisibility("GUILD_CREATE", { id: GUILD, unavailable: true }), null, "an outage says nothing");
+  assert.deepEqual(channelVisibility("CHANNEL_UPDATE", hidden), { guild: GUILD, hidden: [hidden.id], visible: [], complete: false });
+  assert.deepEqual(channelVisibility("CHANNEL_CREATE", open), { guild: GUILD, hidden: [], visible: [open.id], complete: false });
+  assert.equal(channelVisibility("CHANNEL_UPDATE", { ...open, guild_id: undefined }), null, "a DM channel");
+  assert.equal(channelVisibility("MESSAGE_CREATE", open), null);
 });

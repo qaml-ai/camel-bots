@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { HANDLERS, type BotManifest, type BotToolSpec, type HandlerName } from "../types.ts";
+import { modalProblems } from "../discord/modals.ts";
+import { MODAL_NAME } from "../discord/validate.ts";
+import { Limits } from "../discord/api.ts";
+import { COMMAND_PERMISSIONS, HANDLERS, type BotModal, type BotManifest, type BotToolSpec, type HandlerName } from "../types.ts";
 import { type CodeExecutor } from "./codemode.ts";
 import { errorText } from "./rpc.ts";
 import { BUNDLE_LIMITS, BundleError, builds as processBuilds, problem, type Builds } from "./build.ts";
@@ -9,12 +12,20 @@ export { BUNDLE_LIMITS, BundleError };
 
 const name = z.string().regex(/^[-_\p{Ll}\p{N}]{1,32}$/u, "lowercase letters, digits, - and _, at most 32");
 const description = z.string().min(1).max(100);
+const MODAL_LIMIT = Limits.modals;
+/** An attachment option's file type: one of Discord's groups, or a dot-prefixed extension. */
+const FILE_TYPE = /^(image|video|audio|\.[A-Za-z0-9]{1,16})$/;
 const unique = (entries: { name: string }[]) => new Set(entries.map(entry => entry.name)).size === entries.length;
 
 /** What a bot may declare of agents and tools (docs/agents.md). */
 export const AGENT_LIMITS = Object.freeze({
   agents: 8, instructions: 30_000, tools: 32, maxSeconds: 1_800, toolSchemaBytes: 8 * 1024, toolsBytes: 48 * 1024,
   toolTimeoutMs: { default: 30_000, max: 120_000 },
+});
+
+/** A form (a modal), checked as the edge builds it for Discord (src/discord/modals.ts): one rule, one message. */
+const form = z.custom<BotModal>().superRefine((value, ctx) => {
+  for (const message of modalProblems("modal", value)) ctx.addIssue({ code: "custom", message: message.replace(/^modal\.?/, "") || message });
 });
 
 /** BotManifest as Discord takes it: command and option names and descriptions, and at most 25 of each list. */
@@ -25,24 +36,17 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
     options: z.array(z.strictObject({
       name,
       description,
-      type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "attachment"]),
+      type: z.enum(["string", "integer", "number", "boolean", "user", "channel", "role", "mentionable", "attachment"]),
       required: z.boolean().optional(),
       choices: z.array(z.strictObject({ name: z.string().min(1).max(100), value: z.union([z.string().max(100), z.number()]) })).max(25).optional(),
-    })).max(25).optional(),
+      fileTypes: z.array(z.string().regex(FILE_TYPE, "image, video, audio, or an extension such as .pdf")).min(1).max(10).optional(),
+    }).refine(option => !option.fileTypes || option.type === "attachment", "only attachment options have fileTypes")).max(25).optional(),
     ephemeral: z.boolean().optional(),
-    modal: z.strictObject({
-      title: z.string().min(1).max(45),
-      fields: z.array(z.strictObject({
-        id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/, "letters, digits, - and _, at most 40"),
-        label: z.string().min(1).max(45),
-        style: z.enum(["short", "paragraph"]).optional(),
-        required: z.boolean().optional(),
-        placeholder: z.string().max(100).optional(),
-        min: z.number().int().min(0).max(4000).optional(),
-        max: z.number().int().min(1).max(4000).optional(),
-      })).min(1).max(5).refine(fields => new Set(fields.map(field => field.id)).size === fields.length, "field ids must be unique"),
-    }).optional(),
+    requires: z.array(z.enum(COMMAND_PERMISSIONS)).min(1).refine(list => new Set(list).size === list.length, "permissions must be unique").optional(),
+    modal: z.union([z.string().regex(MODAL_NAME, "the name of one of the manifest's modals"), form]).optional(),
   }).refine(command => !(command.modal && command.options?.length), "a command with a modal has no options")).max(25).refine(unique, "command names must be unique").optional(),
+  modals: z.record(z.string().regex(MODAL_NAME, "lowercase letters, digits, - and _, at most 32"), form)
+    .refine(modals => Object.keys(modals).length <= MODAL_LIMIT, `at most ${MODAL_LIMIT} modals`).optional(),
   schedules: z.array(z.strictObject({
     name: z.string().min(1).max(64),
     every: z.union([
@@ -67,6 +71,12 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
   roles: z.boolean().optional(),
   reactions: z.boolean().optional(),
   members: z.boolean().optional(),
+}).superRefine((manifest, ctx) => {
+  for (const [i, command] of (manifest.commands ?? []).entries()) {
+    if (typeof command.modal === "string" && !manifest.modals?.[command.modal]) {
+      ctx.addIssue({ code: "custom", path: ["commands", i, "modal"], message: `the manifest has no modal "${command.modal}" (add it to modals)` });
+    }
+  }
 });
 
 const ToolSpecSchema = z.strictObject({

@@ -47,6 +47,12 @@ export interface RunResult {
   output?: unknown;
 }
 
+/**
+ * A model in camelRun's catalog, as GET /v1/models answers it (the fields read here): `id` as "provider/model-id",
+ * whether the tenant has a key for it, whether it reasons, its most output tokens, and its prices in USD per million tokens.
+ */
+export interface CamelRunModel { id: string; available?: boolean; reasoning?: boolean; maxTokens?: number; cost?: { input?: number; output?: number } }
+
 /** One frame of an agent's event stream, from a long poll. */
 export interface EventFrame { id: string; data: Record<string, any> }
 
@@ -144,6 +150,11 @@ export class CamelRun {
     const month = now.toISOString().slice(0, 7);
     const usage = await this.call<{ days?: Array<{ day: string; cost: number }> }>("GET", `/v1/usage?days=${now.getUTCDate()}`);
     return (usage?.days ?? []).filter(entry => entry.day.startsWith(month)).reduce((sum, entry) => sum + Number(entry.cost || 0), 0);
+  }
+
+  /** The catalog's models this tenant has a key for (GET /v1/models?available=true): `id` is what a run's `model` takes. */
+  async models(signal?: AbortSignal): Promise<CamelRunModel[]> {
+    return (await this.call<CamelRunModel[]>("GET", "/v1/models?available=true", signal ? { signal } : {})) ?? [];
   }
 
   /** Stop the agent's running turn and the ones queued behind it. */

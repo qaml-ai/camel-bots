@@ -18,6 +18,7 @@ import { guildDetails, type GuildDetails } from "./guilds.ts";
 import { MEMBER_TYPES, REACTION_TYPES, routeMember, routeReaction, type RawMemberEvent, type RawReaction } from "./guild-events.ts";
 import { BUILDER, dmTarget, routeMessage } from "./messages.ts";
 import type { ThreadMap } from "./threads.ts";
+import { channelVisibility, type ChannelVisibility } from "./visibility.ts";
 import type { DiscordRest } from "./rest.ts";
 import type { GatewaySession, GatewaySessionStore } from "./gateway-state.ts";
 
@@ -55,13 +56,30 @@ export class IdentifyQueue {
   }
 }
 
-/** What the bot shows on Discord: online, with a custom status when `activity` is set. */
+export const PRESENCE_STATUSES = ["online", "idle", "dnd", "invisible"] as const;
+export type PresenceStatus = (typeof PRESENCE_STATUSES)[number];
+/** Activity kinds, with Discord's number for each. `custom` is a custom status: the text alone, no verb. */
+export const ACTIVITY_TYPES = { playing: 0, streaming: 1, listening: 2, watching: 3, custom: 4, competing: 5 } as const;
+export type ActivityType = keyof typeof ACTIVITY_TYPES;
+
+/**
+ * What the bot shows on Discord: its status (online unless said), and `activity` as a custom status, or as `type` says
+ * ("Playing <activity>"). `url`: a streaming activity's link (Discord shows the stream only for twitch.tv and youtube.com).
+ */
 export interface Presence {
   activity: string | null;
+  status?: PresenceStatus;
+  type?: ActivityType;
+  url?: string | null;
 }
 
-function presencePayload(presence: Presence) {
-  return { since: null, status: "online", afk: false, activities: presence.activity ? [{ name: "Custom Status", type: 4, state: presence.activity }] : [] };
+/** The presence as the gateway takes it (IDENTIFY's `presence`, and PRESENCE_UPDATE). */
+export function presencePayload(presence: Presence) {
+  const type = presence.type ?? "custom";
+  const activity = !presence.activity ? null
+    : type === "custom" ? { name: "Custom Status", type: ACTIVITY_TYPES.custom, state: presence.activity }
+    : { name: presence.activity, type: ACTIVITY_TYPES[type], ...(type === "streaming" && presence.url ? { url: presence.url } : {}) };
+  return { since: null, status: presence.status ?? "online", afk: false, activities: activity ? [activity] : [] };
 }
 
 export interface ShardOptions {
@@ -503,7 +521,8 @@ export const dispatchKey = (type: string, meta?: DispatchMeta) =>
  * The edge's dispatch handler: messages become `MessageEvent`s for their bots, reactions and members joining and
  * leaving `ReactionEvent`s and `MemberEvent`s (guild-events.ts); GUILD_CREATE and GUILD_DELETE track installs (a
  * GUILD_DELETE with `unavailable` is an outage, not a removal), and GUILD_CREATE and GUILD_UPDATE keep the server's
- * details for the team (guilds.ts); channel and thread events feed `threads`.
+ * details for the team (guilds.ts); channel and thread events feed `threads`, and which channels the app can't view
+ * (visibility.ts).
  */
 export function gatewayHandler(options: {
   directory: BotDirectory;
@@ -537,6 +556,10 @@ export function gatewayHandler(options: {
     if (options.claim && !(await options.claim(key))) return;
     for (const event of events) await Promise.resolve(options.dispatch(event)).catch(onError);
   };
+  /** Channels bound bots can't view, as the shared gateway sends them (visibility.ts). */
+  const seen = async (visibility: ChannelVisibility | null) => {
+    if (visibility) await options.directory.channelVisibility?.(null, visibility);
+  };
   const me = async (): Promise<Snowflake | null> => {
     if (!appUserId && options.self) {
       looking ??= options.self().finally(() => (looking = null));
@@ -560,14 +583,16 @@ export function gatewayHandler(options: {
     if (type === "GUILD_CREATE" || type === "GUILD_UPDATE") {
       // Read here, not in `run`: its closure would keep the whole payload until the write is done. Nothing it reads
       // can throw out of the handler.
-      let guild: { id: Snowflake; name: string; details: GuildDetails } | null = null;
+      let guild: { id: Snowflake; name: string; details: GuildDetails; visibility: ChannelVisibility | null } | null = null;
       try {
         const d = (data ?? {}) as { id?: unknown; name?: string; unavailable?: boolean };
-        if (!d.unavailable && isSnowflake(d.id)) guild = { id: d.id, name: d.name ?? "", details: guildDetails(data) };
+        if (!d.unavailable && isSnowflake(d.id)) guild = { id: d.id, name: d.name ?? "", details: guildDetails(data), visibility: channelVisibility(type, data) };
       } catch (error) {
         onError(error);
       }
-      return guild ? installed(guild.id, guild.name, guild.details) : Promise.resolve();
+      if (!guild) return Promise.resolve();
+      const { id, name, details, visibility } = guild;
+      return installed(id, name, details).then(() => seen(visibility)).catch(onError);
     }
     const run = async () => {
       switch (type) {
@@ -596,6 +621,9 @@ export function gatewayHandler(options: {
           }
           return deliver(`MESSAGE_CREATE:${message.id}`, await routeMessage(options.directory, appUserId!, data as RawMessage, options.threads));
         }
+        case "CHANNEL_CREATE":
+        case "CHANNEL_UPDATE":
+          return seen(channelVisibility(type, data));
         case "GUILD_DELETE": {
           const guild = data as { id: Snowflake; unavailable?: boolean };
           if (!guild.unavailable) await options.directory.guildRemoved(guild.id);
