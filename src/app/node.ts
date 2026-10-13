@@ -127,7 +127,7 @@ export interface NodeConfig {
    * Operations (src/ops; docs/operations/observability.md): the operator API at /ops/ when `token` is set (OPS_TOKEN),
    * and the watcher, which emails `alertTo` (support@camelai.com by default) through issueReports' mailer and sender.
    * `watch: false` turns the watcher off (tests run it by hand). With `web`, the team's read-only MCP endpoint at
-   * /ops/mcp (src/ops/mcp.ts), for the Discord user ids `mcpUsers` (OPS_MCP_USERS; Miguel and Illiana by default).
+   * /ops/mcp (src/ops/mcp.ts), for the Discord user ids `mcpUsers` (OPS_MCP_USERS; Miguel, Illiana and lettucee by default).
    * `readTokens` (OPS_READ_TOKEN) open GET /api/ops/:tool, and only that, to a bearer, `readTokensPerMinute` (60) a minute
    * each (src/ops/read-tokens.ts).
    */

@@ -281,7 +281,7 @@ tools live, on each viewer's own connection. To add it, once per person:
 3. **Connect**: sign in to camelBots with Discord and **Allow**. The consent page says "read camelBots' production
    operations data".
 
-Only the Discord user ids in `OPS_MCP_USERS` (comma separated; Miguel's and Illiana's when it is unset) get past the
+Only the Discord user ids in `OPS_MCP_USERS` (comma separated; Miguel's, Illiana's and lettucee's when it is unset) get past the
 consent page and the endpoint; everyone else gets a 403. The list is checked on every request, so taking someone off
 ends their access at the next deploy. It signs in with the same OAuth server as `/mcp` (src/api/oauth.ts), but a grant
 is for one resource (`mcp_grants.resource`): a `/mcp` token is refused at `/ops/mcp` and an `/ops/mcp` token at `/mcp`.
