@@ -465,7 +465,7 @@ export class DiscordApps {
   /** What a token belongs to, and whether `owner` may connect it (throws `AppError` when not). Nothing is saved. */
   async inspect(owner: string, token: string): Promise<AppInspection> {
     const found = await inspectToken(token, this.#options.apiBase ? { apiBase: this.#options.apiBase } : {});
-    if (found.applicationId === this.#options.sharedApplicationId) throw new AppError("reserved", 400, "That's the camel app's own token.");
+    if (found.applicationId === this.#options.sharedApplicationId) throw new AppError("reserved", 400, "That's the token of Camel's app, not one of yours.");
     if (!found.owners.includes(owner)) {
       throw new AppError("not_owner", 403, "This application belongs to another Discord account. Sign in with the account that owns it (or is on its team as an admin or developer).");
     }
@@ -978,7 +978,7 @@ export class DiscordApps {
   async remove(owner: string, applicationId: Snowflake): Promise<{ madeWith: MadeWithRemoval }> {
     const app = await this.get(owner, applicationId);
     if (!app) throw new AppError("not_found", 404, "No such Discord application");
-    if (app.bot) throw new AppError("attached", 409, "A bot runs under this application: move it back to the camel app first.");
+    if (app.bot) throw new AppError("attached", 409, "A bot runs under this application: move it back to Camel's app first.");
     if (app.status === "ready") {
       try {
         const { rest } = await this.client(applicationId);

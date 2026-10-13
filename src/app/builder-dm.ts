@@ -469,7 +469,7 @@ export class BuilderDm {
         ...(tool === "publish_bot" && typeof args.version === "number" ? [`-# Version ${args.version} again`] : []),
         ...(typeof args.summary === "string" && args.summary.trim() ? [`> ${clipText(args.summary.trim(), 300)}`] : []),
         ...(tool === "delete_bot" ? ["-# Its code, versions and data go for good."] : []),
-        ...(tool === "remove_app" ? [app?.bot ? `-# @${app.bot} moves to the camel app, in no server: its code, versions and data stay.` : "-# It stops counting toward your 5 apps."] : []),
+        ...(tool === "remove_app" ? [app?.bot ? `-# @${app.bot} moves to Camel's app, in no server: its code, versions and data stay.` : "-# It stops counting toward your 5 apps."] : []),
         ...(tool === "uninstall" && typeof args.channel === "string" && /^\d{15,21}$/.test(args.channel) ? [`-# From <#${args.channel}>: it stops reading and answering there.`] : []),
       ];
       return {

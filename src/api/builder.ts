@@ -1566,7 +1566,7 @@ export class Builder {
     const found = await this.botFor(owner, ref);
     const listed = await this.config.bots.get(owner, found.id);
     if (!listed.app) {
-      throw new Error(`@${found.name} runs on the camel app: request_install shows the person Discord's screen to pick a server and channel, or they run /camel add bot:${found.name} in the channel (with Manage Server or Manage Channels there)`);
+      throw new Error(`@${found.name} runs on Camel's app: request_install shows the person Discord's screen to pick a server and channel, or they run /camel add bot:${found.name} in the channel (with Manage Server or Manage Channels there)`);
     }
     if (listed.app.status !== "ready") throw new Error(`${listed.app.name} needs a new bot token first (request_bot_token with app ${listed.app.id})`);
     return { ...found, app: listed.app, released: listed.releasedVersion !== null, bindings: listed.bindings };
@@ -2032,7 +2032,7 @@ export class Builder {
         input: schema.Object({ bot: schema.Optional(bot), app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
-          const target = await this.appFor(owner, args, name => `${name} runs on the camel app, which has Message Content already: nothing to switch on`);
+          const target = await this.appFor(owner, args, name => `${name} runs on Camel's app, which has Message Content already: nothing to switch on`);
           const app = await this.appsOn().enableMessageContent(owner, target.app.applicationId);
           return { ...(target.bot ? { bot: target.bot } : {}), app: this.appBrief(app) };
         },
@@ -2045,7 +2045,7 @@ export class Builder {
           const caller = await this.approvedCaller(context.identity);
           return this.once(context, caller, "enable_server_members", async () => {
             const found = await this.botById(caller.owner, args.bot);
-            const target = await this.appFor(caller.owner, { bot: found.id }, name => `${name} runs on the camel app, whose Server Members intent is camel's to ask Discord for: move it to its own app (switch_app) to switch it on`);
+            const target = await this.appFor(caller.owner, { bot: found.id }, name => `${name} runs on Camel's app, whose Server Members intent is Camel's to ask Discord for: move it to its own app (switch_app) to switch it on`);
             const app = await this.appsOn().enableServerMembers(caller.owner, target.app.applicationId);
             return { bot: found, app: this.appBrief(app) };
           }, async kept => kept);
@@ -2065,7 +2065,7 @@ export class Builder {
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           if ([args.description, args.activity, args.status, args.activityType, args.url].every(value => value === undefined)) throw new Error("Nothing to change: pass description, activity, status, activityType or url");
-          const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on the camel app: its name, picture, banner and About me in its servers are its look, set with set_bot_profile; its status and activity are camelBot's, shared by every Camel bot`);
+          const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on Camel's app: its name, picture, banner and About me in its servers are its look, set with set_bot_profile; its status and activity are camelBot's, shared by every Camel bot`);
           const app = await bots.updateApp(owner, target.app.applicationId, {
             ...(args.description !== undefined ? { description: args.description } : {}), ...(args.activity !== undefined ? { activity: args.activity || null } : {}),
             ...(args.status !== undefined ? { presenceStatus: args.status } : {}), ...(args.activityType !== undefined ? { activityType: args.activityType } : {}),
@@ -2092,7 +2092,7 @@ export class Builder {
           return this.once(context, caller, "set_app_pictures", async () => {
             // A bot by its id only, as the approved tools take it.
             const bot = args.bot === undefined ? undefined : (await this.botById(caller.owner, args.bot)).id;
-            const target = await this.appFor(caller.owner, { bot, app: args.app }, name => `${name} runs on the camel app, whose picture in Discord is camelBot's: set_bot_profile gives it a look in its servers`);
+            const target = await this.appFor(caller.owner, { bot, app: args.app }, name => `${name} runs on Camel's app, whose picture in Discord is camelBot's: set_bot_profile gives it a look in its servers`);
             const picture = (path: string | undefined, kind: "picture" | "banner") => this.lookPicture(caller.agent, path, kind, MAX_IMAGE_BYTES, { own: true });
             const [avatar, banner] = [await picture(args.avatar, "picture"), await picture(args.banner, "banner")];
             const app = await bots.updateApp(caller.owner, target.app.applicationId, { ...(avatar !== undefined ? { avatar } : {}), ...(banner !== undefined ? { banner } : {}) });
@@ -2200,7 +2200,7 @@ export class Builder {
               removed: { id: app.applicationId, name: app.name, status: app.status },
               // Its token didn't work, so the line Camel added may still be on the app: the person can take it off.
               ...(madeWith === "unreachable" ? { aboutMe: `Camel couldn't reach ${app.name} to take "${MADE_WITH_LINE}" off its About me. Tell the person: if it's still there, they can delete it in Discord's developer portal, on the app's General Information page.` } : {}),
-              ...(bot ? { bot: { ...bot, app: null, servers: 0, next: "It is on the camel app in no server now: request_install adds it to a server again, or switch_app moves it to another of their apps" } } : {}),
+              ...(bot ? { bot: { ...bot, app: null, servers: 0, next: "It is on Camel's app in no server now: request_install adds it to a server again, or switch_app moves it to another of their apps" } } : {}),
             };
           }, async kept => ({ ...kept, counted: await this.appsOn().counted(caller.owner), max: MAX_APPS_PER_OWNER }));
         },

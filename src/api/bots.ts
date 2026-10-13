@@ -577,7 +577,7 @@ export class Bots {
       // change by renaming the app; a prefix overlap or a full server needs it out of that server.
       if (!app && error instanceof BindingConflict && error.collision) {
         const fix = error.collision === "name" ? "Rename its Discord app first (its name follows the app's), or take it out of that server" : "Take it out of that server first";
-        throw new ApiError(409, "conflict", `It can't go back to the camel app: ${error.message}. ${fix}, then move it back.`);
+        throw new ApiError(409, "conflict", `It can't go back to Camel's app: ${error.message}. ${fix}, then move it back.`);
       }
       throw this.refused(error, bot);
     }

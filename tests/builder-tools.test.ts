@@ -270,7 +270,7 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   assert.equal(bosApp.description, "");
 
   // Message Content, on the bot's own app or one named; the camel app's bots have it.
-  assert.match((await tool("enable_message_content", { bot: "dicey-bot" })).value, /runs on the camel app, which has Message Content already/);
+  assert.match((await tool("enable_message_content", { bot: "dicey-bot" })).value, /runs on Camel's app, which has Message Content already/);
   const content = (await tool("enable_message_content", { app: diceyApp.id })).value;
   assert.deepEqual([content.app.id, content.app.messageContent], [diceyApp.id, true]);
   assert.match((await tool("enable_message_content", { bot: "dicey-bot", app: diceyApp.id })).value, /not both/);
@@ -285,7 +285,7 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   assert.equal(members.error, false, members.value);
   assert.deepEqual([members.value.bot, members.value.app.id, members.value.app.serverMembers], [{ id: pebble, name: "pebble-rock" }, pebbleApp.id, true]);
   assert.equal(pebbleApp.flags & (1 << 15), 1 << 15);
-  assert.match((await tool("enable_server_members", { bot: dice }, { key: "members-2", approvedBy: approved })).value, /runs on the camel app, whose Server Members intent is camel's to ask Discord for/);
+  assert.match((await tool("enable_server_members", { bot: dice }, { key: "members-2", approvedBy: approved })).value, /runs on Camel's app, whose Server Members intent is Camel's to ask Discord for/);
   assert.match((await tool("enable_server_members", { bot: pebble }, { as: asBo, key: "members-3", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No bot/);
   assert.match((await tool("enable_server_members", { bot: pebble }, { key: "members-4", approvedBy: { via: "api", from: USERS.bo.id } })).value, /needs the person's own approval/);
 
@@ -305,8 +305,8 @@ test("own apps: listed with their bots; a bot switched onto one (renamed, with t
   const playing = (await tool("update_app_profile", { app: pebbleApp.id, activityType: "playing" })).value.app;
   assert.deepEqual([playing.activityType, playing.url], ["playing", null]);
   // On the camel app its look is set_bot_profile's, and its presence is camel's.
-  assert.match((await tool("update_app_profile", { bot: "dicey-bot", status: "idle" })).value, /runs on the camel app: .* set with set_bot_profile; its status and activity are camelBot's, shared by every Camel bot/);
-  assert.match((await tool("update_app_profile", { bot: "dicey-bot", description: "x" })).value, /runs on the camel app: its name, picture, banner and About me in its servers are its look, set with set_bot_profile/);
+  assert.match((await tool("update_app_profile", { bot: "dicey-bot", status: "idle" })).value, /runs on Camel's app: .* set with set_bot_profile; its status and activity are camelBot's, shared by every Camel bot/);
+  assert.match((await tool("update_app_profile", { bot: "dicey-bot", description: "x" })).value, /runs on Camel's app: its name, picture, banner and About me in its servers are its look, set with set_bot_profile/);
   assert.match((await tool("update_app_profile", { description: "x" })).value, /Pass bot .* or app \(list_apps\)$/);
 });
 

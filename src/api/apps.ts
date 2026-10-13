@@ -63,7 +63,7 @@ function messagesHealth(app: Pick<AppRecord, "applicationId" | "name" | "status"
   if (app.status === "deleted") {
     return {
       messages: "not arriving" as const,
-      problem: `${app.name} was deleted on Discord (in the Developer Portal), so its bot is offline and can't come back under it. The person removes it (remove_app, or Remove app on the bot's page), which frees its place among their apps; a bot it ran keeps its code and history and can move to the camel app or another of their apps (switch_app).`,
+      problem: `${app.name} was deleted on Discord (in the Developer Portal), so its bot is offline and can't come back under it. The person removes it (remove_app, or Remove app on the bot's page), which frees its place among their apps; a bot it ran keeps its code and history and can move to Camel's app or another of their apps (switch_app).`,
     };
   }
   if (app.status === "disabled") return { messages: "not arriving" as const, problem: `${app.name} is disabled${app.statusDetail ? `: ${app.statusDetail}` : ""}.` };
