@@ -154,17 +154,15 @@ export function identityOf(bots: ServerBot[]): ServerBot | null {
 }
 
 /**
- * The other bot whose look a server shows once `bot` has a look of its own, or null: its own look would show, or
- * which was added first isn't known (say nothing). With a look already, it's what shows now. Without one, only another
- * bot with a look that was added there, at a known time, before this bot's known time (migrations/074's add order).
+ * The other bot whose look a server shows once `bot` has a look of its own, or null: its own look would show. It's
+ * the one the rule (byAdded) ranks first among the bots there with a look, this one counted as having one: with a
+ * look already, what shows now; without, another bot with a look that the rule puts ahead of it, an unknown add time
+ * included (it sorts first, as identityOf picks).
  */
 export function lookAhead(bots: ServerBot[], bot: string): ServerBot | null {
-  const self = bots.find(entry => entry.bot === bot);
-  if (!self) return null;
+  if (!bots.some(entry => entry.bot === bot)) return null;
   const first = identityOf(bots.map(entry => entry.bot === bot ? { ...entry, hasProfile: true } : entry));
-  if (!first || first.bot === bot) return null;
-  if (self.hasProfile) return first;
-  return first.boundAt && self.boundAt && first.boundAt.getTime() < self.boundAt.getTime() ? first : null;
+  return first && first.bot !== bot ? first : null;
 }
 
 /**
@@ -241,8 +239,8 @@ export interface ServerStatus {
   /** When the bot asked about isn't the one shown: why, and what would change it. */
   notShown: string | null;
   /**
-   * Once this bot has a look of its own, the other bot whose look still shows here (lookAhead): it surely was added
-   * first. Null: this bot's own would show, or which was added first isn't known.
+   * Once this bot has a look of its own, the other bot whose look still shows here (lookAhead): the rule puts it
+   * first. Null: this bot's own would show.
    */
   withLook: { id: string; name: string } | null;
   /**

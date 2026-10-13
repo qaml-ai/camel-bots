@@ -14,7 +14,7 @@ it("names only the servers where another bot's look shows", () => {
   expect(otherLooks([server("Dice Goblins", "goblin-gm"), server("Book Club", "penny"), server("Den", "penny")], "mochi")).toBe("Dice Goblins, Book Club and Den, where other bots' looks show");
 });
 
-it("for a first look, names the servers where another bot with a look was surely added first, and only those", () => {
+it("for a first look, names the servers where another bot with a look counts as added first, and only those", () => {
   const ahead = (guildName: string, name: string | null) => ({ ...server(guildName, "goblin-gm"), withLook: name ? { id: name, name } : null });
   expect(otherLooksOnceSet([ahead("Cozy Corner", null)])).toBeNull();
   // From an API before withLook: nothing.

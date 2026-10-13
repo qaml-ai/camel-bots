@@ -66,14 +66,19 @@ test("a server's identity: the first bot added there with a profile, else none",
   assert.equal(identityOf([mochi, old])?.bot, old.bot);
   assert.equal(identityOf([old, mochi, older])?.bot, older.bot);
   // Whose look shows once a bot has its own (lookAhead): with one already, the identity; without, another bot with a
-  // look only when both add times are known and it was added first; else nothing is said.
+  // look that the rule puts ahead of it.
   assert.equal(lookAhead([pebble, mochi], pebble.bot), null);
   assert.equal(lookAhead([mochi, kit], kit.bot)?.bot, mochi.bot);
   assert.equal(lookAhead([mochi, kit], mochi.bot), null);
   const later = { bot: "b0000000000000004", name: "later", boundAt: at(20), hasProfile: false };
   assert.equal(lookAhead([mochi, later], later.bot)?.bot, mochi.bot);
-  assert.equal(lookAhead([old, later], later.bot), null);
+  // Another bot's add time unknown: it counts as first, so its look still shows there, and the card says so.
+  assert.equal(lookAhead([old, later], later.bot)?.bot, old.bot);
+  assert.equal(lookAhead([later, { ...mochi, boundAt: null }], later.bot)?.bot, mochi.bot);
+  // This bot's unknown and the other's known: this one's look would show. Both unknown: the older bot first.
   assert.equal(lookAhead([mochi, { ...later, boundAt: null }], later.bot), null);
+  assert.equal(lookAhead([old, { ...later, boundAt: null, madeAt: at(-30) }], later.bot)?.bot, old.bot);
+  assert.equal(lookAhead([old, { ...later, boundAt: null, madeAt: at(-120) }], later.bot), null);
   assert.equal(lookAhead([mochi], later.bot), null);
   assert.equal(identityOf([{ ...old, madeAt: undefined }, { ...older, madeAt: undefined }])?.bot, older.bot);
 });

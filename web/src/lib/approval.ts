@@ -46,8 +46,8 @@ export interface ApprovalWords {
 export interface ApprovalContext {
   /**
    * The servers that will still show another Camel bot's look: for a bot with a look already, those that show another
-   * now (`otherLooks`); for its first look, those where another bot with a look was surely added first
-   * (`otherLooksOnceSet`, the server's `withLook`). Where which was added first isn't known, nothing is said.
+   * now (`otherLooks`); for its first look, those where another bot with a look counts as added first, an unknown
+   * add time counting as first (`otherLooksOnceSet`, the server's `withLook`).
    */
   elsewhere?: string | null;
   /** Whether it's in a server with another Camel bot, whose look may show there once its own is removed. */

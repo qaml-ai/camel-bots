@@ -1924,7 +1924,7 @@ export class Builder {
         execute: async (args, context) => this.requestToken(await this.caller(context.identity), args, context),
       }),
       list_installs: tool({
-        description: "Where the person's bots are in Discord: for each (or `bot`), the servers it is in, whether its app is in each (appInServer; null when Discord couldn't say), and its channels there, and on the camel app its `look` there when a profile is involved (set_bot_profile: which bot's look the server shows, why, whether Discord took it, and `withLook`: whose look still shows there once this bot has one, when that's sure). A released bot with no servers isn't in Discord yet: request_install adds it.",
+        description: "Where the person's bots are in Discord: for each (or `bot`), the servers it is in, whether its app is in each (appInServer; null when Discord couldn't say), and its channels there, and on the camel app its `look` there when a profile is involved (set_bot_profile: which bot's look the server shows, why, whether Discord took it, and `withLook`: whose look still shows there once this bot has one). A released bot with no servers isn't in Discord yet: request_install adds it.",
         input: schema.Object({ bot: schema.Optional(bot) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);

@@ -401,7 +401,7 @@ export const ServerIdentity = z.object({
   identityAddedAt: z.string().nullable().describe("ISO 8601: when the identity bot was added to the server; null: not known (added before such times were kept)"),
   why: z.string().describe("The reason in words"),
   notShown: z.string().nullable().describe("When this bot isn't the one shown: why, and what would change it, in words"),
-  withLook: z.object({ id: z.string(), name: z.string() }).nullable().optional().describe("Once this bot has a look of its own, the other bot whose look still shows here (it was surely added first); null: its own would show, or which was added first isn't known"),
+  withLook: z.object({ id: z.string(), name: z.string() }).nullable().optional().describe("Once this bot has a look of its own, the other bot whose look still shows here (the first added there, an unknown add time counting as first); null: its own would show"),
   state: z.enum(["applied", "pending", "failed", "partial"]).describe("applied: Discord shows it; pending: on its way; failed: Discord refused (error); partial: Discord shows all of it but the name, since camelBot lacks Change Nickname there (grantUrl grants it, and the name is then tried again)"),
   error: z.string().nullable(), appliedAt: z.string().nullable(), retryAt: z.string().nullable().describe("When Discord asked to wait: when it's tried again"),
   grantUrl: z.string().nullable().describe("partial: Discord's screen that grants camelBot the bot's permissions there, Change Nickname with them, for someone who manages the server"),

@@ -108,17 +108,14 @@ function updatedHere(botId: string): string {
 }
 /**
  * The other bot whose look a server shows once `botId` has a look of its own, as the server works it out (lookAhead in
- * src/discord/server-profiles.ts): what shows now when it has one; without, another bot with a look added there before
- * it, at known times (other people's on Oct 1, Rowan's a week later; two of Rowan's on one day: not known).
+ * src/discord/server-profiles.ts): the first bot there with a look, this one counted as having one (serverBots' order
+ * is the server's: other people's first, then Rowan's in the order they were made), unless that's this one.
  */
 function lookAhead(guildId: string, botId: string): { id: string; name: string } | null {
   const bots = serverBots(guildId);
-  const self = bots.find((bot) => bot.id === botId);
-  if (!self) return null;
+  if (!bots.some((bot) => bot.id === botId)) return null;
   const first = bots.find((bot) => bot.hasProfile || bot.id === botId)!;
-  if (first.id === botId) return null;
-  if (self.hasProfile) return { id: first.id, name: first.name };
-  return !state.looks?.[guildId]?.addedUnknown && addedAt(first) < addedAt(self) ? { id: first.id, name: first.name } : null;
+  return first.id === botId ? null : { id: first.id, name: first.name };
 }
 function serverIdentity(guildId: string, botId: string): ServerIdentity {
   const { bots, shown } = identityIn(guildId);

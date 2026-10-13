@@ -119,14 +119,14 @@ export function publishSummary(bot: { name: string; app: unknown; releasedVersio
  * What set_bot_profile's card needs to know about `bot`'s look, as the web card does (web/src/lib/approval.ts):
  * - `elsewhere`: where another Camel bot's look shows instead (each server shows the first bot added there with a
  *   look), said only where it applies (as web/src/lib/look-shown.ts): for a bot with a look already, the servers that
- *   keep showing the other one; for one without, those where another bot with a look was surely added first
- *   (`withLook`, server-profiles.ts's lookAhead). When which was added first isn't known, nothing.
+ *   keep showing the other one; for one without, those where another bot with a look counts as added first
+ *   (`withLook`, server-profiles.ts's lookAhead).
  * - `shared`: whether it's in a server with another Camel bot, whose look may show there once its own is removed.
  * - `current`: its look now, so the card leaves out removing what it doesn't have (no banner, no "Banner: removed").
  */
 export function lookContext(servers: Array<Pick<ServerStatus, "guildName" | "identity" | "others"> & { withLook?: ServerStatus["withLook"] }>, bot: string, current: LookNow | null): LookContext {
   const shared = servers.some(server => server.others.length + (server.identity ? 1 : 0) > 1);
-  // With a look, the servers that show another one now; without, those that surely will once it has one (withLook).
+  // With a look, the servers that show another one now; without, those that will once it has one (withLook).
   const elsewhere = servers.flatMap(server => {
     const other = current ? (server.identity && server.identity.id !== bot ? server.identity : null) : server.withLook ?? null;
     return other ? [{ guildName: server.guildName, name: other.name }] : [];

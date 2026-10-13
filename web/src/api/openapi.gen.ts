@@ -1686,7 +1686,7 @@ export interface components {
             why: string;
             /** @description When this bot isn't the one shown: why, and what would change it, in words */
             notShown: string | null;
-            /** @description Once this bot has a look of its own, the other bot whose look still shows here (it was surely added first); null: its own would show, or which was added first isn't known */
+            /** @description Once this bot has a look of its own, the other bot whose look still shows here (the first added there, an unknown add time counting as first); null: its own would show */
             withLook?: {
                 id: string;
                 name: string;

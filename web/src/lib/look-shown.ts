@@ -25,7 +25,7 @@ export function otherLooks(servers: readonly ServerIdentity[], botId: string): s
 
 /**
  * The same, for a bot getting its first look: the servers where another bot's look will still show, because it was
- * surely added there first (the server's `withLook`). Where that isn't known, nothing is said.
+ * added there first, an unknown add time counting as first (the server's `withLook`).
  */
 export function otherLooksOnceSet(servers: readonly ServerIdentity[]): string | null {
   const ahead = servers.filter((server) => server.withLook);

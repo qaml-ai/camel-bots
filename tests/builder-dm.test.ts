@@ -280,8 +280,8 @@ test("set_bot_profile's card says what its look becomes, the person's words on o
   const servers = [{ guildName: "Cozy Corner", identity: null, others: [dice] }, { guildName: "Dice Goblins", identity: goblin, others: [dice] }];
   assert.deepEqual(lookContext([servers[0]!], "b1", look), { shared: false, current: look });
   assert.deepEqual(lookContext(servers, "b1", null), { shared: true, current: null });
-  // Its first look: a server where another bot with a look was surely added first says so (withLook); one where
-  // that isn't known, nothing.
+  // Its first look: a server where another bot with a look counts as added first says so (withLook); one where its
+  // own would show, nothing.
   const ahead = [{ ...servers[1]!, withLook: { id: "b2", name: "goblin-gm" } }, { ...servers[0]!, withLook: null }];
   assert.deepEqual(lookContext(ahead, "b1", null), { elsewhere: "Dice Goblins, where goblin-gm's look shows", shared: true, current: null });
   assert.equal(lookCard({ bot: "b1", displayName: "Dice" }, "dice", lookContext(ahead, "b1", null)).lines[1], "-# It shows in its servers, except in Dice Goblins, where goblin-gm's look shows. DMs still show camelBot.");
