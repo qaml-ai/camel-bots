@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import fc from "fast-check";
 import type pg from "pg";
 import { BotStore, LostClaim, MemoryObjectStore, Ownership, SqliteWorkers, type BotDatabase } from "../src/storage/index.ts";
@@ -9,8 +10,9 @@ import { tempDir, testDatabase } from "./storage-helpers.ts";
  * Random interleavings of events (committed, aborted, or cut off by their owner's death), some under a delivery id
  * (read as the event begins, recorded as it commits), bot transactions kept, rolled back or left open at the event's
  * end, schema changes, compactions (between events and while one is open, and by themselves every few commits),
- * crashes, takeovers, releases, and commits by an owner already taken for dead. After every takeover and at the end,
- * the restored database must equal a reference model that applies exactly the committed events.
+ * crashes, takeovers, releases, and commits by an owner already taken for dead. Each commit says whether the event's own
+ * statements wrote rows (bot_events.worked), never counting its delivery's row. After every takeover and at the end, the
+ * restored database must equal a reference model that applies exactly the committed events.
  *
  * PROP_RUNS sets the number of runs (default 25); fast-check prints the seed and path to replay a failure.
  */
@@ -62,6 +64,8 @@ const op: fc.Arbitrary<Op> = fc.oneof(
 );
 
 const clone = (model: Model): Model => ({ kv: new Map(model.kv), items: new Map(model.items), counter: model.counter, tables: new Map(model.tables), deliveries: new Set(model.deliveries) });
+/** Whether two models hold the same kv and items rows (the tables' rows can go with a drop, which changes no row). */
+const sameRows = (a: Model, b: Model) => isDeepStrictEqual(a.kv, b.kv) && isDeepStrictEqual(a.items, b.items);
 
 async function apply(db: BotDatabase, model: Model, change: Write) {
   switch (change.op) {
@@ -135,8 +139,8 @@ test("storage: restored databases equal the reference model over random events, 
       let model: Model = { kv: new Map(), items: new Map(), counter: 0, tables: new Map(), deliveries: new Set() };
       let owner: { node: Node; db: BotDatabase } | undefined;
       let ready = false;
-      /** The last owner that died with its process still running, and whether it has an event open. */
-      let dead: { node: Node; db: BotDatabase; open: boolean } | undefined;
+      /** The last owner that died with its process still running, whether it has an event open, and in it a transaction. */
+      let dead: { node: Node; db: BotDatabase; open: boolean; transaction: boolean } | undefined;
 
       const current = async () => {
         if (owner) return owner.db;
@@ -146,12 +150,12 @@ test("storage: restored databases equal the reference model over random events, 
         owner = { node: next, db };
         return db;
       };
-      const crash = async (open: boolean) => {
+      const crash = async (open: boolean, transaction = false) => {
         if (!owner) return;
         owner.node.ownership.stop();
         await admin.query("update nodes set expires_at = now() - interval '1 millisecond' where node = $1", [owner.node.name]);
         if (dead) await dead.node.db.end().catch(() => {});
-        dead = { ...owner, open };
+        dead = { ...owner, open, transaction };
         owner = undefined;
       };
 
@@ -180,12 +184,16 @@ test("storage: restored databases equal the reference model over random events, 
               // Left open: the event's end rolls it back.
             }
             if (step.end === "commit") {
-              await db.commitEvent(step.delivery ? { delivery: step.delivery } : {});
+              const { wrote } = await db.commitEvent(step.delivery ? { delivery: step.delivery } : {});
+              // Kept rows that differ from the event's start: it wrote. Nothing kept written (no writes, or only in a
+              // transaction rolled back or left open): it didn't, whatever its delivery's row.
+              if (!sameRows(model, next)) assert.equal(wrote, true);
+              if (!step.writes.length && step.inner?.end !== "commit") assert.equal(wrote, false);
               if (step.delivery) next.deliveries.add(step.delivery);
               model = next;
             }
             else if (step.end === "abort") db.abortEvent();
-            else await crash(true);
+            else await crash(true, step.inner?.end === "open");
           } else if (step.type === "compact") {
             await (await current()).compact();
           } else if (step.type === "crash") {
@@ -202,9 +210,13 @@ test("storage: restored databases equal the reference model over random events, 
             await current();
             const stale = dead.db;
             if (!dead.open) await stale.beginEvent();
+            // In a transaction its event left open, its insert is rolled back with it at the commit, which then has
+            // nothing to write: nothing lands, refused or not.
+            const left = dead.open && dead.transaction;
             dead.open = false;
             await stale.exec("insert into kv (k, v) values ('stale', 1) on conflict (k) do update set v = v + 1", []);
-            await assert.rejects(stale.commitEvent(), LostClaim);
+            if (left) await stale.commitEvent().then(result => assert.equal(result.seq, null), error => assert.ok(error instanceof LostClaim, String(error)));
+            else await assert.rejects(stale.commitEvent(), LostClaim);
           }
         }
         await crash(false);

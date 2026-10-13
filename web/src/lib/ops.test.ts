@@ -37,6 +37,11 @@ describe("kpis", () => {
   it("counts outside accounts and their bots used, never what bots only heard", () => {
     expect(kpis(USERS, BOTS)).toEqual({ signups: 5, built: 3, published: 2, activeBots: 2, events: 40, ownApps: 2, needsToken: 1 });
   });
+  it("counts a bot used only quietly (it saved data or called a service without posting) as used, in the figures and the funnel", () => {
+    const quietly = [user({ id: "q", bots: 1, live_bots: 1, events_7d: 6, quiet_7d: 6 })];
+    const theirs = [bot({ id: "q", events_7d: 6, quiet_7d: 6 })];
+    expect([kpis(quietly, theirs).activeBots, kpis(quietly, theirs).events, funnel(quietly).at(-1)!.users]).toEqual([1, 6, 1]);
+  });
   it("says it in a line, naming tokens only when some are needed", () => {
     expect(takeaway(kpis(USERS, BOTS))).toBe("5 outside people have signed up; 2 published a bot and 2 of their bots were used 40 times this week. 1 of 2 own Discord apps need a new token.");
     expect(takeaway(kpis([user({})], []))).toBe("1 outside people have signed up; 0 published a bot and 0 of their bots were used 0 times this week.");
@@ -58,17 +63,20 @@ describe("funnel", () => {
 });
 
 describe("activity", () => {
-  const row = (hour: string, kind: string, counts: Partial<OpsHour>): OpsHour => ({ hour, kind, ok: 0, failed: 0, used: 0, ai: 0, heard: 0, untracked: 0, team: false, ...counts });
-  const none = { commands: 0, messages: 0, schedules: 0, members: 0, other: 0 };
-  it("stacks outside bots' used events by what they did, keeps AI work, failures and what they only heard apart, and fills empty hours", () => {
+  const row = (hour: string, kind: string, counts: Partial<OpsHour>): OpsHour => ({ hour, kind, ok: 0, failed: 0, used: 0, quiet: 0, ai: 0, heard: 0, untracked: 0, team: false, ...counts });
+  const none = { commands: 0, messages: 0, quiet: 0, schedules: 0, members: 0, other: 0 };
+  it("stacks outside bots' used events by what they did, quiet work a layer of its own, keeps AI work, failures and what they only heard apart, and fills empty hours", () => {
     const now = Date.parse("2026-10-11T12:30:00Z");
     const rows: OpsHour[] = [
       row("2026-10-11T12:00:00.000Z", "command", { ok: 2, used: 2, failed: 1 }),
       row("2026-10-11T12:00:00.000Z", "interaction", { ok: 1, used: 1 }),
-      row("2026-10-11T12:00:00.000Z", "message", { ok: 40, used: 3, heard: 36, untracked: 1, failed: 2 }),
+      row("2026-10-11T12:00:00.000Z", "message", { ok: 40, used: 3, quiet: 5, heard: 31, untracked: 1, failed: 2 }),
       row("2026-10-11T12:00:00.000Z", "reaction", { ok: 1, used: 1 }),
       row("2026-10-11T12:00:00.000Z", "command", { ok: 50, used: 50, failed: 5, team: true }),
-      row("2026-10-11T10:00:00.000Z", "schedule", { ok: 4, used: 1, heard: 3 }),
+      row("2026-10-11T12:00:00.000Z", "message", { ok: 9, quiet: 9, team: true }),
+      // Quiet work, whatever its kind, is one layer.
+      row("2026-10-11T10:00:00.000Z", "schedule", { ok: 4, used: 1, quiet: 2, heard: 1 }),
+      row("2026-10-11T10:00:00.000Z", "member", { ok: 1, quiet: 1 }),
       row("2026-10-11T10:00:00.000Z", "agent", { ok: 2, ai: 2 }),
       row("2026-10-11T10:00:00.000Z", "something-new", { ok: 1, used: 1 }),
       // Before the window.
@@ -76,19 +84,33 @@ describe("activity", () => {
     ];
     const { bars, groups, untracked } = activity(rows, { by: "hour", hours: 3 }, now);
     expect(bars).toEqual([
-      { at: Date.parse("2026-10-11T10:00:00Z"), used: { ...none, schedules: 1, other: 1 }, ai: 2, failed: 0, heard: 3 },
+      { at: Date.parse("2026-10-11T10:00:00Z"), used: { ...none, quiet: 3, schedules: 1, other: 1 }, ai: 2, failed: 0, heard: 1 },
       { at: Date.parse("2026-10-11T11:00:00Z"), used: none, ai: 0, failed: 0, heard: 0 },
-      { at: Date.parse("2026-10-11T12:00:00Z"), used: { ...none, commands: 3, messages: 4 }, ai: 0, failed: 3, heard: 36 },
+      { at: Date.parse("2026-10-11T12:00:00Z"), used: { ...none, commands: 3, messages: 4, quiet: 5 }, ai: 0, failed: 3, heard: 31 },
     ]);
-    // The legend's: only what the range has, bottom to top.
-    expect(groups).toEqual(["commands", "messages", "schedules", "other"]);
+    // Quiet work counts in the used total.
+    expect(bars.map((bar) => Object.values(bar.used).reduce((sum, value) => sum + value, 0))).toEqual([5, 0, 12]);
+    // The legend's: only what the range has, bottom to top, quiet work by the messages bots responded to.
+    expect(groups).toEqual(["commands", "messages", "quiet", "schedules", "other"]);
     expect(untracked).toBe(1);
+  });
+  it("reads a node's rows from before quiet work was told apart: none quiet (that node counted it as heard), the rest as they are", () => {
+    const now = Date.parse("2026-10-11T12:30:00Z");
+    const before = z.object({ rows: z.array(opsHourSchema) }).parse({ rows: [
+      { hour: "2026-10-11T12:00:00.000Z", kind: "message", ok: 10, failed: 0, used: 2, ai: 0, heard: 8, untracked: 0, team: false },
+    ] }).rows;
+    const { bars, groups } = activity(before, { by: "hour", hours: 1 }, now);
+    expect([bars[0].used, bars[0].heard, groups]).toEqual([{ ...none, messages: 2 }, 8, ["messages"]]);
+    // Its users and bots: no quiet_7d, and events_7d as it was.
+    const bots = z.array(opsBotSchema).parse([{ id: "b", name: "b", owner: "u", owner_id: "u", team: false, created: null, live_version: null, published: null, runs_on: "shared camel app",
+      servers: 0, events_7d: 3, failed_7d: 0, untracked_7d: 0, people_reached_7d: 1, last_event: null, paused: false }]);
+    expect([bots[0].quiet_7d, kpis([], bots).events]).toEqual([undefined, 3]);
   });
   it("by day: one bar per UTC day, today's last", () => {
     const now = Date.parse("2026-10-11T03:00:00Z");
-    const rows = [row("2026-10-11T00:00:00.000Z", "command", { ok: 2, used: 2 }), row("2026-10-09T00:00:00.000Z", "message", { ok: 5, used: 1, heard: 4 }), row("2026-10-08T00:00:00.000Z", "command", { ok: 7, used: 7 })];
+    const rows = [row("2026-10-11T00:00:00.000Z", "command", { ok: 2, used: 2 }), row("2026-10-09T00:00:00.000Z", "message", { ok: 5, used: 1, quiet: 1, heard: 3 }), row("2026-10-08T00:00:00.000Z", "command", { ok: 7, used: 7 })];
     const { bars } = activity(rows, { by: "day", days: 3 }, now);
-    expect(bars.map((bar) => [new Date(bar.at).toISOString().slice(0, 10), bar.used.commands + bar.used.messages, bar.heard])).toEqual([["2026-10-09", 1, 4], ["2026-10-10", 0, 0], ["2026-10-11", 2, 0]]);
+    expect(bars.map((bar) => [new Date(bar.at).toISOString().slice(0, 10), bar.used.commands + bar.used.messages, bar.used.quiet, bar.heard])).toEqual([["2026-10-09", 1, 1, 3], ["2026-10-10", 0, 0, 0], ["2026-10-11", 2, 0, 0]]);
   });
   it("reads an older node's rows (before used, ai, heard and untracked): they parse, their events are untracked, and by day its hourly rows are left out", () => {
     const now = Date.parse("2026-10-11T12:30:00Z");

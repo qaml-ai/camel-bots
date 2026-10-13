@@ -39,6 +39,9 @@ test("the team: figures, charts, findings, health and the tables, with search, t
   await expect(activity.getByText(/hour \(your time\)/)).toBeVisible();
   await expect(activity.getByRole("list", { name: "Legend" })).toContainText("Commands and buttons");
   await expect(activity.getByRole("list", { name: "Legend" })).toContainText("AI working");
+  // Work bots did without posting is use, a layer of its own, said in plain words.
+  await expect(activity.getByRole("list", { name: "Legend" })).toContainText("Worked quietly");
+  await expect(activity.getByText(/worked quietly \(saved data, called an outside service or used AI without posting\)/)).toBeVisible();
   await activity.getByText("Show events bots saw but didn't act on").click();
   await expect(activity.getByRole("img", { name: /failed, [\d,]+ saw but didn't act$/ })).toBeVisible();
   await activity.getByRole("button", { name: "90 days" }).click();

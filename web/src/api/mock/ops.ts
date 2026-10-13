@@ -137,7 +137,7 @@ function build(now: number): OpsData {
     const joined = now - (index * 4.3 + random() * 2) * DAY;
     const made = index % 5 === 3 ? 0 : 1 + Math.floor(random() * 2.4);
     const own: OpsUser["own_apps"] = index === 1 ? [{ name: "Pixel Bot", status: "ready" }] : index === 6 ? [{ name: "Tamsin's Helper", status: "needs_token" }] : index === 9 ? [{ name: "NicoBot", status: "ready" }, { name: "Nico Mod", status: "needs_token" }] : [];
-    let events = 0, failed = 0, untracked = 0, reached = 0, live = 0, last: number | null = null;
+    let events = 0, quiet = 0, failed = 0, untracked = 0, reached = 0, live = 0, last: number | null = null;
     for (let b = 0; b < made; b++) {
       const published = index % 4 !== 2 || b > 0;
       const used = published && index % 3 !== 1;
@@ -147,14 +147,17 @@ function build(now: number): OpsData {
       const lastEvent = used ? now - random() * 30 * HOUR : null;
       // Its week's messages and schedules from before what bots did was recorded (the hours below, past 4 days back).
       const botUntracked = used ? Math.floor(botEvents * (1 + (index % 3) / 2)) : published ? 30 + ((index * 37) % 90) : 0;
+      // Of its uses, the ones it worked on without posting (an XP count, a log): every third bot is mostly that.
+      const botQuiet = Math.floor(botEvents * ((index + b) % 3 === 0 ? 0.6 : 0.1));
       const created = joined + (0.1 + b) * HOUR;
       bots.push({
         id: `bot_${name}_${b}`, name: BOT_NAMES[(index + b * 5) % BOT_NAMES.length], owner: name, owner_id: `u_${name}`, team: false, created: iso(created),
         live_version: published ? 1 + Math.floor(random() * 6) : null, published: published ? iso(created + 2 * HOUR) : null,
         runs_on: own[b] ? `own app: ${own[b].name}` : "shared camel app", servers: published ? 1 + Math.floor(random() * 3) : 0,
-        events_7d: botEvents, failed_7d: botFailed, untracked_7d: botUntracked, people_reached_7d: people, last_event: iso(lastEvent), paused: index === 12 && b === 0,
+        events_7d: botEvents, quiet_7d: botQuiet, failed_7d: botFailed, untracked_7d: botUntracked, people_reached_7d: people, last_event: iso(lastEvent), paused: index === 12 && b === 0,
       });
       events += botEvents;
+      quiet += botQuiet;
       failed += botFailed;
       untracked += botUntracked;
       reached += people;
@@ -163,7 +166,7 @@ function build(now: number): OpsData {
     }
     users.push(withActivity({
       id: `u_${name}`, name, joined: iso(joined), ref: REFS[index], team: false, last_signin: iso(joined + DAY), last_seen: iso(now - random() * 5 * DAY),
-      bots: made, live_bots: live, events_7d: events, failed_7d: failed, untracked_7d: untracked, people_reached_7d: reached, last_bot_event: iso(last), own_apps: own,
+      bots: made, live_bots: live, events_7d: events, quiet_7d: quiet, failed_7d: failed, untracked_7d: untracked, people_reached_7d: reached, last_bot_event: iso(last), own_apps: own,
       dm_turns: Math.floor(random() * 4), builder_turns_14d: Math.floor(random() * 60),
     }, index, now));
   });
@@ -172,14 +175,14 @@ function build(now: number): OpsData {
     const id = index ? "pw_0123456789abcdef" : "200000000000000001";
     users.push(withActivity({
       id, name, joined: iso(now - (120 - index * 40) * DAY), ref: index ? "review" : null, team: true, last_signin: iso(now - HOUR), last_seen: iso(now - HOUR),
-      bots: 1 - index, live_bots: 1 - index, events_7d: index ? 0 : 1_240, failed_7d: index ? 0 : 3, untracked_7d: 0, people_reached_7d: index ? 0 : 4,
+      bots: 1 - index, live_bots: 1 - index, events_7d: index ? 0 : 1_240, quiet_7d: 0, failed_7d: index ? 0 : 3, untracked_7d: 0, people_reached_7d: index ? 0 : 4,
       last_bot_event: index ? null : iso(now - 20 * 60_000),
       own_apps: [], dm_turns: 0, builder_turns_14d: index ? 2 : 140,
     }, index, now));
   }
   bots.push({
     id: "bot_teamtest", name: "team-test", owner: "Rowan", owner_id: "200000000000000001", team: true, created: iso(now - 100 * DAY), live_version: 12, published: iso(now - 3 * DAY),
-    runs_on: "shared camel app", servers: 2, events_7d: 1_240, failed_7d: 3, untracked_7d: 0, people_reached_7d: 4, last_event: iso(now - 20 * 60_000), paused: false,
+    runs_on: "shared camel app", servers: 2, events_7d: 1_240, quiet_7d: 0, failed_7d: 3, untracked_7d: 0, people_reached_7d: 4, last_event: iso(now - 20 * 60_000), paused: false,
   });
   users.sort((a, b) => (b.joined ?? "").localeCompare(a.joined ?? ""));
   bots.sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""));
@@ -197,36 +200,41 @@ function build(now: number): OpsData {
   }
 
   // Bot events by hour over 90 days, outside bots and the team's: a daily rhythm, a failure spike, slow growth, and many
-  // more messages heard than answered, and agents' AI work apart. Over 4 days back, whether bots acted on messages and
-  // schedules wasn't recorded yet (untracked), as in the week after that release.
+  // more messages heard than answered, some of those worked on quietly (saved, logged), and agents' AI work apart. Over
+  // 4 days back, whether bots acted on messages and schedules wasn't recorded yet (untracked), as in the week after that
+  // release.
   const hours: OpsHour[] = [];
   const top = Math.floor(now / HOUR) * HOUR;
   for (let back = 90 * 24 - 1; back >= 0; back--) {
     const hour = top - back * HOUR;
     const rhythm = 0.5 + 0.5 * Math.sin(((new Date(hour).getUTCHours() - 9) / 24) * 2 * Math.PI);
     const growth = 1 - (back / (90 * 24)) * 0.6;
-    for (const [kind, rate, answered] of [["command", 14, 1], ["interaction", 8, 1], ["message", 120, 0.22], ["schedule", 6, 0.35], ["agent", 3, 0]] as const) {
+    for (const [kind, rate, answered, worked] of [["command", 14, 1, 0], ["interaction", 8, 1, 0], ["message", 120, 0.22, 0.12], ["schedule", 6, 0.35, 0.4], ["agent", 3, 0, 0]] as const) {
       const ok = Math.floor(rate * growth * (kind === "schedule" ? 1 : 0.3 + rhythm) * (0.6 + random() * 0.8));
       const failed = back >= 30 && back < 33 && kind === "message" ? 9 + Math.floor(random() * 6) : random() < 0.08 ? 1 : 0;
       if (!ok && !failed) continue;
       const ai = kind === "agent" ? ok : 0;
       const untracked = !ai && answered < 1 && back >= 4 * 24 ? ok : 0;
       const used = untracked ? 0 : Math.round(ok * answered);
-      hours.push({ hour: iso(hour)!, kind, ok, failed, used, ai, heard: ok - used - ai - untracked, untracked, team: false });
+      // Of the rest, what bots worked on without posting: no draw of its own, so the rows stay as they were.
+      const quiet = untracked ? 0 : Math.round((ok - used - ai) * worked);
+      hours.push({ hour: iso(hour)!, kind, ok, failed, used, quiet, ai, heard: ok - used - quiet - ai - untracked, untracked, team: false });
     }
-    if (back % 3 === 0) hours.push({ hour: iso(hour)!, kind: "command", ok: 6, failed: 0, used: 6, ai: 0, heard: 0, untracked: 0, team: true });
+    if (back % 3 === 0) hours.push({ hour: iso(hour)!, kind: "command", ok: 6, failed: 0, used: 6, quiet: 0, ai: 0, heard: 0, untracked: 0, team: true });
   }
 
   // Growth over a year, outside the team: slow, then faster, and the Discord page from 30 days back; quieter weekends.
   // Its own draws, so the rows above stay as they were. Its last 90 days' bot events are the hours' above, by UTC day,
   // as the tools' are.
   const growth = seeded(11);
-  const hourly = new Map<string, { events: number; failed: number; heard: number; ai: number }>();
+  const hourly = new Map<string, { events: number; quiet: number; failed: number; heard: number; ai: number }>();
   for (const row of hours) {
     if (row.team) continue;
     const day = row.hour.slice(0, 10);
-    const sum = hourly.get(day) ?? { events: 0, failed: 0, heard: 0, ai: 0 };
-    sum.events += row.used ?? 0;
+    const sum = hourly.get(day) ?? { events: 0, quiet: 0, failed: 0, heard: 0, ai: 0 };
+    // Used: quiet use too, as the tool counts it.
+    sum.events += (row.used ?? 0) + (row.quiet ?? 0);
+    sum.quiet += row.quiet ?? 0;
     sum.failed += row.failed;
     sum.heard += row.heard ?? 0;
     sum.ai += row.ai ?? 0;
@@ -243,10 +251,11 @@ function build(now: number): OpsData {
     const row: OpsDay = {
       day: new Date(at).toISOString().slice(0, 10), signups: draw(2.5), builders_active: builders, builder_messages: builders * (3 + draw(6)),
       active_users: builders + draw(5), bots_created: draw(1.6), bots_first_live: draw(1.1), versions_published: draw(4), bots_active: draw(5),
-      events, failed_events: Math.floor(events * growth() * 0.05), people_reached: Math.floor(events / (4 + growth() * 6)), heard: events * 3, ai: Math.floor(events / 20),
+      events, failed_events: Math.floor(events * growth() * 0.05), people_reached: Math.floor(events / (4 + growth() * 6)), quiet: Math.floor(events / 8),
+      heard: events * 3, ai: Math.floor(events / 20),
     };
     const seen = hourly.get(row.day);
-    days.push(seen ? { ...row, events: seen.events, failed_events: seen.failed, people_reached: Math.floor(seen.events / 5), heard: seen.heard, ai: seen.ai } : row);
+    days.push(seen ? { ...row, events: seen.events, failed_events: seen.failed, people_reached: Math.floor(seen.events / 5), quiet: seen.quiet, heard: seen.heard, ai: seen.ai } : row);
   }
 
   const findings: OpsFinding[] = [
@@ -300,8 +309,8 @@ function eventsIn(hours: OpsHour[], range: OpsRange): OpsHour[] {
     const day = Math.floor(Date.parse(row.hour) / DAY) * DAY;
     if (day < first) continue;
     const key = `${day} ${row.kind} ${row.team}`;
-    const sum = days.get(key) ?? { hour: iso(day)!, kind: row.kind, ok: 0, failed: 0, used: 0, ai: 0, heard: 0, untracked: 0, team: row.team };
-    for (const field of ["ok", "failed", "used", "ai", "heard", "untracked"] as const) sum[field] = (sum[field] ?? 0) + (row[field] ?? 0);
+    const sum = days.get(key) ?? { hour: iso(day)!, kind: row.kind, ok: 0, failed: 0, used: 0, quiet: 0, ai: 0, heard: 0, untracked: 0, team: row.team };
+    for (const field of ["ok", "failed", "used", "quiet", "ai", "heard", "untracked"] as const) sum[field] = (sum[field] ?? 0) + (row[field] ?? 0);
     days.set(key, sum);
   }
   return [...days.values()];

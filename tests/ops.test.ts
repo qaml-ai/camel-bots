@@ -12,7 +12,7 @@ import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { BACKFILL_KEY, backfillBuilderHistory, type BackfillResult } from "../src/ops/activity.ts";
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
-import { builderTurns } from "../src/ops/queries.ts";
+import { builderTurns, USAGE_SQL } from "../src/ops/queries.ts";
 import { CHECK_CLASS, camelRunSpend, classOf, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { channelVisibility } from "../src/discord/visibility.ts";
@@ -137,7 +137,7 @@ test("every command answers metadata, never tokens, secrets, sessions or message
   const { bot } = bodies["bots/mochi"];
   assert.deepEqual(bot.manifest, { commands: ["roll"], schedules: [], agents: ["helper (fast)"], tools: [] });
   assert.equal(bot.app.status, "needs_token");
-  assert.deepEqual(bot.last24h, { used: 0, failed: 1, heard: 0 });
+  assert.deepEqual(bot.last24h, { used: 0, quiet: 0, failed: 1, heard: 0 });
   assert.match(bot.events[0].error, /TypeError: x is undefined \(with \[token removed\]\)/);
   assert.equal(bodies["errors?since=1h"].handlers[0].count, 1);
   const builder = bodies["builder/Ana"];
@@ -205,6 +205,29 @@ test("a turn's summary: tools, errors, time and cost, and text only when asked",
   assert.deepEqual(turns[0], { at: new Date(1_000).toISOString(), seconds: 3.5, tools: [], stop: "error", error: "overloaded", costUsd: 0.5 });
   assert.equal(turns.length, 2);
   assert.equal(routeOf("/api/bots/b0123456789abcdef/versions/12/files"), "/api/bots/:id/versions/:id/files");
+});
+
+test("USAGE_SQL: one bucket per event; quiet work (worked, nothing people see) apart from use people see", async () => {
+  // [kind, ok, acted, worked] and its bucket.
+  const cases: Array<[string, boolean, boolean | null, boolean | null, string]> = [
+    // A failure is a failure, whatever it did; an agent's turn and its tool calls are AI work.
+    ["message", false, true, true, "failed"], ["schedule", false, false, true, "failed"],
+    ["agent", true, false, true, "ai"], ["tool", true, null, null, "ai"],
+    // A person chose to use the bot: used, whatever it then did.
+    ["command", true, false, false, "used"], ["command", true, false, true, "used"], ["interaction", true, null, null, "used"],
+    // Something people see, saved or not.
+    ["message", true, true, false, "used"], ["reaction", true, true, true, "used"], ["schedule", true, true, null, "used"],
+    // Nothing people see, but work: saved data, an outside call, AI, a schedule set.
+    ["message", true, false, true, "quiet"], ["reaction", true, false, true, "quiet"], ["member", true, false, true, "quiet"],
+    ["schedule", true, false, true, "quiet"], ["something-new", true, false, true, "quiet"],
+    // Nothing at all; or from a node that recorded acted but not yet worked.
+    ["message", true, false, false, "heard"], ["member", true, false, false, "heard"], ["schedule", true, false, null, "heard"],
+    // From before acted was recorded.
+    ["message", true, null, null, "untracked"], ["schedule", true, null, null, "untracked"],
+  ];
+  const { rows } = await db.query(`select ${USAGE_SQL("e")} as usage from jsonb_to_recordset($1::jsonb) as e(i int, kind text, ok boolean, acted boolean, worked boolean) order by e.i`,
+    [JSON.stringify(cases.map(([kind, ok, acted, worked], i) => ({ i, kind, ok, acted, worked })))]);
+  assert.deepEqual(rows.map(row => row.usage), cases.map(entry => entry[4]));
 });
 
 test("the watcher opens one finding per issue; only a platform fault is emailed, once, and once more when it resolves", async () => {
@@ -333,21 +356,23 @@ test("failure spikes, 5xx and the funnel are found; the daily digest is sent onc
   assert.ok(!keys.includes("funnel:300000000000000097"), "built in DMs");
   assert.ok(!keys.includes("funnel:300000000000000098"), "built from the ChatGPT app");
 
-  // Use and chatter apart: a reply, the agent turn it started, a message and a schedule only heard, one message from
-  // before acted was recorded; with the 7 failures, they add up to every event.
-  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, acted) values
-    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', true), ('b0123456789abcdef', 1, 'agent', true, 5, 'ops-node', false),
-    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', false), ('b0123456789abcdef', 1, 'schedule', true, 5, 'ops-node', false),
-    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', null)`);
+  // Use and chatter apart: a reply, a message saved without a reply (quiet use, counted as used too), the agent turn it
+  // started, a message and a schedule only heard, one message from before acted was recorded; with the 7 failures, they
+  // add up to every event.
+  await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, acted, worked) values
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', true, false), ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', false, true),
+    ('b0123456789abcdef', 1, 'agent', true, 5, 'ops-node', false, false),
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', false, false), ('b0123456789abcdef', 1, 'schedule', true, 5, 'ops-node', false, null),
+    ('b0123456789abcdef', 1, 'message', true, 5, 'ops-node', null, null)`);
 
   sent.length = 0;
   assert.equal(await sendDigest(db, mail, new Date("2026-10-10T16:00:00Z")), true);
   assert.equal(await sendDigest(db, mail, new Date("2026-10-10T17:00:00Z")), false, "once a day");
   assert.equal(await sendDigest(db, mail, new Date("2026-10-11T09:00:00Z")), false, "not before 15:00 UTC");
   assert.equal(sent.length, 1);
-  assert.match(sent[0].subject, /daily: .*, 1 used events,/);
+  assert.match(sent[0].subject, /daily: .*, 2 used events,/);
   assert.match(sent[0].text, /Funnel/);
-  assert.match(sent[0].text, /Bot events: 12, 7 failed \(58%\)\. Of the rest, used: 1 \(.*\); AI working: 1 \(.*\); only heard: 2; not tracked yet: 1 \(/);
+  assert.match(sent[0].text, /Bot events: 13, 7 failed \(54%\)\. Of the rest, used: 2 \([^)]*\), 1 of them quietly \([^)]*\); AI working: 1 \(.*\); only heard: 2; not tracked yet: 1 \(/);
   assert.ok(!sent[0].text.includes(SECRETS.botToken));
 });
 

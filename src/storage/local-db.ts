@@ -132,19 +132,30 @@ export class LocalDatabase {
   /**
    * End the event's writing: its record and the position it takes in the log, with the transaction left open (null
    * when it wrote nothing: then it is committed already). `delivery` is recorded in it, with the event's writes.
+   * `wrote`: whether the handler itself changed rows the commit keeps (bot_events.worked, src/app/dispatcher.ts), not
+   * counting the delivery's row, which is camel's.
    */
-  prepareCommit(delivery?: string): { record: Uint8Array; seq: number; hash: Uint8Array } | null {
+  prepareCommit(delivery?: string): { record: Uint8Array; seq: number; hash: Uint8Array; wrote: boolean } | null {
     const event = this.current();
     // A transaction the handler left open is rolled back, as closing a connection would; the delivery is written after,
     // so that rollback never takes it.
     if (event.transaction) this.undo(event);
+    // The handler's run of row changes ends here, before the delivery's row: whether it holds rows is whether the
+    // handler wrote. A schema change alone, an AUTOINCREMENT counter, or rows changed back aren't rows changed. With a
+    // delivery, its row is a step of its own after them (as around a schema change), which replay applies in order: the
+    // changeset is still built once.
+    this.cut(event);
+    const wrote = event.steps.some(step => step.type === "changeset");
     if (delivery !== undefined) {
+      // Without a session the delivery's row would go unlogged: then the event can only abort.
+      try { event.session = this.open.db.createSession(); }
+      catch (error) { event.broken = error as Error; throw error; }
       this.exec(DELIVERIES_TABLE, []);
       // Already there when an earlier commit's append landed though it seemed to fail (BotDatabase.commitEvent).
       this.exec("insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing", [delivery, Date.now()]);
       this.exec("delete from _camel_deliveries where at < ?", [Date.now() - DELIVERIES_KEPT_MS]);
+      this.cut(event);
     }
-    this.cut(event);
     const sequences = this.sequences();
     if (sequences !== event.sequences) event.steps.push({ type: "sequence", rows: JSON.parse(sequences) });
     if (!event.steps.length) {
@@ -155,7 +166,7 @@ export class LocalDatabase {
     const record = encodeRecord(event.steps);
     if (record.byteLength > this.limits.maxEventBytes) throw new QuotaExceeded(`This event wrote ${record.byteLength} bytes of changes, more than the ${this.limits.maxEventBytes} allowed`);
     const seq = this.position.seq + 1;
-    return { record, seq, hash: chain(this.position.hash, seq, record) };
+    return { record, seq, hash: chain(this.position.hash, seq, record), wrote };
   }
 
   /** The record is in the log: commit locally, at its position. */
