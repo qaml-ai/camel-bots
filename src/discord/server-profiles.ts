@@ -18,7 +18,7 @@
  * their permissions there change (retryRefusedName, from the gateway), as when someone grants it.
  *
  * When a bot was added to a server (discord_bindings.created_at) isn't known (added_known false) for servers it was
- * added to before those times were kept and recorded nowhere else (migrations/073): those sort first, and no date is
+ * added to before those times were kept and recorded nowhere else (migrations/074): those sort first, and no date is
  * said. created_at itself is never null, so code from before that migration reads it as it did.
  *
  * The bio Discord gets ends with the made-with line (src/shared/made-with.ts), added when it is sent: a profile keeps the bio as
@@ -134,7 +134,7 @@ export const PICTURE_PATH = /^\/bot-pictures\/(b[0-9a-f]{16})\/([0-9a-f]{32})$/;
 export interface ServerBot {
   bot: string;
   name: string;
-  /** When it was first added there; null: not known, before such times were kept (migrations/073), so before any known one. */
+  /** When it was first added there; null: not known, before such times were kept (migrations/074), so before any known one. */
   boundAt: Date | null;
   /** When the bot was made: which of two added at unknown times counts as first (the older bot). */
   madeAt?: Date;
@@ -156,7 +156,7 @@ export function identityOf(bots: ServerBot[]): ServerBot | null {
 /**
  * The other bot whose look a server shows once `bot` has a look of its own, or null: its own look would show, or
  * which was added first isn't known (say nothing). With a look already, it's what shows now. Without one, only another
- * bot with a look that was added there, at a known time, before this bot's known time (migrations/073's add order).
+ * bot with a look that was added there, at a known time, before this bot's known time (migrations/074's add order).
  */
 export function lookAhead(bots: ServerBot[], bot: string): ServerBot | null {
   const self = bots.find(entry => entry.bot === bot);

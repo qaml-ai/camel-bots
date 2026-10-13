@@ -1,4 +1,4 @@
-// A bot's own picture in Camel (migrations/072): its emoji on a colour, or an uploaded picture, through the web API and
+// A bot's own picture in Camel (migrations/073): its emoji on a colour, or an uploaded picture, through the web API and
 // camel-builder's set_bot_profile: checked images, the public picture, a bot on Camel's app only, and removing its look
 // in Discord leaves its picture in Camel. A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its
 // API (tests/camelrun.ts).
