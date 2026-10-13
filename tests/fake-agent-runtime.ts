@@ -37,8 +37,9 @@ export async function fakeAgentRuntime() {
   const state = {
     /** What each turn does; by default it answers "ok". */
     script: (async turn => { await turn.say("ok"); return { reply: "ok", costUsd: 0.001 }; }) as Script,
-    /** Answer prompts with this status instead (402, 429…). */
+    /** Answer prompts with this status instead (402, 429…), and these words ("refused" by default). */
     refusePrompt: 0,
+    refuseError: "refused",
     /** POST /v1/transcriptions answers this status and body (a transcript of the URL by default). */
     transcription: null as null | { status: number; body: unknown },
     /** POST /v1/images answers this status and body (a 4-byte "PNG" of the asked size by default). */
@@ -131,7 +132,7 @@ export async function fakeAgentRuntime() {
       return send(200, { aborted: true, cancelled: [] });
     }
     if (agent && req.method === "POST" && match![2] === "/prompt") {
-      if (state.refusePrompt) return send(state.refusePrompt, { error: "refused", code: state.refusePrompt === 402 ? "SPEND_LIMIT" : "RATE_LIMITED" });
+      if (state.refusePrompt) return send(state.refusePrompt, { error: state.refuseError, code: state.refusePrompt === 402 ? "SPEND_LIMIT" : "RATE_LIMITED" });
       // What camelRun refuses of a prompt: text (but for audio it transcribes), its files' shapes and inline bytes.
       const refused = promptRefusal(body);
       if (refused) return send(refused.status, { error: refused.error, code: refused.code });

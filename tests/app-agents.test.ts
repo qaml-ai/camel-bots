@@ -316,6 +316,11 @@ test("pictures for an agent: a message's by link and bytes inline, as the turn's
     assert.match(await refused(pictured("these halves?", [])), /send's files \(images made or bytes\) are 4 MiB in all at most: pass fewer, or a message's attachments/);
     camelRun.state.refusePrompt = 415;
     assert.match(await refused(pictured("this?")), /The agent could not start: refused/);
+    // Its words never name the model (BOT_MODEL is ours to know).
+    camelRun.state.refusePrompt = 400;
+    camelRun.state.refuseError = "bots/model-x does not accept images";
+    assert.equal(await refused(pictured("this?")), "Error: The agent could not start: the model does not accept images");
+    camelRun.state.refuseError = "refused";
     camelRun.state.refusePrompt = 400;
     assert.match(await refused(env.message("And now?")), /The agent could not start; try again/);
     camelRun.state.refusePrompt = 0;
