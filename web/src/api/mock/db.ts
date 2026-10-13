@@ -348,8 +348,9 @@ const seedPebble = (now: number) =>
  * isn't added to. `?mock=apps` adds juniper on its own app, answering, and four apps no bot uses (Pebble, Sprocket
  * needing a new token, Biscuit, Waffles turned off): five, the most one account can have. `?mock=book-club` is `apps`
  * with mochi and juniper also in Book Club's #reading, a server Rowan doesn't manage, and juniper in Study Hall's
- * #general, where camel isn't. `?mock=looks`: mochi has a look, and is also in Cozy Corner's #general, where when it was
- * added isn't known, and Book Club's #reading, where Discord took all of its look but the name.
+ * #general, where camel isn't. `?mock=looks`: mochi has a look (its uploaded picture is its picture in Camel too), and is
+ * also in Cozy Corner's #general, where when it was added isn't known, and Book Club's #reading, where Discord took all
+ * of its look but the name.
  */
 export function seedState(scenario: string | null): MockState {
   const now = Date.now();
@@ -465,7 +466,12 @@ export function seedState(scenario: string | null): MockState {
   }
   if (scenario === "looks") {
     const mochi = state.bots.find((entry) => entry.bot.id === "bot_mochi")!;
-    mochi.profile = { displayName: "Mochi the Dice Goblin", bio: "Rolls dice for the table.", avatarUrl: appPicture("bot_mochi", "Mochi"), bannerUrl: null, updatedAt: new Date(now - 60 * MIN).toISOString() };
+    // Its look's picture, uploaded: its picture in Camel too (one picture, as the server keeps it since #161).
+    const picture = `data:image/svg+xml,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f0965a"/><stop offset="1" stop-color="#b4bed2"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><rect x="13" y="13" width="38" height="38" rx="5" fill="#faf8f0"/><g fill="#3c285a"><circle cx="22.5" cy="22.5" r="3"/><circle cx="41.5" cy="22.5" r="3"/><circle cx="32" cy="32" r="3"/><circle cx="22.5" cy="41.5" r="3"/><circle cx="41.5" cy="41.5" r="3"/></g></svg>`,
+    )}`;
+    mochi.profile = { displayName: "Mochi the Dice Goblin", bio: "Rolls dice for the table.", avatarUrl: picture, bannerUrl: null, updatedAt: new Date(now - 60 * MIN).toISOString() };
+    mochi.bot.picture = picture;
     mochi.bot.bindings.push(
       { guildId: GUILDS[0].id, guildName: GUILDS[0].name, channelId: "910000000000000001", channelName: "general" },
       { guildId: BOOK_CLUB.id, guildName: BOOK_CLUB.name, channelId: "950000000000000001", channelName: "reading" },
