@@ -466,8 +466,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                       {" "}
                       (<code className="font-mono text-[13px] text-dc-strong">{back}</code>)
                     </>
-                  ) : null}
-                  : the name {was.name} doesn't come back.
+                  ) : null}{" "}
+                  unless you rename it in Settings.
                 </>
               ) : null}
             </li>

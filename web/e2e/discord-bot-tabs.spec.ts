@@ -832,7 +832,7 @@ test("Switch app: confirm what changes, switch, then add its app to its servers"
   const changes = dialog.getByRole("listitem");
   // Before the switch: the name it takes, and that switching back won't bring the old one back.
   await expect(changes.nth(0)).toHaveText(
-    "mochi will be renamed pebble, after its Discord app's name. It follows the app's name from then on. If you switch back to Camel's app later, it stays pebble (/pebble roll): the name mochi doesn't come back.",
+    "mochi will be renamed pebble, after its Discord app's name. It follows the app's name from then on. If you switch back to Camel's app later, it stays pebble (/pebble roll) unless you rename it in Settings.",
   );
   await expect(changes.nth(1)).toHaveText("Replies come from Pebble instead of camelBot, everywhere, DMs too.");
   await expect(changes.nth(2)).toHaveText("Commands change from /mochi roll to /roll.");
